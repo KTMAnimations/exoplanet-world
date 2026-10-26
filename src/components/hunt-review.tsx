@@ -6,7 +6,7 @@ import { secondLookDepth } from "@/lib/second-look";
 import { days, durationFit, utcTime } from "@/lib/toi-followup";
 import { bins, dipName, dipRange, huntFlags, huntKind, huntReasons, maskedText, sectorPlot,
   type HuntCampaign, type HuntDetail, type HuntDip, type HuntGroup, type HuntStatus } from "@/lib/hunt";
-import { Fold, useCanvas } from "./second-look-review";
+import { Fold, showResults, useCanvas } from "./second-look-review";
 import styles from "./discovery.module.css";
 import local from "./second-look.module.css";
 import followup from "./toi-followup.module.css";
@@ -57,7 +57,7 @@ export function Hunt() {
   return <HuntView status={status} campaign={campaign} review={review} hidden={hidden} items={items} hasMore={hasMore} page={page} error={error} busy={busy}
     onCampaign={value => choose(() => setCampaign(value))} onReview={value => choose(() => setReview(value))} onHidden={value => choose(() => setHidden(value))}
     onPage={value => { setPage(value); setItems(null); }} onRetry={() => { void loadStatus(); void loadPage(); }}
-    onDecide={(dip, action, reason) => void decide(dip, action, reason)} onStart={index => { setReviewing(index); window.scrollTo({ top: 0 }); }} />;
+    onDecide={(dip, action, reason) => void decide(dip, action, reason)} onStart={index => { setReviewing(index); showResults(); }} />;
 }
 
 type ViewProps = {
@@ -265,7 +265,7 @@ export function GroupPeriods({ group }: { group: HuntGroup }) {
     ? `${group.best_transits} dips fit ${days(group.best_period_days)}`
     : `Two dips ${days(group.gap_days)} apart: ${group.periods.length.toLocaleString()} of ${total.toLocaleString()} periods remain`;
   return <section className={followup.periods} aria-label="Possible periods">
-    <p><strong>{title}</strong>{group.truncated ? ` · periods under ${days(group.shortest_checked_days)} not checked` : ""}{group.known?.length ? ` · matches ${group.known.join(", ")}` : ""}</p>
+    <p><strong>{title}</strong>{group.truncated ? ` · periods under ${days(group.shortest_checked_days)} not checked` : ""}{group.known?.length ? ` · matches ${group.known.map(name => group.known_ratio?.[name] ? `${name}, catalogued at ${group.known_ratio[name]} × this period` : name).join(", ")}` : ""}</p>
     <div className={styles.tableScroll}><table className={styles.table}>
       <thead><tr><th>Period</th><th>Dips seen</th><th>Duration fit</th><th>Next transit</th></tr></thead>
       <tbody>{shown.map(period => <tr key={period.n}>

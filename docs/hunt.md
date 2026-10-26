@@ -26,6 +26,7 @@ request is recorded and cached for an hour; the original campaigns continue.
 - **Catalogues:** NASA TOI table and `pscomppars`, and VizieR `J/ApJS/258/16/tess-ebs`, cached for a day.
 - **Duplicate entries:** a planet listed as both a TOI and a confirmed planet is masked by both entries. The composite table can pair an epoch and a period from different papers; TOI-4562 b's composite epoch is 105 days off its transits.
 - **Imprecise entries:** an entry whose 3σ timing exceeds 0.25 days is not masked, because it would hide good data. Dips near its predicted transits with a similar duration and depth are flagged as a known planet.
+- **Similar:** duration and, when catalogued, depth within a factor 2. The box grid steps by about 1.5 and the strongest box sits inside a limb-darkened transit, so a 5.3 h transit is often found as a 3 h dip.
 - **Missing secondaries:** a secondary eclipse that is missing, or catalogued at phase 0 or 1, is masked at phase 0.5.
 
 ## Search
@@ -48,8 +49,9 @@ Flags never delete a dip:
 | Repeats at the binary period | Half the covered predictions at the binary period also dip, or a pair or train at ¼, ⅓, ½, 1, 2, 3 or 4 binary periods (within 0.5%) | yes |
 | At a masked eclipse phase | Within 2 mask half-widths + 0.1 d of an eclipse | yes |
 | A known planet's transit | Near an unmasked catalogued transit with similar duration and depth | yes |
+| Part of a wider dimming | Both baselines (or the one available) sit more than 0.4 × the depth, and 3σ, below the flux one baseline further out | no |
 | Baseline on one side only, Near a data gap, Asymmetric, Scatter inside the dip, No stronger than this star's brightenings (SNR < 1.2 × inverted maximum) | | no |
-| Matches a known planet's period | A train at a catalogued period, or twice or half it, within 1% | no; listed after clean dips |
+| Matches a known planet's period | A pair or train at a catalogued period, or twice or half it, within 1%; a catalogued period n ≥ 3 times the train's (an alias) with the catalogued transit on the train's ephemeris; or a dip one or two catalogued periods (within 2%) from a similar dip | no; listed after clean dips |
 
 ## Pairs and trains
 
@@ -82,6 +84,11 @@ The hunt runs in the worker under the survey's pause and reduction priority.
 - **Results:** compressed per star in `hunt/stars/`, about 3–24 KB each, with an index and per-account decisions in `hunt/`.
 - **Light curves:** kept for the first six unflagged dips on a star.
 - **Measured pace:** about 27 s per star on the 2-core production server on 26 Oct 2026, so both campaigns (11,217 stars) take about 3½ days.
+- **Versions:** results carry `VERSION` and only the current one is listed.
+  When a new version keeps the same detection (`SAME_SEARCH`), its stars without
+  dips stay searched, and stars with dips are searched again first, in target
+  order. `hunt-4` (26 Oct) added the wider-dimming and known-period checks to the
+  4,934 `hunt-3` stars; 3,057 had dips.
 
 ## Benchmark (26 Oct 2026)
 
@@ -94,20 +101,49 @@ detached binaries, using their 12 most recent sectors and the masks above.
 | Expected SNR | Injections | Found | Found and unflagged |
 | --- | --- | --- | --- |
 | < 5 | 273 | 8% | 1% |
-| 5–7 | 35 | 63% | 31% |
+| 5–7 | 35 | 63% | 29% |
 | 7–10 | 28 | 75% | 46% |
-| 10–15 | 24 | 100% | 67% |
+| 10–15 | 24 | 100% | 58% |
 | 15–25 | 21 | 95% | 81% |
 | ≥ 25 | 18 | 100% | 61% |
 
 At expected SNR ≥ 10, 100% of 51 known-system injections and 92% of 12 binary
 injections are found. Most flagged recoveries sit at gaps or sector edges.
+`hunt-4` finds exactly the same dips as `hunt-3`. Its factor-2 similarity flags two
+more injections at SNR 10–15 as a known planet's transit; both lie within about a
+duration of a catalogued transit (10–15: 67% → 58% unflagged).
 
 Without injections, there were 0.25 unflagged dips per known-system star before
 the known-period flag. Most were TOI-4199.01's own transits at a period 0.007 days
-from its catalogued 4.4466 days. There were 0.4 unflagged dips per binary, most from
-two binaries with dips at fixed non-eclipse phases, possibly third-body eclipses.
-This is a feasibility benchmark on 40 stars, not a calibrated false-positive rate.
+from its catalogued 4.4466 days. There were 0.3 unflagged dips per binary (0.4
+before the wider-dimming flag), most from two binaries with dips at fixed
+non-eclipse phases, possibly third-body eclipses. This is a feasibility benchmark
+on 40 stars, not a calibrated false-positive rate.
+
+The wider-dimming cutoff comes from the same injections. Recovered injections had
+a median baseline drop of 0.00–0.02 depths; at expected SNR ≥ 10 the largest was
+0.35, and none of 62 exceeded 0.4. Variability troughs on the stars below measured
+0.45–1.4.
+
+## Review list check (26 Oct 2026)
+
+Of the first 150 review items from `hunt-3`, 106 known-system and 139 binary items
+came from stars with 8 or more dips. Light curves of the leading stars showed:
+
+- **Variability troughs:** TIC 103448870 (a 3.3-day rotation, ±2.7%),
+  143842198, 391903064. The running median cannot follow the variation, and
+  chance alignments of its minima formed trains at 30, 67, 85 and 365 days. These
+  are now flagged as part of a wider dimming.
+- **A known planet off its ephemeris:** TIC 468981993's dips are 7.99–8.01 days
+  apart, but TOI-2556.01's catalogued 8.0149-day ephemeris misses them by a day.
+  These are now flagged by their spacing.
+- **A resolved alias:** TIC 37117064's train at 22.3032 days passes through
+  TOI-4706.01's catalogued transit; 735.98 days = 33 × 22.3032 days. The review
+  names the ratio.
+- **Left for review:** TIC 4918918 (Wolf 327), 0.45% dips every 3.8979 days in
+  sectors 21 and 48, which no catalogued signal explains; TIC 422038373, 2.5%
+  eclipses every 21.1 days in an 8.2-day binary; TIC 47757785, 40-hour dimmings
+  wider than the box and its baselines together.
 
 Known planets, without masks (circumbinary planets with only the eclipses masked):
 
@@ -119,6 +155,8 @@ Limits:
 
 - Dips shallower than about SNR 7 per event, and multi-transit planets whose individual transits are below that, are not found. The survey covers short periodic signals.
 - Dips at sector edges often lack a full baseline.
+- On stars with dips every day or two, excluding each dip's shoulders removes most
+  brightenings, so the inverted-flux reference can understate the noise.
 - Contact binaries and binaries shorter than a day are not searched.
 
 ## Tests

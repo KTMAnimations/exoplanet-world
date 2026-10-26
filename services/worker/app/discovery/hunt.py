@@ -13,6 +13,7 @@ rates are in docs/hunt.md.
 """
 from __future__ import annotations
 
+import collections
 import gzip
 import json
 import logging
@@ -25,7 +26,11 @@ from uuid import NAMESPACE_URL, uuid5
 
 import numpy as np
 
-VERSION = 'hunt-3'
+VERSION = 'hunt-4'
+# Earlier versions whose dip detection is identical (hunt-4 changed only vetting and
+# grouping): their stars without dips are already searched, and stars with dips are
+# searched again before anything else so the review list refills first.
+SAME_SEARCH = ('hunt-3',)
 BIN_DAYS = 10 / 1440
 DURATIONS_HOURS = (2., 3., 4.5, 6.5, 9., 13., 19.)
 # Each duration group is detrended with a running median about four times its
@@ -39,6 +44,7 @@ GUARD = .25  # fraction of the duration kept empty between the dip and its basel
 COVERAGE = .75
 MAX_EVENTS = 12
 MAX_PERIODS = 1000
+WIDE = .4  # baselines this fraction of the depth below the flux further out: part of a wider dimming (injections at SNR ≥ 10 reach 0.35)
 
 
 def robust_std(values):
@@ -214,7 +220,35 @@ def find_dips(times, residual, segment, sigma, beta, threshold=THRESHOLD, durati
     return chosen
 
 
-def vet(dip, times, residual, raw_residual, segment, sigma, edges):
+def trough(dip, times, residual, segment, sigma, beta, step=None):
+    """How far the baselines sit below the flux one baseline further out, as a fraction of the depth.
+
+    After detrending, a transit's surroundings are flat. Variability the running
+    median cannot follow leaves troughs whose cores look like dips; their
+    baselines are still sloping down into the trough. Returns the mean drop over
+    the sides with enough data in the dip's own segment, and its uncertainty,
+    both divided by the depth; None when neither side can be measured.
+    """
+    duration = dip['duration_hours'] / 24
+    edge = duration / 2 + duration * GUARD
+    base = max(duration, .25)
+    spacing = float(step[dip['index']]) if step is not None else BIN_DAYS
+    own = segment == segment[dip['index']]
+    s = sigma.get(segment[dip['index']], np.nan) * beta.get((segment[dip['index']], dip['duration_hours']), 1.5)
+    drops, variances = [], []
+    for sign in (-1, 1):
+        near = own & (sign * (times - dip['mid_btjd']) > edge) & (sign * (times - dip['mid_btjd']) <= edge + base)
+        outer = own & (sign * (times - dip['mid_btjd']) > edge + base) & (sign * (times - dip['mid_btjd']) <= edge + 2 * base)
+        if near.sum() < .5 * base / spacing or outer.sum() < .5 * base / spacing:
+            continue
+        drops.append(float(residual[outer].mean() - residual[near].mean()))
+        variances.append(s ** 2 * (1 / near.sum() + 1 / outer.sum()))
+    if not drops or not np.isfinite(s) or dip['depth'] <= 0:
+        return None
+    return float(np.mean(drops)) / dip['depth'], math.sqrt(sum(variances)) / len(drops) / dip['depth']
+
+
+def vet(dip, times, residual, raw_residual, segment, sigma, edges, beta=None, step=None):
     """Flags a reviewer would check first. A flag never deletes a dip."""
     flags = []
     depth, error = dip['depth'], dip['error']
@@ -223,6 +257,10 @@ def vet(dip, times, residual, raw_residual, segment, sigma, edges):
         flags.append('one-sided')
     elif abs(dip['left'] - dip['right']) > max(.5 * depth, 3 * side_error):
         flags.append('step')
+    measured = trough(dip, times, residual, segment, sigma, beta or {}, step)
+    dip['trough'] = measured
+    if measured and measured[0] > max(WIDE, 3 * measured[1]):
+        flags.append('wide')
     inside = slice(dip['lo'], dip['hi'])
     t, r = times[inside], residual[inside]
     mid = dip['mid_btjd']
@@ -275,24 +313,80 @@ def near_eclipse(dip, signals):
     return False
 
 
+def resembles(dip, signal):
+    """Duration and, when catalogued, depth within a factor 2 of a catalogued planet's.
+
+    The box grid steps by about 1.5 and the strongest box sits inside a limb-darkened
+    transit, so a dip's duration is often a whole step below the catalogued one.
+    """
+    if not signal.get('duration_days') or not .5 <= dip['duration_hours'] / 24 / signal['duration_days'] <= 2:
+        return False
+    return not signal.get('depth_ppm') or .5 <= dip['depth'] * 1e6 / signal['depth_ppm'] <= 2
+
+
 def known_transit(dip, signals):
     """A catalogued planet's transit left over after masking, for example from a lost ephemeris.
 
-    The dip must also look like that planet: duration within a factor 1.67 and,
-    when catalogued, depth within a factor 2. Timing alone would cover days.
+    The dip must also look like that planet (``resembles``). Timing alone would cover days.
     """
     for signal in signals:
-        if signal['kind'] != 'transit':
-            continue
-        if not .6 <= dip['duration_hours'] / 24 / signal['duration_days'] <= 1.67:
-            continue
-        if signal.get('depth_ppm') and not .5 <= dip['depth'] * 1e6 / signal['depth_ppm'] <= 2:
+        if signal['kind'] != 'transit' or not resembles(dip, signal):
             continue
         epoch, period = signal['epochs_btjd'][0], signal['period_days']
         offset = ((dip['mid_btjd'] - epoch + period / 2) % period - period / 2) if period else dip['mid_btjd'] - epoch
         if abs(offset) < signal['duration_days'] + 3 * signal['timing_sigma_days']:
             return True
     return False
+
+
+def known_spacing(dips, signals):
+    """Times of dips one or two catalogued periods (within 2%) from another dip that looks like that planet.
+
+    These are a known planet's own transits when its catalogued ephemeris has
+    drifted or its timing varies, so masking and ``known_transit`` missed them.
+    """
+    marked = set()
+    usable = [d for d in dips if not SEVERE & set(d['flags'])]
+    for signal in signals:
+        period = signal.get('period_days')
+        if signal['kind'] != 'transit' or not period:
+            continue
+        alike = [d for d in usable if resembles(d, signal)]
+        for i, a in enumerate(alike):
+            for b in alike[i + 1:]:
+                gap = abs(b['mid_btjd'] - a['mid_btjd'])
+                cycles = round(gap / period)
+                if cycles in (1, 2) and abs(gap - cycles * period) < .02 * cycles * period:
+                    marked.update((a['mid_btjd'], b['mid_btjd']))
+    return marked
+
+
+def known_periods(group, signals):
+    """Catalogued planets a pair or train belongs to, and catalogued period ÷ this period for aliases.
+
+    A period within 1% of a catalogued period, or twice or half it, refines that
+    planet's timing. A catalogued period n ≥ 3 times this period (within 1%) is
+    an alias the dips resolve when the catalogued transit lies on this ephemeris,
+    within the duration plus three times the catalogued epoch's uncertainty, and
+    the dips look like that planet.
+    """
+    period, names, ratios = group['best_period_days'], [], {}
+    probe = {'duration_hours': group['duration_hours'], 'depth': group['depth_ppm'] / 1e6}
+    for signal in signals:
+        listed = signal.get('period_days')
+        if signal['kind'] != 'transit' or not listed or signal['name'] in names:
+            continue
+        if any(abs(period / (listed * ratio) - 1) < .01 for ratio in (1, 2, .5)):
+            names.append(signal['name'])
+            continue
+        n = round(listed / period)
+        if n < 3 or abs(listed / (n * period) - 1) > .01 or not resembles(probe, signal):
+            continue
+        offset = (signal['epochs_btjd'][0] - group['dips'][0] + period / 2) % period - period / 2
+        if abs(offset) < group['duration_hours'] / 24 + 3 * (signal.get('epoch_error_days') or .1):
+            names.append(signal['name'])
+            ratios[signal['name']] = n
+    return names, ratios
 
 
 def segment_edges(times, segment):
@@ -359,7 +453,7 @@ def analyze(times, flux, raw, sectors, signals=(), binary_period=None, threshold
     edges = segment_edges(t, seg)
     for dip in dips:
         product = products[dip['window_days']]
-        dip['flags'] = vet(dip, t, product['residual'], product['raw_residual'], seg, product['sigma'], edges)
+        dip['flags'] = vet(dip, t, product['residual'], product['raw_residual'], seg, product['sigma'], edges, product['beta'], step)
         dip['sector'] = int(sec[dip['index']])
         if dip['snr'] < 1.2 * mirror_max:
             dip['flags'].append('like-noise')
@@ -617,6 +711,7 @@ def mask_signals(tic, data, span):
             sigma = math.hypot(planet['epoch_error_days'], cycles * (planet['period_error_days'] or 0))
         signals.append({'name': planet['name'], 'kind': 'transit', 'period_days': period, 'epochs_btjd': [epoch],
                         'half_width_days': .75 * planet['duration_hours'] / 24 + 3 * sigma, 'timing_sigma_days': sigma,
+                        'epoch_error_days': planet['epoch_error_days'],
                         'duration_days': planet['duration_hours'] / 24, 'depth_ppm': planet.get('depth_ppm'), 'mask': 3 * sigma <= LOOSE_DAYS})
     binary = data['binaries'].get(tic)
     if binary:
@@ -811,13 +906,16 @@ def run(tic, campaign, products=None, star=None, data=None, curves=None):
                     if any(abs(dip['mid_btjd'] - mid) < .01 for mid in group['members']) and 'binary-period' not in dip['flags']:
                         dip['flags'].append('binary-period')
     for group in found:
-        # A period matching a catalogued planet (or twice or half it) refines that planet's timing; it is not new.
-        group['known'] = [p['name'] for p in data['planets'].get(tic, []) if p['period_days'] and any(
-            abs(group['best_period_days'] / (p['period_days'] * ratio) - 1) < .01 for ratio in (1, 2, .5))]
+        # A period matching a catalogued planet refines that planet's timing or resolves its alias; it is not new.
+        group['known'], group['known_ratio'] = known_periods(group, signals)
         if group['known']:
             for dip in result['dips']:
                 if any(abs(dip['mid_btjd'] - mid) < .01 for mid in group['members']) and 'known-period' not in dip['flags']:
                     dip['flags'].append('known-period')
+    spaced = known_spacing(result['dips'], signals)
+    for dip in result['dips']:
+        if dip['mid_btjd'] in spaced and 'known-period' not in dip['flags']:
+            dip['flags'].append('known-period')
     membership, owner = {}, {}
     for number, group in enumerate(found):
         group['id'] = str(uuid5(NAMESPACE_URL, f'exoplanet-world:hunt-group:{VERSION}:{campaign}:{tic}:{min(group["members"]):.3f}:{group["best_period_days"]:.4f}'))
@@ -880,13 +978,21 @@ def load_star(tic, campaign):
     return json.loads(gzip.decompress(path.read_bytes()))
 
 
+def carried(state, version, dips):
+    """A star searched by a version with the same detection, whose result this version cannot change."""
+    return version in SAME_SEARCH and (state == 'no-data' or (state == 'done' and not dips))
+
+
 def next_target(now=None):
-    """The next unsearched star, alternating campaigns; failed stars are retried after a week."""
+    """The next star to search, alternating campaigns; failed stars are retried after a week.
+
+    Stars with dips from a version in ``SAME_SEARCH`` come first, in target order.
+    """
     now = time.time() if now is None else now
     data = catalogs()
     with _index() as db:
-        done = {(tic, campaign): (state, checked, version) for tic, campaign, state, checked, version in
-                db.execute('select tic, campaign, state, checked_at, version from stars')}
+        done = {(tic, campaign): (state, checked, version, dips) for tic, campaign, state, checked, version, dips in
+                db.execute('select tic, campaign, state, checked_at, version, dips from stars')}
     state = _state()
     order = list(CAMPAIGNS)
     if state.get('last') in order:
@@ -896,10 +1002,20 @@ def next_target(now=None):
         if _targets.get(campaign, (None,))[0] != key:
             _targets[campaign] = (key, targets(campaign, data))
             _write_state(targets={**(_state().get('targets') or {}), campaign: len(_targets[campaign][1])})
+        waiting = None
         for tic in _targets[campaign][1]:
             previous = done.get((tic, campaign))
-            if previous is None or previous[2] != VERSION or (previous[0] == 'failed' and now - previous[1] > RETRY_DAYS * 86400):
+            if previous is None:
+                waiting = waiting or tic
+            elif previous[2] == VERSION:
+                if previous[0] == 'failed' and now - previous[1] > RETRY_DAYS * 86400:
+                    waiting = waiting or tic
+            elif previous[2] in SAME_SEARCH and previous[0] == 'done' and previous[3]:
                 return tic, campaign
+            elif not carried(previous[0], previous[2], previous[3]):
+                waiting = waiting or tic
+        if waiting:
+            return waiting, campaign
     return None
 
 
@@ -980,7 +1096,9 @@ def status(owner):
     counts = {campaign: {'label': label, 'targets': (state.get('targets') or {}).get(campaign), 'searched': 0,
                          'dips': 0, 'review': 0} for campaign, label in CAMPAIGNS.items()}
     with _index() as db:
-        for campaign, searched in db.execute("select campaign, count(*) from stars where version = ? group by campaign", (VERSION,)):
+        rows = db.execute('select campaign, state, version, dips from stars').fetchall()
+        for campaign, searched in collections.Counter(c for c, state, version, dips in rows
+                                                      if version == VERSION or carried(state, version, dips)).items():
             if campaign in counts:
                 counts[campaign]['searched'] = searched
         for campaign, cat, number in db.execute('''select d.campaign, d.category, count(*) from dips d join stars s

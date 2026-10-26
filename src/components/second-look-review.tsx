@@ -187,6 +187,11 @@ export function SignalReview({ signal, curve, rules, busy, dismissing, first, on
 
 const margins = { left: 58, right: 12, top: 10, bottom: 40 };
 
+/** Brings the results workspace, where a review opens, to the top of the window. */
+export function showResults() {
+  requestAnimationFrame(() => document.querySelector("[aria-label='Results workspace']")?.scrollIntoView({ block: "start" }));
+}
+
 /** Draw at the canvas's own pixel size, so text stays 12px at any width. */
 export function useCanvas() {
   const ref = useRef<HTMLDivElement>(null);

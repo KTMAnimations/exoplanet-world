@@ -6,7 +6,7 @@ import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/disc
 import { secondLookDepth, secondLookReasons, secondLookValidation, type SecondLookSignal, type SecondLookStatus } from "@/lib/second-look";
 import styles from "./discovery.module.css";
 import local from "./second-look.module.css";
-import { SecondLookReview, SpocStatistics, signalName } from "./second-look-review";
+import { SecondLookReview, SpocStatistics, showResults, signalName } from "./second-look-review";
 
 type Review = "open" | "investigated" | "dismissed";
 const reviews: [Review, string][] = [["open", "To review"], ["investigated", "Investigated"], ["dismissed", "Dismissed"]];
@@ -78,7 +78,7 @@ export function SecondLook() {
     onReview={value => choose(() => setReview(value))} onTag={value => choose(() => setTag(value))}
     onHidden={value => choose(() => setHidden(value))} onPage={value => { setPage(value); setItems(null); }}
     onInspect={item => void inspect(item)} onDecide={(item, action, reason) => void decide(item, action, reason)}
-    onStart={index => { setOpen(null); setReviewing(index); window.scrollTo({ top: 0 }); }} />;
+    onStart={index => { setOpen(null); setReviewing(index); showResults(); }} />;
 }
 
 type Action = "investigate" | "dismiss" | "reset";

@@ -5,7 +5,6 @@ import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
 import * as hunt from "../src/lib/hunt.ts";
-import * as curveLib from "../src/lib/review-curve.ts";
 import * as followup from "../src/lib/toi-followup.ts";
 import { secondLookDepth } from "../src/lib/second-look.ts";
 
@@ -50,7 +49,7 @@ test("words: flags, kinds, masks and ranges", () => {
   assert.equal(hunt.maskedText({ masked: [], binary: null }), "Nothing masked");
   assert.equal(hunt.maskedText({ masked: [{ name: "TOI-763.02", kind: "transit", period_days: 12.2772444 }], binary: null, unmasked: [{ name: "TOI-763 c", period_days: 12.2737 }] }),
     "Masked: TOI-763.02 (12.2772 d) · timing too uncertain to mask: TOI-763 c (12.2737 d)");
-  for (const flag of ["one-sided", "near-gap", "like-noise", "asymmetric", "noisy", "step", "not-in-sap", "eclipse-depth", "binary-period", "eclipse-phase", "known-planet", "known-period"]) {
+  for (const flag of ["one-sided", "near-gap", "like-noise", "asymmetric", "noisy", "step", "not-in-sap", "eclipse-depth", "binary-period", "eclipse-phase", "known-planet", "known-period", "wide"]) {
     assert.ok(hunt.huntFlags[flag], `Every worker flag has words: ${flag}`);
   }
   const range = hunt.dipRange([[0, .997], [1, 1.0002], [2, .9999]], 3000);
@@ -113,4 +112,6 @@ test("the review screen states what was masked, the keys and the periods still p
   assert.match(train, /5 dips fit 225\.1 d/);
   const refresh = renderToStaticMarkup(React.createElement(GroupPeriods, { group: { ...group, kind: "train", best_transits: 3, best_period_days: 4.454, known: ["TOI-4199.01"] } }));
   assert.match(refresh, /3 dips fit 4\.4540 d<\/strong> · matches TOI-4199\.01/);
+  const alias = renderToStaticMarkup(React.createElement(GroupPeriods, { group: { ...group, kind: "train", best_transits: 4, best_period_days: 22.3032, known: ["TOI-4706.01"], known_ratio: { "TOI-4706.01": 33 } } }));
+  assert.match(alias, /matches TOI-4706\.01, catalogued at 33 × this period/);
 });

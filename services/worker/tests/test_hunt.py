@@ -62,6 +62,19 @@ class SearchTests(unittest.TestCase):
         near = [d for d in result['dips'] if abs(d['mid_btjd'] - 1007.2) < .6]
         self.assertTrue(all({'step', 'one-sided'} & set(d['flags']) for d in near), 'A flux step is never a clean dip')
 
+    def test_dips_inside_a_wider_dimming_are_flagged_wide(self):
+        t, f, raw, s = stitched((40, 1000.), (41, 1030.))
+        phase = (t - 1001.) % 3.3
+        # A spot dims the star for most of a day every 3.3-day rotation; detrending leaves its core as a dip.
+        spotted = 1 - .01 * np.exp(-.5 * (np.minimum(phase, 3.3 - phase) / .3) ** 2)
+        result = hunt.analyze(t, f * spotted, raw * spotted, s)
+        strong = [d for d in result['dips'] if d['snr'] > 15 and not {'step', 'one-sided'} & set(d['flags'])]
+        self.assertTrue(strong and all('wide' in d['flags'] for d in strong), 'Rotation minima are troughs, not transits')
+        model = box(t, 1005.3, 6., 3000e-6)
+        transit = max(hunt.analyze(t, f * model, raw * model, s)['dips'], key=lambda d: d['snr'])
+        self.assertNotIn('wide', transit['flags'])
+        self.assertLess(abs(transit['trough'][0]), .2, 'Flat surroundings')
+
     def test_thirty_minute_sectors_are_searched(self):
         rng = np.random.default_rng(5)
         t = np.arange(1000., 1025., 30 / 1440)
@@ -213,6 +226,21 @@ class CampaignTests(unittest.TestCase):
         self.assertIsNone(hunt.next_target())
         self.assertEqual(hunt.next_target(now=time.time() + 8 * 86400), ('9', 'binaries'))
 
+    def test_a_new_version_searches_stars_with_dips_first_and_keeps_empty_ones(self):
+        old = hunt.SAME_SEARCH[0]
+        dip = {'id': 'x', 'mid_btjd': 1005.3, 'duration_hours': 6., 'depth_ppm': 3000., 'snr': 20., 'flags': [], 'category': 2, 'grouped': None}
+        for tic, campaign, dips in (('5', 'systems', []), ('9', 'binaries', []), ('7', 'binaries', [dip])):
+            hunt.save({'version': old, 'tic': tic, 'campaign': campaign, 'state': 'done', 'checked_at': time.time(), 'dips': dips})
+        hunt._write_state(last='systems')
+        self.assertEqual(hunt.next_target(), ('7', 'binaries'), 'A star with dips is searched again before brighter empty ones')
+        hunt._write_state(last='binaries')
+        self.assertEqual(hunt.next_target(), ('7', 'binaries'), 'Known systems has only an empty star, already searched')
+        self.assertEqual({c: v['searched'] for c, v in hunt.status(None)['campaigns'].items()}, {'systems': 1, 'binaries': 1})
+        hunt.save({'version': hunt.VERSION, 'tic': '7', 'campaign': 'binaries', 'state': 'done', 'checked_at': time.time(), 'dips': []})
+        self.assertIsNone(hunt.next_target())
+        self.assertEqual(hunt.status(None)['campaigns']['binaries']['searched'], 2)
+        self.assertEqual(hunt.listing(None, 'binaries')['items'], [], 'Older dips are not listed')
+
     def test_maintain_waits_for_reductions_and_survey_pause(self):
         class Manager:
             def __init__(self, blocked):
@@ -278,6 +306,22 @@ class KnownPeriodTests(CampaignTests):
         self.assertTrue(trains and all('TOI-100.01' in g['known'] for g in trains))
         members = [d for d in result['dips'] if d['group_id'] == trains[0]['id']]
         self.assertTrue(members and all('known-period' in d['flags'] and d['category'] == 3 for d in members))
+
+    def test_dips_a_catalogued_period_apart_are_that_planet_off_its_ephemeris(self):
+        signal = {'name': 'TOI-2556.01', 'kind': 'transit', 'period_days': 8.0149, 'epochs_btjd': [2966.96], 'duration_days': .19, 'depth_ppm': 4700}
+        dip = lambda mid, hours=4.5, depth=4.6e-3: {'mid_btjd': mid, 'duration_hours': hours, 'depth': depth, 'flags': []}
+        dips = [dip(2231.64), dip(2239.64), dip(2503.14), dip(2400.), dip(2511.16, depth=1e-3), dip(2519.17, hours=19.)]
+        self.assertEqual(hunt.known_spacing(dips, [signal]), {2231.64, 2239.64}, 'Only similar dips one or two periods apart')
+
+    def test_a_train_that_divides_a_catalogued_period_resolves_its_alias(self):
+        signal = {'name': 'TOI-4706.01', 'kind': 'transit', 'period_days': 735.982363, 'epochs_btjd': [1483.1146], 'epoch_error_days': .0012,
+                  'duration_days': .2204, 'depth_ppm': 9100}
+        group = {'best_period_days': 22.3032, 'dips': [3668.8546, 4271.0419], 'duration_hours': 3., 'depth_ppm': 10800}
+        self.assertEqual(hunt.known_periods(group, [signal]), (['TOI-4706.01'], {'TOI-4706.01': 33}))
+        shifted = {**group, 'dips': [3670.3546, 4272.5419]}
+        self.assertEqual(hunt.known_periods(shifted, [signal]), ([], {}), 'The catalogued transit must lie on the ephemeris')
+        self.assertEqual(hunt.known_periods({**group, 'best_period_days': 10.02}, [{**signal, 'period_days': 20.}]), (['TOI-4706.01'], {}),
+                         'Twice the period refines the timing')
 
     def test_flagged_dips_rank_after_clean_ones_whatever_their_group(self):
         self.assertEqual(hunt.category({'flags': ['near-gap']}, 'train'), 3)

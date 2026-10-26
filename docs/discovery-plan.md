@@ -78,10 +78,14 @@ candidate timing.
 - **Status:** live since `ab7d394`, running on the server since 26 Oct 10:52 UTC at about
   27 s per star (11,217 stars, about 3½ days). Results are versioned `hunt-3` since `e5ea877`:
   one group per dip, flagged groups ranked after clean ones, and binary-period harmonics hidden.
+  `hunt-4` (26 Oct evening) flags variability troughs ("part of a wider dimming") and known
+  planets off their catalogued ephemeris or at an aliased period. Detection is unchanged:
+  the 1,877 `hunt-3` stars without dips stay searched, and the 3,057 with dips are searched
+  again first (about 21 h). The review-list check that prompted it is in [hunt.md](hunt.md).
 - **Help wanted:**
   - Review dips as they appear.
   - Compare the binaries campaign with mono-cbp once it is assessed.
-  - Add the Kostov 2025 binaries, which TESS-EBs lacks, for example TIC 172900988.
+  - Kostov 2025 binaries: added by tinsarfal in `edbba3a`.
 - **Goal:** search TOI and planet hosts across all stitched sectors, with the
   known transits masked (`mask_known` exists in `science.py`). Report both
   periodic signals and single events.

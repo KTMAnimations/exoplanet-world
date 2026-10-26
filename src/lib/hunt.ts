@@ -12,6 +12,8 @@ export type HuntPeriod = { n: number; period_days: number; transits_seen: number
 export type HuntGroup = {
   id: string; kind: "train" | "pair"; fold: [number, number][]; dips: number[]; members: number[]; gap_days: number; depth_ppm: number; duration_hours: number; excluded: number;
   periods: HuntPeriod[]; shortest_checked_days: number; truncated: boolean; best_period_days: number; best_transits: number; known?: string[];
+  /** Catalogued period ÷ this period, for a catalogued period this train resolves as an alias. */
+  known_ratio?: Record<string, number>;
 };
 export type HuntDetail = HuntDip & {
   depth_error_ppm: number | null; sector: number | null; sap_ratio: number | null;
@@ -32,7 +34,7 @@ export const huntFlags: Record<string, string> = {
   "one-sided": "Baseline on one side only", "near-gap": "Near a data gap", "like-noise": "No stronger than this star's brightenings",
   asymmetric: "Asymmetric", noisy: "Scatter inside the dip", step: "Flux step", "not-in-sap": "Absent from SAP flux",
   "eclipse-depth": "Eclipse-deep", "binary-period": "Repeats at the binary period", "eclipse-phase": "At a masked eclipse phase",
-  "known-planet": "A known planet's transit", "known-period": "Matches a known planet's period",
+  "known-planet": "A known planet's transit", "known-period": "Matches a known planet's period", wide: "Part of a wider dimming",
 };
 export const huntReasons: Record<string, string> = { systematics: "Systematics", variability: "Variability", eclipse: "Eclipse", other: "Other" };
 export const huntKind = (dip: Pick<HuntDip, "category" | "grouped" | "members" | "period_days">) =>
