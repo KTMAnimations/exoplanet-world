@@ -7,7 +7,7 @@
 .detail td { padding-top: 0 !important; border-top: 0 !important; }
 .status { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12px; color: var(--muted); }
 .status[role=alert] { color: #9b3035; }
-.periods { display: grid; gap: 10px; padding: 14px 16px; border-radius: 9px; background: var(--soft); font-size: 12px; }
+.periods { display: grid; gap: 10px; min-width: 0; padding: 14px 16px; border-radius: 9px; background: var(--soft); font-size: 12px; }
 .periods p { margin: 0; color: #4b5560; line-height: 1.6; }
 .periods .warning { color: #8a5a12; }
 .periods table td { padding: 10px 12px; }

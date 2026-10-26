@@ -106,7 +106,7 @@ export function SecondLookReview({ initial, start, hasMore, tag, hidden, rules, 
 
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || busy) return;  // keys wait for a saving decision
       if (event.target instanceof Element && event.target.closest("input, select, textarea, [contenteditable=true]")) return;
       const key = event.key.toLowerCase();
       const open = current && !current.decision;
@@ -120,7 +120,7 @@ export function SecondLookReview({ initial, start, hasMore, tag, hidden, rules, 
     };
     window.addEventListener("keydown", press);
     return () => window.removeEventListener("keydown", press);
-  }, [current, dismissing, decide, step]);
+  }, [current, dismissing, decide, step, busy]);
 
   const position = `${Math.min(index + 1, queue.length)} of ${queue.length}${more ? "+" : ""}`;
   return <div className={local.review}>

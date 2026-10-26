@@ -145,7 +145,7 @@ export function HuntReview({ initial, start, hasMore, campaign, hidden, onExit }
   const step = useCallback((delta: number) => { setDismissing(false); setIndex(position => Math.max(0, Math.min(queue.length, position + delta))); }, [queue.length]);
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || busy) return;  // keys wait for a saving decision
       if (event.target instanceof Element && event.target.closest("input, select, textarea, [contenteditable=true]")) return;
       const key = event.key.toLowerCase();
       const open = current && !current.decision;
@@ -159,7 +159,7 @@ export function HuntReview({ initial, start, hasMore, campaign, hidden, onExit }
     };
     window.addEventListener("keydown", press);
     return () => window.removeEventListener("keydown", press);
-  }, [current, dismissing, decide, step]);
+  }, [current, dismissing, decide, step, busy]);
   const detail = current ? details[current.id] ?? null : null;
   return <div className={local.review}>
     <div className={local.reviewHead}>
@@ -266,7 +266,7 @@ export function GroupPeriods({ group }: { group: HuntGroup }) {
     : `Two dips ${days(group.gap_days)} apart: ${group.periods.length.toLocaleString()} of ${total.toLocaleString()} periods remain`;
   return <section className={followup.periods} aria-label="Possible periods">
     <p><strong>{title}</strong>{group.truncated ? ` · periods under ${days(group.shortest_checked_days)} not checked` : ""}{group.known?.length ? ` · matches ${group.known.join(", ")}` : ""}</p>
-    <table className={styles.table}>
+    <div className={styles.tableScroll}><table className={styles.table}>
       <thead><tr><th>Period</th><th>Dips seen</th><th>Duration fit</th><th>Next transit</th></tr></thead>
       <tbody>{shown.map(period => <tr key={period.n}>
         <td>{days(period.period_days)}<small>Gap ÷ {period.n}</small></td>
@@ -274,7 +274,7 @@ export function GroupPeriods({ group }: { group: HuntGroup }) {
         <td>{durationFit(period.duration_ratio ?? null)}</td>
         <td>{utcTime(period.next?.[0]?.mid_utc ?? null)}<small>BJD {period.next?.[0]?.mid_bjd_tdb.toFixed(4) ?? "—"}</small></td>
       </tr>)}</tbody>
-    </table>
+    </table></div>
     {group.periods.length > 8 && <button className="text-button" onClick={() => setAll(value => !value)}>{all ? "Show fewer" : `Show all ${group.periods.length}`}</button>}
   </section>;
 }
