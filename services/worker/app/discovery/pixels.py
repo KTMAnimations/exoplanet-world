@@ -20,12 +20,11 @@ def gaia_neighbors(star):
     ra, dec = float(star['ra']), float(star['dec'])
     if not np.isfinite(ra) or not np.isfinite(dec) or not 0 <= ra < 360 or not -90 <= dec <= 90:
         raise ArchiveError('Invalid target coordinates for source attribution.')
-    url = 'https://gea.esac.esa.int/tap-server/tap/sync'
     query = ('SELECT TOP 501 source_id,ra,dec,pmra,pmdec,ref_epoch,phot_g_mean_mag,phot_bp_mean_mag,phot_rp_mean_mag '
              'FROM gaiadr3.gaia_source WHERE 1=CONTAINS(POINT(\'ICRS\',ra,dec),'
              f'CIRCLE(\'ICRS\',{ra:.10f},{dec:.10f},0.05))')
     def load():
-        content = request_bytes(url, data={'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'csv', 'QUERY': query}, timeout=45, max_bytes=2 * 1024**2)
+        url, content = gaia_query(query, timeout=45, max_bytes=2 * 1024**2)
         reader = csv.DictReader(io.StringIO(content.decode('utf-8-sig')))
         if not {'source_id', 'ra', 'dec'}.issubset(reader.fieldnames or []):
             raise ArchiveError('Gaia returned an unexpected source table.')
@@ -44,6 +43,21 @@ def gaia_neighbors(star):
     return cached_json(f'gaia-source-v1-{ra:.7f}-{dec:.7f}', 30 * 86400, load)
 
 
+GAIA_TAP = ('https://gea.esac.esa.int/tap-server/tap/sync', 'https://gaia.ari.uni-heidelberg.de/tap/sync')
+
+
+def gaia_query(query, *, timeout=45, max_bytes=2 * 1024**2):
+    """ESA's Gaia archive, then the ARI Heidelberg mirror of the same DR3 tables."""
+    failure = None
+    for url in GAIA_TAP:
+        try:
+            return url, request_bytes(url, data={'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'csv', 'QUERY': query},
+                                      timeout=timeout, max_bytes=max_bytes)
+        except ArchiveError as exc:
+            failure = exc
+    raise failure
+
+
 def gaia_identity(star):
     """Resolve only a one-to-one official DR2/DR3 neighborhood association.
 
@@ -59,13 +73,12 @@ def gaia_identity(star):
     source_id = str(star.get('gaia_id') or '')
     if star.get('gaia_release') != 'Gaia DR2' or not source_id.isdigit():
         return {'status': 'unresolved', 'reason': 'No declared DR2 or DR3 source identity'}
-    url = 'https://gea.esac.esa.int/tap-server/tap/sync'
     def load():
         evidence = []
         def query(column, identifier):
             adql = ('SELECT TOP 21 dr2_source_id,dr3_source_id,angular_distance,magnitude_difference,proper_motion_propagation '
                     f'FROM gaiadr3.dr2_neighbourhood WHERE {column}={identifier}')
-            raw = request_bytes(url, data={'REQUEST':'doQuery','LANG':'ADQL','FORMAT':'csv','QUERY':adql}, timeout=30, max_bytes=128*1024)
+            url, raw = gaia_query(adql, timeout=30, max_bytes=128*1024)
             reader = csv.DictReader(io.StringIO(raw.decode('utf-8-sig')))
             if not {'dr2_source_id','dr3_source_id'}.issubset(reader.fieldnames or []):
                 raise ArchiveError('Gaia returned an unexpected DR2/DR3 association table')

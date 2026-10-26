@@ -23,7 +23,15 @@ export type Investigation = {
   history: { job_id: string; at: number }[]; job?: DiscoveryJob & { investigation?: InvestigationReport };
 };
 export type InvestigationCandidate = { name: string; tic: string; disposition: string; period_days: number | null; duration_hours: number | null; missing: string[] };
-export type Investigations = { items: Investigation[]; page: number; has_more: boolean; enabled: boolean };
+export type InvestigationGroup = "ready" | "followup" | "active" | "known";
+export type Investigations = { items: Investigation[]; page: number; has_more: boolean; enabled: boolean; total?: number; counts?: Record<InvestigationGroup, number> };
+export type Result = "pass" | "concern" | "followup" | "known" | "open";
+/** The word shown for a check's status, and its color class. */
+export function checkResult(status: string): [string, Result] {
+  return ({ clear: ["Pass", "pass"], concern: ["Concern", "concern"], known: ["Known planet", "known"], available: ["Frames found", "pass"],
+    unavailable: ["Unavailable", "open"], none: ["None", "open"] } as Record<string, [string, Result]>)[status] ?? ["Not checked", "open"];
+}
+export const stateResult = (state: InvestigationState): Result => state === "ready" ? "pass" : state === "needs_followup" ? "followup" : state === "reported" ? "known" : "open";
 export const investigationState = (state: InvestigationState) => ({ queued: "Queued", running: "Investigating", paused: "Paused", ready: "Ready for review", needs_followup: "Needs follow-up", reported: "Previously reported" })[state];
 export const investigationOrigin = (kind: string) => ({ unmatched: "No catalog match", unresolved: "Known candidate", confirmed: "Known planet", rejected: "Reported false positive" })[kind] ?? "Catalog checks incomplete";
 export function investigationActivity(item: Investigation, enabled: boolean) {
@@ -31,7 +39,7 @@ export function investigationActivity(item: Investigation, enabled: boolean) {
   if (!enabled || item.pause_reason === "inactive") return "Paused";
   if (item.wait_reason === "retry") return "Retry scheduled";
   if (item.wait_reason === "storage" || item.pause_reason === "storage") return "Waiting for storage";
-  if (item.wait_reason === "observations" || item.pause_reason === "observations") return "Waiting for observation processing";
-  if (item.wait_reason === "worker") return "Waiting for current search";
+  if (item.wait_reason === "observations" || item.pause_reason === "observations") return "Waiting for reductions";
+  if (item.wait_reason === "worker") return "Queued";
   return investigationState(item.state);
 }

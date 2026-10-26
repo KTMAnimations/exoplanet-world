@@ -296,7 +296,10 @@ class InvestigationTests(unittest.TestCase):
         record = inv.read(self.a, record['id'])
         self.assertEqual(record['pause_reason'], 'storage')
         self.assertEqual(record['attempts'], 0)
+        self.assertEqual(inv.public_record(self.manager, self.a, record)['wait_reason'], 'storage')
         record['retry_at'] = 0; atomic_json(inv.path_for(self.a, record['id']), record)
+        self.assertNotEqual(inv.public_record(self.manager, self.a, record).get('wait_reason'), 'storage',
+                            'A storage wait ends at its retry time')
         self.assertTrue(inv.maintain(self.manager))
         record = inv.read(self.a, record['id'])
         self.assertIsNone(record['pause_reason'])
@@ -320,6 +323,39 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(result['status'], 'unavailable')
         self.assertEqual(result['input_failures'], [{'sector': 1, 'reason': 'Archive unavailable'}])
         self.assertTrue(summarize(self.result, self.candidate, result, {'status': 'not_evaluated'})['retryable'])
+
+    def test_listing_groups_states_and_shows_results_first(self):
+        queued = inv.create(self.manager, self.a, self.seed()['id'], '123', 1)
+        ready = inv.create(self.manager, self.a, self.seed(shared=False)['id'], '123', 1)
+        stored = inv.read(self.a, ready['id']); stored['state'] = 'ready'
+        atomic_json(inv.path_for(self.a, ready['id']), stored)
+        listing = inv.listing(self.manager, self.a)
+        self.assertEqual([item['id'] for item in listing['items']], [ready['id'], queued['id']])
+        self.assertEqual((listing['counts'], listing['total']), ({'ready': 1, 'followup': 0, 'active': 1, 'known': 0}, 2))
+        self.assertEqual([item['id'] for item in self.client.get(self.url(suffix='?group=active')).json()['items']], [queued['id']])
+        self.assertEqual(self.client.get(self.url(suffix='?group=other')).status_code, 422)
+
+    def test_oversized_cutouts_try_other_sectors_and_are_not_retried(self):
+        from leo_vetter import pixel
+        from types import SimpleNamespace
+        image_class = pixel.tessDiffImage.tessDiffImage
+        requested = []
+        def upstream_continue(star, sectors, **kwargs):
+            requested.append((list(sectors), kwargs.get('max_sectors')))
+            for sector in sectors:
+                try:
+                    image_class.make_ffi_difference_image(SimpleNamespace(ticData={'sector': sector}))
+                except ValueError:
+                    pass
+            return None, [], [], []
+        result = {**self.result, 'star': {'ra': 12., 'dec': 10.},
+                  'products': [{'sector': s, 'pipeline': 'SPOC', 'sha256': 'x'} for s in (98, 97, 70)]}
+        with patch.object(image_class, 'make_ffi_difference_image', side_effect=ArchiveError('This archive product exceeds the discovery download budget.')), \
+                patch.object(pixel, 'multisector_images', side_effect=upstream_continue):
+            checked = source_check(Path(self.tmp.name), result, self.candidate, lambda *a: None)
+        self.assertEqual(requested, [([98, 97, 70], 2)], 'Later sectors stand in for failed ones')
+        self.assertEqual((checked['status'], checked['finding']), ('not_evaluated', 'Image cutouts too large to check.'))
+        self.assertFalse(summarize(self.result, self.candidate, checked, {'status': 'not_evaluated'})['retryable'])
 
     def test_retry_wait_and_worker_wait_are_distinct_without_mutating_record(self):
         import time
@@ -514,16 +550,20 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(active['attempts'], 1)
         self.assertEqual(self.manager.read(self.a, active['job_id'])['operation'], 'investigate')
 
-    def test_full_pool_queue_leaves_investigation_pending_without_consuming_attempt(self):
-        parent = self.seed()
-        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+    def test_requested_investigations_start_behind_a_survey_backlog_and_automatic_ones_wait(self):
+        import os
+        automatic = inv.create(self.manager, self.a, self.seed()['id'], '123', 1)
+        stored = inv.read(self.a, automatic['id']); stored['automatic'] = True
+        atomic_json(inv.path_for(self.a, automatic['id']), stored)
+        os.utime(inv.path_for(self.a, automatic['id']), (1, 1))  # Older, so first by age alone.
+        requested = inv.create(self.manager, self.a, self.seed(shared=False)['id'], '123', 1)
         for target in range(max(12, self.manager.worker_count * 4)):
             self.manager.create(SHARED_OWNER, {'targets': [str(1000 + target)], 'shared': True})
         survey.control(self.manager, self.a, 'start')
-        self.assertFalse(inv.maintain(self.manager))
-        pending = inv.read(self.a, record['id'])
-        self.assertEqual(pending['attempts'], 0)
-        self.assertFalse(pending.get('job_id'))
+        self.assertTrue(inv.maintain(self.manager))
+        self.assertEqual(inv.read(self.a, requested['id'])['attempts'], 1)
+        self.assertEqual(inv.read(self.a, automatic['id'])['attempts'], 0, 'Automatic investigations wait for the backlog')
+        self.assertFalse(inv.maintain(self.manager), 'Investigations still run one at a time')
 
     def test_index_cursor_revisits_updated_terminal_jobs_and_ignores_render_copies(self):
         result = copy.deepcopy(self.result)

@@ -59,6 +59,22 @@ class Fixture(unittest.TestCase):
         self.tmp.cleanup()
 
 
+class GaiaTests(unittest.TestCase):
+    def test_gaia_queries_fall_back_to_the_ari_mirror(self):
+        from app.discovery import pixels
+        calls = []
+        def fetch(url, **kwargs):
+            calls.append(url)
+            if 'esac' in url:
+                raise ArchiveError('gea.esac.esa.int request failed (HTTP 401).')
+            return b'source_id\n1\n'
+        with patch.object(pixels, 'request_bytes', side_effect=fetch):
+            self.assertEqual(pixels.gaia_query('SELECT 1'), ('https://gaia.ari.uni-heidelberg.de/tap/sync', b'source_id\n1\n'))
+        self.assertEqual(len(calls), 2)
+        with patch.object(pixels, 'request_bytes', side_effect=ArchiveError('down')), self.assertRaisesRegex(ArchiveError, 'down'):
+            pixels.gaia_query('SELECT 1')
+
+
 class TimingTests(unittest.TestCase):
     def test_ephemeris_prefers_a_joint_fit_then_published_errors(self):
         joint = {'followup': {'joint': {'signals': [{'rank': 1, 'status': 'refined', 'best': {
@@ -101,8 +117,9 @@ class TimingTests(unittest.TestCase):
 class NearbyTests(Fixture):
     def nearby(self, rows=GAIA, identity=None, depth=1e-3):
         identity = identity if identity is not None else {'status': 'matched', 'gaia_dr3_id': '1', 'method': 'official'}
+        quality = b'source_id,ruwe,non_single_star,ipd_frac_multi_peak,phot_variable_flag\n1,2.1,0,0,NOT_AVAILABLE\n'
         with patch('app.discovery.pixels.gaia_neighbors', return_value=gaia(rows)), patch('app.discovery.pixels.gaia_identity', return_value=identity), \
-                patch.object(ac, 'tap', return_value=[{'ruwe': '2.1', 'non_single_star': '0', 'ipd_frac_multi_peak': '0', 'phot_variable_flag': 'NOT_AVAILABLE'}]):
+                patch('app.discovery.pixels.gaia_query', return_value=('https://gaia.test', quality)):
             return ac.nearby_stars(STAR, depth, self.evidence)
 
     def test_stars_bright_enough_to_cause_the_depth(self):
@@ -158,7 +175,7 @@ class VariableTests(Fixture):
 class PhotometryTests(Fixture):
     def neighbors(self):
         with patch('app.discovery.pixels.gaia_neighbors', return_value=gaia()), patch('app.discovery.pixels.gaia_identity', return_value={'gaia_dr3_id': '1'}), \
-                patch.object(ac, 'tap', return_value=[]):
+                patch('app.discovery.pixels.gaia_query', side_effect=ArchiveError('Gaia unavailable')):
             return ac.nearby_stars(STAR, 1e-3, self.evidence)
 
     def test_ztf_finds_the_eclipsing_neighbor(self):
@@ -300,8 +317,12 @@ class SummaryTests(unittest.TestCase):
         report = summarize(result, candidate, pixels, validation, concern)
         self.assertEqual((report['state'], report['issue']), ('needs_followup', 'A neighbor dims.'))
         self.assertEqual([c['key'] for c in report['checks']][:4], ['catalog', 'flux', 'pixels', 'nearby'])
+        self.assertNotIn('validation', [c['key'] for c in report['checks']], 'An unrun validation is not a check row')
+        concern = {**candidate, 'vetting': {'status': 'concern', 'checks': [{'status': 'concern', 'description': 'Odd and even depths differ'}]}}
+        self.assertEqual(next(c for c in summarize(result, concern, pixels, validation)['checks'] if c['key'] == 'flux')['finding'], 'Odd and even depths differ')
         unavailable = {'rows': [{'key': 'lco', 'label': 'LCO archive', 'status': 'unavailable', 'finding': 'LCO archive unavailable.'}]}
         report = summarize(result, candidate, pixels, validation, unavailable)
+        self.assertEqual(report['retry_reason'], 'LCO archive unavailable.', 'A retry names what it waits for')
         self.assertEqual((report['state'], report['retryable'], report['retry_kind']), ('ready', True, 'checks'),
                          'An archive outage is retried a bounded number of times and never hides other evidence')
 

@@ -295,7 +295,8 @@ class GaiaIdentityTests(unittest.TestCase):
         one=self.header+b'111,222,12,.01,true\n'
         split=self.header+b'111,222,12,.01,true\n111,333,20,.02,true\n'
         merged=self.header+b'111,222,12,.01,true\n333,222,20,.02,true\n'
-        for responses in ([split],[one,merged],[ArchiveError('unavailable')]):
+        # An outage means both the ESA archive and the ARI mirror fail.
+        for responses in ([split],[one,merged],[ArchiveError('unavailable')]*2):
             with patch('app.discovery.pixels.cached_json',side_effect=lambda key,ttl,loader:loader()), patch('app.discovery.pixels.request_bytes',side_effect=responses):
                 identity=gaia_identity(self.star)
             self.assertEqual(identity['status'],'unresolved')

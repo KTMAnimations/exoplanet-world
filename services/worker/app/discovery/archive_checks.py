@@ -200,7 +200,10 @@ def nearby_stars(star, depth, evidence):
         query = ('SELECT source_id,ruwe,non_single_star,ipd_frac_multi_peak,phot_variable_flag FROM gaiadr3.gaia_source '
                  f'WHERE source_id={int(target["source_id"])}')
         try:
-            details = tap(evidence, 'gaia-target', GAIA_TAP, query, timeout=30)
+            from .pixels import gaia_query
+            url, content = gaia_query(query, timeout=30, max_bytes=64 * 1024)
+            evidence.save('gaia-target.csv', content, url=url, query=query)
+            details = list(csv.DictReader(io.StringIO(content.decode('utf-8-sig'))))
             if details:
                 target_info.update(ruwe=number(details[0].get('ruwe')), non_single_star=number(details[0].get('non_single_star')),
                                    ipd_frac_multi_peak=number(details[0].get('ipd_frac_multi_peak')),

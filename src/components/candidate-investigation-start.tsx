@@ -10,7 +10,6 @@ import styles from "./discovery.module.css";
 export function CandidateInvestigationStart() {
   const router = useRouter();
   const [name, setName] = useState("");
-  const [open, setOpen] = useState(false);
   const [choices, setChoices] = useState<InvestigationCandidate[]>([]);
   const [selected, setSelected] = useState("");
   const [observation, setObservation] = useState<string | null>(null);
@@ -31,22 +30,20 @@ export function CandidateInvestigationStart() {
     const timer = setTimeout(() => {
       const query = new URLSearchParams(window.location.search);
       const initial = query.get("candidate")?.slice(0, 80);
-      if (initial) { setName(initial); setObservation(query.get("observation")); setOpen(true); void load(initial); }
+      if (initial) { setName(initial); setObservation(query.get("observation")); void load(initial); }
     }, 0);
     return () => { clearTimeout(timer); invalidate(); };
   }, [load, invalidate]);
   const candidate = choices.find(choice => choice.name === selected);
-  return <details className={styles.candidateStart} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>Investigate a TOI</summary>
+  return <section className={styles.candidateStart} aria-label="Investigate a TOI or TIC">
     <form className={styles.candidateForm} onSubmit={event => { event.preventDefault(); void load(name); }}>
-      <label>TOI or TIC<input required maxLength={80} placeholder="TOI-7094.01" value={name} disabled={starting} onChange={event => {
+      <input required maxLength={80} aria-label="TOI or TIC" placeholder="TOI-7094.01 or TIC 123456789" value={name} disabled={starting} onChange={event => {
         generation.current++; setLoading(false); setName(event.target.value); setChoices([]); setSelected(""); setError(""); setObservation(null);
-      }} /></label>
-      <button className="secondary-button" disabled={loading || starting || name.trim().length < 3}>{loading && <LoaderCircle size={14} className="spin" />}Find candidate</button>
+      }} />
+      <button className="secondary-button" disabled={loading || starting || name.trim().length < 3}>{loading && <LoaderCircle size={14} className="spin" />}Find</button>
     </form>
-    {choices.length > 1 && <label>Candidate<select aria-label="Candidate to investigate" value={selected} disabled={starting} onChange={event => setSelected(event.target.value)}><option value="">Choose the exact candidate</option>{choices.map(choice => <option key={choice.name} value={choice.name}>{choice.name} · TIC {choice.tic}</option>)}</select></label>}
-    {candidate && <div className={styles.candidateChoice}><p><strong>{candidate.name}</strong> · TIC {candidate.tic}{candidate.period_days != null && <> · {candidate.period_days.toFixed(5)} days</>}</p>
-      {candidate.missing.length > 0 && <p className={styles.caption}>Published transit timing is incomplete. The report will show which checks need more information.</p>}
+    {choices.length > 1 && <select aria-label="Candidate to investigate" value={selected} disabled={starting} onChange={event => setSelected(event.target.value)}><option value="">Choose a candidate</option>{choices.map(choice => <option key={choice.name} value={choice.name}>{choice.name} · TIC {choice.tic}</option>)}</select>}
+    {candidate && <div className={styles.candidateChoice}><p><strong>{candidate.name}</strong> · TIC {candidate.tic}{candidate.period_days != null && <> · {candidate.period_days.toFixed(5)} d</>}{candidate.missing.length > 0 && <> · timing incomplete</>}</p>
       <button className="primary-button" disabled={starting || loading} onClick={async () => {
         setStarting(true); setError("");
         try {
@@ -54,8 +51,8 @@ export function CandidateInvestigationStart() {
           router.push(`/investigations/${item.id}`);
         } catch (reason) { setError(discoveryErrorText(reason)); }
         finally { setStarting(false); }
-      }}>{starting && <LoaderCircle size={14} className="spin" />}{starting ? "Starting…" : "Start investigation"}</button>
+      }}>{starting && <LoaderCircle size={14} className="spin" />}{starting ? "Starting…" : "Investigate"}</button>
     </div>}
     {error && <p className={styles.error} role="alert">{error}</p>}
-  </details>;
+  </section>;
 }

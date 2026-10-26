@@ -50,11 +50,12 @@ def summarize(result, candidate, pixels, validation, archive=None):
                     f'{", ".join(missing_catalogs)} unchecked' if missing_catalogs else
                     'Catalog checks incomplete' if not catalog_complete else 'Known candidate' if kind == 'unresolved' else 'No catalog match'},
         {'key': 'flux', 'label': 'Transit checks', 'status': vet.get('status', 'not_evaluated'),
-         'finding': 'Passed' if vet.get('status') == 'clear' else 'Concern found' if vet.get('status') == 'concern' else 'Stellar properties missing' if vet.get('missing_stellar') else 'More evidence needed'},
+         'finding': 'Passed' if vet.get('status') == 'clear' else
+                    '; '.join(c['description'] for c in vet.get('checks', []) if c.get('status') == 'concern') or 'Concern found'
+                    if vet.get('status') == 'concern' else 'Stellar properties missing' if vet.get('missing_stellar') else 'More evidence needed'},
         {'key': 'pixels', 'label': 'Signal location', 'status': pixels['status'], 'finding': pixels['finding']},
         {'key': 'timing', 'label': 'Other observations', 'status': 'clear' if joint and joint['status'] == 'refined' else 'not_evaluated',
          'finding': 'Period refined' if joint and joint['status'] == 'refined' else 'Period remains ambiguous' if joint and joint['status'] == 'ambiguous' else 'More observations needed'},
-        {'key': 'validation', 'label': 'Planet validation', 'status': validation['status'], 'finding': validation.get('reason', 'Not evaluated')},
     ]
     archive_rows = (archive or {}).get('rows', [])
     rows[3:3] = archive_rows
@@ -97,7 +98,9 @@ def summarize(result, candidate, pixels, validation, archive=None):
     transient_catalog = (bool(missing) and all(c.get('failure_kind') == 'service' for c in missing)
                          and pixels['status'] != 'unavailable'
                          and not result.get('investigation_flux_repair', {}).get('retryable', False))
+    unavailable = next((row['finding'] for row in rows if row['status'] == 'unavailable'), None)
     return {'state': 'reported' if kind in {'confirmed', 'rejected'} else 'ready' if ready else 'needs_followup', 'issue': issue, 'checks': rows,
+            'retry_reason': unavailable or (catalog_issue if not catalog_complete else None),
             'catalog_class': kind, 'novelty_verified': False, 'planet_validated': False,
             'retry_kind': 'catalog' if transient_catalog else 'checks',
             'retry_at': max((c.get('retry_at') or 0 for c in missing), default=0),
@@ -166,7 +169,8 @@ def source_check(directory, result, candidate, progress):
     star = result.get('star', {})
     if any(star.get(k) is None or not math.isfinite(star[k]) for k in ('ra', 'dec')):
         return {'status': 'unavailable', 'finding': 'Stellar coordinates unavailable.'}
-    sectors = list(dict.fromkeys(p['sector'] for p in result['products']))[:2]
+    # LEO stops after two measured sectors; later ones stand in for any that fail.
+    sectors = list(dict.fromkeys(p['sector'] for p in result['products']))
     star_data = pixel.star_dict(int(result['tic']), star['ra'], star['dec'])
     star_data['planetData'] = [pixel.planet_dict(int(result['tic']), candidate['rank'], candidate['period_days'], candidate['epoch_btjd'], candidate['duration_hours'] / 24)]
     retained = directory / 'pixel-evidence'
@@ -261,8 +265,11 @@ def source_check(directory, result, candidate, progress):
               'method': 'LEO-Vetter multisector_images / transit-diffImage PRF centroid; unchanged LEO offset threshold',
               'limitations': ['At most two sectors and 21 × 21 pixel cutouts.', 'A passing centroid test does not rule out unresolved blends.', 'No survey-specific completeness calibration.']}
     if not centroids:
-        return {**common, 'status': 'unavailable' if failures else 'not_evaluated',
-                'finding': 'Source checks unavailable.' if failures else 'Transit source could not be located.'}
+        # An oversized cutout fails identically on every retry.
+        oversized = bool(failures) and all('budget' in failure['reason'] for failure in failures)
+        return {**common, 'status': 'unavailable' if failures and not oversized else 'not_evaluated',
+                'finding': 'Image cutouts too large to check.' if oversized else
+                           'Source checks unavailable.' if failures else 'Transit source could not be located.'}
     # Store package-produced arrays/catalogues as JSON/NPZ, never deserialize any
     # externally supplied pickle. Upstream's local intermediate pickles are removed.
     for sector, payload in zip(good_sectors, data):

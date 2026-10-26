@@ -228,7 +228,8 @@ class DiscoveryManager:
             # wait on foreground reductions. Existing initial jobs use the reserve.
             if remote_slots and not local_search(request):
                 queue_limit -= max(0, remote_slots * 2 - local_search_count())
-            if ledger.job_count(active=True) >= queue_limit and not request.get('cache_rebuild_of'):
+            # Investigations are admitted one at a time by their own scheduler.
+            if ledger.job_count(active=True) >= queue_limit and not request.get('cache_rebuild_of') and request.get('operation') != 'investigate':
                 raise QueueFull("The discovery queue is full. Try again shortly.")
             if not request.get('survey') and not request.get('parent_job') and ledger.job_count(owner, manual=True) >= 200:
                 raise ValueError("Your discovery library is full. Export and delete an old search first.")

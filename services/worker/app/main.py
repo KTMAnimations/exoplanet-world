@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager, suppress, ExitStack
 import json
 import secrets
 import shutil
+import sqlite3
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -111,6 +112,16 @@ app = FastAPI(
     docs_url=None,
     redoc_url=None,
 )
+
+
+@app.exception_handler(sqlite3.OperationalError)
+async def busy_database(request: Request, exc: sqlite3.OperationalError):
+    # A ledger writer can hold its lock past the 15 s busy timeout. The request
+    # rolled back and is safe to repeat, so answer as temporarily unavailable.
+    if "locked" not in str(exc):
+        raise exc
+    logging.warning("Database busy for %s %s", request.method, request.url.path)
+    return JSONResponse({"detail": "Busy. Retry shortly."}, status_code=503, headers={"Retry-After": "5"})
 
 store = JobStore()
 executor = ThreadPoolExecutor(

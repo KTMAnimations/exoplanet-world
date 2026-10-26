@@ -152,9 +152,10 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
         return execute(lambda: second_look.decide(manager, owner, signal_id, request.action, request.reason, request.notes))
 
     @api.get('/investigations')
-    def investigations(owner: UUID, page: int = Query(default=1, ge=1, le=100000)):
+    def investigations(owner: UUID, page: int = Query(default=1, ge=1, le=100000),
+                       group: Literal['ready', 'followup', 'active', 'known'] | None = None):
         from .investigations import listing
-        return execute(lambda: listing(manager, owner, page))
+        return execute(lambda: listing(manager, owner, page, group))
 
     @api.post('/investigations')
     def investigate(owner: UUID, request: InvestigationRequest):

@@ -109,10 +109,11 @@ def delete_catalog(manager, owner, investigation_id):
 def public_record(manager, owner, record, detail=False):
     record = dict(record)
     record['removed'] = removal_path(owner, record['id']).exists()
-    job = None
+    job = current = None
     display_job = record.get('job_id')
     if display_job:
         job = manager.status(owner, display_job, detail=detail)
+        current = job
         if record.get('job_id') and job['state'] in ACTIVE:
             record.update(state=job['state'], progress=job['progress'], message=job['message'], pause_reason=job.get('pause_reason'))
     # Keep the last completed report visible while the next attempt is queued,
@@ -130,7 +131,11 @@ def public_record(manager, owner, record, detail=False):
     if display_job:
         record['evidence_job'] = display_job
     if record['state'] in ACTIVE:
-        if record.get('pause_reason') == 'storage':
+        # A storage wait ends at its retry time; the label must not outlive it.
+        storage = (record.get('pause_reason') == 'storage'
+                   and (record.get('retry_at', 0) > time.time() or (current or {}).get('state') == 'paused'
+                        or (current or {}).get('capacity_retry_at', 0) > time.time()))
+        if storage:
             record['wait_reason'] = 'storage'
         elif record['state'] == 'queued' and not record.get('job_id') and record.get('retry_at', 0) > time.time():
             record['wait_reason'] = 'retry'
@@ -156,14 +161,23 @@ def public_record(manager, owner, record, detail=False):
     return record
 
 
-def listing(manager, owner, page=1):
+GROUPS = {'ready': {'ready'}, 'followup': {'needs_followup'}, 'active': ACTIVE, 'known': {'reported'}}
+ORDER = {'ready': 0, 'needs_followup': 1, 'running': 2, 'paused': 3, 'queued': 4, 'reported': 5}
+
+
+def listing(manager, owner, page=1, group=None):
     from .survey import enabled
     with manager.lock:
-        rows = sorted((r for r in visible(owner) if not removal_path(owner, r['id']).exists()),
-                      key=lambda r: (r['state'] not in ACTIVE, -r['updated_at']))
+        rows = [r for r in visible(owner) if not removal_path(owner, r['id']).exists()]
+        counts = {name: sum(1 for r in rows if r['state'] in states) for name, states in GROUPS.items()}
+        total = len(rows)
+        if group:
+            rows = [r for r in rows if r['state'] in GROUPS[group]]
+        # Results first, then work in progress; newest first within each.
+        rows.sort(key=lambda r: (ORDER.get(r['state'], 6), -r['updated_at']))
         start = (page - 1) * 20
         return {'items': [public_record(manager, owner, row) for row in rows[start:start + 20]],
-                'page': page, 'has_more': start + 20 < len(rows), 'enabled': enabled()}
+                'page': page, 'has_more': start + 20 < len(rows), 'enabled': enabled(), 'counts': counts, 'total': total}
 
 
 def source_result(manager, owner, job_id, tic):
@@ -359,7 +373,8 @@ def maintain(manager):
                     external_wait = report.get('retryable') and report.get('retry_kind') == 'catalog'
                     needs_retry = external_wait or (not report or report.get('retryable', False)) and record['attempts'] < 3
                     record.update(state='queued' if stale or needs_retry else report.get('state', 'needs_followup'),
-                                  message='Queued' if stale else report.get('issue', 'Checks could not finish. Contact support.'),
+                                  message='Queued' if stale else (report.get('retry_reason') if needs_retry else None)
+                                          or report.get('issue', 'Checks could not finish. Contact support.'),
                                   catalog_class=report.get('catalog_class', record['catalog_class']),
                                   progress=100, updated_at=time.time(),
                                   retry_at=0 if stale else max(time.time() + 3600, report.get('retry_at', 0)) if needs_retry else 0)
@@ -369,13 +384,15 @@ def maintain(manager):
                     if stale or needs_retry:
                         record['job_id'] = None
                     atomic_json(path, record)
-        if (manager.stopping.is_set() or not enabled()
-                or ledger.jobs(operation='investigate', state=ACTIVE, limit=1)
-                or ledger.job_count(active=True) >= max(12, manager.worker_count * 4)):
+        if manager.stopping.is_set() or not enabled() or ledger.jobs(operation='investigate', state=ACTIVE, limit=1):
             return False
-        for path in sorted(paths, key=lambda p: p.stat().st_mtime):
-            record = json.loads(path.read_text())
-            if record.get('deleting'):
+        # Investigations run one at a time. A requested one starts even behind a
+        # survey backlog; automatic survey investigations wait for it to clear.
+        backlog = ledger.job_count(active=True) >= max(12, manager.worker_count * 4)
+        records = sorted(((json.loads(path.read_text()), path) for path in paths),
+                         key=lambda item: (bool(item[0].get('automatic')), item[1].stat().st_mtime))
+        for record, path in records:
+            if record.get('deleting') or (backlog and record.get('automatic')):
                 continue
             owner = SHARED_OWNER if record['shared'] else path.parents[1].name
             # Retry incomplete reports once under repaired pipeline logic,

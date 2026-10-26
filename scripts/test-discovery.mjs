@@ -163,8 +163,8 @@ test("investigation status distinguishes retry backoff from waiting for work", (
   const item = { state: "queued", message: "CTOI catalog unavailable." };
   assert.equal(investigationActivity({ ...item, wait_reason: "retry" }, true), "Retry scheduled");
   assert.equal(investigationActivity({ ...item, wait_reason: "retry" }, false), "Paused");
-  assert.equal(investigationActivity({ ...item, wait_reason: "observations" }, true), "Waiting for observation processing");
-  assert.equal(investigationActivity({ ...item, wait_reason: "worker" }, true), "Waiting for current search");
+  assert.equal(investigationActivity({ ...item, wait_reason: "observations" }, true), "Waiting for reductions");
+  assert.equal(investigationActivity({ ...item, wait_reason: "worker" }, true), "Queued");
   assert.equal(investigationActivity({ ...item, pause_reason: "storage" }, true), "Waiting for storage");
   assert.equal(investigationActivity({ ...item, state: "running" }, true), "Investigating");
   assert.equal(investigationActivity({ ...item, state: "ready" }, false), "Ready for review");
