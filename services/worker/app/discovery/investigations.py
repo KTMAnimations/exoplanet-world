@@ -138,6 +138,8 @@ def public_record(manager, owner, record, detail=False):
                         or (current or {}).get('capacity_retry_at', 0) > time.time()))
         if storage:
             record['wait_reason'] = 'storage'
+        elif record.get('pause_reason') == 'queue' and record.get('retry_at', 0) > time.time():
+            record['wait_reason'] = 'worker'
         elif record['state'] == 'queued' and not record.get('job_id') and record.get('retry_at', 0) > time.time():
             record['wait_reason'] = 'retry'
         elif manager.blocked_by_observations or record.get('pause_reason') == 'observations':
@@ -442,8 +444,13 @@ def maintain(manager):
                     'investigation_version': INVESTIGATION_VERSION,
                     'parent_job': record['parent_job']})
             except CapacityError as exc:
-                logging.warning('Investigation %s waiting for storage: %s', record['id'], exc)
-                record.update(pause_reason='storage', message='Waiting for storage space', retry_at=time.time() + 300)
+                from .retention import DetailsPending
+                # A full details queue is ordinary queueing, not a storage fault needing support.
+                reason = 'queue' if isinstance(exc, DetailsPending) else 'storage'
+                if record.get('pause_reason') != reason:  # once per wait, not on every retry
+                    logging.warning('Investigation %s waiting (%s): %s', record['id'], reason, exc)
+                record.update(pause_reason=reason, message='Queued' if reason == 'queue' else 'Waiting for storage space',
+                              retry_at=time.time() + 300)
                 atomic_json(path, record)
                 return False
             record.update(job_id=job['id'], attempts=record['attempts'] + 1, updated_at=time.time(), pause_reason=None, retry_at=0,

@@ -306,6 +306,22 @@ class InvestigationTests(unittest.TestCase):
         self.assertIsNone(record['pause_reason'])
         self.assertEqual(record['attempts'], 1)
 
+    def test_a_full_details_queue_is_queueing_not_a_storage_fault(self):
+        from app.discovery.retention import DetailsPending
+        parent = self.seed(); survey.control(self.manager, self.a, 'start')
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        with patch.object(self.manager, 'create', side_effect=DetailsPending('The details queue is full. Try again shortly.')), \
+                self.assertLogs(level='WARNING') as logs:
+            self.assertFalse(inv.maintain(self.manager))
+            saved = inv.read(self.a, record['id']); saved['retry_at'] = 0
+            atomic_json(inv.path_for(self.a, record['id']), saved)
+            self.assertFalse(inv.maintain(self.manager))
+        self.assertEqual(len(logs.records), 1, 'Logged once per wait, not on every retry')
+        record = inv.read(self.a, record['id'])
+        self.assertEqual((record['pause_reason'], record['message'], record['attempts']), ('queue', 'Queued', 0))
+        self.assertEqual(inv.public_record(self.manager, self.a, record)['wait_reason'], 'worker',
+                         'Shown as queued, without a storage warning or support link')
+
     def test_archive_errors_caught_by_leo_remain_retryable(self):
         from leo_vetter import pixel
         from astroquery.mast import Catalogs

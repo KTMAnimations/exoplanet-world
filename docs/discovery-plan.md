@@ -119,5 +119,14 @@ candidate timing.
   - Search detail loads a 677 KB payload.
   - Occasional transient storage waits (CapacityError) are now logged at warning
     level.
+- Investigations backlog, 26 Oct about 09:10 UTC: 511 shared automatic
+  investigations of survey candidates are queued behind a full details queue
+  (`DetailsPending`).
+  - These used to show "Waiting for storage" with a support link, and logged a
+    warning on every 300 s retry.
+  - They now show as Queued (`pause_reason='queue'`) and log once per wait, in
+    `investigations.maintain`.
+  - tinsarfal: check whether this backlog size is intended for the covariance
+    alerts.
 - Rubin: the RSP token is not on the server yet. The user has to run the command
   themselves.
