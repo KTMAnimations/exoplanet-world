@@ -442,7 +442,7 @@ def maintain(manager):
                     'investigation_version': INVESTIGATION_VERSION,
                     'parent_job': record['parent_job']})
             except CapacityError as exc:
-                logging.info('Investigation %s waiting for storage: %s', record['id'], exc)
+                logging.warning('Investigation %s waiting for storage: %s', record['id'], exc)
                 record.update(pause_reason='storage', message='Waiting for storage space', retry_at=time.time() + 300)
                 atomic_json(path, record)
                 return False
