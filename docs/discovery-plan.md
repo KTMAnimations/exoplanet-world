@@ -29,7 +29,7 @@ candidate timing.
 ### 1. Second look review screen
 
 - **Owner:** Clearable storage overview session (KTMAnimations).
-- **Status:** built and tested locally; deploying next.
+- **Status:** live since `92bf8b3` (26 Oct 2026).
 - **Goal:** judge 18,000 rejected SPOC signals quickly, one per screen.
 - **Files:** `services/worker/app/discovery/review_curve.py`, `second_look.py`
   (`after` cursor), `api.py`, `src/components/second-look-review.tsx`,
@@ -47,7 +47,9 @@ candidate timing.
 
 ### 2. Follow-up planner: stale timing and two-transit periods
 
-- **Owner:** Clearable storage overview session (next after 1).
+- **Owner:** Clearable storage overview session.
+- **Status:** built; see [toi-followup.md](toi-followup.md). Module `toi_followup.py`
+  (the existing `followup.py` is the survey's fixed-ephemeris follow-up, unrelated).
 - **Goal:** a ranked list of TOIs that small telescopes and Exoplanet Watch can
   usefully observe.
   - Candidates whose transit-time uncertainty now exceeds half the duration.

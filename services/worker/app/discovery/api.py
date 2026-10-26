@@ -7,7 +7,7 @@ from typing import Literal
 from uuid import UUID
 import zipfile
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path as FastPath, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -156,6 +156,17 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
     def second_look_decide(owner: UUID, signal_id: UUID, request: SecondLookDecision):
         from . import second_look
         return execute(lambda: second_look.decide(manager, owner, signal_id, request.action, request.reason, request.notes))
+
+    @api.get('/toi-followup')
+    def toi_followup_list(owner: UUID, view: Literal['lost', 'gaps'] = 'lost', reach: Literal['6in', '40cm', 'all'] = '40cm',
+                          page: int = Query(default=1, ge=1, le=1000)):
+        from . import toi_followup
+        return execute(lambda: toi_followup.listing(view, reach, page))
+
+    @api.get('/toi-followup/{toi}/periods')
+    def toi_followup_periods(owner: UUID, toi: str = FastPath(pattern=r'^[0-9]{1,5}[.][0-9]{2}$')):
+        from . import toi_followup
+        return execute(lambda: toi_followup.periods(toi))
 
     @api.get('/investigations')
     def investigations(owner: UUID, page: int = Query(default=1, ge=1, le=100000),

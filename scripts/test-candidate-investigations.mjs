@@ -63,7 +63,7 @@ test('permanent investigation deletion keeps private access and same-origin requ
 test('second look routes reach the worker only through the allowlist with the reviewer as owner', async()=>{
   const id='22222222-2222-4222-8222-222222222222';
   const r=route();
-  for(const [method,path] of [['GET','second-look'],['GET','second-look/signals?page=2&tag=toi-host&hidden=true&review=open&owner=other'],['GET',`second-look/signals/${id}`],['GET',`second-look/signals/${id}/curve`],['GET',`second-look/signals?after=${id}`],['POST','second-look'],['POST',`second-look/signals/${id}`]]){
+  for(const [method,path] of [['GET','second-look'],['GET','second-look/signals?page=2&tag=toi-host&hidden=true&review=open&owner=other'],['GET',`second-look/signals/${id}`],['GET',`second-look/signals/${id}/curve`],['GET',`second-look/signals?after=${id}`],['GET','toi-followup?view=gaps&reach=6in&page=2'],['GET','toi-followup/1812.01/periods'],['POST','second-look'],['POST',`second-look/signals/${id}`]]){
     const response=await r.call(method,path,method==='POST'?{action:'refresh'}:undefined);
     assert.equal(response.status,200,`${method} ${path}`);
   }
@@ -72,8 +72,10 @@ test('second look routes reach the worker only through the allowlist with the re
   assert.deepEqual(['page','tag','hidden','review'].map(key=>listing.searchParams.get(key)),['2','toi-host','true','open']);
   assert.equal(listing.searchParams.has('owner'),false);
   assert.equal(new URL(r.calls[4].url).searchParams.get('after'),id);
+  const plan=new URL(r.calls[5].url);
+  assert.deepEqual(['view','reach','page'].map(key=>plan.searchParams.get(key)),['gaps','6in','2']);
   const blocked=route();
-  for(const [method,path] of [['DELETE',`second-look/signals/${id}`],['GET','second-look/signals/not-a-uuid'],['POST','second-look/refresh'],['POST',`second-look/signals/${id}/curve`],['GET',`second-look/signals/${id}/curve/x`],['GET','second-look/../survey']]){
+  for(const [method,path] of [['DELETE',`second-look/signals/${id}`],['GET','second-look/signals/not-a-uuid'],['POST','second-look/refresh'],['POST',`second-look/signals/${id}/curve`],['GET',`second-look/signals/${id}/curve/x`],['GET','toi-followup/1812/periods'],['GET','toi-followup/1812.01/periods/x'],['POST','toi-followup'],['GET','second-look/../survey']]){
     assert.equal((await blocked.call(method,path,method==='POST'?{}:undefined)).status,404,`${method} ${path}`);
   }
   assert.equal(blocked.calls.length,0);

@@ -63,19 +63,21 @@ def get(owner, identifier):
 
 def _build(item):
     try:
-        result = {'state': 'ready', **measure(item)}
-    except (ArchiveError, ValueError, OSError) as exc:
-        result = {'state': 'failed', 'error': str(exc)}
-    except Exception:  # A background failure must still reach the reviewer.
-        log.exception('Second look curve failed for %s', item['id'])
-        result = {'state': 'failed', 'error': 'The light curve could not be built. Retry later.'}
+        try:
+            result = {'state': 'ready', **measure(item)}
+        except (ArchiveError, ValueError, OSError) as exc:
+            result = {'state': 'failed', 'error': str(exc)}
+        except Exception:  # A background failure must still reach the reviewer.
+            log.exception('Second look curve failed for %s', item['id'])
+            result = {'state': 'failed', 'error': 'The light curve could not be built. Retry later.'}
+        path = _path(item['id'])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_json(path, {**result, 'version': VERSION, 'signal': item['id'], 'built_at': time.time()})
+        _trim(path.parent)
     finally:
+        # Released only after the result is saved, so a poll in between cannot start a second build.
         with _lock:
             _pending.discard(item['id'])
-    path = _path(item['id'])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_json(path, {**result, 'version': VERSION, 'signal': item['id'], 'built_at': time.time()})
-    _trim(path.parent)
 
 
 def _trim(folder):
