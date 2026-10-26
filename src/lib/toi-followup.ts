@@ -3,7 +3,7 @@ export type Transit = { mid_bjd_tdb: number; mid_utc: string | null; sigma_hours
 export type FollowupTarget = {
   toi: string; tic: string; disposition: string; period_days: number | null; duration_hours: number | null; depth_ppm: number | null;
   tmag: number | null; radius_earth: number | null; updated: string | null; links: { exofop: string };
-  timing_sigma_hours?: number; window_hours?: number; next?: Transit[];
+  timing_sigma_hours?: number; window_hours?: number; next?: Transit[]; ground_series?: number | null;
 };
 export type FollowupList = {
   items: FollowupTarget[]; page: number; has_more: boolean; matching: number; counts: { lost: number; gaps: number }; checked_at: number;
@@ -41,4 +41,10 @@ export function durationFit(ratio: number | null) {
   if (ratio == null || !Number.isFinite(ratio)) return "—";
   const word = ratio <= 1.1 ? "Fits" : ratio <= 1.5 ? "Long" : "Too long";
   return `${word} · ${ratio.toFixed(2)}`;
+}
+
+/** ExoFOP's count of ground-based time-series uploads; unknown stays blank. */
+export function groundSeries(count: number | null | undefined) {
+  if (count == null) return null;
+  return count === 0 ? "No ground light curves" : `${count} ground light curve${count === 1 ? "" : "s"}`;
 }

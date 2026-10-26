@@ -5,6 +5,9 @@ published errors and zero covariance, σ² = σ_T0² + n²σ_P². Ground-based t
 posted on ExoFOP are not in the archive table, so some listed ephemerides may
 already be refreshed elsewhere. Nothing here is a disposition.
 
+ExoFOP's TOI table adds each TOI's count of ground-based time-series uploads, so
+observers can prefer TOIs nobody has followed; those uploads' timings are not used.
+
 A transit time is lost once its 1σ uncertainty exceeds half the transit
 duration (Zellem et al. 2020). A listed period above 300 days is usually the
 gap between two TESS transits; the true period is then the gap divided by a
@@ -27,6 +30,7 @@ from .archive import ArchiveError, atomic_json, cached_json, request_bytes, root
 
 VERSION = 'followup-1'
 URL = 'https://exoplanetarchive.ipac.caltech.edu/TAP/sync'
+EXOFOP = 'https://exofop.ipac.caltech.edu/tess/download_toi.php'
 QUERY = ('select toi,tid,tfopwg_disp,pl_tranmid,pl_tranmiderr1,pl_tranmiderr2,pl_orbper,pl_orbpererr1,pl_orbpererr2,'
          "pl_trandurh,pl_trandep,st_tmag,st_rad,st_logg,pl_rade,ra,dec,rowupdate from toi where tfopwg_disp in ('PC','APC')")
 GAP_DAYS = 300
@@ -41,6 +45,7 @@ log = logging.getLogger(__name__)
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='followup-periods')
 _lock = threading.Lock()
 _pending: set[str] = set()
+_ground_failed = 0.
 
 
 def _number(value):
@@ -73,11 +78,29 @@ def parse(content: bytes):
     return rows
 
 
+def ground_counts(content: bytes):
+    counts = {}
+    for row in csv.DictReader(io.StringIO(content.decode('utf-8-sig'))):
+        value = _number(row.get('Time Series Observations'))
+        if row.get('TOI') and value is not None:
+            counts[row['TOI']] = int(value)
+    return counts
+
+
 def catalog():
     def fetch():
         content = request_bytes(URL, params={'query': QUERY, 'format': 'csv'}, max_bytes=32 * 1024**2, timeout=120)
         return {'checked_at': time.time(), 'rows': parse(content)}
-    return cached_json('followup-toi:' + QUERY, 86400, fetch)
+    global _ground_failed
+    data = cached_json('followup-toi:' + QUERY, 86400, fetch)
+    ground = {}  # Unknown counts never block the NASA predictions.
+    if time.time() - _ground_failed > 3600:
+        try:
+            ground = cached_json('followup-exofop-toi', 86400, lambda: ground_counts(request_bytes(
+                EXOFOP, params={'sort': 'toi', 'output': 'csv'}, max_bytes=32 * 1024**2, timeout=120)))
+        except ArchiveError:
+            _ground_failed = time.time()
+    return {**data, 'ground': ground}
 
 
 def now_bjd():
@@ -133,8 +156,9 @@ def gaps(rows):
     return sorted(found, key=lambda row: (-(row['depth_ppm'] or 0), row['toi']))
 
 
-def public(row, mids=None, sigma=None):
+def public(row, mids=None, sigma=None, ground=None):
     item = {key: row[key] for key in ('toi', 'tic', 'disposition', 'period_days', 'duration_hours', 'depth_ppm', 'tmag', 'radius_earth', 'updated')}
+    item['ground_series'] = (ground or {}).get(row['toi'])
     item['links'] = {'exofop': f'https://exofop.ipac.caltech.edu/tess/target.php?id={row["tic"]}'}
     if mids is not None:
         times = utc(mids, row['ra'], row['dec'])
@@ -144,7 +168,7 @@ def public(row, mids=None, sigma=None):
     return item
 
 
-def listing(view='lost', reach='40cm', number=1, moment=None):
+def listing(view='lost', reach='40cm', number=1, moment=None, unobserved=False):
     if view not in {'lost', 'gaps'}:
         raise ValueError('Unknown view.')
     if reach not in {*TIERS, 'all'}:
@@ -152,12 +176,13 @@ def listing(view='lost', reach='40cm', number=1, moment=None):
     data = catalog()
     moment = now_bjd() if moment is None else moment
     entries = lost(data['rows'], moment) if view == 'lost' else [(row, None, None) for row in gaps(data['rows'])]
-    selected = [entry for entry in entries if tier(entry[0], reach)]
+    ground = data.get('ground') or {}
+    selected = [entry for entry in entries if tier(entry[0], reach) and (not unobserved or ground.get(entry[0]['toi']) == 0)]
     start = (number - 1) * PAGE_SIZE
     counts = {'lost': len(lost(data['rows'], moment)), 'gaps': len(gaps(data['rows']))}
-    return {'items': [public(*entry) for entry in selected[start:start + PAGE_SIZE]], 'page': number,
+    return {'items': [public(*entry, ground=ground) for entry in selected[start:start + PAGE_SIZE]], 'page': number,
             'has_more': len(selected) > start + PAGE_SIZE, 'matching': len(selected), 'counts': counts,
-            'checked_at': data['checked_at'], 'source': {'url': URL, 'query': QUERY}, 'tiers': TIERS}
+            'checked_at': data['checked_at'], 'source': {'url': URL, 'query': QUERY, 'ground': EXOFOP if ground else None}, 'tiers': TIERS}
 
 
 # Two-transit periods -------------------------------------------------------

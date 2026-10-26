@@ -19,7 +19,7 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
     const origin = ((process.env.EXOPLANET_WORLD_WORKER_URL ?? process.env.EXORELAY_WORKER_URL) ?? "http://127.0.0.1:8001").replace(/\/$/, "");
     const url = new URL(`${origin}/discovery/${encodeURIComponent(user.id)}/${endpoint}`);
     const query = new URL(request.url).searchParams;
-    for (const key of ["name", "tic", "sector", "source", "page", "summary", "view", "tag", "hidden", "review", "group", "after", "reach"]) if (query.has(key)) url.searchParams.set(key, query.get(key)!);
+    for (const key of ["name", "tic", "sector", "source", "page", "summary", "view", "tag", "hidden", "review", "group", "after", "reach", "unobserved"]) if (query.has(key)) url.searchParams.set(key, query.get(key)!);
     const response = await fetch(url, { method: request.method, headers: { Authorization: `Bearer ${(process.env.EXOPLANET_WORLD_WORKER_TOKEN ?? process.env.EXORELAY_WORKER_TOKEN) ?? ""}`, "Content-Type": "application/json" },
       body: request.method === "POST" ? JSON.stringify(body) : undefined, cache: "no-store", signal: AbortSignal.timeout(endpoint === "catalog" ? 120_000 : 30_000) });
     const headers = new Headers({ "Cache-Control": "private, no-store", "Content-Type": response.headers.get("Content-Type") ?? "application/json", "X-Content-Type-Options": "nosniff" });

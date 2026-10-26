@@ -73,6 +73,29 @@ class CatalogTests(unittest.TestCase):
         self.assertRegex(item['next'][0]['mid_utc'], r'^\d{4}-\d\d-\d\dT\d\d:\d\dZ$')
         self.assertIn('exofop', item['links'])
 
+    def test_ground_counts_mark_tois_without_follow_up(self):
+        counts = fu.ground_counts(b'TIC ID,TOI,Time Series Observations\n1,40.01,0\n2,41.01,3\n3,42.01,\n')
+        self.assertEqual(counts, {'40.01': 0, '41.01': 3})
+        cycles = math.ceil((NOW - 2459000.5) / 5.)
+        rows = self.rows(*(toi(f'{40 + i}.01', period_err=3 / 24 / cycles) for i in range(3)))
+        with patch.object(fu, 'catalog', return_value={'checked_at': 1., 'rows': rows, 'ground': counts}):
+            every = fu.listing('lost', 'all', moment=NOW)
+            fresh = fu.listing('lost', 'all', moment=NOW, unobserved=True)
+        self.assertEqual({i['toi']: i['ground_series'] for i in every['items']}, {'40.01': 0, '41.01': 3, '42.01': None})
+        self.assertEqual([i['toi'] for i in fresh['items']], ['40.01'], 'Unknown counts are not shown as unobserved')
+
+    def test_an_exofop_outage_leaves_counts_unknown_and_backs_off(self):
+        calls = []
+        def cached(key, ttl, operation):
+            calls.append(key)
+            if key.startswith('followup-exofop'):
+                raise ArchiveError('ExoFOP unavailable.')
+            return {'checked_at': 1., 'rows': []}
+        with patch.object(fu, 'cached_json', cached), patch.object(fu, '_ground_failed', 0.):
+            self.assertEqual(fu.catalog()['ground'], {})
+            fu.catalog()
+        self.assertEqual(sum(key.startswith('followup-exofop') for key in calls), 1, 'No retry within the hour')
+
     def test_utc_removes_light_travel_time(self):
         from astropy.time import Time
         (when,) = fu.utc([NOW], 120., -30.)

@@ -4,7 +4,7 @@ import { ArrowUpRight, LoaderCircle } from "lucide-react";
 import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/discovery-client";
 import { secondLookDepth } from "@/lib/second-look";
 import { sectorList } from "@/lib/review-curve";
-import { days, durationFit, followupReach, hours, utcTime, type FollowupList, type FollowupTarget, type PeriodCheck } from "@/lib/toi-followup";
+import { days, durationFit, followupReach, groundSeries, hours, utcTime, type FollowupList, type FollowupTarget, type PeriodCheck } from "@/lib/toi-followup";
 import styles from "./discovery.module.css";
 import local from "./toi-followup.module.css";
 
@@ -14,6 +14,7 @@ const SHOWN = 12;
 export function ToiFollowup() {
   const [view, setView] = useState<View>("lost");
   const [reach, setReach] = useState("40cm");
+  const [unobserved, setUnobserved] = useState(false);
   const [page, setPage] = useState(1);
   const [list, setList] = useState<FollowupList | null>(null);
   const [error, setError] = useState("");
@@ -23,10 +24,10 @@ export function ToiFollowup() {
   const load = useCallback(async () => {
     const request = ++latest.current;
     try {
-      const next = await api<FollowupList>(`toi-followup?${new URLSearchParams({ view, reach, page: String(page) })}`);
+      const next = await api<FollowupList>(`toi-followup?${new URLSearchParams({ view, reach, page: String(page), ...(unobserved ? { unobserved: "true" } : {}) })}`);
       if (request === latest.current) { setList(next); setError(""); }
     } catch (reason) { if (request === latest.current) setError(errorText(reason)); }
-  }, [view, reach, page]);
+  }, [view, reach, page, unobserved]);
   useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, [load]);
   useEffect(() => {
     if (!open || (checks[open] && checks[open].state !== "building")) return;
@@ -42,18 +43,18 @@ export function ToiFollowup() {
     return () => { stopped = true; window.clearTimeout(timer); };
   }, [open, checks]);
   const choose = (next: () => void) => { next(); setPage(1); setList(null); setOpen(null); };
-  return <ToiFollowupView view={view} reach={reach} page={page} list={list} error={error} open={open} checks={checks}
-    onView={value => choose(() => setView(value))} onReach={value => choose(() => setReach(value))}
+  return <ToiFollowupView view={view} reach={reach} unobserved={unobserved} page={page} list={list} error={error} open={open} checks={checks}
+    onView={value => choose(() => setView(value))} onReach={value => choose(() => setReach(value))} onUnobserved={value => choose(() => setUnobserved(value))}
     onPage={value => { setPage(value); setList(null); }} onRetry={() => void load()} onOpen={toi => setOpen(current => current === toi ? null : toi)} />;
 }
 
 type ViewProps = {
-  view: View; reach: string; page: number; list: FollowupList | null; error: string; open: string | null; checks: Record<string, PeriodCheck>;
-  onView: (view: View) => void; onReach: (reach: string) => void; onPage: (page: number) => void; onRetry: () => void; onOpen: (toi: string) => void;
+  view: View; reach: string; unobserved: boolean; page: number; list: FollowupList | null; error: string; open: string | null; checks: Record<string, PeriodCheck>;
+  onView: (view: View) => void; onReach: (reach: string) => void; onUnobserved: (value: boolean) => void; onPage: (page: number) => void; onRetry: () => void; onOpen: (toi: string) => void;
 };
 
 /** The follow-up lists, without data loading; rendered directly in tests. */
-export function ToiFollowupView({ view, reach, page, list, error, open, checks, onView, onReach, onPage, onRetry, onOpen }: ViewProps) {
+export function ToiFollowupView({ view, reach, unobserved, page, list, error, open, checks, onView, onReach, onUnobserved, onPage, onRetry, onOpen }: ViewProps) {
   const checked = list ? new Date(list.checked_at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : null;
   return <>
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
@@ -62,10 +63,11 @@ export function ToiFollowupView({ view, reach, page, list, error, open, checks, 
         <button aria-pressed={view === "lost"} onClick={() => onView("lost")}>Timing lost{list && <span className={styles.count}>{list.counts.lost.toLocaleString()}</span>}</button>
         <button aria-pressed={view === "gaps"} onClick={() => onView("gaps")}>Two transits{list && <span className={styles.count}>{list.counts.gaps.toLocaleString()}</span>}</button>
       </div>
+      <label className={local.toggle}><input type="checkbox" checked={unobserved} onChange={event => onUnobserved(event.target.checked)} /> No ground light curves</label>
       <label className={local.filter}>Telescope<select value={reach} onChange={event => onReach(event.target.value)}>{followupReach.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
     </div>
-    {list && <p className={styles.caption}>{view === "lost" ? "Transit time uncertainty above half the duration." : "Listed period over 300 d, usually the gap between two transits."} {list.matching.toLocaleString()} TOIs. NASA TOI table, {checked}; timings posted only on ExoFOP are not included.</p>}
-    {!list ? <p className={styles.empty}><LoaderCircle size={18} className="spin" /></p> : !list.items.length ? <p className={styles.empty}>None with this telescope.</p> :
+    {list && <p className={styles.caption}>{view === "lost" ? "Transit time uncertainty above half the duration." : "Listed period over 300 d, usually the gap between two transits."} {list.matching.toLocaleString()} TOIs. NASA TOI table, {checked}; ground light curves are counted from ExoFOP, not used for timing.</p>}
+    {!list ? <p className={styles.empty}><LoaderCircle size={18} className="spin" /></p> : !list.items.length ? <p className={styles.empty}>None with these filters.</p> :
       <div className={styles.tableScroll}><table className={`${styles.table} ${local.list}`}>
         <thead><tr><th>TOI</th><th>Depth</th><th>Period</th>{view === "lost" ? <><th>Next transit</th><th>Timing</th></> : <th />}<th /></tr></thead>
         <tbody>{list.items.map(item => <Fragment key={item.toi}>
@@ -80,7 +82,7 @@ export function ToiFollowupView({ view, reach, page, list, error, open, checks, 
 function Row({ item, view, open, onOpen }: { item: FollowupTarget; view: View; open: boolean; onOpen: () => void }) {
   const next = item.next?.[0];
   return <tr>
-    <td><strong>TOI-{item.toi}</strong><small>TIC {item.tic}{item.tmag != null ? ` · T ${item.tmag.toFixed(1)}` : ""}</small></td>
+    <td><strong>TOI-{item.toi}</strong><small>TIC {item.tic}{item.tmag != null ? ` · T ${item.tmag.toFixed(1)}` : ""}</small>{groundSeries(item.ground_series) && <small>{groundSeries(item.ground_series)}</small>}</td>
     <td data-label="Depth">{secondLookDepth(item.depth_ppm)}</td>
     <td data-label="Period">{days(item.period_days)}<small>{hours(item.duration_hours)} transit</small></td>
     {view === "lost" ? <>

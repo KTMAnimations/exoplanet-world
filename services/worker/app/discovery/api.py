@@ -159,9 +159,9 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
 
     @api.get('/toi-followup')
     def toi_followup_list(owner: UUID, view: Literal['lost', 'gaps'] = 'lost', reach: Literal['6in', '40cm', 'all'] = '40cm',
-                          page: int = Query(default=1, ge=1, le=1000)):
+                          page: int = Query(default=1, ge=1, le=1000), unobserved: bool = False):
         from . import toi_followup
-        return execute(lambda: toi_followup.listing(view, reach, page))
+        return execute(lambda: toi_followup.listing(view, reach, page, unobserved=unobserved))
 
     @api.get('/toi-followup/{toi}/periods')
     def toi_followup_periods(owner: UUID, toi: str = FastPath(pattern=r'^[0-9]{1,5}[.][0-9]{2}$')):

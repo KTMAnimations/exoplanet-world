@@ -33,8 +33,8 @@ const target = (toi, changes = {}) => ({ toi, tic: "312862941", disposition: "PC
   radius_earth: 4, updated: "2026-10-01", links: { exofop: "https://exofop.ipac.caltech.edu/tess/target.php?id=312862941" },
   timing_sigma_hours: .33, window_hours: 1.36, next: [transit(2461340.5135, "2026-10-27T00:12Z", .33)], ...changes });
 const list = (items, changes = {}) => ({ items, page: 1, has_more: false, matching: items.length, counts: { lost: 931, gaps: 83 }, checked_at: 1_793_000_000, ...changes });
-const props = changes => ({ view: "lost", reach: "40cm", page: 1, list: list([target("1638.01")]), error: "", open: null, checks: {},
-  onView() {}, onReach() {}, onPage() {}, onRetry() {}, onOpen() {}, ...changes });
+const props = changes => ({ view: "lost", reach: "40cm", unobserved: false, page: 1, list: list([target("1638.01")]), error: "", open: null, checks: {},
+  onView() {}, onReach() {}, onUnobserved() {}, onPage() {}, onRetry() {}, onOpen() {}, ...changes });
 
 test("formatting: UTC times, hours and duration fit", () => {
   const now = new Date("2026-10-26T09:00:00Z");
@@ -63,10 +63,15 @@ test("lost timing rows give the next transit, its uncertainty and the time to co
   assert.match(html, /BJD 2461340\.5135/);
   assert.match(html, /±0\.3 h<small>Cover 1\.4 h/);
   assert.match(html, /href="\/investigations\?candidate=TOI-1638\.01"/);
-  assert.match(html, /timings posted only on ExoFOP are not included/);
+  assert.match(html, /ground light curves are counted from ExoFOP, not used for timing/);
+  assert.match(html, /No ground light curves<\/label>/);
+  assert.doesNotMatch(html, /<small>No ground light curves/, "Unknown counts show nothing");
+  const counted = renderToStaticMarkup(React.createElement(ToiFollowupView, props({ list: list([target("1.01", { ground_series: 0 }), target("2.01", { ground_series: 3 })]) })));
+  assert.match(counted, /<small>No ground light curves<\/small>/);
+  assert.match(counted, /<small>3 ground light curves<\/small>/);
   assert.doesNotMatch(html, /Check periods/);
   const empty = renderToStaticMarkup(React.createElement(ToiFollowupView, props({ list: list([], { matching: 0 }) })));
-  assert.match(empty, /None with this telescope\./);
+  assert.match(empty, /None with these filters\./);
 });
 
 test("two-transit rows check periods on request and list only those TESS allows", () => {

@@ -1,5 +1,7 @@
 .filters { align-items: center; flex-wrap: wrap; gap: 12px 18px; }
 .filter { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.toggle { display: inline-flex; align-items: center; gap: 7px; margin-left: auto; font-size: 12px; color: var(--muted); }
+.toggle input { accent-color: var(--green-dark); }
 .filter select { min-height: 34px; padding: 0 30px 0 10px; border: 1px solid var(--line); border-radius: 8px; background-color: white; color: var(--ink); font: inherit; font-size: 12px; }
 .list :global(.secondary-button) { min-height: 32px; padding: 6px 12px; font-size: 12px; }
 .detail td { padding-top: 0 !important; border-top: 0 !important; }
@@ -11,6 +13,7 @@
 .periods table td { padding: 10px 12px; }
 .periods :global(.text-button) { justify-self: start; }
 @media (max-width: 700px) {
+  .toggle { margin-left: 0; }
   .list thead { display: none; }
   .list, .list > tbody, .list > tbody > tr, .list > tbody > tr > td { display: block; width: 100%; }
   .list > tbody > tr { padding: 14px 0; border-top: 1px solid var(--line); }
