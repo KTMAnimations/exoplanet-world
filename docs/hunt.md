@@ -65,6 +65,7 @@ The hunt runs in the worker under the survey's pause and reduction priority.
 - **Failures:** retried after 7 days.
 - **Results:** compressed per star in `hunt/stars/`, about 3–24 KB each, with an index and per-account decisions in `hunt/`.
 - **Light curves:** kept for the first six unflagged dips on a star.
+- **Measured pace:** about 27 s per star on the 2-core production server on 26 Oct 2026, so both campaigns (11,217 stars) take about 3½ days.
 
 ## Benchmark (26 Oct 2026)
 
