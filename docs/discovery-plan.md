@@ -75,6 +75,12 @@ candidate timing.
   It runs single-dip, two-dip and three-or-more-dip searches with the known transits
   masked. Benchmark and method are in [hunt.md](hunt.md). It is shown in Discover →
   TESS → Dips.
+- **Status:** live since `57906a1`, running on the server since 26 Oct 10:52 UTC at about
+  27 s per star (11,217 stars, about 3½ days).
+- **Help wanted:**
+  - Review dips as they appear.
+  - Compare the binaries campaign with mono-cbp once it is assessed.
+  - Add the Kostov 2025 binaries, which TESS-EBs lacks, for example TIC 172900988.
 - **Goal:** search TOI and planet hosts across all stitched sectors, with the
   known transits masked (`mask_known` exists in `science.py`). Report both
   periodic signals and single events.
