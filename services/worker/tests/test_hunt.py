@@ -331,6 +331,11 @@ class ApiTests(CampaignTests):
         client.post(f'{base}/dips/{target["id"]}', json={'action': 'reset'})
         self.assertIn(target['id'], [i['id'] for i in client.get(f'{base}/dips').json()['items']])
         self.assertEqual(client.get(f'{base}/dips/{uuid4()}').status_code, 404)
+        with hunt._index() as db:  # an older version's rows stay out of review until the star is searched again
+            db.execute("update stars set version = 'hunt-0'")
+        self.assertEqual(client.get(f'{base}/dips').json()['items'], [])
+        self.assertEqual(client.get(base).json()['campaigns']['systems']['review'], 0)
+        self.assertEqual(client.get(f'{base}/dips/{target["id"]}').status_code, 404)
         self.assertEqual(client.get(f'{base}/dips', params={'campaign': 'everything'}).status_code, 422)
         after = client.get(f'{base}/dips', params={'after': target['id']}).json()['items']
         self.assertNotIn(target['id'], [i['id'] for i in after])

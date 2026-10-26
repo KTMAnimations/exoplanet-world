@@ -923,7 +923,8 @@ def status(owner):
         for campaign, searched in db.execute("select campaign, count(*) from stars where version = ? group by campaign", (VERSION,)):
             if campaign in counts:
                 counts[campaign]['searched'] = searched
-        for campaign, cat, number in db.execute('select campaign, category, count(*) from dips group by campaign, category'):
+        for campaign, cat, number in db.execute('''select d.campaign, d.category, count(*) from dips d join stars s
+                on s.tic = d.tic and s.campaign = d.campaign where s.version = ? group by d.campaign, d.category''', (VERSION,)):
             if campaign in counts:
                 counts[campaign]['dips'] += number
                 counts[campaign]['review'] += number if cat < 4 else 0
@@ -935,7 +936,9 @@ def status(owner):
             'threshold': THRESHOLD, 'reasons': REASONS}
 
 
-COLUMNS = 'id, tic, campaign, mid, duration, depth, snr, flags, category, grouped, tmag, group_id, members, period'
+COLUMNS = 'd.id, d.tic, d.campaign, d.mid, d.duration, d.depth, d.snr, d.flags, d.category, d.grouped, d.tmag, d.group_id, d.members, d.period'
+# Only stars searched by this version: older rows wait to be replaced as each star is searched again.
+CURRENT = 'from dips d join stars s on s.tic = d.tic and s.campaign = d.campaign'
 
 
 def _public(row, decision=None):
@@ -957,8 +960,8 @@ def listing(owner, campaign='systems', review='open', hidden=False, after=None, 
         chosen = {row[0]: row[1:] for row in db.execute('select dip, decision, reason, updated from decisions where owner = ?', (str(owner),))}
     with _index() as db:
         # A pair or train is reviewed once, through its strongest dip.
-        rows = db.execute(f'select {COLUMNS} from dips where campaign = ? and category <= ? and lead = 1 order by category, snr desc, id',
-                          (campaign, 4 if hidden else 3)).fetchall()
+        rows = db.execute(f'select {COLUMNS} {CURRENT} where d.campaign = ? and s.version = ? and d.category <= ? and d.lead = 1 '
+                          'order by d.category, d.snr desc, d.id', (campaign, VERSION, 4 if hidden else 3)).fetchall()
     if after is not None:
         position = next((i for i, row in enumerate(rows) if row[0] == str(after)), None)
         rows = rows if position is None else rows[position + 1:]
@@ -971,7 +974,7 @@ def listing(owner, campaign='systems', review='open', hidden=False, after=None, 
 
 def detail(owner, identifier):
     with _index() as db:
-        row = db.execute(f'select {COLUMNS} from dips where id = ?', (str(identifier),)).fetchone()
+        row = db.execute(f'select {COLUMNS} {CURRENT} where d.id = ? and s.version = ?', (str(identifier), VERSION)).fetchone()
     if not row:
         raise FileNotFoundError(identifier)
     with _decisions() as db:
