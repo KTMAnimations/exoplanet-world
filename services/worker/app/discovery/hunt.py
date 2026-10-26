@@ -25,7 +25,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 import numpy as np
 
-VERSION = 'hunt-2'
+VERSION = 'hunt-3'
 BIN_DAYS = 10 / 1440
 DURATIONS_HOURS = (2., 3., 4.5, 6.5, 9., 13., 19.)
 # Each duration group is detrended with a running median about four times its
@@ -447,9 +447,23 @@ def groups(result, star=None, moment=None):
                                             for other in unique):
             continue
         unique.append(group)
-    moment = moment if moment is not None else _now_btjd()
+    # Each dip is reviewed in one group: trains with the most dips first, then pairs whose
+    # dips carry the fewest flags and are strongest.
     for group in unique:
         group['members'] = sorted(d['mid_btjd'] for d in dips if group['kind'] == 'train' and _fits(group, d)) or group['dips']
+    by_time = {d['mid_btjd']: d for d in dips}
+    def quality(group):
+        members = [by_time[m] for m in group['members'] if m in by_time]
+        return (group['kind'] != 'train', -group['best_transits'], sum(len(d['flags']) for d in members),
+                -min((d['snr'] for d in members), default=0))
+    chosen, used = [], set()
+    for group in sorted(unique, key=quality):
+        if used.isdisjoint(group['members']):
+            chosen.append(group)
+            used.update(group['members'])
+    unique = chosen
+    moment = moment if moment is not None else _now_btjd()
+    for group in unique:
         for survivor in group['survivors'][:30]:
             expected = circular_duration(survivor['period_days'], (star or {}).get('radius'), (star or {}).get('logg'), group['depth_ppm'])
             survivor['duration_ratio'] = group['duration_hours'] / expected if expected else None

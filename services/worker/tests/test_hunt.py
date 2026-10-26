@@ -125,6 +125,16 @@ class GroupTests(unittest.TestCase):
         self.assertTrue(all(len(p['next']) == 2 for p in pair[0]['survivors']))
 
 
+class OneGroupPerDipTests(unittest.TestCase):
+    def test_three_unrelated_dips_form_at_most_one_pair(self):
+        t, f, raw, s = stitched((40, 1000.), (41, 1028.), (60, 1530.), (61, 1556.))
+        model = box(t, 1006., 6., 3000e-6) * box(t, 1040.7, 6., 3000e-6) * box(t, 1561.3, 6., 3000e-6)
+        result = hunt.analyze(t, f * model, raw * model, s)
+        found = hunt.groups(result, None, moment=1600.)
+        members = [m for g in found for m in g['members']]
+        self.assertEqual(len(members), len(set(members)), 'A dip is reviewed in one group only')
+
+
 class CatalogTests(unittest.TestCase):
     TOI = (b'tid,toi,tfopwg_disp,pl_tranmid,pl_tranmiderr1,pl_orbper,pl_orbpererr1,pl_trandurh,pl_trandep,st_tmag,st_rad,st_logg\n'
            b'5,100.01,PC,2459000.5,0.001,10.0,0.00001,3,1000,10.5,1.0,4.4\n'
