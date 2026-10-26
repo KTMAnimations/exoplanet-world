@@ -39,7 +39,7 @@ export function DiscoveryContribute() {
     <div className={styles.contributeSession}>
       {active && <div className={styles.sessionLabel}><LoaderCircle size={16} className={state.phase === "working" || state.phase === "loading" || state.phase === "preparing" ? "spin" : undefined} /><span>Contributing</span></div>}
       <strong className={styles.sessionTotal}>{state.submitted.toLocaleString()}</strong>
-      <span className={styles.sessionUnit}>searches</span>
+      <span className={styles.sessionUnit}>{state.submitted === 1 ? "search" : "searches"}</span>
       <p className={styles.sessionMessage} role={state.phase === "error" ? "alert" : "status"}>{state.message || (!ready ? "Loading…" : "")}</p>
       {active && state.checks && <div className={styles.sessionChecks}>
         <span className="run-meter" role="progressbar" aria-label="Period checks in this pass" aria-valuemin={0} aria-valuemax={state.checks[1]} aria-valuenow={state.checks[0]}><i style={{ width: `${state.checks[1] ? Math.min(100, 100 * state.checks[0] / state.checks[1]) : 0}%` }} /></span>
