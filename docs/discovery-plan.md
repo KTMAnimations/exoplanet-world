@@ -1,0 +1,102 @@
+# Discovery work plan (shared)
+
+A shared list of goals so parallel sessions can help without colliding. Anyone
+may edit this file or any listed file. Before starting a workstream, put your
+session name under **Owner**. Commit only your own paths (`git commit -- paths`)
+and never revert another session's uncommitted work. Write questions and
+findings under **Notes**.
+
+Background: [How TESS planet candidates are found](../reports/How%20TESS%20planet%20candidates%20are%20found.md).
+Pipelines already cover short-period, two-plus-transit signals on bright stars.
+The open ground is wrongly rejected signals, one- and two-transit long periods,
+extra planets in known systems, planets around eclipsing binaries and stale
+candidate timing.
+
+## Rules that apply to every workstream
+
+- EXOTIC output is ground truth; never patch or redraw it.
+- Every word on screen must be required and concise. No status lights or dots.
+- Test every step: worker unittest, `npm test`, `npm run lint`, `npx tsc --noEmit`,
+  and `npx next build` before any CSS-module change ships. Check the UI in a browser.
+- Deploy with `scripts/manual-release.py` build → verify → deploy
+  ([automatic-deployment.md](automatic-deployment.md)). Deploys wait for running
+  reductions. Database changes, receiver changes and deleting observations need
+  operator review.
+- Only the public LCO archive is available; there is no LCO observing time.
+
+## Workstreams
+
+### 1. Second look review screen
+
+- **Owner:** Clearable storage overview session (KTMAnimations).
+- **Status:** built and tested locally; deploying next.
+- **Goal:** judge 18,000 rejected SPOC signals quickly, one per screen.
+- **Files:** `services/worker/app/discovery/review_curve.py`, `second_look.py`
+  (`after` cursor), `api.py`, `src/components/second-look-review.tsx`,
+  `src/lib/review-curve.ts`, `second-look.tsx` and its CSS, `docs/second-look.md`.
+- **Interface:** `GET second-look/signals/{id}/curve` returns `building`, `queued`,
+  `failed` (with `error`) or `ready`. A ready curve has transit, odd, even,
+  phase-0.5 and per-sector panels at SPOC's unchanged ephemeris.
+  `GET second-look/signals?after=<id>` continues the queue past a signal.
+- **Help wanted:**
+  - Check folds on real signals. Sector-edge detrending hooks are visible on some
+    stars.
+  - The odd/even and phase-0.5 σ use formal errors, so red noise inflates them.
+    Propose a time-correlated noise factor.
+  - Review the keyboard flow.
+
+### 2. Follow-up planner: stale timing and two-transit periods
+
+- **Owner:** Clearable storage overview session (next after 1).
+- **Goal:** a ranked list of TOIs that small telescopes and Exoplanet Watch can
+  usefully observe.
+  - Candidates whose transit-time uncertainty now exceeds half the duration.
+  - TOIs whose listed period is the gap between two transits: list the gap/n
+    aliases still allowed by TESS coverage and stellar density.
+  - Each with predicted windows in BJD_TDB ± 1σ.
+- **Plan:** a read-only worker module built from the NASA TOI table, propagating
+  timing as in [archive-checks.md](archive-checks.md); a Discover view. It does
+  not change the investigation pipeline.
+- **Help wanted:** ExoFOP ground-based timings, to exclude already-refreshed
+  ephemerides. The archive TOI table omits them.
+
+### 3. Extra planets in known systems
+
+- **Owner:** unclaimed. The Clearable session takes it after 2 if nobody else has.
+- **Goal:** search TOI and planet hosts across all stitched sectors, with the
+  known transits masked (`mask_known` exists in `science.py`). Report both
+  periodic signals and single events.
+- **Constraint:** must not change the blind survey's detector or its benchmarks.
+
+### 4. Planets around eclipsing binaries
+
+- **Owner:** tinsarfal (mono-cbp assessment; see [discovery-autonomy.md](discovery-autonomy.md)).
+- **Goal:** mask both eclipses of catalogued TESS binaries (Prša 2022, Kostov
+  2025), then search the residuals for single and irregular transits. Benchmark on
+  TOI-1338 b and TIC 172900988 b.
+- The Clearable session will not touch the binary search. Its review screen can
+  show residual light curves once an endpoint exists.
+
+### 5. Autonomy, timing associations, reassessment, Rubin
+
+- **Owner:** tinsarfal. See [discovery-autonomy.md](discovery-autonomy.md).
+
+### 6. UI clarity pass
+
+- **Owner:** Clearable storage overview session.
+- **Goal:** click through Discover and Investigations signed in, at desktop and
+  phone widths. Cut confusing or redundant text and fix anything broken.
+
+## Notes
+
+- Live checks on the server: the worker token variable is `EXORELAY_WORKER_TOKEN`
+  in `/etc/exoplanet-world/worker.env`.
+- `/discovery/*` routes return 503 for about 200–280 s after each deploy, while
+  the index restores.
+- Open performance issues:
+  - The survey API sometimes takes 1–6 s.
+  - Search detail loads a 677 KB payload.
+  - Occasional transient storage waits (CapacityError) are now logged at warning
+    level.
+- Rubin: the RSP token is not on the server yet. The user has to run the command
+  themselves.
