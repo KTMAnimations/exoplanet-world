@@ -84,17 +84,28 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual({i['toi']: i['ground_series'] for i in every['items']}, {'40.01': 0, '41.01': 3, '42.01': None})
         self.assertEqual([i['toi'] for i in fresh['items']], ['40.01'], 'Unknown counts are not shown as unobserved')
 
-    def test_an_exofop_outage_leaves_counts_unknown_and_backs_off(self):
-        calls = []
-        def cached(key, ttl, operation):
-            calls.append(key)
-            if key.startswith('followup-exofop'):
-                raise ArchiveError('ExoFOP unavailable.')
-            return {'checked_at': 1., 'rows': []}
-        with patch.object(fu, 'cached_json', cached), patch.object(fu, '_ground_failed', 0.):
-            self.assertEqual(fu.catalog()['ground'], {})
-            fu.catalog()
-        self.assertEqual(sum(key.startswith('followup-exofop') for key in calls), 1, 'No retry within the hour')
+    def test_exofop_counts_refresh_in_the_background_and_back_off(self):
+        import json as jsonlib, threading
+        with tempfile.TemporaryDirectory() as folder, patch.dict('os.environ', {'EXORELAY_WORK_ROOT': folder}), \
+                patch.object(fu, '_ground_failed', 0.), patch.object(fu, '_ground_thread', None):
+            release, calls = threading.Event(), []
+            def slow(url, **kwargs):
+                calls.append(url)
+                release.wait(5)
+                return b'TIC ID,TOI,Time Series Observations\n1,40.01,2\n'
+            with patch.object(fu, 'request_bytes', slow):
+                self.assertEqual(fu.ground(), {}, 'A listing never waits on ExoFOP')
+                self.assertEqual(fu.ground(), {}, 'A running refresh is not started twice')
+                release.set(); fu._ground_thread.join(5)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(fu.ground(), {'40.01': 2})
+            path = fu.root() / 'toi-followup' / 'exofop-counts.json'
+            saved = jsonlib.loads(path.read_text()); saved['checked_at'] = 0; path.write_text(jsonlib.dumps(saved))
+            with patch.object(fu, 'request_bytes', side_effect=ArchiveError('ExoFOP unavailable.')) as failing:
+                self.assertEqual(fu.ground(), {'40.01': 2}, 'A stale copy is still shown while refreshing')
+                fu._ground_thread.join(5)
+                fu.ground()
+            self.assertEqual(failing.call_count, 1, 'No retry within the hour after a failure')
 
     def test_utc_removes_light_travel_time(self):
         from astropy.time import Time

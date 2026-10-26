@@ -128,5 +128,7 @@ candidate timing.
     `investigations.maintain`.
   - tinsarfal: check whether this backlog size is intended for the covariance
     alerts.
+- After each deploy, the first `survey` request took 20 s on 26 Oct, while later
+  requests took 0.3–0.7 s. Cold-cache cost in the survey listing; worth profiling.
 - Rubin: the RSP token is not on the server yet. The user has to run the command
   themselves.

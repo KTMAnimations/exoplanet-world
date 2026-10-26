@@ -7,6 +7,7 @@ already be refreshed elsewhere. Nothing here is a disposition.
 
 ExoFOP's TOI table adds each TOI's count of ground-based time-series uploads, so
 observers can prefer TOIs nobody has followed; those uploads' timings are not used.
+The counts refresh in the background because ExoFOP's export can be slow.
 
 A transit time is lost once its 1σ uncertainty exceeds half the transit
 duration (Zellem et al. 2020). A listed period above 300 days is usually the
@@ -46,6 +47,7 @@ _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='followup-periods')
 _lock = threading.Lock()
 _pending: set[str] = set()
 _ground_failed = 0.
+_ground_thread: threading.Thread | None = None
 
 
 def _number(value):
@@ -87,20 +89,42 @@ def ground_counts(content: bytes):
     return counts
 
 
+def ground():
+    """Saved ExoFOP counts; a missing or day-old copy refreshes in the background.
+
+    The ExoFOP export can take over a minute, longer than the web proxy waits, so
+    a listing never blocks on it: counts are unknown until the first refresh lands.
+    """
+    global _ground_thread
+    path = root() / 'toi-followup' / 'exofop-counts.json'
+    try:
+        saved = json.loads(path.read_text())
+    except (OSError, ValueError):
+        saved = {}
+    stale = time.time() - saved.get('checked_at', 0) > 86400
+    with _lock:
+        running = _ground_thread is not None and _ground_thread.is_alive()
+        if stale and not running and time.time() - _ground_failed > 3600:
+            _ground_thread = threading.Thread(target=_refresh_ground, args=(path,), name='followup-exofop', daemon=True)
+            _ground_thread.start()
+    return saved.get('counts', {})
+
+
+def _refresh_ground(path):
+    global _ground_failed
+    try:
+        counts = ground_counts(request_bytes(EXOFOP, params={'sort': 'toi', 'output': 'csv'}, max_bytes=32 * 1024**2, timeout=180))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_json(path, {'checked_at': time.time(), 'source': EXOFOP, 'counts': counts})
+    except (ArchiveError, OSError):
+        _ground_failed = time.time()
+
+
 def catalog():
     def fetch():
         content = request_bytes(URL, params={'query': QUERY, 'format': 'csv'}, max_bytes=32 * 1024**2, timeout=120)
         return {'checked_at': time.time(), 'rows': parse(content)}
-    global _ground_failed
-    data = cached_json('followup-toi:' + QUERY, 86400, fetch)
-    ground = {}  # Unknown counts never block the NASA predictions.
-    if time.time() - _ground_failed > 3600:
-        try:
-            ground = cached_json('followup-exofop-toi', 86400, lambda: ground_counts(request_bytes(
-                EXOFOP, params={'sort': 'toi', 'output': 'csv'}, max_bytes=32 * 1024**2, timeout=120)))
-        except ArchiveError:
-            _ground_failed = time.time()
-    return {**data, 'ground': ground}
+    return {**cached_json('followup-toi:' + QUERY, 86400, fetch), 'ground': ground()}
 
 
 def now_bjd():

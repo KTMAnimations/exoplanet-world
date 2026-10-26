@@ -16,11 +16,13 @@ from toi where tfopwg_disp in ('PC','APC')
 The table omits ground-based timings posted on ExoFOP, so some ephemerides may
 already be refreshed. A missing or zero error is unknown, not perfect timing.
 
-ExoFOP's TOI export (`download_toi.php?sort=toi&output=csv`, cached one day) adds
+ExoFOP's TOI export (`download_toi.php?sort=toi&output=csv`, refreshed in the
+background daily, because it can take over a minute) adds
 the Time Series Observations count per TOI. Rows show it as ground light curves,
 and "No ground light curves" keeps only TOIs with a count of 0. On 26 October 2026,
 45 of the 373 lost-timing TOIs within 0.4 m reach had none. The uploads' timings are
-not used. If ExoFOP is unavailable, counts stay unknown and it is retried after an hour.
+not used. Until the first refresh lands, or if ExoFOP is unavailable, counts stay
+unknown; a failed refresh is retried after an hour.
 
 ## Timing lost
 
