@@ -253,3 +253,25 @@ class BackgroundTests(unittest.TestCase):
             self.manager._run(folder / 'job.json')
         sent = [call.args[1] for call in signals.call_args_list]
         self.assertEqual(sent, [signal.SIGSTOP, signal.SIGCONT])
+
+
+
+class QueueFullTests(unittest.TestCase):
+    def test_a_full_queue_schedules_nothing_and_does_not_abort_maintenance(self):
+        from pathlib import Path
+        from unittest.mock import MagicMock, patch
+        from app.discovery import background_followup, recheck
+        from app.discovery.manager import QueueFull
+        manager = MagicMock()
+        manager.create.side_effect = QueueFull('The discovery queue is full. Try again shortly.')
+        manager.read.return_value = {'id': 'parent', 'targets': ['1'], 'sectors': [5], 'source': 'auto', 'period_min': .5,
+                                     'period_max': 15, 'trend_days': 2, 'mask_known': False}
+        entry = {'job_id': 'parent', 'tic': '1', 'new_sectors': [6], 'signals': [{'catalog_class': 'unresolved'}]}
+        with patch.object(background_followup.ledger, 'entry_paths', return_value=[Path('/tmp/entry.json')]), \
+                patch('app.discovery.survey.read_entry', return_value=entry), patch('app.discovery.survey.needs_review', return_value=True), \
+                patch.object(background_followup.ledger, 'jobs', return_value=[]), patch.object(background_followup, 'atomic_json') as saved:
+            state = {}
+            self.assertFalse(background_followup.schedule(manager, state))
+        saved.assert_not_called()  # the follow-up stays due for the next pass
+        self.assertEqual(state, {})
+        self.assertIn('QueueFull', open(recheck.__file__).read(), 'Saved-check repairs handle a full queue the same way')

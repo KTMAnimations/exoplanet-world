@@ -76,6 +76,7 @@ def reconcile(manager, state):
 def schedule(manager, state):
     from .survey import directory
     from .limits import CapacityError, RETRY_SECONDS
+    from .manager import QueueFull
     from .retention import DetailsPending
     from .vetting_policy import needs_update, VERSION as POLICY_VERSION
     from .covariance.policy import needs_repair, VERSION as COVARIANCE_VERSION
@@ -129,6 +130,8 @@ def schedule(manager, state):
         except CapacityError as exc:
             state.update(state='waiting', wait_reason='storage', message=str(exc), next_check=time.time() + RETRY_SECONDS)
             return True
+        except QueueFull:
+            return False  # a full queue schedules nothing; the repair stays due
         entry['recheck_after'] = time.time()+60
         atomic_json(path,entry)
         state.update(active_job=state.get('active_job') or job['id'], active_key=state.get('active_key') or path.stem, next_recheck=time.time() + 60,

@@ -75,6 +75,7 @@ def reconcile(manager, state):
 
 def schedule(manager, state):
     """Follow-up has priority over starting a new star, with one shared job at a time."""
+    from .manager import QueueFull
     from .survey import directory, needs_review, read_entry
     paths = ledger.entry_paths(SHARED_OWNER, due='followup', limit=100)
     entries = [(path, read_entry(path)) for path in paths]
@@ -102,6 +103,10 @@ def schedule(manager, state):
         except CapacityError as exc:
             state.update(state='waiting', wait_reason='storage', message=str(exc), next_check=time.time() + RETRY_SECONDS)
             return True
+        except QueueFull:
+            # The queue's own limit can be lower than the survey's guard when helpers
+            # reserve slots; nothing is scheduled and the rest of maintenance continues.
+            return False
         entry['followup_retry_at'] = time.time()+60
         atomic_json(path,entry)
         state.update(active_job=state.get('active_job') or job['id'], active_key=state.get('active_key') or path.stem,
