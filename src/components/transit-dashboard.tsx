@@ -9,7 +9,7 @@ import { ExecutionContext, ObservationActivityContext, ObservationArtifactContex
 import { ExecutionChoice } from "@/components/execution-choice";
 import { ObservationInputRecovery, useObservationInputs } from "@/components/observation-inputs";
 import { inputExpiryLabel } from "@/lib/observation-inputs";
-import { archiveImportNeedsServer, DEFAULT_REDUCTION_EXECUTION, requestedExecution, runningExecution, type ReductionExecution } from "@/lib/reduction-execution";
+import { archiveImportNeedsServer, defaultAccountExecution, DEFAULT_REDUCTION_EXECUTION, requestedExecution, runningExecution, saveExecutionChoice, storedExecutionChoice, type ReductionExecution } from "@/lib/reduction-execution";
 import { BrowserObservationWorkspace, useBrowserWorkspace } from "@/components/browser-observation-workspace";
 import { releaseSubmittedOriginals, stageBrowserUpload } from "../../services/browser_runner/client";
 import { checkBrowserArchive } from "@/lib/browser-archive-limit";
@@ -123,7 +123,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const accountJob = jobs.find(job => job.id === routeJobId);
   const serverActive = Boolean(accountJob && !accountJob.execution && ["uploading", "queued", "running", "deleting"].includes(accountJob.state));
   const preferredExecution = activeJob ? executionChoices[activeJob.id]
-    ?? (browserJob || activeJob.execution?.runtime === "browser" ? "browser" : accountJob ? "server" : DEFAULT_REDUCTION_EXECUTION) : execution;
+    ?? (browserJob || activeJob.execution?.runtime === "browser" ? "browser" : accountJob ? defaultAccountExecution(activeJob) : DEFAULT_REDUCTION_EXECUTION) : execution;
   const currentExecution = runningExecution(activeJob, preferredExecution, Boolean(browserJob && !serverActive));
   const inputs = useObservationInputs(accountJob, Boolean(browserJob && currentExecution === "browser"));
   const recoverInputs = Boolean(inputs.checking || inputs.error || inputs.inputs?.expired);
@@ -164,7 +164,10 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     if (jobActionBusy || reviewActivity || activeJob && (["uploading", "queued", "running", "deleting"].includes(activeJob.state) || activeJob.submission?.state === "submitting")
       || browserJob && browser.workspace?.isBusy(browserJob.id)) return;
     const remember = () => {
-      if (activeJob) setExecutionChoices(current => ({ ...current, [activeJob.id]: value }));
+      if (activeJob) {
+        setExecutionChoices(current => ({ ...current, [activeJob.id]: value }));
+        if (user) saveExecutionChoice(user.id, activeJob.id, value);
+      }
       else setExecution(value);
       const url = new URL(window.location.href);
       if (value === "server") url.searchParams.set("execution", "server"); else url.searchParams.delete("execution");
@@ -198,6 +201,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     if (payload.user) {
       const jobsResponse = await fetch("/api/jobs", { cache: "no-store" });
       const jobsPayload = await readApiResponse<{ jobs: JobRecord[] }>(jobsResponse, "Could not load observations");
+      const savedChoices: Record<string, ReductionExecution> = {};
+      for (const job of jobsPayload.jobs) {
+        const saved = storedExecutionChoice(payload.user.id, job.id);
+        if (saved) savedChoices[job.id] = saved;
+      }
+      setExecutionChoices(current => ({ ...savedChoices, ...current }));
       setJobs(jobsPayload.jobs);
       if (restoredAccount.current !== payload.user.id) {
         restoredAccount.current = payload.user.id;
@@ -479,6 +488,18 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     } catch (error) { setToast(apiErrorMessage(error, "Could not sign out")); }
   };
 
+  const openImportedObservation = (job: JobRecord) => {
+    // Server import ownership is temporary; preserve the intended reduction host
+    // through navigation/reload, then browserView opens Local once import is ready.
+    // A previous observation's Server choice must not become this import's default.
+    const importedExecution = isNewObservationPath(window.location.pathname)
+      ? requestedExecution(window.location.search) : DEFAULT_REDUCTION_EXECUTION;
+    if (user) saveExecutionChoice(user.id, job.id, importedExecution);
+    setExecutionChoices(current => ({ ...current, [job.id]: importedExecution }));
+    setJobs(current => [job, ...current.filter(item => item.id !== job.id)]);
+    if (isNewObservationPath(window.location.pathname)) router.replace(`${observationPath(job.id)}?execution=${importedExecution}`);
+  };
+
   const uploadObservation = async (file: File) => {
     if (!/\.(zip|txt)$/i.test(file.name)) {
       setToast("Choose a NASA ZIP or an EXOTIC AAVSO report (.txt).");
@@ -526,9 +547,10 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       }
       setJobs((current) => [payload.job!, ...current.filter((job) => job.id !== payload.job!.id)]);
       setExecutionChoices(current => ({ ...current, [payload.job!.id]: "server" }));
+      if (user) saveExecutionChoice(user.id, payload.job.id, "server");
       // Completing an upload advances that screen without pulling the user
       // away from another route they opened while it was uploading.
-      if (isNewObservationPath(window.location.pathname)) router.replace(observationPath(payload.job.id));
+      if (isNewObservationPath(window.location.pathname)) router.replace(`${observationPath(payload.job.id)}?execution=server`);
     };
     request.onerror = () => {
       setUploadProgress(null);
@@ -902,7 +924,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             ? <><div><strong>Observation unavailable</strong><p>{observationError.message}</p><Link className="text-button" href="/observations">Back to observations</Link></div><button className="secondary-button" onClick={() => setObservationAttempt(attempt => attempt + 1)}>Try again</button></>
             : <strong><LoaderCircle className="spin" /> Loading observation</strong>}
         </section></div>
-      : <Workbench inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserSwitchBusy={browserView && !browser.workspace && !browser.error || browserView && !browserJob && !browser.error} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onClearSubmission={() => void clearUncertainSubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={(job) => { setExecutionChoices(current => ({ ...current, [job.id]: execution })); setJobs(current => [job, ...current.filter(item => item.id !== job.id)]); if (isNewObservationPath(window.location.pathname)) router.replace(observationPath(job.id)); }} user={user} job={browserView ? browserJob ?? activeJob : activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
+      : <Workbench inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserSwitchBusy={browserView && !browser.workspace && !browser.error || browserView && !browserJob && !browser.error} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onClearSubmission={() => void clearUncertainSubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={openImportedObservation} user={user} job={browserView ? browserJob ?? activeJob : activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
     gallery: <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
     investigations: <InvestigationsWorkspace userId={user?.id} accountLoading={loading} onSignIn={openSignIn} />,
     discover: <DiscoveryWorkspace userId={user?.id} accountLoading={loading} onSignIn={openSignIn} />,

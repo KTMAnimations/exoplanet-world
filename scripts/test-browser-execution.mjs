@@ -908,6 +908,58 @@ test('the active executor overrides a contradictory saved preference', async () 
   assert.equal(runningExecution({ state: 'ready' }, 'server', true), 'server');
 });
 
+test('archive imports hand off to Local only after server import is ready', async () => {
+  const { defaultAccountExecution, runningExecution } = await import('../src/lib/reduction-execution.ts');
+  for (const sourceName of ['LCO-night.zip', 'MicroObservatory-night.zip']) {
+    const pending = { sourceName, execution: null, state: 'running', progress: 3 };
+    assert.equal(runningExecution(pending, 'browser'), 'server');
+    const ready = { ...pending, state: 'ready', progress: 18 };
+    assert.equal(defaultAccountExecution(ready), 'browser');
+    assert.equal(runningExecution(ready, defaultAccountExecution(ready)), 'browser');
+    assert.equal(runningExecution(ready, 'server'), 'server', 'Explicit Server choice wins');
+    assert.equal(runningExecution({ ...pending, state: 'failed', sourceSize: 0 }, 'browser'), 'server');
+    assert.equal(runningExecution({ ...ready, state: 'running', progress: 40 }, 'browser'), 'server', 'Never take over an active server reduction');
+    assert.equal(defaultAccountExecution({ ...ready, state: 'succeeded' }), 'server', 'Viewing a saved result must not transfer its original data');
+  }
+  assert.equal(defaultAccountExecution({ state: 'ready', sourceName: 'large-upload.zip' }), 'server');
+});
+
+test('execution choices survive reopening and remain isolated by account and observation', async () => {
+  const { saveExecutionChoice, storedExecutionChoice } = await import('../src/lib/reduction-execution.ts');
+  const data = new Map(), storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
+  for (const value of ['server', 'browser']) {
+    saveExecutionChoice('owner', 'observation', value, storage);
+    assert.equal(storedExecutionChoice('owner', 'observation', storage), value);
+    assert.equal(storedExecutionChoice('other-owner', 'observation', storage), undefined);
+    assert.equal(storedExecutionChoice('owner', 'other-observation', storage), undefined);
+  }
+  const blocked = { getItem() { throw Error('Storage blocked'); }, setItem() { throw Error('Storage blocked'); } };
+  assert.equal(storedExecutionChoice('owner', 'observation', blocked), undefined);
+  assert.doesNotThrow(() => saveExecutionChoice('owner', 'observation', 'browser', blocked));
+});
+
+test('import completion preserves Local or explicit Server through route navigation and reload', async () => {
+  const source = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  const openImportedObservation =');
+  const body = ts.transpileModule(source.slice(start, source.indexOf('\n  const uploadObservation', start)), {}).outputText;
+  const { saveExecutionChoice, storedExecutionChoice, requestedExecution, DEFAULT_REDUCTION_EXECUTION } = await import('../src/lib/reduction-execution.ts');
+  for (const execution of ['browser', 'server']) {
+    const saved = new Map(), choices = {}, routes = [];
+    let jobs = [];
+    const storage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) };
+    const context = { execution: execution === 'browser' ? 'server' : 'browser', user: { id: 'owner' }, requestedExecution, DEFAULT_REDUCTION_EXECUTION,
+      saveExecutionChoice: (owner, id, value) => saveExecutionChoice(owner, id, value, storage),
+      setExecutionChoices: update => Object.assign(choices, update(choices)), setJobs: update => { jobs = update(jobs); },
+      isNewObservationPath: path => path === '/observations/new/archive', observationPath: id => `/observations/${id}`,
+      window: { location: { pathname: '/observations/new/archive', search: execution === 'server' ? '?execution=server' : '' } }, router: { replace: url => routes.push(url) } };
+    vm.createContext(context); vm.runInContext(body + '\nglobalThis.imported = openImportedObservation;', context);
+    context.imported({ id: 'imported', state: 'running', progress: 3, sourceName: 'LCO-night.zip' });
+    assert.equal(choices.imported, execution); assert.equal(jobs[0].id, 'imported');
+    assert.equal(new URL(routes[0], 'https://example.test').searchParams.get('execution'), execution);
+    assert.equal(storedExecutionChoice('owner', 'imported', storage), execution);
+  }
+});
+
 test('choosing Local shows the transfer before its original files finish downloading', async () => {
   const source = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
   const start = source.indexOf('  const chooseExecution = async');
@@ -919,6 +971,7 @@ test('choosing Local shows the transfer before its original files finish downloa
     const choices = {}, messages = [], requested = [];
     const job = { id: 'large-lco', state: 'ready', progress: 18, sourceName: 'LCO-wasp-95.zip', sourceSize: 0 };
     const context = { activeJob: job, browserJob: undefined, serverActive: false, jobActionBusy: false, reviewActivity: false,
+      user: { id: 'owner' }, saveExecutionChoice() {},
       archiveImportNeedsServer, URL,
       browser: { open: async id => { requested.push(id); await transfer; } },
       setExecutionChoices: update => Object.assign(choices, update(choices)),
