@@ -23,6 +23,16 @@ from app.discovery.archive import ArchiveError, atomic_json
 from app.discovery.investigation_science import run, summarize
 from app.discovery.manager import DiscoveryManager
 
+def setUpModule():
+    # Archive checks reach Gaia, VizieR, ZTF and LCO; test_archive_checks covers them.
+    global _archive_checks
+    _archive_checks = patch('app.discovery.investigation_science.archive_checks', return_value={'rows': []})
+    _archive_checks.start()
+
+
+def tearDownModule():
+    _archive_checks.stop()
+
 
 def row(**changes):
     return {'toi': '7094.01', 'toipfx': 7094, 'tid': 452864692, 'tfopwg_disp': 'PC',
@@ -222,6 +232,37 @@ class CatalogCandidateTests(unittest.TestCase):
         self.assertEqual(catalog.timing_assessment(seed, curves)['status'], 'not_evaluated')
         seed['period_error_days'] = .5
         self.assertEqual(catalog.timing_assessment(seed, curves)['status'], 'not_evaluated')
+
+    def test_without_published_uncertainties_the_transit_times_are_measured(self):
+        seed = {'source': 'TCE', 'period_days': 3., 'epoch_bjd_tdb': 2459000.5, 'duration_hours': 3.,
+                'period_error_days': None, 'epoch_error_days': None}
+        curves = [{'time': np.array([1990., 2010.]), 'metadata': {'sector': 30}}, {'time': np.array([2990., 3010.]), 'metadata': {'sector': 70}}]
+        fit = {'status': 'refined', 'best': {'period_days': 3., 'epoch_btjd': 2000.5 + 300, 'period_error_days': 2e-6, 'epoch_error_days': 1e-4}}
+        clear = catalog.timing_assessment(seed, curves, fit)
+        self.assertEqual(clear['status'], 'clear')
+        self.assertIn('SPOC timing matches a joint fit to the measured sectors (P = 3.000000 ± 0.000002 d)', clear['finding'])
+        drift = {'status': 'refined', 'best': {**fit['best'], 'period_days': 3.0003}}
+        concern = catalog.timing_assessment(seed, curves, drift)
+        self.assertEqual(concern['status'], 'concern')
+        self.assertIn('differ from the measured ones by up to', concern['finding'])
+        # Sector 70: the published transit at BTJD 2999.5 against the fit's 233rd cycle from 2300.5.
+        self.assertAlmostEqual(concern['sectors'][1]['offset_minutes'], (2999.5 - (2300.5 + 233 * 3.0003)) * 1440, places=3)
+        ambiguous = catalog.timing_assessment(seed, curves, {'status': 'ambiguous'})
+        self.assertEqual((ambiguous['status'], ambiguous['finding']),
+                         ('not_evaluated', 'SPOC publishes no usable timing uncertainties, and a joint fit cannot tell the period from an alias.'))
+        self.assertEqual(catalog.timing_assessment(seed, curves)['finding'], 'SPOC timing uncertainties are unavailable.')
+
+    def test_the_timing_fit_uses_each_loaded_sector(self):
+        curves = [{'time': np.linspace(0, 27, 100) + offset, 'flux': np.ones(100), 'error': np.full(100, .001), 'sector': np.full(100, sector),
+                   'metadata': {'sector': sector}} for offset, sector in ((0, 1), (700, 28))]
+        with patch('app.discovery.joint.refine', return_value={'rank': 1, 'status': 'refined', 'best': {'period_days': 3.}}) as refine:
+            fit = catalog.ephemeris_fit(curves, {'period_days': 3., 'epoch_btjd': 1.5, 'duration_hours': 2.})
+        sectors, seed, span = refine.call_args.args
+        self.assertEqual([c['sector'] for c in sectors], [1, 28])
+        self.assertEqual((seed['period_days'], seed['matches'], round(span)), (3., [], 27))
+        self.assertEqual((fit['status'], fit['policy']), ('refined', 'joint-ephemeris-3'))
+        with patch('app.discovery.joint.refine', side_effect=ValueError('No usable cadences')):
+            self.assertEqual(catalog.ephemeris_fit(curves, {'period_days': 3., 'epoch_btjd': 1.5, 'duration_hours': 2.})['status'], 'unavailable')
 
     def test_period_match_to_another_planet_cannot_confirm_the_selected_candidate(self):
         seed = catalog.candidates('TOI-7094.01')[0]

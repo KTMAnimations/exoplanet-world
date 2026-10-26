@@ -235,7 +235,7 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
     @api.get("/jobs/{job_id}/figures/{filename}")
     def figure(owner: UUID, job_id: UUID, filename: str):
         import re
-        if not re.fullmatch(r"figure-[0-9]{1,13}-(lightcurve|periodogram|fold-[1-6]|vetting-[1-6]|joint-[1-6]|source-[1-6])\.png", filename):
+        if not re.fullmatch(r"figure-[0-9]{1,13}-(lightcurve|periodogram|fold-[1-6]|vetting-[1-6]|joint-[1-6]|source-[1-6]|neighbors-[1-6])\.png", filename):
             raise HTTPException(404, "Figure not found.")
         execute(lambda: manager.read(owner, job_id))
         path = manager.directory(owner, job_id) / filename
@@ -325,12 +325,15 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
                 for evidence in directory.glob('heldout-*.csv'):
                     if not evidence.with_suffix('.npz').exists():
                         archive.write(evidence, evidence.name)
-                for name in ('investigation.json', 'source-check.json', 'validation-input.json', 'report.txt'):
+                for name in ('investigation.json', 'source-check.json', 'archive-checks.json', 'validation-input.json', 'report.txt'):
                     if (directory / name).is_file() and name not in included:
                         archive.write(directory / name, name)
                         included.add(name)
                 for evidence in (directory / 'pixel-evidence').rglob('*'):
                     if evidence.is_file() and evidence.suffix in {'.json', '.fits', '.gz', '.bsp'}:
+                        archive.write(evidence, str(evidence.relative_to(directory)))
+                for evidence in (directory / 'archive-evidence').rglob('*'):
+                    if evidence.is_file() and evidence.suffix in {'.gz', '.json', '.ecsv'}:
                         archive.write(evidence, str(evidence.relative_to(directory)))
                 if job.get('investigation_id'):
                     contribution = manager.reviews(owner, job_id).parent.parent / 'investigation-contributions' / f"{job['investigation_id']}.json"

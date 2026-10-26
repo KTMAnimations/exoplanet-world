@@ -5,12 +5,13 @@ export type SecondLookSignal = {
   duration_hours: number | null; depth_ppm: number | null; mes: number | null; transits: number; radius_earth: number | null;
   status: "rejected" | "toi"; category: 0 | 1 | 2 | 3; hidden: boolean; tags: string[]; links: { exofop: string };
   decision: SecondLookDecision | null; statistics?: Record<string, string | null>;
+  context?: { position?: [number, number] | null; neighbor?: { name: string; tic: string; disposition: string; confirmed: boolean; separation_arcsec: number } };
 };
 type Validation = { planets: number; planets_hidden: number; false_positives: number; false_positives_hidden: number; planet_categories: number[] };
 export type SecondLookStatus = {
   state: "empty" | "loading" | "ready" | "failed"; message?: string; loaded_at?: number; triage_version?: string;
   sources?: { run: string; url: string; sha256: string; bytes: number }[];
-  counts?: { tces: number; toi_matched: number; rejected: number; hidden: number; categories: number[]; tags: Record<string, number> };
+  counts?: { tces: number; toi_matched: number; planet_matched?: number; rejected: number; hidden: number; categories: number[]; tags: Record<string, number> };
   validation?: Record<string, Validation>; rules: SecondLookRule[]; dismiss_reasons: string[]; reviewed: { investigate: number; dismiss: number };
 };
 

@@ -11,6 +11,7 @@ stays visible (``validation`` in the status).
 """
 from __future__ import annotations
 
+import bisect
 import csv
 import hashlib
 import io
@@ -23,13 +24,18 @@ from uuid import NAMESPACE_URL, uuid5
 
 from .archive import ArchiveError, atomic_json, request_bytes, root, tic_id
 
-TRIAGE_VERSION = 'second-look-triage-2'
+TRIAGE_VERSION = 'second-look-triage-3'
 TCE_RUNS = (
     ('tess2018206190142-s0001-s0096',
      'https://archive.stsci.edu/missions/tess/catalogs/tce/tess2018206190142-s0001-s0096_dvr-tcestats.csv'),
 )
 TOI_URL = 'https://exoplanetarchive.ipac.caltech.edu/TAP/sync'
-TOI_QUERY = 'select tid,toi,tfopwg_disp,pl_orbper,toi_created from toi'
+TOI_QUERY = 'select tid,toi,tfopwg_disp,pl_orbper,toi_created,ra,dec from toi'
+PLANET_QUERY = 'select pl_name,tic_id,ra,dec,pl_orbper from pscomppars where tran_flag=1 and pl_orbper is not null'
+MAST_URL = 'https://mast.stsci.edu/api/v0/invoke'
+# TFOP SG1's nearby-eclipsing-binary radius: light from a star this close can
+# reach the target's aperture, so SPOC can detect a neighbor's known signal.
+NEIGHBOR_ARCSEC = 150
 PERIOD_RATIOS = (1, .5, 2, 1 / 3, 3)
 PERIOD_TOLERANCE = .01
 PAGE_SIZE = 50
@@ -39,6 +45,9 @@ DISMISS_REASONS = ('eclipsing-binary', 'nearby-source', 'systematics', 'stellar-
 # threshold, TESS's 7.5 arcsec centroid systematic floor (Guerrero et al. 2021),
 # one 21 arcsec TESS pixel and the 22 Earth-radius planet size bound.
 RULES = (
+    {'id': 'known-neighbor', 'kind': 'hide', 'label': 'Known planet on a nearby star',
+     'description': 'A confirmed planet within 2.5 arcmin has this period or a simple alias of it: '
+                    'SPOC most likely detected light from that star.'},
     {'id': 'hot-secondary', 'kind': 'hide', 'label': 'Bright secondary eclipse',
      'description': 'Secondary eclipse above 7.1 sigma that would need an albedo above 1 (albedo statistic above 3 sigma).'},
     {'id': 'ghost', 'kind': 'hide', 'label': 'Signal strongest outside the star',
@@ -55,6 +64,9 @@ RULES = (
      'description': 'Radius ratio above 0.3.'},
     {'id': 'offset', 'kind': 'flag', 'label': 'Centroid offset',
      'description': 'Difference-image centroid more than 7.5 arcsec from the out-of-transit centroid at 3 sigma.'},
+    {'id': 'toi-neighbor', 'kind': 'flag', 'label': 'TOI on a nearby star',
+     'description': 'An unconfirmed or rejected TOI within 2.5 arcmin has this period or a simple alias of it: '
+                    'one of the two stars is the source.'},
     {'id': 'unconverged', 'kind': 'flag', 'label': 'Transit fit did not converge',
      'description': 'SPOC\'s limb-darkened transit fit did not converge.'},
     {'id': 'binary-host', 'kind': 'flag', 'label': 'Binary signs on this star',
@@ -62,8 +74,8 @@ RULES = (
                     'Often an eclipsing binary; also where planets around binaries hide.'},
     {'id': 'short-period', 'kind': 'flag', 'label': 'Period under 0.5 days',
      'description': 'Contact binaries and stellar variability dominate here; ultra-short-period planets are rare.'},
-    {'id': 'toi-host', 'kind': 'rescue', 'label': 'Star already has a TOI',
-     'description': 'A TOI exists on this star at a different period: a possible additional planet.'},
+    {'id': 'toi-host', 'kind': 'rescue', 'label': 'Star already has a TOI or planet',
+     'description': 'A TOI or confirmed planet exists on this star at a different period: a possible additional planet.'},
     {'id': 'two-transits', 'kind': 'rescue', 'label': 'Two transits',
      'description': 'Two or fewer transits in the searched data.'},
     {'id': 'near-threshold', 'kind': 'rescue', 'label': 'Near the threshold',
@@ -105,7 +117,7 @@ def _significant(value, error, minimum):
 BINARY_SIGNS = ('secondary', 'odd-even', 'v-shaped')
 
 
-def triage(row, toi_host=False, binary_host=False):
+def triage(row, toi_host=False, binary_host=False, known_neighbor=False, toi_neighbor=False):
     """Tags from SPOC's published statistics; the measurements are not altered."""
     v = lambda key, **kw: _value(row, key, **kw)
     secondary = (v('tce_ws_maxmes') or 0) > 7.1
@@ -115,6 +127,8 @@ def triage(row, toi_host=False, binary_host=False):
     far = _significant(v('tce_dicco_msky'), v('tce_dicco_msky_err', sentinel=True), 21)
     hap, cap = v('tce_hap_stat'), v('tce_cap_stat')
     tags = {
+        'known-neighbor': known_neighbor,
+        'toi-neighbor': toi_neighbor and not known_neighbor,
         'hot-secondary': secondary and (v('tce_albedo_stat') or 0) > 3,
         'ghost': hap is not None and cap is not None and hap > 3 and hap > cap,
         'too-large': (v('tce_prad') or 0) > 22,
@@ -147,29 +161,100 @@ def _split(tic):
     return int(hashlib.sha256(tic.encode()).hexdigest(), 16) % 2
 
 
-def build(tce_sources, toi_bytes, destination):
-    """Write the signal index from raw published files; returns counts and validation."""
-    tois = {}
-    for row in csv.DictReader(io.StringIO(toi_bytes.decode('utf-8-sig'))):
-        try:
-            tic = tic_id(row.get('tid'))
-        except ValueError:
+def _known(toi_bytes, planet_bytes):
+    """TOIs and confirmed transiting planets by star, and all of them by position."""
+    hosts, located = {}, []
+    sources = [(toi_bytes, 'tid', lambda r: f'TOI {r.get("toi")}', lambda r: (r.get('tfopwg_disp') or '').strip().upper())]
+    if planet_bytes:
+        sources.append((planet_bytes, 'tic_id', lambda r: r.get('pl_name'), lambda r: 'KNOWN'))
+    for content, tic_column, name, disposition in sources:
+        for row in csv.DictReader(io.StringIO(content.decode('utf-8-sig'))):
+            try:
+                tic = tic_id(row.get(tic_column))
+            except ValueError:
+                continue
+            signal = {'tic': tic, 'name': name(row), 'toi': row.get('toi') or name(row), 'disposition': disposition(row),
+                      'period': _value(row, 'pl_orbper'), 'created': row.get('toi_created'), 'ra': _value(row, 'ra'), 'dec': _value(row, 'dec')}
+            hosts.setdefault(tic, []).append(signal)
+            if signal['ra'] is not None and signal['dec'] is not None and signal['period']:
+                located.append(signal)
+    located.sort(key=lambda signal: signal['dec'])
+    return hosts, located
+
+
+def _neighbor(tic, period, position, located, declinations):
+    """The nearest confirmed planet, else TOI, on another star within NEIGHBOR_ARCSEC at this period or an alias."""
+    if position is None or not period:
+        return None
+    ra, dec = position
+    radius = NEIGHBOR_ARCSEC / 3600
+    start, end = bisect.bisect_left(declinations, dec - radius), bisect.bisect_right(declinations, dec + radius)
+    best = None
+    for signal in located[start:end]:
+        if signal['tic'] == tic or not _period_match(period, [signal['period']]):
             continue
-        tois.setdefault(tic, []).append({'toi': row.get('toi'), 'disposition': (row.get('tfopwg_disp') or '').strip().upper(),
-                                         'period': _value(row, 'pl_orbper'), 'created': row.get('toi_created')})
+        dx = ((signal['ra'] - ra + 180) % 360 - 180) * math.cos(math.radians(dec))
+        distance = math.hypot(dx, signal['dec'] - dec) * 3600
+        confirmed = signal['disposition'] in CONFIRMED
+        rank = (not confirmed, distance)
+        if distance <= NEIGHBOR_ARCSEC and (best is None or rank < best[0]):
+            best = (rank, {'name': signal['name'], 'tic': signal['tic'], 'disposition': signal['disposition'],
+                           'confirmed': confirmed, 'separation_arcsec': round(distance, 1)})
+    return best[1] if best else None
+
+
+CONFIRMED = {'CP', 'KP', 'KNOWN'}
+
+
+def positions(tics):
+    """TIC positions of the signal hosts, cached so a reload only asks MAST for new stars."""
+    path = folder() / 'positions.json'
+    known = json.loads(path.read_text()) if path.exists() else {}
+    missing = sorted(set(tics) - known.keys(), key=int)
+    for start in range(0, len(missing), 1000):
+        group = missing[start:start + 1000]
+        query = {'service': 'Mast.Catalogs.Filtered.Tic', 'format': 'json', 'pagesize': len(group), 'page': 1,
+                 'params': {'columns': 'ID,ra,dec', 'filters': [{'paramName': 'ID', 'values': group}]}}
+        try:
+            result = json.loads(request_bytes(MAST_URL, data={'request': json.dumps(query)}, max_bytes=16 * 1024**2, timeout=120))
+        except ValueError as exc:
+            raise ArchiveError('MAST returned unreadable TIC positions.') from exc
+        if result.get('status') != 'COMPLETE' or not isinstance(result.get('data'), list):
+            raise ArchiveError('MAST could not return TIC positions.')
+        for row in result['data']:
+            ra, dec = _value(row, 'ra'), _value(row, 'dec')
+            if ra is not None and dec is not None:
+                known[tic_id(row['ID'])] = [ra, dec]
+        for tic in group:
+            known.setdefault(tic, None)  # Not in the TIC: never asked again.
+        atomic_json(path, known)
+    return {tic: known.get(tic) for tic in tics}
+
+
+def build(tce_sources, toi_bytes, destination, planet_bytes=b'', located_tics=None):
+    """Write the signal index from raw published files; returns counts and validation."""
+    tois, located = _known(toi_bytes, planet_bytes)
+    declinations = [signal['dec'] for signal in located]
+    located_tics = located_tics or {}
     destination.unlink(missing_ok=True)
     db = sqlite3.connect(destination)
     db.executescript('''create table signals(id text primary key, run text, tceid text, tic text, planet integer,
         period real, epoch_btjd real, duration_hours real, depth_ppm real, mes real, transits integer,
         radius_earth real, status text, toi text, toi_disposition text, category integer, hidden integer,
-        tags text, row text);
+        tags text, context text, row text);
         create index queue on signals(status, hidden, category, mes);''')
-    counts = {'tces': 0, 'toi_matched': 0, 'rejected': 0, 'hidden': 0, 'categories': [0, 0, 0, 0], 'tags': {}}
+    counts = {'tces': 0, 'toi_matched': 0, 'planet_matched': 0, 'rejected': 0, 'hidden': 0, 'categories': [0, 0, 0, 0], 'tags': {},
+              'located': sum(1 for value in located_tics.values() if value), 'placeholder_columns': []}
     validation = {str(split): {'planets': 0, 'planets_hidden': 0, 'false_positives': 0, 'false_positives_hidden': 0,
                                'planet_categories': [0, 0, 0, 0]} for split in (0, 1)}
     for run, data in tce_sources:
         lines = (line for line in io.StringIO(data.decode('utf-8-sig')) if not line.startswith('#'))
         rows = list(csv.DictReader(lines))
+        # The S1-S96 file repeats one value in every row of each fitted-parameter
+        # uncertainty column. Identical values across a whole run are placeholders.
+        if len(rows) >= 100:
+            counts['placeholder_columns'] = sorted(set(counts['placeholder_columns']) | {
+                column for column in rows[0] if column.endswith('_err') and len({row[column] for row in rows}) == 1})
         # A star's other signals are evidence too: binaries often produce several TCEs.
         binary = set()
         for row in rows:
@@ -183,12 +268,15 @@ def build(tce_sources, toi_bytes, destination):
             tic = tic_id(row['ticid'])
             period = _value(row, 'tce_period')
             host = tois.get(tic, [])
-            match = next((t for t in host if _period_match(period, [t['period']])), None)
+            match = next((t for t in host if t['disposition'] != 'KNOWN' and _period_match(period, [t['period']])), None)
+            match = match or next((t for t in host if _period_match(period, [t['period']])), None)
+            neighbor = _neighbor(tic, period, located_tics.get(tic), located, declinations)
             result = triage(row, toi_host=bool(host) and match is None,
-                            binary_host=bool(binary_stars.get(tic, set()) - {row['tceid']}))
+                            binary_host=bool(binary_stars.get(tic, set()) - {row['tceid']}),
+                            known_neighbor=bool(neighbor and neighbor['confirmed']), toi_neighbor=neighbor is not None)
             counts['tces'] += 1
-            status = 'toi' if match else 'rejected'
-            if match:
+            status = 'rejected' if not match else 'known' if match['disposition'] == 'KNOWN' else 'toi'
+            if status == 'toi':
                 counts['toi_matched'] += 1
                 label = match['disposition']
                 if label in {'CP', 'KP', 'FP', 'FA'}:
@@ -198,18 +286,21 @@ def build(tce_sources, toi_bytes, destination):
                     bucket['planets_hidden' if planet else 'false_positives_hidden'] += result['hidden']
                     if planet:
                         bucket['planet_categories'][result['category']] += 1
+            elif status == 'known':
+                counts['planet_matched'] += 1
             else:
                 counts['rejected'] += 1
                 counts['hidden'] += result['hidden']
                 counts['categories'][result['category']] += 1
                 for tag in result['tags']:
                     counts['tags'][tag] = counts['tags'].get(tag, 0) + 1
-            db.execute('insert into signals values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (
+            context = {'position': located_tics.get(tic), **({'neighbor': neighbor} if neighbor else {})}
+            db.execute('insert into signals values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (
                 signal_id(run, row['tceid']), run, row['tceid'], tic, int(_value(row, 'tce_plnt_num') or 1),
                 period, _value(row, 'tce_time0bt'), _value(row, 'tce_duration'), _value(row, 'tce_depth'),
                 _value(row, 'tce_max_mult_ev'), int(_value(row, 'tce_num_transits') or 0), _value(row, 'tce_prad'),
                 status, match['toi'] if match else None, match['disposition'] if match else None,
-                result['category'], int(result['hidden']), json.dumps(result['tags']),
+                result['category'], int(result['hidden']), json.dumps(result['tags']), json.dumps(context),
                 json.dumps(row, separators=(',', ':'))))
     db.commit()
     db.close()
@@ -241,6 +332,12 @@ def load():
             data = request_bytes(url, max_bytes=192 * 1024**2, timeout=180)
             sources.append((run, url, data))
         toi = request_bytes(TOI_URL, params={'query': TOI_QUERY, 'format': 'csv'}, max_bytes=32 * 1024**2, timeout=120)
+        planets = request_bytes(TOI_URL, params={'query': PLANET_QUERY, 'format': 'csv'}, max_bytes=16 * 1024**2, timeout=120)
+        hosts = set()
+        for _, _, data in sources:
+            lines = (line for line in io.StringIO(data.decode('utf-8-sig')) if not line.startswith('#'))
+            hosts.update(tic_id(row['ticid']) for row in csv.DictReader(lines))
+        located = positions(hosts)
         archive = folder() / 'sources'
         archive.mkdir(exist_ok=True)
         recorded = []
@@ -248,14 +345,17 @@ def load():
             digest = hashlib.sha256(data).hexdigest()
             (archive / f'{digest}.csv').write_bytes(data)
             recorded.append({'run': run, 'url': url, 'sha256': digest, 'bytes': len(data)})
-        toi_digest = hashlib.sha256(toi).hexdigest()
+        toi_digest, planet_digest = hashlib.sha256(toi).hexdigest(), hashlib.sha256(planets).hexdigest()
         (archive / f'{toi_digest}.csv').write_bytes(toi)
+        (archive / f'{planet_digest}.csv').write_bytes(planets)
         temporary = folder() / 'signals.sqlite3.tmp'
-        counts, validation = build([(run, data) for run, _, data in sources], toi, temporary)
+        counts, validation = build([(run, data) for run, _, data in sources], toi, temporary, planets, located)
         temporary.replace(folder() / 'signals.sqlite3')
         return _write_state(state='ready', message='', loaded_at=time.time(), load_seconds=round(time.time() - started, 1),
                             triage_version=TRIAGE_VERSION, sources=recorded,
                             toi_catalog={'url': TOI_URL, 'query': TOI_QUERY, 'sha256': toi_digest, 'bytes': len(toi)},
+                            planet_catalog={'url': TOI_URL, 'query': PLANET_QUERY, 'sha256': planet_digest, 'bytes': len(planets)},
+                            positions={'url': MAST_URL, 'service': 'Mast.Catalogs.Filtered.Tic', 'located': counts['located'], 'hosts': len(hosts)},
                             counts=counts, validation=validation)
     except (ArchiveError, OSError, ValueError, KeyError, sqlite3.Error) as exc:
         return _write_state(state='failed' if not (folder() / 'signals.sqlite3').exists() else 'ready',
@@ -274,7 +374,9 @@ def refresh():
         if _thread and _thread.is_alive():
             return state()
         current = state()
-        loaded = current.get('state') == 'ready' and not current.get('message')
+        # New triage rules make the saved index stale; it can be rebuilt at once.
+        loaded = (current.get('state') == 'ready' and not current.get('message')
+                  and current.get('triage_version') == TRIAGE_VERSION)
         wait = (current.get('attempted_at') or 0) + (RELOAD_SECONDS if loaded else RETRY_SECONDS) - time.time()
         if wait > 0:
             raise ValueError(f'The lists were loaded recently. Reload again in {math.ceil(wait / 60)} minute{"s" if wait > 60 else ""}.')
@@ -300,17 +402,18 @@ def _signals():
 
 def public_signal(row, decision=None):
     keys = ('id', 'run', 'tceid', 'tic', 'planet', 'period_days', 'epoch_btjd', 'duration_hours', 'depth_ppm',
-            'mes', 'transits', 'radius_earth', 'status', 'toi', 'toi_disposition', 'category', 'hidden', 'tags')
+            'mes', 'transits', 'radius_earth', 'status', 'toi', 'toi_disposition', 'category', 'hidden', 'tags', 'context')
     item = dict(zip(keys, row[:len(keys)]))
     item['hidden'] = bool(item['hidden'])
     item['tags'] = json.loads(item['tags'])
+    item['context'] = json.loads(item['context'] or '{}')
     item['links'] = {'exofop': f'https://exofop.ipac.caltech.edu/tess/target.php?id={item["tic"]}'}
     item['decision'] = dict(zip(('decision', 'reason', 'notes', 'investigation_id', 'updated_at'), decision)) if decision else None
     return item
 
 
 COLUMNS = ('id, run, tceid, tic, planet, period, epoch_btjd, duration_hours, depth_ppm, mes, transits, '
-           'radius_earth, status, toi, toi_disposition, category, hidden, tags')
+           'radius_earth, status, toi, toi_disposition, category, hidden, tags, context')
 
 
 def page(owner, number=1, tag=None, hidden=False, review='open'):
@@ -364,8 +467,9 @@ def get(owner, identifier):
 
 def seed(item, raw):
     """An investigation seed with SPOC's ephemeris; never presented as a TOI."""
-    error = lambda key: _value(raw, key, sentinel=True) or None
     current = state()
+    placeholders = set(current.get('counts', {}).get('placeholder_columns', []))
+    error = lambda key: None if key in placeholders else _value(raw, key, sentinel=True) or None
     source = next((s for s in current.get('sources', []) if s['run'] == item['run']), {})
     candidate = {'name': f'TIC {item["tic"]}.{item["planet"]:02d}', 'tic': item['tic'], 'source': 'TCE', 'disposition': 'TCE',
                  'period_days': item['period_days'], 'epoch_bjd_tdb': item['epoch_btjd'] + 2457000 if item['epoch_btjd'] else None,
@@ -377,7 +481,8 @@ def seed(item, raw):
                  'provenance': {'url': source.get('url'), 'run': item['run'], 'tceid': item['tceid'],
                                 'csv_sha256': source.get('sha256'), 'checked_at': current.get('loaded_at'),
                                 'row_sha256': hashlib.sha256(json.dumps(raw, sort_keys=True).encode()).hexdigest(),
-                                'triage_version': TRIAGE_VERSION, 'tags': item['tags']}}
+                                'triage_version': TRIAGE_VERSION, 'tags': item['tags'],
+                                'placeholder_uncertainties': sorted(placeholders & {'tce_period_err', 'tce_time0bt_err', 'tce_duration_err'})}}
     candidate['missing'] = [field for field in ('period_days', 'epoch_bjd_tdb', 'duration_hours') if candidate[field] is None]
     return candidate
 
@@ -391,7 +496,7 @@ def decide(manager, owner, identifier, action, reason=None, notes=''):
         raise ValueError('Keep notes under 2,000 characters.')
     item, raw = get(owner, identifier)
     if item['status'] != 'rejected':
-        raise ValueError('This SPOC signal is already a TOI.')
+        raise ValueError('This SPOC signal is already a TOI or a known planet.')
     investigation = None
     if action == 'investigate':
         from .investigations import create_seeded
@@ -415,4 +520,6 @@ def status(owner):
         with _decisions() as db:
             for decision, count in db.execute('select decision, count(*) from decisions where owner = ? group by decision', (str(owner),)):
                 reviewed[decision] = count
+    if current.get('state') == 'ready' and current.get('triage_version') != TRIAGE_VERSION:
+        current['message'] = 'The triage rules changed since these lists were loaded. Reload the lists to apply them.'
     return {**current, 'rules': RULES, 'dismiss_reasons': DISMISS_REASONS, 'reviewed': reviewed}

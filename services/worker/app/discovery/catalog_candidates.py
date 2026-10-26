@@ -107,10 +107,54 @@ def candidates(name):
     return sorted(choices, key=lambda c: c['name'])
 
 
-def timing_assessment(candidate, curves):
+def ephemeris_fit(curves, candidate):
+    """Period and epoch measured from the loaded sectors, for a catalog without usable uncertainties."""
+    import numpy as np
+    from .joint import POLICY, refine
+    from .reports import json_numbers
+    sectors = [{'time': c['time'], 'flux': c['flux'], 'error': c['error'], 'sector': int(c['metadata']['sector'])} for c in curves]
+    seed = {'rank': 1, 'period_days': candidate['period_days'], 'epoch_btjd': candidate['epoch_btjd'],
+            'duration_hours': candidate['duration_hours'], 'matches': []}
+    try:
+        value = refine(sectors, seed, max(float(np.ptp(c['time'])) for c in curves))
+    except (ValueError, np.linalg.LinAlgError) as exc:
+        value = {'rank': 1, 'status': 'unavailable', 'reason': str(exc)}
+    return json_numbers({**value, 'policy': POLICY['version']})
+
+
+def fitted_timing(candidate, curves, fit, origin):
+    """Compare the catalog's transit times with ones measured by a joint fit."""
+    best = fit.get('best') if fit.get('status') == 'refined' else None
+    method = ('Joint trapezoid fit to the measured sectors (joint ephemeris policy); catalog transit times '
+              'compared with the fitted ones in each sector, against a quarter of the duration.')
+    if not best:
+        reason = {'ambiguous': 'a joint fit cannot tell the period from an alias',
+                  'insufficient': 'too few measured transits for a joint timing fit'}.get(fit.get('status'), 'a joint timing fit could not finish')
+        return {'status': 'not_evaluated', 'sectors': [], 'method': method,
+                'finding': f'{origin} publishes no usable timing uncertainties, and {reason}.'}
+    period, epoch = candidate['period_days'], candidate['epoch_bjd_tdb'] - 2457000
+    rows = []
+    for curve in curves:
+        middle = (float(curve['time'][0]) + float(curve['time'][-1])) / 2
+        published = epoch + round((middle - epoch) / period) * period
+        measured = best['epoch_btjd'] + round((published - best['epoch_btjd']) / best['period_days']) * best['period_days']
+        rows.append({'sector': curve['metadata']['sector'], 'offset_minutes': (published - measured) * 1440})
+    worst = max(abs(row['offset_minutes']) for row in rows) / 60
+    error = best.get('period_error_days')
+    precision = f' ± {error:.6f}' if error is not None else ''
+    if worst < candidate['duration_hours'] / 4:
+        return {'status': 'clear', 'sectors': rows, 'method': method, 'measured': {k: best.get(k) for k in ('period_days', 'epoch_btjd', 'period_error_days', 'epoch_error_days')},
+                'finding': f'{origin} timing matches a joint fit to the measured sectors (P = {best["period_days"]:.6f}{precision} d).'}
+    return {'status': 'concern', 'sectors': rows, 'method': method, 'measured': {k: best.get(k) for k in ('period_days', 'epoch_btjd', 'period_error_days', 'epoch_error_days')},
+            'finding': f'{origin} transit times differ from the measured ones by up to {worst:.1f} h; depths measured at {origin} times may be too shallow.'}
+
+
+def timing_assessment(candidate, curves, fit=None):
     """Approximate timing error assuming independent published period/epoch errors."""
     origin = 'SPOC' if candidate.get('source') == 'TCE' else 'Published'
     p_error, t_error = candidate.get('period_error_days'), candidate.get('epoch_error_days')
+    if (p_error is None or t_error is None) and fit is not None:
+        return fitted_timing(candidate, curves, fit, origin)
     rows = []
     for curve in curves:
         n = max(abs((float(t) - (candidate['epoch_bjd_tdb'] - 2457000)) / candidate['period_days']) for t in (curve['time'][0], curve['time'][-1]))
@@ -205,9 +249,14 @@ def prepare(directory, request, progress):
     trend = detrend(t, flux, sectors, 2., mask)
     candidate.update(vet_signal(t, flux / trend, errors / trend, sectors, seed['period_days'], candidate['epoch_btjd'], seed['duration_hours'] / 24, result['known']))
     retain_identity(result, candidate)
+    fit = None
+    if seed.get('period_error_days') is None or seed.get('epoch_error_days') is None:
+        # Without published uncertainties, the transit times are measured instead.
+        progress(17, 'Measuring the transit timing', 'vetting')
+        fit = result['ephemeris_fit'] = ephemeris_fit(curves, candidate)
     columns = ['time_btjd', 'raw_normalized', 'corrected_normalized', 'detrended_normalized', 'flux_error', 'sector', 'included_in_search']
     result.update(products=[curve['metadata'] for curve in curves], cadences=len(t), span_days=float(t[-1] - t[0]), columns=columns,
-                  catalog_timing=timing_assessment(seed, curves))
+                  catalog_timing=timing_assessment(seed, curves, fit))
     if result['input_errors']:
         result['input_retryable'] = True
     result['cadence_evidence'] = write_curve(directory, tic, columns, np.column_stack([t, raw, flux, flux / trend, errors / trend, sectors, np.ones(len(t))]),

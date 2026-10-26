@@ -19,7 +19,7 @@ from .archive import ArchiveError, atomic_json, request_bytes, root
 from .catalog_policy import catalog_class
 
 PIXEL_REVISION = '2b13199132ce67f437b8cd9bb4eb128bd78e0d81'
-INVESTIGATION_VERSION = 3
+INVESTIGATION_VERSION = 4
 
 
 def raven_applicability(candidate, products):
@@ -33,7 +33,7 @@ def raven_applicability(candidate, products):
     return {'status': 'not_evaluated', 'reason': 'RAVEN validation has not been run.'}
 
 
-def summarize(result, candidate, pixels, validation):
+def summarize(result, candidate, pixels, validation, archive=None):
     kind = catalog_class(candidate.get('matches', []))
     checks = result.get('known', {}).get('checks', [])
     catalog_complete = bool(checks) and all(c.get('status') == 'checked' for c in checks)
@@ -56,17 +56,21 @@ def summarize(result, candidate, pixels, validation):
          'finding': 'Period refined' if joint and joint['status'] == 'refined' else 'Period remains ambiguous' if joint and joint['status'] == 'ambiguous' else 'More observations needed'},
         {'key': 'validation', 'label': 'Planet validation', 'status': validation['status'], 'finding': validation.get('reason', 'Not evaluated')},
     ]
+    archive_rows = (archive or {}).get('rows', [])
+    rows[3:3] = archive_rows
+    archive_concern = next((row for row in archive_rows if row['status'] in {'concern', 'known'}), None)
     concerns = [c['description'] for c in vet.get('checks', []) if c.get('status') == 'concern']
     issue = ('Previously reported as a false positive.' if kind == 'rejected' else
              concerns[0] if concerns else catalog_issue if not catalog_complete else
              pixels['finding'] if pixels['status'] != 'clear' else
+             archive_concern['finding'] if archive_concern else
              'Transit checks need more evidence.' if vet.get('status') != 'clear' else
              'Period remains ambiguous.' if joint and joint['status'] == 'ambiguous' else
              'Literature review and planet validation remain.')
     # Ready means the available automatic source/flux checks support human review;
     # it never means "validated planet" or "new discovery".
     ready = (catalog_complete and kind in {'unmatched', 'unresolved'} and vet.get('status') == 'clear'
-             and pixels['status'] == 'clear' and not (joint and joint['status'] == 'ambiguous')
+             and pixels['status'] == 'clear' and not archive_concern and not (joint and joint['status'] == 'ambiguous')
              and result.get('catalog_timing', {}).get('status', 'clear') == 'clear'
              and not result.get('candidate_input_issue')
              and not result.get('input_errors')
@@ -98,6 +102,7 @@ def summarize(result, candidate, pixels, validation):
             'retry_kind': 'catalog' if transient_catalog else 'checks',
             'retry_at': max((c.get('retry_at') or 0 for c in missing), default=0),
             'retryable': kind not in {'confirmed', 'rejected'} and (result.get('input_retryable', False) if result.get('candidate_input_issue') else result.get('input_retryable', False) or pixels['status'] == 'unavailable' or not catalog_complete
+                                                                  or any(row['status'] == 'unavailable' for row in archive_rows)
                                                                   or result.get('investigation_flux_repair', {}).get('retryable', False))}
 
 
@@ -409,14 +414,16 @@ def run(directory, request, progress):
     # Local intermediate pickles are not necessary for the export or subsequent checks.
     for item in (directory / 'pixel-evidence').rglob('*.pickle'):
         item.unlink()
+    archive = archive_checks(directory, previous, result, candidate, progress)
     progress(85, 'Preparing the report', 'reporting')
     validation = raven_applicability(candidate, result['products'])
     validation.update(tool='RAVEN', source='https://github.com/ahadjigeorghiou/RAVEN-Pipeline')
-    report = {**summarize(result, candidate, pixels, validation), 'tic': tic, 'rank': candidate['rank'],
+    from .archive_checks import compact
+    report = {**summarize(result, candidate, pixels, validation, archive), 'tic': tic, 'rank': candidate['rank'],
               'created_at': time.time(), 'source_job': request['source_job'], 'source_sha256': request['source_hash'],
               'source_type': 'catalog' if catalog_seed else 'discovery',
               'source_document': 'catalog-candidate.json' if catalog_seed else 'original-result.json',
-              'pixels': pixels, 'validation': validation, 'method_version': f'investigation-{INVESTIGATION_VERSION}'}
+              'pixels': pixels, 'archive': compact(archive), 'validation': validation, 'method_version': f'investigation-{INVESTIGATION_VERSION}'}
     # A machine-readable handoff for a separately reviewed RAVEN runtime. Never
     # fabricate probabilities when the released model is unavailable/inapplicable.
     atomic_json(directory / 'validation-input.json', {'ticid': tic, 'candidate': candidate['rank'],
@@ -428,11 +435,37 @@ def run(directory, request, progress):
     lines += ['', 'No new-discovery or planet-validation claim is made.',
               'Scientific methods, software versions, source data hashes and limitations: investigation.json and search.json.',
               'Source images: LEO-Vetter / transit-diffImage.',
+              'Archive checks (Gaia DR3, VSX, ASAS-SN, ZTF, Rubin, LCO): archive-checks.json and archive-evidence/.',
               'https://github.com/mkunimoto/LEO-Vetter', 'https://github.com/stevepur/transit-diffImage',
               f'Literature: https://ui.adsabs.harvard.edu/search/q=TIC%20{tic}',
               f'ExoFOP: https://exofop.ipac.caltech.edu/tess/target.php?id={tic}']
     (directory / 'report.txt').write_text('\n'.join(lines) + '\n')
     atomic_json(directory / 'outcome.json', {'state': 'complete', 'message': 'Investigation complete'})
+
+
+def archive_checks(directory, previous, result, candidate, progress):
+    """Nearby-star, variable-star, ZTF/Rubin and LCO checks; completed parts of a retry are reused."""
+    path = directory / 'archive-checks.json'
+    if path.exists():
+        return json.loads(path.read_text())
+    if result.get('candidate_input_issue'):
+        return {'rows': [], 'skipped': 'Transit measurements are needed before the archive checks.'}
+    earlier = None
+    if previous and (previous / 'archive-checks.json').exists():
+        earlier = json.loads((previous / 'archive-checks.json').read_text())
+        for item in (previous / 'archive-evidence').rglob('*'):
+            destination = directory / item.relative_to(previous)
+            if item.is_file() and not destination.exists():
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                os.link(item, destination)
+    from .archive_checks import run as run_archive_checks
+    try:
+        archive = run_archive_checks(directory, result, candidate, progress, earlier)
+    except Exception:
+        logging.exception('Investigation archive checks failed')
+        archive = {'rows': [{'key': 'nearby', 'label': 'Archive checks', 'status': 'unavailable', 'finding': 'Archive checks could not finish.'}]}
+    atomic_json(path, archive)
+    return archive
 
 
 def refresh_catalogs(result, directory=None):

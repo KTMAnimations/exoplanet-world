@@ -2,7 +2,18 @@ import type { DiscoveryFigure, DiscoveryJob } from "./discovery";
 
 export type InvestigationState = "queued" | "running" | "paused" | "ready" | "needs_followup" | "reported";
 export type InvestigationCheck = { key: string; label: string; status: string; finding: string };
-export type InvestigationReport = { state: InvestigationState; catalog_class: string; issue: string; checks: InvestigationCheck[]; retryable: boolean; pixels: { figure?: DiscoveryFigure }; validation: { status: string; reason: string }; planet_validated: false; novelty_verified: false };
+export type InvestigationReport = { state: InvestigationState; catalog_class: string; issue: string; checks: InvestigationCheck[]; retryable: boolean; pixels: { figure?: DiscoveryFigure }; archive?: InvestigationArchive; validation: { status: string; reason: string }; planet_validated: false; novelty_verified: false };
+export type ArchiveStar = { source_id: string; separation_arcsec: number; rp: number | null; g: number | null; band?: string; required_depth?: number | null; photometry?: "eclipse" | "cleared" | "inconclusive" | null };
+export type ArchiveVariable = { catalog: string; name: string; type: string; period_days: number | null; separation_arcsec: number; period_ratio: number | null; binary: boolean; exoplanet: boolean; url: string };
+export type LcoNight = { night: string; site: string; telescope: string; instrument: string; filter: string; object: string; frames: number; in_transit: number;
+  before: number; after: number; timing_reliable: boolean; predicted_mid_bjd_tdb: number; timing_sigma_minutes: number | null; first: string; last: string };
+export type InvestigationArchive = {
+  version?: string; rows: InvestigationCheck[]; figure?: DiscoveryFigure | null; radius_arcsec?: number; ephemeris_source?: string; depth_ppm?: number | null;
+  target?: { source_id: string; rp: number | null; ruwe?: number | null; identity?: string } | null; blended?: ArchiveStar[];
+  stars_total?: number; stars?: ArchiveStar[]; variables_total?: number; variables?: ArchiveVariable[];
+  ztf?: { status?: string; finding?: string | null }; rubin?: { status?: string; finding?: string | null };
+  lco?: { status?: string; finding?: string; frames?: number; truncated?: boolean; archive?: string; nights: LcoNight[] };
+};
 export type Investigation = {
   removed?: boolean;
   id: string; tic: string; rank: number; parent_job: string | null; source_job: string | null; job_id?: string; evidence_job?: string; period_days: number | null;

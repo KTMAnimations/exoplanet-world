@@ -12,6 +12,7 @@ import { supportUrl } from "@/lib/support";
 import styles from "./discovery.module.css";
 import { CandidateInvestigationStart } from "./candidate-investigation-start";
 import { DeleteInvestigationConfirmation } from "./delete-investigation-confirmation";
+import { InvestigationArchiveEvidence } from "./investigation-archive";
 
 export function InvestigateButton({ jobId, tic, rank, disabled }: { jobId: string; tic: string; rank: number; disabled?: boolean }) {
   const router = useRouter();
@@ -128,6 +129,7 @@ function Detail({ item, enabled, busy, onRetry, onRemove, onDelete }: { item: In
   const plots = [
     { key: "transit", label: "Transit", figure: combined ?? signal?.figures?.find(f => f.file.includes("fold-")) },
     { key: "source", label: "Source", figure: report?.pixels.figure },
+    { key: "neighbors", label: "Nearby stars", figure: report?.archive?.figure ?? undefined },
     { key: "checks", label: "Checks", figure: signal?.figures?.find(f => f.file.includes("vetting-")) },
   ].filter(plot => plot.figure);
   const current = plots.find(p => p.key === view) ?? plots[0];
@@ -138,6 +140,7 @@ function Detail({ item, enabled, busy, onRetry, onRemove, onDelete }: { item: In
       : <div className={styles.classification}><span className={styles.status} data-group={item.state === "ready" ? "shortlist" : item.state === "reported" ? "reported" : "incomplete"}>{investigationState(item.state)}</span><span>{report?.issue ?? item.message}</span>{!report && <a href={supportUrl(item.id, "investigation")}>Contact support</a>}</div>}
     {current?.figure && evidenceId && <><div className={styles.tabs} aria-label="Investigation figures">{plots.map(plot => <button key={plot.key} aria-pressed={current.key === plot.key} onClick={() => setView(plot.key)}>{plot.label}</button>)}</div><DiscoveryFigureViewer key={current.figure.file} figure={current.figure} id={evidenceId} /></>}
     {!!report?.checks.length && <section className={styles.checks} aria-label="Evidence checks">{report.checks.map(check => <div key={check.key}><strong>{check.label}</strong><span>{check.finding}</span></div>)}</section>}
+    {report?.archive && <InvestigationArchiveEvidence archive={report.archive} />}
     {report?.retryable && !active && <p className={styles.caption}><button className="secondary-button" disabled={busy} onClick={onRetry}>Retry checks</button> <a href={supportUrl(item.id, "investigation")}>Contact support</a></p>}
     <details className={styles.methods}><summary>Evidence & history</summary><div className={styles.sources}>{item.source_job && <Link href={`/discover/${item.source_job}?signal=${item.rank}`}>Discovery evidence <ArrowUpRight size={13} /></Link>}{item.catalog_candidate && (item.catalog_candidate.source === "TCE" || !item.catalog_candidate.provenance.query
           ? <a href={item.catalog_candidate.provenance.url} target="_blank" rel="noreferrer">SPOC signal list <ArrowUpRight size={13} /></a>

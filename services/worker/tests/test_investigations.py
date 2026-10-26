@@ -15,9 +15,19 @@ from fastapi.testclient import TestClient
 from app.discovery import investigations as inv, survey
 from app.discovery.api import router
 from app.discovery.archive import ArchiveError, atomic_json
-from app.discovery.investigation_science import raven_applicability, refresh_catalogs, repair_flux, run, source_check, summarize
+from app.discovery.investigation_science import INVESTIGATION_VERSION, raven_applicability, refresh_catalogs, repair_flux, run, source_check, summarize
 from app.discovery.manager import DiscoveryManager, SHARED_OWNER
 from app.discovery.limits import CapacityError
+
+def setUpModule():
+    # Archive checks reach Gaia, VizieR, ZTF and LCO; test_archive_checks covers them.
+    global _archive_checks
+    _archive_checks = patch('app.discovery.investigation_science.archive_checks', return_value={'rows': []})
+    _archive_checks.start()
+
+
+def tearDownModule():
+    _archive_checks.stop()
 
 
 class InvestigationTests(unittest.TestCase):
@@ -403,7 +413,7 @@ class InvestigationTests(unittest.TestCase):
         self.assertTrue(inv.maintain(self.manager))
         updated = inv.read(self.a, record['id'])
         self.assertNotEqual(updated['job_id'], first['id'])
-        self.assertEqual(updated['pipeline_version'], 3)
+        self.assertEqual(updated['pipeline_version'], INVESTIGATION_VERSION)
         self.assertEqual(updated['attempts'], 1)
         self.assertFalse(inv.maintain(self.manager))
         self.assertEqual(inv.listing(self.manager, self.b)['items'], [])

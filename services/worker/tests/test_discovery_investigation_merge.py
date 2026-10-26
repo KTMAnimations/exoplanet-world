@@ -11,9 +11,21 @@ from unittest.mock import patch
 from uuid import uuid4
 import zipfile
 
+from fastapi import HTTPException
+
 from app.discovery import cadence
 from app.discovery.api import InvestigationRequest, router
 from app.discovery.archive import atomic_json
+
+def setUpModule():
+    # Archive checks reach Gaia, VizieR, ZTF and LCO; test_archive_checks covers them.
+    global _archive_checks
+    _archive_checks = patch('app.discovery.investigation_science.archive_checks', return_value={'rows': []})
+    _archive_checks.start()
+
+
+def tearDownModule():
+    _archive_checks.stop()
 
 
 class InvestigationMergeTests(unittest.TestCase):
@@ -81,6 +93,10 @@ class InvestigationMergeTests(unittest.TestCase):
         endpoint = next(route.endpoint for route in router(manager, lambda: None).routes
                         if route.path.endswith('/figures/{filename}'))
         self.assertEqual(endpoint(uuid4(), uuid4(), filename).path, self.directory / filename)
+        (self.directory / 'figure-123-neighbors-1.png').write_bytes(b'png')
+        self.assertEqual(endpoint(uuid4(), uuid4(), 'figure-123-neighbors-1.png').path, self.directory / 'figure-123-neighbors-1.png')
+        with self.assertRaises(HTTPException):
+            endpoint(uuid4(), uuid4(), 'archive-checks.json')
 
     def test_process_routes_investigations_and_evidence_stages_independently(self):
         from app.discovery import process

@@ -1,6 +1,7 @@
 import json
 import time
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -33,8 +34,14 @@ def table(rows):
 
 
 def tois(rows):
-    return ('tid,toi,tfopwg_disp,pl_orbper,toi_created\n' + '\n'.join(
-        f'{tic},{toi},{disp},{period},2024-01-01' for tic, toi, disp, period in rows)).encode()
+    return ('tid,toi,tfopwg_disp,pl_orbper,toi_created,ra,dec\n' + '\n'.join(
+        f'{tic},{toi},{disp},{period},2024-01-01,{ra},{dec}' for tic, toi, disp, period, *at in rows
+        for ra, dec in [at or ('', '')])).encode()
+
+
+def planets(rows):
+    return ('pl_name,tic_id,ra,dec,pl_orbper\n' + '\n'.join(
+        f'{name},TIC {tic},{ra},{dec},{period}' for name, tic, ra, dec, period in rows)).encode()
 
 
 class TriageTests(unittest.TestCase):
@@ -61,6 +68,7 @@ class TriageTests(unittest.TestCase):
                 kind = next(r['kind'] for r in sl.RULES if r['id'] == tag)
                 self.assertEqual(result['hidden'], kind == 'hide')
         self.assertIn('toi-host', sl.triage(row(1, 1, 3.), toi_host=True)['tags'])
+        self.assertTrue(sl.triage(row(1, 1, 3.), known_neighbor=True)['hidden'])
         self.assertEqual(sl.triage(row(1, 1, 3.), binary_host=True)['category'], 2)
 
     def test_offsets_need_significance_beyond_the_tess_systematic_floor(self):
@@ -186,9 +194,60 @@ class SecondLookTests(Fixture):
         self.assertIsNone(seed['duration_hours'])
         self.assertIn('duration_hours', seed['missing'])
 
+    def test_known_signals_on_nearby_stars_and_known_planets_are_matched_by_position(self):
+        rows = [row(200, 1, 3.40926), row(201, 1, 6.8186), row(202, 1, 3.40926), row(203, 1, 12.), row(204, 1, 8.), row(205, 1, 4.5)]
+        located = {'200': [123.3922, -1.9828], '201': [123.3922, -1.9828 + 100 / 3600], '202': [123.3922, -1.9828 + 200 / 3600],
+                   '203': [10., 10.], '204': [11., 11.], '205': [20., 20.]}
+        known = tois([(300, '966.01', 'KP', 3.4091568, 123.3922, -1.98135), (301, '990.01', 'FP', 4.5, 20., 20.002)])
+        confirmed = planets([('Kepler-1 b', 203, 10., 10., 12.0001), ('Other b', 204, 11., 11., 2.)])
+        counts, _ = sl.build([('run-b', table(rows))], known, sl.folder() / 'signals.sqlite3', confirmed, located)
+        db = sqlite3.connect(sl.folder() / 'signals.sqlite3')
+        result = {tic: (status, json.loads(tags), json.loads(context)) for tic, status, tags, context in
+                  db.execute('select tic, status, tags, context from signals')}
+        db.close()
+        self.assertIn('known-neighbor', result['200'][1], 'SPOC saw TOI 966.01 from a star 5 arcsec away')
+        self.assertEqual(result['200'][2]['neighbor'], {'name': 'TOI 966.01', 'tic': '300', 'disposition': 'KP', 'confirmed': True, 'separation_arcsec': 5.2})
+        self.assertIn('known-neighbor', result['201'][1], 'Twice the period is a simple alias')
+        self.assertNotIn('known-neighbor', result['202'][1], 'Beyond 2.5 arcmin')
+        self.assertEqual(result['203'][0], 'known', 'A confirmed planet on the same star is not a rejected signal')
+        self.assertEqual((result['204'][0], result['204'][1]), ('rejected', ['toi-host']), 'A planet at another period is a reason to look')
+        self.assertEqual((result['205'][1], result['205'][2]['neighbor']['confirmed']), (['toi-neighbor'], False),
+                         'An unconfirmed or rejected TOI nearby is only a flag: either star may be the source')
+        self.assertEqual((counts['planet_matched'], counts['located']), (1, 6))
+        self.assertEqual(counts['tags']['known-neighbor'], 2)
+
+    def test_identical_uncertainties_across_a_run_are_placeholders(self):
+        rows = [row(400 + i, 1, 3. + i / 100, tce_dicco_msky_err=1. + i / 100) for i in range(120)]
+        counts, _ = sl.build([('run-c', table(rows))], tois([]), sl.folder() / 'signals.sqlite3')
+        self.assertEqual(counts['placeholder_columns'], ['tce_duration_err', 'tce_period_err', 'tce_time0bt_err'])
+        sl._write_state(counts=counts)
+        item = next(i for i in sl.page(self.owner, hidden=True)['items'] if i['tic'] == '400')
+        seed = sl.seed(*sl.get(self.owner, item['id']))
+        self.assertEqual((seed['period_error_days'], seed['epoch_error_days'], seed['duration_error_hours']), (None, None, None))
+        self.assertEqual(seed['provenance']['placeholder_uncertainties'], ['tce_duration_err', 'tce_period_err', 'tce_time0bt_err'])
+        varied = [row(500 + i, 1, 3., tce_period_err=1e-5 * (i + 1)) for i in range(120)]
+        counts, _ = sl.build([('run-d', table(varied))], tois([]), sl.folder() / 'signals.sqlite3')
+        self.assertNotIn('tce_period_err', counts['placeholder_columns'])
+
+    def test_positions_are_cached_and_only_new_stars_are_requested(self):
+        asked = []
+        def fetch(url, data=None, **kwargs):
+            group = json.loads(data['request'])['params']['filters'][0]['values']
+            asked.append(group)
+            return json.dumps({'status': 'COMPLETE', 'data': [{'ID': int(t), 'ra': 1., 'dec': 2.} for t in group if t != '9']}).encode()
+        with patch.object(sl, 'request_bytes', side_effect=fetch):
+            self.assertEqual(sl.positions(['5', '9']), {'5': [1., 2.], '9': None})
+            self.assertEqual(sl.positions(['5', '9', '6']), {'5': [1., 2.], '9': None, '6': [1., 2.]})
+        self.assertEqual(asked, [['5', '9'], ['6']], 'A star missing from the TIC is not asked again')
+
     def test_load_records_sources_and_failures_keep_the_previous_index(self):
-        def fetch(url, **kwargs):
-            return table(self.rows) if url.endswith('.csv') else self.tois
+        def fetch(url, params=None, data=None, **kwargs):
+            if data:
+                group = json.loads(data['request'])['params']['filters'][0]['values']
+                return json.dumps({'status': 'COMPLETE', 'data': [{'ID': int(t), 'ra': 1., 'dec': 2.} for t in group]}).encode()
+            if url.endswith('.csv'):
+                return table(self.rows)
+            return planets([]) if 'pscomppars' in params['query'] else self.tois
         with patch.object(sl, 'request_bytes', side_effect=fetch):
             done = sl.load()
         self.assertEqual(done['state'], 'ready')
@@ -208,10 +267,15 @@ class SecondLookTests(Fixture):
             def __init__(self, **kwargs): pass
             def start(self): started.append(self); self.alive = True
             def is_alive(self): return self.alive
-        sl._write_state(state='ready', message='', attempted_at=time.time() - 120)
+        sl._write_state(state='ready', message='', attempted_at=time.time() - 120, triage_version=sl.TRIAGE_VERSION)
         with patch.object(sl, '_thread', None), patch.object(sl.threading, 'Thread', Thread):
             with self.assertRaisesRegex(ValueError, 'Reload again in 58 minutes'):
                 sl.refresh()
+            sl._write_state(triage_version='second-look-triage-0')
+            self.assertIn('triage rules changed', sl.status(self.owner)['message'])
+            self.assertEqual(sl.refresh()['state'], 'loading', 'An index built by older rules can be rebuilt at once')
+            started.pop().alive = False
+            sl._write_state(state='ready', message='', triage_version=sl.TRIAGE_VERSION, attempted_at=time.time() - 120)
             sl._write_state(message='Could not load the published lists: MAST unavailable')
             self.assertEqual(sl.refresh()['state'], 'loading', 'A failed load can be retried after a minute')
             self.assertEqual(sl.refresh()['state'], 'loading', 'A load in progress is not started twice')
