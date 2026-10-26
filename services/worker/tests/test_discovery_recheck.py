@@ -118,6 +118,31 @@ class CatalogRecoveryTests(unittest.TestCase):
 
 
 class RecheckLifecycleTests(CatalogRecoveryTests):
+    def test_unavailable_reference_review_retries_after_backoff_without_claiming_completion(self):
+        from app.discovery.covariance.policy import VERSION, needs_repair
+        manager, owner, parent, folder, entry_path = self.fixture()
+        result = json.loads((folder / 'result-123.json').read_text())
+        result.update(products=[{'sector': 1, 'pipeline': 'SPOC'}, {'sector': 2, 'pipeline': 'SPOC'}],
+                      reference_covered_sectors=[1], analysis_lanes={'baseline': {'covered_sectors': [1]}},
+                      covariance_review={'state': 'out_of_domain'})
+        archive.atomic_json(folder / 'result-123.json', result)
+        entry = json.loads(entry_path.read_text()); archive.atomic_json(entry_path, entry)
+        state = survey.read(SHARED_OWNER)
+        self.assertTrue(recheck.schedule(manager, state))
+        child = manager.read(owner, state['active_job']); destination = manager.directory(owner, child['id'])
+        result['covariance_review'] = {'version': VERSION, 'state': 'unavailable', 'reason': 'Numerical process interrupted'}
+        archive.atomic_json(destination / 'result-123.json', result)
+        (destination / 'curve-123.csv').write_text('retained reference photons')
+        child.update(state='complete'); archive.atomic_json(destination / 'job.json', child)
+        recheck.reconcile(manager, state)
+        entry = json.loads(entry_path.read_text())
+        self.assertNotIn('covariance_policy_attempted', entry)
+        self.assertEqual(entry['covariance_policy_attempts'], 1)
+        self.assertTrue(needs_repair(result))
+        self.assertFalse(recheck.schedule(manager, {**state, 'next_recheck': 0}))
+        with patch.object(recheck.time, 'time', return_value=entry['covariance_retry_at'] + 1):
+            self.assertTrue(recheck.schedule(manager, {**state, 'next_recheck': 0}))
+
     def test_omitted_reference_review_repairs_saved_photons_without_catalog_requests(self):
         from app.discovery.covariance.policy import VERSION as COVARIANCE_VERSION
         manager, owner, parent, folder, entry_path = self.fixture()

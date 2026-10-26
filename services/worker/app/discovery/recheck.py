@@ -56,7 +56,8 @@ def reconcile(manager, state):
             if job.get('covariance_policy_version'):
                 attempts = entry.get('covariance_policy_attempts', 0) + 1
                 entry['covariance_policy_attempts'] = attempts
-                reviewed = (result or {}).get('covariance_review', {}).get('version') == job['covariance_policy_version']
+                review = (result or {}).get('covariance_review', {})
+                reviewed = review.get('version') == job['covariance_policy_version'] and review.get('state') == 'complete'
                 if reviewed or attempts >= 3:
                     entry['covariance_policy_attempted'] = job['covariance_policy_version']
                 else:

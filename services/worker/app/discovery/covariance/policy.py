@@ -6,7 +6,9 @@ REVIEW_VERSIONS = frozenset({VERSION, 'whole-native-GLS-review-v4-validation-pre
 
 def needs_repair(result):
     references = result.get('reference_covered_sectors', [])
-    return (result.get('covariance_review', {}).get('state') == 'out_of_domain'
+    review = result.get('covariance_review', {})
+    pending = review.get('state') == 'out_of_domain' or (review.get('state') == 'unavailable' and review.get('version') == VERSION)
+    return (pending
             and len(references) == 1
             and result.get('analysis_lanes', {}).get('baseline', {}).get('covered_sectors') == references
             and any(p.get('sector') == references[0] and p.get('pipeline') == 'SPOC'
