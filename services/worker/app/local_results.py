@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import stat
 import tempfile
@@ -125,9 +126,17 @@ def validate_bundle(archive: Path, staging: Path, *, job_id: str, attempt: str,
         if (manifest.get("job_id") != job_id or manifest.get("attempt") != attempt
                 or manifest.get("source_sha256") != source_sha256):
             raise ValueError("Result package does not match this observation.")
-        if (manifest.get("version") != BUNDLE_VERSION or manifest.get("exotic_version") != "4.3.1"
-                or manifest.get("worker_sha256") != worker_digest()):
-            raise ValueError("Result version mismatch. Reload the workspace or update the local helper.")
+        if manifest.get("version") != BUNDLE_VERSION or manifest.get("exotic_version") != "4.3.1":
+            raise ValueError("Unsupported result format. Keep this tab open and contact support.")
+        # The bundle version defines the import contract. A worker hash records
+        # which code produced the results; it is not a compatibility version or
+        # an authenticity check (the producer supplies it). Comparing it with
+        # today's source invalidates completed runs whenever we deploy even an
+        # unrelated worker fix. Preserve the original hash as provenance and
+        # validate the actual report, identity, files and checksums below.
+        producer = manifest.get("worker_sha256")
+        if not isinstance(producer, str) or not re.fullmatch(r"[a-f0-9]{64}", producer):
+            raise ValueError("Missing or invalid result engine identifier. Keep this tab open and contact support.")
         files = manifest.get("files")
         if not isinstance(files, dict) or set(files) != set(names) - {"manifest.json"}:
             raise ValueError("The local result file manifest does not match its contents.")

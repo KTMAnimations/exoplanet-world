@@ -61,14 +61,52 @@ class LocalResultTests(unittest.TestCase):
         self.assertEqual((destination / "dataset/existing.fits").read_bytes(), b"original")
         self.assertNotIn("/private/computer", (destination / "inits.json").read_text())
 
-    def test_foreign_observer_stale_attempt_version_and_checksum_never_publish(self):
+    def test_foreign_observer_stale_attempt_and_source_never_publish(self):
         for changes in ({"observer_code": "OTHER"}, {"attempt": str(uuid4())}, {"source_sha256": "b" * 64}):
             with self.subTest(changes=changes), tempfile.TemporaryDirectory() as staging:
                 with self.assertRaises(ValueError):
                     validate_bundle(self.bundle, Path(staging), **{**self.expected, **changes})
-        with patch("app.local_results.worker_digest", return_value="0" * 64), tempfile.TemporaryDirectory() as staging:
-            with self.assertRaisesRegex(ValueError, "Result version mismatch"):
-                validate_bundle(self.bundle, Path(staging), **self.expected)
+
+    def rewrite_manifest(self, **changes):
+        with zipfile.ZipFile(self.bundle) as archive:
+            contents = {name: archive.read(name) for name in archive.namelist()}
+        contents["manifest.json"] = json.dumps({**json.loads(contents["manifest.json"]), **changes}).encode()
+        with zipfile.ZipFile(self.bundle, "w") as archive:
+            for name, content in contents.items():
+                archive.writestr(name, content)
+
+    def test_completed_results_survive_a_worker_update_with_original_provenance_and_measurements(self):
+        with zipfile.ZipFile(self.bundle) as archive:
+            original_manifest = json.loads(archive.read("manifest.json"))
+        report = (self.source / "output/AAVSO_WASP12.txt").read_bytes()
+        plot = (self.source / "output/FinalLightCurve_WASP12.png").read_bytes()
+        destination = self.root / "server"
+        with patch("app.local_results.worker_digest", return_value="0" * 64), patch.dict(os.environ, {"EXORELAY_MIN_FREE_BYTES": "0"}):
+            import_bundle(self.bundle, destination, **self.expected)
+        self.assertEqual((destination / "output/AAVSO_WASP12.txt").read_bytes(), report)
+        self.assertEqual((destination / "output/FinalLightCurve_WASP12.png").read_bytes(), plot)
+        provenance = json.loads((destination / "local-execution.json").read_text())
+        self.assertEqual(provenance["worker_sha256"], original_manifest["worker_sha256"])
+
+    def test_unsupported_formats_and_missing_provenance_are_rejected(self):
+        for changes in ({"version": 2}, {"exotic_version": "4.4.0"},
+                        {"worker_sha256": None}, {"worker_sha256": "not-a-digest"}):
+            self.export()
+            self.rewrite_manifest(**changes)
+            with self.subTest(changes=changes), tempfile.TemporaryDirectory() as staging:
+                with self.assertRaisesRegex(ValueError, "Unsupported result format|engine identifier"):
+                    validate_bundle(self.bundle, Path(staging), **self.expected)
+
+    def test_checksum_is_still_verified_for_an_older_worker(self):
+        self.rewrite_manifest(worker_sha256="1" * 64)
+        with zipfile.ZipFile(self.bundle) as archive:
+            contents = {name: archive.read(name) for name in archive.namelist()}
+        contents["output/AAVSO_WASP12.txt"] = contents["output/AAVSO_WASP12.txt"].replace(b"TEST", b"FAKE")
+        with zipfile.ZipFile(self.bundle, "w") as archive:
+            for name, content in contents.items():
+                archive.writestr(name, content)
+        with tempfile.TemporaryDirectory() as staging, self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            validate_bundle(self.bundle, Path(staging), **self.expected)
 
     def test_path_traversal_links_duplicate_and_unlisted_files_are_rejected(self):
         for name in ["../outside.txt", "/absolute.png", "output/../../outside.txt", "output\\evil.png", "output/evil.pkl", "output/file.png"]:
