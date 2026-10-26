@@ -2,6 +2,8 @@
 
 `/discover` offers public, opt-in browser computation above a private automated screening workspace. Anyone can choose **Contribute compute** without an account or installation. Results and shared-survey controls require an AAVSO-linked site session plus the shared Discover/LCO password unlock. It enumerates targets; users do not need to choose a TIC ID, sector or period search configuration. Observation reductions remain higher priority. It does not acquire telescope time, publish candidates, or submit TESS photometry to AAVSO. See [browser contribution execution and recovery](discovery-contribution.md).
 
+Discover → TESS tabs: [Second look](second-look.md) (rejected SPOC signals, one-per-screen review), Survey (below) and [Follow-up](toi-followup.md) (lost transit timing and two-transit periods). Shared goals across sessions: [discovery-plan.md](discovery-plan.md).
+
 ## Scientific implementation
 
 The survey discovers ordinary sectors (1–999) from MAST's published light-curve bulk-download index, newest first, then paginates SPOC, TESS-SPOC and QLP separately. Versioned product manifests preserve URIs and metadata through scheduling. Completion keys include product identity and science configuration, so corrected inputs remain eligible. The preferred available extraction is SPOC, then TESS-SPOC, then QLP; alternative extractions never count as independent observations. The sector inventory's URL, timestamp and content hash are saved. A full sweep restarts daily after completion; this does not mean the entire archive can be processed in a day.
