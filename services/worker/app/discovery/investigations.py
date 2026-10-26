@@ -484,7 +484,11 @@ def maintain(manager):
         exploration = (scheduler.get('automatic_admissions', 0) + 1) % 4 == 0
         records = sorted(((json.loads(path.read_text()), path) for path in paths),
                          key=lambda item: admission_key(item[0], exploration))
+        admission_deadline = time.monotonic() + 1.
+        dependency_waits = 0
         for record, path in records:
+            if time.monotonic() >= admission_deadline or dependency_waits >= 16:
+                break
             if record.get('deleting'):
                 continue
             owner = SHARED_OWNER if record['shared'] else path.parents[1].name
@@ -524,6 +528,11 @@ def maintain(manager):
                 record.update(pause_reason=reason, message='Queued' if reason == 'queue' else 'Waiting for storage space',
                               retry_at=time.time() + 300)
                 atomic_json(path, record)
+                if reason == 'queue':
+                    # One expired source must not prevent a later case with
+                    # retained photons from using the investigation slot.
+                    dependency_waits += 1
+                    continue
                 return False
             record.update(job_id=job['id'], attempts=record['attempts'] + 1, updated_at=time.time(), pause_reason=None, retry_at=0,
                           pipeline_version=INVESTIGATION_VERSION, refresh_catalogs=False, refresh_inputs=False)

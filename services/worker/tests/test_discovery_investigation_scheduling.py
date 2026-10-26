@@ -12,6 +12,27 @@ import test_investigations as fixtures
 
 
 class InvestigationScheduling(unittest.TestCase):
+    def test_details_dependency_does_not_block_an_investigation_with_ready_photons(self):
+        from app.discovery import survey
+        from app.discovery.archive import atomic_json
+        from app.discovery.manager import SHARED_OWNER
+        from app.discovery.retention import DetailsPending
+        first, second = self.fixture.seed(), self.fixture.seed()
+        waiting = inv.create(self.manager, SHARED_OWNER, first['id'], '123', 1, automatic=True)
+        ready = inv.create(self.manager, SHARED_OWNER, second['id'], '123', 1, automatic=True)
+        waiting['priority'] = {'covariance_alert': True, 'review_score': 100.}
+        atomic_json(inv.path_for(SHARED_OWNER, waiting['id']), waiting)
+        survey.control(self.manager, SHARED_OWNER, 'start')
+        create = self.manager.create
+        def dependency(owner, request):
+            if request.get('operation') == 'investigate' and request.get('source_job') == first['id']:
+                raise DetailsPending('Details rebuilding')
+            return create(owner, request)
+        with patch.object(self.manager, 'create', side_effect=dependency), self.assertLogs(level='WARNING'):
+            self.assertTrue(inv.maintain(self.manager))
+        self.assertEqual(inv.read(SHARED_OWNER, waiting['id'])['pause_reason'], 'queue')
+        self.assertIsNotNone(inv.read(SHARED_OWNER, ready['id'])['job_id'])
+
     def test_covariance_duplicate_fits_route_once_but_aliases_and_other_phases_remain(self):
         from app.discovery.covariance.policy import VERSION
         result = copy.deepcopy(self.fixture.result)

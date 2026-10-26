@@ -119,6 +119,16 @@ candidate timing.
 ### 5. Autonomy, timing associations, reassessment, Rubin
 
 - **Owner:** tinsarfal. See [discovery-autonomy.md](discovery-autonomy.md).
+- **Status:** reference-review repair and coherent investigation checks implemented;
+  see [the measured comparison](discovery-reference-repair.md). The skipped-review
+  audit found 3,404 of 3,560 recent metadata-carrying searches outside the domain
+  solely while supplemental products were present. Frozen 64 + 512 host reviews
+  completed; no new planet established. Replacement review models and blind Rubin
+  common-mode search failed development controls and remain disabled.
+- **Queue repair:** use actual repaired scientific inputs instead of rebuilding
+  an expired lineage parent. Cases waiting for details yield to retained-photon
+  investigations in bounded admission batches. Repeated fits of one observed
+  sequence share a work unit; aliases and phase-distinct signals stay separate.
 
 ### 6. UI clarity pass
 

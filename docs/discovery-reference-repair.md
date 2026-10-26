@@ -32,6 +32,8 @@ fits of the same observed event sequence share a work unit; harmonics and
 different phases remain separate. Selection uses one entire assessment rather
 than combining favorable individual tests. Manual investigations have priority;
 every fourth automatic admission serves the oldest pending case.
+An expired detail dependency yields to cases whose photons are already retained;
+bounded admission batches prevent a full details queue from blocking them all.
 
 Follow-up tracks the actual training sectors of each hypothesis. Reference-only
 fits can use supplemental exposures for recurrence measurements. Previous
