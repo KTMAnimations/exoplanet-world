@@ -73,7 +73,8 @@ candidate timing.
 - **Owner:** Clearable storage overview session, as the "transit hunt" (from 26 Oct
   about 10:00 UTC). Module `services/worker/app/discovery/hunt.py`, doc `docs/hunt.md`.
   It runs single-dip, two-dip and three-or-more-dip searches with the known transits
-  masked, and is benchmarked before it ships.
+  masked. Benchmark and method are in [hunt.md](hunt.md). It is shown in Discover →
+  TESS → Dips.
 - **Goal:** search TOI and planet hosts across all stitched sectors, with the
   known transits masked (`mask_known` exists in `science.py`). Report both
   periodic signals and single events.

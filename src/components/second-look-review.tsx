@@ -188,7 +188,7 @@ export function SignalReview({ signal, curve, rules, busy, dismissing, first, on
 const margins = { left: 58, right: 12, top: 10, bottom: 40 };
 
 /** Draw at the canvas's own pixel size, so text stays 12px at any width. */
-function useCanvas() {
+export function useCanvas() {
   const ref = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState<Frame | null>(null);
   useEffect(() => {
@@ -223,7 +223,7 @@ function CurvePlots({ curve }: { curve: ReviewCurve }) {
   </div>;
 }
 
-function Fold({ className, title, note, series, half, hours, range, label }: {
+export function Fold({ className, title, note, series, half, hours, range, label }: {
   className?: string; title: ReactNode; note: string; series: { bins: CurveBin[]; points?: [number, number][] }[];
   half: number; hours: number; range: [number, number]; label: string;
 }) {

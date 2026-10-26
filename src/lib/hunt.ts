@@ -1,0 +1,84 @@
+/** Transit hunt: single dips, pairs and trains found in stitched TESS light curves. */
+import { dots, fluxUnit, ticks, type CurveBin, type Frame } from "./review-curve.ts";
+
+export type HuntCampaign = "systems" | "binaries";
+export type HuntDecision = { decision: "keep" | "dismiss"; reason: string | null; updated_at: number };
+export type HuntDip = {
+  id: string; tic: string; campaign: HuntCampaign; mid_btjd: number; duration_hours: number; depth_ppm: number; snr: number;
+  flags: string[]; category: number; grouped: "train" | "pair" | null; tmag: number | null; decision: HuntDecision | null; links: { exofop: string };
+  group_id: string | null; members: number; period_days: number | null;
+};
+export type HuntPeriod = { n: number; period_days: number; transits_seen: number; covered: number; duration_ratio?: number | null; next?: { mid_bjd_tdb: number; mid_utc: string | null }[] };
+export type HuntGroup = {
+  id: string; kind: "train" | "pair"; fold: [number, number][]; dips: number[]; members: number[]; gap_days: number; depth_ppm: number; duration_hours: number; excluded: number;
+  periods: HuntPeriod[]; shortest_checked_days: number; truncated: boolean; best_period_days: number; best_transits: number; known?: string[];
+};
+export type HuntDetail = HuntDip & {
+  depth_error_ppm: number | null; sector: number | null; sap_ratio: number | null;
+  cutout: { dip: [number, number][]; raw: [number, number, number][]; sector: [number, number][] } | null;
+  star: { tmag: number | null; radius: number | null; logg: number | null; teff: number | null; ra: number | null; dec: number | null } | null;
+  sectors: number[]; masked: { name: string; kind: "transit" | "eclipse"; period_days: number | null }[];
+  unmasked?: { name: string; period_days: number | null }[];
+  binary: { period_days: number } | null; groups: HuntGroup[];
+  others: { id: string; mid_btjd: number; duration_hours: number; depth_ppm: number; snr: number; flags: string[]; category: number }[];
+};
+export type HuntStatus = {
+  campaigns: Record<HuntCampaign, { label: string; targets: number | null; searched: number; dips: number; review: number }>;
+  running: { tic: string; campaign: HuntCampaign } | null; reviewed: { keep: number; dismiss: number }; threshold: number; reasons: string[];
+};
+
+/** Reviewer-facing words for each vetting flag. */
+export const huntFlags: Record<string, string> = {
+  "one-sided": "Baseline on one side only", "near-gap": "Near a data gap", "like-noise": "No stronger than this star's brightenings",
+  asymmetric: "Asymmetric", noisy: "Scatter inside the dip", step: "Flux step", "not-in-sap": "Absent from SAP flux",
+  "eclipse-depth": "Eclipse-deep", "binary-period": "Repeats at the binary period", "eclipse-phase": "At a masked eclipse phase",
+  "known-planet": "A known planet's transit", "known-period": "Matches a known planet's period",
+};
+export const huntReasons: Record<string, string> = { systematics: "Systematics", variability: "Variability", eclipse: "Eclipse", other: "Other" };
+export const huntKind = (dip: Pick<HuntDip, "category" | "grouped" | "members" | "period_days">) =>
+  dip.grouped === "train" ? `${dip.members} dips${dip.period_days ? ` every ${dip.period_days.toFixed(4)} d` : ""}` : dip.grouped === "pair" ? "Two dips" : dip.category >= 3 ? "Flagged dip" : "Single dip";
+
+export function dipName(dip: Pick<HuntDip, "tic" | "mid_btjd">) {
+  return `TIC ${dip.tic} · BTJD ${dip.mid_btjd.toFixed(3)}`;
+}
+
+/** What was removed before searching: catalogued transits and a binary's eclipses. */
+export function maskedText(detail: Pick<HuntDetail, "masked" | "binary" | "unmasked">) {
+  const named = (item: { name: string; period_days: number | null }) => `${item.name}${item.period_days ? ` (${item.period_days.toFixed(4)} d)` : ""}`;
+  const transits = detail.masked.filter(item => item.kind === "transit").map(named);
+  const eclipses = detail.masked.some(item => item.kind === "eclipse") && detail.binary ? [`eclipses (P = ${detail.binary.period_days.toFixed(4)} d)`] : [];
+  const parts = [...eclipses, ...transits];
+  const loose = (detail.unmasked ?? []).map(named);
+  return [parts.length ? `Masked: ${parts.join(", ")}` : "Nothing masked", loose.length ? `timing too uncertain to mask: ${loose.join(", ")}` : null].filter(Boolean).join(" · ");
+}
+
+export function bins(points: [number, number][]): CurveBin[] {
+  return points.map(([x, y]) => [x, y, 0, 1]);
+}
+
+/** A flux range showing the whole dip and most of the scatter. */
+export function dipRange(points: [number, number][], depthPpm: number): [number, number] {
+  const values = points.map(point => point[1]).sort((a, b) => a - b);
+  const at = (q: number) => values[Math.min(values.length - 1, Math.floor(q * values.length))] ?? 1;
+  const depth = Math.max(depthPpm / 1e6, 100e-6);
+  return [Math.min(1 - depth * 1.5, at(.01)), Math.max(1 + depth * .6, at(.99))];
+}
+
+/** One sector at two-hour bins with the dip marked below the data. */
+export function sectorPlot(points: [number, number][], mid: number, frame: Frame) {
+  const xs = points.map(point => point[0]), ys = points.map(point => point[1]).sort((a, b) => a - b);
+  const start = Math.min(...xs, mid), end = Math.max(...xs, mid);
+  const at = (q: number) => ys[Math.min(ys.length - 1, Math.floor(q * ys.length))] ?? 1;
+  const low = at(.005), high = at(.995), pad = Math.max((high - low) * .1, 50e-6);
+  const range: [number, number] = [low - pad, high + pad];
+  const x = (time: number) => frame.left + (end > start ? (time - start) / (end - start) : .5) * (frame.width - frame.left - frame.right);
+  const y = (flux: number) => frame.top + (range[1] - flux) / (range[1] - range[0]) * (frame.height - frame.top - frame.bottom);
+  const unit = fluxUnit(range[1] - range[0]);
+  return {
+    points: dots(points.filter(([, flux]) => flux >= range[0] && flux <= range[1]).map(([time, flux]) => [x(time), y(flux)]), 1.8),
+    mark: `M${x(mid).toFixed(1)},${frame.height - frame.bottom + 3}v8`,
+    xTicks: ticks(start, end, 5).map(value => ({ position: x(value), label: value.toFixed(0) })),
+    yTicks: ticks((range[0] - 1) * unit.scale, (range[1] - 1) * unit.scale, 3).map(value => ({ position: y(1 + value / unit.scale), label: value === 0 ? "0" : value.toLocaleString("en-US", { maximumFractionDigits: unit.digits }) })),
+    unit: unit.label,
+  };
+}

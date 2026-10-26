@@ -534,6 +534,8 @@ class DiscoveryManager:
                                 maintain_autonomous(context)
                                 from .investigations import maintain as maintain_investigations
                                 maintain_investigations(context)
+                                from .hunt import maintain as maintain_hunt
+                                maintain_hunt(context)
                             if not stopping.is_set(): advance(context)
                             if not remote_only and not stopping.is_set() and time.monotonic() >= self._next_storage_reconciliation:
                                 ledger.reconcile_storage()

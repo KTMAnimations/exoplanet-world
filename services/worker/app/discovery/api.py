@@ -98,6 +98,12 @@ class SecondLookRefresh(BaseModel):
     action: Literal['refresh']
 
 
+class HuntDecision(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    action: Literal['keep', 'dismiss', 'reset']
+    reason: Literal['systematics', 'variability', 'eclipse', 'other'] | None = None
+
+
 class SecondLookDecision(BaseModel):
     model_config = ConfigDict(extra='forbid')
     action: Literal['investigate', 'dismiss', 'reset']
@@ -157,6 +163,27 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
     def second_look_decide(owner: UUID, signal_id: UUID, request: SecondLookDecision):
         from . import second_look
         return execute(lambda: second_look.decide(manager, owner, signal_id, request.action, request.reason, request.notes))
+
+    @api.get('/hunt')
+    def hunt_status(owner: UUID):
+        from . import hunt
+        return execute(lambda: hunt.status(owner))
+
+    @api.get('/hunt/dips')
+    def hunt_dips(owner: UUID, campaign: Literal['systems', 'binaries'] = 'systems', review: Literal['open', 'kept', 'dismissed'] = 'open',
+                  hidden: bool = False, after: UUID | None = None, page: int = Query(default=1, ge=1, le=100000)):
+        from . import hunt
+        return execute(lambda: hunt.listing(owner, campaign, review, hidden, after, page))
+
+    @api.get('/hunt/dips/{dip_id}')
+    def hunt_dip(owner: UUID, dip_id: UUID):
+        from . import hunt
+        return execute(lambda: hunt.detail(owner, dip_id))
+
+    @api.post('/hunt/dips/{dip_id}')
+    def hunt_decide(owner: UUID, dip_id: UUID, request: HuntDecision):
+        from . import hunt
+        return execute(lambda: hunt.decide(owner, dip_id, request.action, request.reason))
 
     @api.get('/toi-followup')
     def toi_followup_list(owner: UUID, view: Literal['lost', 'gaps'] = 'lost', reach: Literal['6in', '40cm', 'all'] = '40cm',

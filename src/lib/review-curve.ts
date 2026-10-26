@@ -57,7 +57,7 @@ export function foldRange(curve: ReviewCurve): [number, number] {
 
 export type Frame = { width: number; height: number; left: number; right: number; top: number; bottom: number };
 const coord = (value: number) => value.toFixed(1);
-const dots = (points: [number, number][], size: number) => points.map(([x, y]) => `M${coord(x - size / 2)},${coord(y - size / 2)}h${size}v${size}h-${size}z`).join("");
+export const dots = (points: [number, number][], size: number) => points.map(([x, y]) => `M${coord(x - size / 2)},${coord(y - size / 2)}h${size}v${size}h-${size}z`).join("");
 
 export function foldPlot(series: { bins: CurveBin[]; points?: [number, number][] }[], halfHours: number, range: [number, number], frame: Frame) {
   const [low, high] = range, unit = fluxUnit(high - low);

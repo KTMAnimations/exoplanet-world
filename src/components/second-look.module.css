@@ -34,6 +34,7 @@
 .timeline .canvas { flex: none; height: 130px; min-height: 0; }
 .plot text { fill: #59636f; font: 12px sans-serif; }
 .transit { grid-row: span 2; }
+.single .transit { grid-row: auto; }
 .timeline { grid-column: 1 / -1; }
 .grid { stroke: #e3e8e6; stroke-dasharray: 3 3; }
 .window { fill: var(--green-pale); }

@@ -1,0 +1,116 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import vm from "node:vm";
+import ts from "typescript";
+import * as hunt from "../src/lib/hunt.ts";
+import * as curveLib from "../src/lib/review-curve.ts";
+import * as followup from "../src/lib/toi-followup.ts";
+import { secondLookDepth } from "../src/lib/second-look.ts";
+
+const require = createRequire(import.meta.url);
+const React = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
+
+function load() {
+  const exports = {};
+  const classes = new Proxy({}, { get: (_, name) => String(name) });
+  const mocks = {
+    react: React, "react/jsx-runtime": require("react/jsx-runtime"), "lucide-react": require("lucide-react"),
+    "@/lib/discovery-client": { discoveryApi: async () => { throw new Error("no network in tests"); }, discoveryErrorText: String },
+    "@/lib/second-look": { secondLookDepth }, "@/lib/toi-followup": followup, "@/lib/hunt": hunt,
+    "./second-look-review": { Fold: ({ title }) => React.createElement("figure", null, React.createElement("figcaption", null, title)), useCanvas: () => [{ current: null }, null] },
+    "./discovery.module.css": { __esModule: true, default: classes }, "./second-look.module.css": { __esModule: true, default: classes },
+    "./toi-followup.module.css": { __esModule: true, default: classes },
+  };
+  const source = ts.transpileModule(readFileSync(new URL("../src/components/hunt-review.tsx", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  }).outputText;
+  vm.runInNewContext(source, { exports, require: name => mocks[name] ?? require(name), URLSearchParams, Date, Number, String, Math, Object, Map, Intl, console });
+  return exports;
+}
+
+const dip = (id, changes = {}) => ({ id, tic: "260128333", campaign: "binaries", mid_btjd: 3085.4166, duration_hours: 9, depth_ppm: 2966, snr: 13.7,
+  flags: [], category: 2, grouped: null, tmag: 11.5, decision: null, links: { exofop: "https://exofop.ipac.caltech.edu/tess/target.php?id=260128333" },
+  group_id: null, members: 1, period_days: null, ...changes });
+const status = { campaigns: { systems: { label: "Known systems", targets: 8461, searched: 12, dips: 22, review: 8 }, binaries: { label: "Eclipsing binaries", targets: 2756, searched: 10, dips: 48, review: 6 } },
+  running: { tic: "123", campaign: "systems" }, reviewed: { keep: 0, dismiss: 0 }, threshold: 7, reasons: ["systematics", "variability", "eclipse", "other"] };
+const viewProps = changes => ({ status, campaign: "systems", review: "open", hidden: false, items: [dip("a")], hasMore: false, page: 1, error: "", busy: null,
+  onCampaign() {}, onReview() {}, onHidden() {}, onPage() {}, onRetry() {}, onDecide() {}, onStart() {}, ...changes });
+
+test("words: flags, kinds, masks and ranges", () => {
+  assert.equal(hunt.dipName(dip("a")), "TIC 260128333 · BTJD 3085.417");
+  assert.equal(hunt.huntKind(dip("a", { grouped: "train", members: 5, period_days: 225.1029522 })), "5 dips every 225.1030 d");
+  assert.equal(hunt.huntKind(dip("a", { grouped: "pair", members: 2 })), "Two dips");
+  assert.equal(hunt.huntKind(dip("a", { category: 3, flags: ["near-gap"] })), "Flagged dip");
+  assert.equal(hunt.huntKind(dip("a")), "Single dip");
+  assert.equal(hunt.maskedText({ masked: [{ name: "Primary eclipse", kind: "eclipse", period_days: 14.6085828 }, { name: "TOI-1338 b", kind: "transit", period_days: 95.4001 }], binary: { period_days: 14.6085828 } }),
+    "Masked: eclipses (P = 14.6086 d), TOI-1338 b (95.4001 d)");
+  assert.equal(hunt.maskedText({ masked: [], binary: null }), "Nothing masked");
+  assert.equal(hunt.maskedText({ masked: [{ name: "TOI-763.02", kind: "transit", period_days: 12.2772444 }], binary: null, unmasked: [{ name: "TOI-763 c", period_days: 12.2737 }] }),
+    "Masked: TOI-763.02 (12.2772 d) · timing too uncertain to mask: TOI-763 c (12.2737 d)");
+  for (const flag of ["one-sided", "near-gap", "like-noise", "asymmetric", "noisy", "step", "not-in-sap", "eclipse-depth", "binary-period", "eclipse-phase", "known-planet", "known-period"]) {
+    assert.ok(hunt.huntFlags[flag], `Every worker flag has words: ${flag}`);
+  }
+  const range = hunt.dipRange([[0, .997], [1, 1.0002], [2, .9999]], 3000);
+  assert.ok(range[0] < .996 && range[1] > 1.0002);
+  const plot = hunt.sectorPlot([[3070, 1], [3080, .999], [3090, 1.001]], 3085.4, { width: 600, height: 150, left: 58, right: 12, top: 10, bottom: 30 });
+  assert.match(plot.mark, /^M[0-9.]+,123v8$/);
+  assert.ok(plot.xTicks.length >= 3);
+});
+
+test("the dip list shows campaigns, progress, one row per group and Start review", () => {
+  const { HuntView } = load();
+  const html = renderToStaticMarkup(React.createElement(HuntView, viewProps({ items: [
+    dip("a", { grouped: "train", members: 5, period_days: 225.103, group_id: "g" }), dip("b", { category: 3, flags: ["one-sided", "near-gap"] }),
+    dip("c", { decision: { decision: "keep", reason: null, updated_at: 1 } }),
+  ] })));
+  assert.match(html, /Known systems<span class="count">8<\/span>/);
+  assert.match(html, /Eclipsing binaries<span class="count">6<\/span>/);
+  assert.match(html, /12 of 8,461 stars searched · searching TIC 123\. Known transits masked\./);
+  assert.match(html, /5 dips every 225\.1030 d/);
+  assert.match(html, /Flagged dip<small>Baseline on one side only · Near a data gap<\/small>/);
+  assert.match(html, /Kept/);
+  assert.match(html, /Start review/);
+  assert.match(html, /<button class="name">TIC 260128333 · BTJD 3085\.417<\/button>/);
+  const binaries = renderToStaticMarkup(React.createElement(HuntView, viewProps({ campaign: "binaries" })));
+  assert.match(binaries, /Eclipses and the binary&#x27;s light curve shape removed\./);
+  const kept = renderToStaticMarkup(React.createElement(HuntView, viewProps({ review: "kept", items: [] })));
+  assert.match(kept, /None\./);
+  assert.doesNotMatch(kept, /Start review/);
+});
+
+test("the review screen states what was masked, the keys and the periods still possible", () => {
+  const { DipReview, GroupPeriods } = load();
+  const base = { busy: false, dismissing: false, first: true, onDecide() {}, onDismissing() {}, onStep() {} };
+  const loading = renderToStaticMarkup(React.createElement(DipReview, { ...base, dip: dip("a", { flags: ["like-noise"] }), detail: null }));
+  assert.match(loading, /Single dip: 2,966 ppm · 9 h · SNR 13\.7 · T 11\.5/);
+  assert.match(loading, /No stronger than this star&#x27;s brightenings/);
+  assert.match(loading, /Keep<kbd>K<\/kbd>/);
+  assert.match(loading, /Dismiss<kbd>D<\/kbd>/);
+  assert.match(loading, /Loading the light curve/);
+  const group = { id: "g", kind: "pair", fold: [[0, .997]], dips: [2331, 3085.4], members: [2331, 3085.4], gap_days: 847.36, depth_ppm: 2800, duration_hours: 9, excluded: 843,
+    periods: [{ n: 1, period_days: 847.36, transits_seen: 2, covered: 0, duration_ratio: .33, next: [{ mid_bjd_tdb: 2461780.1462, mid_utc: "2028-01-09T15:28Z" }] }],
+    shortest_checked_days: 1, truncated: false, best_period_days: 847.36, best_transits: 2 };
+  const detail = { ...dip("a"), depth_error_ppm: 200, sector: 65, sap_ratio: .94, cutout: null, star: null, sectors: [65],
+    masked: [{ name: "Primary eclipse", kind: "eclipse", period_days: 14.6 }], binary: { period_days: 14.6085828 }, groups: [group],
+    others: [{ id: "o", mid_btjd: 2331.012, duration_hours: 4.5, depth_ppm: 2648, snr: 10, flags: [], category: 1 }] };
+  const ready = renderToStaticMarkup(React.createElement(DipReview, { ...base, dip: dip("a"), detail }));
+  assert.match(ready, /S65/);
+  assert.match(ready, /Masked: eclipses \(P = 14\.6086 d\)/);
+  assert.match(ready, /Light curves are kept only for the first six unflagged dips/);
+  assert.match(ready, /Two dips 847\.4 d apart: 1 of 844 periods remain/);
+  assert.match(ready, /Other dips on this star \(1\)/);
+  const menu = renderToStaticMarkup(React.createElement(DipReview, { ...base, dismissing: true, dip: dip("a"), detail: null }));
+  assert.match(menu, /Systematics<kbd>1<\/kbd>.*Variability<kbd>2<\/kbd>.*Eclipse<kbd>3<\/kbd>.*Other<kbd>4<\/kbd>/s);
+  const decided = renderToStaticMarkup(React.createElement(DipReview, { ...base, dip: dip("a", { decision: { decision: "dismiss", reason: "eclipse", updated_at: 1 } }), detail: null }));
+  assert.match(decided, /Dismissed: Eclipse/);
+  assert.match(decided, /Undo<kbd>U<\/kbd>/);
+  const failed = renderToStaticMarkup(React.createElement(DipReview, { ...base, dip: dip("a"), detail: { error: "Not found." } }));
+  assert.match(failed, /role="alert">Light curve unavailable: Not found\./);
+  const train = renderToStaticMarkup(React.createElement(GroupPeriods, { group: { ...group, kind: "train", best_transits: 5, best_period_days: 225.103 } }));
+  assert.match(train, /5 dips fit 225\.1 d/);
+  const refresh = renderToStaticMarkup(React.createElement(GroupPeriods, { group: { ...group, kind: "train", best_transits: 3, best_period_days: 4.454, known: ["TOI-4199.01"] } }));
+  assert.match(refresh, /3 dips fit 4\.4540 d<\/strong> · matches TOI-4199\.01/);
+});
