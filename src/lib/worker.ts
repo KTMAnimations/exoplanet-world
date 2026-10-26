@@ -76,6 +76,8 @@ export async function releaseSubmittedInputs(jobId: string, receiptUrl: string) 
     method: "POST", headers: headers(), cache: "no-store",
     body: JSON.stringify({ receipt_url: receiptUrl }),
   });
+  // A browser-run observation never had server inputs: nothing to release, so it is done.
+  if (response.status === 404) return;
   if (!response.ok) throw new Error(`Submitted-input cleanup returned ${response.status}.`);
 }
 

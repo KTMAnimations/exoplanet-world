@@ -149,6 +149,16 @@ test('a temporary worker restart retries the read-only expiry batch without touc
   assert.ok(requests.every(request => request.url.endsWith('/storage/input-status') && request.method === 'POST'
     && request.cache === 'no-store' && JSON.parse(request.body)[0] === id));
 });
+test('releasing submitted inputs treats a job the server never had as released', async () => {
+  const requests = [];
+  const worker = compile('../src/lib/worker.ts', { '@/lib/api-response': { readApiPayload: response => response.json() } }, {
+    process: { env: {} }, AbortSignal, setTimeout: callback => { callback(); },
+    fetch: async (url, options) => { requests.push({ url, ...options }); return new Response('Job not found', { status: requests.length === 1 ? 404 : 409 }); },
+  });
+  await worker.releaseSubmittedInputs(id, 'https://apps.aavso.org/v2/exoplanets/1/');
+  assert.equal(requests.length, 1, 'A 404 is not retried: a browser-run observation has no server inputs');
+  await assert.rejects(() => worker.releaseSubmittedInputs(id, 'https://apps.aavso.org/v2/exoplanets/1/'), /returned 409/, 'Other failures still retry');
+});
 function compile(path, mocks, globals = {}) {
   const exports = {};
   const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
