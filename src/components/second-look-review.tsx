@@ -207,7 +207,7 @@ function CurvePlots({ curve }: { curve: ReviewCurve }) {
   const m = curve.measured;
   const sectors = sectorList(curve.sectors.map(sector => sector.sector));
   return <div className={local.plots}>
-    <Fold className={local.transit} title="Transit" note={[m.snr != null ? `SNR ${Math.round(m.snr)}` : "", assumed ? "Duration assumed" : ""].filter(Boolean).join(" · ")}
+    <Fold className={local.transit} title="Transit" note={[m.snr != null ? `SNR ${Math.round(m.snr)}` : "", m.red_noise != null && m.red_noise >= 1.5 ? `β ${m.red_noise.toFixed(1)}` : "", assumed ? "Duration assumed" : ""].filter(Boolean).join(" · ")}
       series={[{ bins: curve.transit.bins, points: curve.transit.points }]} half={half} hours={hours} range={range} label="Hours from mid-transit" />
     <Fold title={<><span className={local.oddKey}>Odd</span> · <span className={local.evenKey}>Even</span></>} note={`${sigma(m.odd_even_sigma)} apart`}
       series={[{ bins: curve.odd }, { bins: curve.even }]} half={half} hours={hours} range={range} label="Hours from mid-transit" />

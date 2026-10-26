@@ -34,6 +34,30 @@ def products(*sectors):
     return [{'sequence_number': s, 't_min': 58000 + s * 27, 't_max': 58025 + s * 27, 'dataURL': f'mast:TESS/s{s}.fits'} for s in sectors]
 
 
+class RedNoiseTests(unittest.TestCase):
+    def test_white_noise_keeps_beta_near_one_and_red_noise_raises_it(self):
+        rng = np.random.default_rng(3)
+        time = np.arange(0, 25, 2 / 1440)
+        sectors, keep = np.full(len(time), 1), np.ones(len(time), dtype=bool)
+        white = 1 + rng.normal(0, 300e-6, len(time))
+        self.assertLess(rc.red_noise(time, white, sectors, keep, .125), 1.25)
+        red = white + 400e-6 * np.sin(2 * np.pi * time / .4)
+        beta = rc.red_noise(time, red, sectors, keep, .125)
+        self.assertGreater(beta, 3)
+        self.assertEqual(rc.red_noise(time[:20], white[:20], sectors[:20], keep[:20], .125), 1., 'Too little data: no correction')
+
+    def test_significances_are_divided_by_beta(self):
+        rng = np.random.default_rng(4)
+        quiet = MeasureTests().measure([curve(40, 1390.), curve(41, 1418.)])
+        self.assertLess(quiet['measured']['red_noise'], 1.3)
+        noisy = [curve(40, 1390.), curve(41, 1418.)]
+        for c in noisy:
+            c['flux'] = c['flux'] + 500e-6 * np.sin(2 * np.pi * c['time'] / .35)
+        loud = MeasureTests().measure(noisy)
+        self.assertGreater(loud['measured']['red_noise'], 2)
+        self.assertLess(loud['measured']['snr'], quiet['measured']['snr'])
+
+
 class ChooseTests(unittest.TestCase):
     def test_sectors_with_predicted_transits_come_first(self):
         listed = products(*range(1, 13))

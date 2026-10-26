@@ -20,7 +20,7 @@ import numpy as np
 from . import second_look
 from .archive import ArchiveError, atomic_json
 
-VERSION = 'second-look-curve-1'
+VERSION = 'second-look-curve-2'
 SECTORS = 6
 POINTS = 2500
 TIMELINE_POINTS = 3000
@@ -122,6 +122,34 @@ def choose(products, period, epoch, duration, recent):
     return sorted(chosen, key=lambda product: int(product['sequence_number']))
 
 
+def red_noise(times, flux, sectors, keep, width):
+    """Time-averaging factor β (Pont et al. 2006) at the transit duration; 1 for white noise.
+
+    Out-of-transit residuals are binned to the duration within each sector. β is
+    the binned scatter over its white-noise expectation, never below 1. Robust
+    scatter keeps flares and residual eclipses from dominating.
+    """
+    from .science import bin_series
+    robust = lambda values: 1.4826 * float(np.median(np.abs(values - np.median(values))))
+    ratios, weights = [], []
+    for sector in np.unique(sectors[keep]):
+        use = keep & (sectors == sector)
+        if use.sum() < 50:
+            continue
+        cadence = float(np.median(np.diff(times[use])))
+        per_bin = width / cadence if cadence > 0 else 0
+        if per_bin < 2:
+            continue
+        _, binned, _ = bin_series(times[use], flux[use], np.ones(use.sum()), width)
+        if len(binned) < 8:
+            continue
+        expected = robust(flux[use]) / math.sqrt(per_bin) * math.sqrt(len(binned) / (len(binned) - 1))
+        if expected > 0:
+            ratios.append(robust(binned) / expected)
+            weights.append(len(binned))
+    return max(1., float(np.average(ratios, weights=weights))) if ratios else 1.
+
+
 def measure(item, products=None):
     from .archive import host_products, prefetch_products, recent_products
     from .science import binned_fold, bin_series, detrend, load_curve, phase, vet_signal
@@ -151,6 +179,9 @@ def measure(item, products=None):
     flux, error = flux / trend, error / trend
     vet = vet_signal(times, flux, error, sectors, period, epoch, duration, {'signals': [], 'checks': []})
     ph = phase(times, period, epoch)
+    outside = (np.abs(ph) > duration) & (np.abs(phase(times, period, epoch + period / 2)) > duration)
+    beta = red_noise(times, flux, sectors, outside, duration)
+    scaled = {key: vet[key] / beta if vet[key] is not None else None for key in ('snr', 'odd_even_sigma', 'secondary_sigma')}
     half = min(period / 2, duration * 3)
     near = np.abs(ph) < half
     cycles = np.round((times - epoch) / period).astype(int)
@@ -172,7 +203,8 @@ def measure(item, products=None):
         'sectors': [{'sector': c['metadata']['sector'], 'pipeline': c['metadata']['pipeline'],
                      'cadence_seconds': c['metadata']['cadence_seconds']} for c in curves],
         'skipped': skipped, 'detrend_days': window,
-        'measured': {key: vet[key] for key in ('depth_ppm', 'depth_error_ppm', 'snr', 'odd_even_sigma', 'secondary_sigma', 'transits')},
+        # Significances are divided by β; depth errors stay the formal ones for comparison.
+        'measured': {**{key: vet[key] for key in ('depth_ppm', 'depth_error_ppm', 'transits')}, **scaled, 'red_noise': beta},
         'events': [{key: event[key] for key in ('epoch', 'depth_ppm', 'error_ppm')} for event in vet['events'][:200]],
         'transit': {'points': _round(zip(ph[picked] * 24, flux[picked]), (3, 6)), 'bins': _round(vet['folded'], (3, 6, 6, 0))},
         'odd': _round(binned_fold(times[odd], flux[odd], error[odd], period, epoch, duration), (3, 6, 6, 0)),

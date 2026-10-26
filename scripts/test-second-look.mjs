@@ -164,7 +164,9 @@ test("review shows SPOC facts, keys beside each decision and the curve state", (
   const failed = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101"), curve: { state: "failed", error: "No public TESS light curve for this star." } }));
   assert.match(failed, /role="alert"[^>]*>Light curve unavailable: No public TESS light curve for this star\./);
   const ready = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101"), curve: curve() }));
-  assert.match(ready, /Transit<\/strong><span>SNR 30/);
+  assert.match(ready, /Transit<\/strong><span>SNR 30</, "β is shown only when red noise matters");
+  const noisy = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101"), curve: curve({ measured: { ...curve().measured, snr: 8, red_noise: 6.43 } }) }));
+  assert.match(noisy, /SNR 8 · β 6\.4/);
   assert.match(ready, /0\.8σ apart/);
   assert.match(ready, /Phase 0\.5<\/strong><span>No dip/, "A brightening at phase 0.5 is not reported as a negative eclipse");
   assert.match(ready, /Sectors 40, 41, 43/);

@@ -64,11 +64,30 @@ candidate timing.
 
 ### 3. Extra planets in known systems
 
-- **Owner:** unclaimed. The Clearable session takes it after 2 if nobody else has.
+- **Owner:** unclaimed. Needs a benchmark before it ships.
 - **Goal:** search TOI and planet hosts across all stitched sectors, with the
   known transits masked (`mask_known` exists in `science.py`). Report both
   periodic signals and single events.
 - **Constraint:** must not change the blind survey's detector or its benchmarks.
+- **What already covers part of this:**
+  - The survey's iterative multi-signal search (latest 8 sectors, 0.5–15 d)
+    already finds second signals on the hosts it visits.
+  - Manual `POST jobs` with `mask_known` allows 4 sectors and P ≤ 30 d, with one
+    active job and 12 per hour per account.
+  - Neither reaches long periods or single events.
+- **Proposed design:**
+  - Run it as a job operation under the manager's existing queue and resource
+    limits, not as a separate thread pool.
+  - Up to 30 sectors per host.
+  - BLS from 0.5 d to span/2, plus a box single-event search at 2–24 h durations
+    on the residuals.
+  - Reject events within 0.5 d of gaps or sector edges.
+- **Benchmark first:** inject single and periodic transits into real host light
+  curves and report recovery and false alarms per period and duration before
+  showing results. Recover known extra planets in multi-planet TOI systems as a
+  regression set.
+- The Clearable session deliberately did not ship a per-star button: it would add
+  little over the survey and clutter the UI.
 
 ### 4. Planets around eclipsing binaries
 

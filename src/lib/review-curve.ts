@@ -5,7 +5,7 @@ export type ReviewCurve = {
   ephemeris: { period_days: number; epoch_btjd: number; duration_hours: number; duration_assumed: boolean };
   sectors: { sector: number; pipeline: string; cadence_seconds: number | null }[];
   skipped: { sector: number; reason: string }[];
-  measured: { depth_ppm: number | null; depth_error_ppm: number | null; snr: number | null; odd_even_sigma: number | null; secondary_sigma: number | null; transits: number };
+  measured: { depth_ppm: number | null; depth_error_ppm: number | null; snr: number | null; odd_even_sigma: number | null; secondary_sigma: number | null; transits: number; red_noise?: number };
   transit: { points: [number, number][]; bins: CurveBin[] };
   odd: CurveBin[]; even: CurveBin[]; secondary: CurveBin[];
   timeline: { sector: number; points: [number, number][]; transits: number[] }[];
