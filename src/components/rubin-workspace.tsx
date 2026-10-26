@@ -72,7 +72,7 @@ export function RubinWorkspace() {
   };
   return <div className={rubinStyles.workspace}>
     <div className={styles.resultsHeading}><h2>Rubin</h2><span>Private photometry & recovery experiments</span></div>
-    <p className={styles.caption}>Search sparse, multiband light curves and measure what the method recovers. A screened signal still needs source checks and follow-up.</p>
+    
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Refresh status</button></p>}
     {selected ? <>
       <div className={styles.toolbar}><button className="text-button" onClick={() => { setSelected(null); setJob(null); }}><ArrowLeft size={14} /> All experiments</button><a className="secondary-button" href={`/api/rubin/jobs/${selected}/export`}><Download size={14} /> Download evidence</a></div>
@@ -92,12 +92,12 @@ export function RubinWorkspace() {
           {!job.freeze && <button className="secondary-button" disabled={busy || job.split === "sealed" || job.report?.empty_split} onClick={() => void action("freeze")}>Freeze this policy</button>}
           {job.freeze && job.config && <><span className={styles.caption}>Policy frozen</span><button className="secondary-button" disabled={busy || !status?.authenticated_access} onClick={() => void create({ ...job.config, split: "tuning", frozen_plan_sha256: job.freeze!.sha256 })}>Run tuning hosts</button><button className="secondary-button" disabled={busy || !status?.authenticated_access} onClick={() => void create({ ...job.config, split: "sealed", frozen_plan_sha256: job.freeze!.sha256 })}>Run sealed test</button></>}
         </div>}
-        <p className={styles.caption}>Closing this page leaves the experiment running. Server work pauses while observation reductions are active.</p>
+        <p className={styles.caption}>Keeps running if you close this page; pauses during reductions.</p>
         {!rubinActive(job) && <button className="text-button" disabled={busy} onClick={() => void deleteExperiment()}>Delete experiment</button>}
       </>}
     </> : <>
       <div className={rubinStyles.setup}>
-        <div><h3>{status?.authenticated_access ? "Rubin access configured" : "Waiting for your Rubin access"}</h3><p className={styles.caption}>{status?.authenticated_access ? "Start with the official example to check authentication, schema, timing and photometry." : "Real-data experiments unlock when your RSP token is configured for your account on the server. The same pipeline also runs locally."}</p>
+        <div><h3>{status?.authenticated_access ? "Rubin access configured" : "Rubin access not configured"}</h3>{!status?.authenticated_access && <p className={styles.caption}>Needs your RSP token on the server.</p>}
           <div className={rubinStyles.actions}><button className="primary-button" disabled={busy || !status?.ready || !status.authenticated_access} onClick={() => void create({ mode: "smoke" })}>Check Rubin access</button></div>
         </div>
         <details className={styles.methods}><summary>Search or benchmark your roster</summary>

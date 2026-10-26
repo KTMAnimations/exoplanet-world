@@ -181,7 +181,7 @@ class SecondLookTests(Fixture):
         self.assertEqual(seed['provenance']['csv_sha256'], 'a' * 64)
         self.assertEqual(seed['missing'], [])
         matched = sl.signal_id('run-a', '00000000100-01')
-        with self.assertRaisesRegex(ValueError, 'already a TOI'):
+        with self.assertRaisesRegex(ValueError, 'Already a TOI'):
             sl.decide(manager, self.owner, matched, 'investigate')
 
     def test_seed_rejects_impossible_durations_and_unavailable_errors(self):
@@ -269,10 +269,10 @@ class SecondLookTests(Fixture):
             def is_alive(self): return self.alive
         sl._write_state(state='ready', message='', attempted_at=time.time() - 120, triage_version=sl.TRIAGE_VERSION)
         with patch.object(sl, '_thread', None), patch.object(sl.threading, 'Thread', Thread):
-            with self.assertRaisesRegex(ValueError, 'Reload again in 58 minutes'):
+            with self.assertRaisesRegex(ValueError, 'Reload available in 58 min'):
                 sl.refresh()
             sl._write_state(triage_version='second-look-triage-0')
-            self.assertIn('triage rules changed', sl.status(self.owner)['message'])
+            self.assertEqual('Rules changed. Reload.', sl.status(self.owner)['message'])
             self.assertEqual(sl.refresh()['state'], 'loading', 'An index built by older rules can be rebuilt at once')
             started.pop().alive = False
             sl._write_state(state='ready', message='', triage_version=sl.TRIAGE_VERSION, attempted_at=time.time() - 120)
@@ -282,7 +282,7 @@ class SecondLookTests(Fixture):
             self.assertEqual(len(started), 1)
             started[0].alive = False
             sl._write_state(state='failed')
-            with self.assertRaisesRegex(ValueError, 'Reload again in 1 minute[.]'):
+            with self.assertRaisesRegex(ValueError, 'Reload available in 1 min[.]'):
                 sl.refresh()
 
     def test_an_interrupted_load_does_not_stay_loading(self):

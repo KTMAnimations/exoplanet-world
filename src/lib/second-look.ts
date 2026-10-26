@@ -16,11 +16,11 @@ export type SecondLookStatus = {
 };
 
 export const secondLookReasons: Record<string, string> = {
-  "eclipsing-binary": "Eclipsing binary", "nearby-source": "Nearby source", systematics: "Instrument systematics",
-  "stellar-variability": "Stellar variability", other: "Other",
+  "eclipsing-binary": "Eclipsing binary", "nearby-source": "Nearby source", systematics: "Systematics",
+  "stellar-variability": "Variability", other: "Other",
 };
 
-/** Hiding loses confirmed planets; report that loss with every count. */
+/** Known planets and false positives removed by hiding, summed over both validation halves. */
 export function secondLookValidation(status: Pick<SecondLookStatus, "validation">) {
   const parts = Object.values(status.validation ?? {});
   const sum = (key: keyof Validation) => parts.reduce((total, part) => total + (part[key] as number), 0);

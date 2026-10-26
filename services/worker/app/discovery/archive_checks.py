@@ -106,18 +106,17 @@ def ephemeris(result, candidate):
     joint = next((s for s in result.get('followup', {}).get('joint', {}).get('signals', [])
                   if s.get('rank') == candidate['rank'] and s.get('status') == 'refined' and s.get('best')), None)
     fitted = result.get('ephemeris_fit') if (result.get('ephemeris_fit') or {}).get('status') == 'refined' else None
-    for fit, source in ((joint, 'Joint fit to the TESS sectors'),
-                        (fitted, 'Joint fit to the measured TESS sectors; the catalog publishes no usable uncertainties')):
+    for fit, source in ((joint, 'TESS joint fit'), (fitted, 'TESS joint fit (no catalog errors)')):
         if fit and fit.get('best') and fit['best'].get('epoch_period_covariance') is not None:
             best = fit['best']
             return {'period': best['period_days'], 'epoch': best['epoch_btjd'] + 2457000, 'duration': best['duration_hours'] / 24,
                     'covariance': np.asarray(best['epoch_period_covariance'], dtype=float).tolist(), 'source': source}
     seed = result.get('candidate_source') or {}
     value = {'period': candidate['period_days'], 'epoch': candidate['epoch_btjd'] + 2457000,
-             'duration': candidate['duration_hours'] / 24, 'covariance': None, 'source': 'Search result without uncertainties'}
+             'duration': candidate['duration_hours'] / 24, 'covariance': None, 'source': 'no uncertainties'}
     if seed.get('period_error_days') is not None and seed.get('epoch_error_days') is not None:
         value.update(covariance=[[seed['epoch_error_days'] ** 2, 0.], [0., seed['period_error_days'] ** 2]],
-                     source=('SPOC TCE' if seed.get('source') == 'TCE' else 'TOI catalog') + ' uncertainties, zero covariance assumed')
+                     source=('SPOC TCE' if seed.get('source') == 'TCE' else 'TOI') + ' errors')
     return value
 
 
@@ -270,13 +269,13 @@ def match_star(stars, ra, dec, years, radius=2.):
 
 def ztf_photometry(star, center, eph, neighbors, evidence):
     if center['dec'] < ZTF_MIN_DECLINATION:
-        return {'status': 'not_evaluated', 'finding': 'Outside ZTF’s sky (south of −31° declination).', 'objects': []}
+        return {'status': 'not_evaluated', 'finding': 'Outside ZTF sky.', 'objects': []}
     if eph['covariance'] is None:
-        return {'status': 'not_evaluated', 'finding': 'The ephemeris has no uncertainty, so ZTF epochs cannot be placed in transit.', 'objects': []}
+        return {'status': 'not_evaluated', 'finding': 'No timing uncertainty.', 'objects': []}
     # ZTF began in March 2018. Skip the download when no epoch since could be placed in transit.
     span = np.linspace(2458194.5, time.time() / 86400 + 2440587.5, 400)
     if not (3 * timing(eph, span)[2] < eph['duration'] / 2).any():
-        return {'status': 'checked', 'finding': 'The ephemeris is too uncertain at all ZTF epochs.', 'objects': []}
+        return {'status': 'checked', 'finding': 'Timing too uncertain for ZTF.', 'objects': []}
     params = {'POS': f'CIRCLE {center["ra"]:.7f} {center["dec"]:.7f} {RADIUS_ARCSEC / 3600:.6f}', 'BANDNAME': 'g,r', 'FORMAT': 'csv',
               'BAD_CATFLAGS_MASK': '32768'}
     content = request_bytes(ZTF_URL, params=params, timeout=180, max_bytes=128 * 1024**2)
@@ -323,9 +322,9 @@ def ztf_photometry(star, center, eph, neighbors, evidence):
     if objects and not evaluated:
         usable = sum(o.get('usable', 0) for o in objects) / max(sum(o.get('points', 0) for o in objects), 1)
         finding = ('Too bright for ZTF.' if all(o['verdict'] == 'saturated' for o in objects) else
-                   'The ephemeris is too uncertain at most ZTF epochs.' if usable < .25 else 'Too few ZTF points fall in predicted transits.')
+                   'Timing too uncertain for ZTF.' if usable < .25 else 'Too few ZTF points in transit.')
     elif not objects:
-        finding = 'No ZTF light curves of these stars.'
+        finding = 'No ZTF data.'
     return {'status': 'checked', 'objects': objects, 'query': params, 'finding': finding}
 
 
@@ -345,9 +344,9 @@ def phase_bins(bjd, flux, eph, bins=40):
 
 def rubin_photometry(center, eph, neighbors, directory):
     if not os.environ.get('RSP_TOKEN'):
-        return {'status': 'not_evaluated', 'finding': 'Rubin data access is not configured on this server.', 'objects': []}
+        return {'status': 'not_evaluated', 'finding': 'Not configured.', 'objects': []}
     if eph['covariance'] is None:
-        return {'status': 'not_evaluated', 'finding': 'The ephemeris has no uncertainty, so Rubin visits cannot be placed in transit.', 'objects': []}
+        return {'status': 'not_evaluated', 'finding': 'No timing uncertainty.', 'objects': []}
     from astropy import units as u
     from astropy.coordinates import EarthLocation, SkyCoord
     from astropy.time import Time
@@ -356,7 +355,7 @@ def rubin_photometry(center, eph, neighbors, directory):
     query = f"SELECT TOP 101 objectId,coord_ra,coord_dec FROM dp2.Object WHERE {cone(center['ra'], center['dec'], RADIUS_ARCSEC, 'coord_ra', 'coord_dec')}"
     rows, record = archive.query(query, maxrec=102)
     if not len(rows):
-        return {'status': 'not_evaluated', 'finding': 'Outside the fields released in Rubin DP2.', 'objects': [], 'query': record}
+        return {'status': 'not_evaluated', 'finding': 'Outside DP2 fields.', 'objects': [], 'query': record}
     candidates = [s for s in neighbors['stars'] if s['could_cause']] if neighbors else []
     matched = []
     for row in rows:
@@ -455,14 +454,17 @@ def verdict(objects, source_id):
     return 'eclipse' if 'eclipse' in found else 'cleared' if 'cleared' in found else 'inconclusive' if found else None
 
 
+def plural(count, word):
+    return f'{int(count)} {word}{"" if count == 1 else "s"}'
+
+
 def rows(report):
     output = []
     nearby, ztf, rubin = report.get('nearby', {}), report.get('ztf', {}), report.get('rubin', {})
     if nearby.get('status') == 'unavailable':
         output.append({'key': 'nearby', 'label': 'Nearby stars', 'status': 'unavailable', 'finding': nearby['finding']})
     elif nearby and (nearby.get('depth') is None or nearby.get('target_mag') is None):
-        output.append({'key': 'nearby', 'label': 'Nearby stars', 'status': 'not_evaluated',
-                       'finding': 'Transit depth or target brightness unknown; nearby stars not assessed.'})
+        output.append({'key': 'nearby', 'label': 'Nearby stars', 'status': 'not_evaluated', 'finding': 'Depth or brightness unknown.'})
     elif nearby:
         photometry = [*ztf.get('objects', []), *rubin.get('objects', [])]
         causes = [s for s in nearby['stars'] if s['could_cause']]
@@ -473,73 +475,66 @@ def rows(report):
         if eclipsing:
             star = eclipsing[0]
             survey = 'ZTF' if verdict(ztf.get('objects', []), star['source_id']) == 'eclipse' else 'Rubin'
-            status, finding = 'concern', f'Gaia DR3 {star["source_id"]}, {star["separation_arcsec"]:.0f}″ away, dims at the predicted transit times in {survey}.'
+            status, finding = 'concern', f'Gaia DR3 {star["source_id"]} ({star["separation_arcsec"]:.0f}″) dims in transit ({survey}).'
         elif not causes:
-            status, finding = 'clear', f'No other Gaia DR3 star within {RADIUS_ARCSEC / 60:.1f}′ is bright enough to cause the signal.'
+            status, finding = 'clear', 'No nearby star bright enough.'
         elif len(cleared) == len(causes):
-            status, finding = 'clear', f'Photometry clears all {len(causes)} nearby star{"s" if len(causes) > 1 else ""} bright enough to cause the signal.'
+            status, finding = 'clear', f'{plural(len(causes), "possible source")}, all cleared.'
         else:
             status = 'not_evaluated'
-            finding = f'{len(causes)} nearby star{"s" if len(causes) > 1 else ""} could cause the signal'
-            finding += f'; photometry clears {len(cleared)}.' if cleared else '; none cleared yet.'
+            finding = f'{plural(len(causes), "possible source")}, {len(cleared)} cleared.'
             inside = [s for s in causes if s['separation_arcsec'] < TESS_PIXEL_ARCSEC and s['photometry'] != 'cleared']
             if inside:
-                finding += f' {len(inside)} within one TESS pixel.'
+                finding += f' {len(inside)} within 1 TESS pixel.'
             if ztf.get('finding') and ztf.get('status') == 'checked':
                 finding += ' ' + ztf['finding']
         if nearby.get('blended'):
-            pair = nearby['blended']
-            finding = (f'Gaia DR3 resolves {len(pair)} stars within 2″ of this TIC star; TESS sees them as one, '
-                       'and the signal could come from either. ' + finding)
+            finding = f'Blend of {len(nearby["blended"])} Gaia stars within 2″. ' + finding
             status = 'concern' if status == 'concern' else 'not_evaluated'
         if nearby['status'] == 'truncated':
-            finding += ' Crowded field: Gaia neighbor list truncated.'
+            finding += ' Gaia list truncated.'
         ruwe = (nearby.get('target') or {}).get('ruwe')
         if ruwe is not None and ruwe > 1.4:
-            finding += f' Gaia RUWE {ruwe:.1f} suggests an unresolved companion.'
+            finding += f' RUWE {ruwe:.1f}.'
         output.append({'key': 'nearby', 'label': 'Nearby stars', 'status': status, 'finding': finding})
     variables = report.get('variables', {})
     if variables.get('status') == 'unavailable':
-        output.append({'key': 'variables', 'label': 'Known variable stars', 'status': 'unavailable', 'finding': variables.get('finding', 'Variable-star catalogs unavailable.')})
+        output.append({'key': 'variables', 'label': 'Variable stars', 'status': 'unavailable', 'finding': variables.get('finding', 'Catalogs unavailable.')})
     elif variables:
         matches = [v for v in variables['variables'] if v['period_ratio'] is not None and not v['exoplanet']]
         planet = next((v for v in variables['variables'] if v['period_ratio'] == 1 and v['exoplanet']), None)
         if matches:
             match = matches[0]
-            ratio = {1 / 3: 'a third of', 1 / 2: 'half', 1: '', 2: 'twice', 3: 'three times'}[match['period_ratio']]
-            kind = 'an eclipsing binary' if match['binary'] else 'a variable star'
-            status = 'concern'
-            finding = f'{match["catalog"]} lists {kind} {match["separation_arcsec"]:.0f}″ away at {ratio + " " if ratio else ""}the signal’s period ({match["name"]}).'
+            ratio = {1 / 3: '1/3×', 1 / 2: '1/2×', 1: 'same', 2: '2×', 3: '3×'}[match['period_ratio']]
+            kind = 'eclipsing binary' if match['binary'] else 'variable'
+            status, finding = 'concern', f'{match["catalog"]} {kind} {match["name"]} at {match["separation_arcsec"]:.0f}″, {ratio} period.'
         elif planet:
-            status, finding = 'known', f'{planet["catalog"]} lists a known transiting exoplanet {planet["separation_arcsec"]:.0f}″ away at this period ({planet["name"]}).'
+            status, finding = 'known', f'Known planet {planet["name"]} at {planet["separation_arcsec"]:.0f}″ ({planet["catalog"]}).'
         else:
-            status = 'clear'
-            finding = f'No catalogued variable within {RADIUS_ARCSEC / 60:.1f}′ has the signal’s period.'
+            status, finding = 'clear', 'None at this period.'
         if variables['failures']:
             finding += ' ' + ', '.join(f['catalog'] for f in variables['failures']) + ' unavailable.'
             status = status if status == 'concern' else 'unavailable'
-        output.append({'key': 'variables', 'label': 'Known variable stars', 'status': status, 'finding': finding})
+        output.append({'key': 'variables', 'label': 'Variable stars', 'status': status, 'finding': finding})
     lco = report.get('lco', {})
     if lco.get('status') == 'checked':
         nights = lco['nights']
         reliable = [n for n in nights if n['timing_reliable']]
         if reliable:
-            frames = int(sum(n['in_transit'] for n in reliable))
             baseline = sum(1 for n in reliable if n['before'] and n['after'])
-            finding = (f'{frames} public frame{"s" if frames > 1 else ""} on {len(reliable)} night{"s" if len(reliable) > 1 else ""} during predicted transits'
-                       + (f', {baseline} with baseline before and after.' if baseline else '.'))
             status = 'available'
+            finding = (f'{plural(sum(n["in_transit"] for n in reliable), "frame")} in transit on {plural(len(reliable), "night")}'
+                       + (f', {baseline} with baseline.' if baseline else '.'))
         elif nights:
-            status, finding = 'not_evaluated', f'Public frames on {len(nights)} night{"s" if len(nights) > 1 else ""} may overlap transits, but the timing is too uncertain to tell.'
+            status, finding = 'not_evaluated', f'{plural(len(nights), "night")} may overlap; timing too uncertain.'
         else:
             status = 'none'
-            finding = (f'None of the {int(lco["frames"])} public frames covering this star was taken during a predicted transit.' if lco['frames']
-                       else 'No public LCO frames cover this star.')
+            finding = f'None in transit ({int(lco["frames"])} cover the star).' if lco['frames'] else 'None cover the star.'
         if lco['truncated']:
-            finding += ' Frame list truncated.'
-        output.append({'key': 'lco', 'label': 'LCO archive', 'status': status, 'finding': finding})
+            finding += ' List truncated.'
+        output.append({'key': 'lco', 'label': 'LCO frames', 'status': status, 'finding': finding})
     elif lco:
-        output.append({'key': 'lco', 'label': 'LCO archive', 'status': lco['status'], 'finding': lco.get('finding', 'LCO archive unavailable.')})
+        output.append({'key': 'lco', 'label': 'LCO frames', 'status': lco['status'], 'finding': lco.get('finding', 'LCO archive unavailable.')})
     return output
 
 
@@ -557,7 +552,7 @@ def run(directory, result, candidate, progress, previous=None):
     if previous.get('version') == VERSION:
         evidence.files = [f for f in previous.get('evidence', []) if (directory / f['file']).exists()]
     if any(star.get(k) is None for k in ('ra', 'dec')):
-        report.update({name: {'status': 'unavailable', 'finding': 'Stellar coordinates unavailable.'} for name in ('nearby', 'variables', 'lco')})
+        report.update({name: {'status': 'unavailable', 'finding': 'No coordinates.'} for name in ('nearby', 'variables', 'lco')})
         report['rows'] = rows(report)
         return report
 
@@ -570,17 +565,17 @@ def run(directory, result, candidate, progress, previous=None):
             report[name] = json_numbers(operation())
         except (ArchiveError, ValueError, OSError, KeyError) as exc:
             logging.info('Archive check %s unavailable: %s', name, exc)
-            report[name] = {'status': 'unavailable', 'finding': f'{label} unavailable. Retry the checks.', 'error': str(exc)[:300]}
+            report[name] = {'status': 'unavailable', 'finding': f'{label} unavailable.', 'error': str(exc)[:300]}
         except Exception:
             logging.exception('Archive check %s failed', name)
-            report[name] = {'status': 'unavailable', 'finding': f'{label} could not be checked.'}
+            report[name] = {'status': 'unavailable', 'finding': f'{label} failed.'}
 
     depth = depth_ppm / 1e6 if depth_ppm else None
     progress(70, 'Checking nearby stars', 'archives')
     attempt('nearby', 'Gaia DR3', lambda: nearby_stars(star, depth, evidence))
     nearby = report['nearby'] if report['nearby'].get('status') != 'unavailable' else None
     center = nearby['center'] if nearby else {'ra': star['ra'], 'dec': star['dec']}
-    attempt('variables', 'Variable-star catalogs', lambda: known_variables(center, eph['period'], evidence))
+    attempt('variables', 'Catalogs', lambda: known_variables(center, eph['period'], evidence))
     progress(74, 'Checking ZTF photometry', 'archives')
     attempt('ztf', 'ZTF', lambda: ztf_photometry(star, center, eph, nearby, evidence))
     progress(78, 'Checking Rubin photometry', 'archives')
@@ -623,7 +618,7 @@ def draw(directory, tic, rank, report):
         axis.set_title(f'{name} · {survey} {item["filter"]} · {item.get("verdict", "")}', fontsize=8, loc='left')
         axis.tick_params(labelsize=7)
         axis.set_ylabel('Relative flux', fontsize=7)
-    axes[-1, 0].set_xlabel('Hours from predicted mid-transit (shaded: transit; dashed: depth needed to cause the signal)', fontsize=7)
+    axes[-1, 0].set_xlabel('Hours from mid-transit · dashed: depth needed', fontsize=7)
     figure.tight_layout()
     path = directory / f'figure-{tic}-neighbors-{rank}.png'
     figure.savefig(path, dpi=150)
@@ -643,7 +638,7 @@ def compact(report, limit=20):
         part = report.get(name) or {}
         objects = [o for o in part.get('objects', []) if o.get('verdict') not in (None, 'insufficient')]
         return {'status': part.get('status'), 'finding': part.get('finding') or (
-            f'{len(objects)} light curve{"s" if len(objects) != 1 else ""} at the predicted times' if part.get('status') == 'checked' else None)}
+            plural(len(objects), 'light curve') if part.get('status') == 'checked' else None)}
     variables = (report.get('variables') or {}).get('variables', [])
     return {'version': report['version'], 'rows': report.get('rows', []), 'figure': report.get('figure'),
             'radius_arcsec': RADIUS_ARCSEC, 'ephemeris_source': report['ephemeris']['source'], 'depth_ppm': report.get('depth_ppm'),

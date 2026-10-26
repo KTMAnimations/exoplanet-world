@@ -240,17 +240,17 @@ class CatalogCandidateTests(unittest.TestCase):
         fit = {'status': 'refined', 'best': {'period_days': 3., 'epoch_btjd': 2000.5 + 300, 'period_error_days': 2e-6, 'epoch_error_days': 1e-4}}
         clear = catalog.timing_assessment(seed, curves, fit)
         self.assertEqual(clear['status'], 'clear')
-        self.assertIn('SPOC timing matches a joint fit to the measured sectors (P = 3.000000 ± 0.000002 d)', clear['finding'])
+        self.assertEqual('Timing matches the measured fit (P = 3.000000 ± 0.000002 d).', clear['finding'])
         drift = {'status': 'refined', 'best': {**fit['best'], 'period_days': 3.0003}}
         concern = catalog.timing_assessment(seed, curves, drift)
         self.assertEqual(concern['status'], 'concern')
-        self.assertIn('differ from the measured ones by up to', concern['finding'])
+        self.assertEqual('Timing off by up to 1.7 h; depths may be too shallow.', concern['finding'])
         # Sector 70: the published transit at BTJD 2999.5 against the fit's 233rd cycle from 2300.5.
         self.assertAlmostEqual(concern['sectors'][1]['offset_minutes'], (2999.5 - (2300.5 + 233 * 3.0003)) * 1440, places=3)
         ambiguous = catalog.timing_assessment(seed, curves, {'status': 'ambiguous'})
         self.assertEqual((ambiguous['status'], ambiguous['finding']),
-                         ('not_evaluated', 'SPOC publishes no usable timing uncertainties, and a joint fit cannot tell the period from an alias.'))
-        self.assertEqual(catalog.timing_assessment(seed, curves)['finding'], 'SPOC timing uncertainties are unavailable.')
+                         ('not_evaluated', 'No usable timing errors; period ambiguous.'))
+        self.assertEqual(catalog.timing_assessment(seed, curves)['finding'], 'Timing uncertainties unavailable.')
 
     def test_the_timing_fit_uses_each_loaded_sector(self):
         curves = [{'time': np.linspace(0, 27, 100) + offset, 'flux': np.ones(100), 'error': np.full(100, .001), 'sector': np.full(100, sector),

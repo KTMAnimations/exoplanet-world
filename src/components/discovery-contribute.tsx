@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Check, LoaderCircle, Pause, Play } from "lucide-react";
+import { ArrowRight, LoaderCircle, Pause, Play } from "lucide-react";
 import { BrowserContributor, type ContributionState } from "@/lib/discovery-contributor";
 import styles from "./discovery.module.css";
 
@@ -27,25 +27,23 @@ export function DiscoveryContribute() {
   };
   return <section className={styles.contribute} aria-labelledby="contribute-title">
     <div className={styles.contributeIntro}>
-      <span className={styles.eyebrow}>THE TESS SEARCH</span>
-      <h2 id="contribute-title">Help find the next signal.</h2>
-      <p>Your browser can search public TESS observations for repeating dips in starlight. Contribute while you keep this page open.</p>
+      <h2 id="contribute-title">Contribute</h2>
+      <p>Search TESS light curves in this browser while the page is open.</p>
       <div className={styles.contributeActions}>
         {active ? <button className="secondary-button" onClick={() => controller.current?.pause()}><Pause size={16} />Pause contribution</button>
           : state.phase === "update-required" ? <button className="primary-button" onClick={() => window.location.reload()}>Reload to continue<ArrowRight size={16} /></button>
-          : <button className="primary-button" disabled={!ready} onClick={start}><Play size={16} />{state.phase === "another-tab" ? "Move contribution here" : state.phase === "error" ? "Retry contribution" : "Contribute compute"}</button>}
-        <span>No account or installation needed</span>
+          : <button className="primary-button" disabled={!ready} onClick={start}><Play size={16} />{state.phase === "another-tab" ? "Move contribution here" : state.phase === "error" ? "Retry contribution" : "Contribute"}</button>}
       </div>
-      <details className={styles.contributeDetails}><summary>What happens when I contribute?</summary><p>Analysis runs on your device and uses processing power, memory, and internet data. You can pause at any time. Completed searches are checked before they enter the results workspace; a detected signal is not a confirmed planet.</p></details>
+      <p className={styles.contributeDetails}>Uses this device&apos;s CPU, memory and data. Results are vetted before they appear.</p>
     </div>
     <div className={styles.contributeSession}>
-      <div className={styles.sessionLabel}>{active ? <LoaderCircle size={16} className={state.phase === "working" || state.phase === "loading" || state.phase === "preparing" ? "spin" : undefined} /> : state.submitted ? <Check size={16} /> : <span className={styles.sessionDot} />}<span>{active ? "Your contribution is active" : "Your contribution"}</span></div>
+      {active && <div className={styles.sessionLabel}><LoaderCircle size={16} className={state.phase === "working" || state.phase === "loading" || state.phase === "preparing" ? "spin" : undefined} /><span>Contributing</span></div>}
       <strong className={styles.sessionTotal}>{state.submitted.toLocaleString()}</strong>
-      <span className={styles.sessionUnit}>searches contributed</span>
-      <p className={styles.sessionMessage} role={state.phase === "error" ? "alert" : "status"}>{state.message || (!ready ? "Getting ready…" : state.submitted ? "Thank you. You can return and contribute again." : "Ready when you are.")}</p>
+      <span className={styles.sessionUnit}>searches</span>
+      <p className={styles.sessionMessage} role={state.phase === "error" ? "alert" : "status"}>{state.message || (!ready ? "Loading…" : "")}</p>
       {active && state.checks && <div className={styles.sessionChecks}>
         <span className="run-meter" role="progressbar" aria-label="Period checks in this pass" aria-valuemin={0} aria-valuemax={state.checks[1]} aria-valuenow={state.checks[0]}><i style={{ width: `${state.checks[1] ? Math.min(100, 100 * state.checks[0] / state.checks[1]) : 0}%` }} /></span>
-        <span>{state.checks[0].toLocaleString()} / {state.checks[1].toLocaleString()} period checks in this pass</span>
+        <span>{state.checks[0].toLocaleString()} / {state.checks[1].toLocaleString()} periods</span>
       </div>}
     </div>
   </section>;

@@ -21,39 +21,36 @@ function evidence() {
 }
 
 const archive = {
-  version: "archive-checks-1", rows: [], radius_arcsec: 150, ephemeris_source: "SPOC TCE uncertainties, zero covariance assumed", depth_ppm: 522.4,
+  version: "archive-checks-1", rows: [], radius_arcsec: 150, ephemeris_source: "TESS joint fit (no catalog errors)", depth_ppm: 522.4,
   target: null, blended: [{ source_id: "659575410220979648", rp: 8.58, g: 9.1, separation_arcsec: 0 }, { source_id: "6595754102209424512", rp: 8.57, g: 9.1, separation_arcsec: 1 }],
   stars_total: 25, stars: [
     { source_id: "11", separation_arcsec: 30.2, rp: 15, g: 15.5, band: "RP", required_depth: 0.1, photometry: "eclipse" },
     { source_id: "12", separation_arcsec: 61, rp: null, g: 18, band: "G − 1", required_depth: 0.0004, photometry: null },
   ],
   variables_total: 1, variables: [{ catalog: "VSX", name: "ASASSN-V J1", type: "EA", period_days: 6.0006, separation_arcsec: 36.4, period_ratio: 2, binary: true, exoplanet: false, url: "https://vizier.cds.unistra.fr/viz-bin/VizieR?-source=B/vsx" }],
-  ztf: { status: "checked", finding: null }, rubin: { status: "not_evaluated", finding: "Rubin data access is not configured on this server." },
-  lco: { status: "checked", finding: "48 public frames on 1 night during predicted transits, 1 with baseline before and after.", frames: 120, truncated: false, archive: "https://archive.lco.global/",
+  ztf: { status: "checked", finding: null }, rubin: { status: "not_evaluated", finding: "Not configured." },
+  lco: { status: "checked", finding: "48 frames in transit on 1 night, 1 with baseline.", frames: 120, truncated: false, archive: "https://archive.lco.global/",
     nights: [{ night: "2023-05-01", site: "lsc", telescope: "1m0a", instrument: "fa15", filter: "ip", object: "TOI-966", frames: 120, in_transit: 48, before: 40, after: 32,
       timing_reliable: true, predicted_mid_bjd_tdb: 2460066.61234, timing_sigma_minutes: 6.2, first: "", last: "" }] },
 };
 
-test("archive evidence lists blends, neighbors, variables and LCO nights", () => {
+test("archive evidence lists blends, possible sources, variables and LCO nights", () => {
   const html = renderToStaticMarkup(React.createElement(evidence(), { archive }));
-  assert.match(html, /Timing: SPOC TCE uncertainties, zero covariance assumed/);
-  assert.match(html, /Depth used: 522 ppm/);
-  assert.match(html, /resolves 2 stars within 2″ of this TIC star: 659575410220979648 \(RP 8\.58, 0\.0″\)/);
-  assert.match(html, /<td>30\.2″<\/td><td>RP 15\.00<\/td><td>10\.0%<\/td><td>Dims at transit times<\/td>/);
-  assert.match(html, /G 18\.00<small>No RP; G − 1 used<\/small><\/td><td>400 ppm<\/td><td>No usable data/);
-  assert.match(html, /Closest 2 of 25; all are in the exported report/);
-  assert.match(html, /Rubin: Rubin data access is not configured on this server/);
-  assert.match(html, /<td>6\.00060 d<\/td><td>36″<\/td><td>Twice<\/td>/);
-  assert.match(html, /48 of 120<\/td><td>Before and after<\/td><td>BJD_TDB 2460066\.6123<small>± 6 min/);
-  assert.match(html, /search New observation → LCO for the archive object and night/);
+  assert.match(html, /Within 2\.5′ · timing: TESS joint fit \(no catalog errors\)/);
+  assert.match(html, /Blend: 659575410220979648 \(RP 8\.58\), 6595754102209424512 \(RP 8\.57\)/);
+  assert.match(html, /<td>30\.2″<\/td><td>RP 15\.00<\/td><td>10\.0%<\/td><td>Dims in transit<\/td>/);
+  assert.match(html, /<td>G 18\.00<\/td><td>400 ppm<\/td><td>—<\/td>/);
+  assert.match(html, /2 of 25 shown/);
+  assert.match(html, /ZTF: — · Rubin: Not configured\./);
+  assert.match(html, /<td>6\.00060 d<\/td><td>36″<\/td><td>2×<\/td>/);
+  assert.match(html, /48 of 120<\/td><td>before, after<\/td><td>2460066\.6123 ± 6 min/);
+  assert.match(html, /Import: New observation → LCO/);
 });
 
-test("reports without archive checks render nothing, and empty sections say so", () => {
+test("reports without archive checks render nothing, and empty sections say None", () => {
   const Evidence = evidence();
   assert.equal(renderToStaticMarkup(React.createElement(Evidence, { archive: { rows: [] } })), "");
-  const html = renderToStaticMarkup(React.createElement(Evidence, { archive: { ...archive, blended: [], stars: [], stars_total: 0, variables: [], lco: { status: "checked", finding: "No public LCO frames cover this star.", nights: [] } } }));
-  assert.match(html, /None within 2\.5′/);
-  assert.match(html, /None listed within 2\.5′/);
-  assert.match(html, /No public LCO frames cover this star/);
-  assert.doesNotMatch(html, /Frames in transit/);
+  const html = renderToStaticMarkup(React.createElement(Evidence, { archive: { ...archive, blended: [], stars: [], stars_total: 0, variables: [], lco: { status: "checked", finding: "None cover the star.", nights: [] } } }));
+  assert.equal((html.match(/None\./g) ?? []).length, 3);
+  assert.doesNotMatch(html, /In transit/);
 });

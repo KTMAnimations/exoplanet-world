@@ -73,7 +73,7 @@ class TimingTests(unittest.TestCase):
                     'ephemeris_fit': {'status': 'refined', 'best': {'period_days': 2.9999, 'epoch_btjd': 2000., 'duration_hours': 3.,
                                                                        'epoch_period_covariance': [[1e-6, 0.], [0., 1e-10]]}}}
         self.assertEqual(ac.ephemeris(measured, candidate)['period'], 2.9999)
-        self.assertIn('no usable uncertainties', ac.ephemeris(measured, candidate)['source'])
+        self.assertEqual('TESS joint fit (no catalog errors)', ac.ephemeris(measured, candidate)['source'])
         measured['ephemeris_fit']['status'] = 'ambiguous'
         self.assertIsNone(ac.ephemeris(measured, candidate)['covariance'], 'An alias-ambiguous fit is not a timing measurement')
 
@@ -124,7 +124,7 @@ class NearbyTests(Fixture):
         self.assertEqual({b['source_id'] for b in found['blended']}, {'1', '9'})
         self.assertNotIn('9', {s['source_id'] for s in found['stars']}, 'Blend members are reported once, as the blend')
         row = ac.rows({'nearby': found})[0]
-        self.assertIn('resolves 2 stars within 2″', row['finding'])
+        self.assertTrue(row['finding'].startswith('Blend of 2 Gaia stars within 2″.'))
         self.assertEqual(row['status'], 'not_evaluated')
 
 
@@ -148,7 +148,7 @@ class VariableTests(Fixture):
         self.assertIsNone(found['variables'][1]['period_ratio'])
         row = ac.rows({'variables': found})[0]
         self.assertEqual(row['status'], 'concern')
-        self.assertIn('eclipsing binary 36″ away at twice the signal’s period', row['finding'])
+        self.assertIn('VSX eclipsing binary ASASSN-V J1 at 36″, 2× period.', row['finding'])
         self.assertIn('Gaia DR3 unavailable', row['finding'])
         planet = {'status': 'checked', 'failures': [], 'variables': [{'catalog': 'VSX', 'name': 'WASP-180A', 'type': 'EP', 'period_days': P,
                   'separation_arcsec': 6., 'period_ratio': 1, 'binary': False, 'exoplanet': True, 'url': ''}]}
@@ -178,24 +178,24 @@ class PhotometryTests(Fixture):
         self.assertIn('\n11,', saved)
         row = ac.rows({'nearby': nearby, 'ztf': ztf})[0]
         self.assertEqual(row['status'], 'concern')
-        self.assertIn('Gaia DR3 2, 30″ away, dims at the predicted transit times in ZTF', row['finding'])
+        self.assertEqual(row['finding'], 'Gaia DR3 2 (30″) dims in transit (ZTF).')
 
     def test_ztf_clears_a_quiet_neighbor_and_skips_what_it_cannot_use(self):
         nearby = self.neighbors()
         with patch.object(ac, 'request_bytes', return_value=ztf_csv([('11', 100., 20. + 30 / 3600, 15., 0.)])):
             ztf = ac.ztf_photometry(STAR, nearby['center'], EPH, nearby, self.evidence)
         row = ac.rows({'nearby': nearby, 'ztf': ztf})[0]
-        self.assertEqual((row['status'], row['finding']), ('clear', 'Photometry clears all 1 nearby star bright enough to cause the signal.'))
+        self.assertEqual((row['status'], row['finding']), ('clear', '1 possible source, all cleared.'))
         with patch.object(ac, 'request_bytes', side_effect=AssertionError('No download')):
             south = ac.ztf_photometry(STAR, {'ra': 100., 'dec': -40.}, EPH, nearby, self.evidence)
             loose = ac.ztf_photometry(STAR, nearby['center'], {**EPH, 'covariance': [[1., 0.], [0., 1.]]}, nearby, self.evidence)
         self.assertEqual(south['status'], 'not_evaluated')
-        self.assertEqual(loose['finding'], 'The ephemeris is too uncertain at all ZTF epochs.')
+        self.assertEqual(loose['finding'], 'Timing too uncertain for ZTF.')
 
     def test_rubin_needs_access_and_folds_matched_neighbors(self):
         nearby = self.neighbors()
         with patch.dict('os.environ', {'RSP_TOKEN': ''}):
-            self.assertIn('not configured', ac.rubin_photometry(nearby['center'], EPH, nearby, self.directory)['finding'])
+            self.assertEqual('Not configured.', ac.rubin_photometry(nearby['center'], EPH, nearby, self.directory)['finding'])
         mjd = np.sort(np.random.default_rng(5).uniform(59000, 59600, 2000))
         bjd = mjd + 2400000.5 + (37 + 32.184) / 86400
         flux = 1000 * light_curve(bjd, .2)
@@ -233,7 +233,7 @@ class LcoTests(Fixture):
         self.assertEqual((night['in_transit'], night['before'], night['after'], night['frames']), (2, 3, 0, 5))
         self.assertTrue(night['timing_reliable'])
         row = ac.rows({'lco': json.loads(json.dumps(lco))})[0]
-        self.assertEqual(row['finding'], '2 public frames on 1 night during predicted transits.')
+        self.assertEqual(row['finding'], '2 frames in transit on 1 night.')
         saved = json.loads(gzip.decompress((self.directory / 'archive-evidence' / 'lco-frames.json.gz').read_bytes()))
         self.assertNotIn('version_set', saved['frames'][0], 'Signed download links are not saved')
 
@@ -253,9 +253,8 @@ class RunTests(Fixture):
             first = ac.run(self.directory, result, candidate, lambda *a: None)
         rows = {r['key']: r for r in first['rows']}
         self.assertEqual(rows['nearby']['status'], 'clear')
-        self.assertEqual(rows['variables'], {'key': 'variables', 'label': 'Known variable stars', 'status': 'unavailable',
-                                             'finding': 'Variable-star catalogs unavailable. Retry the checks.'})
-        self.assertEqual(rows['lco']['finding'], 'No public LCO frames cover this star.')
+        self.assertEqual(rows['variables'], {'key': 'variables', 'label': 'Variable stars', 'status': 'unavailable', 'finding': 'Catalogs unavailable.'})
+        self.assertEqual(rows['lco']['finding'], 'None cover the star.')
         with patch.object(ac, 'nearby_stars', side_effect=AssertionError('Completed checks are reused')), \
                 patch.object(ac, 'known_variables', return_value={'status': 'checked', 'variables': [], 'failures': []}):
             second = ac.run(self.directory, result, candidate, lambda *a: None, json.loads(json.dumps(first)))

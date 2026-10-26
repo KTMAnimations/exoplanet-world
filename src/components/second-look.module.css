@@ -1,25 +1,17 @@
-.validation { color: var(--ink) !important; }
 .filters { align-items: center; flex-wrap: wrap; gap: 12px 18px; }
 .filter { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
 .filter select, .dismiss { min-height: 34px; padding: 0 30px 0 10px; border: 1px solid var(--line); border-radius: 8px; background-color: white; color: var(--ink); font: inherit; font-size: 12px; }
 .toggle { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
 .toggle input { accent-color: var(--green-dark); }
-.tags { display: flex; flex-wrap: wrap; gap: 5px; max-width: 320px; }
-.tag { display: inline-block; padding: 4px 8px; border-radius: 999px; background: var(--soft); color: var(--muted); font-size: 10px; font-weight: 700; white-space: nowrap; }
-.tag[data-kind=hide] { background: #f7e9e8; color: #94483f; }
-.tag[data-kind=flag] { background: #fff3df; color: #805915; }
-.tag[data-kind=rescue] { background: #edf0f6; color: #4e617f; }
-.tag[data-kind=clean] { background: var(--green-pale); color: var(--green-dark); }
-.dismiss { min-height: 34px; }
-.detail td { padding-top: 0 !important; border-top: 0 !important; }
-.statistics { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px 24px; margin: 12px 0 4px; font-size: 12px; }
+.tags { max-width: 300px; color: var(--muted); font-size: 12px; }
+.detail td { padding-top: 0 !important; border-top: 0 !important; font-size: 12px; }
+.statistics { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 24px; margin: 4px 0 12px; }
 .statistics dt { color: var(--muted); font-size: 11px; }
 .statistics dd { margin: 3px 0 0; font-variant-numeric: tabular-nums; }
-.rules { margin: 14px 0 0; display: grid; gap: 12px; }
-.rules > div { display: grid; grid-template-columns: 200px 1fr; gap: 14px; align-items: baseline; }
-.rules dd { margin: 0; }
+.rules { margin: 14px 0 0; }
+.rules dt { margin-bottom: 6px; color: var(--muted); font-size: 11px; }
+.rules dd { margin: 0 0 6px; }
 @media (max-width: 700px) {
-  .rules > div { grid-template-columns: 1fr; gap: 6px; }
   .tags { max-width: none; }
   /* One card per signal on phones, instead of a sideways-scrolling table. */
   .queue thead { display: none; }

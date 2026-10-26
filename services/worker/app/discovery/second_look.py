@@ -45,43 +45,23 @@ DISMISS_REASONS = ('eclipsing-binary', 'nearby-source', 'systematics', 'stellar-
 # threshold, TESS's 7.5 arcsec centroid systematic floor (Guerrero et al. 2021),
 # one 21 arcsec TESS pixel and the 22 Earth-radius planet size bound.
 RULES = (
-    {'id': 'known-neighbor', 'kind': 'hide', 'label': 'Known planet on a nearby star',
-     'description': 'A confirmed planet within 2.5 arcmin has this period or a simple alias of it: '
-                    'SPOC most likely detected light from that star.'},
-    {'id': 'hot-secondary', 'kind': 'hide', 'label': 'Bright secondary eclipse',
-     'description': 'Secondary eclipse above 7.1 sigma that would need an albedo above 1 (albedo statistic above 3 sigma).'},
-    {'id': 'ghost', 'kind': 'hide', 'label': 'Signal strongest outside the star',
-     'description': 'The halo aperture correlates with the transit more than the core aperture (halo statistic above 3).'},
-    {'id': 'too-large', 'kind': 'hide', 'label': 'Too large for a planet',
-     'description': 'Fitted radius above 22 Earth radii.'},
-    {'id': 'far-offset-binary', 'kind': 'hide', 'label': 'Offset binary',
-     'description': 'Centroid more than one TESS pixel (21 arcsec) from the star at 3 sigma, together with a binary indicator.'},
-    {'id': 'secondary', 'kind': 'flag', 'label': 'Secondary eclipse',
-     'description': 'Weak-secondary statistic above 7.1 sigma.'},
-    {'id': 'odd-even', 'kind': 'flag', 'label': 'Odd and even depths differ',
-     'description': 'Odd/even depth statistic above 3.'},
-    {'id': 'v-shaped', 'kind': 'flag', 'label': 'Deep or V-shaped',
-     'description': 'Radius ratio above 0.3.'},
-    {'id': 'offset', 'kind': 'flag', 'label': 'Centroid offset',
-     'description': 'Difference-image centroid more than 7.5 arcsec from the out-of-transit centroid at 3 sigma.'},
-    {'id': 'toi-neighbor', 'kind': 'flag', 'label': 'TOI on a nearby star',
-     'description': 'An unconfirmed or rejected TOI within 2.5 arcmin has this period or a simple alias of it: '
-                    'one of the two stars is the source.'},
-    {'id': 'unconverged', 'kind': 'flag', 'label': 'Transit fit did not converge',
-     'description': 'SPOC\'s limb-darkened transit fit did not converge.'},
-    {'id': 'binary-host', 'kind': 'flag', 'label': 'Binary signs on this star',
-     'description': 'Another SPOC signal on this star is hidden or shows a secondary eclipse, odd/even difference or V shape. '
-                    'Often an eclipsing binary; also where planets around binaries hide.'},
-    {'id': 'short-period', 'kind': 'flag', 'label': 'Period under 0.5 days',
-     'description': 'Contact binaries and stellar variability dominate here; ultra-short-period planets are rare.'},
-    {'id': 'toi-host', 'kind': 'rescue', 'label': 'Star already has a TOI or planet',
-     'description': 'A TOI or confirmed planet exists on this star at a different period: a possible additional planet.'},
-    {'id': 'two-transits', 'kind': 'rescue', 'label': 'Two transits',
-     'description': 'Two or fewer transits in the searched data.'},
-    {'id': 'near-threshold', 'kind': 'rescue', 'label': 'Near the threshold',
-     'description': 'Multiple event statistic below 9.'},
-    {'id': 'evolved-host', 'kind': 'rescue', 'label': 'Large star',
-     'description': 'Stellar radius above 3 solar radii; size-based tests depend on that radius.'},
+    {'id': 'known-neighbor', 'kind': 'hide', 'label': 'Known planet nearby', 'description': 'Confirmed planet within 2.5′ at this period or an alias.'},
+    {'id': 'hot-secondary', 'kind': 'hide', 'label': 'Bright secondary', 'description': 'Secondary above 7.1σ needing albedo above 1.'},
+    {'id': 'ghost', 'kind': 'hide', 'label': 'Halo signal', 'description': 'Halo aperture correlates more than the core.'},
+    {'id': 'too-large', 'kind': 'hide', 'label': 'Too large', 'description': 'Radius above 22 R⊕.'},
+    {'id': 'far-offset-binary', 'kind': 'hide', 'label': 'Offset binary', 'description': 'Centroid over 21″ off at 3σ, plus a binary sign.'},
+    {'id': 'secondary', 'kind': 'flag', 'label': 'Secondary', 'description': 'Weak-secondary MES above 7.1.'},
+    {'id': 'odd-even', 'kind': 'flag', 'label': 'Odd/even', 'description': 'Odd/even depth statistic above 3.'},
+    {'id': 'v-shaped', 'kind': 'flag', 'label': 'V-shaped', 'description': 'Radius ratio above 0.3.'},
+    {'id': 'offset', 'kind': 'flag', 'label': 'Centroid offset', 'description': 'Centroid over 7.5″ off at 3σ.'},
+    {'id': 'toi-neighbor', 'kind': 'flag', 'label': 'TOI nearby', 'description': 'Unconfirmed or rejected TOI within 2.5′ at this period or an alias.'},
+    {'id': 'unconverged', 'kind': 'flag', 'label': 'Fit unconverged', 'description': 'SPOC transit fit did not converge.'},
+    {'id': 'binary-host', 'kind': 'flag', 'label': 'Binary host', 'description': 'Another SPOC signal on this star looks like a binary.'},
+    {'id': 'short-period', 'kind': 'flag', 'label': 'Under 0.5 d', 'description': 'Period under 0.5 days.'},
+    {'id': 'toi-host', 'kind': 'rescue', 'label': 'Has TOI or planet', 'description': 'TOI or planet on this star at another period.'},
+    {'id': 'two-transits', 'kind': 'rescue', 'label': 'Two transits', 'description': 'Two or fewer transits.'},
+    {'id': 'near-threshold', 'kind': 'rescue', 'label': 'Near threshold', 'description': 'MES below 9.'},
+    {'id': 'evolved-host', 'kind': 'rescue', 'label': 'Large star', 'description': 'Stellar radius above 3 R☉.'},
 )
 RULE_IDS = {rule['id'] for rule in RULES}
 # SPOC DV statistics shown to reviewers, unchanged from the published file.
@@ -313,7 +293,7 @@ def state():
     if current.get('state') == 'loading' and not (_thread and _thread.is_alive()):
         # A restart interrupted the load; the previous complete index stays usable.
         current.update(state='ready' if (folder() / 'signals.sqlite3').exists() else 'failed',
-                       message='The last load was interrupted. Load the lists again to refresh them.')
+                       message='Last load interrupted. Reload.')
     return current
 
 
@@ -359,7 +339,7 @@ def load():
                             counts=counts, validation=validation)
     except (ArchiveError, OSError, ValueError, KeyError, sqlite3.Error) as exc:
         return _write_state(state='failed' if not (folder() / 'signals.sqlite3').exists() else 'ready',
-                            message=f'Could not load the published lists: {exc}')
+                            message=f'Load failed: {exc}')
 
 
 # SPOC's multi-sector lists change a few times a year; reloads are shared by
@@ -379,8 +359,8 @@ def refresh():
                   and current.get('triage_version') == TRIAGE_VERSION)
         wait = (current.get('attempted_at') or 0) + (RELOAD_SECONDS if loaded else RETRY_SECONDS) - time.time()
         if wait > 0:
-            raise ValueError(f'The lists were loaded recently. Reload again in {math.ceil(wait / 60)} minute{"s" if wait > 60 else ""}.')
-        _write_state(state='loading', message='Loading SPOC and TOI lists', attempted_at=time.time())
+            raise ValueError(f'Reload available in {math.ceil(wait / 60)} min.')
+        _write_state(state='loading', message='Loading', attempted_at=time.time())
         _thread = threading.Thread(target=load, name='second-look-load', daemon=True)
         _thread.start()
     return state()
@@ -396,7 +376,7 @@ def _decisions():
 def _signals():
     path = folder() / 'signals.sqlite3'
     if not path.exists():
-        raise ValueError('Load SPOC\'s rejected signals first.')
+        raise ValueError('Load the lists first.')
     return sqlite3.connect(path)
 
 
@@ -418,9 +398,9 @@ COLUMNS = ('id, run, tceid, tic, planet, period, epoch_btjd, duration_hours, dep
 
 def page(owner, number=1, tag=None, hidden=False, review='open'):
     if tag is not None and tag not in RULE_IDS:
-        raise ValueError('Choose a listed triage tag.')
+        raise ValueError('Unknown tag.')
     if review not in {'open', 'investigated', 'dismissed', 'all'}:
-        raise ValueError('Choose a listed review state.')
+        raise ValueError('Unknown review state.')
     with _decisions() as decisions:
         chosen = {row[0]: row[1:] for row in decisions.execute(
             'select signal, decision, reason, notes, investigation, updated from decisions where owner = ?', (str(owner),))}
@@ -491,12 +471,12 @@ def decide(manager, owner, identifier, action, reason=None, notes=''):
     if action not in {'investigate', 'dismiss', 'reset'}:
         raise ValueError('Choose Investigate, Dismiss or Reset.')
     if action == 'dismiss' and reason not in DISMISS_REASONS:
-        raise ValueError('Choose a reason for dismissing this signal.')
+        raise ValueError('Choose a reason.')
     if not isinstance(notes, str) or len(notes) > 2000:
         raise ValueError('Keep notes under 2,000 characters.')
     item, raw = get(owner, identifier)
     if item['status'] != 'rejected':
-        raise ValueError('This SPOC signal is already a TOI or a known planet.')
+        raise ValueError('Already a TOI or known planet.')
     investigation = None
     if action == 'investigate':
         from .investigations import create_seeded
@@ -521,5 +501,5 @@ def status(owner):
             for decision, count in db.execute('select decision, count(*) from decisions where owner = ? group by decision', (str(owner),)):
                 reviewed[decision] = count
     if current.get('state') == 'ready' and current.get('triage_version') != TRIAGE_VERSION:
-        current['message'] = 'The triage rules changed since these lists were loaded. Reload the lists to apply them.'
+        current['message'] = 'Rules changed. Reload.'
     return {**current, 'rules': RULES, 'dismiss_reasons': DISMISS_REASONS, 'reviewed': reviewed}

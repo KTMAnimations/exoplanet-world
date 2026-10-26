@@ -435,7 +435,7 @@ def run(directory, request, progress):
     lines += ['', 'No new-discovery or planet-validation claim is made.',
               'Scientific methods, software versions, source data hashes and limitations: investigation.json and search.json.',
               'Source images: LEO-Vetter / transit-diffImage.',
-              'Archive checks (Gaia DR3, VSX, ASAS-SN, ZTF, Rubin, LCO): archive-checks.json and archive-evidence/.',
+              'Archive checks: archive-checks.json, archive-evidence/.',
               'https://github.com/mkunimoto/LEO-Vetter', 'https://github.com/stevepur/transit-diffImage',
               f'Literature: https://ui.adsabs.harvard.edu/search/q=TIC%20{tic}',
               f'ExoFOP: https://exofop.ipac.caltech.edu/tess/target.php?id={tic}']
