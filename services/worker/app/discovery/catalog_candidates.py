@@ -11,6 +11,9 @@ from .archive import ArchiveError, catalog_snapshot, number, request_bytes, tic_
 from ..catalog_targets import planet_catalog_key
 
 
+TCE_SECTORS = 6
+
+
 def canonical_bytes(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
 
@@ -106,6 +109,7 @@ def candidates(name):
 
 def timing_assessment(candidate, curves):
     """Approximate timing error assuming independent published period/epoch errors."""
+    origin = 'SPOC' if candidate.get('source') == 'TCE' else 'Published'
     p_error, t_error = candidate.get('period_error_days'), candidate.get('epoch_error_days')
     rows = []
     for curve in curves:
@@ -115,15 +119,22 @@ def timing_assessment(candidate, curves):
     known = rows and all(row['one_sigma_minutes'] is not None for row in rows)
     clear = known and all(3 * row['one_sigma_minutes'] < candidate['duration_hours'] * 30 for row in rows)
     return {'status': 'clear' if clear else 'not_evaluated', 'sectors': rows,
-            'finding': 'Published timing supports these measurements.' if clear else
-                       'Published timing uncertainties are unavailable.' if not known else
-                       'Published timing is too uncertain for a reliable fixed-time transit check.',
+            'finding': f'{origin} timing supports these measurements.' if clear else
+                       f'{origin} timing uncertainties are unavailable.' if not known else
+                       f'{origin} timing is too uncertain for a reliable fixed-time transit check.',
             'method': 'sigma(t)^2 = sigma(epoch)^2 + cycles^2 * sigma(period)^2; zero covariance assumed, not measured. Three sigma compared with half the transit duration.'}
 
 
 def retain_identity(result, candidate):
     """A period match to another planet must not confirm the selected TOI."""
     seed = result['candidate_source']
+    if seed.get('source') == 'TCE':
+        # A SPOC detection has no catalog identity. Real TOI and planet matches
+        # stay; SPOC detections, including this one, are not prior reports.
+        kept = [m for m in candidate.get('matches', []) if m.get('source') != 'TCE']
+        candidate['period_matches'] = [m for m in candidate.get('matches', []) if m.get('source') == 'TCE']
+        candidate['matches'] = kept
+        return
     key = planet_catalog_key(seed['name'])
     matches = [r for r in result.get('known', {}).get('signals', []) if planet_catalog_key(str(r.get('name', ''))) == key]
     candidate['period_matches'] = candidate.get('matches', [])
@@ -143,11 +154,12 @@ def prepare(directory, request, progress):
     candidate = {'rank': 1, 'period_days': seed['period_days'], 'epoch_bjd_tdb': seed['epoch_bjd_tdb'],
                  'epoch_btjd': seed['epoch_bjd_tdb'] - 2457000 if seed['epoch_bjd_tdb'] is not None else None,
                  'duration_hours': seed['duration_hours'], 'depth_ppm': seed['depth_ppm'], 'transits': 0,
-                 'matches': [{'source': 'TOI', 'name': seed['name'], 'disposition': seed['disposition']}],
+                 'matches': [] if seed.get('source') == 'TCE' else [{'source': 'TOI', 'name': seed['name'], 'disposition': seed['disposition']}],
                  'vetting': {'status': 'not_evaluated', 'reason': 'Awaiting candidate measurements'}, 'figures': []}
     result = {'tic': tic, 'created_at': time.time(), 'candidate_source': seed, 'candidates': [candidate], 'star': {},
               'products': [], 'periodogram': [], 'figures': [], 'cadences': 0,
-              'algorithm': 'Measurements at the published TOI ephemeris; no period search',
+              'algorithm': ('Measurements at the SPOC TCE ephemeris; no period search' if seed.get('source') == 'TCE'
+                            else 'Measurements at the published TOI ephemeris; no period search'),
               'options': {'mask_known': False, 'source': 'auto'}, 'input_errors': []}
     progress(5, 'Finding public TESS observations', 'finding')
     progress(6, 'Checking published candidate reports', 'catalogs')
@@ -167,7 +179,9 @@ def prepare(directory, request, progress):
         result.update(candidate_input_issue=str(exc), input_retryable=True)
         return result
     result['available_sectors'] = [int(p['sequence_number']) for p in products]
-    selected = recent_products(products, 2)
+    # A TOI is checked for recurrence in the latest data; a SPOC TCE is first
+    # re-measured where SPOC found it, so more of its sectors are included.
+    selected = recent_products(products, TCE_SECTORS if seed.get('source') == 'TCE' else 2)
     selected_sectors = {int(p['sequence_number']) for p in selected}
     result['unexamined_sectors'] = [sector for sector in result['available_sectors'] if sector not in selected_sectors]
     if seed['missing'] or not selected:

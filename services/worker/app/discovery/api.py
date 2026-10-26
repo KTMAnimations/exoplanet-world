@@ -93,6 +93,18 @@ class CatalogInvestigationRequest(BaseModel):
     observation_id: UUID | None = None
 
 
+class SecondLookRefresh(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    action: Literal['refresh']
+
+
+class SecondLookDecision(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    action: Literal['investigate', 'dismiss', 'reset']
+    reason: Literal['eclipsing-binary', 'nearby-source', 'systematics', 'stellar-variability', 'other'] | None = None
+    notes: str = Field(default='', max_length=2000)
+
+
 def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
     def require_ready():
         if not ready():
@@ -109,6 +121,35 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
             raise HTTPException(502, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @api.get('/second-look')
+    def second_look_status(owner: UUID):
+        from . import second_look
+        return execute(lambda: second_look.status(owner))
+
+    @api.post('/second-look')
+    def second_look_refresh(owner: UUID, request: SecondLookRefresh):
+        from . import second_look
+        return execute(second_look.refresh)
+
+    @api.get('/second-look/signals')
+    def second_look_signals(owner: UUID, page: int = Query(default=1, ge=1, le=100000), tag: str | None = Query(default=None, max_length=40),
+                            hidden: bool = False, review: Literal['open', 'investigated', 'dismissed', 'all'] = 'open'):
+        from . import second_look
+        return execute(lambda: second_look.page(owner, page, tag, hidden, review))
+
+    @api.get('/second-look/signals/{signal_id}')
+    def second_look_signal(owner: UUID, signal_id: UUID):
+        from . import second_look
+        def detail():
+            item, raw = second_look.get(owner, signal_id)
+            return {**item, 'statistics': {key: raw.get(key) for key in second_look.DETAIL_STATISTICS}}
+        return execute(detail)
+
+    @api.post('/second-look/signals/{signal_id}')
+    def second_look_decide(owner: UUID, signal_id: UUID, request: SecondLookDecision):
+        from . import second_look
+        return execute(lambda: second_look.decide(manager, owner, signal_id, request.action, request.reason, request.notes))
 
     @api.get('/investigations')
     def investigations(owner: UUID, page: int = Query(default=1, ge=1, le=100000)):

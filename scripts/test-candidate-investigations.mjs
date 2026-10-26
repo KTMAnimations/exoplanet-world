@@ -60,3 +60,23 @@ test('permanent investigation deletion keeps private access and same-origin requ
   assert.equal((await r.call('DELETE',`jobs/${observation}/data`)).status,404);
   assert.equal((await r.call('PUT',path)).status,404);
 });
+test('second look routes reach the worker only through the allowlist with the reviewer as owner', async()=>{
+  const id='22222222-2222-4222-8222-222222222222';
+  const r=route();
+  for(const [method,path] of [['GET','second-look'],['GET','second-look/signals?page=2&tag=toi-host&hidden=true&review=open&owner=other'],['GET',`second-look/signals/${id}`],['POST','second-look'],['POST',`second-look/signals/${id}`]]){
+    const response=await r.call(method,path,method==='POST'?{action:'refresh'}:undefined);
+    assert.equal(response.status,200,`${method} ${path}`);
+  }
+  const listing=new URL(r.calls[1].url);
+  assert.equal(listing.pathname,'/discovery/owner/second-look/signals');
+  assert.deepEqual(['page','tag','hidden','review'].map(key=>listing.searchParams.get(key)),['2','toi-host','true','open']);
+  assert.equal(listing.searchParams.has('owner'),false);
+  const blocked=route();
+  for(const [method,path] of [['DELETE',`second-look/signals/${id}`],['GET','second-look/signals/not-a-uuid'],['POST','second-look/refresh'],['GET','second-look/../survey']]){
+    assert.equal((await blocked.call(method,path,method==='POST'?{}:undefined)).status,404,`${method} ${path}`);
+  }
+  assert.equal(blocked.calls.length,0);
+  const locked=route({access:false});
+  assert.equal((await locked.call('GET','second-look')).status,403);
+  assert.equal(locked.calls.length,0);
+});

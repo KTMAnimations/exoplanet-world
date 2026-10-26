@@ -239,12 +239,17 @@ def create(manager, owner, job_id, tic, rank, automatic=False, *, _prepared=None
 
 
 def create_catalog(manager, owner, name, observation_id=None):
-    from .catalog_candidates import candidates, canonical_bytes
+    from .catalog_candidates import candidates
     from ..catalog_targets import planet_catalog_key
     choices = candidates(name)
     if len(choices) != 1 or planet_catalog_key(choices[0]['name']) != planet_catalog_key(name):
         raise ValueError('Choose the exact TOI candidate before starting an investigation.')
-    seed = choices[0]
+    return create_seeded(manager, owner, choices[0], observation_id)
+
+
+def create_seeded(manager, owner, seed, observation_id=None):
+    """A private investigation at a given ephemeris: a TOI, or a SPOC TCE from Second look."""
+    from .catalog_candidates import canonical_bytes
     owner = identifier(owner)
     inv_id = str(uuid5(NAMESPACE_URL, f'exoplanet-world:catalog-investigation:{owner}:{seed["name"]}:{seed["tic"]}'))
     with manager.lock:
@@ -261,7 +266,8 @@ def create_catalog(manager, owner, name, observation_id=None):
                       'source_type': 'catalog', 'catalog_candidate': seed,
                       'source_hash': hashlib.sha256(canonical_bytes(seed)).hexdigest(),
                       'source_created_at': seed['provenance']['checked_at'], 'period_days': seed['period_days'],
-                      'catalog_class': 'unresolved', 'shared': False, 'state': 'queued', 'message': 'Queued',
+                      'catalog_class': 'unmatched' if seed.get('source') == 'TCE' else 'unresolved',
+                      'shared': False, 'state': 'queued', 'message': 'Queued',
                       'progress': 0, 'created_at': now, 'updated_at': now, 'attempts': 0, 'history': [], 'automatic': False}
         if observation_id:
             origins = record.setdefault('observation_ids', [])

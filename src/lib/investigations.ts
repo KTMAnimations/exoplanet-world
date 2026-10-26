@@ -6,7 +6,7 @@ export type InvestigationReport = { state: InvestigationState; catalog_class: st
 export type Investigation = {
   removed?: boolean;
   id: string; tic: string; rank: number; parent_job: string | null; source_job: string | null; job_id?: string; evidence_job?: string; period_days: number | null;
-  source_type?: "catalog"; catalog_candidate?: InvestigationCandidate & { provenance: { url: string; query: string; checked_at: number } }; observation_ids?: string[];
+  source_type?: "catalog"; catalog_candidate?: InvestigationCandidate & { source?: "TOI" | "TCE"; provenance: { url: string; query?: string; checked_at: number; run?: string; tceid?: string } }; observation_ids?: string[];
   state: InvestigationState; message: string; progress: number; catalog_class: string; updated_at: number; retry_at?: number; pause_reason?: string;
   wait_reason?: "retry" | "observations" | "worker" | "storage";
   history: { job_id: string; at: number }[]; job?: DiscoveryJob & { investigation?: InvestigationReport };

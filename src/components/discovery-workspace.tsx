@@ -13,6 +13,7 @@ import { DiscoveryFigureViewer as Figure } from "./discovery-figure";
 import { InvestigateButton } from "./investigations-workspace";
 import { DiscoveryContribute } from "./discovery-contribute";
 import { RubinWorkspace } from "./rubin-workspace";
+import { SecondLook } from "./second-look";
 
 function Support({ id }: { id?: string }) { return id ? <a href={supportUrl(id, "discovery")}>Contact support <ArrowUpRight size={13} /></a> : <Link href="/contact">Contact support <ArrowUpRight size={13} /></Link>; }
 const external = { target: "_blank", rel: "noreferrer" };
@@ -20,21 +21,31 @@ const external = { target: "_blank", rel: "noreferrer" };
 export function DiscoveryWorkspace({ userId, accountLoading, onSignIn }: { userId?: string; accountLoading: boolean; onSignIn: () => void }) {
   const { discoveryId } = useParams<{ discoveryId?: string }>();
   const [source, setSource] = useState<"tess" | "rubin">("tess");
-  useEffect(() => { const timer = window.setTimeout(() => { if (new URLSearchParams(window.location.search).get("source") === "rubin") setSource("rubin"); }, 0); return () => window.clearTimeout(timer); }, []);
-  const changeSource = (next: "tess" | "rubin") => { setSource(next); const url = new URL(window.location.href); url.searchParams.set("source", next); window.history.replaceState(null, "", url); };
+  const [tessView, setTessView] = useState<"second-look" | "survey">("second-look");
+  useEffect(() => { const timer = window.setTimeout(() => {
+    const query = new URLSearchParams(window.location.search);
+    if (query.get("source") === "rubin") setSource("rubin");
+    if (query.get("tess") === "survey") setTessView("survey");
+  }, 0); return () => window.clearTimeout(timer); }, []);
+  const remember = (key: string, value: string) => { const url = new URL(window.location.href); url.searchParams.set(key, value); window.history.replaceState(null, "", url); };
+  const changeSource = (next: "tess" | "rubin") => { setSource(next); remember("source", next); };
+  const changeTessView = (next: "second-look" | "survey") => { setTessView(next); remember("tess", next); };
   return <div className={`product-page ${styles.page}`}>
     <header className={`page-head ${styles.pageHead}`}><div><h1>Discover</h1>{!discoveryId && <p>Search public light curves for repeating dips, then inspect the evidence behind each signal before choosing follow-up.</p>}</div></header>
     {!discoveryId && <div className="record-tabs" aria-label="Discovery data source"><button className={source === "tess" ? "active" : ""} aria-pressed={source === "tess"} onClick={() => changeSource("tess")}>TESS</button><button className={source === "rubin" ? "active" : ""} aria-pressed={source === "rubin"} onClick={() => changeSource("rubin")}>Rubin</button></div>}
     {!discoveryId && source === "tess" && <DiscoveryContribute />}
-    <DiscoveryContent key={userId ?? "signed-out"} source={source} discoveryId={discoveryId} userId={userId} accountLoading={accountLoading} onSignIn={onSignIn} />
+    <DiscoveryContent key={userId ?? "signed-out"} source={source} tessView={tessView} onTessView={changeTessView} discoveryId={discoveryId} userId={userId} accountLoading={accountLoading} onSignIn={onSignIn} />
   </div>;
 }
-function DiscoveryContent({ userId, accountLoading, onSignIn, discoveryId, source }: { userId?: string; accountLoading: boolean; onSignIn: () => void; discoveryId?: string; source: "tess" | "rubin" }) {
+function DiscoveryContent({ userId, accountLoading, onSignIn, discoveryId, source, tessView, onTessView }: { userId?: string; accountLoading: boolean; onSignIn: () => void; discoveryId?: string; source: "tess" | "rubin"; tessView: "second-look" | "survey"; onTessView: (view: "second-look" | "survey") => void }) {
   const access = usePrivateWorkspaceAccess();
   const controlSurvey = async (action: "start" | "pause") => { await api("survey", "POST", { action }); };
   return <section className={styles.resultsWorkspace} aria-label="Results workspace">
       {!discoveryId && <header className={styles.workspaceHeading}><div><span className={styles.eyebrow}>INSPECT THE EVIDENCE</span><h2>Results workspace</h2><p>Explore signals, check the evidence, and choose what needs follow-up.</p></div>{access.unlocked && userId && <button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock results</button>}</header>}
-      {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="results" onSignIn={onSignIn} /> : discoveryId ? <SearchDetail key={discoveryId} id={discoveryId} /> : source === "rubin" ? <RubinWorkspace /> : <Survey onControl={controlSurvey} />}
+      {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="results" onSignIn={onSignIn} /> : discoveryId ? <SearchDetail key={discoveryId} id={discoveryId} /> : source === "rubin" ? <RubinWorkspace /> : <>
+        <div className="record-tabs" aria-label="TESS signal source"><button className={tessView === "second-look" ? "active" : ""} aria-pressed={tessView === "second-look"} onClick={() => onTessView("second-look")}>Second look</button><button className={tessView === "survey" ? "active" : ""} aria-pressed={tessView === "survey"} onClick={() => onTessView("survey")}>Survey</button></div>
+        {tessView === "second-look" ? <SecondLook /> : <Survey onControl={controlSurvey} />}
+      </>}
     </section>;
 }
 

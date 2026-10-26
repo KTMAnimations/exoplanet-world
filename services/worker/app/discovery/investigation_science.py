@@ -80,7 +80,8 @@ def summarize(result, candidate, pixels, validation):
                         'status': 'unavailable' if result.get('candidate_input_issue') or result.get('input_errors') else 'clear',
                         'finding': result.get('candidate_input_issue') or coverage})
         if result.get('catalog_timing'):
-            rows.insert(1, {'key': 'ephemeris', 'label': 'Published ephemeris', **{k: result['catalog_timing'][k] for k in ('status', 'finding')}})
+            label = 'SPOC ephemeris' if result['candidate_source'].get('source') == 'TCE' else 'Published ephemeris'
+            rows.insert(1, {'key': 'ephemeris', 'label': label, **{k: result['catalog_timing'][k] for k in ('status', 'finding')}})
             if result['catalog_timing']['status'] != 'clear':
                 issue = result['catalog_timing']['finding']
         if result.get('candidate_input_issue'):
