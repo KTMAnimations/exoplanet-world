@@ -51,6 +51,8 @@ tested widest gap first.
 - **Ruled out:** a covered predicted transit with deficit + 3σ below half the dips' depth.
 - **Another dip:** a covered prediction above half the depth at 3σ. Three or more dips make a train.
 
+Each dip is reviewed in one group. Trains with the most dips are chosen first,
+then pairs with the fewest flags and strongest dips, without overlap.
 Review order: clean trains, clean pairs, clean single dips, then anything flagged.
 A pair or train is one review item, led by its strongest dip. A decision applies
 to all of its dips. The review screen shows the dips folded at the best period,

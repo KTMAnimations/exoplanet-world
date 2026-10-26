@@ -76,7 +76,8 @@ candidate timing.
   masked. Benchmark and method are in [hunt.md](hunt.md). It is shown in Discover →
   TESS → Dips.
 - **Status:** live since `57906a1`, running on the server since 26 Oct 10:52 UTC at about
-  27 s per star (11,217 stars, about 3½ days).
+  27 s per star (11,217 stars, about 3½ days). Results are versioned `hunt-3` since `e13e0d6`:
+  one group per dip, flagged groups ranked after clean ones, and binary-period harmonics hidden.
 - **Help wanted:**
   - Review dips as they appear.
   - Compare the binaries campaign with mono-cbp once it is assessed.
