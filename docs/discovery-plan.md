@@ -70,7 +70,10 @@ candidate timing.
 
 ### 3. Extra planets in known systems
 
-- **Owner:** unclaimed. Needs a benchmark before it ships.
+- **Owner:** Clearable storage overview session, as the "transit hunt" (from 26 Oct
+  about 10:00 UTC). Module `services/worker/app/discovery/hunt.py`, doc `docs/hunt.md`.
+  It runs single-dip, two-dip and three-or-more-dip searches with the known transits
+  masked, and is benchmarked before it ships.
 - **Goal:** search TOI and planet hosts across all stitched sectors, with the
   known transits masked (`mask_known` exists in `science.py`). Report both
   periodic signals and single events.
@@ -101,8 +104,10 @@ candidate timing.
 - **Goal:** mask both eclipses of catalogued TESS binaries (Prša 2022, Kostov
   2025), then search the residuals for single and irregular transits. Benchmark on
   TOI-1338 b and TIC 172900988 b.
-- The Clearable session will not touch the binary search. Its review screen can
-  show residual light curves once an endpoint exists.
+- The Clearable session now runs a separate eclipsing-binary campaign in the hunt
+  (TESS-EBs catalogue: eclipses masked, residual dips reviewed by people). It
+  does not change the survey's binary handling or tinsarfal's mono-cbp assessment.
+  Compare against mono-cbp when that assessment is ready.
 
 ### 5. Autonomy, timing associations, reassessment, Rubin
 
