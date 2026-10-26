@@ -35,6 +35,15 @@ every fourth automatic admission serves the oldest pending case.
 An expired detail dependency yields to cases whose photons are already retained;
 bounded admission batches prevent a full details queue from blocking them all.
 
+Competing covariance proposals cannot act as established companions during full
+flux checks. A half-period proposal had masked the secondary events in the
+reported-candidate control TIC 230982415. The corrected assessment retains those
+events and reports a secondary-eclipse concern. Only clear native companions
+measured on the same photons can be excluded; periods within 1% of an integer
+ratio and different phases at the same period stay visible. This conservative
+masking rule preserves competing explanations rather than manufacturing a clean
+collection of checks.
+
 Follow-up tracks the actual training sectors of each hypothesis. Reference-only
 fits can use supplemental exposures for recurrence measurements. Previous
 exploratory use is recorded, so those exposures are not presented as a sealed

@@ -107,7 +107,7 @@ def photometry_only_metrics(tlc):
     return checks, thresholds
 
 
-def candidate_lightcurve(data, candidate, candidates, lane_signals=None):
+def candidate_lightcurve(data, candidate, candidates, lane_signals=None, companions=None):
     from .leo_ses import DiscoveryLightCurve as TCELightCurve
     from .science import candidate_mask
     from .timing_refinement import mask_origin
@@ -115,7 +115,9 @@ def candidate_lightcurve(data, candidate, candidates, lane_signals=None):
     lane = candidate.get('analysis_lane')
     candidates = [c for c in candidates if c.get('analysis_lane') == lane and not c.get('timing_refinement')]
     all_signals = candidate.get('_mask_all', True) and lane != 'baseline'
-    if lane == 'enhanced' and lane_signals:
+    if companions is not None:
+        masked = candidate_mask(data['time_btjd'], [candidate, *companions], exclude_rank=candidate['rank'])
+    elif lane == 'enhanced' and lane_signals:
         masked = candidate_mask(data['time_btjd'], lane_signals, exclude_rank=candidate['lane_rank'])
     elif all_signals:
         masked = candidate_mask(data['time_btjd'], candidates, exclude_rank=origin)
@@ -157,7 +159,34 @@ def photometry_lane(candidate):
             else candidate.get('analysis_lane'))
 
 
-COVARIANCE_PHOTOMETRY_VERSION = 'transit-protected-covariance-1'
+COVARIANCE_PHOTOMETRY_VERSION = 'transit-protected-covariance-2'
+
+
+def covariance_companions(result, candidate, sectors):
+    """Only clear native companions measured on the same reference photons.
+
+    Competing covariance fits are proposals, not independently established
+    companions. Related periods and other phases at the target period remain
+    visible to secondary/odd-even checks. Keeping a questionable overlap is
+    preferable to erasing the evidence for an eclipsing binary.
+    """
+    from .science import credible_companion
+    from .timing_refinement import selected_candidates
+    references = set(result.get('reference_covered_sectors', []))
+    companions = []
+    for other in selected_candidates(result['candidates']):
+        if (other['rank'] == candidate['rank'] or other.get('covariance_review', {}).get('origin') == 'covariance'
+                or other.get('vetting', {}).get('status') != 'clear' or not credible_companion(other)):
+            continue
+        scope = (references if other.get('analysis_lane') == 'baseline' else
+                 {p['sector'] for p in result.get('products', [])} if other.get('analysis_lane') is None else set())
+        if scope != set(sectors):
+            continue
+        ratio = max(other['period_days'], candidate['period_days']) / min(other['period_days'], candidate['period_days'])
+        if abs(ratio - round(ratio)) <= .01 * ratio:
+            continue
+        companions.append(other)
+    return companions
 
 
 def vet_covariance_hypothesis(directory, result, candidate):
@@ -168,26 +197,26 @@ def vet_covariance_hypothesis(directory, result, candidate):
     or its frozen review score. Preserve the exact newly vetted photon table.
     """
     from .cadence import read_curve, write_table
-    from .science import candidate_mask, credible_companion, detrend, search_cadences, vet_signal
+    from .science import candidate_mask, detrend, search_cadences, vet_signal
     data = lane_data(directory, result, candidate, None)
     if data is None:
         data = read_curve(directory, result['tic'])
     corrected = data['corrected_normalized']
     raw_error = data['flux_error'] * corrected / data['detrended_normalized']
-    companions = [c for c in result['candidates'] if c['rank'] != candidate['rank'] and credible_companion(c)]
+    companions = covariance_companions(result, candidate, np.unique(data['sector']))
     mask = candidate_mask(data['time_btjd'], [candidate, *companions])
     trend = detrend(data['time_btjd'], corrected, data['sector'], 2., mask)
     prepared = data.copy()
     prepared['detrended_normalized'] = corrected / trend
     prepared['flux_error'] = raw_error / trend
     prepared['included_in_search'] = search_cadences(prepared['detrended_normalized'])
-    lightcurve = vet_candidate(prepared, candidate, result)
+    lightcurve = vet_candidate(prepared, candidate, result, companions=companions)
     measured = vet_signal(prepared['time_btjd'], prepared['detrended_normalized'], prepared['flux_error'],
                           prepared['sector'], candidate['period_days'], candidate['epoch_btjd'],
                           candidate['duration_hours'] / 24, result['known'])
     filename = f"curve-{result['tic']}-covariance-vetted-{candidate['rank']:g}.npz"
     policy = {'version': COVARIANCE_PHOTOMETRY_VERSION, 'file': filename, 'trend_days': 2.,
-              'transit_mask': 'Selected timing plus supported companion windows; original corrected flux and error scale',
+              'transit_mask': 'Selected timing plus clear native companions measured on the same photons. Competing covariance proposals, phase alternatives and periods within 1% of integer ratios stay visible. Original corrected flux and error scale.',
               'companion_ranks': [c['rank'] for c in companions],
               'scope': 'Complete LEO assessment at the selected covariance timing, not a new detection or planet validation'}
     columns = list(prepared.dtype.names)
@@ -197,12 +226,13 @@ def vet_covariance_hypothesis(directory, result, candidate):
     return lightcurve
 
 
-def vet_candidate(data, candidate, result):
+def vet_candidate(data, candidate, result, *, companions=None):
     candidate["vetting"] = {"status": "not_evaluated", "reason": "Awaiting flux vetting",
                             "pixel_status": "not_evaluated", "validation_status": "not_evaluated"}
     try:
+        options = {} if companions is None else {'companions': companions}
         tlc = candidate_lightcurve(data, {**candidate, "_tic": result["tic"]}, result["candidates"],
-                                  result.get('analysis_lanes', {}).get('enhanced', {}).get('signals'))
+                                  result.get('analysis_lanes', {}).get('enhanced', {}).get('signals'), **options)
         star = stellar_inputs(result.get("star", {}))
         if star is None:
             checks, thresholds = photometry_only_metrics(tlc)

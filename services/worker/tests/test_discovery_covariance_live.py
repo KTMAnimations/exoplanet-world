@@ -17,6 +17,36 @@ FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "discovery_covarianc
 
 
 class CovarianceLiveTests(TestCase):
+    def test_covariance_alternatives_cannot_mask_secondary_eclipses(self):
+        target = dict(rank=1, period_days=4., epoch_btjd=1001., duration_hours=2., snr=30., transits=7,
+                      analysis_lane=None, covariance_review={'origin': 'covariance'}, vetting={'status': 'not_evaluated'})
+        alternate = {**target, 'rank': 2, 'period_days': 2., 'vetting': {'status': 'clear'}}
+        secondary = {**target, 'rank': 3, 'epoch_btjd': 1003., 'analysis_lane': 'baseline',
+                     'covariance_review': {'origin': 'native'}, 'vetting': {'status': 'clear'}}
+        companion = {**secondary, 'rank': 4, 'period_days': 2.73}
+        supplemental = {**companion, 'rank': 5, 'analysis_lane': 'enhanced'}
+        result = {'reference_covered_sectors': [54], 'products': [{'sector': 54}, {'sector': 55}],
+                  'candidates': [target, alternate, secondary, companion, supplemental]}
+        selected = reports.covariance_companions(result, target, [54])
+        self.assertEqual([c['rank'] for c in selected], [4])
+        t = np.arange(1000, 1027, 1/1440)
+        from app.discovery.science import phase, candidate_mask
+        flux = np.ones(len(t)); primary = abs(phase(t, 4., 1001.)) < 1/24
+        eclipse = abs(phase(t, 4., 1003.)) < 1/24
+        flux[primary] -= .01; flux[eclipse] -= .005
+        data = np.rec.fromarrays([t, flux, flux, np.full(len(t), .001), np.ones(len(t))],
+                                 names=['time_btjd', 'raw_normalized', 'detrended_normalized', 'flux_error', 'included_in_search'])
+        class Captured:
+            def __init__(self, tic, time, raw, values, error, *args, **kwargs):
+                self.time, self.flux = time, values
+        with patch('app.discovery.leo_ses.DiscoveryLightCurve', Captured):
+            measured = reports.candidate_lightcurve(data, {**target, '_tic': '123'}, result['candidates'], companions=selected)
+        # A half-period proposal or a second phase must never remove the
+        # eclipse that the complete target assessment is supposed to test.
+        excluded = candidate_mask(t, [target, companion], exclude_rank=1)
+        np.testing.assert_array_equal(measured.time[np.isin(measured.time, t[eclipse])], t[eclipse & ~excluded])
+        self.assertTrue(np.any(measured.flux == .995))
+
     def test_new_covariance_flux_assessment_protects_transits_and_preserves_original_photons(self):
         from app.discovery.cadence import read_table, write_table
         from app.discovery.science import detrend, phase
@@ -33,7 +63,7 @@ class CovarianceLiveTests(TestCase):
                      'covariance_review': {'version': VERSION, 'origin': 'covariance', 'alert': True, 'score': 2.3,
                                            'photometry_file': 'curve-123-covariance.npz'}}
         result = {'tic': '123', 'known': {'signals': []}, 'candidates': [candidate]}
-        def evaluate(data, selected, context):
+        def evaluate(data, selected, context, **kwargs):
             self.assertIs(context, result)
             selected['vetting'] = {'status': 'clear', 'metrics': {'MES': 20.}}
         with tempfile.TemporaryDirectory() as tmp:
