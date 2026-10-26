@@ -478,6 +478,24 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(saved['vetting_version'], VETTING_VERSION)
         self.assertFalse(saved['investigation_flux_repair']['recomputed'])
 
+    def test_previously_ready_evidence_is_reassessed_once_on_a_method_upgrade(self):
+        parent = self.seed(); survey.control(self.manager, self.a, 'start')
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        inv.maintain(self.manager)
+        record = inv.read(self.a, record['id'])
+        first = self.manager.read(self.a, record['job_id'])
+        folder = self.manager.directory(self.a, first['id'])
+        atomic_json(folder / 'job.json', {**first, 'state': 'complete'})
+        atomic_json(folder / 'investigation.json', {'state': 'ready', 'retryable': False, 'issue': 'Earlier policy passed'})
+        record['pipeline_version'] = INVESTIGATION_VERSION - 1
+        atomic_json(inv.path_for(self.a, record['id']), record)
+        self.assertTrue(inv.maintain(self.manager))
+        updated = inv.read(self.a, record['id'])
+        self.assertNotEqual(updated['job_id'], first['id'])
+        self.assertEqual(updated['pipeline_version'], INVESTIGATION_VERSION)
+        self.assertEqual(len(updated['history']), 1)
+        self.assertFalse(inv.maintain(self.manager))
+
     def test_new_source_releases_old_backoff_and_updates_period(self):
         import time
         parent = self.seed()

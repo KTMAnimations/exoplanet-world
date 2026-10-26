@@ -27,6 +27,8 @@ fit could be described as agreement with the selected TCE and supply timing to
 its archive checks. That now remains an explicit alternate event sequence.
 Archive checks cannot borrow its covariance, or that of a fit whose timing
 disagrees with the selected signal. Neither change alters the blind detector.
+Previously ready and incomplete investigations are reassessed once on the
+qualified method-version upgrade, while keeping their earlier immutable reports.
 
 Compare the same immutable SPOC/TOI/planet snapshots before and after changes.
 Report catalog exclusions and all known-planet hide losses, with individual

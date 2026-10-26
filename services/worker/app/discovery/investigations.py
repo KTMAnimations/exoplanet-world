@@ -414,12 +414,13 @@ def maintain(manager):
             if record.get('deleting'):
                 continue
             owner = SHARED_OWNER if record['shared'] else path.parents[1].name
-            # Retry incomplete reports once under repaired pipeline logic,
-            # including records that exhausted the old outage attempt limit.
-            if (record['state'] == 'needs_followup' and record.get('history')
+            # Reassess both incomplete and previously ready reports once under
+            # a qualified method revision. An old clean label cannot bypass new
+            # source/alias requirements. Immutable earlier reports stay visible.
+            if (record['state'] in {'needs_followup', 'ready'} and record.get('history')
                     and record.get('pipeline_version', 0) < INVESTIGATION_VERSION):
                 previous = manager.directory(owner, record['history'][-1]['job_id']) / 'investigation.json'
-                if previous.exists() and json.loads(previous.read_text()).get('retryable'):
+                if previous.exists():
                     record.update(state='queued', job_id=None, retry_at=0, attempts=0)
             if record['state'] != 'queued' or record.get('retry_at', 0) > time.time():
                 continue
