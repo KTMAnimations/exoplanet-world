@@ -7,6 +7,8 @@ import tarfile
 from urllib.request import urlopen
 import zipfile
 
+import browser_discovery_sources
+
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "services/browser_runner"
 CACHE = ROOT / ".browser-build/downloads"
@@ -84,10 +86,9 @@ for name in ("engine.py", "browser_support.py", "browser_storage.py", "discovery
     files[name] = (SOURCE / name).read_bytes()
 for path in sorted([*(ROOT / "services/worker/app").glob("*.py"), *(ROOT / "services/worker/app").glob("*.mjs")]):
     files[f"app/{path.name}"] = path.read_bytes()
-discovery_sources = {}
-for path in sorted((ROOT / "services/worker/app/discovery").glob("*.py")):
-    files[f"app/discovery/{path.name}"] = path.read_bytes()
-    discovery_sources[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+discovery_sources = browser_discovery_sources.discovery_sources(ROOT / "services/worker/app/discovery")
+for name, content in discovery_sources.items():
+    files[f"app/discovery/{name}"] = content
 for name in ("lco-instruments.json", "lco-filters.json", "planet-parameter-fields.json"):
     files[f"app/{name}"] = (ROOT / "services/worker/app" / name).read_bytes()
 wheel_lock = json.loads((SOURCE / "wheels/manifest.json").read_text())
@@ -159,7 +160,7 @@ write_bundle(discovery_destination, discovery_files)
     "discoveryPythonSha256": hashlib.sha256(discovery_destination.read_bytes()).hexdigest(),
     "dependencies": json.loads((SOURCE / "dependencies.lock.json").read_text()),
     "compiledDependencies": wheel_lock,
-    "discoverySourceSha256": hashlib.sha256(json.dumps(discovery_sources, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+    "discoverySourceSha256": browser_discovery_sources.source_sha256(discovery_sources),
 }, indent=2) + "\n")
 print(f"Browser Python bundle: {destination.stat().st_size:,} bytes")
 print(f"Discovery Python bundle: {discovery_destination.stat().st_size:,} bytes")
