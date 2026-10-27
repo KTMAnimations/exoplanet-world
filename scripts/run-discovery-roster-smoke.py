@@ -60,16 +60,20 @@ def child(source, output, tic):
 
 def run(source, output, manifest):
     output.mkdir(parents=True, exist_ok=False)
-    hosts = json.loads(manifest.read_text())[:12]
-    if len(hosts) != 12 or any('input_sha256' not in h for h in hosts):
-        raise ValueError('Requires at least 12 byte-pinned hosts in frozen manifest order')
+    frozen = json.loads(manifest.read_text())
+    hosts = frozen['hosts'] if isinstance(frozen, dict) else frozen[:12]
+    if not 1 <= len(hosts) <= 64 or any('input_sha256' not in h for h in hosts):
+        raise ValueError('Requires 1–64 byte-pinned hosts in frozen manifest order')
+    if len({h['tic'] for h in hosts}) != len(hosts):
+        raise ValueError('Duplicate host in bounded plan')
     plan = {'hosts': hosts, 'manifest_sha256': hashlib.sha256(manifest.read_bytes()).hexdigest(),
             'source_files': {str(p.relative_to(source)): hashlib.sha256(p.read_bytes()).hexdigest()
                              for p in sorted(source.rglob('*')) if p.is_file()},
             'runner_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             'budget': {'workers': 4, 'total_seconds': 300, 'per_host_seconds': 75,
                        'cache_bytes': 512 * 1024**2},
-            'scope': 'First 12 frozen hosts; no selection by result. Reused regression data, not independent accuracy.'}
+            'scope': frozen['scope'] if isinstance(frozen, dict) else 'First 12 frozen hosts; no selection by result. Reused regression data, not independent accuracy.',
+            'selection': frozen.get('selection') if isinstance(frozen, dict) else None}
     (output / 'plan.json').write_text(json.dumps(plan, indent=2) + '\n')
     start = time.monotonic()
     deadline = start + plan['budget']['total_seconds']

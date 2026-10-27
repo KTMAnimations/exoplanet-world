@@ -1,0 +1,4259 @@
+{
+  "scope": "64-host targeted historical regression: 24 missed CP/KP hosts, 16 recovered CP/KP hosts, 24 detected FP/FA hosts. All selection uses old outcomes only. Reused data; not independent accuracy or field precision.",
+  "plan_sha256": "87199b0de59cd55b0fe6f8ae7828bebc09adafc671bc538821eec36ad42f1feb",
+  "execution": {
+    "executions": [
+      {
+        "tic": "230055368",
+        "execution": "exited",
+        "wall_seconds": 11.132384958094917
+      },
+      {
+        "tic": "441420236",
+        "execution": "exited",
+        "wall_seconds": 10.648804749944247
+      },
+      {
+        "tic": "251848941",
+        "execution": "exited",
+        "wall_seconds": 14.917295875027776
+      },
+      {
+        "tic": "200322593",
+        "execution": "exited",
+        "wall_seconds": 26.856851249933243
+      },
+      {
+        "tic": "229747848",
+        "execution": "exited",
+        "wall_seconds": 12.584395249956287
+      },
+      {
+        "tic": "153976959",
+        "execution": "exited",
+        "wall_seconds": 15.134874457959086
+      },
+      {
+        "tic": "299799658",
+        "execution": "exited",
+        "wall_seconds": 12.912870083004236
+      },
+      {
+        "tic": "305048087",
+        "execution": "exited",
+        "wall_seconds": 10.244721250026487
+      },
+      {
+        "tic": "460205581",
+        "execution": "exited",
+        "wall_seconds": 17.26786729192827
+      },
+      {
+        "tic": "349972412",
+        "execution": "exited",
+        "wall_seconds": 15.695796124986373
+      },
+      {
+        "tic": "426032475",
+        "execution": "exited",
+        "wall_seconds": 14.375284958980046
+      },
+      {
+        "tic": "119584412",
+        "execution": "exited",
+        "wall_seconds": 12.463589874911122
+      },
+      {
+        "tic": "229781583",
+        "execution": "exited",
+        "wall_seconds": 10.926113125053234
+      },
+      {
+        "tic": "153065527",
+        "execution": "exited",
+        "wall_seconds": 11.034591208095662
+      },
+      {
+        "tic": "449197831",
+        "execution": "exited",
+        "wall_seconds": 25.2059912920231
+      },
+      {
+        "tic": "268159158",
+        "execution": "exited",
+        "wall_seconds": 11.54879329202231
+      },
+      {
+        "tic": "381714186",
+        "execution": "exited",
+        "wall_seconds": 11.984542416990735
+      },
+      {
+        "tic": "146364192",
+        "execution": "exited",
+        "wall_seconds": 14.979489332996309
+      },
+      {
+        "tic": "77156829",
+        "execution": "exited",
+        "wall_seconds": 12.228004000033252
+      },
+      {
+        "tic": "278415929",
+        "execution": "exited",
+        "wall_seconds": 13.442302000010386
+      },
+      {
+        "tic": "230001847",
+        "execution": "exited",
+        "wall_seconds": 7.925368375028484
+      },
+      {
+        "tic": "124778445",
+        "execution": "exited",
+        "wall_seconds": 23.542818707996048
+      },
+      {
+        "tic": "436575927",
+        "execution": "exited",
+        "wall_seconds": 10.806500250007957
+      },
+      {
+        "tic": "271052158",
+        "execution": "exited",
+        "wall_seconds": 10.90479762502946
+      },
+      {
+        "tic": "311408969",
+        "execution": "exited",
+        "wall_seconds": 10.339051917078905
+      },
+      {
+        "tic": "36734222",
+        "execution": "exited",
+        "wall_seconds": 12.91838991700206
+      },
+      {
+        "tic": "428787891",
+        "execution": "exited",
+        "wall_seconds": 11.615973749896511
+      },
+      {
+        "tic": "165297570",
+        "execution": "exited",
+        "wall_seconds": 13.048991207964718
+      },
+      {
+        "tic": "231670397",
+        "execution": "exited",
+        "wall_seconds": 13.451548665994778
+      },
+      {
+        "tic": "275717567",
+        "execution": "exited",
+        "wall_seconds": 7.695977416005917
+      },
+      {
+        "tic": "20182780",
+        "execution": "exited",
+        "wall_seconds": 11.862047874950804
+      },
+      {
+        "tic": "230982885",
+        "execution": "exited",
+        "wall_seconds": 19.32460033299867
+      },
+      {
+        "tic": "376524552",
+        "execution": "exited",
+        "wall_seconds": 16.897719584056176
+      },
+      {
+        "tic": "151724385",
+        "execution": "exited",
+        "wall_seconds": 16.157854249933735
+      },
+      {
+        "tic": "111991770",
+        "execution": "exited",
+        "wall_seconds": 14.690201292047277
+      },
+      {
+        "tic": "191284318",
+        "execution": "exited",
+        "wall_seconds": 18.08295091695618
+      },
+      {
+        "tic": "73540072",
+        "execution": "exited",
+        "wall_seconds": 16.610790667007677
+      },
+      {
+        "tic": "461239485",
+        "execution": "exited",
+        "wall_seconds": 13.880837832926773
+      },
+      {
+        "tic": "257060897",
+        "execution": "exited",
+        "wall_seconds": 17.60281595797278
+      },
+      {
+        "tic": "408310006",
+        "execution": "exited",
+        "wall_seconds": 15.74790458404459
+      },
+      {
+        "tic": "90544017",
+        "execution": "exited",
+        "wall_seconds": 8.6354362500133
+      },
+      {
+        "tic": "22020459",
+        "execution": "exited",
+        "wall_seconds": 8.182634999975562
+      },
+      {
+        "tic": "372505528",
+        "execution": "exited",
+        "wall_seconds": 7.6316045839339495
+      },
+      {
+        "tic": "199162630",
+        "execution": "exited",
+        "wall_seconds": 8.81704441702459
+      },
+      {
+        "tic": "462715015",
+        "execution": "exited",
+        "wall_seconds": 14.93116695806384
+      },
+      {
+        "tic": "265077027",
+        "execution": "exited",
+        "wall_seconds": 9.039314458961599
+      },
+      {
+        "tic": "219766989",
+        "execution": "exited",
+        "wall_seconds": 8.643349334015511
+      },
+      {
+        "tic": "115446313",
+        "execution": "exited",
+        "wall_seconds": 11.717892291024327
+      },
+      {
+        "tic": "305478010",
+        "execution": "exited",
+        "wall_seconds": 18.238859292003326
+      },
+      {
+        "tic": "289988797",
+        "execution": "exited",
+        "wall_seconds": 8.143635042011738
+      },
+      {
+        "tic": "49899799",
+        "execution": "exited",
+        "wall_seconds": 15.55901691596955
+      },
+      {
+        "tic": "113919944",
+        "execution": "exited",
+        "wall_seconds": 15.372385791037232
+      },
+      {
+        "tic": "105387356",
+        "execution": "exited",
+        "wall_seconds": 22.71488445799332
+      },
+      {
+        "tic": "329277372",
+        "execution": "exited",
+        "wall_seconds": 10.811579832923599
+      },
+      {
+        "tic": "426017070",
+        "execution": "exited",
+        "wall_seconds": 12.27985495806206
+      },
+      {
+        "tic": "117689799",
+        "execution": "exited",
+        "wall_seconds": 19.682921834057197
+      },
+      {
+        "tic": "13023738",
+        "execution": "exited",
+        "wall_seconds": 7.634493957972154
+      },
+      {
+        "tic": "289047954",
+        "execution": "exited",
+        "wall_seconds": 7.76049841591157
+      },
+      {
+        "tic": "184952758",
+        "execution": "exited",
+        "wall_seconds": 10.18850804201793
+      },
+      {
+        "tic": "275562670",
+        "execution": "exited",
+        "wall_seconds": 5.567976791993715
+      },
+      {
+        "tic": "9727392",
+        "execution": "exited",
+        "wall_seconds": 14.72653254098259
+      },
+      {
+        "tic": "219151731",
+        "execution": "exited",
+        "wall_seconds": 10.314167040982284
+      },
+      {
+        "tic": "89759617",
+        "execution": "exited",
+        "wall_seconds": 9.026584375067614
+      },
+      {
+        "tic": "264460005",
+        "execution": "exited",
+        "wall_seconds": 12.157097541028634
+      }
+    ],
+    "wall_seconds": 213.375392750022,
+    "temporary_bytes_removed": 180584663
+  },
+  "target_counts": {
+    "missed_positive": {
+      "planned_signals": 26,
+      "completed_signals": 26,
+      "current_strict_detections": 6,
+      "current_strict_review_alerts": 2,
+      "current_alias_review_alerts": 0
+    },
+    "recovered_positive": {
+      "planned_signals": 16,
+      "completed_signals": 16,
+      "current_strict_detections": 16,
+      "current_strict_review_alerts": 15,
+      "current_alias_review_alerts": 0
+    },
+    "detected_negative": {
+      "planned_signals": 24,
+      "completed_signals": 24,
+      "current_strict_detections": 24,
+      "current_strict_review_alerts": 9,
+      "current_alias_review_alerts": 0
+    }
+  },
+  "host_states": {
+    "complete": 64
+  },
+  "coverage_changes": [],
+  "hosts": [
+    {
+      "tic": "230055368",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "5720.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "5720.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 12.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "5720.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 12.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "c3b1c9db567bb1c87d5ef8b90791c607ff5b8bc1c94f33551f968246417f87ea"
+    },
+    {
+      "tic": "441420236",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "2221.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "2221.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "2221.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "f444b9168270711b4803b9d08ba424bc083d762c3e8d28c7b1524bc101cfe183"
+    },
+    {
+      "tic": "251848941",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "178.01",
+          "disposition": "CP",
+          "stratum_target": false,
+          "historical": {
+            "toi": "178.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "178.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              7.0,
+              11.0
+            ],
+            "aliases": [
+              10.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        },
+        {
+          "identity": "178.02",
+          "disposition": "CP",
+          "stratum_target": false,
+          "historical": {
+            "toi": "178.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 1.0,
+            "observable_periodic": false,
+            "within_declared_search": false,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "178.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 1.0,
+            "observable_periodic": false,
+            "within_declared_search": false,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        },
+        {
+          "identity": "178.03",
+          "disposition": "CP",
+          "stratum_target": false,
+          "historical": {
+            "toi": "178.03",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              2.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "178.03",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              2.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern"
+            ]
+          }
+        },
+        {
+          "identity": "178.04",
+          "disposition": "KP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "178.04",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "178.04",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        },
+        {
+          "identity": "178.05",
+          "disposition": "KP",
+          "stratum_target": false,
+          "historical": {
+            "toi": "178.05",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": false,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "178.05",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": false,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "fc7137c24710bfcb265bc0c23303f4dc4ba3a8c899b698cb093e1be95e39904b"
+    },
+    {
+      "tic": "200322593",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "540.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "540.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 27.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "540.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 27.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "f9bbe2c21649172f3dd9a71fc63c0868a95a8ac8d004f379c75ce76f9e4fa6f7"
+    },
+    {
+      "tic": "229747848",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "1347.01",
+          "disposition": "CP",
+          "stratum_target": false,
+          "historical": {
+            "toi": "1347.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 23.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              2.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "1347.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 23.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              2.0,
+              7.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "not_evaluated"
+            ]
+          }
+        },
+        {
+          "identity": "1347.02",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "1347.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "1347.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "d5c037f6789cfab2bb587b5eb877b6438c087cbd2351a06a63c7b56cfb9daad2"
+    },
+    {
+      "tic": "153976959",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "1435.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "1435.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 32.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "1435.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 32.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "c5a092fb9b7994d5582eacebb129eba5713f8b2c78e213b9fe58d834e484ff67"
+    },
+    {
+      "tic": "299799658",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "1062.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "1062.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "1062.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "4d55f300e46c01613efa1cde567fc8c4ce5f4f249489cdbae7768c2525e66302"
+    },
+    {
+      "tic": "305048087",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        8.0
+      ],
+      "pairs": [
+        {
+          "identity": "237.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "237.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "237.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "0eb75f52830daafbd9c57cdc14340b505ca83c504be7a8624b37433b2afb6963"
+    },
+    {
+      "tic": "460205581",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "837.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "837.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "837.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              8.0,
+              9.0,
+              10.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "4f2e183de4c47b276711ecbea7c21725d732ae9db0816f995bc2c7f9232dcecc"
+    },
+    {
+      "tic": "349972412",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "4504.01",
+          "disposition": "CP",
+          "stratum_target": false,
+          "historical": {
+            "toi": "4504.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 0.0,
+            "observable_periodic": false,
+            "within_declared_search": false,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "4504.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 0.0,
+            "observable_periodic": false,
+            "within_declared_search": false,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        },
+        {
+          "identity": "4504.02",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "4504.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 16.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "4504.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 16.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "649c9e181bdf3e8ff470d82bdbc0c532b4e742cf492e3a58afeac4366b667cb9"
+    },
+    {
+      "tic": "426032475",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "6729.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "6729.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "6729.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        },
+        {
+          "identity": "6729.02",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "6729.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "6729.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "8a6820a9882e12361224e5bf82ed71049f10c348e61f8095da38daa55321f63d"
+    },
+    {
+      "tic": "119584412",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        6.0
+      ],
+      "pairs": [
+        {
+          "identity": "1801.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "1801.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "1801.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              5.0,
+              6.0,
+              7.0,
+              8.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "51aa4ab3ddae9d857fdb68be4e3a16054b75ed1749c65b48f894e495e16618c7"
+    },
+    {
+      "tic": "229781583",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "1245.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "1245.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "1245.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "4f74bc19f3e55ee0a7c9a2f2ae33cfbc0d5cb5a699fdff2ffd989b7bb9ed6a3a"
+    },
+    {
+      "tic": "153065527",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        4.0
+      ],
+      "pairs": [
+        {
+          "identity": "406.01",
+          "disposition": "CP",
+          "stratum_target": false,
+          "historical": {
+            "toi": "406.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              4.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "not_evaluated"
+            ]
+          },
+          "current": {
+            "toi": "406.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              4.0,
+              6.0,
+              7.0,
+              8.0,
+              9.0,
+              10.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        },
+        {
+          "identity": "406.02",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "406.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "406.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "9a1a4581fdad2a67539c26467910a7df7f035cbf721aa3233d7cf412627286d2"
+    },
+    {
+      "tic": "449197831",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "2458.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "2458.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 12.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "2458.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 12.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "342d0caa9704351db5755808fa7c6b09eb538e6bc007619323802c429a97ac47"
+    },
+    {
+      "tic": "268159158",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "6090.01",
+          "disposition": "KP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "6090.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "6090.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "1cb0a4e7bfd12d9a60110778db0ce64a973cde03fcd88b4afed66d7cbeca1f23"
+    },
+    {
+      "tic": "381714186",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        9.0
+      ],
+      "pairs": [
+        {
+          "identity": "1839.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "1839.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 9.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "1839.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 9.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              9.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "486e64675356531a7cb4815f5b87c43ffc28504c3ee040228dcd9d6ce3f0bb46"
+    },
+    {
+      "tic": "146364192",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "7511.01",
+          "disposition": "KP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "7511.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 9.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "7511.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 9.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              7.0
+            ],
+            "aliases": [
+              8.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "54fe8aee75ef8d5840bd14a4484d84bdb4a7365cfa3537b0d6ee40f3a2e6fc2e"
+    },
+    {
+      "tic": "77156829",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "696.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "696.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 25.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "696.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 25.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              6.0,
+              11.0
+            ],
+            "aliases": [
+              9.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        },
+        {
+          "identity": "696.02",
+          "disposition": "CP",
+          "stratum_target": false,
+          "historical": {
+            "toi": "696.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              2.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "696.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              2.0,
+              5.0,
+              8.0
+            ],
+            "aliases": [
+              10.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern",
+              "not_evaluated"
+            ]
+          }
+        },
+        {
+          "identity": "696.03",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "696.03",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "696.03",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "0f017288601ee24b5472d05bbd9e40b36174fafc61cbc5414f71057a491ac100"
+    },
+    {
+      "tic": "278415929",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "2245.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "2245.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "2245.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              7.0,
+              9.0
+            ],
+            "aliases": [
+              10.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "a4d3b07e260e5577f1e2ceaeda2a56e0805c0c12863209e0b4969c1ae4b23df9"
+    },
+    {
+      "tic": "230001847",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "2337.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "2337.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "2337.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "cfe9eb87a6a1b2b1915dcb61394f17463c69f3126c29323899bcb76ae2451a58"
+    },
+    {
+      "tic": "124778445",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "2503.01",
+          "disposition": "KP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "2503.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 26.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "2503.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 26.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "a65355999c1a0b03e54cbe01f55176626a0ba43120bd3fd159209ddef5e25186"
+    },
+    {
+      "tic": "436575927",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "6977.01",
+          "disposition": "KP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "6977.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "6977.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "de2d7126ad098a5e06615443ed209ba02aed74dfea9f255645ad5e5612f45e75"
+    },
+    {
+      "tic": "271052158",
+      "cohort": "missed_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "7461.01",
+          "disposition": "KP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "7461.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": []
+          },
+          "current": {
+            "toi": "7461.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "result_sha256": "decc272d668d0f996678212d290d71ad6037df60955eff10cfe971895e972bca"
+    },
+    {
+      "tic": "311408969",
+      "cohort": "recovered_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "2122.01",
+          "disposition": "KP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "2122.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "2122.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              6.0,
+              10.0
+            ],
+            "aliases": [
+              7.0,
+              8.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "04c9a4ec43c70229189827014de5b84f5c30cc5e8e3307a0696d63b6fd8a6660"
+    },
+    {
+      "tic": "36734222",
+      "cohort": "recovered_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "656.01",
+          "disposition": "KP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "656.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 27.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "656.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 27.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              6.0
+            ],
+            "aliases": [
+              7.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "a12159abed93268a6dc9ab0b785c3a7b55237177e8fc4cf597db01f023d59f77"
+    },
+    {
+      "tic": "428787891",
+      "cohort": "recovered_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "2154.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "2154.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "2154.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0,
+              9.0
+            ],
+            "aliases": [
+              8.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "450709f02fb046aa848108cb2c1a9815976f1003953aea76ddc339f48b2bae4f"
+    },
+    {
+      "tic": "165297570",
+      "cohort": "recovered_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "5384.01",
+          "disposition": "KP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "5384.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 7.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "5384.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 7.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0
+            ],
+            "aliases": [
+              6.0,
+              7.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "4db4a9a5cf8e1620f949f1e0c6023c141694ac764e5061baba0dfbda8d1b9b25"
+    },
+    {
+      "tic": "231670397",
+      "cohort": "recovered_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "104.01",
+          "disposition": "KP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "104.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "104.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              4.0,
+              8.0
+            ],
+            "aliases": [
+              5.0,
+              7.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "6dbc2e07a5e39b65e2224dea4e9b171b57cbe17814707045ea11afefefcc3cd0"
+    },
+    {
+      "tic": "275717567",
+      "cohort": "recovered_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "out_of_domain",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "7265.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "7265.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "7265.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "21ccf916669aa627fbe5ab43853b76fea5a0fcd39faf7e40bd96b556ffb59094"
+    },
+    {
+      "tic": "20182780",
+      "cohort": "recovered_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        6.0
+      ],
+      "pairs": [
+        {
+          "identity": "3984.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "3984.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "3984.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0,
+              6.0,
+              8.0
+            ],
+            "aliases": [
+              7.0,
+              9.0,
+              10.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "026fc51c980172ff0f7b03af938b683de3969ab645b727477cc2feb3d978e109"
+    },
+    {
+      "tic": "230982885",
+      "cohort": "recovered_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "195.01",
+          "disposition": "KP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "195.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 12.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "195.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 12.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0
+            ],
+            "aliases": [
+              6.0,
+              7.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "d04e3a2b35f2d4fc5d56131a034aeaf2a49b4d20b5f726713595322c5876db26"
+    },
+    {
+      "tic": "376524552",
+      "cohort": "recovered_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "1811.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "1811.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "1811.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              6.0,
+              7.0,
+              9.0
+            ],
+            "aliases": [
+              8.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "c26bde1c40e2a655167e4b25809e2ed08219e18180c2e37c60298c51d98bfa15"
+    },
+    {
+      "tic": "151724385",
+      "cohort": "recovered_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "5795.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "5795.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "5795.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              4.0,
+              6.0,
+              7.0
+            ],
+            "aliases": [
+              5.0,
+              8.0,
+              9.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "0e294783ad6f6f261715eef9d423390c4b895df92607e2beabd94c6a76e4e7c3"
+    },
+    {
+      "tic": "111991770",
+      "cohort": "recovered_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "820.01",
+          "disposition": "KP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "820.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "820.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0
+            ],
+            "aliases": [
+              6.0,
+              7.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "df82e85b738504ed3d5e0bfbfbb67a94f3f995e6d593ba38a9af4784037edf58"
+    },
+    {
+      "tic": "191284318",
+      "cohort": "recovered_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "1458.01",
+          "disposition": "KP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "1458.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 9.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "1458.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 9.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0
+            ],
+            "aliases": [
+              6.0,
+              9.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "e87406d541c4021fcd4be5a59db922ea183b8d00b329ffc75e063282696de3e5"
+    },
+    {
+      "tic": "73540072",
+      "cohort": "recovered_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "1853.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "1853.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 12.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "1853.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 12.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0,
+              6.0,
+              7.0,
+              8.0
+            ],
+            "aliases": [
+              9.0,
+              10.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "90e51230eec7b9f332e57972f981b7c5244c6076191c3113078e1f49bb24e909"
+    },
+    {
+      "tic": "461239485",
+      "cohort": "recovered_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0,
+        2.0
+      ],
+      "pairs": [
+        {
+          "identity": "5672.01",
+          "disposition": "KP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "5672.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "5672.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0,
+              9.0
+            ],
+            "aliases": [
+              8.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "a07210a40a8df5537496d3d6350cc67698e9615096a8e7ec8e483d68522301ac"
+    },
+    {
+      "tic": "257060897",
+      "cohort": "recovered_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "4138.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "4138.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 7.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "4138.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 7.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0
+            ],
+            "aliases": [
+              6.0,
+              7.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "56ceddf8681064cf93b73b35e7283a5fe4b6a73306c7038b57bcb701de23833d"
+    },
+    {
+      "tic": "408310006",
+      "cohort": "recovered_positive",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "576.01",
+          "disposition": "CP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "576.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "576.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0,
+              10.0
+            ],
+            "aliases": [
+              6.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "c6c30c252a528e69ea20affdc63cb225d0a22613a66df37e18b18cc78222cc33"
+    },
+    {
+      "tic": "90544017",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "out_of_domain",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "1038.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "1038.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 9.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "not_evaluated"
+            ]
+          },
+          "current": {
+            "toi": "1038.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 9.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "9ce65d3a0a8d7dcbd16bb39a2c5275465ebae573bfb30bba226719f8f5673ed4"
+    },
+    {
+      "tic": "22020459",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "out_of_domain",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "2936.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "2936.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 12.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "2936.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 12.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "f06dcd1c09fc8bb5bb14c57c42bd61ef0b907b4c7ad9711b5296a4b5a78f8f08"
+    },
+    {
+      "tic": "372505528",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "out_of_domain",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "3994.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "3994.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "3994.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "4bb08e5c70587e316c46f2401991d9589f19d59cf1559d906464be7c982d2d4c"
+    },
+    {
+      "tic": "199162630",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "out_of_domain",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "6181.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "6181.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 8.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "6181.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 8.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "aa6a651cd0b10f5b93187dfddc0ea6c922216abacc092fb4ba018f4eff46e131"
+    },
+    {
+      "tic": "462715015",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "5769.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "5769.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 9.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              4.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "5769.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 9.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              4.0,
+              7.0,
+              10.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "23dd5426d767a7bb85251d26460ea4371746dd5433458287b5abb0c5c71bae72"
+    },
+    {
+      "tic": "265077027",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "out_of_domain",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "961.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "961.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              2.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern",
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "961.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              2.0,
+              4.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern",
+              "concern"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "5c9cdf8137c142703edc880b108256f3a1e51195dcb49b528872756cdc34be5a"
+    },
+    {
+      "tic": "219766989",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "out_of_domain",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "2354.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "2354.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 38.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "2354.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 38.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              3.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "e1ba11211188693d4a25e3380ff231900cfbfb19019005e3aa7dd2a9b3c4d072"
+    },
+    {
+      "tic": "115446313",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "out_of_domain",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "2284.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "2284.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "2284.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "eef412ce31d7cc5059e0bb7bb9c1124f78fb010fef860cc3e7d83368d3a0659b"
+    },
+    {
+      "tic": "305478010",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "3580.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "3580.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 8.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [
+              2.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "3580.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 8.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              6.0,
+              9.0,
+              11.0
+            ],
+            "aliases": [
+              2.0,
+              12.0,
+              13.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "a908796ec514a1b3b9c310108dba4c6d3e21eaf234d98d4a7e542e21bc6a8f3f"
+    },
+    {
+      "tic": "289988797",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "out_of_domain",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "4178.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "4178.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 8.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "4178.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 8.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "7afdcedf787946d3fedaad8e339517107ccafd2c6659b6ffc0154c920805910e"
+    },
+    {
+      "tic": "49899799",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        2.0
+      ],
+      "pairs": [
+        {
+          "identity": "416.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "416.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "416.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0,
+              7.0
+            ],
+            "aliases": [
+              6.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "d7f353a496bd544b8d3572ba9b172c63756d0d3f67815d9d1763789f221e018a"
+    },
+    {
+      "tic": "113919944",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "5353.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "5353.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 16.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "5353.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 16.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              4.0,
+              5.0,
+              6.0
+            ],
+            "aliases": [
+              7.0,
+              8.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "ff50a68d70c867edf897c88d306243e0087cce5fe492d6162c17f9b2bf624416"
+    },
+    {
+      "tic": "105387356",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "5231.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "5231.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 17.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "5231.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 17.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              6.0,
+              7.0,
+              8.0,
+              9.0,
+              12.0
+            ],
+            "aliases": [
+              10.0,
+              11.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "cf10021fd5fc2035b8ac5779ab5189c2b779ad4007f8ae6a14a9b060a64c0f91"
+    },
+    {
+      "tic": "329277372",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "1421.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "1421.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 8.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "1421.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 8.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "a94049dd8e9f7f246880fa0e04e90fa5c7fcf1ea985b88e07ed3383cd8219e03"
+    },
+    {
+      "tic": "426017070",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "4181.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "4181.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 36.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "4181.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 36.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              4.0,
+              5.0,
+              8.0,
+              10.0
+            ],
+            "aliases": [
+              7.0,
+              9.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "b548f3a84abbb23d56831527370d129ef3a31d3d3a18fa81ce7ddccb99e753cc"
+    },
+    {
+      "tic": "117689799",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [
+        5.0
+      ],
+      "pairs": [
+        {
+          "identity": "3504.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "3504.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 12.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "3504.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 12.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0
+            ],
+            "aliases": [
+              6.0,
+              7.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "4dbae4067f70640fee166201725edbdb9d7e64407a42b77a2e11843bb35bab0f"
+    },
+    {
+      "tic": "13023738",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "out_of_domain",
+      "all_alert_ranks": [
+        5.0
+      ],
+      "pairs": [
+        {
+          "identity": "360.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "360.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "360.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "ef3b56e1f59adde8607eebe2616c4400dd0164f3f40bd97b42632e5f8438ec67"
+    },
+    {
+      "tic": "289047954",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "out_of_domain",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "7252.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "7252.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 17.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "7252.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 17.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "f7e5c00e034b7944c424b766da7d2c2d1fe0c8d8503a7c4552ccd34d2f829351"
+    },
+    {
+      "tic": "184952758",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "out_of_domain",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "719.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "719.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "719.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              6.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "98f408f0530adba145a1fdb2fb53ffa5e2effd2f7cb5c47e0247b2320060c064"
+    },
+    {
+      "tic": "275562670",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "out_of_domain",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "3472.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "3472.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 15.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "3472.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 15.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "78c9b645e3ee91d411891606df49393a5e54759e7227f2dc3855bfa9e09e2ca5"
+    },
+    {
+      "tic": "9727392",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "complete",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "236.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "236.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "236.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0,
+              7.0
+            ],
+            "aliases": [
+              6.0,
+              8.0,
+              9.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "60a00963987761ff2016f337c8649acd11df10bc5cca1c6a9078ff70cbacd609"
+    },
+    {
+      "tic": "219151731",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "out_of_domain",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "2483.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "2483.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 22.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "2483.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 22.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "8a46038d88ba5906383386d1a275b323484f57008301a97edda02441b1aac4cc"
+    },
+    {
+      "tic": "89759617",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "out_of_domain",
+      "all_alert_ranks": [],
+      "pairs": [
+        {
+          "identity": "1335.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "1335.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 8.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "current": {
+            "toi": "1335.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 8.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "75e83302382234426ffbe74ff2257e3f29bd1d27871ccb34d436238c3fbd357a"
+    },
+    {
+      "tic": "264460005",
+      "cohort": "detected_negative",
+      "state": "complete",
+      "error": null,
+      "review_state": "out_of_domain",
+      "all_alert_ranks": [
+        1.0
+      ],
+      "pairs": [
+        {
+          "identity": "4683.01",
+          "disposition": "FP",
+          "stratum_target": true,
+          "historical": {
+            "toi": "4683.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 11.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "current": {
+            "toi": "4683.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 11.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          }
+        }
+      ],
+      "result_sha256": "35c7fcdb8d17c01b0067ecc524b66150414e4b4782f08c324a6bc46a92a74696"
+    }
+  ],
+  "interpretation": "Targeted reused regression selected on historical outcomes, not independent accuracy or alert precision. Stratum target denominators include failed/missing current cases. Other signals remain in paired records. Historical native retention and current investigation eligibility are different endpoints; only strict detections are compared directly."
+}

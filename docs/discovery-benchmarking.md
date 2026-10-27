@@ -276,6 +276,45 @@ eligible detection misses and expanded observational/search coverage over
 continued tuning of the single unresolved-ingress case. Re-evaluation with the
 current policy is required before claiming a present-day detection rate.
 
+### Current-policy targeted regression on historical misses and controls
+
+`plan-discovery-missed-signal-check.py` selected distinct hosts in fixed TIC-hash
+order from three historical strata: 24 missed CP/KP hosts, 16 recovered CP/KP
+hosts and 24 detected FP/FA hosts. Selection used only historical outcomes; all
+references on each host stayed in the run. The 64-host plan includes 48 SPOC,
+15 QLP and one TESS-SPOC product, with original byte hashes enforced.
+This is targeted reused regression data, not independent accuracy or field
+precision. Scientific worker source `0e73bd0` matched the current worker source
+at execution; subsequent changes in this work were offline scripts/docs only.
+
+All 64 hosts completed in 213.38 seconds under a 300-second total cap, four
+workers and a 75-second per-host cap. All historical coverage fields matched.
+Cleanup removed 180,584,663 temporary bytes. Two tests cover deterministic
+stratum selection and retaining missing current outcomes in target denominators.
+
+| Stratum target signals | Historical strict detections | Current strict detections | Current strict review alerts |
+| --- | ---: | ---: | ---: |
+| 26 historically missed CP/KP signals | 0 | 6 | 2 |
+| 16 previously recovered CP/KP signals | 16 | 16 | 15 |
+| 24 detected FP/FA signals | 24 | 24 | 9 |
+
+Multi-planet hosts explain the 26 signals on 24 missed-positive hosts. Current
+review eligibility differs from historical native non-concern status, so the
+table compares only detections directly across versions. Additional signals on
+these hosts are retained in the paired receipt. Do not infer field precision
+from the 17 matched planet alerts and nine matched false-signal alerts.
+
+Eight of the nine labelled false alerts are QLP native-clear assessments outside
+the SPOC covariance model's evaluated domain. The remaining one is a SPOC
+covariance-origin alert. This identifies mixed-extraction validation and source
+checks as concrete next priorities; suppressing QLP alerts without positive
+controls would hide a coverage loss. Two recovered planet signals have matching
+alerted hypotheses but a different selected representative fails the fixed
+strict timing criterion; these remain strict review misses, not relabelled gains.
+All raw results and scripts are preserved in `discovery-missed-signal-replay.tar.gz`;
+`discovery-missed-signal-plan.json` and `discovery-missed-signal-result.json` contain
+the frozen selection and paired accounting. No scientific policy changed.
+
 `benchmark-discovery-controls.py` selects a separate background cohort before
 looking at flux. These TOI-unreported stars are not certified nonplanets. Their
 alert counts measure review workload, not population specificity or the expected
