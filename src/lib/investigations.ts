@@ -53,7 +53,8 @@ export function checkResult(status: string, key?: string): [string, Result] {
 export const stateResult = (state: InvestigationState): Result => state === "ready" ? "pass" : state === "needs_followup" ? "followup" : state === "reported" ? "known" : "open";
 export const investigationState = (state: InvestigationState) => ({ queued: "Queued", running: "Investigating", paused: "Paused", ready: "Ready for review", needs_followup: "Needs follow-up", reported: "Previously reported" })[state];
 /** A queued investigation's place, or its activity. */
-export const queueText = (item: Investigation, enabled: boolean) => item.queue_position && investigationActivity(item, enabled) === "Queued" ? `#${item.queue_position} in queue` : investigationActivity(item, enabled);
+export const queueText = (item: Investigation, enabled: boolean) => investigationActivity(item, enabled) !== "Queued" ? investigationActivity(item, enabled)
+  : item.queue_position ? `#${item.queue_position} in queue` : item.job_id ? "Up next" : "Queued";
 /** Worker messages can begin with a lowercase vetting phrase. */
 export const capitalized = (text: string | null | undefined) => text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
 

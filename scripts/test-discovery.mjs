@@ -193,6 +193,7 @@ test("investigations name the catalogued object a signal is", () => {
   assert.equal(queueText({ ...queued, queue_position: 12 }, true), "#12 in queue");
   assert.equal(queueText({ ...queued, queue_position: 12 }, false), "Paused", "No place shown while processing is paused");
   assert.equal(queueText({ ...queued, wait_reason: "details" }, true), "Waiting for search details");
+  assert.equal(queueText({ ...queued, job_id: "j", wait_reason: "worker" }, true), "Up next", "Admitted, waiting for a free worker");
   assert.equal(discoveryCatalogClass([{ source: "TOI", disposition: "CP", identity_confirmed: false, match_confidence: "ephemeris_candidate" }]), "confirmed");
   assert.equal(discoveryCatalogClass([{ source: "TOI", disposition: "CP", identity_confirmed: false, match_confidence: "inconsistent_ephemeris" }]), "unresolved");
 });

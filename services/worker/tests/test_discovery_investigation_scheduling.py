@@ -75,8 +75,9 @@ class InvestigationScheduling(unittest.TestCase):
                  'priority': {'covariance_alert': True, 'review_score': 9.}}
         new = {'id': 'n', 'automatic': True, 'created_at': 2, 'catalog_class': 'unmatched'}
         manual = {'id': 'm', 'automatic': False, 'created_at': 3, 'catalog_class': 'unresolved'}
-        self.assertEqual([r['id'] for r in sorted([known, new, manual], key=inv.admission_key)], ['m', 'n', 'k'])
-        self.assertEqual([r['id'] for r in sorted([known, new, manual], key=lambda r: inv.admission_key(r, True))], ['m', 'k', 'n'])
+        planet = {'id': 'p', 'automatic': True, 'created_at': 0, 'catalog_class': 'confirmed', 'priority': {'covariance_alert': True, 'review_score': 9.}}
+        self.assertEqual([r['id'] for r in sorted([planet, known, new, manual], key=inv.admission_key)], ['m', 'n', 'k', 'p'])
+        self.assertEqual([r['id'] for r in sorted([planet, known, new, manual], key=lambda r: inv.admission_key(r, True))], ['m', 'p', 'k', 'n'])
 
     def test_known_planets_leave_the_automatic_queue_and_finished_ones_rerun(self):
         from app.discovery import survey

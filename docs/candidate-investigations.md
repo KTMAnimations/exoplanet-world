@@ -51,8 +51,9 @@ period with transits at other times identifies nothing.
 
 The list's Already known as column names that object. Its Queue tab numbers queued
 investigations in the order they will start, following the admission rules: requested
-ones first, then automatic signals no catalog lists, then known candidates, with every
-fourth automatic turn going to the oldest. Investigations waiting on a retry time or a
+ones first, then automatic signals no catalog lists, then known candidates, then reruns
+that only name a known planet or false positive, with every fourth automatic turn going
+to the oldest. Investigations waiting on a retry time or a
 details rebuild get a number once they can start.
 
 ## Persistence and privacy

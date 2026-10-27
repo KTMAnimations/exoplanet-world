@@ -343,15 +343,17 @@ def automatic_candidates(directory, result):
 
 
 def admission_key(record, exploration=False):
-    """Manual requests first, then automatic signals no catalog lists before known
-    candidates; every fourth automatic slot serves oldest work."""
+    """Manual requests first, then automatic signals no catalog lists, then known
+    candidates, then reruns that only name a known planet or false positive; every
+    fourth automatic slot serves oldest work."""
     priority = record.get('priority', {})
     score = priority.get('review_score')
     qualified = isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(score)
     score = score if qualified else 0.
     tier = 2 if priority.get('covariance_alert') and qualified else 1 if priority.get('flux_status') == 'clear' else 0
-    known = bool(record.get('automatic')) and record.get('catalog_class') != 'unmatched'
-    return (bool(record.get('automatic')), False if exploration else known, 0 if exploration else -tier,
+    known = (0 if not record.get('automatic') or record.get('catalog_class') == 'unmatched'
+             else 2 if record.get('catalog_class') in {'confirmed', 'rejected'} else 1)
+    return (bool(record.get('automatic')), 0 if exploration else known, 0 if exploration else -tier,
             0 if exploration else -score, record.get('created_at', 0), record['id'])
 
 
