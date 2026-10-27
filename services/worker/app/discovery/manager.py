@@ -62,13 +62,16 @@ class DiscoveryManager:
         self._pool = None
         self._maintenance = None
         self._supervisor_lock = None
+        self._compression_thread = None
 
-    def directory(self, owner, job):
+    def directory(self, owner, job, *, restore=True):
         owner, job = identifier(owner), identifier(job)
         shared = root() / "shared" / "jobs" / job
-        if owner == SHARED_OWNER or (shared / "job.json").exists():
-            return shared
-        return root() / "jobs" / owner / job
+        directory = shared if owner == SHARED_OWNER or (shared / "job.json").exists() else root() / "jobs" / owner / job
+        if restore:
+            from .compression import restore as restore_evidence
+            restore_evidence(directory)
+        return directory
 
     def reviews(self, owner, job):
         return root() / "surveys" / identifier(owner) / "reviews" / f"{identifier(job)}.json"
@@ -101,7 +104,7 @@ class DiscoveryManager:
         return {}
 
     def read(self, owner, job):
-        path = self.directory(owner, job) / "job.json"
+        path = self.directory(owner, job, restore=False) / "job.json"
         if not path.exists():
             raise FileNotFoundError("Search not found.")
         return json.loads(path.read_text())
@@ -169,6 +172,8 @@ class DiscoveryManager:
                 self.stopping = Event()
                 self.thread = Thread(target=self._loop, name="tess-discovery", daemon=True)
                 self.thread.start()
+                from .compression import start as start_compression
+                start_compression(self)
             except BaseException:
                 self._supervisor_lock.close(); self._supervisor_lock=None
                 raise
@@ -189,6 +194,11 @@ class DiscoveryManager:
         self.thread = None
         if self._maintenance:
             self._maintenance.join(timeout=1)
+        if self._compression_thread:
+            self._compression_thread.join(timeout=8)
+            if self._compression_thread.is_alive():
+                raise RuntimeError('Discovery storage is still stopping; its runtime lease is retained.')
+            self._compression_thread = None
         if self._supervisor_lock and not (self._maintenance and self._maintenance.is_alive()):
             self._supervisor_lock.close(); self._supervisor_lock=None
 
@@ -247,7 +257,7 @@ class DiscoveryManager:
     def status(self, owner, job_id, detail=True):
         with self.lock:
             job = self.read(owner, job_id)
-            directory = self.directory(owner, job_id)
+            directory = self.directory(owner, job_id, restore=detail or job['state'] == 'running')
             if job["state"] == "running" and (directory / "progress.json").exists():
                 job.update(json.loads((directory / "progress.json").read_text()))
             if detail:

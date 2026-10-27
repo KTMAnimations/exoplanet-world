@@ -10,6 +10,7 @@ import time
 from . import ledger
 from .archive import atomic_json, root
 from .limits import CapacityError
+from .compression import ARCHIVE
 
 ACTIVE = {'queued', 'running', 'paused'}
 TERMINAL = {'complete', 'failed', 'cancelled'}
@@ -45,7 +46,7 @@ def eligible(job):
 def cached_file(path):
     return (path.suffix.lower() in {'.npz', '.npy', '.fits', '.csv', '.png', '.bsp'}
             or path.name.endswith('.fits.gz')
-            or (path.name.startswith('pixels-') and path.suffix == '.json'))
+            or path.name == ARCHIVE or (path.name.startswith('pixels-') and path.suffix == '.json'))
 
 
 def status(manager, job, viewer=None):
@@ -228,7 +229,7 @@ def _profile(manager, now):
     per_job = {}
     with ledger.connection() as db:
         for job_id, job in cached.items():
-            prefix = str(manager.directory(job['owner'], job_id)) + '/'
+            prefix = str(manager.directory(job['owner'], job_id, restore=False)) + '/'
             for row in db.execute('SELECT path,device,inode,size FROM files WHERE path>=? AND path<?', (prefix, prefix+'\uffff')):
                 if not (cached_file(Path(row['path'])) or Path(row['path']).name.startswith('result-')):
                     continue

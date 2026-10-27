@@ -205,8 +205,8 @@ def source_result(manager, owner, job_id, tic):
     job = manager.read(owner, job_id)
     if job.get('operation') == 'investigate':
         raise ValueError('Choose a discovery search.')
-    data = manager.directory(owner, job_id) / f'result-{tic}.json'
-    content = data.read_bytes()
+    from .compression import result_bytes
+    content = result_bytes(manager.directory(owner, job_id, restore=False), f'result-{tic}.json')
     result = json.loads(content)
     parent = job
     for _ in range(10):
@@ -446,7 +446,9 @@ def scan_completed(manager):
             if job['state'] != 'complete':
                 manager._investigation_cursor = (row['updated'], row['id'])
                 continue
-            for result_path in Path(row['path']).parent.glob('result-*.json'):
+            from .compression import result_names
+            for name in result_names(Path(row['path']).parent):
+                result_path = Path(row['path']).parent / name
                 tic = result_path.stem.removeprefix('result-')
                 job, parent, result, digest = source_result(manager, job['owner'], job['id'], tic)
                 for candidate in automatic_candidates(result_path.parent, result):

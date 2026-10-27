@@ -126,7 +126,11 @@ def read_entry(path, owner=None):
     job_path = (root() / "shared" / "jobs" if shared else root() / "jobs" / path.parent.parent.name) / entry.get("job_id", "")
     if any("catalog_status" not in s or 'followup_eligible' not in s for s in entry.get("signals", [])):
         result_path = job_path / f"result-{entry.get('tic', '')}.json"
-        result = json.loads(result_path.read_text()) if result_path.exists() else {}
+        from .compression import result_bytes
+        try:
+            result = json.loads(result_bytes(job_path, result_path.name))
+        except FileNotFoundError:
+            result = {}
         for signal in entry["signals"]:
             signal.setdefault("catalog_status", catalog_status(result))
             candidate = next((c for c in result.get('candidates', []) if c['rank'] == signal.get('rank')), None)
@@ -576,6 +580,8 @@ def reuse_legacy(manager):
         entry_path = directory(SHARED_OWNER) / "entries" / f"{key}.json"
         if entry_path.exists():
             continue
+        from .compression import restore
+        restore(source.parent)
         if not (source.parent / f"result-{tic}.json").exists() or not (source.parent / f"curve-{tic}.csv").exists():
             continue
         job_id = reused_id(old["id"])

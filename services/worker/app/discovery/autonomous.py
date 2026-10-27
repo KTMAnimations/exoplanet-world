@@ -151,8 +151,12 @@ def monitor(manager, now):
                 changed_seed = updated
         except (FileNotFoundError, KeyError, ValueError):
             pass  # An absent TCE index is not evidence against the saved signal.
-        result_path = manager.directory(SHARED_OWNER, current['history'][-1]['job_id']) / f"result-{current['tic']}.json"
-        result = json.loads(result_path.read_text()) if result_path.exists() else {}
+        from .compression import result_bytes
+        folder = manager.directory(SHARED_OWNER, current['history'][-1]['job_id'], restore=False)
+        try:
+            result = json.loads(result_bytes(folder, f"result-{current['tic']}.json"))
+        except FileNotFoundError:
+            result = {}
         measured = {p.get('uri') for p in result.get('products', [])}
         changed = (bool(products) and (previous.get('manifest_sha256') != digest if previous.get('manifest_sha256')
                     else any(p['dataURL'] not in measured for p in products)))

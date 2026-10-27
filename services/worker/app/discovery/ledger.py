@@ -180,9 +180,20 @@ def _notify(db, path, data):
              data.get('state'), data.get('created_at', 0), time.time(), data.get('capacity_retry_at', 0), data.get('request_key', ''),
              data.get('parent_job'), str(path), json.dumps(data), reconciled,))
         if data.get('state') == 'complete' and data.get('operation','search') == 'search' and not data.get('cache_rebuild_of'):
-            for result_path in path.parent.glob('result-*.json'):
-                try: _index_coverage(db,data,json.loads(result_path.read_text()))
-                except (OSError,ValueError,KeyError): pass
+            from .compression import result_documents
+            try:
+                for name, result in result_documents(path.parent):
+                    _index_coverage(db, data, result)
+                    # Cold results also rebuild this disposable lookup cache, but
+                    # reading an old snapshot must not make its age look newer.
+                    db.execute('''INSERT INTO stars VALUES(?,?,?,?) ON CONFLICT(tic) DO UPDATE SET
+                        known_count=MAX(stars.known_count,excluded.known_count),
+                        payload=CASE WHEN excluded.updated>stars.updated THEN excluded.payload ELSE stars.payload END,
+                        updated=MAX(stars.updated,excluded.updated)''',
+                        (str(result['tic']), len(result.get('known', {}).get('signals', [])),
+                         json.dumps(result.get('star', {})), data.get('completed_at', data.get('created_at', 0))))
+            except (OSError, ValueError, KeyError):
+                pass
         if data.get('operation') == 'source' and data.get('parent_job') and 'source_retry_after' in data:
             db.execute('''INSERT INTO source_retries VALUES(?,?,?,?,?,?,?) ON CONFLICT(parent) DO UPDATE SET
               owner=excluded.owner,config=excluded.config,job=excluded.job,attempts=excluded.attempts,
@@ -203,9 +214,12 @@ def _notify(db, path, data):
         job_folder = (_root()/'shared'/'jobs' if shared else _root()/'jobs'/owner) / data.get('latest_recheck',data.get('job_id',''))
         result_path = job_folder / f"result-{data.get('tic','')}.json"
         result = None
-        if any('catalog_status' not in signal or 'followup_eligible' not in signal for signal in signals) and result_path.exists():
+        if any('catalog_status' not in signal or 'followup_eligible' not in signal for signal in signals):
             try:
-                result = json.loads(result_path.read_text())
+                from .compression import result_documents
+                result = next((payload for name, payload in result_documents(job_folder) if name == result_path.name), None)
+                if result is None:
+                    raise FileNotFoundError(result_path)
                 from .catalog_policy import catalog_class, followup_eligible
                 checks = result.get('known',{}).get('checks',[])
                 for item in signals:
@@ -279,6 +293,17 @@ def track_file(path):
         with connection() as db:
             db.execute('BEGIN IMMEDIATE')
             _track(db,path)
+
+
+def track_files(paths):
+    """Publish a lossless storage transition in one index transaction."""
+    base = _root().resolve()
+    with connection() as db:
+        db.execute('BEGIN IMMEDIATE')
+        for path in map(Path, paths):
+            if not path.resolve().is_relative_to(base):
+                raise ValueError('Evidence accounting path is outside Discovery.')
+            _track(db, path)
 
 
 @contextmanager

@@ -57,7 +57,11 @@ def reconcile(manager, state):
             state.update(active_job=job['id'], active_key=job['parent_key'])
             continue
         result_path = path.parent / f"result-{entry['tic']}.json"
-        followup = json.loads(result_path.read_text()).get('followup', {}) if result_path.exists() else {}
+        from .compression import result_bytes
+        try:
+            followup = json.loads(result_bytes(path.parent, result_path.name)).get('followup', {})
+        except FileNotFoundError:
+            followup = {}
         measured = [item['sector'] for item in followup.get('sectors', [])]
         entry['followups'] = history + [{'id': job['id'], 'state': job['state'], 'sectors': job['sectors'],
                                        'measured_sectors': measured, 'completed_at': job.get('completed_at', time.time())}]
@@ -155,10 +159,13 @@ def _run_target(directory, request, progress):
     if request.get('checks_job') and request['checks_job'] != request['parent_job']:
         from .catalog_policy import followup_eligible
         from .timing_refinement import selected_candidates
-        checked = json.loads((parent.parent / request['checks_job'] / f'result-{target}.json').read_text())
+        from .compression import restore
+        checked_directory = parent.parent / request['checks_job']
+        restore(checked_directory)
+        checked = json.loads((checked_directory / f'result-{target}.json').read_text())
         eligible_ranks = {c['rank'] for c in selected_candidates(checked['candidates']) if followup_eligible(c)}
         result = checked
-        parent = parent.parent / request['checks_job']
+        parent = checked_directory
     # Preserve original plots, cadences and source without duplicating disk blocks.
     # job.json, private reviews and prior follow-up measurements are never copied.
     for pattern in ('curve-*.csv', 'curve-*.npz', '*.meta.json', 'figure-*.png', 'source/**/*.py', 'source-reference.json', '*-source-reference.json'):

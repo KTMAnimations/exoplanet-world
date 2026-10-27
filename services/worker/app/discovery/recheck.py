@@ -44,7 +44,11 @@ def reconcile(manager, state):
             continue
         if not recorded:
             result_path = path.parent / f"result-{entry['tic']}.json"
-            result = json.loads(result_path.read_text()) if result_path.exists() else None
+            from .compression import result_bytes
+            try:
+                result = json.loads(result_bytes(path.parent, result_path.name))
+            except FileNotFoundError:
+                result = None
             entry['rechecks'] = history + [{'id': job['id'], 'state': job['state'],
                                            'completed_at': job.get('completed_at', time.time())}]
             # Pending remote catalogs retry daily; permanently absent stellar
@@ -92,11 +96,13 @@ def schedule(manager, state):
         if entry.get('state') != 'complete' or ledger.jobs(parent=entry['job_id'],operation='recheck',state={'queued','running','paused'}):
             continue
         basis = entry.get('latest_recheck', entry['job_id'])
-        folder = manager.directory(SHARED_OWNER, basis)
+        folder = manager.directory(SHARED_OWNER, basis, restore=False)
         result_file = folder / f"result-{entry['tic']}.json"
-        if not result_file.exists():
+        from .compression import result_bytes
+        try:
+            result = json.loads(result_bytes(folder, result_file.name))
+        except FileNotFoundError:
             continue
-        result = json.loads(result_file.read_text())
         covariance_repair = (needs_repair(result) and entry.get('covariance_policy_attempted') != COVARIANCE_VERSION
                              and entry.get('covariance_retry_at', 0) <= time.time())
         policy_update = needs_update(result)
@@ -182,6 +188,8 @@ def run(directory, request, progress):
     result_path = directory / f'result-{target}.json'
     if not result_path.exists():
         parent = root() / 'shared' / 'jobs' / request['recheck_basis']
+        from .compression import restore
+        restore(parent)
         original = parent / f'result-{target}.json'
         result = json.loads(original.read_text())
         previous_policy_ranks = {c['rank'] for c in result['candidates']
