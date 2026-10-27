@@ -1,9 +1,12 @@
 """Refresh the published source check's SPICE inputs from TESS mission data."""
 from datetime import datetime, timedelta
 import hashlib
+import os
 import re
+import shutil
+import tempfile
 
-from .archive import ArchiveError, atomic_json, cached_json, request_bytes
+from .archive import ArchiveError, atomic_json, cached_json, request_bytes, root
 
 MODELS = 'https://archive.stsci.edu/missions/tess/models/'
 DEFINITIVE = re.compile(r'TESS_EPH_DEF_(\d{7})_(\d{2})[.]bsp')
@@ -28,6 +31,31 @@ def select_kernels(names, first, last):
     return [selected[stamp][1] for stamp in sorted(selected)]
 
 
+def shared_kernel(name, retained):
+    """One download of a mission ephemeris file, hard-linked into each report's evidence.
+
+    Every investigation needs the same definitive kernels; downloading them per
+    report exceeded its 12 MB budget on a second sector. Returns the evidence path
+    and the bytes freshly downloaded (0 when cached)."""
+    cache = root() / 'cache' / 'tess-kernels'
+    cache.mkdir(parents=True, exist_ok=True)
+    source, fresh = cache / name, 0
+    if not source.exists():
+        content = request_bytes(MODELS + name, max_bytes=4 * 1024**2)
+        fd, temporary = tempfile.mkstemp(dir=cache, prefix='.download-')
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(content)
+        os.replace(temporary, source)
+        fresh = len(content)
+    destination = retained / name
+    if not destination.exists():
+        try:
+            os.link(source, destination)
+        except OSError:
+            shutil.copyfile(source, destination)
+    return destination, fresh
+
+
 def load_current_kernels(retained, spacecraft_jd, downloads):
     import numpy as np
     import spiceypy as spice
@@ -47,15 +75,12 @@ def load_current_kernels(retained, spacecraft_jd, downloads):
     # once definitive kernels cover every requested cadence.
     et = np.asarray(spice.str2et(Time(dates, format='jd', scale='utc').iso))
     covered = np.zeros(len(et), dtype=bool)
-    total = sum(p.stat().st_size for p in retained.glob('TESS_EPH_DEF_*.bsp'))
+    total = 0
     for name in reversed(selected):
-        destination = retained / name
-        if not destination.exists():
-            content = request_bytes(MODELS + name, max_bytes=4 * 1024**2)
-            total += len(content)
-            if total > 12 * 1024**2:
-                raise ArchiveError('TESS timing files exceed the investigation budget.')
-            destination.write_bytes(content)
+        destination, fresh = shared_kernel(name, retained)
+        total += fresh
+        if total > 12 * 1024**2:
+            raise ArchiveError('TESS timing files exceed the investigation budget.')
         digest = hashlib.sha256(destination.read_bytes()).hexdigest()
         # Reject a wrong/corrupt kernel before loading; no predicted orbit or
         # replacement time correction is substituted for missing definitive data.

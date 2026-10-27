@@ -820,6 +820,19 @@ class InvestigationTests(unittest.TestCase):
             with self.assertRaisesRegex(ArchiveError, 'coverage is incomplete'):
                 load_current_kernels(retained, times, downloads)
 
+    def test_timing_kernels_download_once_and_link_into_each_report(self):
+        from app.discovery.tess_timing import shared_kernel
+        name = 'TESS_EPH_DEF_2026005_21.bsp'
+        first, second = (Path(self.tmp.name) / folder for folder in ('first', 'second'))
+        first.mkdir(); second.mkdir()
+        with patch('app.discovery.tess_timing.request_bytes', return_value=b'kernel') as download:
+            path, fresh = shared_kernel(name, first)
+            again, cached = shared_kernel(name, second)
+        download.assert_called_once()
+        self.assertEqual((fresh, cached), (6, 0), 'Only the first report pays for the download')
+        self.assertEqual((path.read_bytes(), again.read_bytes()), (b'kernel', b'kernel'))
+        self.assertEqual(path.stat().st_ino, again.stat().st_ino, 'Hard-linked, so the evidence costs no extra disk')
+
     def test_subprocess_allows_retained_cutout_but_keeps_per_file_guard(self):
         import subprocess
         import sys
