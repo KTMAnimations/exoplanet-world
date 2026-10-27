@@ -206,7 +206,7 @@ export function DipReview({ dip, detail, busy, dismissing, first, onDecide, onDi
         {dip.flags.length > 0 && <p className={local.reviewTags}>{flagText(dip.flags)}</p>}
         {ready && <p className={local.reviewTags}>{maskedText(ready)}</p>}
       </div>
-      <a href={dip.links.exofop} target="_blank" rel="noreferrer">ExoFOP <ArrowUpRight size={13} /></a>
+      <a href={dip.links.exofop} target="_blank" rel="noreferrer">Follow-up notes (ExoFOP) <ArrowUpRight size={13} /></a>
     </div>
     <div className={local.actions}>
       {dip.decision ? <>
@@ -246,9 +246,9 @@ export function GroupPeriods({ group }: { group: HuntGroup }) {
   return <section className={followup.periods} aria-label="Possible periods">
     <p><strong>{title}</strong>{group.truncated ? ` · periods under ${days(group.shortest_checked_days)} not checked` : ""}{group.known?.length ? ` · matches ${group.known.map(name => group.known_ratio?.[name] ? `${name}, catalogued at ${group.known_ratio[name]} × this period` : name).join(", ")}` : ""}</p>
     <div className={styles.tableScroll}><table className={styles.table}>
-      <thead><tr><th>Period</th><th>Dips seen</th><th>Duration fit</th><th>Next transit</th></tr></thead>
+      <thead><tr><th>Period</th><th>Dips seen</th><th>Dip length for this orbit</th><th>Next transit</th></tr></thead>
       <tbody>{shown.map(period => <tr key={period.n}>
-        <td>{days(period.period_days)}<small>Gap ÷ {period.n}</small></td>
+        <td>{days(period.period_days)}<small>Dip gap ÷ {period.n}</small></td>
         <td>{period.transits_seen}</td>
         <td>{durationFit(period.duration_ratio ?? null)}</td>
         <td>{utcTime(period.next?.[0]?.mid_utc ?? null)}<small>BJD {period.next?.[0]?.mid_bjd_tdb.toFixed(4) ?? "—"}</small></td>

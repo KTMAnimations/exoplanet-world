@@ -105,18 +105,50 @@ def period_matches(period, signals, *, epoch_bjd=None, duration_days=None, obser
     return [match for match in matches if match is not None]
 
 
+# Records and survey entries cache catalog_class; a new version recomputes them once.
+CLASS_VERSION = 'catalog-class-2'
+PLANET = {'CP', 'KP', 'CONFIRMED', 'CONFIRMED PLANET', 'KNOWN PLANET'}
+REJECTED = {'FP', 'FA', 'EB', 'FALSE POSITIVE', 'FALSE ALARM', 'ECLIPSING BINARY'}
+
+
+def _identities(matches):
+    # Saved legacy evidence remains interpretable; newly evaluated associations
+    # always carry an explicit identity boolean and cannot inherit this default.
+    # identity_confirmed also needs an explicit BJD_TDB label and complete published
+    # errors. Catalogs rarely give both, yet when every covered transit falls on the
+    # catalogued one at the same period, the signal is that catalogued object.
+    return [m for m in matches if m.get('identity_confirmed', 'match_policy' not in m)
+            or m.get('match_confidence') == 'ephemeris_candidate']
+
+
+def _disposition(match):
+    return str(match.get('disposition') or '').strip().upper()
+
+
 def catalog_class(matches):
     if not matches:
         return 'unmatched'
-    # Saved legacy evidence remains interpretable; newly evaluated associations
-    # always carry an explicit identity boolean and cannot inherit this default.
-    identities = [m for m in matches if m.get('identity_confirmed', 'match_policy' not in m)]
-    dispositions = {str(m.get('disposition') or '').strip().upper() for m in identities}
-    if any(m.get('source') == 'Confirmed' for m in identities) or dispositions & {'CP', 'KP', 'CONFIRMED', 'CONFIRMED PLANET', 'KNOWN PLANET'}:
+    identities = _identities(matches)
+    dispositions = {_disposition(m) for m in identities}
+    if any(m.get('source') == 'Confirmed' for m in identities) or dispositions & PLANET:
         return 'confirmed'
-    if dispositions & {'FP', 'FA', 'EB', 'FALSE POSITIVE', 'FALSE ALARM', 'ECLIPSING BINARY'}:
+    if dispositions & REJECTED:
         return 'rejected'
     return 'unresolved'
+
+
+def catalog_match(matches):
+    """The catalogued object a signal is, for naming it: a planet (its published name
+    first), a false positive, then a candidate or pipeline signal at the same ephemeris.
+    None when catalogs share only a period."""
+    identities = _identities(matches)
+    for test in (lambda m: m.get('source') == 'Confirmed', lambda m: _disposition(m) in PLANET,
+                 lambda m: _disposition(m) in REJECTED, lambda m: m.get('source') != 'TCE', lambda m: True):
+        found = next((m for m in identities if m.get('name') and test(m)), None)
+        if found:
+            return {'name': found['name'], 'source': found.get('source'),
+                    'disposition': 'CP' if found.get('source') == 'Confirmed' else _disposition(found) or None}
+    return None
 
 
 def followup_eligible(candidate):

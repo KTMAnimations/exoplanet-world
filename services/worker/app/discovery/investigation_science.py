@@ -18,7 +18,7 @@ from unittest.mock import patch
 import zipfile
 
 from .archive import ArchiveError, atomic_json, request_bytes, root
-from .catalog_policy import catalog_class
+from .catalog_policy import catalog_class, catalog_match
 
 PIXEL_REVISION = '2b13199132ce67f437b8cd9bb4eb128bd78e0d81'
 INVESTIGATION_VERSION = 10  # 10: source checks read astrocut 1.x TESScut files
@@ -43,6 +43,8 @@ def sentence(text):
 
 def summarize(result, candidate, pixels, validation, archive=None):
     kind = catalog_class(candidate.get('matches', []))
+    match = catalog_match(candidate.get('matches', []))
+    name = match['name'] if match else 'in a catalog'
     checks = result.get('known', {}).get('checks', [])
     catalog_complete = bool(checks) and all(c.get('status') == 'checked' for c in checks)
     missing = [c for c in checks if c.get('status') != 'checked']
@@ -54,9 +56,11 @@ def summarize(result, candidate, pixels, validation, archive=None):
     joint = next((j for j in result.get('followup', {}).get('joint', {}).get('signals', []) if j['rank'] == candidate['rank']), None)
     rows = [
         {'key': 'catalog', 'label': 'Prior reports', 'status': 'clear' if catalog_complete else 'unavailable',
-         'finding': 'Known planet' if kind == 'confirmed' else 'Reported false positive' if kind == 'rejected' else
+         'finding': f'Known planet {name}' if kind == 'confirmed' else f'Reported false positive {name}' if kind == 'rejected' else
                     f'{", ".join(missing_catalogs)} unchecked' if missing_catalogs else
-                    'Catalog checks incomplete' if not catalog_complete else 'Known candidate' if kind == 'unresolved' else 'No catalog match'},
+                    'Catalog checks incomplete' if not catalog_complete else
+                    ('No match at these transit times' if not match else f'Earlier TESS pipeline signal {match["name"]}'
+                     if match['source'] == 'TCE' else f'Known candidate {match["name"]}') if kind == 'unresolved' else 'No catalog match'},
         {'key': 'flux', 'label': 'Transit checks', 'status': vet.get('status', 'not_evaluated'),
          'finding': 'Passed' if vet.get('status') == 'clear' else
                     sentence('; '.join(c['description'] for c in vet.get('checks', []) if c.get('status') == 'concern')) or 'Concern found'
@@ -76,7 +80,7 @@ def summarize(result, candidate, pixels, validation, archive=None):
     archive_gap = next((row for row in archive_rows if row['key'] in {'nearby', 'variables'}
                         and row['status'] not in {'clear', 'known', 'concern'}), None)
     concerns = [c['description'] for c in vet.get('checks', []) if c.get('status') == 'concern']
-    issue = ('Previously reported as a false positive.' if kind == 'rejected' else
+    issue = (f'Previously reported as a false positive: {name}.' if kind == 'rejected' else
              concerns[0] if concerns else catalog_issue if not catalog_complete else
              pixels['finding'] if pixels['status'] != 'clear' else
              archive_concern['finding'] if archive_concern else
@@ -110,7 +114,7 @@ def summarize(result, candidate, pixels, validation, archive=None):
         elif result.get('input_errors'):
             issue = coverage
     if kind in {'confirmed', 'rejected'}:
-        issue = 'Already a confirmed planet.' if kind == 'confirmed' else 'Previously reported as a false positive.'
+        issue = f'Already a confirmed planet: {name}.' if kind == 'confirmed' else f'Previously reported as a false positive: {name}.'
     transient_catalog = (bool(missing) and all(c.get('failure_kind') == 'service' for c in missing)
                          and pixels['status'] != 'unavailable'
                          and not result.get('investigation_flux_repair', {}).get('retryable', False))

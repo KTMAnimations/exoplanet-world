@@ -86,6 +86,11 @@
 .methods { font-size: 12px; color: var(--discovery-muted); line-height: 1.8; margin-top: 24px; }
 .methods summary, .checks summary { cursor: pointer; padding: 14px 0; color: var(--ink); }
 .methods code { font-size: 11px; overflow-wrap: anywhere; }
+.terms { display: grid; gap: 6px; margin: 0 0 8px; line-height: 1.5; }
+.terms div { display: grid; grid-template-columns: 9em 1fr; gap: 12px; }
+.terms dt { color: var(--ink); font-weight: 600; }
+.terms dd { margin: 0; }
+@media (max-width: 560px) { .terms div { grid-template-columns: 1fr; gap: 0; } }
 .sources { display: flex; flex-wrap: wrap; gap: 18px; margin: 20px 0; }
 .result { padding: 16px 0 30px; }
 .resultHead h2 { font-size: 28px; letter-spacing: -.035em; margin: 0; }

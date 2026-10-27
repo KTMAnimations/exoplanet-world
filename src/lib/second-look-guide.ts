@@ -35,4 +35,4 @@ export type GuideExample = {
 /** rules: the worker's labels for the examples' tags, so every screen shows the same flags. */
 export type GuideExamples = { version: 1; rules: Record<string, { kind: string; label: string; description: string }>; cases: Record<GuideCase["id"], GuideExample[]> };
 
-export const GUIDE_EXAMPLES_URL = "/guides/second-look-examples.json?v=4";
+export const GUIDE_EXAMPLES_URL = "/guides/second-look-examples.json?v=5";

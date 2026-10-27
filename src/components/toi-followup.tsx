@@ -66,7 +66,7 @@ export function ToiFollowupView({ view, reach, unobserved, page, list, error, op
       <label className={local.toggle}><input type="checkbox" checked={unobserved} onChange={event => onUnobserved(event.target.checked)} /> No ground light curves</label>
       <label className={local.filter}>Telescope<select value={reach} onChange={event => onReach(event.target.value)}>{followupReach.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
     </div>
-    {list && <p className={styles.caption}>{view === "lost" ? "Transit time uncertainty above half the duration." : "Listed period over 300 d, usually the gap between two transits."} {list.matching.toLocaleString()} TOIs. NASA TOI table, {checked}; ground light curves are counted from ExoFOP, not used for timing.</p>}
+    {list && <p className={styles.caption}>{view === "lost" ? "The next transit may come over half a transit-length from its predicted time." : "Listed period over 300 d: usually the gap between two transits, so the true period may be a fraction of it."} {list.matching.toLocaleString()} TOIs. NASA TOI table, {checked}; ground light curves are counted from ExoFOP, not used for timing.</p>}
     {!list ? <p className={styles.empty}><LoaderCircle size={18} className="spin" /></p> : !list.items.length ? <p className={styles.empty}>None with these filters.</p> :
       <div className={styles.tableScroll}><table className={`${styles.table} ${local.list}`}>
         <thead><tr><th>TOI</th><th>Depth</th><th>Period</th>{view === "lost" ? <><th>Next transit</th><th>Timing</th></> : <th />}<th /></tr></thead>
@@ -87,7 +87,7 @@ function Row({ item, view, open, onOpen }: { item: FollowupTarget; view: View; o
     <td data-label="Period">{days(item.period_days)}<small>{hours(item.duration_hours)} transit</small></td>
     {view === "lost" ? <>
       <td data-label="Next">{utcTime(next?.mid_utc ?? null)}<small>BJD {next?.mid_bjd_tdb.toFixed(4) ?? "—"}</small></td>
-      <td data-label="Timing">±{hours(item.timing_sigma_hours)}<small>Cover {hours(item.window_hours)}</small></td>
+      <td data-label="Timing">±{hours(item.timing_sigma_hours)}<small>Observe {hours(item.window_hours)}</small></td>
     </> : <td><button className="secondary-button" aria-expanded={open} onClick={onOpen}>{open ? "Hide periods" : "Check periods"}</button></td>}
     <td><div className={styles.rowActions}>
       <a href={`/investigations?${new URLSearchParams({ candidate: `TOI-${item.toi}` })}`}>Investigate</a>
@@ -106,9 +106,9 @@ export function Periods({ check }: { check: PeriodCheck }) {
     <p>{check.excluded.toLocaleString()} of {total.toLocaleString()} periods ruled out by TESS sectors {sectorList(check.sectors)}{check.truncated ? `; periods under ${days(check.shortest_checked_days)} not checked` : ""}.</p>
     {check.catalog_transits.length < 2 && <p className={local.warning}>Only {check.catalog_transits.length} of the two catalog transits {check.catalog_transits.length === 1 ? "is" : "are"} in these light curves.</p>}
     {check.remaining.length > 0 && <table className={styles.table}>
-      <thead><tr><th>Possible period</th><th>Duration fit</th><th>Next transit</th><th>Timing</th></tr></thead>
+      <thead><tr><th>Possible period</th><th>Dip length for this orbit</th><th>Next transit</th><th>Timing</th></tr></thead>
       <tbody>{shown.map(alias => <tr key={alias.n}>
-        <td>{days(alias.period_days)}<small>Gap ÷ {alias.n}{alias.transits_seen ? ` · ${alias.transits_seen} more transit${alias.transits_seen === 1 ? "" : "s"} seen` : ""}</small></td>
+        <td>{days(alias.period_days)}<small>Transit gap ÷ {alias.n}{alias.transits_seen ? ` · ${alias.transits_seen} more transit${alias.transits_seen === 1 ? "" : "s"} seen` : ""}</small></td>
         <td>{durationFit(alias.duration_ratio)}</td>
         <td>{utcTime(alias.next[0]?.mid_utc ?? null)}<small>BJD {alias.next[0]?.mid_bjd_tdb.toFixed(4) ?? "—"}</small></td>
         <td>±{hours(alias.next[0]?.sigma_hours)}</td>

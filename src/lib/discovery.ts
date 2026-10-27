@@ -1,3 +1,4 @@
+import { plainFinding } from "./plain-findings.ts";
 export type DiscoveryTarget = { tic: string; sectors: number[]; sources: string[]; catalog_status?: string; tmag?: number | null; teff?: number | null; radius?: number | null };
 export type DiscoveryCatalog = { targets: DiscoveryTarget[]; page: number; has_more: boolean; warning: string | null };
 export type KnownSignal = { source: string; name: string; period: number | null; epoch: number | null; disposition: string | null; period_ratio?: number; identity_confirmed?: boolean; match_confidence?: string; reason?: string };
@@ -35,7 +36,8 @@ export type DiscoveryJointFit = {
 export type DiscoveryCatalogClass = "unmatched" | "unresolved" | "confirmed" | "rejected";
 export function discoveryCatalogClass(matches: KnownSignal[]): DiscoveryCatalogClass {
   if (!matches.length) return "unmatched";
-  const identified = matches.filter(m => m.identity_confirmed !== false);
+  // Transits that coincide at the catalogued period identify the object, as the worker's catalog_class decides.
+  const identified = matches.filter(m => m.identity_confirmed !== false || m.match_confidence === "ephemeris_candidate");
   const dispositions = identified.map(m => (m.disposition ?? "").trim().toUpperCase());
   if (identified.some(m => m.source === "Confirmed") || dispositions.some(d => ["CP", "KP", "CONFIRMED", "CONFIRMED PLANET", "KNOWN PLANET"].includes(d))) return "confirmed";
   if (dispositions.some(d => ["FP", "FA", "EB", "FALSE POSITIVE", "FALSE ALARM", "ECLIPSING BINARY"].includes(d))) return "rejected";
@@ -83,10 +85,10 @@ export type DiscoverySurvey = { enabled?: boolean; wait_reason?: string; shared?
   activity?: { state: "inactive" | "pausing" | "idle" | "paused" | "processing" | "saving" | "waiting_for_observations" | "waiting_for_storage" | "queued" | "waiting" | "indexing" | "unavailable"; pause_after_current: boolean } };
 
 export const discoveryGroups: Record<DiscoveryGroup, { label: string; description: string; next: string }> = {
-  shortlist: { label: "Ready to inspect", description: "Retained by automated review with no catalog association. Also includes signals you kept manually.", next: "Inspect the aligned transits and Evidence checks. Source verification and planet validation are still needed." },
-  incomplete: { label: "Awaiting evidence", description: "An unresolved published detection, or a signal with incomplete checks.", next: "Incomplete checks retry while the survey runs. Open the signal to see what is missing and which observations have been examined." },
-  screened: { label: "Flagged", description: "An automated review did not retain the signal, or you excluded it. Screening does not establish that a transit is false.", next: "Inspect the score, light-curve checks and retained measurements. You can keep a signal for follow-up." },
-  reported: { label: "Catalog matches", description: "The signal is associated with a cataloged object. Also includes signals you marked as reported.", next: "Open Prior reports for timing evidence and catalog links. A period similarity alone does not establish identity." },
+  shortlist: { label: "Ready to inspect", description: "Passed the automated review and matches nothing in the catalogs, or you kept it.", next: "Look at the folded transits and the checks. Which star dims, and whether it is a planet, are still open." },
+  incomplete: { label: "Awaiting evidence", description: "A catalogued signal has its period, or some checks have not finished.", next: "Unfinished checks retry while the survey runs. Open the signal to see what is missing." },
+  screened: { label: "Flagged", description: "The automated review did not keep it, or you screened it out. That does not prove the dip is false.", next: "Look at the score and light-curve tests. You can still keep it." },
+  reported: { label: "Catalog matches", description: "Already a known planet, TESS candidate or false positive, or you marked it reported.", next: "Open Prior reports for the catalog entries and transit times. Sharing a period alone does not make two signals the same." },
 };
 export function discoveryGroup(signal: Pick<SurveySignal, "status" | "flux_status" | "catalog_status" | "catalog_class" | "followup_eligible" | "review" | "covariance_alert">): DiscoveryGroup {
   const review = signal.review?.disposition;
@@ -103,16 +105,16 @@ export function discoveryDecision(signal: Pick<SurveySignal, "status" | "flux_st
   if (review === "follow-up") return "Kept by you";
   if (review === "rejected") return "Screened out by you";
   if (review === "known") return "Marked as reported by you";
-  if (signal.catalog_class === "unresolved" && signal.followup_eligible) return "Unresolved published detection";
+  if (signal.catalog_class === "unresolved" && signal.followup_eligible) return "A catalogued signal has this period";
   if (signal.status === "known") {
-    const identity = signal.catalog_class === "confirmed" ? "Known planet" : signal.catalog_class === "rejected" ? "Reported false positive" : signal.catalog_class === "unresolved" ? "Published candidate" : "Catalog period or harmonic match";
-    return signal.flux_status === "concern" ? `${identity} · ${signal.reason || "Flux check flagged"}`
-      : signal.flux_status !== "clear" ? `${identity} · Flux checks incomplete` : identity;
+    const identity = signal.catalog_class === "confirmed" ? "Known planet" : signal.catalog_class === "rejected" ? "Reported false positive" : signal.catalog_class === "unresolved" ? "Known TESS candidate" : "A catalogued signal has this period";
+    return signal.flux_status === "concern" ? `${identity} · ${plainFinding(signal.reason) || "Light-curve tests flagged"}`
+      : signal.flux_status !== "clear" ? `${identity} · Light-curve tests incomplete` : identity;
   }
-  if (signal.status === "concern") return signal.reason;
-  if (signal.covariance_alert) return signal.covariance_score == null ? "Native review retained · covariance score unavailable" : "Covariance review passed · source unverified";
-  if (signal.flux_status !== "clear") return signal.reason || "Flux checks incomplete";
-  return signal.catalog_status !== "checked" ? "Catalog checks incomplete" : "Flux tests passed · source unverified";
+  if (signal.status === "concern") return plainFinding(signal.reason);
+  if (signal.covariance_alert) return signal.covariance_score == null ? "Kept by the light-curve tests · review score unavailable" : "Passed the automated review · which star dims is unchecked";
+  if (signal.flux_status !== "clear") return plainFinding(signal.reason) || "Light-curve tests incomplete";
+  return signal.catalog_status !== "checked" ? "Catalog checks incomplete" : "Passed the light-curve tests · which star dims is unchecked";
 }
 export function discoveryActivity(survey: DiscoverySurvey) {
   const job = survey.active_search;

@@ -70,6 +70,64 @@ class InvestigationScheduling(unittest.TestCase):
         self.assertEqual([r['id'] for r in sorted(rows, key=inv.admission_key)], ['m', 's', 'c', 'o'])
         self.assertEqual([r['id'] for r in sorted(rows, key=lambda r: inv.admission_key(r, True))], ['m', 'o', 'c', 's'])
 
+    def test_automatic_signals_no_catalog_lists_go_before_known_candidates(self):
+        known = {'id': 'k', 'automatic': True, 'created_at': 1, 'catalog_class': 'unresolved',
+                 'priority': {'covariance_alert': True, 'review_score': 9.}}
+        new = {'id': 'n', 'automatic': True, 'created_at': 2, 'catalog_class': 'unmatched'}
+        manual = {'id': 'm', 'automatic': False, 'created_at': 3, 'catalog_class': 'unresolved'}
+        self.assertEqual([r['id'] for r in sorted([known, new, manual], key=inv.admission_key)], ['m', 'n', 'k'])
+        self.assertEqual([r['id'] for r in sorted([known, new, manual], key=lambda r: inv.admission_key(r, True))], ['m', 'k', 'n'])
+
+    def test_known_planets_leave_the_automatic_queue_and_finished_ones_rerun(self):
+        from app.discovery import survey
+        from app.discovery.archive import atomic_json
+        from app.discovery.manager import SHARED_OWNER
+        planet = {'source': 'TOI', 'name': 'TOI 261.01', 'disposition': 'CP', 'harmonic': 1., 'match_policy': 'ephemeris-identity-2',
+                  'match_confidence': 'ephemeris_candidate', 'identity_confirmed': False}
+        result = copy.deepcopy(self.fixture.result)
+        result['candidates'] = [{**self.fixture.candidate, 'rank': rank, 'matches': [planet]} for rank in (1, 2, 3)]
+        job = self.fixture.seed(result=result)
+        self.assertIsNone(inv.create(self.manager, SHARED_OWNER, job['id'], '123', 1, automatic=True))
+        # Records saved under the earlier policy called these known candidates.
+        records = {}
+        for rank, state, history, automatic in ((1, 'queued', [], True), (2, 'ready', [{'job_id': 'old'}], True), (3, 'needs_followup', [{'job_id': 'old'}], False)):
+            record = inv.create(self.manager, SHARED_OWNER, job['id'], '123', rank)
+            record.update(state=state, history=history, automatic=automatic, catalog_class='unresolved')
+            for key in ('catalog_match', 'catalog_version', 'removed'):
+                record.pop(key, None)
+            atomic_json(inv.path_for(SHARED_OWNER, record['id']), record)
+            records[rank] = record['id']
+        inv._reclassified = False
+        inv.reclassify(self.manager)
+        self.assertFalse(inv.path_for(SHARED_OWNER, records[1]).exists(), 'Never run, and create() now refuses it')
+        rerun = inv.read(SHARED_OWNER, records[2])
+        self.assertEqual((rerun['state'], rerun['catalog_class'], rerun['catalog_match']['name']), ('queued', 'confirmed', 'TOI 261.01'))
+        manual = inv.read(SHARED_OWNER, records[3])
+        self.assertEqual((manual['state'], manual['catalog_class']), ('needs_followup', 'confirmed'))
+        # The survey's cached grouping moves the same signal to catalog matches.
+        path = survey.directory(SHARED_OWNER) / 'entries' / f"{survey.entry_key('123', 1)}.json"
+        atomic_json(path, {'tic': '123', 'sector': 1, 'job_id': job['id'], 'state': 'complete', 'signals': [
+            {'tic': '123', 'rank': 1, 'status': 'known', 'catalog_status': 'checked', 'catalog_class': 'unresolved', 'followup_eligible': True}]})
+        self.assertEqual(survey.read_entry(path)['signals'][0]['group'], 'incomplete')
+        survey._entries_reclassified = False
+        survey.reclassify_entries(self.manager, inv.time.monotonic() + 5)
+        self.assertEqual(survey.read_entry(path)['signals'][0]['group'], 'reported')
+
+    def test_a_search_rewritten_in_place_requeues_its_investigation_with_the_new_hash(self):
+        import hashlib
+        from app.discovery.archive import atomic_json
+        from app.discovery.manager import SHARED_OWNER
+        job = self.fixture.seed()
+        record = inv.create(self.manager, SHARED_OWNER, job['id'], '123', 1, automatic=True)
+        failed = {**inv.read(SHARED_OWNER, record['id']), 'state': 'needs_followup', 'attempts': 3, 'message': 'Checks could not finish. Contact support.'}
+        atomic_json(inv.path_for(SHARED_OWNER, record['id']), failed)
+        path = self.manager.directory(SHARED_OWNER, job['id']) / 'result-123.json'
+        atomic_json(path, {**self.fixture.result, 'figures_added': True})  # a later stage of the same search
+        inv.create(self.manager, SHARED_OWNER, job['id'], '123', 1, automatic=True)
+        current = inv.read(SHARED_OWNER, record['id'])
+        self.assertEqual(current['source_hash'], hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertEqual((current['state'], current['attempts']), ('queued', 0))
+
     def setUp(self):
         self.fixture = fixtures.InvestigationTests(methodName='runTest')
         self.fixture.setUp()

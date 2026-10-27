@@ -37,7 +37,7 @@ export function CandidateInvestigationStart() {
   const candidate = choices.find(choice => choice.name === selected);
   return <section className={styles.candidateStart} aria-label="Investigate a TOI or TIC">
     <form className={styles.candidateForm} onSubmit={event => { event.preventDefault(); void load(name); }}>
-      <input required maxLength={80} aria-label="TOI or TIC" placeholder="TOI-7094.01 or TIC 123456789" value={name} disabled={starting} onChange={event => {
+      <input required maxLength={80} aria-label="TOI or TIC" placeholder="Investigate a TOI (TOI-7094.01) or star (TIC 123456789)" value={name} disabled={starting} onChange={event => {
         generation.current++; setLoading(false); setName(event.target.value); setChoices([]); setSelected(""); setError(""); setObservation(null);
       }} />
       <button className="secondary-button" disabled={loading || starting || name.trim().length < 3}>{loading && <LoaderCircle size={14} className="spin" />}Find</button>

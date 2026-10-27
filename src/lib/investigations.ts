@@ -24,11 +24,14 @@ export type Investigation = {
   id: string; tic: string; rank: number; parent_job: string | null; source_job: string | null; job_id?: string; evidence_job?: string; period_days: number | null;
   source_type?: "catalog"; catalog_candidate?: InvestigationCandidate & { source?: "TOI" | "TCE"; provenance: { url: string; query?: string; checked_at: number; run?: string; tceid?: string } }; observation_ids?: string[];
   state: InvestigationState; message: string; progress: number; catalog_class: string; updated_at: number; retry_at?: number; pause_reason?: string;
+  /** The catalogued object the signal is; null when catalogs share only its period, absent on records not yet rechecked. */
+  catalog_match?: CatalogMatch | null;
   wait_reason?: "retry" | "observations" | "worker" | "storage" | "details";
   history: { job_id: string; at: number }[]; job?: DiscoveryJob & { investigation?: InvestigationReport };
   /** Detail responses say whether processing runs, so the detail view needs no list request. */
   enabled?: boolean;
 };
+export type CatalogMatch = { name: string; source: string | null; disposition: string | null };
 export type InvestigationCandidate = { name: string; tic: string; disposition: string; period_days: number | null; duration_hours: number | null; missing: string[] };
 export type InvestigationGroup = "ready" | "followup" | "active" | "known";
 /** "mine": started by this account; "automatic": picked by the server or other accounts from shared work. */
@@ -39,8 +42,10 @@ export type Investigations = {
 };
 export type Result = "pass" | "concern" | "followup" | "known" | "open";
 /** The word shown for a check's status, and its color class. */
-export function checkResult(status: string): [string, Result] {
-  return ({ clear: ["Pass", "pass"], concern: ["Concern", "concern"], known: ["Known planet", "known"], available: ["Frames found", "pass"],
+export function checkResult(status: string, key?: string): [string, Result] {
+  // The catalog row passes whenever every catalog answered; what they said is its finding.
+  if (key === "catalog" && status === "clear") return ["Checked", "open"];
+  return ({ clear: ["Pass", "pass"], concern: ["Concern", "concern"], known: ["Known planet", "known"], available: ["Images found", "pass"],
     unavailable: ["Unavailable", "open"], none: ["None", "open"], not_evaluated: ["Unresolved", "open"] } as Record<string, [string, Result]>)[status] ?? ["Not checked", "open"];
 }
 export const stateResult = (state: InvestigationState): Result => state === "ready" ? "pass" : state === "needs_followup" ? "followup" : state === "reported" ? "known" : "open";
@@ -48,15 +53,32 @@ export const investigationState = (state: InvestigationState) => ({ queued: "Que
 /** Worker messages can begin with a lowercase vetting phrase. */
 export const capitalized = (text: string | null | undefined) => text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
 
-/** "SPOC TCE" or "TIC 123 · TOI"; a name that already starts with the TIC does not repeat it. */
+/** "TESS pipeline signal (TCE)" or "TIC 123 · TESS candidate"; a name that already starts with the TIC does not repeat it. */
 export function investigationSource(item: { tic: string; catalog_candidate?: { name: string; source?: string } | null }) {
   const candidate = item.catalog_candidate;
   if (!candidate) return null;
-  const source = candidate.source === "TCE" ? "SPOC TCE" : "TOI";
+  const source = candidate.source === "TCE" ? "TESS pipeline signal (TCE)" : "TESS candidate";
   return candidate.name.startsWith(`TIC ${item.tic}`) ? source : `TIC ${item.tic} · ${source}`;
 }
 
-export const investigationOrigin = (kind: string) => ({ unmatched: "No catalog match", unresolved: "Known candidate", confirmed: "Known planet", rejected: "Reported false positive" })[kind] ?? "Catalog checks incomplete";
+/** What catalogs say the signal is, naming the object whose transits it shares. */
+export function investigationOrigin(item: { catalog_class: string; catalog_match?: CatalogMatch | null }) {
+  const match = item.catalog_match, name = match ? ` ${match.name}` : "";
+  if (item.catalog_class === "confirmed") return `Known planet${name}`;
+  if (item.catalog_class === "rejected") return `Reported false positive${name}`;
+  if (item.catalog_class === "unmatched") return "No catalog match";
+  if (item.catalog_class !== "unresolved") return "Catalog checks incomplete";
+  if (match === undefined) return "Known TESS candidate";
+  return !match ? "No catalog match at these transit times" : match.source === "TCE" ? `Earlier TESS pipeline signal${name}` : `Known TESS candidate${name}`;
+}
+
+/** Check names in plain words; the report keeps the worker's. */
+const checkLabels: Record<string, string> = {
+  catalog: "Catalogs", inputs: "TESS observations", ephemeris: "Predicted transit times", flux: "Light-curve tests",
+  pixels: "Which star dims", nearby: "Nearby stars", variables: "Known variable stars", lco: "Archived telescope images",
+  timing: "Period", binary_model: "Companion star",
+};
+export const checkLabel = (check: InvestigationCheck) => checkLabels[check.key] ?? check.label;
 export function investigationActivity(item: Investigation, enabled: boolean) {
   if (!["queued", "running", "paused"].includes(item.state)) return investigationState(item.state);
   if (!enabled || item.pause_reason === "inactive") return "Paused";

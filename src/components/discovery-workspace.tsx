@@ -18,6 +18,7 @@ import { ToiFollowup } from "./toi-followup";
 import { Hunt } from "./hunt-review";
 import { decideSurvey, StartReview, SurveyReview, SurveyTable, surveyKey, type SurveyRow } from "./survey-review";
 import { reviewParam, rememberReview } from "@/lib/review-url";
+import { Terms, type Term } from "./terms";
 import { showResults } from "./second-look-review";
 import local from "./second-look.module.css";
 
@@ -51,13 +52,31 @@ function DiscoveryContent({ userId, accountLoading, onSignIn, discoveryId, sourc
   return <section className={styles.resultsWorkspace} aria-label="Results workspace">
       {!discoveryId && <header className={styles.workspaceHeading}><div><h2>Results</h2></div>{access.unlocked && userId && <button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock</button>}</header>}
       <DiscoveryRestartNotice />
-      {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="results" onSignIn={onSignIn} /> : discoveryId ? <SearchDetail key={discoveryId} id={discoveryId} /> : source === "rubin" ? <RubinWorkspace /> : <>
+      {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="results" onSignIn={onSignIn} /> : discoveryId ? <><SearchDetail key={discoveryId} id={discoveryId} /><Terms terms={["TIC", "TOI", "CTOI", "TCE", "SPOC", "Sector", "BTJD", "ppm", "SNR · MES · σ", "Odd · Even", "Centroid", "ExoFOP", "ADS"]} /></> : source === "rubin" ? <RubinWorkspace /> : <>
         <div className="record-tabs" aria-label="TESS signal source"><button className={tessView === "second-look" ? "active" : ""} aria-pressed={tessView === "second-look"} onClick={() => onTessView("second-look")}>Second look</button><button className={tessView === "dips" ? "active" : ""} aria-pressed={tessView === "dips"} onClick={() => onTessView("dips")}>Dips</button><button className={tessView === "survey" ? "active" : ""} aria-pressed={tessView === "survey"} onClick={() => onTessView("survey")}>Survey</button><button className={tessView === "followup" ? "active" : ""} aria-pressed={tessView === "followup"} onClick={() => onTessView("followup")}>Follow-up</button></div>
         <p className={styles.caption}>{tessPurpose[tessView]}</p>
         {tessView === "second-look" ? <SecondLook /> : tessView === "dips" ? <Hunt /> : tessView === "followup" ? <ToiFollowup /> : <Survey onControl={controlSurvey} />}
+        <Terms terms={tessTerms[tessView]} />
       </>}
     </section>;
 }
+
+/** What each catalog association means for whether the signal is that catalogued object. */
+const matchMeaning: Record<string, string> = {
+  ephemeris_candidate: "Its transits line up with this one: the same object.",
+  inconsistent_ephemeris: "Same period, but its transits fall at other times.",
+  ambiguous_harmonic: "Lines up at half or twice the period; which is real is unclear.",
+  period_only: "Same period; transit times could not be compared.",
+  single_event_association: "A single catalogued transit overlaps one of these.",
+};
+
+/** The names each TESS tab shows. */
+const tessTerms: Record<TessView, Term[]> = {
+  "second-look": ["TIC", "TOI", "CTOI", "TCE", "SPOC", "Sector", "ppm", "SNR · MES · σ", "β", "R⊕ · R☉", "Odd · Even", "Phase 0.5", "Centroid", "Gaia", "VSX · ASAS-SN · ZTF", "SIMBAD", "ExoFOP"],
+  dips: ["TIC", "TOI", "BTJD", "T", "Sector", "ppm", "SNR · MES · σ", "PDCSAP · SAP", "ExoFOP"],
+  survey: ["TIC", "TOI", "Sector", "ppm", "SNR · MES · σ", "β", "Odd · Even", "Phase 0.5", "Centroid", "ExoFOP"],
+  followup: ["TOI", "TIC", "T", "ppm", "Ephemeris", "BTJD", "ExoFOP"],
+};
 
 /** What each TESS tab holds and what a reviewer decides there. */
 const tessPurpose: Record<TessView, string> = {
@@ -261,7 +280,7 @@ function Signal({ candidate: c, result, job, busy, onAction }: { candidate: Disc
     <section id={`checks-${result.tic}-${c.rank}`} className={styles.checks}><h3>Evidence checks</h3><div><strong>Light-curve tests</strong><span>{vet?.status === "clear" ? "Passed" : vet?.status === "concern" ? "Concerns found" : "Incomplete"}</span></div>{vet?.reason && <p>{vet.reason}</p>}
       {covariance && <><div><strong>Covariance review</strong><span>{covariance.alert ? "Retained for review" : "Screened"}</span></div><p>Frozen review score {covariance.score == null ? "unavailable" : covariance.score.toFixed(3)}; threshold {covariance.threshold.toFixed(1)}. {covariance.score_meaning} The original light-curve checks remain above.</p></>}
       <div><strong>Prior reports</strong><span>{discoveryCatalogAssessment(c, result.known)}</span></div>
-      {c.matches.filter(match => match.identity_confirmed === false).map(match => <p key={`${match.source}-${match.name}`}>{match.name}: {match.reason ?? "Period similarity needs timing verification."}</p>)}
+      {c.matches.filter(match => match.identity_confirmed === false).map(match => <p key={`${match.source}-${match.name}`}>{match.name}: {matchMeaning[match.match_confidence ?? ""] ?? match.reason ?? "Same period; transit times not compared."}</p>)}
       <div><strong>Which star is dimming?</strong><span>{c.source_attribution ? (c.source_attribution.localization ?? c.source_attribution.status).replaceAll("_", " ") : "Source checks outstanding"}</span></div>
       {c.source_attribution && <><p>{c.source_attribution.reason ?? c.source_attribution.interpretation}</p>{c.source_attribution.sectors?.map(sector => <p key={sector.sector}>Sector {sector.sector}: {sector.reason ?? sector.status.replaceAll("_", " ")}</p>)}</>}
       <div><strong>Other observations</strong><span>{discoveryFollowupAssessment(c, result.followup)}</span></div>

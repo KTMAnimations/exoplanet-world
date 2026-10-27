@@ -40,6 +40,15 @@ selected TOI's identity. RAVEN inference remains disabled; its existing
 applicability check and reproducible handoff are retained. QLP inputs do not
 satisfy the released RAVEN model's data requirements.
 
+## Known objects
+
+A signal whose covered transits all fall on a catalogued object's ephemeris at the same
+period is that object. This holds even without an explicit BJD_TDB label or published
+period errors, which TOI and NASA archive rows lack. A confirmed planet or reported
+false positive is reported as such and never admitted automatically. A TOI candidate is
+named, and automatic signals that match no catalog are investigated first. A shared
+period with transits at other times identifies nothing.
+
 ## Persistence and privacy
 
 Each account gets a separate candidate investigation. Repeated starts reopen the

@@ -10,7 +10,7 @@ import time
 from uuid import NAMESPACE_URL, uuid5
 
 from .archive import atomic_json, root, tic_id
-from .catalog_policy import catalog_class
+from .catalog_policy import CLASS_VERSION, catalog_class, catalog_match
 from .manager import ACTIVE, SHARED_OWNER, identifier
 from .limits import CapacityError
 from .investigation_science import INVESTIGATION_VERSION
@@ -315,14 +315,64 @@ def automatic_candidates(directory, result):
 
 
 def admission_key(record, exploration=False):
-    """Manual requests first; every fourth automatic slot serves oldest work."""
+    """Manual requests first, then automatic signals no catalog lists before known
+    candidates; every fourth automatic slot serves oldest work."""
     priority = record.get('priority', {})
     score = priority.get('review_score')
     qualified = isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(score)
     score = score if qualified else 0.
     tier = 2 if priority.get('covariance_alert') and qualified else 1 if priority.get('flux_status') == 'clear' else 0
-    return (bool(record.get('automatic')), 0 if exploration else -tier,
+    known = bool(record.get('automatic')) and record.get('catalog_class') != 'unmatched'
+    return (bool(record.get('automatic')), False if exploration else known, 0 if exploration else -tier,
             0 if exploration else -score, record.get('created_at', 0), record['id'])
+
+
+def catalog_fields(candidate):
+    """What catalogs say a signal is, and which object, as a record caches it."""
+    matches = candidate.get('matches', [])
+    return {'catalog_class': catalog_class(matches), 'catalog_match': catalog_match(matches), 'catalog_version': CLASS_VERSION}
+
+
+_reclassified = False
+
+
+def reclassify(manager):
+    """Once per catalog policy, give each search-based record its current catalog class
+    and name. An automatic one that is a known planet or false positive is dropped if it
+    never ran, as create() now refuses it, and rerun on saved evidence if it finished."""
+    global _reclassified
+    if _reclassified:
+        return
+    deadline = time.monotonic() + .5
+    for path in [*folder(SHARED_OWNER).glob('*.json'), *(root() / 'surveys').glob('*/investigations/*.json')]:
+        if time.monotonic() >= deadline or manager.stopping.is_set():
+            return
+        try:
+            record = json.loads(path.read_text())
+        except (FileNotFoundError, ValueError):
+            continue
+        if record.get('catalog_version') == CLASS_VERSION or record.get('source_type') == 'catalog' or record.get('deleting'):
+            continue
+        owner = SHARED_OWNER if record['shared'] else path.parents[1].name
+        try:
+            candidate = source(manager, owner, record['source_job'], record['tic'], record['rank'])[3]
+            fields = catalog_fields(candidate)
+        except (OSError, ValueError, KeyError):
+            fields = {'catalog_version': CLASS_VERSION}  # The search is gone; keep what the record says.
+        with manager.lock:
+            try:
+                record = json.loads(path.read_text())
+            except FileNotFoundError:
+                continue
+            record.update(fields)
+            if record.get('automatic') and record['catalog_class'] in {'confirmed', 'rejected'}:
+                if record['state'] == 'queued' and not record.get('job_id') and not record.get('history'):
+                    path.unlink()
+                    continue
+                if record['state'] in {'ready', 'needs_followup'}:
+                    record.update(state='queued', message='Queued', job_id=None, retry_at=0, attempts=0)
+            atomic_json(path, record)
+    _reclassified = True
 
 
 def create(manager, owner, job_id, tic, rank, automatic=False, *, _prepared=None):
@@ -340,11 +390,12 @@ def create(manager, owner, job_id, tic, rank, automatic=False, *, _prepared=None
         if path.exists():
             record = json.loads(path.read_text())
             # Repeated clicks never rerun evidence. New follow-up/recheck evidence
-            # gets an immutable new attempt; a running attempt finishes first.
-            if digest != record['source_hash'] and job['created_at'] > record['source_created_at']:
+            # gets an immutable new attempt; a running attempt finishes first. A later
+            # stage can rewrite the source search's result in place; its old hash
+            # would fail every attempt with "evidence changed".
+            if digest != record['source_hash'] and (job['created_at'] > record['source_created_at'] or job['id'] == record['source_job']):
                 record.update(source_job=job['id'], source_hash=digest, source_created_at=job['created_at'], updated_at=now,
-                              period_days=candidate['period_days'],
-                              catalog_class=catalog_class(candidate.get('matches', [])))
+                              period_days=candidate['period_days'], **catalog_fields(candidate))
                 if record['state'] not in ACTIVE or not record.get('job_id'):
                     record.update(state='queued', message='Queued', job_id=None, retry_at=0, attempts=0)
                 atomic_json(path, record)
@@ -353,7 +404,7 @@ def create(manager, owner, job_id, tic, rank, automatic=False, *, _prepared=None
                 return None
             record = {'id': inv_id, 'tic': tic, 'rank': rank, 'parent_job': parent['id'], 'source_job': job['id'],
                       'source_hash': digest, 'source_created_at': job['created_at'], 'period_days': candidate['period_days'],
-                      'catalog_class': catalog_class(candidate.get('matches', [])), 'shared': bool(job.get('shared')),
+                      **catalog_fields(candidate), 'shared': bool(job.get('shared')),
                       'state': 'queued', 'message': 'Queued', 'progress': 0, 'created_at': now, 'updated_at': now,
                       'attempts': 0, 'history': [], 'automatic': automatic}
             atomic_json(path, record)
@@ -492,8 +543,10 @@ def scan_completed(manager):
 
 def maintain(manager):
     """Queue one investigation alongside other bounded, fairly scheduled stages."""
-    from .survey import enabled
+    from .survey import enabled, reclassify_entries
     scan_completed(manager)
+    reclassify(manager)
+    reclassify_entries(manager, time.monotonic() + .5)
     with manager.lock:
         if manager.stopping.is_set():
             return False

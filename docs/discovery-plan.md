@@ -246,3 +246,29 @@ candidate timing.
   this, commit with explicit paths (`git commit -m … -- <paths>`) while others work.
 - Rubin: the RSP token is not on the server yet. The user has to run the command
   themselves.
+- Known planets in automatic investigations (27 Oct): TOI-261.01 (TIC 63898957, a confirmed
+  planet) reached Ready for review as a "Known candidate".
+  - Cause: `catalog_class` counted only matches with `identity_confirmed`, which also needs an
+    explicit BJD_TDB label and published period errors. TOI and NASA archive rows have
+    neither. So a signal whose 13 transits all fell within 6 minutes of TOI-261.01's
+    ephemeris stayed `unresolved` and was admitted.
+  - Scale: 166 of about 560 queued automatic investigations were confirmed planets or
+    reported false positives, plus 23 finished ones. About 210 more are TOI candidates
+    at the same ephemeris.
+  - Fix (`catalog-class-2`): an `ephemeris_candidate` match, meaning every covered event
+    overlaps at the same period, now identifies the catalogued object.
+    `identity_confirmed` keeps its stricter meaning.
+  - Records get `catalog_match`, the object's name. `investigations.reclassify` makes one
+    pass per worker: it drops never-run automatic records for known planets and false
+    positives, and requeues finished ones on saved evidence.
+  - `survey.reclassify_entries` re-derives Survey's cached classes.
+  - Automatic admission now takes signals that match no catalog before known candidates.
+- Stale source hashes (27 Oct): a later stage can rewrite a search's `result-<tic>.json`
+  in place. `create()` adopted new hashes only from newer jobs, so about 120 queued
+  investigations failed three times with "evidence changed" and then showed "Checks could
+  not finish". `create()` now also adopts a rewrite of the record's own source job. The
+  restart's history rescan applies it.
+- Plain language (27 Oct): pages show worker findings through `src/lib/plain-findings.ts`;
+  reports and exports keep the original wording. When adding a worker finding, add its
+  plain form there. Each Discover tab and Investigations has a Terms list
+  (`src/components/terms.tsx`).

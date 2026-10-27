@@ -160,14 +160,14 @@ test("review shows SPOC facts, keys beside each decision and the curve state", (
   const base = { rules: new Map(rules.map(rule => [rule.id, rule])), busy: false, dismissing: false, first: true, onDecide() {}, onDismissing() {}, onStep() {}, onStatistics() {} };
   const loading = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101", { tags: ["toi-host"] }), curve: { state: "building" } }));
   assert.match(loading, /TIC 101\.01/);
-  assert.match(loading, /SPOC: 3\.2500 d · 1,200 ppm · 2\.3 R⊕ · MES 25\.0 · 8 transits/);
+  assert.match(loading, /TESS pipeline fit: 3\.2500 d · 1,200 ppm · 2\.3 R⊕ · MES 25\.0 · 8 transits/);
   assert.match(loading, /Star already has a TOI/);
   const known = renderToStaticMarkup(React.createElement(SignalReview, { ...base, rules: new Map([...rules, { id: "ctoi", label: "Community candidate" }, { id: "binary-star", label: "Binary star" }].map(rule => [rule.id, rule])),
     curve: null, signal: signal("165493409", { tags: ["binary-star", "ctoi"], links: { exofop: "https://exofop.test", simbad: "https://simbad.test/TIC+165493409" },
       context: { ctoi: { name: "TIC 165493409.01", disposition: "PC" }, simbad: { name: "TYC 7243-1498-1", type: "spectroscopic binary" } } }) }));
   assert.match(known, /Community candidate: TIC 165493409\.01 \(PC\)</, "A CTOI is context, not evidence against a planet");
   assert.match(known, /<strong>Against a planet<\/strong> · Binary star: TYC 7243-1498-1, SIMBAD spectroscopic binary</);
-  assert.match(known, /href="https:\/\/simbad\.test\/TIC\+165493409"[^>]*>SIMBAD/);
+  assert.match(known, /href="https:\/\/simbad\.test\/TIC\+165493409"[^>]*>Star data \(SIMBAD\)/);
   const hosted = renderToStaticMarkup(React.createElement(SignalReview, { ...base, curve: null, signal: signal("101", { tags: ["toi-host"],
     host: [{ name: "TOI 902.01", period_days: 5, disposition: "PC" }, { name: "WASP-18 b", period_days: .9414526, disposition: "KNOWN" }] }) }));
   assert.match(hosted, /Star already has a TOI: TOI 902\.01 at 5\.0000 d \(PC\), WASP-18 b at 0\.9415 d</, "Known periods appear beside the tag for alias checks");
@@ -205,7 +205,7 @@ test("review shows SPOC facts, keys beside each decision and the curve state", (
     ["eclipsing binary", "eclipsing binary", "ellipsoidal binary", "exoplanet transit", "spotted, rotating star", "spotted, rotating star", "RR Lyrae pulsator", "pulsating star", "long-period variable", "XYZ variable", "variable"]);
   assert.equal(variableText(variable({ separation_arcsec: 36.4 })), "V690 Pup (VSX: eclipsing binary, 2.4496 d, 36″ away)");
   const listed = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("145338612"), curve: curve({ variables: catalogued.variables }) }));
-  assert.match(listed, /Catalogued · V690 Pup \(VSX: eclipsing binary, 2\.4496 d\) · Gaia DR3 42 \(Gaia DR3: eclipsing binary, 2\.4496 d, 36″ away\) · ASASSN-V J1/);
+  assert.match(listed, /Known variable stars · V690 Pup \(VSX: eclipsing binary, 2\.4496 d\) · Gaia DR3 42 \(Gaia DR3: eclipsing binary, 2\.4496 d, 36″ away\) · ASASSN-V J1/);
   const none = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101"), curve: curve({ variables: { status: "checked", variables: [] } }) }));
   assert.match(none, /No catalogued variable star within 2\.5′\./);
   assert.doesNotMatch(ready, /Catalogued|catalogued variable/, "Curves built before the lookup say nothing");
@@ -269,7 +269,7 @@ test("the field guide shows each Second look and Dips decision in every review p
   assert.deepEqual(nearby.slice(0, 2).map(flags => flags.filter(flag => !/^(Centroid offset|TOI nearby):/.test(flag))), [[], []],
     "The first nearby sources look like planets; only their tag shows otherwise");
   const tagged = { ...examples, cases: { ...examples.cases, planet: examples.cases.nearby } };  // the first tab, with tagged examples
-  assert.match(renderToStaticMarkup(React.createElement(guide.SecondLookGuide, { initial: tagged })), /Centroid offset: centroid over 7\.5″ off at 3σ/);
+  assert.match(renderToStaticMarkup(React.createElement(guide.SecondLookGuide, { initial: tagged })), /Centroid offset: the light centre moves over 7\.5″ during the dip \(3σ\), so a nearby star may cause it/);
 
   const dipsExamples = JSON.parse(readFileSync(new URL("../public/guides/dips-examples.json", import.meta.url), "utf8"));
   const dips = renderToStaticMarkup(React.createElement(guide.DipsGuide, { initial: dipsExamples }));

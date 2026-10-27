@@ -168,12 +168,12 @@ export function SignalReview({ signal, curve, rules, busy, dismissing, first, on
     <div className={local.reviewTitle}>
       <div>
         <h3>{signalName(signal)}</h3>
-        <p className={local.facts}>SPOC: {facts}</p>
+        <p className={local.facts}>TESS pipeline fit: {facts}</p>
         {(tags.length > 0 || neighbor) && <p className={local.reviewTags}>{[...tags, neighbor ? `${neighbor.name} ${Math.round(neighbor.separation_arcsec)}″ away` : null].filter(Boolean).join(" · ")}</p>}
         {(flags.length > 0 || curve?.state === "ready") && <p className={local.flags}>{flags.length ? <><strong>Against a planet</strong> · {flags.join(" · ")}</> : "No flags against a planet."}</p>}
         <CatalogLine curve={curve} />
       </div>
-      <span className={local.links}><a href={signal.links.exofop} target="_blank" rel="noreferrer">ExoFOP <ArrowUpRight size={13} /></a>{signal.links.simbad && <a href={signal.links.simbad} target="_blank" rel="noreferrer">SIMBAD <ArrowUpRight size={13} /></a>}</span>
+      <span className={local.links}><a href={signal.links.exofop} target="_blank" rel="noreferrer">Follow-up notes (ExoFOP) <ArrowUpRight size={13} /></a>{signal.links.simbad && <a href={signal.links.simbad} target="_blank" rel="noreferrer">Star data (SIMBAD) <ArrowUpRight size={13} /></a>}</span>
     </div>
     <div className={local.actions}>
       {decision ? <>
@@ -195,7 +195,7 @@ export function SignalReview({ signal, curve, rules, busy, dismissing, first, on
     {curve?.state === "ready" ? <CurvePlots curve={curve} />
       : <div className={local.placeholder} role={curve?.state === "failed" ? "alert" : "status"}>{curve?.state === "failed" ? `Light curve unavailable: ${curve.error}` : <><LoaderCircle size={16} className="spin" /> Loading TESS light curve…</>}</div>}
     <details className={styles.methods} onToggle={event => { if ((event.currentTarget as HTMLDetailsElement).open) onStatistics(); }}>
-      <summary>SPOC statistics</summary>
+      <summary>TESS pipeline statistics</summary>
       <SpocStatistics signal={signal} />
     </details>
   </>;
@@ -205,7 +205,7 @@ export function SignalReview({ signal, curve, rules, busy, dismissing, first, on
 export function CatalogLine({ curve }: { curve: CurveState | null }) {
   const found = curve && (curve.state === "ready" || curve.state === "failed") ? curve.variables : undefined;
   if (!found) return null;
-  return <p className={local.reviewTags}>{found.variables.length ? <>Catalogued · {found.variables.slice(0, 3).map(variableText).join(" · ")}{found.variables.length > 3 ? ` · ${found.variables.length - 3} more` : ""}</>
+  return <p className={local.reviewTags}>{found.variables.length ? <>Known variable stars · {found.variables.slice(0, 3).map(variableText).join(" · ")}{found.variables.length > 3 ? ` · ${found.variables.length - 3} more` : ""}</>
     : found.status === "unavailable" ? "Variable-star catalogues unavailable." : "No catalogued variable star within 2.5′."}</p>;
 }
 

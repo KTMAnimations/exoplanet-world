@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 import numpy as np
-from app.discovery.catalog_policy import evaluate_ephemeris_match, catalog_class
+from app.discovery.catalog_policy import evaluate_ephemeris_match, catalog_class, catalog_match
 from app.discovery.science import candidate_mask, search_grid, same_signal, enhanced_search
 from app.discovery.source_attribution import localize, evaluate_source_attribution
 from app.discovery.novelty import parse_raven, parse_manifest_csv
@@ -27,6 +27,25 @@ class EphemerisIdentityTests(unittest.TestCase):
         for changes in ({'period_error_days': .3}, {'epoch_error_days': None}, {'time_reference': 'BJD_unknown'}):
             self.assertFalse(evaluate_ephemeris_match(self.candidate, dict(self.signal, **changes), self.times)['identity_confirmed'])
         self.assertFalse(evaluate_ephemeris_match(dict(self.candidate, period_days=10.), self.signal, self.times)['identity_confirmed'])
+
+    def test_coinciding_transits_identify_a_catalogued_object_without_a_bjd_tdb_label(self):
+        catalog = dict(self.signal, source='TOI', name='TOI 261.01', disposition='CP', time_reference='BJD', period_error_days=None)
+        match = evaluate_ephemeris_match(self.candidate, catalog, self.times)
+        self.assertEqual(match['match_confidence'], 'ephemeris_candidate')
+        self.assertFalse(match['identity_confirmed'])
+        self.assertEqual(catalog_class([match]), 'confirmed')
+        planet = evaluate_ephemeris_match(self.candidate, dict(catalog, source='Confirmed', name='TOI-261 b', disposition='Confirmed'), self.times)
+        self.assertEqual(catalog_match([match, planet]), {'name': 'TOI-261 b', 'source': 'Confirmed', 'disposition': 'CP'})
+        for disposition, expected in (('FP', 'rejected'), ('PC', 'unresolved')):
+            other = evaluate_ephemeris_match(self.candidate, dict(catalog, disposition=disposition), self.times)
+            self.assertEqual(catalog_class([other]), expected)
+            self.assertEqual(catalog_match([other])['name'], 'TOI 261.01')
+        elsewhere = evaluate_ephemeris_match(self.candidate, dict(catalog, epoch=2458001.), self.times)
+        self.assertEqual(elsewhere['match_confidence'], 'inconsistent_ephemeris')
+        self.assertEqual(catalog_class([elsewhere]), 'unresolved', 'Same period, other transit times: not that planet')
+        self.assertIsNone(catalog_match([elsewhere]))
+        pipeline = evaluate_ephemeris_match(self.candidate, dict(catalog, source='TCE', name='TCE 1.1', disposition='Automated signal'), self.times)
+        self.assertEqual((catalog_class([pipeline]), catalog_match([pipeline])['source']), ('unresolved', 'TCE'))
 
 
 class SearchCoverageTests(unittest.TestCase):

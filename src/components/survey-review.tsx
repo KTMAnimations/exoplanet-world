@@ -175,7 +175,7 @@ export function SurveySignalReview({ row, curve, busy, dismissing, first, onDeci
         <CatalogLine curve={curve} />
       </div>
       <span className={local.links}><Link href={searchLink(row)}>Search details <ArrowUpRight size={13} /></Link>
-        <a href={`https://exofop.ipac.caltech.edu/tess/target.php?id=${signal.tic}`} target="_blank" rel="noreferrer">ExoFOP <ArrowUpRight size={13} /></a></span>
+        <a href={`https://exofop.ipac.caltech.edu/tess/target.php?id=${signal.tic}`} target="_blank" rel="noreferrer">Follow-up notes (ExoFOP) <ArrowUpRight size={13} /></a></span>
     </div>
     <div className={local.actions}>
       {review ? <>

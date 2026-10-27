@@ -147,6 +147,45 @@ def read_entry(path, owner=None):
     return entry
 
 
+_entries_reclassified = False
+
+
+def reclassify_entries(manager, deadline):
+    """Recompute signals cached as unresolved under an earlier catalog policy, once per
+    entry; atomic_json reindexes each rewritten entry."""
+    global _entries_reclassified
+    from .catalog_policy import CLASS_VERSION
+    from .compression import result_bytes
+    if _entries_reclassified:
+        return
+    with ledger.connection() as db:
+        paths = [Path(row[0]) for row in db.execute("SELECT path FROM entries WHERE payload LIKE '%unresolved%' AND payload NOT LIKE ?",
+                                                    (f'%{CLASS_VERSION}%',))]
+    for path in paths:
+        if time.monotonic() >= deadline or manager.stopping.is_set():
+            return
+        try:
+            entry = json.loads(path.read_text())
+            shared = path.parent.parent == directory(SHARED_OWNER)
+            job_path = (root() / "shared" / "jobs" if shared else root() / "jobs" / path.parent.parent.name) / entry.get('latest_recheck', entry.get('job_id', ''))
+            result = json.loads(result_bytes(job_path, f"result-{entry.get('tic', '')}.json"))
+        except (OSError, ValueError):
+            result = {}
+        candidates = {c['rank']: c for c in result.get('candidates', [])}
+        with manager.lock:
+            try:
+                entry = json.loads(path.read_text())
+            except FileNotFoundError:
+                continue
+            for signal in entry.get('signals', []):
+                candidate = candidates.get(signal.get('rank'))
+                if candidate and signal.get('catalog_class') == 'unresolved':
+                    signal.update(catalog_class=catalog_class(candidate.get('matches', [])), followup_eligible=followup_eligible(candidate))
+            entry['catalog_version'] = CLASS_VERSION
+            atomic_json(path, entry)
+    _entries_reclassified = True
+
+
 def entries(owner):
     paths = ledger.entry_paths(SHARED_OWNER)
     shared_ids = {json.loads(path.read_text()).get('job_id') for path in paths}

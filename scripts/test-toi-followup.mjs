@@ -63,7 +63,7 @@ test("lost timing rows give the next transit, its uncertainty and the time to co
   assert.match(html, /TIC 312862941 · T 12\.1/);
   assert.match(html, /4,305 ppm/);
   assert.match(html, /BJD 2461340\.5135/);
-  assert.match(html, /±20 min<small>Cover 1\.4 h/);
+  assert.match(html, /±20 min<small>Observe 1\.4 h/);
   assert.match(html, /href="\/investigations\?candidate=TOI-1638\.01"/);
   assert.match(html, /ground light curves are counted from ExoFOP, not used for timing/);
   assert.match(html, /No ground light curves<\/label>/);
@@ -89,7 +89,7 @@ test("two-transit rows check periods on request and list only those TESS allows"
     excluded: 992, shortest_checked_days: 1.4538, truncated: true,
     remaining: [{ n: 13, period_days: 111.83, transits_seen: 0, duration_ratio: .98, next: [transit(2461384.8, "2026-12-10T07:30Z", .1)] }] } } })));
   assert.match(ready, /992 of 993 periods ruled out by TESS sectors 15, 16, 22–25, 49; periods under 1\.4538 d not checked\./);
-  assert.match(ready, /111\.8 d<small>Gap ÷ 13/);
+  assert.match(ready, /111\.8 d<small>Transit gap ÷ 13/);
   assert.match(ready, /Fits · 0\.98/);
   assert.match(ready, /BJD 2461384\.8000/);
   assert.doesNotMatch(ready, /catalog transits/, "Both catalog transits are present: no warning");
