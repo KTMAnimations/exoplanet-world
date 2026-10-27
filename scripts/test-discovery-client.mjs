@@ -72,3 +72,20 @@ test("the proxy keeps the worker's Retry-After", async () => {
   assert.equal(response.status, 503);
   assert.equal(response.headers.get("Retry-After"), "5");
 });
+
+test("the computers proxy keeps the worker's Retry-After during a restart", async () => {
+  const exports = {};
+  let thrown;
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/lib/discovery-computers.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText, { exports, require: name => ({
+    "@/lib/db": { query: async () => ({ rows: [{ id: "computer", name: "Laptop", port: 1, last_seen_at: "" }] }) },
+    "@/lib/session": { assertSameOrigin() {} },
+    "@/lib/discovery-access": { requireDiscovery: async () => ({ id: "owner" }), discoveryError: async error => { thrown = error; return error; } },
+    "@/lib/local-runner-server": {},
+  })[name], Response, Headers, AbortSignal, Number, Math, process: { env: { EXOPLANET_WORLD_LOCAL_EXECUTION_ENABLED: "true" } },
+  fetch: async () => Response.json({ detail: "Discovery is restoring its search index. Retry shortly." }, { status: 503, headers: { "Retry-After": "5" } }) });
+  await exports.discoveryComputers(new Request("https://test/api/discovery/computers"));
+  assert.equal(thrown.status, 503);
+  assert.equal(thrown.headers.get("Retry-After"), "5");
+});

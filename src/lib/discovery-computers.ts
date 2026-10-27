@@ -20,7 +20,9 @@ async function worker(owner: string, endpoint: string, init?: RequestInit) {
     cache: "no-store", signal: init?.signal ?? AbortSignal.timeout(30_000) });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
-    throw new Response(typeof payload?.detail === "string" ? payload.detail : "Discovery computers are temporarily unavailable.", { status: response.status });
+    // Keep Retry-After, so the browser waits out a worker restart instead of showing an error.
+    throw new Response(typeof payload?.detail === "string" ? payload.detail : "Discovery computers are temporarily unavailable.",
+      { status: response.status, headers: response.headers.has("Retry-After") ? { "Retry-After": response.headers.get("Retry-After")! } : undefined });
   }
   return response;
 }
