@@ -372,8 +372,8 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(len(logs.records), 1, 'Logged once per wait, not on every retry')
         record = inv.read(self.a, record['id'])
         self.assertEqual((record['pause_reason'], record['message'], record['attempts']), ('queue', 'Queued', 0))
-        self.assertEqual(inv.public_record(self.manager, self.a, record)['wait_reason'], 'worker',
-                         'Shown as queued, without a storage warning or support link')
+        self.assertEqual(inv.public_record(self.manager, self.a, record)['wait_reason'], 'details',
+                         'Shown as waiting for its search details, without a storage warning or support link')
 
     def test_archive_errors_caught_by_leo_remain_retryable(self):
         from leo_vetter import pixel

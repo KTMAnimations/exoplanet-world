@@ -147,7 +147,8 @@ def public_record(manager, owner, record, detail=False):
         if storage:
             record['wait_reason'] = 'storage'
         elif record.get('pause_reason') == 'queue' and record.get('retry_at', 0) > time.time():
-            record['wait_reason'] = 'worker'
+            # DetailsPending: its search's evidence is being rebuilt first.
+            record['wait_reason'] = 'details'
         elif record['state'] == 'queued' and not record.get('job_id') and record.get('retry_at', 0) > time.time():
             record['wait_reason'] = 'retry'
         elif manager.blocked_by_observations or record.get('pause_reason') == 'observations':
