@@ -64,13 +64,13 @@ class DiscoveryManager:
         self._supervisor_lock = None
         self._compression_thread = None
 
-    def directory(self, owner, job, *, restore=True):
+    def directory(self, owner, job, *, restore=True, touch=False):
         owner, job = identifier(owner), identifier(job)
         shared = root() / "shared" / "jobs" / job
         directory = shared if owner == SHARED_OWNER or (shared / "job.json").exists() else root() / "jobs" / owner / job
         if restore:
             from .compression import restore as restore_evidence
-            restore_evidence(directory)
+            restore_evidence(directory, touch=touch)
         return directory
 
     def reviews(self, owner, job):
@@ -257,7 +257,7 @@ class DiscoveryManager:
     def status(self, owner, job_id, detail=True):
         with self.lock:
             job = self.read(owner, job_id)
-            directory = self.directory(owner, job_id, restore=detail or job['state'] == 'running')
+            directory = self.directory(owner, job_id, restore=detail or job['state'] == 'running', touch=detail)
             if job["state"] == "running" and (directory / "progress.json").exists():
                 job.update(json.loads((directory / "progress.json").read_text()))
             if detail:
@@ -467,13 +467,15 @@ class DiscoveryManager:
         if job.get('cache_rebuild_of'):
             job['stages_queued'] = True
             job['evidence_cache'] = {**job.get('evidence_cache', {}), 'accessed_at': time.time()}
-            atomic_json(self.directory(job['owner'],job['id'])/'job.json',job)
+            atomic_json(self.directory(job['owner'],job['id'],restore=False)/'job.json',job)
             return
         operation = job.get('operation','search')
         if job.get('state') not in ({'complete','failed'} if operation in {'followup','source'} else {'complete'}) or job.get('stages_queued'):
             return
+        from .compression import result_documents
+        directory = self.directory(job['owner'],job['id'],restore=False)
         if operation in {'search','recheck'}:
-            results = [json.loads(p.read_text()) for p in self.directory(job['owner'],job['id']).glob('result-*.json')]
+            results = [result for _, result in result_documents(directory)]
             from .catalog_policy import followup_eligible
             eligible = [r for r in results if any(followup_eligible(c) for c in r.get('candidates',[]))]
             if not eligible:
@@ -487,19 +489,19 @@ class DiscoveryManager:
             else:
                 return
         elif operation == 'followup':
-            results = [json.loads(p.read_text()) for p in self.directory(job['owner'],job['id']).glob('result-*.json')]
+            results = [result for _, result in result_documents(directory)]
             from .catalog_policy import followup_eligible
             if not any(r.get('followup', {}).get('status') != 'not_requested' and any(followup_eligible(c) for c in r.get('candidates',[])) for r in results):
                 return
             enqueue('source', parent_key=job.get('parent_key'))
         elif operation == 'source':
             from .stage_policy import source_needs_retry, MAX_AUTOMATIC_RETRIES
-            results = [json.loads(p.read_text()) for p in self.directory(job['owner'],job['id']).glob('result-*.json')]
+            results = [result for _, result in result_documents(directory)]
             retry = source_needs_retry(job,results)
             job.update(source_retry_after=time.time()+86400 if retry else 1e30,
                        source_retry_status=('retry_limit_reached' if job.get('source_retry_attempt',0) >= MAX_AUTOMATIC_RETRIES else 'scheduled') if retry else 'not_needed')
         job['stages_queued'] = True
-        atomic_json(self.directory(job['owner'],job['id'])/'job.json',job)
+        atomic_json(self.directory(job['owner'],job['id'],restore=False)/'job.json',job)
 
     def _loop(self):
         from .execution import WorkerPool

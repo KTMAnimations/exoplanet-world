@@ -107,6 +107,31 @@ class CompressionTests(unittest.TestCase):
         self.assertEqual(self.manager.status(self.owner, self.job['id'])['results'][0], self.result)
         self.assertTrue((self.folder/'result-123.json').exists())
 
+    def test_only_detailed_user_reads_start_the_access_grace(self):
+        self.manager.directory(self.owner, self.job['id'])
+        self.assertFalse((self.folder/compression.ACCESS).exists())
+        self.pack()
+        self.job.update(operation='source', stages_queued=False)
+        with patch('app.discovery.stage_policy.source_needs_retry', return_value=False):
+            self.manager.completed_stages(self.job)
+        self.manager.status(self.owner, self.job['id'], detail=False)
+        self.assertTrue((self.folder/compression.ARCHIVE).exists())
+        self.assertFalse((self.folder/compression.ACCESS).exists())
+        self.manager.status(self.owner, self.job['id'], detail=True)
+        self.assertFalse((self.folder/compression.ARCHIVE).exists())
+        self.assertTrue((self.folder/compression.ACCESS).exists())
+
+    def test_background_report_reads_keep_evidence_cold(self):
+        data = b'{"state":"ready","exact":1.2345678901234567}'
+        (self.folder/'investigation.json').write_bytes(data)
+        self.pack()
+        self.assertTrue(compression.stored_exists(self.folder, 'investigation.json'))
+        self.assertFalse(compression.stored_exists(self.folder, 'absent.json'))
+        self.assertEqual(compression.stored_bytes(self.folder, 'investigation.json'), data)
+        self.assertTrue((self.folder/compression.ARCHIVE).exists())
+        self.assertFalse((self.folder/'investigation.json').exists())
+        self.assertFalse((self.folder/compression.ACCESS).exists())
+
     def test_portable_export_restores_original_paths_and_exact_fits(self):
         data = (self.folder/'pixels-123-1.fits').read_bytes()
         self.pack()

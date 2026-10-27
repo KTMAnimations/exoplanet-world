@@ -106,9 +106,9 @@ def result_names(directory):
     return sorted(names)
 
 
-def result_bytes(directory, name):
+def stored_bytes(directory, name):
     """Read exact producer bytes for hashes and indexes without restoring all evidence."""
-    if not _safe(name) or '/' in name or not name.startswith('result-'):
+    if not _safe(name) or '/' in name:
         raise ValueError('Invalid Discovery result name.')
     directory = Path(directory)
     try:
@@ -122,6 +122,25 @@ def result_bytes(directory, name):
             if hashlib.sha256(data).hexdigest() != files[name]['sha256']:
                 raise ValueError('Compressed Discovery checksum mismatch.')
             return data
+
+
+def stored_exists(directory, name):
+    if not _safe(name) or '/' in name:
+        raise ValueError('Invalid Discovery result name.')
+    directory = Path(directory)
+    if (directory / name).exists():
+        return True
+    archive = directory / ARCHIVE
+    if not archive.exists():
+        return False
+    with _bundle(archive) as bundle:
+        return name in _manifest(bundle)
+
+
+def result_bytes(directory, name):
+    if not name.startswith('result-'):
+        raise ValueError('Invalid Discovery result name.')
+    return stored_bytes(directory, name)
 
 
 def result_documents(directory):

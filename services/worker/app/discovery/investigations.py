@@ -475,8 +475,9 @@ def maintain(manager):
             if record.get('job_id'):
                 job = manager.read(owner, record['job_id'])
                 if job['state'] not in ACTIVE and not any(h['job_id'] == job['id'] for h in record['history']):
-                    report_path = manager.directory(owner, job['id']) / 'investigation.json'
-                    report = json.loads(report_path.read_text()) if report_path.exists() else {}
+                    from .compression import stored_bytes, stored_exists
+                    directory = manager.directory(owner, job['id'], restore=False)
+                    report = json.loads(stored_bytes(directory, 'investigation.json')) if stored_exists(directory, 'investigation.json') else {}
                     stale = job['source_hash'] != record['source_hash']
                     # Remote maintenance is a dependency wait, not three failed
                     # science attempts. Catalog snapshots supply shared backoff.
@@ -516,8 +517,9 @@ def maintain(manager):
             # source/alias requirements. Immutable earlier reports stay visible.
             if (record['state'] in {'needs_followup', 'ready'} and record.get('history')
                     and record.get('pipeline_version', 0) < INVESTIGATION_VERSION):
-                previous = manager.directory(owner, record['history'][-1]['job_id']) / 'investigation.json'
-                if previous.exists():
+                from .compression import stored_exists
+                previous = manager.directory(owner, record['history'][-1]['job_id'], restore=False)
+                if stored_exists(previous, 'investigation.json'):
                     record.update(state='queued', job_id=None, retry_at=0, attempts=0)
             if record['state'] != 'queued' or record.get('retry_at', 0) > time.time():
                 continue
