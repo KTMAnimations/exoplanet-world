@@ -169,8 +169,27 @@ candidate timing.
 
 - Live checks on the server: the worker token variable is `EXORELAY_WORKER_TOKEN`
   in `/etc/exoplanet-world/worker.env`.
-- `/discovery/*` routes return 503 for about 200–280 s after each deploy, while
-  the index restores.
+- `/discovery/*` routes return 503 after each deploy while `DiscoveryManager.start`
+  runs. On 27 Oct 05:37 UTC this took 7 min (it was 200–280 s before evidence
+  compression). Read-only timing on live data, warm cache:
+  - `ledger._reconcile`: about 160 s for 289k files. Most of it is reopening 28k
+    compressed bundles in `result_documents` (two zip opens per result) and parsing
+    result JSON.
+  - The `completed_stages` pass: about 60 s. 24,725 complete jobs never set
+    `stages_queued` when nothing is eligible, so their results are re-read on every
+    start.
+  - Reloading job records: 5 s.
+  - Since `22b7451` the browser waits out this 503 and shows one status line.
+    The restore itself is not faster yet. Options need an owner and operator
+    review: serve reads from the previous ledger snapshot during the rebuild (WAL
+    readers already see it), or skip the full rebuild after a clean stop.
+- Releases are blocked from 27 Oct 05:55 UTC. The server has 2.8 GiB free and
+  `manual-release.py` needs 3 GiB. Two builder-owned items under
+  `~ubuntu/.cache/exoplanet-world-native-build` could be freed, waiting for
+  operator approval:
+  - `release-xturkr_x` (741 MB), a workspace left by a build that died on 25 Oct.
+  - `dependencies/81d26f…` (642 MB), the oldest dependency cache. The builder
+    would remove it itself after its next successful build.
 - Open performance issues:
   - The survey API sometimes takes 1–6 s.
   - Search detail loads a 677 KB payload.
