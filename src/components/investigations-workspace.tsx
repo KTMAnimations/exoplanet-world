@@ -7,7 +7,7 @@ import { ArrowLeft, ArrowUpRight, Download, LoaderCircle, LockKeyhole, Trash2 } 
 import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
 import { DiscoveryFigureViewer } from "./discovery-figure";
 import { discoveryApi, discoveryErrorText } from "@/lib/discovery-client";
-import { capitalized, checkResult, investigationActivity, investigationOrigin, investigationSource, investigationState, stateResult, type Investigation, type InvestigationGroup, type Investigations } from "@/lib/investigations";
+import { capitalized, checkResult, withoutInvestigation, investigationActivity, investigationOrigin, investigationSource, investigationState, stateResult, type Investigation, type InvestigationGroup, type Investigations } from "@/lib/investigations";
 import { supportUrl } from "@/lib/support";
 import styles from "./discovery.module.css";
 import { CandidateInvestigationStart } from "./candidate-investigation-start";
@@ -54,8 +54,10 @@ function Library({ id }: { id?: string }) {
   const [removed, setRemoved] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Investigation | null>(null);
   const requestId = useRef(0);
+  const mutating = useRef(false);
   const invalidate = useCallback(() => { requestId.current++; }, []);
   const load = useCallback(async () => {
+    if (mutating.current) return;
     const current = ++requestId.current;
     const query = new URLSearchParams({ page: String(page), ...(group !== "all" ? { group } : {}) });
     try {
@@ -71,33 +73,43 @@ function Library({ id }: { id?: string }) {
     return () => { invalidate(); window.clearTimeout(initial); window.clearInterval(timer); };
   }, [load, invalidate]);
   const action = async (path: string, body?: unknown) => {
-    setBusy(true);
-    try { await discoveryApi(path, "POST", body ?? {}); await load(); }
+    if (mutating.current) return;
+    let succeeded = false;
+    mutating.current = true; setBusy(true); invalidate();
+    try { await discoveryApi(path, "POST", body ?? {}); succeeded = true; }
     catch (error) { setError(discoveryErrorText(error)); }
-    finally { setBusy(false); }
+    finally { mutating.current = false; setBusy(false); if (succeeded) void load(); }
   };
   const remove = async (itemId: string, restore = false) => {
-    setBusy(true); setError(""); invalidate();
+    if (mutating.current) return;
+    let succeeded = false;
+    mutating.current = true; setBusy(true); setError(""); invalidate();
     try {
       await discoveryApi(`investigations/${itemId}`, restore ? "PUT" : "DELETE");
+      succeeded = true;
+      invalidate();
+      if (!restore) setData(current => withoutInvestigation(current, itemId));
       setRemoved(restore ? null : itemId);
       if (id && !restore) router.replace("/investigations");
       else if (!id && !restore && data?.items.length === 1 && page > 1) setPage(page - 1);
-      else await load();
     } catch (error) { setError(discoveryErrorText(error)); }
-    finally { setBusy(false); }
+    finally { mutating.current = false; setBusy(false); if (succeeded && (!id || restore)) void load(); }
   };
   const deleteInvestigation = async () => {
     if (!deleting) return;
-    setBusy(true); setError(""); invalidate();
+    if (mutating.current) return;
+    let succeeded = false;
+    mutating.current = true; setBusy(true); setError(""); invalidate();
     try {
       await discoveryApi(`investigations/${deleting.id}/data`, "DELETE");
+      succeeded = true;
+      invalidate();
+      setData(current => withoutInvestigation(current, deleting.id));
       setDeleting(null); setRemoved(null);
       if (id) router.replace("/investigations");
       else if (data?.items.length === 1 && page > 1) setPage(page - 1);
-      else await load();
     } catch (reason) { setError(discoveryErrorText(reason)); }
-    finally { setBusy(false); }
+    finally { mutating.current = false; setBusy(false); if (succeeded && !id) void load(); }
   };
   const count = (value: InvestigationGroup | "all") => value === "all" ? data?.total : data?.counts?.[value];
   return <>
@@ -108,14 +120,14 @@ function Library({ id }: { id?: string }) {
     {!data ? <p className={styles.empty}>{error ? "Investigations unavailable." : <><LoaderCircle size={18} className="spin" /> Loading…</>}</p>
       : id ? selected ? <Detail item={selected} enabled={data.enabled} busy={busy} onRetry={() => void action(`investigations/${id}`)} onRemove={() => void remove(selected.id, selected.removed)} onDelete={() => { setError(""); setDeleting(selected); }} /> : <p className={styles.empty}>Investigation unavailable.</p>
       : <>
-        <div className={styles.tabs} aria-label="Investigation state">{groups.map(([value, label]) => <button key={value} aria-pressed={group === value} onClick={() => { setGroup(value); setPage(1); }}>{label}<span className={styles.count}>{count(value) ?? "—"}</span></button>)}</div>
+        <div className={styles.tabs} aria-label="Investigation state">{groups.map(([value, label]) => <button key={value} disabled={busy} aria-pressed={group === value} onClick={() => { setGroup(value); setPage(1); }}>{label}<span className={styles.count}>{count(value) ?? "—"}</span></button>)}</div>
         {data.items.length ? <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Signal</th><th>Period</th><th>Status</th><th /></tr></thead><tbody>{data.items.map(item => <tr key={item.id}>
           <td><Link href={`/investigations/${item.id}`}><strong>{item.catalog_candidate?.name ?? `TIC ${item.tic}`}</strong></Link><small>{investigationSource(item) ?? `Signal ${item.rank} · ${investigationOrigin(item.catalog_class)}`}</small></td>
           <td>{item.period_days != null ? `${item.period_days.toFixed(4)} d` : "—"}</td>
           <td><span className={styles.outcome} data-result={stateResult(item.state)}>{investigationActivity(item, data.enabled)}</span>{(item.state === "needs_followup" || item.wait_reason === "retry") && <small>{capitalized(item.message)}</small>}{item.wait_reason === "retry" && item.retry_at && <small><RetryTime at={item.retry_at} /></small>}{item.state === "running" && <progress aria-label={`TIC ${item.tic} progress`} max={100} value={item.progress} />}</td>
           <td><div className={styles.rowActions}><button className="icon-button" title={item.source_type === "catalog" && !item.shared ? "Delete" : "Remove"} aria-label={item.source_type === "catalog" && !item.shared ? `Delete ${item.catalog_candidate?.name ?? `TIC ${item.tic}`} investigation` : `Remove TIC ${item.tic}, signal ${item.rank}`} disabled={busy} onClick={() => { if (item.source_type === "catalog" && !item.shared) { setError(""); setDeleting(item); } else void remove(item.id); }}><Trash2 size={15} /></button></div></td>
         </tr>)}</tbody></table></div> : <p className={styles.empty}>{group === "all" ? "None yet. Search a TOI above, or press Investigate on a signal in Discover." : "None."}</p>}
-        {(page > 1 || data.has_more) && <div className={styles.pagination}><button className="secondary-button" disabled={page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={!data.has_more} onClick={() => setPage(p => p + 1)}>Next</button></div>}
+        {(page > 1 || data.has_more) && <div className={styles.pagination}><button className="secondary-button" disabled={busy || page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={busy || !data.has_more} onClick={() => setPage(p => p + 1)}>Next</button></div>}
       </>}
     {deleting && <DeleteInvestigationConfirmation name={deleting.catalog_candidate?.name ?? `TIC ${deleting.tic}`} busy={busy} error={error} onCancel={() => { setDeleting(null); setError(""); }} onDelete={() => void deleteInvestigation()} />}
   </>;

@@ -59,3 +59,13 @@ export function investigationActivity(item: Investigation, enabled: boolean) {
   if (item.wait_reason === "worker") return "Queued";
   return investigationState(item.state);
 }
+
+/** Apply a confirmed removal immediately; the next poll fills the page again. */
+export function withoutInvestigation(data: Investigations | null, id: string): Investigations | null {
+  const item = data?.items.find(item => item.id === id);
+  if (!data || !item) return data;
+  const group: InvestigationGroup = item.state === "ready" ? "ready" : item.state === "needs_followup" ? "followup" : item.state === "reported" ? "known" : "active";
+  return { ...data, items: data.items.filter(item => item.id !== id),
+    total: data.total == null ? undefined : Math.max(0, data.total - 1),
+    counts: data.counts ? { ...data.counts, [group]: Math.max(0, data.counts[group] - 1) } : undefined };
+}

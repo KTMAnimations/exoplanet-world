@@ -85,3 +85,62 @@ test('second look routes reach the worker only through the allowlist with the re
   assert.equal((await locked.call('GET','second-look')).status,403);
   assert.equal(locked.calls.length,0);
 });
+
+function deletionHarness({ fail = false } = {}) {
+  const source = readFileSync(new URL('../src/components/investigations-workspace.tsx', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('  const deleteInvestigation ='), source.indexOf('  const count ='));
+  const state = { busy: false, error: '', deleting: { id: observation }, data: { items: [{ id: observation }] }, refreshes: 0, requests: 0 };
+  let resolve;
+  const pending = new Promise(done => { resolve = done; });
+  const context = { deleting: state.deleting, mutating: { current: false }, id: undefined, data: state.data, page: 1,
+    setBusy: value => { state.busy = value; }, setError: value => { state.error = value; }, invalidate() {},
+    discoveryApi: async () => { state.requests++; await pending; if (fail) throw Error('Delete failed'); },
+    setData: update => { state.data = update(state.data); }, withoutInvestigation: data => ({ ...data, items: [] }),
+    setDeleting: value => { state.deleting = value; }, setRemoved() {}, setPage() {},
+    discoveryErrorText: error => error.message,
+    load: () => { state.refreshes++; return new Promise(() => {}); },
+  };
+  vm.createContext(context);
+  vm.runInContext(ts.transpileModule(body + '\nglobalThis.run = deleteInvestigation;', {}).outputText, context);
+  return { state, run: context.run, resolve };
+}
+
+test('confirmed deletion unlocks immediately without waiting for the slow refresh', async () => {
+  const h = deletionHarness(); const work = h.run();
+  assert.equal(h.state.busy, true); assert.equal(h.state.data.items.length, 1);
+  await h.run(); assert.equal(h.state.requests, 1, 'Duplicate clicks cannot start another deletion');
+  h.resolve(); await work;
+  assert.equal(h.state.busy, false); assert.equal(h.state.deleting, null);
+  assert.equal(h.state.data.items.length, 0); assert.equal(h.state.refreshes, 1);
+});
+test('failed deletion preserves the row and error without starting a refresh', async () => {
+  const h = deletionHarness({ fail: true }); const work = h.run(); h.resolve(); await work;
+  assert.equal(h.state.busy, false); assert.equal(h.state.error, 'Delete failed');
+  assert.equal(h.state.data.items.length, 1); assert.notEqual(h.state.deleting, null);
+  assert.equal(h.state.refreshes, 0);
+});
+test('confirmed removal updates only its state count and is idempotent', async () => {
+  const { withoutInvestigation } = await import('../src/lib/investigations.ts');
+  const original = { items: [{ id: observation, state: 'ready' }], total: 4, counts: { ready: 2, followup: 1, known: 1, active: 0 } };
+  const next = withoutInvestigation(original, observation);
+  assert.equal(next.total, 3); assert.equal(next.counts.ready, 1); assert.equal(next.counts.known, 1);
+  assert.equal(original.items.length, 1); assert.equal(withoutInvestigation(next, observation), next);
+});
+
+ test('polling pauses during mutations and ignores responses started before deletion', async () => {
+  const source = readFileSync(new URL('../src/components/investigations-workspace.tsx', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('  const load = useCallback'), source.indexOf('  useEffect(() => {', source.indexOf('  const load = useCallback')));
+  let calls = 0, resolve, applied = 0;
+  const pending = new Promise(done => { resolve = done; });
+  const context = { mutating: { current: true }, requestId: { current: 0 }, page: 1, group: 'all', id: undefined,
+    useCallback: fn => fn, URLSearchParams, discoveryApi: async () => { calls++; return pending; },
+    setData: () => { applied++; }, setSelected() {}, setError() {}, discoveryErrorText: error => error.message };
+  vm.createContext(context);
+  vm.runInContext(ts.transpileModule(body + '\nglobalThis.load = load;', {}).outputText, context);
+  await context.load(); assert.equal(calls, 0);
+  context.mutating.current = false;
+  const old = context.load(); assert.equal(calls, 1);
+  context.mutating.current = true; context.requestId.current++;
+  resolve({ items: [{ id: observation }] }); await old;
+  assert.equal(applied, 0, 'A pre-delete response cannot restore the row');
+});
