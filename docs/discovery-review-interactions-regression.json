@@ -1,0 +1,143 @@
+{
+  "scope": "Replay frozen review alternatives on previously examined cached evaluations.\n\nThis is regression evidence, not a fresh independent validation or field precision.\nNo photometry search, refitting, threshold selection, or training occurs here.\n",
+  "model_sha256": "799d02e34e5425fa65f42761ee076b410a068a8cabe9f501240a104fa0b993a0",
+  "plan_sha256": "3a25bbeb9c7d3405e66b348684aec1ed8fe4db83c4a154db63f1dac150e624ea",
+  "evaluator_sha256": "8037cc01ada662a8c833f8b3511f55a9828a27a9f0bed3443ea0b29b0273ed8c",
+  "hosts": 648,
+  "cases": 1128,
+  "hypotheses": 8803,
+  "max_archived_score_error": 0.0,
+  "metrics": {
+    "baseline": {
+      "native": {
+        "hosts": 48,
+        "triggered": 3
+      },
+      "negative": {
+        "eligible": 297,
+        "retained": 24
+      },
+      "inverted": {
+        "hosts": 48,
+        "triggered": 0
+      },
+      "positive": {
+        "eligible": 308,
+        "retained": 178
+      },
+      "injection": {
+        "eligible": 220,
+        "retained": 78
+      },
+      "block-permuted": {
+        "hosts": 48,
+        "triggered": 1
+      }
+    },
+    "replacement": {
+      "native": {
+        "hosts": 48,
+        "triggered": 3
+      },
+      "negative": {
+        "eligible": 297,
+        "retained": 30
+      },
+      "inverted": {
+        "hosts": 48,
+        "triggered": 1
+      },
+      "positive": {
+        "eligible": 308,
+        "retained": 198
+      },
+      "injection": {
+        "eligible": 220,
+        "retained": 87
+      },
+      "block-permuted": {
+        "hosts": 48,
+        "triggered": 1
+      }
+    },
+    "union": {
+      "native": {
+        "hosts": 48,
+        "triggered": 3
+      },
+      "negative": {
+        "eligible": 297,
+        "retained": 33
+      },
+      "inverted": {
+        "hosts": 48,
+        "triggered": 1
+      },
+      "positive": {
+        "eligible": 308,
+        "retained": 202
+      },
+      "injection": {
+        "eligible": 220,
+        "retained": 88
+      },
+      "block-permuted": {
+        "hosts": 48,
+        "triggered": 1
+      }
+    }
+  },
+  "union_paired": {
+    "native": {
+      "gains": 0,
+      "losses": 0
+    },
+    "negative": {
+      "gains": 9,
+      "losses": 0
+    },
+    "inverted": {
+      "gains": 1,
+      "losses": 0
+    },
+    "positive": {
+      "gains": 24,
+      "losses": 0
+    },
+    "injection": {
+      "gains": 10,
+      "losses": 0
+    },
+    "block-permuted": {
+      "gains": 0,
+      "losses": 0
+    }
+  },
+  "workload": {
+    "baseline": {
+      "alerted_hypotheses": 1046,
+      "cases_with_alerts": 319,
+      "unmatched_alerted_hypotheses": 173
+    },
+    "replacement": {
+      "alerted_hypotheses": 1233,
+      "cases_with_alerts": 366,
+      "unmatched_alerted_hypotheses": 247
+    },
+    "union": {
+      "alerted_hypotheses": 1280,
+      "cases_with_alerts": 379,
+      "unmatched_alerted_hypotheses": 263
+    }
+  },
+  "workload_caveat": "Hypotheses include duplicates and aliases; unmatched alerts are unlabelled, not established false positives. Cases include multiple realizations of random hosts.",
+  "gates": {
+    "new_known_signals": true,
+    "negative_increase_at_most_two_points": false,
+    "no_new_inverted_controls": false,
+    "no_new_permuted_controls": true
+  },
+  "passes_regression_gate": false,
+  "elapsed_seconds": 1.910188499954529,
+  "replay_bundle_sha256": "93737b5cd15f2139be35891638d2956f5b9731e5e2b8a7dc35242000b00820a5"
+}

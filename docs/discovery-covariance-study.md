@@ -265,3 +265,58 @@ must be the complete development prediction sets; the evaluator rejects holdout
 rows and missing prediction identities. Its source hashes, random seed and 10,000
 host resamples are recorded in the report. The current alternative remains an
 offline experiment, with no production rollout justified by these results.
+
+
+## Frozen additive-review regression (27 October 2026)
+
+A second policy preserves every current linear-model alert and adds an alert when
+an eligible whole-assessment tree score reaches the fixed 1.5 threshold. The tree
+was fitted only on the same 219 development hosts, with the settings above. Its
+model hash, policy and regression gates were frozen before replaying cached
+outcomes. Development retention becomes 80/109 known planets and 70/180 injections,
+with labelled negative alerts increasing from 3/87 to 5/87.
+
+The [cached regression receipt](discovery-review-interactions-regression.json)
+reconstructs native/GLS associations from their saved rank identities, avoiding
+FITS downloads or any new searches/fits. All 8,803 archived linear-model scores
+reproduce exactly. It covers all 1,128 planned cases on 648 hosts, disjoint from
+the 219 training hosts. These evaluation hosts were previously inspected: the
+replay is **regression evidence, not fresh independent validation**.
+
+| Endpoint | Current frozen model | Tree replacement | Additive rule |
+|---|---:|---:|---:|
+| Known signals retained | 178/308 | 198/308 | 202/308 |
+| Labelled negatives alerted | 24/297 | 30/297 | 33/297 |
+| Injections retained | 78/220 | 87/220 | 88/220 |
+| Inverted controls alerted | 0/48 | 1/48 | 1/48 |
+| Block-permuted controls alerted | 1/48 | 1/48 | 1/48 |
+
+The additive rule gains 24 known signals and ten injections without demotions,
+but adds nine labelled negative alerts and a new inverted control. It fails the
+predeclared gates of at most a two-percentage-point negative-alert increase and
+no new structured-control hosts. It is not deployed. Unmatched alerted hypotheses
+rise from 173 to 263; these include duplicate hypotheses and aliases and remain
+unlabelled, so they cannot be called either planets or false positives. This
+cohort does not measure field alert precision. Scoring the cached assessments
+took 1.91 seconds after loading and integrity verification.
+
+The compact [replay bundle](discovery-review-interactions-replay.tar.gz) preserves
+the exact source, frozen experimental model, settings and input checksums. Extract
+it into an isolated local directory. Restore the four canonical evidence members
+listed below under their local filenames, then run its `replay_regression.py`
+from the repository root using the scientific Python environment and the frozen
+plan's scikit-learn version. It verifies its model, feature code, input hashes,
+training-host exclusion and all original scores before reporting the comparison.
+The bundle's SHA256 is recorded in the receipt; the model is an offline artifact,
+not imported by application code.
+
+| Canonical covariance archive member under `discovery-gls-research-20261025/` | Local replay filename |
+|---|---|
+| `unseen-native-v4/report.json` | `regression-native.json` |
+| `unseen-gls-v4/report.json` | `regression-gls.json` |
+| `unseen-combined-manifest.json` | `regression-manifest.json` |
+| `unseen-evaluation/predictions.json` | `regression-original-predictions.json` |
+
+The canonical archive is the same server-side evidence archive documented above;
+only these approximately 252 MB of cached reports are needed for replay. No new
+photometry or population-scale run was launched for this experiment.
