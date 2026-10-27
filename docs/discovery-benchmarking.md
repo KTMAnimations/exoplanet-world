@@ -205,6 +205,26 @@ needs its own coverage tests before a wider real-control comparison or activatio
 `discovery-trapezoid-coverage.json` records every parameter's finite/coverage
 counts; the accompanying replay archive preserves all 128 trials and scripts.
 
+Two further fixed-seed diagnostics tested numerical scaling rather than
+threshold changes. Centering both time and epoch on the original search epoch
+left period/epoch coverage unchanged. Centered signed-residual fits using
+`least_squares`, Jacobian scaling and 1,000 evaluations per fit yielded finite
+intervals in only 23/32 unresolved and 25/32 resolved trials; epoch coverage was
+9/32 in each regime. These arms took 12.41 and 15.83 seconds. They are rejected
+as fixes for the uncertainty issue.
+
+An 11.84-second objective diagnostic repeated the default 64 trials with
+chi-square recorded at fitted and injected parameters. Only one unresolved
+trial was worse than the injected objective (excess chi-square 0.693); all 32
+resolved trials improved on it. This does not prove global optimality, but
+failure to beat the injected model cannot explain the widespread undercoverage.
+The next uncertainty investigation must address nonquadratic/boundary likelihood
+behavior rather than assuming coordinate centering or a solver switch fixes it.
+All 192 additional trials, numerical settings and executed scripts are preserved
+in `discovery-trapezoid-scaling-replay.tar.gz`, summarized in
+`discovery-trapezoid-scaling.json`. Each arm retained the 90-second cap and
+removed its downloaded cache. No application thresholds or code were changed.
+
 `benchmark-discovery-controls.py` selects a separate background cohort before
 looking at flux. These TOI-unreported stars are not certified nonplanets. Their
 alert counts measure review workload, not population specificity or the expected

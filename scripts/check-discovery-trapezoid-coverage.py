@@ -49,6 +49,8 @@ def child(output):
     truth = {k: metrics['trap_' + k] for k in ('per', 'epo', 'dep', 'qtran', 'qin', 'zpt')}
     receipt = {'scope': __doc__, 'seed': 712701, 'trials_per_regime': 32,
                'signed_residual': os.environ.get('EXOPLANET_EXPERIMENT_SIGNED_RESIDUAL') == '1',
+               'center_time': os.environ.get('EXOPLANET_EXPERIMENT_CENTER_TIME') == '1',
+               'solver': os.environ.get('EXOPLANET_EXPERIMENT_SOLVER', 'leastsq'),
                'truth': truth, 'exposure_days': exposure, 'input_sha256': host['input_sha256'],
                'fit_window_samples': int(tlc.fit_tran.sum()),
                'observed_photometry_sha256': hashlib.sha256(np.column_stack([tlc.time, tlc.flux, tlc.flux_err]).tobytes()).hexdigest(),
@@ -58,6 +60,12 @@ def child(output):
     TrapezoidModel.model = lambda self, params, times: integrated(params, times, exposure)
     if receipt['signed_residual']:
         TrapezoidModel.residual = lambda self, params, times, flux, error: (flux - self.model(params, times)) / error
+    if receipt['solver'] == 'least_squares':
+        minimize = fits.minimize
+        fits.minimize = lambda function, params, **kwargs: minimize(function, params, method='least_squares',
+                                                                   x_scale='jac', max_nfev=1000, **kwargs)
+    elif receipt['solver'] != 'leastsq':
+        raise ValueError('Unsupported experimental solver')
     rng = np.random.default_rng(receipt['seed'])
     with (output / 'trials.jsonl').open('w') as stream:
         for regime, ingress in [('unresolved', truth['qin']), ('resolved', .2)]:
@@ -70,13 +78,25 @@ def child(output):
                 synthetic = SimpleNamespace(**{k: getattr(tlc, k) for k in
                     ('tic', 'planetno', 'per', 'epo', 'dep', 'qtran', 'zpt', 'time', 'flux_err', 'fit_tran')},
                     flux=noiseless + rng.normal(size=len(noiseless)) * tlc.flux_err, metrics={})
+                origin = tlc.epo if receipt['center_time'] else 0.
+                synthetic.time = synthetic.time - origin
+                synthetic.epo -= origin
                 fits.trapezoid(synthetic)
+                if synthetic.metrics.get('trap_epo') is not None:
+                    synthetic.metrics['trap_epo'] += origin
                 record = {'regime': regime, 'trial': index, 'parameters': {}}
                 for key, value in values.items():
                     fitted, error = synthetic.metrics.get('trap_' + key), synthetic.metrics.get('trap_' + key + '_err')
                     finite = error is not None and np.isfinite(error) and error > 0 and np.isfinite(fitted)
                     record['parameters'][key] = {'value': fitted, 'stderr': error,
                         'finite': bool(finite), 'covers_truth_1sigma': bool(finite and abs(fitted-value) <= error)}
+                mask = synthetic.fit_tran
+                record['true_chisqr'] = float(np.sum(((synthetic.flux[mask] - noiseless[mask]) / synthetic.flux_err[mask])**2))
+                fitted_values = {k: record['parameters'][k]['value'] for k in values}
+                if all(v is not None and np.isfinite(v) for v in fitted_values.values()):
+                    fit_model = TrapezoidModel(**fitted_values)
+                    fitted_flux = integrated(fit_model.params, tlc.time[mask], exposure)
+                    record['fitted_chisqr'] = float(np.sum(((synthetic.flux[mask] - fitted_flux) / synthetic.flux_err[mask])**2))
                 stream.write(json.dumps(reports.json_numbers(record), allow_nan=False) + '\n'); stream.flush()
 
 
