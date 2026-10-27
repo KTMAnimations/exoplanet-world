@@ -54,6 +54,15 @@ def run(folder):
                                                     'selected_alert':selected['rank'] in alerts}
                                                    for origin,selected,group in review_groups(result['candidates'])
                                                    if any(c['rank'] in row['frozen_outcome']['matching_ranks'] for c in group)]
+            if 'published_outcome' in row:
+                row['published_matching_group_representatives']=[
+                    {'origin_rank':origin,'selected_rank':selected['rank'],
+                     'group_ranks':[c['rank'] for c in group], 'selected_alert':selected['rank'] in alerts,
+                     'matching_member_alert_ranks':[c['rank'] for c in group
+                         if c['rank'] in row['published_outcome']['matching_ranks']
+                         and c.get('covariance_review',{}).get('alert') is True]}
+                    for origin,selected,group in review_groups(result['candidates'])
+                    if any(c['rank'] in row['published_outcome']['matching_ranks'] for c in group)]
             rows.append(row)
     counts={}
     for mode in ('frozen','published'):
@@ -61,7 +70,7 @@ def run(folder):
         outcomes=[r.get(mode+'_outcome',r['frozen_outcome']) for r in rows]
         counts[mode]={'references':len(rows),'matching_detection':sum(bool(o['matching_ranks']) for o in outcomes),
                       'matching_selected_alert':sum(bool(o['selected_alert_ranks']) for o in outcomes)}
-    return {'scope':__doc__,'policy':'All 13 positive references; unique default TIC+period within 1%; original durations preserved; unresolved unchanged. No best-fitting-publication selection.',
+    return {'scope':__doc__,'policy':f'All {len(rows)} positive references; unique default TIC+period within 1%; original durations preserved; unresolved unchanged. No best-fitting-publication selection.',
             'counts':counts,'references':rows,'sha256':{name:hashlib.sha256((folder/name).read_bytes()).hexdigest() for name in ('plan.json','published-defaults.json')},
             'auditor_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
 

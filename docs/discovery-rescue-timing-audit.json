@@ -1,0 +1,895 @@
+{
+  "scope": "Published-default timing sensitivity on a fixed regression panel.\n\nNo search rerun, threshold change, or replacement of frozen scores. Reference\nidentity is unique TIC+period within 1%, independently of recovered hypotheses.\n",
+  "policy": "All 16 positive references; unique default TIC+period within 1%; original durations preserved; unresolved unchanged. No best-fitting-publication selection.",
+  "counts": {
+    "frozen": {
+      "references": 16,
+      "matching_detection": 11,
+      "matching_selected_alert": 9
+    },
+    "published": {
+      "references": 16,
+      "matching_detection": 12,
+      "matching_selected_alert": 9
+    }
+  },
+  "references": [
+    {
+      "tic": "260128333",
+      "frozen_reference": {
+        "name": "1338.01",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 95.174,
+        "epoch_btjd": 2238.219490000047,
+        "duration_hours": 11.6316864
+      },
+      "frozen_outcome": {
+        "matching_ranks": [],
+        "selected_alert_ranks": []
+      },
+      "state": "missing_published_epoch",
+      "matching_group_representatives": []
+    },
+    {
+      "tic": "92449173",
+      "frozen_reference": {
+        "name": "6719.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 2.1764875,
+        "epoch_btjd": 3155.276510000229,
+        "duration_hours": 3.4403723
+      },
+      "frozen_outcome": {
+        "matching_ranks": [
+          1.0,
+          6.0
+        ],
+        "selected_alert_ranks": [
+          1.0
+        ]
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-133 b",
+        "tic_id": "TIC 92449173",
+        "default_flag": 1,
+        "pl_orbper": 2.176423,
+        "pl_orbpererr1": 1e-06,
+        "pl_tranmid": 2457116.9874,
+        "pl_tranmiderr1": 0.0002,
+        "pl_trandur": 3.4392,
+        "pl_refname": "<a refstr=MAXTED_ET_AL__2016 href=https://ui.adsabs.harvard.edu/abs/2016A&A...591A..55M/abstract target=ref>Maxted et al. 2016</a>"
+      },
+      "published_reference": {
+        "name": "6719.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 2.176423,
+        "epoch_btjd": 116.98739999998361,
+        "duration_hours": 3.4403723
+      },
+      "published_outcome": {
+        "matching_ranks": [
+          1.0,
+          6.0
+        ],
+        "selected_alert_ranks": [
+          1.0
+        ]
+      },
+      "matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 1.0,
+          "group_ranks": [
+            1.0,
+            6.0
+          ],
+          "selected_alert": true
+        }
+      ],
+      "published_matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 1.0,
+          "group_ranks": [
+            1.0,
+            6.0
+          ],
+          "selected_alert": true,
+          "matching_member_alert_ranks": [
+            1.0,
+            6.0
+          ]
+        }
+      ]
+    },
+    {
+      "tic": "453789494",
+      "frozen_reference": {
+        "name": "1907.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 5.4774433,
+        "epoch_btjd": 2354.6938990000635,
+        "duration_hours": 5.277
+      },
+      "frozen_outcome": {
+        "matching_ranks": [
+          1.0,
+          6.0,
+          7.0
+        ],
+        "selected_alert_ranks": [
+          7.0
+        ]
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-172 b",
+        "tic_id": "TIC 453789494",
+        "default_flag": 1,
+        "pl_orbper": 5.477433,
+        "pl_orbpererr1": 7e-06,
+        "pl_tranmid": 2457032.2617,
+        "pl_tranmiderr1": 0.0005,
+        "pl_trandur": 5.2944,
+        "pl_refname": "<a refstr=HELLIER_ET_AL__2019 href=https://ui.adsabs.harvard.edu/abs/2019MNRAS.482.1379H/abstract target=ref>Hellier et al. 2019</a>"
+      },
+      "published_reference": {
+        "name": "1907.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 5.477433,
+        "epoch_btjd": 32.26170000014827,
+        "duration_hours": 5.277
+      },
+      "published_outcome": {
+        "matching_ranks": [
+          1.0,
+          6.0,
+          7.0
+        ],
+        "selected_alert_ranks": [
+          7.0
+        ]
+      },
+      "matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 7.0,
+          "group_ranks": [
+            1.0,
+            6.0,
+            7.0
+          ],
+          "selected_alert": true
+        }
+      ],
+      "published_matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 7.0,
+          "group_ranks": [
+            1.0,
+            6.0,
+            7.0
+          ],
+          "selected_alert": true,
+          "matching_member_alert_ranks": [
+            1.0,
+            7.0
+          ]
+        }
+      ]
+    },
+    {
+      "tic": "271749758",
+      "frozen_reference": {
+        "name": "6970.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 11.714447,
+        "epoch_btjd": 3342.99710999988,
+        "duration_hours": 3.5131822
+      },
+      "frozen_outcome": {
+        "matching_ranks": [],
+        "selected_alert_ranks": []
+      },
+      "state": "missing_or_ambiguous_published_identity",
+      "matching_group_representatives": []
+    },
+    {
+      "tic": "317597583",
+      "frozen_reference": {
+        "name": "1630.01",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 12.0557353,
+        "epoch_btjd": 3654.567185000051,
+        "duration_hours": 1.959
+      },
+      "frozen_outcome": {
+        "matching_ranks": [],
+        "selected_alert_ranks": []
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-1630.01",
+        "tic_id": "TIC 317597583",
+        "default_flag": 1,
+        "pl_orbper": 12.055734733,
+        "pl_orbpererr1": 1.4683e-05,
+        "pl_tranmid": 2459931.22472,
+        "pl_tranmiderr1": 0.00091,
+        "pl_trandur": 2.0871,
+        "pl_refname": "<a refstr=CROSSFIELD_ET_AL_2025 href=https://ui.adsabs.harvard.edu/abs/2025AJ....169...89C/abstract target=ref>Crossfield et al. 2025</a>"
+      },
+      "published_reference": {
+        "name": "1630.01",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 12.055734733,
+        "epoch_btjd": 2931.2247199998237,
+        "duration_hours": 1.959
+      },
+      "published_outcome": {
+        "matching_ranks": [],
+        "selected_alert_ranks": []
+      },
+      "matching_group_representatives": [],
+      "published_matching_group_representatives": []
+    },
+    {
+      "tic": "116264089",
+      "frozen_reference": {
+        "name": "2126.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 1.306188,
+        "epoch_btjd": 2391.063502000179,
+        "duration_hours": 1.4177746
+      },
+      "frozen_outcome": {
+        "matching_ranks": [
+          1.0,
+          7.0,
+          8.0,
+          9.0
+        ],
+        "selected_alert_ranks": [
+          1.0
+        ]
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TrES-3 b",
+        "tic_id": "TIC 116264089",
+        "default_flag": 1,
+        "pl_orbper": 1.30618581,
+        "pl_orbpererr1": null,
+        "pl_tranmid": 2454185.9104,
+        "pl_tranmiderr1": null,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=SOZZETTI_ET_AL__2009 href=https://ui.adsabs.harvard.edu/abs/2009ApJ...691.1145S/abstract target=ref> Sozzetti et al. 2009 </a>"
+      },
+      "published_reference": {
+        "name": "2126.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 1.30618581,
+        "epoch_btjd": -2814.089600000065,
+        "duration_hours": 1.4177746
+      },
+      "published_outcome": {
+        "matching_ranks": [
+          1.0,
+          7.0,
+          8.0,
+          9.0
+        ],
+        "selected_alert_ranks": [
+          1.0
+        ]
+      },
+      "matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 1.0,
+          "group_ranks": [
+            1.0,
+            7.0,
+            8.0,
+            9.0
+          ],
+          "selected_alert": true
+        }
+      ],
+      "published_matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 1.0,
+          "group_ranks": [
+            1.0,
+            7.0,
+            8.0,
+            9.0
+          ],
+          "selected_alert": true,
+          "matching_member_alert_ranks": [
+            1.0,
+            7.0,
+            8.0,
+            9.0
+          ]
+        }
+      ]
+    },
+    {
+      "tic": "180991313",
+      "frozen_reference": {
+        "name": "2330.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 2.2088214,
+        "epoch_btjd": 2329.308009999804,
+        "duration_hours": 2.544
+      },
+      "frozen_outcome": {
+        "matching_ranks": [
+          1.0,
+          6.0,
+          7.0,
+          8.0
+        ],
+        "selected_alert_ranks": [
+          7.0
+        ]
+      },
+      "state": "missing_or_ambiguous_published_identity",
+      "matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 7.0,
+          "group_ranks": [
+            1.0,
+            6.0,
+            7.0,
+            8.0
+          ],
+          "selected_alert": true
+        }
+      ]
+    },
+    {
+      "tic": "333473672",
+      "frozen_reference": {
+        "name": "1422.01",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 13.001789,
+        "epoch_btjd": 2864.0637590000406,
+        "duration_hours": 4.4847322
+      },
+      "frozen_outcome": {
+        "matching_ranks": [],
+        "selected_alert_ranks": []
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-1422 b",
+        "tic_id": "TIC 333473672",
+        "default_flag": 1,
+        "pl_orbper": 12.99894,
+        "pl_orbpererr1": 3e-05,
+        "pl_tranmid": 2458745.9405,
+        "pl_tranmiderr1": 0.0023,
+        "pl_trandur": 4.46,
+        "pl_refname": "<a refstr=NAPONIELLO_ET_AL_2026 href=https://ui.adsabs.harvard.edu/abs/2026MNRAS.545f2030N/abstract target=ref>Naponiello et al. 2026</a>"
+      },
+      "published_reference": {
+        "name": "1422.01",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 12.99894,
+        "epoch_btjd": 1745.940500000026,
+        "duration_hours": 4.4847322
+      },
+      "published_outcome": {
+        "matching_ranks": [
+          10.0,
+          12.0,
+          14.0
+        ],
+        "selected_alert_ranks": []
+      },
+      "matching_group_representatives": [],
+      "published_matching_group_representatives": [
+        {
+          "origin_rank": 4.0,
+          "selected_rank": 4.0,
+          "group_ranks": [
+            4.0,
+            8.0,
+            10.0,
+            12.0,
+            14.0
+          ],
+          "selected_alert": true,
+          "matching_member_alert_ranks": [
+            10.0,
+            12.0,
+            14.0
+          ]
+        }
+      ]
+    },
+    {
+      "tic": "188768068",
+      "frozen_reference": {
+        "name": "1462.01",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 2.1779407,
+        "epoch_btjd": 3338.523070999887,
+        "duration_hours": 2.098
+      },
+      "frozen_outcome": {
+        "matching_ranks": [
+          1.0,
+          7.0,
+          9.0,
+          10.0
+        ],
+        "selected_alert_ranks": [
+          7.0
+        ]
+      },
+      "state": "missing_published_epoch",
+      "matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 7.0,
+          "group_ranks": [
+            1.0,
+            7.0,
+            9.0,
+            10.0
+          ],
+          "selected_alert": true
+        }
+      ]
+    },
+    {
+      "tic": "198588220",
+      "frozen_reference": {
+        "name": "2014.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 4.8099755,
+        "epoch_btjd": 3497.3173549999483,
+        "duration_hours": 6.696
+      },
+      "frozen_outcome": {
+        "matching_ranks": [
+          1.0,
+          2.0,
+          6.0,
+          7.0
+        ],
+        "selected_alert_ranks": []
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HAT-P-67 b",
+        "tic_id": "TIC 198588220",
+        "default_flag": 1,
+        "pl_orbper": 4.8101069,
+        "pl_orbpererr1": 7e-07,
+        "pl_tranmid": 2459010.99174,
+        "pl_tranmiderr1": 0.00017,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=WANG_ET_AL_2025 href=https://ui.adsabs.harvard.edu/abs/2025AJ....169..336W/abstract target=ref>Wang et al. 2025</a>"
+      },
+      "published_reference": {
+        "name": "2014.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 4.8101069,
+        "epoch_btjd": 2010.9917399999686,
+        "duration_hours": 6.696
+      },
+      "published_outcome": {
+        "matching_ranks": [
+          2.0,
+          6.0,
+          7.0
+        ],
+        "selected_alert_ranks": []
+      },
+      "matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 7.0,
+          "group_ranks": [
+            1.0,
+            6.0,
+            7.0
+          ],
+          "selected_alert": false
+        },
+        {
+          "origin_rank": 2.0,
+          "selected_rank": 2.0,
+          "group_ranks": [
+            2.0
+          ],
+          "selected_alert": false
+        }
+      ],
+      "published_matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 7.0,
+          "group_ranks": [
+            1.0,
+            6.0,
+            7.0
+          ],
+          "selected_alert": false,
+          "matching_member_alert_ranks": []
+        },
+        {
+          "origin_rank": 2.0,
+          "selected_rank": 2.0,
+          "group_ranks": [
+            2.0
+          ],
+          "selected_alert": false,
+          "matching_member_alert_ranks": []
+        }
+      ]
+    },
+    {
+      "tic": "377293776",
+      "frozen_reference": {
+        "name": "1450.01",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 2.0439268,
+        "epoch_btjd": 2662.3355740001425,
+        "duration_hours": 1.008937
+      },
+      "frozen_outcome": {
+        "matching_ranks": [
+          1.0
+        ],
+        "selected_alert_ranks": []
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-1450 A b",
+        "tic_id": "TIC 377293776",
+        "default_flag": 1,
+        "pl_orbper": 2.0439274,
+        "pl_orbpererr1": 1e-06,
+        "pl_tranmid": 2458685.34221,
+        "pl_tranmiderr1": 0.00042,
+        "pl_trandur": 0.988,
+        "pl_refname": "<a refstr=BRADY_ET_AL_2024 href=https://ui.adsabs.harvard.edu/abs/2024AJ....168...67B/abstract target=ref>Brady et al. 2024</a>"
+      },
+      "published_reference": {
+        "name": "1450.01",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 2.0439274,
+        "epoch_btjd": 1685.3422099999152,
+        "duration_hours": 1.008937
+      },
+      "published_outcome": {
+        "matching_ranks": [
+          1.0
+        ],
+        "selected_alert_ranks": []
+      },
+      "matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 1.0,
+          "group_ranks": [
+            1.0
+          ],
+          "selected_alert": false
+        }
+      ],
+      "published_matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 1.0,
+          "group_ranks": [
+            1.0
+          ],
+          "selected_alert": false,
+          "matching_member_alert_ranks": []
+        }
+      ]
+    },
+    {
+      "tic": "353459965",
+      "frozen_reference": {
+        "name": "6049.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 10.8614911,
+        "epoch_btjd": 2918.2006500000134,
+        "duration_hours": 5.5511467
+      },
+      "frozen_outcome": {
+        "matching_ranks": [
+          1.0,
+          5.0,
+          6.0,
+          7.0
+        ],
+        "selected_alert_ranks": [
+          6.0
+        ]
+      },
+      "state": "missing_published_epoch",
+      "matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 6.0,
+          "group_ranks": [
+            1.0,
+            5.0,
+            6.0,
+            7.0
+          ],
+          "selected_alert": true
+        }
+      ]
+    },
+    {
+      "tic": "53728859",
+      "frozen_reference": {
+        "name": "6013.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 3.2573898,
+        "epoch_btjd": 2853.922559999861,
+        "duration_hours": 3.1400826
+      },
+      "frozen_outcome": {
+        "matching_ranks": [
+          1.0,
+          4.0,
+          9.0
+        ],
+        "selected_alert_ranks": [
+          1.0
+        ]
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HAT-P-28 b",
+        "tic_id": "TIC 53728859",
+        "default_flag": 1,
+        "pl_orbper": 3.257215,
+        "pl_orbpererr1": 7e-06,
+        "pl_tranmid": 2455417.59832,
+        "pl_tranmiderr1": 0.00053,
+        "pl_trandur": 3.2184,
+        "pl_refname": "<a refstr=BUCHHAVE_ET_AL__2011 href=https://ui.adsabs.harvard.edu/abs/2011arXiv1103.1813B/abstract target=ref> Buchhave et al. 2011 </a>"
+      },
+      "published_reference": {
+        "name": "6013.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 3.257215,
+        "epoch_btjd": -1582.4016800001264,
+        "duration_hours": 3.1400826
+      },
+      "published_outcome": {
+        "matching_ranks": [
+          1.0,
+          4.0,
+          9.0
+        ],
+        "selected_alert_ranks": [
+          1.0
+        ]
+      },
+      "matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 1.0,
+          "group_ranks": [
+            1.0,
+            4.0,
+            9.0
+          ],
+          "selected_alert": true
+        }
+      ],
+      "published_matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 1.0,
+          "group_ranks": [
+            1.0,
+            4.0,
+            9.0
+          ],
+          "selected_alert": true,
+          "matching_member_alert_ranks": [
+            1.0,
+            4.0,
+            9.0
+          ]
+        }
+      ]
+    },
+    {
+      "tic": "424435940",
+      "frozen_reference": {
+        "name": "1627.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 5.0172146,
+        "epoch_btjd": 2393.3752480000257,
+        "duration_hours": 3.7363301
+      },
+      "frozen_outcome": {
+        "matching_ranks": [
+          1.0,
+          5.0
+        ],
+        "selected_alert_ranks": [
+          1.0
+        ]
+      },
+      "state": "missing_published_epoch",
+      "matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 1.0,
+          "group_ranks": [
+            1.0,
+            5.0
+          ],
+          "selected_alert": true
+        }
+      ]
+    },
+    {
+      "tic": "81247740",
+      "frozen_reference": {
+        "name": "1855.01",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 1.3641482,
+        "epoch_btjd": 2690.6378419999965,
+        "duration_hours": 0.952
+      },
+      "frozen_outcome": {
+        "matching_ranks": [
+          1.0,
+          6.0,
+          7.0
+        ],
+        "selected_alert_ranks": [
+          1.0
+        ]
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-1855 b",
+        "tic_id": "TIC 81247740",
+        "default_flag": 1,
+        "pl_orbper": 1.36414864,
+        "pl_orbpererr1": 5.1e-07,
+        "pl_tranmid": 2459243.19743,
+        "pl_tranmiderr1": 0.00029,
+        "pl_trandur": 1.194,
+        "pl_refname": "<a refstr=SCHULTE_ET_AL__2024 href=https://ui.adsabs.harvard.edu/abs/2024AJ....168...32S/abstract target=ref>Schulte et al. 2024</a>"
+      },
+      "published_reference": {
+        "name": "1855.01",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 1.36414864,
+        "epoch_btjd": 2243.197430000175,
+        "duration_hours": 0.952
+      },
+      "published_outcome": {
+        "matching_ranks": [
+          1.0,
+          6.0,
+          7.0
+        ],
+        "selected_alert_ranks": [
+          1.0
+        ]
+      },
+      "matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 1.0,
+          "group_ranks": [
+            1.0,
+            6.0,
+            7.0
+          ],
+          "selected_alert": true
+        }
+      ],
+      "published_matching_group_representatives": [
+        {
+          "origin_rank": 1.0,
+          "selected_rank": 1.0,
+          "group_ranks": [
+            1.0,
+            6.0,
+            7.0
+          ],
+          "selected_alert": true,
+          "matching_member_alert_ranks": [
+            1.0,
+            6.0,
+            7.0
+          ]
+        }
+      ]
+    },
+    {
+      "tic": "237232044",
+      "frozen_reference": {
+        "name": "1443.01",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 23.5407467,
+        "epoch_btjd": 3623.58454099996,
+        "duration_hours": 4.025
+      },
+      "frozen_outcome": {
+        "matching_ranks": [],
+        "selected_alert_ranks": []
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-1443 b",
+        "tic_id": "TIC 237232044",
+        "default_flag": 1,
+        "pl_orbper": 23.540678,
+        "pl_orbpererr1": 5.8e-05,
+        "pl_tranmid": 2458693.25,
+        "pl_tranmiderr1": 0.05,
+        "pl_trandur": 4.260461,
+        "pl_refname": "<a refstr=POLANSKI_ET_AL__2024 href=https://ui.adsabs.harvard.edu/abs/2024ApJS..272...32P/abstract target=ref>Polanski et al. 2024</a>"
+      },
+      "published_reference": {
+        "name": "1443.01",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 23.540678,
+        "epoch_btjd": 1693.25,
+        "duration_hours": 4.025
+      },
+      "published_outcome": {
+        "matching_ranks": [],
+        "selected_alert_ranks": []
+      },
+      "matching_group_representatives": [],
+      "published_matching_group_representatives": []
+    }
+  ],
+  "sha256": {
+    "plan.json": "eead9cccbfeeda3f5773d96a5dba6f9d9dc501d6ad166b8ec0d67ca57767fa89",
+    "published-defaults.json": "096aaf02d7f1843c851dcfdca4b8c508dd4b8188586d298065fd5a6bd98f7107"
+  },
+  "auditor_sha256": "02f22c0e259d4b91c470f0c516bfae5a784353e3a23e4818793d6a0d0f9463d6"
+}

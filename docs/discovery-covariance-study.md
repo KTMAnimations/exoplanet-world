@@ -876,3 +876,45 @@ raw outputs, hashes, execution receipts and runner code. No production review
 change is justified by this experiment. The narrow rule remains experimental;
 further work should target the larger search/coverage losses rather than
 expanding this panel to find a favourable rescue outcome.
+
+### Loss audit distinguishes coverage, reference timing and review decisions
+
+The [published-timing sensitivity audit](discovery-rescue-timing-audit.json)
+checks all 16 positive references against unique NASA Planetary Systems default
+rows matched by TIC and period within 1%. Original durations and unresolved
+identities remain unchanged. This is a separate sensitivity analysis, not a
+replacement for the frozen panel score. Matching detections change from 11 to
+12 across all 16 references; matching selected alerts remain 9. No search was
+rerun and no classifier threshold changed.
+
+| Reference | Observed failure or limitation |
+| --- | --- |
+| TOI 1338.01 | 95.174-day period exceeds the 15-day search; zero covered events in the selected sector. |
+| TOI 1443.01 | 23.541-day period exceeds the search; one covered event. |
+| TOI 1630.01 | Period is in range, but only one covered event; periodic recovery is unscorable. |
+| TOI 6970.01 | Near-period hypotheses around 11.690 d fail the frozen 11.714 d identity tolerance; native non-unique/bad-fit concerns and model veto remain. No unique NASA default TIC match was available. |
+| TOI 1422.01 | Published timing matches already-alerted group members, but not the group's selected representative. |
+| TOI 2014.01 / HAT-P-67 b | Detected; native large-radius and secondary concerns, then model veto. Native radius estimate is 23.59 Earth radii against a 22-Earth-radius check threshold. |
+| TOI 1450.01 | Detected; native weak/non-unique/fit-consistency concerns. |
+
+For TOI-1422, selected rank 4 has P=12.962232 d while alerted members 10, 12
+and 14 have P≈12.990169 d. The latter match the default published timing;
+rank 4 does not. The existing selector prefers stronger native status but
+breaks equal-status ties by input order, so this is not simply absence of an
+alert. The receipt explicitly records the selected rank, matching members and
+their alert flags without counting group membership as strict timing recovery.
+
+The [TOI-1422 follow-up paper](https://arxiv.org/abs/2511.11492) reports timing
+variations up to five hours and includes the panel's sector 84. The
+[TOI-1450 discovery paper](https://arxiv.org/abs/2405.10400) describes a binary
+host with a roughly 2.01-day photometric rotation signal alongside the
+2.04-day planet. These support investigating timing and variability explicitly;
+they do not justify changing labels or declaring the stored fits correct.
+
+The [audit replay](discovery-rescue-timing-replay.tar.gz) includes the exact
+NASA TAP query, response hash, all returned defaults and the audit script.
+Three existing timing-audit tests pass. The script now reports its actual
+reference count instead of the original panel's hard-coded 13 and records
+published-timing group membership separately. Next, representative selection
+can be evaluated on cached panels without changing any event-group alert
+decision; changing detection thresholds is not required to test that issue.
