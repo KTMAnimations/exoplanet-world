@@ -18,6 +18,8 @@
 /* One signal per screen: evidence first, decision keys beside the buttons. */
 .review { display: grid; gap: 14px; margin-top: 8px; }
 .review > * { min-width: 0; }  /* a wide table scrolls instead of widening the screen */
+.reviewBody { display: grid; gap: 14px; }
+.reviewBody > * { min-width: 0; }
 .reviewHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .reviewHead :global(.text-button), .actions :global(.text-button) { display: inline-flex; align-items: center; gap: 6px; }
 .reviewTitle { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
@@ -46,7 +48,7 @@
 .compact .timeline { grid-column: auto; }
 .compact.single { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 2fr); }
 .compact .canvas, .compact .transit .canvas, .compact .timeline .canvas { flex: none; height: 130px; min-height: 0; }
-@media (max-width: 1080px) { .compact { grid-template-columns: repeat(3, minmax(0, 1fr)); } .compact.single { grid-template-columns: repeat(2, minmax(0, 1fr)); } .compact .timeline { grid-column: 1 / -1; } }
+@container (max-width: 700px) { .compact { grid-template-columns: repeat(3, minmax(0, 1fr)); } .compact.single { grid-template-columns: repeat(2, minmax(0, 1fr)); } .compact .timeline { grid-column: 1 / -1; } }
 .grid { stroke: #e3e8e6; stroke-dasharray: 3 3; }
 .window { fill: var(--green-pale); }
 .raw { fill: #9aa5a0; opacity: .5; }
@@ -83,3 +85,20 @@
   .actions kbd { display: none; }
   .steps { margin-left: 0; }
 }
+/* The guide beside a review on wide screens, above it otherwise. */
+.withGuide { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 32%); gap: 16px; align-items: start; }
+.withGuide > :first-child { min-width: 0; }
+.guideSide { position: sticky; top: calc(var(--site-header-height) + 12px); max-height: calc(100vh - var(--site-header-height) - 24px); overflow-y: auto; overscroll-behavior: contain; }
+@media (max-width: 1100px) {
+  .withGuide { grid-template-columns: minmax(0, 1fr); }
+  .guideSide { position: static; max-height: none; order: -1; }
+}
+/* Example panels in a narrow guide: two small plots a row, the sector below. */
+@container (max-width: 520px) {
+  .compact, .compact.single { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .compact .timeline { grid-column: 1 / -1; }
+  .compact .canvas, .compact .transit .canvas, .compact .timeline .canvas { height: 96px; }
+  .compact:not(.single) .transit { grid-row: span 2; }
+  .compact:not(.single) .transit .canvas { flex: 1; height: auto; min-height: 96px; }
+}
+

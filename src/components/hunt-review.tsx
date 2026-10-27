@@ -180,11 +180,15 @@ export function HuntReview({ initial, start, hasMore, campaign, hidden, onExit }
       <FieldGuideButton open={guideOpen} onToggle={toggleGuide} />
       <span>{Math.min(index + 1, queue.length)} of {queue.length}{more ? "+" : ""}</span>
     </div>
-    {guideOpen && <FieldGuide screen="dips" />}
-    {error && <p className={styles.error} role="alert">{error}</p>}
-    {current ? <DipReview dip={current} detail={detail} busy={busy} dismissing={dismissing} first={index === 0}
-      onDecide={(action, reason) => void decide(action, reason)} onDismissing={setDismissing} onStep={step} />
-      : <p className={styles.empty}>{more ? <LoaderCircle size={18} className="spin" /> : <>All dips here are reviewed. <button className="text-button" onClick={onExit}>Back to list</button></>}</p>}
+    <div className={guideOpen ? local.withGuide : undefined}>
+      <div className={local.reviewBody}>
+        {error && <p className={styles.error} role="alert">{error}</p>}
+        {current ? <DipReview dip={current} detail={detail} busy={busy} dismissing={dismissing} first={index === 0}
+          onDecide={(action, reason) => void decide(action, reason)} onDismissing={setDismissing} onStep={step} />
+          : <p className={styles.empty}>{more ? <LoaderCircle size={18} className="spin" /> : <>All dips here are reviewed. <button className="text-button" onClick={onExit}>Back to list</button></>}</p>}
+      </div>
+      {guideOpen && <aside className={local.guideSide}><FieldGuide screen="dips" /></aside>}
+    </div>
   </div>;
 }
 

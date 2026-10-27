@@ -121,8 +121,8 @@ white-noise expectation, at least 1. β ≥ 1.5 is shown beside the SNR.
 
 "What to look for" takes one decision at a time: Planet-like, Eclipsing binary,
 Variability, Systematics or Nearby source. For each, it says what the decision looks
-like in each review panel (`src/lib/second-look-guide.ts`). It then shows two to four
-real examples, each drawn with the review's own four panels and its "Against a
+like in each review panel (`src/lib/second-look-guide.ts`). It then steps through two to
+four real examples, one at a time, each drawn with the review's own four panels and its "Against a
 planet" line:
 
 | Decision | Examples |
@@ -143,7 +143,9 @@ archive has a size limit. The file also carries the worker's labels for the
 examples' tags, so Survey, which has no Second look status, shows the same flags.
 
 The Dips review has its own guide, laid out the same way (see [hunt.md](hunt.md)).
-The guide is open until a reviewer hides it.
+The guide is open until a reviewer hides it. On screens over 1100 px it sits in a column
+beside the review and stays in view while scrolling, so its example panels can be
+compared with the signal's; on narrower screens it sits above the review.
 
 "Against a planet" lists what argues against each signal (`secondLookFlags`). Curve
 significances are divided by β and use the survey's 3σ:

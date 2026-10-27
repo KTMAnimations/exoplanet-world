@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { BookOpen, LoaderCircle } from "lucide-react";
+import { BookOpen, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
 import { DIPS_EXAMPLES_URL, DIPS_PANELS, dipsCases, guideFigures, type DipsExample, type DipsExamples } from "@/lib/dips-guide";
 import { GUIDE_EXAMPLES_URL, GUIDE_PANELS, guideCases, type GuideExample, type GuideExamples } from "@/lib/second-look-guide";
 import { secondLookFlags } from "@/lib/second-look";
@@ -36,11 +36,13 @@ export function FieldGuide({ screen }: { screen: Screen }) {
 
 type Case = { id: string; name: string; decision: string; panels: readonly string[]; note?: string };
 
-/** Examples load when the guide opens; tests pass them in. */
+/** Examples load when the guide opens; tests pass them in. One example shows at a time,
+ * so the guide fits beside the signal under review. */
 function CaseGuide<Example extends { id: string }, Data extends { cases: Record<string, Example[]> }>({ cases, panels, url, initial, skip, children }: {
   cases: Case[]; panels: readonly string[]; url: string; initial?: Data; skip: string; children: (example: Example, data: Data) => ReactNode;
 }) {
   const [chosen, setChosen] = useState(cases[0].id);
+  const [shown, setShown] = useState(0);
   const [data, setData] = useState<Data | null>(initial ?? null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -52,12 +54,21 @@ function CaseGuide<Example extends { id: string }, Data extends { cases: Record<
     return () => { live = false; };
   }, [url, initial, attempt]);
   const current = cases.find(item => item.id === chosen) ?? cases[0];
+  const examples = data?.cases[chosen] ?? [];
+  const index = examples.length ? shown % examples.length : 0;
   return <section className={guide.guide} aria-label="What to look for">
     <div className={`record-tabs ${guide.cases}`} aria-label="Decision">{cases.map(item =>
-      <button key={item.id} className={item.id === chosen ? "active" : ""} aria-pressed={item.id === chosen} onClick={() => setChosen(item.id)}>{item.name}</button>)}</div>
+      <button key={item.id} className={item.id === chosen ? "active" : ""} aria-pressed={item.id === chosen} onClick={() => { setChosen(item.id); setShown(0); }}>{item.name}</button>)}</div>
     <p className={guide.note}><strong>{current.name}</strong> · {current.decision}{current.note && `. ${current.note}`}</p>
-    <dl className={guide.look}>{panels.map((panel, index) => <div key={panel}><dt>{panel}</dt><dd>{current.panels[index]}</dd></div>)}</dl>
-    {data ? data.cases[chosen].map(example => <div key={example.id} className={guide.case}>{children(example, data)}</div>)
+    <dl className={guide.look}>{panels.map((panel, panelIndex) => <div key={panel}><dt>{panel}</dt><dd>{current.panels[panelIndex]}</dd></div>)}</dl>
+    {data ? examples.length > 0 && <div className={guide.case}>
+      {examples.length > 1 && <div className={guide.step}>
+        <button className="text-button" aria-label="Previous example" onClick={() => setShown(index + examples.length - 1)}><ChevronLeft size={15} /></button>
+        <span>Example {index + 1} of {examples.length}</span>
+        <button className="text-button" aria-label="Next example" onClick={() => setShown(index + 1)}><ChevronRight size={15} /></button>
+      </div>}
+      {children(examples[index], data)}
+    </div>
       : failed ? <p className={guide.note} role="alert">Examples unavailable. <button className="text-button" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>Retry</button></p>
         : <p className={guide.note} role="status"><LoaderCircle className="spin" size={14} /> Loading examples…</p>}
     <p className={guide.note}>{skip}</p>

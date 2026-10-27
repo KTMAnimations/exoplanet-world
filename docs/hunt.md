@@ -67,8 +67,8 @@ then pairs with the fewest flags and strongest dips, without overlap.
 Review order: clean trains, clean pairs, clean single dips, then anything flagged.
 The review's "What to look for" guide takes one decision at a time: Transit (Keep),
 Eclipsing binary, Variability or Systematics. For each, it says what the decision
-looks like in each review panel (`src/lib/dips-guide.ts`). It then shows three real
-examples drawn with the review's own panels and flags:
+looks like in each review panel (`src/lib/dips-guide.ts`). It then steps through three
+real examples, one at a time, drawn with the review's own panels and flags:
 
 | Decision | Examples |
 |---|---|

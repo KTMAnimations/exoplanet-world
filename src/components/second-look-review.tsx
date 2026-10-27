@@ -134,12 +134,16 @@ export function SecondLookReview({ initial, start, hasMore, tag, hidden, rules, 
       <FieldGuideButton open={guideOpen} onToggle={toggleGuide} />
       <span>{position}</span>
     </div>
-    {guideOpen && <FieldGuide screen="secondLook" />}
-    {error && <p className={styles.error} role="alert">{error}</p>}
-    {current ? <SignalReview signal={current} curve={curves[current.id] ?? null} rules={rules} busy={busy} dismissing={dismissing}
-      first={index === 0} onDecide={(action, reason) => void decide(action, reason)} onDismissing={setDismissing}
-      onStep={step} onStatistics={() => void loadStatistics()} />
-      : <p className={styles.empty}>{more ? <LoaderCircle size={18} className="spin" /> : <>All signals with these filters are reviewed. <button className="text-button" onClick={onExit}>Back to list</button></>}</p>}
+    <div className={guideOpen ? local.withGuide : undefined}>
+      <div className={local.reviewBody}>
+        {error && <p className={styles.error} role="alert">{error}</p>}
+        {current ? <SignalReview signal={current} curve={curves[current.id] ?? null} rules={rules} busy={busy} dismissing={dismissing}
+          first={index === 0} onDecide={(action, reason) => void decide(action, reason)} onDismissing={setDismissing}
+          onStep={step} onStatistics={() => void loadStatistics()} />
+          : <p className={styles.empty}>{more ? <LoaderCircle size={18} className="spin" /> : <>All signals with these filters are reviewed. <button className="text-button" onClick={onExit}>Back to list</button></>}</p>}
+      </div>
+      {guideOpen && <aside className={local.guideSide}><FieldGuide screen="secondLook" /></aside>}
+    </div>
   </div>;
 }
 

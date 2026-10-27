@@ -249,7 +249,8 @@ test("the field guide shows each Second look and Dips decision in every review p
   assert.deepEqual([...second.matchAll(/<dt>(.*?)<\/dt><dd>(.*?)<\/dd>/g)].map(match => match[1]), ["Transit", "Odd · Even", "Phase 0.5", "Sectors"]);
   assert.match(second, /<strong>TOI-191\.01<\/strong> · Known planet · 8\.16 d/);
   const titles = [...second.matchAll(/<figcaption><strong>(.*?)<\/strong>/g)].map(match => match[1].replace(/<[^>]+>/g, "").replace(/ [0-9, –]+$/, ""));
-  assert.deepEqual(titles, Array(3).fill(["Transit", "Odd · Even", "Phase 0.5", "Sectors"]).flat(), "Every example shows all four review panels");
+  assert.deepEqual(titles, ["Transit", "Odd · Even", "Phase 0.5", "Sectors"], "An example shows all four review panels");
+  assert.match(second, /Example 1 of 3/, "One example at a time, so the guide fits beside the review");
   assert.match(second, /No flags against a planet\./);
   assert.doesNotMatch(second, /PDCSAP|SAP/, "Second look never shows SAP flux");
   for (const item of secondLookGuideLib.guideCases) {
@@ -269,7 +270,9 @@ test("the field guide shows each Second look and Dips decision in every review p
   assert.deepEqual(nearby.slice(0, 2).map(flags => flags.filter(flag => !/^(Centroid offset|TOI nearby):/.test(flag))), [[], []],
     "The first nearby sources look like planets; only their tag shows otherwise");
   const tagged = { ...examples, cases: { ...examples.cases, planet: examples.cases.nearby } };  // the first tab, with tagged examples
-  assert.match(renderToStaticMarkup(React.createElement(guide.SecondLookGuide, { initial: tagged })), /Centroid offset: the light centre moves over 7\.5″ during the dip \(3σ\), so a nearby star may cause it/);
+  const first = renderToStaticMarkup(React.createElement(guide.SecondLookGuide, { initial: tagged }));
+  assert.ok(first.includes(nearby[0].find(flag => /^(Centroid offset|TOI nearby):/.test(flag)).replaceAll("'", "&#x27;")), "The example shows its tag's plain description");
+  assert.match(rules.get("offset").description, /^The light centre moves over 7\.5″ during the dip \(3σ\), so a nearby star may cause it\.$/);
 
   const dipsExamples = JSON.parse(readFileSync(new URL("../public/guides/dips-examples.json", import.meta.url), "utf8"));
   const dips = renderToStaticMarkup(React.createElement(guide.DipsGuide, { initial: dipsExamples }));
@@ -281,7 +284,7 @@ test("the field guide shows each Second look and Dips decision in every review p
   assert.match(dips, /Not sure\? Skip\./);
   assert.doesNotMatch(dips, /Nearby source/, "Dips has no nearby-source decision");
   const dipTitles = [...dips.matchAll(/<figcaption><strong>(.*?)<\/strong>/g)].map(match => match[1].replace(/<[^>]+>/g, "").replace(/ [0-9.]+ d$| [0-9]+$/, ""));
-  assert.deepEqual(dipTitles, Array(3).fill(["Dip", "Folded at", "PDCSAP · SAP", "Sector"]).flat(), "Every transit example shows the review's panels");
+  assert.deepEqual(dipTitles, ["Dip", "Folded at", "PDCSAP · SAP", "Sector"], "A transit example shows the review's panels");
   for (const item of dipsGuideLib.dipsCases) {
     const cases = dipsExamples.cases[item.id];
     assert.ok(cases.length >= 3, `${item.name} has several examples`);

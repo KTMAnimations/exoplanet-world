@@ -146,11 +146,15 @@ export function SurveyReview({ initial, start, onExit }: { initial: SurveyRow[];
       <FieldGuideButton open={guideOpen} onToggle={toggleGuide} />
       <span>{Math.min(index + 1, queue.length)} of {queue.length}</span>
     </div>
-    {guideOpen && <FieldGuide screen="secondLook" />}
-    {error && <p className={styles.error} role="alert">{error}</p>}
-    {current ? <SurveySignalReview row={current} curve={curves[surveyKey(current)] ?? null} busy={busy} dismissing={dismissing} first={index === 0}
-      onDecide={(action, reason) => void decide(action, reason)} onDismissing={setDismissing} onStep={step} />
-      : <p className={styles.empty}>All signals on this page are reviewed. <button className="text-button" onClick={onExit}>Back to list</button></p>}
+    <div className={guideOpen ? local.withGuide : undefined}>
+      <div className={local.reviewBody}>
+        {error && <p className={styles.error} role="alert">{error}</p>}
+        {current ? <SurveySignalReview row={current} curve={curves[surveyKey(current)] ?? null} busy={busy} dismissing={dismissing} first={index === 0}
+          onDecide={(action, reason) => void decide(action, reason)} onDismissing={setDismissing} onStep={step} />
+          : <p className={styles.empty}>All signals on this page are reviewed. <button className="text-button" onClick={onExit}>Back to list</button></p>}
+      </div>
+      {guideOpen && <aside className={local.guideSide}><FieldGuide screen="secondLook" /></aside>}
+    </div>
   </div>;
 }
 
