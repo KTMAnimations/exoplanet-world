@@ -119,17 +119,26 @@ SNR, odd/even and phase-0.5 significances are divided by a red-noise factor β
 (Pont et al. 2006): out-of-transit scatter binned to the duration, over its
 white-noise expectation, at least 1. β ≥ 1.5 is shown beside the SNR.
 
-"What to look for" shows what the queue holds most, each card titled like the review
-panel that shows it and drawn from a real review curve (`src/lib/second-look-guide.ts`).
-The cases come from the first 40 open signals on 27 Oct 2026. All 40 were untagged, and
-57 of the first 100 had three or four transits.
-- Transit, box-shaped dip (TIC 345897708): Investigate.
-- Transit, a wave (TIC 350559457): Variability.
-- Transit, a ramp or step (TIC 300295060): Systematics.
-- Odd · Even, only one dips (TIC 1740238, a dip in 1 of 3 transits): Systematics.
-  If both dip but to different depths: Eclipsing binary.
-- Phase 0.5, a second dip (TIC 55602946): Eclipsing binary.
-- Sectors, dips at gaps or edges (TIC 12435154): Systematics.
+"What to look for" takes one decision at a time: Planet-like, Eclipsing binary,
+Variability, Systematics or Nearby source. For each, it says what the decision looks
+like in each review panel (`src/lib/second-look-guide.ts`). It then shows two to four
+real examples, each drawn with the review's own four panels and its "Against a
+planet" line:
+
+| Decision | Examples |
+|---|---|
+| Planet-like | TOI-191.01 (known planet); TIC 345897708 and TIC 355095316 (from the queue) |
+| Eclipsing binary | V690 Pup; TIC 55602946; TOI-184.01 (TESS false positive) |
+| Variability | TIC 350559457 and TIC 410421717 (from the queue); TOI-796.01 (TESS false alarm) |
+| Systematics | TIC 300295060, TIC 1740238 and TIC 12435154 (from the queue); TOI-4341.01 (TESS false alarm) |
+| Nearby source | TOI-189.01 and TOI-1023.01 (TESS false positives with SPOC centroid offsets) |
+
+The queue examples come from the first 40 open signals on 27 Oct 2026. All 40 were
+untagged, and 57 of the first 100 had three or four transits.
+
+`scripts/build-second-look-guide.py` builds `public/guides/second-look-examples.json`
+from the saved review curves. The examples load when the guide opens. Sectors keeps up
+to four sectors with transits, each averaged to 200 points.
 
 The Dips review keeps its own decision examples (`src/lib/field-guide.ts`). The
 guide is open until a reviewer hides it.

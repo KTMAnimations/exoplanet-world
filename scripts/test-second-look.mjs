@@ -220,28 +220,42 @@ test("the open queue offers Start review; other tabs do not", () => {
   assert.match(dismissed, /<strong>TIC 101\.01<\/strong>/);
 });
 
-test("the field guide matches each screen: decisions on Dips, review panels on Second look", () => {
-  const guide = load("field-guide.tsx", { "@/lib/field-guide": fieldGuideLib, "@/lib/second-look-guide": secondLookGuideLib, "@/lib/hunt": huntLib, "./second-look-review": review() });
+test("the field guide shows Dips decisions, and each Second look decision in all four panels with real examples", () => {
+  const guide = load("field-guide.tsx", { "@/lib/field-guide": fieldGuideLib, "@/lib/second-look-guide": secondLookGuideLib, "@/lib/hunt": huntLib,
+    "@/lib/second-look": { secondLookFlags }, "./second-look-review": review() });
   const dips = renderToStaticMarkup(React.createElement(guide.FieldGuide, { screen: "dips" }));
-  const second = renderToStaticMarkup(React.createElement(guide.FieldGuide, { screen: "secondLook" }));
   for (const name of ["Transit", "Eclipsing binary", "Variability", "Systematics"]) assert.match(dips, new RegExp(`<strong>${name}</strong>`));
   assert.match(dips, /Transit<\/strong> · Keep/);
   assert.match(dips, /Eclipsing binary<\/strong> · Dismiss: Eclipse</);
   assert.match(dips, /TIC 37117064 · S107 · TOI-4706\.01/, "Examples name their real source");
   assert.doesNotMatch(dips, /Nearby source/, "Dips has no nearby-source decision");
   assert.match(dips, /Not sure\? Skip\./);
-  // Second look cards show what its queue holds most, each titled like the review panel that shows it.
-  const titles = [...second.matchAll(/<figcaption><strong>(.*?)<\/strong><span>(.*?)<\/span>/g)].map(match => [match[1].replace(/<[^>]+>/g, ""), match[2]]);
-  assert.deepEqual(titles, [["Transit", "TIC 345897708 · 21.1 d"], ["Transit", "TIC 350559457 · 0.57 d"], ["Transit", "TIC 300295060 · 84.8 d"],
-    ["Odd · Even", "TIC 1740238 · 44.2 d"], ["Phase 0.5", "TIC 55602946 · 4.94 d"], ["Sectors 2, 29, 69, 96", "TIC 12435154 · 6.71 d"]]);
-  for (const line of ["Box-shaped dip</strong> · Investigate", "A wave</strong> · Dismiss: Variability", "A ramp or step</strong> · Dismiss: Systematics",
-    "Only one dips</strong> · Dismiss: Systematics", "A second dip</strong> · Dismiss: Eclipsing binary", "Dips at gaps or edges</strong> · Dismiss: Systematics"]) assert.ok(second.includes(line), line);
-  assert.match(second, /Nearby source<\/strong> · Dismiss: Nearby source/);
-  assert.match(second, /No clear dip in Transit, or not sure\? Skip\./);
-  assert.doesNotMatch(second, /PDCSAP|SAP/, "Second look never shows SAP flux");
   for (const example of fieldGuideLib.fieldGuide) assert.ok(example.series.every(points => points.length > 50), `${example.id} has real data`);
-  for (const example of secondLookGuideLib.guidePanels) assert.ok(example.series.every(bins => bins.length > 50) && (example.transit ?? example.series[0]).length > 50, `${example.verdict} has real data`);
-  assert.ok(secondLookGuideLib.guideSectors.curve.timeline.every(part => part.points.length > 250 && part.transits.length > 0));
+  const loading = renderToStaticMarkup(React.createElement(guide.FieldGuide, { screen: "secondLook" }));
+  assert.match(loading, /Loading examples/, "Examples load only when the guide opens");
+  const examples = JSON.parse(readFileSync(new URL("../public/guides/second-look-examples.json", import.meta.url), "utf8"));
+  const rules = new Map([["offset", { kind: "flag", label: "Centroid offset", description: "Centroid over 7.5″ off at 3σ." }]]);
+  const second = renderToStaticMarkup(React.createElement(guide.SecondLookGuide, { rules, initial: examples }));
+  assert.deepEqual([...second.matchAll(/aria-pressed="(?:true|false)"[^>]*>([^<]+)</g)].map(match => match[1]),
+    ["Planet-like", "Eclipsing binary", "Variability", "Systematics", "Nearby source"]);
+  assert.match(second, /<strong>Planet-like<\/strong> · Investigate/);
+  assert.deepEqual([...second.matchAll(/<dt>(.*?)<\/dt><dd>(.*?)<\/dd>/g)].map(match => match[1]), ["Transit", "Odd · Even", "Phase 0.5", "Sectors"]);
+  assert.match(second, /<strong>TOI-191\.01<\/strong> · Known planet · 8\.16 d/);
+  const titles = [...second.matchAll(/<figcaption><strong>(.*?)<\/strong>/g)].map(match => match[1].replace(/<[^>]+>/g, "").replace(/ [0-9, –]+$/, ""));
+  assert.deepEqual(titles, Array(3).fill(["Transit", "Odd · Even", "Phase 0.5", "Sectors"]).flat(), "Every example shows all four review panels");
+  assert.match(second, /No flags against a planet\./);
+  assert.doesNotMatch(second, /PDCSAP|SAP/, "Second look never shows SAP flux");
+  for (const item of secondLookGuideLib.guideCases) {
+    const cases = examples.cases[item.id];
+    assert.ok(cases.length >= 2, `${item.name} has several examples`);
+    for (const example of cases) {
+      const curve = example.curve;
+      assert.ok(curve.transit.bins.length > 50 && curve.odd.length > 20 && curve.even.length > 20 && curve.secondary.length > 50, `${example.name} folds`);
+      assert.ok(curve.timeline.length >= 1 && curve.timeline.length <= 4 && curve.timeline.every(part => part.points.length > 50), `${example.name} sectors`);
+    }
+  }
+  const nearby = examples.cases.nearby.map(example => secondLookFlags(example.tags, rules, example.curve).join(" · "));
+  assert.ok(nearby.every(line => line.includes("Centroid offset: centroid over 7.5″ off at 3σ")), "Nearby-source examples carry SPOC's centroid flag");
   const button = renderToStaticMarkup(React.createElement(guide.FieldGuideButton, { open: false, onToggle() {} }));
   assert.match(button, /aria-expanded="false"[^>]*>.*What to look for/);
 });

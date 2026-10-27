@@ -131,7 +131,7 @@ export function SecondLookReview({ initial, start, hasMore, tag, hidden, rules, 
       <FieldGuideButton open={guideOpen} onToggle={toggleGuide} />
       <span>{position}</span>
     </div>
-    {guideOpen && <FieldGuide screen="secondLook" />}
+    {guideOpen && <FieldGuide screen="secondLook" rules={rules} />}
     {error && <p className={styles.error} role="alert">{error}</p>}
     {current ? <SignalReview signal={current} curve={curves[current.id] ?? null} rules={rules} busy={busy} dismissing={dismissing}
       first={index === 0} onDecide={(action, reason) => void decide(action, reason)} onDismissing={setDismissing}
@@ -223,13 +223,14 @@ export function useCanvas() {
   return [ref, frame] as const;
 }
 
-function CurvePlots({ curve }: { curve: ReviewCurve }) {
+/** The four review panels; compact puts them in one shorter row for the guide. */
+export function CurvePlots({ curve, compact }: { curve: ReviewCurve; compact?: boolean }) {
   const range = useMemo(() => foldRange(curve), [curve]);
   const { period_days: period, duration_hours: hours, duration_assumed: assumed } = curve.ephemeris;
   const half = Math.min(period * 12, hours * 3);
   const m = curve.measured;
   const sectors = sectorList(curve.sectors.map(sector => sector.sector));
-  return <div className={local.plots}>
+  return <div className={`${local.plots} ${compact ? local.compact : ""}`}>
     <Fold className={local.transit} title="Transit" note={[m.snr != null ? `SNR ${Math.round(m.snr)}` : "", m.red_noise != null && m.red_noise >= 1.5 ? `β ${m.red_noise.toFixed(1)}` : "", assumed ? "Duration assumed" : ""].filter(Boolean).join(" · ")}
       series={[{ bins: curve.transit.bins, points: curve.transit.points }]} half={half} hours={hours} range={range} label="Hours from mid-transit" />
     <Fold title={<><span className={local.oddKey}>Odd</span> · <span className={local.evenKey}>Even</span></>} note={`${sigma(m.odd_even_sigma)} apart`}

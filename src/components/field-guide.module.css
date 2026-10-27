@@ -5,8 +5,11 @@
 .example p strong { color: var(--ink); }
 .example figure { min-height: 0; }
 .examples .example figure > div { flex: none; height: 140px; min-height: 0; }
-.panels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.look { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0; font-size: 12px; line-height: 1.5; }
+.look dt { color: var(--ink); font-weight: 600; }
+.look dd { margin: 0; color: var(--muted); }
+.case { display: grid; gap: 4px; padding-top: 10px; border-top: 1px solid var(--line); }
 .note { margin: 0; font-size: 12px; color: var(--muted); }
 .note strong { color: var(--ink); }
-@media (max-width: 1080px) { .examples { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1080px) { .examples, .look { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .examples { grid-template-columns: 1fr; } }
