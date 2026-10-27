@@ -116,6 +116,42 @@ export function timelinePlot(curve: TimelineCurve, frame: Frame) {
   };
 }
 
+/** A transit without its dip: consistent with none and well below the folded depth, with errors
+ * scaled by the red-noise factor. The same test raises "No dip at N of M transits". */
+export function missingDip(event: { depth_ppm: number; error_ppm: number }, foldPpm: number, beta: number) {
+  return event.error_ppm > 0 && event.depth_ppm < event.error_ppm * beta && foldPpm - event.depth_ppm > 3 * event.error_ppm * beta;
+}
+
+/** Each transit's own depth, drawn as a flux drop with its error, against the folded depth.
+ * Transits run left to right in time, evenly spaced, labelled by sector. */
+export function eventsPlot(curve: Pick<ReviewCurve, "events" | "measured" | "timeline">, frame: Frame) {
+  const events = [...(curve.events ?? [])].sort((a, b) => a.epoch - b.epoch);
+  const beta = Math.max(1, curve.measured.red_noise ?? 1), fold = curve.measured.depth_ppm ?? 0;
+  const drops = events.flatMap(event => [-event.depth_ppm - event.error_ppm * beta, -event.depth_ppm + event.error_ppm * beta]).concat([0, -fold]);
+  const pad = Math.max((Math.max(...drops) - Math.min(...drops)) * .08, 20);
+  const range: [number, number] = [Math.min(...drops) - pad, Math.max(...drops) + pad];
+  const unit = fluxUnit((range[1] - range[0]) / 1e6);
+  const step = (frame.width - frame.left - frame.right) / Math.max(events.length, 1);
+  const x = (index: number) => frame.left + (index + .5) * step;
+  const y = (ppm: number) => frame.top + (range[1] - ppm) / (range[1] - range[0]) * (frame.height - frame.top - frame.bottom);
+  const sectorOf = (epoch: number) => curve.timeline.reduce((best, part) => {
+    const gap = Math.max(part.points[0]?.[0] - epoch, epoch - part.points[part.points.length - 1]?.[0], 0);
+    return gap < best.gap ? { sector: part.sector, gap } : best;
+  }, { sector: 0, gap: Infinity }).sector;
+  const sectors = events.map(event => sectorOf(event.epoch));
+  const missing = events.map(event => missingDip(event, fold, beta));
+  const square = (index: number, ppm: number) => dots([[x(index), y(ppm)]], 4);
+  return {
+    points: events.map((event, index) => missing[index] ? "" : square(index, -event.depth_ppm)).join(""),
+    missingPoints: events.map((event, index) => missing[index] ? square(index, -event.depth_ppm) : "").join(""),
+    errors: events.map((event, index) => `M${coord(x(index))},${coord(y(-event.depth_ppm + event.error_ppm * beta))}V${coord(y(-event.depth_ppm - event.error_ppm * beta))}`).join(""),
+    fold: y(-fold), zero: y(0), missing: missing.filter(Boolean).length,
+    xLabels: sectors.flatMap((sector, index) => sector && sector !== sectors[index - 1] ? [{ position: x(index), label: `S${sector}` }] : []),
+    yTicks: ticks(range[0] / 1e6 * unit.scale, range[1] / 1e6 * unit.scale, 3).map(value => ({ position: y(value / unit.scale * 1e6), label: value === 0 ? "0" : value.toLocaleString("en-US", { maximumFractionDigits: unit.digits }) })),
+    unit: unit.label,
+  };
+}
+
 /** "45, 46, 72–74": consecutive sectors collapse into ranges. */
 export function sectorList(sectors: number[]) {
   const sorted = [...new Set(sectors)].sort((a, b) => a - b), parts: string[] = [];

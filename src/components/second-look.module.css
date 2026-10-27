@@ -43,12 +43,18 @@
 .transit { grid-row: span 2; }
 .single .transit { grid-row: auto; }
 .timeline { grid-column: 1 / -1; }
+/* Each transit sits beside the sectors, which keep the wide column. */
+.plots:has(.events) .timeline { grid-column: auto; }
+.events .canvas { flex: none; height: 130px; min-height: 0; }
+.foldLine { stroke: var(--green); stroke-width: 1.5; }
+.hollow { fill: white; stroke: #c4612f; stroke-width: 1.2; }
 .compact { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 2fr); gap: 8px; }
 .compact .transit { grid-row: auto; }
-.compact .timeline { grid-column: auto; }
+.compact .timeline { grid-column: auto; order: 1; }
+.compact:has(.events) { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 2fr); }
 .compact.single { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 2fr); }
-.compact .canvas, .compact .transit .canvas, .compact .timeline .canvas { flex: none; height: 130px; min-height: 0; }
-@container (max-width: 700px) { .compact { grid-template-columns: repeat(3, minmax(0, 1fr)); } .compact.single { grid-template-columns: repeat(2, minmax(0, 1fr)); } .compact .timeline { grid-column: 1 / -1; } }
+.compact .canvas, .compact .transit .canvas, .compact .timeline .canvas, .compact .events .canvas { flex: none; height: 130px; min-height: 0; }
+@container (max-width: 700px) { .compact { grid-template-columns: repeat(3, minmax(0, 1fr)); } .compact:has(.events) { grid-template-columns: repeat(4, minmax(0, 1fr)); } .compact.single { grid-template-columns: repeat(2, minmax(0, 1fr)); } .compact .timeline { grid-column: 1 / -1; } }
 .grid { stroke: #e3e8e6; stroke-dasharray: 3 3; }
 .window { fill: var(--green-pale); }
 .raw { fill: #9aa5a0; opacity: .5; }
@@ -95,9 +101,9 @@
 }
 /* Example panels in a narrow guide: two small plots a row, the sector below. */
 @container (max-width: 520px) {
-  .compact, .compact.single { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  .compact .timeline { grid-column: 1 / -1; }
-  .compact .canvas, .compact .transit .canvas, .compact .timeline .canvas { height: 96px; }
+  .compact, .compact.single, .compact:has(.events) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .compact .timeline, .compact .events { grid-column: 1 / -1; }
+  .compact .canvas, .compact .transit .canvas, .compact .timeline .canvas, .compact .events .canvas { height: 96px; }
   .compact:not(.single) .transit { grid-row: span 2; }
   .compact:not(.single) .transit .canvas { flex: 1; height: auto; min-height: 96px; }
 }

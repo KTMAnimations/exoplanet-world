@@ -113,7 +113,10 @@ Each screen folds TESS light curves at SPOC's period, epoch and duration, unchan
 first, then the most recent. Flux is quality-filtered corrected flux, detrended
 with a max(2 d, 6 × duration) window and the transits masked, then measured by the
 survey's `vet_signal`. Panels: transit, odd and even transits, phase 0.5 on the
-same flux scale, and each sector with its predicted transits marked. The shaded band
+same flux scale, each sector with its predicted transits marked, and each transit's own
+depth against the folded depth. A transit consistent with no dip and over 3σ (× β) short
+of the folded depth is drawn hollow; enough of them raise "No dip at N of M transits".
+The shaded band
 is SPOC's duration. A missing duration uses min(5% of the period, 6 h) and is labelled.
 SNR, odd/even and phase-0.5 significances are divided by a red-noise factor β
 (Pont et al. 2006): out-of-transit scatter binned to the duration, over its
@@ -122,7 +125,7 @@ white-noise expectation, at least 1. β ≥ 1.5 is shown beside the SNR.
 "What to look for" takes one decision at a time: Planet-like, Eclipsing binary,
 Variability, Systematics or Nearby source. For each, it says what the decision looks
 like in each review panel (`src/lib/second-look-guide.ts`). It then steps through two to
-four real examples, one at a time, each drawn with the review's own four panels and its "Against a
+four real examples, one at a time, each drawn with the review's own panels and its "Against a
 planet" line:
 
 | Decision | Examples |

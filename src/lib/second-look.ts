@@ -1,4 +1,4 @@
-import type { CatalogVariable, ReviewCurve } from "./review-curve.ts";
+import { missingDip, type CatalogVariable, type ReviewCurve } from "./review-curve.ts";
 
 export type SecondLookRule = { id: string; kind: "hide" | "flag" | "rescue"; label: string; description: string };
 export type SecondLookDecision = { decision: "investigate" | "dismiss"; reason: string | null; notes: string; investigation_id: string | null; updated_at: number };
@@ -52,7 +52,7 @@ export function secondLookFlags(tags: string[], rules: Map<string, { kind: strin
     // A transit lacks the dip when it is consistent with none and well below the folded depth.
     // With many transits, a few such outliers are expected, so a quarter must be missing.
     const beta = Math.max(1, m.red_noise ?? 1), fold = m.depth_ppm ?? 0, events = curve.events ?? [];
-    const missing = events.filter(e => e.error_ppm > 0 && e.depth_ppm < e.error_ppm * beta && fold - e.depth_ppm > 3 * e.error_ppm * beta).length;
+    const missing = events.filter(event => missingDip(event, fold, beta)).length;
     if (missing && missing >= (events.length <= 8 ? 1 : events.length / 4)) flags.push(`No dip at ${missing} of ${events.length} transits`);
     else if (m.odd_even_sigma != null && m.odd_even_sigma > 3) flags.push(`Odd and even depths differ (${Math.round(m.odd_even_sigma)}σ)`);
   }

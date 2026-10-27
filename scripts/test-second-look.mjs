@@ -246,10 +246,10 @@ test("the field guide shows each Second look and Dips decision in every review p
   assert.deepEqual([...second.matchAll(/aria-pressed="(?:true|false)"[^>]*>([^<]+)</g)].map(match => match[1]),
     ["Planet-like", "Eclipsing binary", "Variability", "Systematics", "Nearby source"]);
   assert.match(second, /<strong>Planet-like<\/strong> · Investigate/);
-  assert.deepEqual([...second.matchAll(/<dt>(.*?)<\/dt><dd>(.*?)<\/dd>/g)].map(match => match[1]), ["Transit", "Odd · Even", "Phase 0.5", "Sectors"]);
+  assert.deepEqual([...second.matchAll(/<dt>(.*?)<\/dt><dd>(.*?)<\/dd>/g)].map(match => match[1]), ["Transit", "Odd · Even", "Phase 0.5", "Sectors", "Each transit"]);
   assert.match(second, /<strong>TOI-191\.01<\/strong> · Known planet · 8\.16 d/);
   const titles = [...second.matchAll(/<figcaption><strong>(.*?)<\/strong>/g)].map(match => match[1].replace(/<[^>]+>/g, "").replace(/ [0-9, –]+$/, ""));
-  assert.deepEqual(titles, ["Transit", "Odd · Even", "Phase 0.5", "Sectors"], "An example shows all four review panels");
+  assert.deepEqual(titles, ["Transit", "Odd · Even", "Phase 0.5", "Sectors", "Each transit"], "An example shows every review panel");
   assert.match(second, /Example 1 of 3/, "One example at a time, so the guide fits beside the review");
   assert.match(second, /No flags against a planet\./);
   assert.doesNotMatch(second, /PDCSAP|SAP/, "Second look never shows SAP flux");
@@ -301,4 +301,15 @@ test("the field guide shows each Second look and Dips decision in every review p
   assert.deepEqual(dipsGuideLib.guideFigures(real).cutout.dip[0].map(value => Math.round(value * 1e3) / 1e3), [real.cutout.dip.start, 1 + real.cutout.dip.flux[0][0] / 1e5].map(value => Math.round(value * 1e3) / 1e3));
   const button = renderToStaticMarkup(React.createElement(guide.FieldGuideButton, { open: false, onToggle() {} }));
   assert.match(button, /aria-expanded="false"[^>]*>.*What to look for/);
+});
+
+test("each transit's depth is drawn against the folded depth, and transits without the dip stand out", () => {
+  const curve = { measured: { depth_ppm: 1000, red_noise: 1 }, timeline: [{ sector: 27, points: [[2036, 1], [2060, 1]], transits: [] }, { sector: 94, points: [[3860, 1], [3885, 1]], transits: [] }],
+    events: [{ epoch: 3870, depth_ppm: 3838, error_ppm: 75 }, { epoch: 2059, depth_ppm: -112, error_ppm: 61 }, { epoch: 2040, depth_ppm: 980, error_ppm: 60 }] };
+  const plot = curveLib.eventsPlot(curve, { width: 300, height: 130, left: 58, right: 12, top: 10, bottom: 30 });
+  assert.equal(plot.missing, 1, "The flat transit is the one without the dip");
+  assert.deepEqual(plot.xLabels.map(label => label.label), ["S27", "S94"], "Transits run in time order, labelled by sector");
+  assert.ok(plot.fold > plot.zero, "The folded depth is drawn below zero flux change");
+  assert.equal((plot.missingPoints.match(/M/g) ?? []).length, 1);
+  assert.equal(curveLib.missingDip({ depth_ppm: 980, error_ppm: 60 }, 1000, 1), false);
 });

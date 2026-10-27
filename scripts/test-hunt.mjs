@@ -118,3 +118,10 @@ test("the review screen states what was masked, the keys and the periods still p
   const alias = renderToStaticMarkup(React.createElement(GroupPeriods, { group: { ...group, kind: "train", best_transits: 4, best_period_days: 22.3032, known: ["TOI-4706.01"], known_ratio: { "TOI-4706.01": 33 } } }));
   assert.match(alias, /matches TOI-4706\.01, catalogued at 33 × this period/);
 });
+
+test("a train whose dips outlast any transit at its period says so", () => {
+  const train = { kind: "train", best_period_days: 3.8979, periods: [{ n: 1, period_days: 3.8979, duration_ratio: 1.75 }] };
+  assert.equal(hunt.longDips({ groups: [train] }), "Dips last 1.8× longer than any transit at this period could");
+  assert.equal(hunt.longDips({ groups: [{ ...train, periods: [{ ...train.periods[0], duration_ratio: 1.05 }] }] }), null);
+  assert.equal(hunt.longDips({ groups: [{ ...train, kind: "pair" }] }), null, "A pair has no single period");
+});

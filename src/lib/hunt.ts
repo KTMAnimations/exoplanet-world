@@ -49,6 +49,14 @@ export function dipName(dip: Pick<HuntDip, "tic" | "mid_btjd">) {
   return `TIC ${dip.tic} · BTJD ${dip.mid_btjd.toFixed(3)}`;
 }
 
+/** A train whose dips outlast any central transit around this star at its period: a sign of an
+ * eclipsing binary, a larger star than catalogued, or another period. The period table's "Long". */
+export function longDips(detail: Pick<HuntDetail, "groups">) {
+  const group = detail.groups.find(item => item.kind === "train");
+  const ratio = group?.periods.find(period => Math.abs(period.period_days - group.best_period_days) < 1e-6)?.duration_ratio;
+  return ratio != null && ratio > 1.1 ? `Dips last ${ratio.toFixed(1)}× longer than any transit at this period could` : null;
+}
+
 /** What was removed before searching: catalogued transits and a binary's eclipses. */
 export function maskedText(detail: Pick<HuntDetail, "masked" | "binary" | "unmasked">) {
   const named = (item: { name: string; period_days: number | null }) => `${item.name}${item.period_days ? ` (${item.period_days.toFixed(4)} d)` : ""}`;

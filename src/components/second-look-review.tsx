@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ArrowLeft, ArrowUpRight, LoaderCircle, Search, Undo2 } from "lucide-react";
 import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/discovery-client";
 import { secondLookDepth, secondLookFlag, secondLookFlags, secondLookReasons, variableText, type SecondLookSignal } from "@/lib/second-look";
-import { foldPlot, foldRange, parseCurve, sectorList, sigma, timelinePlot, type CurveBin, type CurveState, type Frame, type ReviewCurve, type TimelineCurve } from "@/lib/review-curve";
+import { eventsPlot, foldPlot, foldRange, parseCurve, sectorList, sigma, timelinePlot, type CurveBin, type CurveState, type Frame, type ReviewCurve, type TimelineCurve } from "@/lib/review-curve";
 import { FieldGuide, FieldGuideButton, useFieldGuide } from "./field-guide";
 import { rememberReview } from "@/lib/review-url";
 import styles from "./discovery.module.css";
@@ -239,7 +239,7 @@ export function useCanvas() {
   return [ref, frame] as const;
 }
 
-/** The four review panels; compact puts them in one shorter row for the guide. */
+/** The review panels; compact puts them in one shorter row for the guide. */
 export function CurvePlots({ curve, compact }: { curve: ReviewCurve; compact?: boolean }) {
   const range = useMemo(() => foldRange(curve), [curve]);
   const { period_days: period, duration_hours: hours, duration_assumed: assumed } = curve.ephemeris;
@@ -254,7 +254,28 @@ export function CurvePlots({ curve, compact }: { curve: ReviewCurve; compact?: b
     <Fold title="Phase 0.5" note={m.secondary_sigma != null && m.secondary_sigma <= 0 ? "No dip" : sigma(m.secondary_sigma)} series={[{ bins: curve.secondary }]} half={half} hours={hours} range={range} label="Hours from phase 0.5" />
     <Timeline curve={curve} title={`Sector${curve.sectors.length === 1 ? "" : "s"} ${sectors}`}
       note={`${m.transits} transit${m.transits === 1 ? "" : "s"}${curve.skipped.length ? ` · ${sectorList(curve.skipped.map(s => s.sector))} unusable` : ""}`} />
+    {!!curve.events?.length && <EachTransit curve={curve} />}
   </div>;
+}
+
+/** Each transit's own depth against the folded one (green line): a planet's all sit on it,
+ * while one deep transit among flat ones points to a single event or a systematic. */
+export function EachTransit({ curve }: { curve: ReviewCurve }) {
+  const [ref, frame] = useCanvas();
+  const plot = useMemo(() => frame && eventsPlot(curve, { ...frame, bottom: 30 }), [curve, frame]);
+  const count = curve.events?.length ?? 0;
+  return <figure className={`${local.plot} ${local.events}`}>
+    <figcaption><strong>Each transit</strong><span>{count} in these sectors · line: folded depth{plot?.missing ? ` · ${plot.missing} without the dip` : ""}</span></figcaption>
+    <div ref={ref} className={local.canvas}>{frame && plot && <svg width={frame.width} height={frame.height} role="img" aria-label={`Depth of each of ${count} transits against the folded depth; flux in ${plot.unit}`}>
+      {plot.yTicks.map(tick => <g key={tick.position}><line className={local.grid} x1={frame.left} x2={frame.width - frame.right} y1={tick.position} y2={tick.position} /><text x={frame.left - 8} y={tick.position + 4} textAnchor="end">{tick.label}</text></g>)}
+      <line className={local.foldLine} x1={frame.left} x2={frame.width - frame.right} y1={plot.fold} y2={plot.fold} />
+      <path className={local.errors} d={plot.errors} />
+      <path className={local.binned} d={plot.points} />
+      <path className={local.hollow} d={plot.missingPoints} />
+      {plot.xLabels.map(label => <text key={label.position} x={label.position} y={frame.height - 4} textAnchor="middle">{label.label}</text>)}
+      <text transform={`translate(12 ${(frame.top + frame.height - 30) / 2}) rotate(-90)`} textAnchor="middle">{plot.unit}</text>
+    </svg>}</div>
+  </figure>;
 }
 
 export function Fold({ className, title, note, series, half, hours, range, label }: {

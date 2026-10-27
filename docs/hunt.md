@@ -86,6 +86,10 @@ A pair or train is one review item, led by its strongest dip. A decision applies
 to all of its dips. The review screen shows the dips folded at the best period,
 the surviving periods with duration fit (as in [toi-followup.md](toi-followup.md))
 and the next transits.
+When a train's dips last over 1.1× as long as a central transit around the star could
+at its best period, the screen flags it against a planet. Odd/even and phase-0.5 folds
+for trains are not drawn yet: the light curve is not kept after a star is searched, so
+they need to be saved by the search.
 
 ## Running
 
