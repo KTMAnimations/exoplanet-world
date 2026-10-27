@@ -4,9 +4,10 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
-import { secondLookDepth, secondLookValidation } from "../src/lib/second-look.ts";
+import { secondLookDepth, secondLookFlag, secondLookFlags, secondLookValidation } from "../src/lib/second-look.ts";
 import * as curveLib from "../src/lib/review-curve.ts";
 import * as fieldGuideLib from "../src/lib/field-guide.ts";
+import * as secondLookGuideLib from "../src/lib/second-look-guide.ts";
 import * as huntLib from "../src/lib/hunt.ts";
 
 const require = createRequire(import.meta.url);
@@ -20,7 +21,7 @@ function load(file, extra = {}) {
     react: React, "react/jsx-runtime": require("react/jsx-runtime"), "lucide-react": require("lucide-react"),
     "next/link": { __esModule: true, default: ({ href, children, ...props }) => React.createElement("a", { href, ...props }, children) },
     "@/lib/discovery-client": { discoveryApi: async () => { throw new Error("no network in tests"); }, discoveryErrorText: String },
-    "@/lib/second-look": { secondLookDepth, secondLookValidation, secondLookReasons: { "eclipsing-binary": "Eclipsing binary", systematics: "Systematics", other: "Other" } },
+    "@/lib/second-look": { secondLookDepth, secondLookFlag, secondLookFlags, secondLookValidation, secondLookReasons: { "eclipsing-binary": "Eclipsing binary", systematics: "Systematics", other: "Other" } },
     "@/lib/review-curve": curveLib,
     "./discovery.module.css": { __esModule: true, default: classes }, "./second-look.module.css": { __esModule: true, default: classes },
     "./field-guide.module.css": { __esModule: true, default: classes },
@@ -163,7 +164,8 @@ test("review shows SPOC facts, keys beside each decision and the curve state", (
   const known = renderToStaticMarkup(React.createElement(SignalReview, { ...base, rules: new Map([...rules, { id: "ctoi", label: "Community candidate" }, { id: "binary-star", label: "Binary star" }].map(rule => [rule.id, rule])),
     curve: null, signal: signal("165493409", { tags: ["binary-star", "ctoi"], links: { exofop: "https://exofop.test", simbad: "https://simbad.test/TIC+165493409" },
       context: { ctoi: { name: "TIC 165493409.01", disposition: "PC" }, simbad: { name: "TYC 7243-1498-1", type: "spectroscopic binary" } } }) }));
-  assert.match(known, /Binary star: TYC 7243-1498-1, SIMBAD spectroscopic binary · Community candidate: TIC 165493409\.01 \(PC\)/);
+  assert.match(known, /Community candidate: TIC 165493409\.01 \(PC\)</, "A CTOI is context, not evidence against a planet");
+  assert.match(known, /<strong>Against a planet<\/strong> · Binary star: TYC 7243-1498-1, SIMBAD spectroscopic binary</);
   assert.match(known, /href="https:\/\/simbad\.test\/TIC\+165493409"[^>]*>SIMBAD/);
   const hosted = renderToStaticMarkup(React.createElement(SignalReview, { ...base, curve: null, signal: signal("101", { tags: ["toi-host"],
     host: [{ name: "TOI 902.01", period_days: 5, disposition: "PC" }, { name: "WASP-18 b", period_days: .9414526, disposition: "KNOWN" }] }) }));
@@ -177,6 +179,12 @@ test("review shows SPOC facts, keys beside each decision and the curve state", (
   assert.match(failed, /role="alert"[^>]*>Light curve unavailable: No public TESS light curve for this star\./);
   const ready = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101"), curve: curve() }));
   assert.match(ready, /Transit<\/strong><span>SNR 30</, "β is shown only when red noise matters");
+  assert.match(ready, /No flags against a planet\./);
+  assert.doesNotMatch(loading, /No flags/, "Nothing is cleared before the curve is measured");
+  const binary = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("200955016", { tags: ["secondary", "ghost", "toi-host"] }),
+    curve: curve({ measured: { ...curve().measured, odd_even_sigma: 18.2, secondary_sigma: 45.4 } }) }));
+  assert.match(binary, /<strong>Against a planet<\/strong> · Dip at phase 0\.5 \(45σ\) · Odd and even depths differ \(18σ\) · Secondary eclipse: secondary · Signal strongest outside the star: halo</);
+  assert.match(binary, /Star already has a TOI</, "Rescue tags stay as context");
   const noisy = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101"), curve: curve({ measured: { ...curve().measured, snr: 8, red_noise: 6.43 } }) }));
   assert.match(noisy, /SNR 8 · β 6\.4/);
   assert.match(ready, /0\.8σ apart/);
@@ -202,20 +210,28 @@ test("the open queue offers Start review; other tabs do not", () => {
   assert.match(dismissed, /<strong>TIC 101\.01<\/strong>/);
 });
 
-test("the field guide shows one real example per decision, worded for each screen", () => {
-  const guide = load("field-guide.tsx", { "@/lib/field-guide": fieldGuideLib, "@/lib/hunt": huntLib, "./second-look-review": review() });
+test("the field guide matches each screen: decisions on Dips, review panels on Second look", () => {
+  const guide = load("field-guide.tsx", { "@/lib/field-guide": fieldGuideLib, "@/lib/second-look-guide": secondLookGuideLib, "@/lib/hunt": huntLib, "./second-look-review": review() });
   const dips = renderToStaticMarkup(React.createElement(guide.FieldGuide, { screen: "dips" }));
   const second = renderToStaticMarkup(React.createElement(guide.FieldGuide, { screen: "secondLook" }));
   for (const name of ["Transit", "Eclipsing binary", "Variability", "Systematics"]) assert.match(dips, new RegExp(`<strong>${name}</strong>`));
   assert.match(dips, /Transit<\/strong> · Keep/);
-  assert.match(second, /Transit<\/strong> · Investigate/);
   assert.match(dips, /Eclipsing binary<\/strong> · Dismiss: Eclipse</);
-  assert.match(second, /Eclipsing binary<\/strong> · Dismiss: Eclipsing binary/);
   assert.match(dips, /TIC 37117064 · S107 · TOI-4706\.01/, "Examples name their real source");
   assert.doesNotMatch(dips, /Nearby source/, "Dips has no nearby-source decision");
-  assert.match(second, /Nearby source<\/strong> · Dismiss: Nearby source/);
   assert.match(dips, /Not sure\? Skip\./);
+  // Second look cards carry the review panels' own titles, in the review's order.
+  const titles = [...second.matchAll(/<figcaption><strong>(.*?)<\/strong><span>(.*?)<\/span>/g)].map(match => [match[1].replace(/<[^>]+>/g, ""), match[2]]);
+  assert.deepEqual(titles, [["Transit", "TOI-191.01 · known planet"], ["Odd · Even", "V690 Pup · TIC 145338612"],
+    ["Phase 0.5", "TIC 55602946 · not a TOI"], ["Sectors 90, 94", "TOI-796.01 · false alarm"]]);
+  assert.match(second, /Planet<\/strong> · Investigate/);
+  assert.match(second, /Eclipsing binary<\/strong> · Dismiss: Eclipsing binary/);
+  assert.match(second, /Variability<\/strong> · Dismiss: Variability/);
+  assert.match(second, /Nearby source<\/strong> · Dismiss: Nearby source/);
+  assert.doesNotMatch(second, /PDCSAP|SAP/, "Second look never shows SAP flux");
   for (const example of fieldGuideLib.fieldGuide) assert.ok(example.series.every(points => points.length > 50), `${example.id} has real data`);
+  for (const example of secondLookGuideLib.guidePanels) assert.ok(example.series.every(bins => bins.length > 50) && example.transit.length > 50, `${example.panel} has real data`);
+  assert.ok(secondLookGuideLib.guideSectors.curve.timeline.every(part => part.points.length > 300 && part.transits.length > 10));
   const button = renderToStaticMarkup(React.createElement(guide.FieldGuideButton, { open: false, onToggle() {} }));
   assert.match(button, /aria-expanded="false"[^>]*>.*What to look for/);
 });

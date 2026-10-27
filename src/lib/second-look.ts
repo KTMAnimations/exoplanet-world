@@ -38,3 +38,22 @@ export function secondLookDepth(ppm: number | null) {
   if (ppm == null) return "—";
   return ppm >= 10_000 ? `${(ppm / 10_000).toFixed(2)}%` : `${Math.round(ppm).toLocaleString()} ppm`;
 }
+
+/** What argues against a planet: SPOC's flags with what tripped them, and this curve's own
+ * odd/even and phase-0.5 tests above the survey's 3σ (red-noise scaled). */
+export function secondLookFlags(tags: string[], rules: Map<string, { kind: string; label: string; description?: string }>,
+  measured: { odd_even_sigma: number | null; secondary_sigma: number | null } | null, detail: Record<string, string | null> = {}) {
+  const flags: string[] = [];
+  if (measured?.secondary_sigma != null && measured.secondary_sigma > 3) flags.push(`Dip at phase 0.5 (${Math.round(measured.secondary_sigma)}σ)`);
+  if (measured?.odd_even_sigma != null && measured.odd_even_sigma > 3) flags.push(`Odd and even depths differ (${Math.round(measured.odd_even_sigma)}σ)`);
+  for (const tag of tags) {
+    const rule = rules.get(tag);
+    if (!rule || !secondLookFlag(tag, rule)) continue;
+    const reason = detail[tag] ?? rule.description?.split(";")[0].replace(/\.$/, "").replace(/^[A-Z](?=[a-z])/, letter => letter.toLowerCase());
+    flags.push(reason ? `${rule.label}: ${reason}` : rule.label);
+  }
+  return flags;
+}
+
+/** Community candidates and rescue tags are context, not evidence against a planet. */
+export const secondLookFlag = (tag: string, rule?: { kind: string }) => !!rule && rule.kind !== "rescue" && tag !== "ctoi";

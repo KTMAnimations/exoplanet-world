@@ -119,10 +119,26 @@ SNR, odd/even and phase-0.5 significances are divided by a red-noise factor β
 (Pont et al. 2006): out-of-transit scatter binned to the duration, over its
 white-noise expectation, at least 1. β ≥ 1.5 is shown beside the SNR.
 
-"What to look for" shows one real TESS example of a transit, an eclipsing binary,
-variability and systematics, with the decision each calls for and the panel that
-shows it (`src/lib/field-guide.ts`). It is open until a reviewer hides it. The
-review links SIMBAD beside ExoFOP; tags name the CTOI and the SIMBAD entry.
+"What to look for" shows one card per review panel, titled like the panel and drawn
+from a real review curve (`src/lib/second-look-guide.ts`):
+- Transit: TOI-191.01, a known planet.
+- Odd · Even: V690 Pup (TIC 145338612), an eclipsing binary that SPOC found at half
+  its period.
+- Phase 0.5: TIC 55602946, whose secondary is too bright for a planet.
+- Sectors: TOI-796.01, which TESS retired as a false alarm. The star varies by
+  more than the dip.
+
+The Dips review keeps its own decision examples (`src/lib/field-guide.ts`). The
+guide is open until a reviewer hides it.
+
+"Against a planet" lists what argues against each signal:
+- this curve's phase-0.5 dip or odd/even difference above 3σ;
+- every SPOC flag or hide tag, with the threshold it tripped.
+
+"No flags against a planet" appears once the curve is measured and nothing argues
+against it. TESS does not publish why it passed over a TCE, so these are the
+checks, not TESS's stated reasons. CTOIs and rescue tags stay on the context line.
+The review links SIMBAD beside ExoFOP; tags name the CTOI and the SIMBAD entry.
 
 "Has TOI or planet" lists the star's known TOIs and planets with their periods, read
 on demand from the loaded catalog snapshot (`host_signals`), so aliases can be checked

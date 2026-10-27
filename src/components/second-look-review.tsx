@@ -3,8 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import Link from "next/link";
 import { ArrowLeft, ArrowUpRight, LoaderCircle, Search, Undo2 } from "lucide-react";
 import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/discovery-client";
-import { secondLookDepth, secondLookReasons, type SecondLookSignal } from "@/lib/second-look";
-import { foldPlot, foldRange, parseCurve, sectorList, sigma, timelinePlot, type CurveBin, type CurveState, type Frame, type ReviewCurve } from "@/lib/review-curve";
+import { secondLookDepth, secondLookFlag, secondLookFlags, secondLookReasons, type SecondLookSignal } from "@/lib/second-look";
+import { foldPlot, foldRange, parseCurve, sectorList, sigma, timelinePlot, type CurveBin, type CurveState, type Frame, type ReviewCurve, type TimelineCurve } from "@/lib/review-curve";
 import { FieldGuide, FieldGuideButton, useFieldGuide } from "./field-guide";
 import styles from "./discovery.module.css";
 import local from "./second-look.module.css";
@@ -156,7 +156,8 @@ export function SignalReview({ signal, curve, rules, busy, dismissing, first, on
     ctoi: ctoi ? `${ctoi.name}${ctoi.disposition ? ` (${ctoi.disposition})` : ""}` : null,
     "binary-star": simbad ? `${simbad.name}, SIMBAD ${simbad.type}` : null,
   };
-  const tags = signal.tags.map(tag => `${rules.get(tag)?.label ?? tag}${detail[tag] ? `: ${detail[tag]}` : ""}`);
+  const tags = signal.tags.filter(tag => !secondLookFlag(tag, rules.get(tag))).map(tag => `${rules.get(tag)?.label ?? tag}${detail[tag] ? `: ${detail[tag]}` : ""}`);
+  const flags = secondLookFlags(signal.tags, rules, curve?.state === "ready" ? curve.measured : null, detail);
   const facts = [signal.period_days != null ? `${signal.period_days.toFixed(4)} d` : null, secondLookDepth(signal.depth_ppm),
     signal.radius_earth != null ? `${signal.radius_earth.toFixed(1)} R⊕` : null, signal.mes != null ? `MES ${signal.mes.toFixed(1)}` : null,
     `${signal.transits} transit${signal.transits === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
@@ -166,6 +167,7 @@ export function SignalReview({ signal, curve, rules, busy, dismissing, first, on
         <h3>{signalName(signal)}</h3>
         <p className={local.facts}>SPOC: {facts}</p>
         {(tags.length > 0 || neighbor) && <p className={local.reviewTags}>{[...tags, neighbor ? `${neighbor.name} ${Math.round(neighbor.separation_arcsec)}″ away` : null].filter(Boolean).join(" · ")}</p>}
+        {(flags.length > 0 || curve?.state === "ready") && <p className={local.flags}>{flags.length ? <><strong>Against a planet</strong> · {flags.join(" · ")}</> : "No flags against a planet."}</p>}
       </div>
       <span className={local.links}><a href={signal.links.exofop} target="_blank" rel="noreferrer">ExoFOP <ArrowUpRight size={13} /></a>{signal.links.simbad && <a href={signal.links.simbad} target="_blank" rel="noreferrer">SIMBAD <ArrowUpRight size={13} /></a>}</span>
     </div>
@@ -261,7 +263,7 @@ export function Fold({ className, title, note, series, half, hours, range, label
   </figure>;
 }
 
-function Timeline({ curve, title, note }: { curve: ReviewCurve; title: string; note: string }) {
+export function Timeline({ curve, title, note }: { curve: TimelineCurve; title: string; note: string }) {
   const [ref, frame] = useCanvas();
   const plot = useMemo(() => frame && timelinePlot(curve, { ...frame, bottom: 30 }), [curve, frame]);
   return <figure className={`${local.plot} ${local.timeline}`}>

@@ -47,7 +47,7 @@ export function fluxUnit(span: number) {
 }
 
 /** One shared flux range so transit, odd/even and phase-0.5 depths compare directly. */
-export function foldRange(curve: ReviewCurve): [number, number] {
+export function foldRange(curve: { transit: { bins: CurveBin[] } }): [number, number] {
   const fluxes = curve.transit.bins.map(bin => bin[1]);
   const errors = curve.transit.bins.map(bin => bin[2]).sort((a, b) => a - b);
   const noise = errors.length ? errors[Math.floor(errors.length / 2)] : 1e-4;
@@ -77,7 +77,9 @@ export function foldPlot(series: { bins: CurveBin[]; points?: [number, number][]
 }
 
 /** Sectors side by side at equal width; years between sectors are not drawn to scale. */
-export function timelinePlot(curve: ReviewCurve, frame: Frame) {
+export type TimelineCurve = Pick<ReviewCurve, "timeline"> & { measured: { depth_ppm: number | null } };
+
+export function timelinePlot(curve: TimelineCurve, frame: Frame) {
   const parts = curve.timeline;
   const fluxes = parts.flatMap(part => part.points.map(point => point[1])).sort((a, b) => a - b);
   const quantile = (q: number) => fluxes[Math.min(fluxes.length - 1, Math.floor(q * fluxes.length))] ?? 1;
