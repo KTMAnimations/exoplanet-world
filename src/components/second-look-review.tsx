@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowUpRight, LoaderCircle, Search, Undo2 } from "lucide-rea
 import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/discovery-client";
 import { secondLookDepth, secondLookReasons, type SecondLookSignal } from "@/lib/second-look";
 import { foldPlot, foldRange, parseCurve, sectorList, sigma, timelinePlot, type CurveBin, type CurveState, type Frame, type ReviewCurve } from "@/lib/review-curve";
+import { FieldGuide, FieldGuideButton, useFieldGuide } from "./field-guide";
 import styles from "./discovery.module.css";
 import local from "./second-look.module.css";
 
@@ -39,6 +40,7 @@ export const signalName = (signal: SecondLookSignal) => `TIC ${signal.tic}.${Str
 export function SecondLookReview({ initial, start, hasMore, tag, hidden, rules, onExit }: {
   initial: SecondLookSignal[]; start: number; hasMore: boolean; tag: string; hidden: boolean; rules: Rules; onExit: () => void;
 }) {
+  const [guideOpen, toggleGuide] = useFieldGuide();
   const [queue, setQueue] = useState(initial);
   const [index, setIndex] = useState(start);
   const [more, setMore] = useState(hasMore);
@@ -126,8 +128,10 @@ export function SecondLookReview({ initial, start, hasMore, tag, hidden, rules, 
   return <div className={local.review}>
     <div className={local.reviewHead}>
       <button className="text-button" onClick={onExit}><ArrowLeft size={14} /> List</button>
+      <FieldGuideButton open={guideOpen} onToggle={toggleGuide} />
       <span>{position}</span>
     </div>
+    {guideOpen && <FieldGuide screen="secondLook" />}
     {error && <p className={styles.error} role="alert">{error}</p>}
     {current ? <SignalReview signal={current} curve={curves[current.id] ?? null} rules={rules} busy={busy} dismissing={dismissing}
       first={index === 0} onDecide={(action, reason) => void decide(action, reason)} onDismissing={setDismissing}
@@ -146,7 +150,13 @@ export function SignalReview({ signal, curve, rules, busy, dismissing, first, on
   const decision = signal.decision;
   const neighbor = signal.context?.neighbor;
   const others = (signal.host ?? []).slice(0, 3).map(known => `${known.name}${known.period_days != null ? ` at ${known.period_days.toFixed(4)} d` : ""}${known.disposition && known.disposition !== "KNOWN" ? ` (${known.disposition})` : ""}`);
-  const tags = signal.tags.map(tag => tag === "toi-host" && others.length ? `${rules.get(tag)?.label ?? tag}: ${others.join(", ")}` : rules.get(tag)?.label ?? tag);
+  const ctoi = signal.context?.ctoi, simbad = signal.context?.simbad;
+  const detail: Record<string, string | null> = {
+    "toi-host": others.length ? others.join(", ") : null,
+    ctoi: ctoi ? `${ctoi.name}${ctoi.disposition ? ` (${ctoi.disposition})` : ""}` : null,
+    "binary-star": simbad ? `${simbad.name}, SIMBAD ${simbad.type}` : null,
+  };
+  const tags = signal.tags.map(tag => `${rules.get(tag)?.label ?? tag}${detail[tag] ? `: ${detail[tag]}` : ""}`);
   const facts = [signal.period_days != null ? `${signal.period_days.toFixed(4)} d` : null, secondLookDepth(signal.depth_ppm),
     signal.radius_earth != null ? `${signal.radius_earth.toFixed(1)} R⊕` : null, signal.mes != null ? `MES ${signal.mes.toFixed(1)}` : null,
     `${signal.transits} transit${signal.transits === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
@@ -157,7 +167,7 @@ export function SignalReview({ signal, curve, rules, busy, dismissing, first, on
         <p className={local.facts}>SPOC: {facts}</p>
         {(tags.length > 0 || neighbor) && <p className={local.reviewTags}>{[...tags, neighbor ? `${neighbor.name} ${Math.round(neighbor.separation_arcsec)}″ away` : null].filter(Boolean).join(" · ")}</p>}
       </div>
-      <a href={signal.links.exofop} target="_blank" rel="noreferrer">ExoFOP <ArrowUpRight size={13} /></a>
+      <span className={local.links}><a href={signal.links.exofop} target="_blank" rel="noreferrer">ExoFOP <ArrowUpRight size={13} /></a>{signal.links.simbad && <a href={signal.links.simbad} target="_blank" rel="noreferrer">SIMBAD <ArrowUpRight size={13} /></a>}</span>
     </div>
     <div className={local.actions}>
       {decision ? <>

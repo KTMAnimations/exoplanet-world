@@ -6,6 +6,8 @@ import vm from "node:vm";
 import ts from "typescript";
 import { secondLookDepth, secondLookValidation } from "../src/lib/second-look.ts";
 import * as curveLib from "../src/lib/review-curve.ts";
+import * as fieldGuideLib from "../src/lib/field-guide.ts";
+import * as huntLib from "../src/lib/hunt.ts";
 
 const require = createRequire(import.meta.url);
 const React = require("react");
@@ -21,6 +23,8 @@ function load(file, extra = {}) {
     "@/lib/second-look": { secondLookDepth, secondLookValidation, secondLookReasons: { "eclipsing-binary": "Eclipsing binary", systematics: "Systematics", other: "Other" } },
     "@/lib/review-curve": curveLib,
     "./discovery.module.css": { __esModule: true, default: classes }, "./second-look.module.css": { __esModule: true, default: classes },
+    "./field-guide.module.css": { __esModule: true, default: classes },
+    "./field-guide": { FieldGuide: () => null, FieldGuideButton: () => null, useFieldGuide: () => [false, () => {}] },
     ...extra,
   };
   const source = ts.transpileModule(readFileSync(new URL(`../src/components/${file}`, import.meta.url), "utf8"), {
@@ -156,6 +160,11 @@ test("review shows SPOC facts, keys beside each decision and the curve state", (
   assert.match(loading, /TIC 101\.01/);
   assert.match(loading, /SPOC: 3\.2500 d · 1,200 ppm · 2\.3 R⊕ · MES 25\.0 · 8 transits/);
   assert.match(loading, /Star already has a TOI/);
+  const known = renderToStaticMarkup(React.createElement(SignalReview, { ...base, rules: new Map([...rules, { id: "ctoi", label: "Community candidate" }, { id: "binary-star", label: "Binary star" }].map(rule => [rule.id, rule])),
+    curve: null, signal: signal("165493409", { tags: ["binary-star", "ctoi"], links: { exofop: "https://exofop.test", simbad: "https://simbad.test/TIC+165493409" },
+      context: { ctoi: { name: "TIC 165493409.01", disposition: "PC" }, simbad: { name: "TYC 7243-1498-1", type: "spectroscopic binary" } } }) }));
+  assert.match(known, /Binary star: TYC 7243-1498-1, SIMBAD spectroscopic binary · Community candidate: TIC 165493409\.01 \(PC\)/);
+  assert.match(known, /href="https:\/\/simbad\.test\/TIC\+165493409"[^>]*>SIMBAD/);
   const hosted = renderToStaticMarkup(React.createElement(SignalReview, { ...base, curve: null, signal: signal("101", { tags: ["toi-host"],
     host: [{ name: "TOI 902.01", period_days: 5, disposition: "PC" }, { name: "WASP-18 b", period_days: .9414526, disposition: "KNOWN" }] }) }));
   assert.match(hosted, /Star already has a TOI: TOI 902\.01 at 5\.0000 d \(PC\), WASP-18 b at 0\.9415 d</, "Known periods appear beside the tag for alias checks");
@@ -191,4 +200,22 @@ test("the open queue offers Start review; other tabs do not", () => {
   const dismissed = renderToStaticMarkup(React.createElement(SecondLookView, props({ items: [signal("101")], review: "dismissed" })));
   assert.doesNotMatch(dismissed, /Start review/);
   assert.match(dismissed, /<strong>TIC 101\.01<\/strong>/);
+});
+
+test("the field guide shows one real example per decision, worded for each screen", () => {
+  const guide = load("field-guide.tsx", { "@/lib/field-guide": fieldGuideLib, "@/lib/hunt": huntLib, "./second-look-review": review() });
+  const dips = renderToStaticMarkup(React.createElement(guide.FieldGuide, { screen: "dips" }));
+  const second = renderToStaticMarkup(React.createElement(guide.FieldGuide, { screen: "secondLook" }));
+  for (const name of ["Transit", "Eclipsing binary", "Variability", "Systematics"]) assert.match(dips, new RegExp(`<strong>${name}</strong>`));
+  assert.match(dips, /Transit<\/strong> · Keep/);
+  assert.match(second, /Transit<\/strong> · Investigate/);
+  assert.match(dips, /Eclipsing binary<\/strong> · Dismiss: Eclipse</);
+  assert.match(second, /Eclipsing binary<\/strong> · Dismiss: Eclipsing binary/);
+  assert.match(dips, /TIC 37117064 · S107 · TOI-4706\.01/, "Examples name their real source");
+  assert.doesNotMatch(dips, /Nearby source/, "Dips has no nearby-source decision");
+  assert.match(second, /Nearby source<\/strong> · Dismiss: Nearby source/);
+  assert.match(dips, /Not sure\? Skip\./);
+  for (const example of fieldGuideLib.fieldGuide) assert.ok(example.series.every(points => points.length > 50), `${example.id} has real data`);
+  const button = renderToStaticMarkup(React.createElement(guide.FieldGuideButton, { open: false, onToggle() {} }));
+  assert.match(button, /aria-expanded="false"[^>]*>.*What to look for/);
 });

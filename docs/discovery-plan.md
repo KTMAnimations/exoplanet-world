@@ -196,5 +196,10 @@ candidate timing.
   - Both now schedule nothing and keep the work due.
   - Separately, ledger `BEGIN IMMEDIATE` still sees occasional "database is locked"
     errors under load (not changed).
+- For tinsarfal's autonomy (26 Oct evening): Second look `second-look-triage-5` adds two
+  flags, "Binary star" (SIMBAD SB*/EB*) and "Community candidate" (ExoFOP CTOI at the
+  period). Flagged signals are category 2, so automatic admissions reach them only through
+  the exploration turn. The top untagged signal had been EBLM J1201-36, a published
+  F+M eclipsing binary. Rates on matched TOIs are in [second-look.md](second-look.md).
 - Rubin: the RSP token is not on the server yet. The user has to run the command
   themselves.

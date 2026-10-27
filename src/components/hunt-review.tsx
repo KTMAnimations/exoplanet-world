@@ -6,6 +6,7 @@ import { secondLookDepth } from "@/lib/second-look";
 import { days, durationFit, utcTime } from "@/lib/toi-followup";
 import { bins, dipName, dipRange, huntFlags, huntKind, huntReasons, maskedText, sectorPlot,
   type HuntCampaign, type HuntDetail, type HuntDip, type HuntGroup, type HuntStatus } from "@/lib/hunt";
+import { FieldGuide, FieldGuideButton, useFieldGuide } from "./field-guide";
 import { Fold, showResults, useCanvas } from "./second-look-review";
 import styles from "./discovery.module.css";
 import local from "./second-look.module.css";
@@ -102,6 +103,7 @@ export function HuntView({ status, campaign, review, hidden, items, hasMore, pag
 export function HuntReview({ initial, start, hasMore, campaign, hidden, onExit }: {
   initial: HuntDip[]; start: number; hasMore: boolean; campaign: HuntCampaign; hidden: boolean; onExit: () => void;
 }) {
+  const [guideOpen, toggleGuide] = useFieldGuide();
   const [queue, setQueue] = useState(initial);
   const [index, setIndex] = useState(start);
   const [more, setMore] = useState(hasMore);
@@ -164,8 +166,10 @@ export function HuntReview({ initial, start, hasMore, campaign, hidden, onExit }
   return <div className={local.review}>
     <div className={local.reviewHead}>
       <button className="text-button" onClick={onExit}><ArrowLeft size={14} /> List</button>
+      <FieldGuideButton open={guideOpen} onToggle={toggleGuide} />
       <span>{Math.min(index + 1, queue.length)} of {queue.length}{more ? "+" : ""}</span>
     </div>
+    {guideOpen && <FieldGuide screen="dips" />}
     {error && <p className={styles.error} role="alert">{error}</p>}
     {current ? <DipReview dip={current} detail={detail} busy={busy} dismissing={dismissing} first={index === 0}
       onDecide={(action, reason) => void decide(action, reason)} onDismissing={setDismissing} onStep={step} />

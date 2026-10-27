@@ -22,6 +22,7 @@ function load() {
     "./second-look-review": { Fold: ({ title }) => React.createElement("figure", null, React.createElement("figcaption", null, title)), useCanvas: () => [{ current: null }, null] },
     "./discovery.module.css": { __esModule: true, default: classes }, "./second-look.module.css": { __esModule: true, default: classes },
     "./toi-followup.module.css": { __esModule: true, default: classes },
+    "./field-guide": { FieldGuide: () => null, FieldGuideButton: () => null, useFieldGuide: () => [false, () => {}] },
   };
   const source = ts.transpileModule(readFileSync(new URL("../src/components/hunt-review.tsx", import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },

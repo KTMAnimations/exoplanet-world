@@ -48,10 +48,19 @@ function DiscoveryContent({ userId, accountLoading, onSignIn, discoveryId, sourc
       {!discoveryId && <header className={styles.workspaceHeading}><div><h2>Results</h2></div>{access.unlocked && userId && <button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock</button>}</header>}
       {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="results" onSignIn={onSignIn} /> : discoveryId ? <SearchDetail key={discoveryId} id={discoveryId} /> : source === "rubin" ? <RubinWorkspace /> : <>
         <div className="record-tabs" aria-label="TESS signal source"><button className={tessView === "second-look" ? "active" : ""} aria-pressed={tessView === "second-look"} onClick={() => onTessView("second-look")}>Second look</button><button className={tessView === "dips" ? "active" : ""} aria-pressed={tessView === "dips"} onClick={() => onTessView("dips")}>Dips</button><button className={tessView === "survey" ? "active" : ""} aria-pressed={tessView === "survey"} onClick={() => onTessView("survey")}>Survey</button><button className={tessView === "followup" ? "active" : ""} aria-pressed={tessView === "followup"} onClick={() => onTessView("followup")}>Follow-up</button></div>
+        <p className={styles.caption}>{tessPurpose[tessView]}</p>
         {tessView === "second-look" ? <SecondLook /> : tessView === "dips" ? <Hunt /> : tessView === "followup" ? <ToiFollowup /> : <Survey onControl={controlSurvey} />}
       </>}
     </section>;
 }
+
+/** What each TESS tab holds and what a reviewer decides there. */
+const tessPurpose: Record<TessView, string> = {
+  "second-look": "TESS pipeline signals that never became TOIs. Investigate any that look like a planet.",
+  dips: "Dips left in known planet systems and eclipsing binaries once their known transits and eclipses are removed. Keep any that look like a transit.",
+  survey: "This site's own search of TESS stars for repeating transits.",
+  followup: "Known candidates whose transit times or periods need new observations.",
+};
 
 function GroupHelp({ group }: { group?: DiscoveryGroup }) {
   const groups = group ? [group] : Object.keys(discoveryGroups) as DiscoveryGroup[];

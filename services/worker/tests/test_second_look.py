@@ -216,6 +216,31 @@ class SecondLookTests(Fixture):
         self.assertEqual((counts['planet_matched'], counts['located']), (1, 6))
         self.assertEqual(counts['tags']['known-neighbor'], 2)
 
+    def test_community_candidates_and_simbad_binaries_are_flagged_by_name(self):
+        rows = [row(600, 1, 9.11314), row(601, 1, 4.), row(602, 1, 5.)]
+        ctoi = b'TIC ID|CTOI|Promoted to TOI|Period (days)|User Disposition\n600|600.01||9.112|PC\n601|601.01||7.3|PC\n'
+        simbad = {'600': {'name': 'TYC 7243-1498-1', 'type': 'SB*'}, '602': {'name': 'HD 2', 'type': 'PM*'}}
+        counts, _ = sl.build([('run-e', table(rows))], tois([]), sl.folder() / 'signals.sqlite3', ctoi_bytes=ctoi, simbad=simbad)
+        db = sqlite3.connect(sl.folder() / 'signals.sqlite3')
+        result = {tic: (json.loads(tags), json.loads(context)) for tic, tags, context in db.execute('select tic, tags, context from signals')}
+        db.close()
+        self.assertEqual(result['600'][0], ['binary-star', 'ctoi'], 'EBLM J1201-36: a known binary and an old CTOI')
+        self.assertEqual((result['600'][1]['ctoi'], result['600'][1]['simbad']),
+                         ({'name': 'TIC 600.01', 'disposition': 'PC'}, {'name': 'TYC 7243-1498-1', 'type': 'spectroscopic binary'}))
+        self.assertEqual(result['601'][0], [], 'A CTOI at another period is a different signal')
+        self.assertEqual(result['602'][0], [], 'Only binary object types count')
+        self.assertEqual((counts['tags']['ctoi'], counts['tags']['binary-star']), (1, 1))
+
+    def test_simbad_is_asked_in_batches_by_tic_name(self):
+        asked = []
+        def fetch(url, data=None, **kwargs):
+            asked.append(data['query'].count("'TIC "))
+            return b'id,main_id,otype\n"TIC 5","HD 5","EB*"\n'
+        with patch.object(sl, 'request_bytes', side_effect=fetch):
+            found = sl.simbad_types([str(n) for n in range(1, 851)])
+        self.assertEqual(asked, [400, 400, 50])
+        self.assertEqual(found, {'5': {'name': 'HD 5', 'type': 'EB*'}})
+
     def test_identical_uncertainties_across_a_run_are_placeholders(self):
         rows = [row(400 + i, 1, 3. + i / 100, tce_dicco_msky_err=1. + i / 100) for i in range(120)]
         counts, _ = sl.build([('run-c', table(rows))], tois([]), sl.folder() / 'signals.sqlite3')
@@ -242,6 +267,10 @@ class SecondLookTests(Fixture):
 
     def test_load_records_sources_and_failures_keep_the_previous_index(self):
         def fetch(url, params=None, data=None, **kwargs):
+            if url == sl.SIMBAD_URL:
+                return b'id,main_id,otype\n"TIC 104","HD 104","SB*"\n'
+            if url == sl.CTOI_URL:
+                return b'TIC ID|CTOI|Promoted to TOI|Period (days)|User Disposition\n105|105.01||7.0|PC\n'
             if data:
                 group = json.loads(data['request'])['params']['filters'][0]['values']
                 return json.dumps({'status': 'COMPLETE', 'data': [{'ID': int(t), 'ra': 1., 'dec': 2.} for t in group]}).encode()
@@ -252,6 +281,17 @@ class SecondLookTests(Fixture):
             done = sl.load()
         self.assertEqual(done['state'], 'ready')
         self.assertEqual(done['counts']['rejected'], 7)
+        self.assertEqual((done['simbad']['found'], done['counts']['tags']['binary-star'], done['counts']['tags']['ctoi']), (1, 1, 1))
+        self.assertTrue((sl.folder() / 'sources' / f'{done["ctoi_catalog"]["sha256"]}.csv').exists())
+        def offline(url, params=None, data=None, **kwargs):
+            if url in (sl.SIMBAD_URL, sl.CTOI_URL):
+                raise ArchiveError('unavailable')
+            return fetch(url, params, data, **kwargs)
+        sl._write_state(attempted_at=0)
+        with patch.object(sl, 'request_bytes', side_effect=offline):
+            partial = sl.load()
+        self.assertEqual(partial['state'], 'ready', 'Context sources are optional')
+        self.assertEqual((partial['simbad']['error'], 'binary-star' in partial['counts']['tags']), ('unavailable', False))
         self.assertEqual(len(done['sources']), len(sl.TCE_RUNS))
         self.assertTrue((sl.folder() / 'sources' / f'{done["sources"][0]["sha256"]}.csv').exists())
         with patch.object(sl, 'request_bytes', side_effect=ArchiveError('MAST unavailable')):

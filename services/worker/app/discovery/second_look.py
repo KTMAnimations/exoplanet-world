@@ -26,7 +26,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from .archive import ArchiveError, atomic_json, request_bytes, root, tic_id
 
-TRIAGE_VERSION = 'second-look-triage-4'
+TRIAGE_VERSION = 'second-look-triage-5'
 TCE_RUNS = (
     ('tess2018206190142-s0001-s0096',
      'https://archive.stsci.edu/missions/tess/catalogs/tce/tess2018206190142-s0001-s0096_dvr-tcestats.csv'),
@@ -35,6 +35,13 @@ TOI_URL = 'https://exoplanetarchive.ipac.caltech.edu/TAP/sync'
 TOI_QUERY = 'select tid,toi,tfopwg_disp,pl_orbper,toi_created,ra,dec from toi'
 PLANET_QUERY = 'select pl_name,tic_id,ra,dec,pl_orbper from pscomppars where tran_flag=1 and pl_orbper is not null'
 MAST_URL = 'https://mast.stsci.edu/api/v0/invoke'
+CTOI_URL = 'https://exofop.ipac.caltech.edu/tess/download_ctoi.php'
+SIMBAD_URL = 'https://simbad.cds.unistra.fr/simbad/sim-tap/sync'
+# SIMBAD object types that name a stellar companion. On the TOIs matched here they
+# mark 2.3% of confirmed planets and 12% of false positives (26 Oct 2026), so they
+# flag a signal rather than hide it. TESS-EBs is not used: it lists 11% of the
+# confirmed planets at their own period.
+SIMBAD_BINARIES = {'SB*': 'spectroscopic binary', 'EB*': 'eclipsing binary'}
 # TFOP SG1's nearby-eclipsing-binary radius: light from a star this close can
 # reach the target's aperture, so SPOC can detect a neighbor's known signal.
 NEIGHBOR_ARCSEC = 150
@@ -51,12 +58,14 @@ RULES = (
     {'id': 'hot-secondary', 'kind': 'hide', 'label': 'Bright secondary', 'description': 'Secondary above 7.1σ needing albedo above 1.'},
     {'id': 'ghost', 'kind': 'hide', 'label': 'Halo signal', 'description': 'Halo aperture correlates more than the core.'},
     {'id': 'too-large', 'kind': 'flag', 'label': 'Large fitted radius', 'description': 'Single-star fitted radius above 22 R⊕; dilution and binary-host assumptions need checking.'},
+    {'id': 'binary-star', 'kind': 'flag', 'label': 'Binary star', 'description': 'SIMBAD lists the star as a spectroscopic or eclipsing binary.'},
     {'id': 'far-offset-binary', 'kind': 'hide', 'label': 'Offset binary', 'description': 'Centroid over 21″ off at 3σ, plus a binary sign.'},
     {'id': 'secondary', 'kind': 'flag', 'label': 'Secondary', 'description': 'Weak-secondary MES above 7.1.'},
     {'id': 'odd-even', 'kind': 'flag', 'label': 'Odd/even', 'description': 'Odd/even depth statistic above 3.'},
     {'id': 'v-shaped', 'kind': 'flag', 'label': 'V-shaped', 'description': 'Radius ratio above 0.3.'},
     {'id': 'offset', 'kind': 'flag', 'label': 'Centroid offset', 'description': 'Centroid over 7.5″ off at 3σ.'},
     {'id': 'toi-neighbor', 'kind': 'flag', 'label': 'TOI nearby', 'description': 'Unconfirmed or rejected TOI within 2.5′ at this period or an alias.'},
+    {'id': 'ctoi', 'kind': 'flag', 'label': 'Community candidate', 'description': 'Already an ExoFOP community TOI (CTOI) at this period or an alias.'},
     {'id': 'unconverged', 'kind': 'flag', 'label': 'Fit unconverged', 'description': 'SPOC transit fit did not converge.'},
     {'id': 'binary-host', 'kind': 'flag', 'label': 'Binary host', 'description': 'Another SPOC signal on this star looks like a binary.'},
     {'id': 'short-period', 'kind': 'flag', 'label': 'Under 0.5 d', 'description': 'Period under 0.5 days.'},
@@ -99,7 +108,7 @@ def _significant(value, error, minimum):
 BINARY_SIGNS = ('secondary', 'odd-even', 'v-shaped')
 
 
-def triage(row, toi_host=False, binary_host=False, known_neighbor=False, toi_neighbor=False):
+def triage(row, toi_host=False, binary_host=False, known_neighbor=False, toi_neighbor=False, binary_star=False, ctoi=False):
     """Tags from SPOC's published statistics; the measurements are not altered."""
     v = lambda key, **kw: _value(row, key, **kw)
     secondary = (v('tce_ws_maxmes') or 0) > 7.1
@@ -111,9 +120,11 @@ def triage(row, toi_host=False, binary_host=False, known_neighbor=False, toi_nei
     tags = {
         'known-neighbor': known_neighbor,
         'toi-neighbor': toi_neighbor and not known_neighbor,
+        'ctoi': ctoi,
         'hot-secondary': secondary and (v('tce_albedo_stat') or 0) > 3,
         'ghost': hap is not None and cap is not None and hap > 3 and hap > cap,
         'too-large': (v('tce_prad') or 0) > 22,
+        'binary-star': binary_star,
         'far-offset-binary': far and (secondary or odd_even or v_shaped),
         'secondary': secondary, 'odd-even': odd_even, 'v-shaped': v_shaped, 'offset': offset,
         'unconverged': str(row.get('tce_full_conv', '')).strip().lower() in {'false', '0'},
@@ -162,6 +173,37 @@ def _known(toi_bytes, planet_bytes):
                 located.append(signal)
     located.sort(key=lambda signal: signal['dec'])
     return hosts, located
+
+
+def _ctois(content):
+    """ExoFOP community TOIs by star: name, period and the submitter's disposition."""
+    stars = {}
+    for row in csv.DictReader(io.StringIO(content.decode('utf-8-sig')), delimiter='|'):
+        try:
+            tic = tic_id(row.get('TIC ID'))
+        except ValueError:
+            continue
+        stars.setdefault(tic, []).append({'name': f'TIC {row.get("CTOI")}', 'period': _value(row, 'Period (days)'),
+                                          'disposition': (row.get('User Disposition') or '').strip().upper() or None,
+                                          'toi': (row.get('Promoted to TOI') or '').strip() or None})
+    return stars
+
+
+def simbad_types(tics):
+    """SIMBAD's main name and object type for each star SIMBAD knows by its TIC number."""
+    found = {}
+    tics = sorted(set(tics), key=int)
+    for start in range(0, len(tics), 400):
+        names = ','.join(f"'TIC {tic}'" for tic in tics[start:start + 400])
+        query = f'SELECT i.id, b.main_id, b.otype FROM ident AS i JOIN basic AS b ON i.oidref = b.oid WHERE i.id IN ({names})'
+        content = request_bytes(SIMBAD_URL, data={'request': 'doQuery', 'lang': 'adql', 'format': 'csv', 'query': query},
+                                max_bytes=8 * 1024**2, timeout=120)
+        for row in csv.DictReader(io.StringIO(content.decode('utf-8-sig'))):
+            try:
+                found[tic_id(row['id'])] = {'name': row['main_id'], 'type': row['otype']}
+            except (KeyError, ValueError):
+                continue
+    return found
 
 
 @lru_cache(maxsize=2)
@@ -238,9 +280,11 @@ def positions(tics):
     return {tic: known.get(tic) for tic in tics}
 
 
-def build(tce_sources, toi_bytes, destination, planet_bytes=b'', located_tics=None):
+def build(tce_sources, toi_bytes, destination, planet_bytes=b'', located_tics=None, ctoi_bytes=b'', simbad=None):
     """Write the signal index from raw published files; returns counts and validation."""
     tois, located = _known(toi_bytes, planet_bytes)
+    ctois = _ctois(ctoi_bytes) if ctoi_bytes else {}
+    simbad = simbad or {}
     declinations = [signal['dec'] for signal in located]
     located_tics = located_tics or {}
     destination.unlink(missing_ok=True)
@@ -278,9 +322,13 @@ def build(tce_sources, toi_bytes, destination, planet_bytes=b'', located_tics=No
             match = next((t for t in host if t['disposition'] != 'KNOWN' and _period_match(period, [t['period']])), None)
             match = match or next((t for t in host if _period_match(period, [t['period']])), None)
             neighbor = _neighbor(tic, period, located_tics.get(tic), located, declinations)
+            community = next((c for c in ctois.get(tic, []) if _period_match(period, [c['period']])), None)
+            star = simbad.get(tic)
+            companion = SIMBAD_BINARIES.get((star or {}).get('type'))
             result = triage(row, toi_host=bool(host) and match is None,
                             binary_host=bool(binary_stars.get(tic, set()) - {row['tceid']}),
-                            known_neighbor=bool(neighbor and neighbor['confirmed']), toi_neighbor=neighbor is not None)
+                            known_neighbor=bool(neighbor and neighbor['confirmed']), toi_neighbor=neighbor is not None,
+                            binary_star=companion is not None, ctoi=community is not None)
             counts['tces'] += 1
             status = 'rejected' if not match else 'known' if match['disposition'] == 'KNOWN' else 'toi'
             if status == 'toi':
@@ -301,7 +349,9 @@ def build(tce_sources, toi_bytes, destination, planet_bytes=b'', located_tics=No
                 counts['categories'][result['category']] += 1
                 for tag in result['tags']:
                     counts['tags'][tag] = counts['tags'].get(tag, 0) + 1
-            context = {'position': located_tics.get(tic), **({'neighbor': neighbor} if neighbor else {})}
+            context = {'position': located_tics.get(tic), **({'neighbor': neighbor} if neighbor else {}),
+                       **({'ctoi': {key: community[key] for key in ('name', 'disposition')}} if community else {}),
+                       **({'simbad': {'name': star['name'], 'type': companion}} if companion else {})}
             db.execute('insert into signals values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (
                 signal_id(run, row['tceid']), run, row['tceid'], tic, int(_value(row, 'tce_plnt_num') or 1),
                 period, _value(row, 'tce_time0bt'), _value(row, 'tce_duration'), _value(row, 'tce_depth'),
@@ -345,8 +395,22 @@ def load():
             lines = (line for line in io.StringIO(data.decode('utf-8-sig')) if not line.startswith('#'))
             hosts.update(tic_id(row['ticid']) for row in csv.DictReader(lines))
         located = positions(hosts)
+        # Community candidates and SIMBAD binaries add context only: without them the index still loads.
+        extras = {}
+        try:
+            ctoi = request_bytes(CTOI_URL, params={'sort': 'ctoi', 'output': 'pipe'}, max_bytes=32 * 1024**2, timeout=120)
+            extras['ctoi_catalog'] = {'url': CTOI_URL, 'sha256': hashlib.sha256(ctoi).hexdigest(), 'bytes': len(ctoi)}
+        except (ArchiveError, OSError) as exc:
+            ctoi, extras['ctoi_catalog'] = b'', {'url': CTOI_URL, 'error': str(exc)}
+        try:
+            simbad = simbad_types(hosts)
+            extras['simbad'] = {'url': SIMBAD_URL, 'stars': len(hosts), 'found': len(simbad)}
+        except (ArchiveError, OSError) as exc:
+            simbad, extras['simbad'] = {}, {'url': SIMBAD_URL, 'error': str(exc)}
         archive = folder() / 'sources'
         archive.mkdir(exist_ok=True)
+        if ctoi:
+            (archive / f'{extras["ctoi_catalog"]["sha256"]}.csv').write_bytes(ctoi)
         recorded = []
         for run, url, data in sources:
             digest = hashlib.sha256(data).hexdigest()
@@ -356,14 +420,14 @@ def load():
         (archive / f'{toi_digest}.csv').write_bytes(toi)
         (archive / f'{planet_digest}.csv').write_bytes(planets)
         temporary = folder() / 'signals.sqlite3.tmp'
-        counts, validation = build([(run, data) for run, _, data in sources], toi, temporary, planets, located)
+        counts, validation = build([(run, data) for run, _, data in sources], toi, temporary, planets, located, ctoi, simbad)
         temporary.replace(folder() / 'signals.sqlite3')
         return _write_state(state='ready', message='', loaded_at=time.time(), load_seconds=round(time.time() - started, 1),
                             triage_version=TRIAGE_VERSION, sources=recorded,
                             toi_catalog={'url': TOI_URL, 'query': TOI_QUERY, 'sha256': toi_digest, 'bytes': len(toi)},
                             planet_catalog={'url': TOI_URL, 'query': PLANET_QUERY, 'sha256': planet_digest, 'bytes': len(planets)},
                             positions={'url': MAST_URL, 'service': 'Mast.Catalogs.Filtered.Tic', 'located': counts['located'], 'hosts': len(hosts)},
-                            counts=counts, validation=validation)
+                            counts=counts, validation=validation, **extras)
     except (ArchiveError, OSError, ValueError, KeyError, sqlite3.Error) as exc:
         return _write_state(state='failed' if not (folder() / 'signals.sqlite3').exists() else 'ready',
                             message=f'Load failed: {exc}')
@@ -414,7 +478,8 @@ def public_signal(row, decision=None):
     item['hidden'] = bool(item['hidden'])
     item['tags'] = json.loads(item['tags'])
     item['context'] = json.loads(item['context'] or '{}')
-    item['links'] = {'exofop': f'https://exofop.ipac.caltech.edu/tess/target.php?id={item["tic"]}'}
+    item['links'] = {'exofop': f'https://exofop.ipac.caltech.edu/tess/target.php?id={item["tic"]}',
+                     'simbad': f'https://simbad.cds.unistra.fr/simbad/sim-id?Ident=TIC+{item["tic"]}'}
     item['decision'] = dict(zip(('decision', 'reason', 'notes', 'investigation_id', 'updated_at'), decision)) if decision else None
     return item
 

@@ -13,11 +13,14 @@ investigation pipeline while optional review remains available. Code:
 | TOIs | NASA Exoplanet Archive: `select tid,toi,tfopwg_disp,pl_orbper,toi_created,ra,dec from toi` |
 | Confirmed planets | NASA Exoplanet Archive: `select pl_name,tic_id,ra,dec,pl_orbper from pscomppars where tran_flag=1 and pl_orbper is not null` |
 | Host positions | MAST TIC, cached in `second-look/positions.json` |
+| Community TOIs (optional) | ExoFOP `download_ctoi.php?sort=ctoi&output=pipe` |
+| Binary stars (optional) | SIMBAD TAP: main name and object type of `ident` = `TIC <id>`, 400 stars per query |
 
 Files are saved by SHA-256 in `second-look/sources/`. The index is replaced atomically.
 A failed load keeps the previous index. A reload waits 1 hour after a success and 1
 minute after a failure, unless the triage version changed. Decisions are stored per
-account in `decisions.sqlite3`.
+account in `decisions.sqlite3`. If ExoFOP or SIMBAD fails, the index loads without their tags and
+the state records the error.
 
 ## Matching
 
@@ -36,12 +39,14 @@ catalog timing and measured TESS events remains necessary.
 | Bright secondary | hide | `tce_ws_maxmes` > 7.1 and `tce_albedo_stat` > 3 |
 | Halo signal | hide | `tce_hap_stat` > 3 and > `tce_cap_stat` |
 | Large fitted radius | flag | `tce_prad` > 22; binary-host and dilution assumptions require checking |
+| Binary star | flag | SIMBAD object type SB* (spectroscopic) or EB* (eclipsing binary) |
 | Offset binary | hide | `tce_dicco_msky` > 21″ at 3σ, plus secondary, odd/even or V-shape |
 | Secondary | flag | `tce_ws_maxmes` > 7.1 |
 | Odd/even | flag | `tce_bin_oedp_stat` > 3 |
 | V-shaped | flag | `tce_ror` > 0.3 |
 | Centroid offset | flag | `tce_dicco_msky` > 7.5″ at 3σ |
 | TOI nearby | flag | other TOI within 2.5′, period or alias |
+| Community candidate | flag | ExoFOP CTOI on the star at this period or 1/2, 2 times it, within 1% |
 | Fit unconverged | flag | `tce_full_conv` false |
 | Binary host | flag | another TCE on the star is hidden or binary-flagged |
 | Under 0.5 d | flag | `tce_period` < 0.5 |
@@ -70,6 +75,26 @@ These are previously inspected regression associations, not recovered new
 planets or a measured field precision. The comparison script and limits are in
 [discovery-autonomy.md](discovery-autonomy.md).
 
+## Catalogued context
+
+The DV statistics cannot show that a star is a known binary or that a signal was
+reported before. On 26 October 2026, 14 of the 40 leading visible signals were
+already CTOIs, and SIMBAD named binaries among the rest. TIC 165493409.01 (P =
+9.1131 d, 5,412 ppm, no odd/even difference, secondary or centroid offset) is
+EBLM J1201-36, an F star eclipsed by an M dwarf with a published spectroscopic
+orbit (Triaud et al. 2017). Its 2020 CTOI from photometry alone still reads PC.
+
+| On TOI-matched TCEs | Confirmed planets (396) | False positives (177) | Visible queue (13,472) |
+| --- | --- | --- | --- |
+| SIMBAD SB* | 1.8% | 12.4% | 7.1% |
+| SIMBAD EB* | 0.5% | 0% | 3.6% |
+| CTOI at the period | 11.1% | 9.0% | 1.2% |
+| TESS-EBs at the period | 10.6% | 15.3% | 5.4% |
+
+SIMBAD binaries therefore flag rather than hide. A CTOI is not evidence either way;
+it says the signal needs follow-up, not discovery. TESS-EBs is not used: it lists
+almost as many confirmed planets as false positives at their own period.
+
 ## Placeholder uncertainties
 
 The S1–S96 file has one value in every row of each fitted-parameter `_err` column,
@@ -93,6 +118,11 @@ is SPOC's duration. A missing duration uses min(5% of the period, 6 h) and is la
 SNR, odd/even and phase-0.5 significances are divided by a red-noise factor β
 (Pont et al. 2006): out-of-transit scatter binned to the duration, over its
 white-noise expectation, at least 1. β ≥ 1.5 is shown beside the SNR.
+
+"What to look for" shows one real TESS example of a transit, an eclipsing binary,
+variability and systematics, with the decision each calls for and the panel that
+shows it (`src/lib/field-guide.ts`). It is open until a reviewer hides it. The
+review links SIMBAD beside ExoFOP; tags name the CTOI and the SIMBAD entry.
 
 "Has TOI or planet" lists the star's known TOIs and planets with their periods, read
 on demand from the loaded catalog snapshot (`host_signals`), so aliases can be checked

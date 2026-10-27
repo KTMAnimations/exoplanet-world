@@ -65,6 +65,7 @@ tested widest gap first.
 Each dip is reviewed in one group. Trains with the most dips are chosen first,
 then pairs with the fewest flags and strongest dips, without overlap.
 Review order: clean trains, clean pairs, clean single dips, then anything flagged.
+The review's "What to look for" guide shows real examples of each decision (see [second-look.md](second-look.md)).
 A pair or train is one review item, led by its strongest dip. A decision applies
 to all of its dips. The review screen shows the dips folded at the best period,
 the surviving periods with duration fit (as in [toi-followup.md](toi-followup.md))
