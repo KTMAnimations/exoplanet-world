@@ -184,22 +184,23 @@ def requested(owner, record):
 def listing(manager, owner, page=1, group=None, scope=None):
     """One page of investigations; ``scope`` 'mine' or 'automatic' splits this account's requests from the rest."""
     from .survey import enabled
-    with manager.lock:
-        rows = [r for r in visible(owner) if not removal_path(owner, r['id']).exists()]
-        mine = {r['id'] for r in rows if requested(owner, r)}
-        scopes = {'mine': len(mine), 'automatic': len(rows) - len(mine)}
-        if scope:
-            rows = [r for r in rows if (r['id'] in mine) == (scope == 'mine')]
-        counts = {name: sum(1 for r in rows if r['state'] in states) for name, states in GROUPS.items()}
-        total = len(rows)
-        if group:
-            rows = [r for r in rows if r['state'] in GROUPS[group]]
-        # Results first, then work in progress; newest first within each.
-        rows.sort(key=lambda r: (ORDER.get(r['state'], 6), -r['updated_at']))
-        start = (page - 1) * 20
-        return {'items': [public_record(manager, owner, row) for row in rows[start:start + 20]],
-                'page': page, 'has_more': start + 20 < len(rows), 'enabled': enabled(), 'counts': counts, 'total': total,
-                'scopes': scopes}
+    # Records are replaced atomically, so reading them needs no lock; holding the
+    # supervisor's lock here made every list wait on the worker pool and maintenance.
+    rows = [r for r in visible(owner) if not removal_path(owner, r['id']).exists()]
+    mine = {r['id'] for r in rows if requested(owner, r)}
+    scopes = {'mine': len(mine), 'automatic': len(rows) - len(mine)}
+    if scope:
+        rows = [r for r in rows if (r['id'] in mine) == (scope == 'mine')]
+    counts = {name: sum(1 for r in rows if r['state'] in states) for name, states in GROUPS.items()}
+    total = len(rows)
+    if group:
+        rows = [r for r in rows if r['state'] in GROUPS[group]]
+    # Results first, then work in progress; newest first within each.
+    rows.sort(key=lambda r: (ORDER.get(r['state'], 6), -r['updated_at']))
+    start = (page - 1) * 20
+    return {'items': [public_record(manager, owner, row) for row in rows[start:start + 20]],
+            'page': page, 'has_more': start + 20 < len(rows), 'enabled': enabled(), 'counts': counts, 'total': total,
+            'scopes': scopes}
 
 
 def source_result(manager, owner, job_id, tic):
