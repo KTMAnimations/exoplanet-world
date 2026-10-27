@@ -396,3 +396,27 @@ pixel review, and must not be generalized to that separate PRF implementation.
 A suitable next comparison must test fitted source positions with appropriate
 position-systematic uncertainty against these same controls before applying
 them to automatic alert decisions.
+
+### PRF calibration-grid prerequisite
+
+Before comparing the separate investigation PRF fitter against the pixel
+controls, inspection found an indexing defect in the pinned upstream
+[`tessprfmodel.py`](https://github.com/stevepur/transit-diffImage/blob/2b13199132ce67f437b8cd9bb4eb128bd78e0d81/transitDiffImage/tessprfmodel.py).
+The installed file matches that revision byte for byte (hash recorded in the
+[diagnostic receipt](discovery-prf-grid-diagnostic.json)). The nested five-row,
+five-column calibration loop stores each tile at index `i`, overwriting earlier
+columns, rather than storing all 25 distinct tiles. The subsequent weighted sum
+therefore retains only the final column's five images, with 20 empty slots.
+
+`scripts/check-discovery-prf-grid.py` reproduces this with positive synthetic
+calibration images: changing the shape of every tile in each of the first four
+columns produces exactly zero change in the assembled PRF; changing the fifth
+column changes it. It verifies that all 25 unique files were requested, so this
+is an assembly error rather than missing downloads. The test needs no network
+or light-curve search. It measures calibration assembly, not a false-alert rate.
+
+No library or production behavior is changed by this diagnostic. Correct grid
+assembly and meaningful localization controls are prerequisites to trusting a
+comparison with the existing fitter. Its centroid initializer also assumes a
+21-by-21 image; the available 11-by-11 TPFs cannot be substituted without
+explicitly addressing that difference.

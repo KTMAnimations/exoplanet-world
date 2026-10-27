@@ -1,0 +1,30 @@
+{
+  "scope": "Reproduce dropped calibration columns in the pinned upstream PRF loader.\n\nUses deterministic synthetic calibration tiles, no network or survey data.\nThis measures grid assembly, not astronomical localization accuracy.\n",
+  "upstream_revision": "2b13199132ce67f437b8cd9bb4eb128bd78e0d81",
+  "upstream_source_sha256": "176737360fe7ed0f88f0261f07198ff5ce7f4ec8d8804e12d0650da757bf7e83",
+  "script_sha256": "dc8cbc935d663575defca493c451555af121d7ccb2a35742971f771fcc38bd6b",
+  "unique_calibration_tiles_read": 25,
+  "measurements": [
+    {
+      "perturbed_column": 45,
+      "maximum_absolute_change": 0.0
+    },
+    {
+      "perturbed_column": 557,
+      "maximum_absolute_change": 0.0
+    },
+    {
+      "perturbed_column": 1069,
+      "maximum_absolute_change": 0.0
+    },
+    {
+      "perturbed_column": 1580,
+      "maximum_absolute_change": 0.0
+    },
+    {
+      "perturbed_column": 2092,
+      "maximum_absolute_change": 0.6890127658843994
+    }
+  ],
+  "conclusion": "Changing any of the first four calibration columns has no effect; only the fifth column survives. No population accuracy measured."
+}
