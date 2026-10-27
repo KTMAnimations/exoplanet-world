@@ -58,7 +58,7 @@ async def open_page(context,errors):
     page.on('pageerror',lambda error:errors.append(str(error)))
     await page.goto(args.base_url+'/discover',wait_until='domcontentloaded')
     await page.get_by_role('heading',name='Unlock results',exact=True).wait_for(timeout=60000)
-    await until(lambda:page.get_by_role('button',name='Contribute compute',exact=True).is_enabled())
+    await until(lambda:page.get_by_role('button',name='Contribute',exact=True).is_enabled())
     return page
 
 
@@ -78,13 +78,13 @@ async def initial(browser,report):
         await p1.screenshot(path=str(args.output/'discover-public-desktop.png'),full_page=True)
         assert (await a.request.get(args.base_url+'/api/discovery/survey')).status==401
         assert (await a.request.post(args.base_url+'/api/discovery/contribute/survey',data={'action':'pause'},headers={'Origin':args.base_url})).status==404
-        await p1.get_by_role('button',name='Contribute compute',exact=True).click()
-        await p2.get_by_role('button',name='Contribute compute',exact=True).click()
+        await p1.get_by_role('button',name='Contribute',exact=True).click()
+        await p2.get_by_role('button',name='Contribute',exact=True).click()
         own_a=await until(lambda:peer_id(a));own_b=await until(lambda:peer_id(b))
         await until(lambda:len([j for j in fixture()['jobs'] if j.get('remote_execution',{}).get('owner') in {own_a,own_b}])==2,timeout=180)
         print('Two independent signed-out browsers claimed distinct assignments',flush=True)
         extra=await open_page(a,errors)
-        await extra.get_by_role('button',name='Contribute compute',exact=True).click()
+        await extra.get_by_role('button',name='Contribute',exact=True).click()
         await extra.get_by_role('button',name='Move contribution here',exact=True).wait_for(timeout=20000)
         await extra.close()
         print('A second tab cannot silently claim duplicate work',flush=True)
@@ -95,7 +95,7 @@ async def initial(browser,report):
         print('Independent browser replicas reached a verification quorum',flush=True)
         for page in (p1,p2):
             await page.get_by_role('button',name='Pause contribution',exact=True).click()
-            await page.get_by_role('button',name='Contribute compute',exact=True).wait_for()
+            await page.get_by_role('button',name='Contribute',exact=True).wait_for()
         assert (await a.request.get(args.base_url+'/api/discovery/survey')).status==401
         assert not gallery_requests,'Discover unexpectedly fetched the unrelated gallery'
         mobile=await browser.new_context(viewport={'width':390,'height':844},is_mobile=True)
@@ -112,7 +112,7 @@ async def initial(browser,report):
 
 
 async def recovery(browser,report):
-    fixture('/__test/add',post=True)
+    fixture('/__test/recovery',post=True)
     a=await browser.new_context();b=await browser.new_context()
     errors=[];input_attempts=0;captured=[];interrupted=asyncio.Event()
     p1=await open_page(a,errors)
@@ -129,7 +129,7 @@ async def recovery(browser,report):
     await a.route('**/api/discovery/contribute/inputs/**',interrupt_input)
     await a.route('**/api/discovery/contribute/results/**',interrupt_upload)
     try:
-        await p1.get_by_role('button',name='Contribute compute',exact=True).click()
+        await p1.get_by_role('button',name='Contribute',exact=True).click()
         own_a=await until(lambda:peer_id(a))
         await asyncio.wait_for(interrupted.wait(),180)
         assert input_attempts>=2,'Failed download did not retry automatically'
@@ -141,7 +141,7 @@ async def recovery(browser,report):
         p2=await open_page(b,errors)
         async def hold_second_upload(route):await route.abort('internetdisconnected')
         await b.route('**/api/discovery/contribute/results/**',hold_second_upload)
-        await p2.get_by_role('button',name='Contribute compute',exact=True).click()
+        await p2.get_by_role('button',name='Contribute',exact=True).click()
         own_b=await until(lambda:peer_id(b))
         await until(lambda:any(j['id']==job_id and j.get('remote_execution',{}).get('owner')==own_b for j in fixture()['jobs']),timeout=180)
         await a.set_offline(False)
@@ -195,6 +195,7 @@ async def workspace_ui(browser,report):
             payload={'signed_in':True,'unlocked':unlocked}
         elif path=='/api/discovery/computers':payload={'enabled':False,'computers':[]}
         elif path=='/api/discovery/survey':payload=survey
+        elif path=='/api/discovery/second-look':payload={'state':'empty','rules':[]}
         elif path.startswith('/api/discovery/jobs/'):
             candidate={'rank':1,'period_days':.823,'epoch_btjd':1600.2,'epoch_bjd_tdb':2458600.2,
                        'duration_hours':1.68,'depth_ppm':4000.,'depth_error_ppm':100.,'snr':40.,'search_snr':40.,
@@ -212,7 +213,7 @@ async def workspace_ui(browser,report):
     await context.route('**/api/**',serve)
     try:
         page=await context.new_page();page.on('pageerror',lambda error:errors.append(str(error)))
-        await page.goto(args.base_url+'/discover',wait_until='domcontentloaded')
+        await page.goto(args.base_url+'/discover?tess=survey',wait_until='domcontentloaded')
         await page.get_by_role('cell',name='TIC 12301',exact=False).wait_for()
         for label,tic in [('Awaiting evidence','12302'),('Flagged','12303'),('Catalog matches','12304'),('Ready to inspect','12301')]:
             await page.get_by_role('button',name=label+'1',exact=True).click()
@@ -228,9 +229,11 @@ async def workspace_ui(browser,report):
         await page.screenshot(path=str(args.output/'discover-evidence-mobile.png'),full_page=True)
         assert await page.evaluate('document.documentElement.scrollWidth<=window.innerWidth')
         await page.get_by_role('link',name='Back to Discover',exact=True).click()
-        await page.get_by_role('button',name='Contribute compute',exact=True).click()
+        await page.get_by_role('button',name='Contribute',exact=True).click()
         await page.get_by_role('button',name='Pause contribution',exact=True).wait_for()
-        await page.get_by_role('button',name='Lock results',exact=True).click()
+        await page.screenshot(path=str(args.output/'discover-before-lock.png'),full_page=True)
+        (args.output/'discover-before-lock.html').write_text(await page.content())
+        await page.get_by_role('button',name='Lock',exact=True).click()
         await page.get_by_role('heading',name='Unlock results',exact=True).wait_for()
         assert await page.get_by_role('button',name='Pause contribution',exact=True).is_visible()
         await page.get_by_role('button',name='Pause contribution',exact=True).click()
@@ -246,7 +249,7 @@ async def real_quorum(browser,report):
     a=await browser.new_context();b=await browser.new_context();errors=[]
     try:
         pages=[await open_page(context,errors) for context in (a,b)]
-        for page in pages:await page.get_by_role('button',name='Contribute compute',exact=True).click()
+        for page in pages:await page.get_by_role('button',name='Contribute',exact=True).click()
         peers={await until(lambda:peer_id(a)),await until(lambda:peer_id(b))}
         def completed():
             rows=[job for job in fixture()['jobs'] if job['id'] in jobs]
@@ -268,8 +271,12 @@ async def main():
             if args.mode in {'recovery','all'}:await recovery(browser,report)
             if args.mode in {'ui','all'}:await workspace_ui(browser,report)
             if args.mode=='real':await real_quorum(browser,report)
-        finally:await browser.close()
-    (args.output/'results.json').write_text(json.dumps(report,indent=2)+'\n')
+        except Exception as error:
+            report['failure']={'type':type(error).__name__,'message':str(error)}
+            raise
+        finally:
+            await browser.close()
+            (args.output/'results.json').write_text(json.dumps(report,indent=2)+'\n')
 
 
 if __name__=='__main__':asyncio.run(main())

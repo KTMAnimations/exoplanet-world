@@ -39,6 +39,10 @@ def expire():
    job=json.loads(p.read_text())
    if job.get('remote_execution'):
     job['remote_execution']['expires_at']=time.time()-1;atomic_json(p,job)
+  # Production's supervisor runs this every five seconds. The isolated fixture
+  # has no supervisor, so execute the identical recovery step explicitly.
+  from app.discovery.remote import maintain
+  maintain(manager)
  return {'expired':True}
 
 @app.post('/__test/pause/{paused}')
@@ -63,6 +67,16 @@ def add_jobs(count=6):
 def add():
  add_jobs()
  return {"added":6}
+
+@app.post('/__test/recovery')
+def recovery_job():
+ # Isolate lease recovery from assignments left by earlier browser scenarios.
+ with manager.lock:
+  for path in (archive.root()/'shared/jobs').glob('*/job.json'):
+   job=json.loads(path.read_text());job.pop('remote_execution',None);job.update(state='complete')
+   atomic_json(path,job);ledger.release(job['id'])
+  add_jobs(1)
+ return {'ready':True}
 
 @app.post('/__test/real')
 def real():

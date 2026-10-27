@@ -1,6 +1,6 @@
 # Browser contributions to the TESS search
 
-Anyone can open `/discover` and choose **Contribute compute**. No account or
+Anyone can open `/discover` and choose **Contribute**. No account or
 installed helper is needed. Computation starts only after that action, in a web
 worker, and stops when the visitor pauses or leaves. The disclosure explains
 device processing, memory and data use. Results, reports, assessments, exports
@@ -114,3 +114,20 @@ The native LEO SES/MES optimization retains the upstream summation order and
 weights. Its upstream method fingerprint and input guard fall back to LEO's
 original code when unsupported. Synthetic and real-data parity tests compare
 metrics and flags; speed measurements must report their limited case scope.
+
+## Current browser regression check (27 October 2026)
+
+The [recorded Chromium check](discovery-contribution-browser-checks.json) passed
+all initial, recovery and workspace UI scenarios against a fresh local production
+build. It uses synthetic inputs and mocked private display data; it does not
+measure detection accuracy. Two independent signed-out contexts agreed on a
+search, duplicate tabs were fenced, interrupted downloads resumed, expired work
+was reassigned and late uploads returned HTTP 409. Shared pause/resume and locking
+results while contribution remained active also passed, with no page errors.
+
+The fixture now invokes production's remote-maintenance function when forcing a
+lease expiry; it has no supervisor of its own. Recovery uses a separate job so
+leftover work from an earlier scenario cannot determine the expected assignment.
+The driver targets the current Contribute and Lock labels and explicitly selects
+Survey for survey-group tests. Completed scenario receipts survive later test
+failures rather than being discarded.

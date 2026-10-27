@@ -1,0 +1,36 @@
+{
+  "initial": {
+    "private_results_denied": true,
+    "independent_quorum": true,
+    "second_tab_fenced": true,
+    "mobile_no_overflow": true,
+    "unrelated_gallery_requests": 0,
+    "page_errors": []
+  },
+  "recovery": {
+    "input_retried_automatically": true,
+    "expired_job": "6cedac81-b73b-4b2e-9d23-c46d20f8b4ed",
+    "expired_attempt": "fbea48fa-64dd-4246-87df-7f9e67f0bb76",
+    "late_upload_status": 409,
+    "resumed_without_click": true,
+    "shared_pause_resume": true,
+    "page_errors": []
+  },
+  "workspace_ui": {
+    "synthetic_display_data": true,
+    "disjoint_result_groups": true,
+    "evidence_view": true,
+    "mobile_no_overflow": true,
+    "lock_preserves_contribution": true,
+    "page_errors": []
+  },
+  "scope": "Chromium integration test of a fresh local production build, synthetic public inputs and mocked private display data. Not a scientific-accuracy or production-data test.",
+  "tested_source": "cd1f88a5d3732c17c9fdcbed41104124f6d50c34",
+  "build_id": "YLXS0KdZAAwXSjXkonLqB",
+  "files": {
+    "scripts/test-discovery-contribution-browser.py": "2afa6cf0d5e88f268fbc5023ee0e5a1f20eb6267b63aa591c3dcfdd44824f8a0",
+    "scripts/fixtures/discovery-contribution-api.py": "c1871a9a324a10b99a981dfecad4b26f7ea26fd5ee3e4ce64e97551bf7fcfd3a",
+    "src/lib/discovery-contributor.ts": "c3b750b9d0158b4b54cf8173c33a061ce025894a1175e429f9f643ff06c70a38",
+    "src/components/discovery-contribute.tsx": "996e0b3d4bc8d0fa235a6e3b5c18a46c5b577ecddc4f592c75ce631cabefcef0"
+  }
+}
