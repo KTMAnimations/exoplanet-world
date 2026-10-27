@@ -1,7 +1,9 @@
 # The research archive index is documentation, not a production runtime input.
 docs/reports export-ignore
-# Documentation images are not runtime inputs either.
+# Documentation is read from the repository, not the release; reviewed SQL
+# migrations under docs/migrations still ship for operators.
 docs/screenshots export-ignore
+docs/*.md export-ignore
 # Discovery benchmark receipts/replay bundles remain in Git, not runtime releases.
 docs/discovery-*.tar.gz export-ignore
 docs/discovery-*.json export-ignore

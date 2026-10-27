@@ -272,6 +272,9 @@ candidate timing.
   104,857,600-byte limit, and was refused. `docs/screenshots` (unreferenced, about 38.6 KB
   compressed) is now `export-ignore`. `dc30cc4` built to 104,830,048 bytes, leaving 27,552
   bytes of room. Raising the limit needs operator review.
+  On 27 Oct `f7c2698` built to 104,867,129 bytes and was refused again, so markdown docs
+  (`docs/*.md`, about 185 KB compressed, read only from the repository) are now
+  `export-ignore` too. The SQL migrations in `docs/migrations` still ship.
 - Plain language (27 Oct): pages show worker findings through `src/lib/plain-findings.ts`;
   reports and exports keep the original wording. When adding a worker finding, add its
   plain form there. Each Discover tab and Investigations has a Terms list
