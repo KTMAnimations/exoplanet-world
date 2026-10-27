@@ -484,7 +484,6 @@ def groups(result, star=None, moment=None):
     Duration fit compares the dip duration with a central transit on a circular
     orbit around the star (TIC radius and log g).
     """
-    from .toi_followup import circular_duration, utc
     t, seg = result['time'], result['segment']
     dips = [d for d in result['dips'] if not SEVERE & set(d['flags'])]
     found = []
@@ -558,14 +557,34 @@ def groups(result, star=None, moment=None):
     unique = chosen
     moment = moment if moment is not None else _now_btjd()
     for group in unique:
-        for survivor in group['survivors'][:30]:
-            expected = circular_duration(survivor['period_days'], (star or {}).get('radius'), (star or {}).get('logg'), group['depth_ppm'])
-            survivor['duration_ratio'] = group['duration_hours'] / expected if expected else None
-            first = math.ceil((moment - group['dips'][0]) / survivor['period_days'])
-            mids = group['dips'][0] + np.arange(first, first + 2) * survivor['period_days'] + 2457000
-            survivor['next'] = [{'mid_bjd_tdb': float(m), 'mid_utc': u} for m, u in zip(mids, utc(mids, (star or {}).get('ra'), (star or {}).get('dec')))]
-        group['survivors'] = group['survivors'][:30]
+        group['survivors'] = [describe_period(row, group, star or {}, moment) for row in lead_with_best(group, group['survivors'])]
+        group['best_transits'] = group['survivors'][0]['transits_seen']
     return unique
+
+
+def lead_with_best(group, periods):
+    """The group's own period first, credited with every dip it fits, then the others; 30 rows at most.
+
+    Periods are tested from the widest gap down, so a train's period can lie
+    hundreds of rows into the list and would otherwise be cut.
+    """
+    best = group['best_period_days']
+    dips = max(group['best_transits'], len(group.get('members') or []))
+    row = next((p for p in periods if abs(p['period_days'] / best - 1) < 1e-9), None) or \
+        {'n': round(group['gap_days'] / best), 'period_days': best, 'transits_seen': dips, 'covered': None}
+    row['transits_seen'] = max(row['transits_seen'], dips)
+    return [row] + [p for p in periods if p is not row][:29]
+
+
+def describe_period(row, group, star, moment):
+    """Duration fit (TIC radius and log g, circular orbit) and the next two predicted transits."""
+    from .toi_followup import circular_duration, utc
+    expected = circular_duration(row['period_days'], star.get('radius'), star.get('logg'), group['depth_ppm'])
+    row['duration_ratio'] = group['duration_hours'] / expected if expected else None
+    first = math.ceil((moment - group['dips'][0]) / row['period_days'])
+    mids = group['dips'][0] + np.arange(first, first + 2) * row['period_days'] + 2457000
+    row['next'] = [{'mid_bjd_tdb': float(m), 'mid_utc': u} for m, u in zip(mids, utc(mids, star.get('ra'), star.get('dec')))]
+    return row
 
 
 def _fits(group, dip):
@@ -1165,6 +1184,11 @@ def detail(owner, identifier):
         [g for g in star.get('groups', []) if any(abs(m - mid) < .01 for m in g.get('members', []))]
     others = [{key: d[key] for key in ('id', 'mid_btjd', 'duration_hours', 'depth_ppm', 'snr', 'flags', 'category')}
               for d in star['dips'] if d['id'] != item['id']]
+    # Saved searches may lack the group's own period, and their next transits age; both are set when read.
+    moment = _now_btjd()
+    for group in related:
+        group['periods'] = [describe_period(row, group, star.get('star') or {}, moment) for row in lead_with_best(group, group.get('periods') or [])]
+        group['best_transits'] = group['periods'][0]['transits_seen']
     return {**item, 'depth_error_ppm': dip.get('depth_error_ppm'), 'sector': dip.get('sector'), 'sap_ratio': dip.get('sap_ratio'),
             'cutout': dip.get('cutout'), 'star': star.get('star'), 'sectors': star.get('sectors'), 'masked': star.get('masked'),
             'unmasked': star.get('unmasked', []),

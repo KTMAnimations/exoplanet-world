@@ -273,6 +273,8 @@ class GroupReviewTests(CampaignTests):
         result = hunt.run('5', 'systems', star={'tmag': 10.5, 'radius': 1., 'logg': 4.4, 'ra': 1., 'dec': 2.}, curves=curves)
         train = next(g for g in result['groups'] if g['kind'] == 'train')
         self.assertEqual(train['known'], [], 'TOI-100.01 has a 10-day period, not 17.37')
+        self.assertAlmostEqual(train['periods'][0]['period_days'], 17.37, delta=.01, msg="The train's own period leads its table")
+        self.assertEqual(train['periods'][0]['transits_seen'], max(len(train['members']), train['best_transits']))
         self.assertTrue(train['fold'])
         deepest = min(train['fold'], key=lambda row: row[1])
         self.assertLess(abs(deepest[0]), 2.5, 'The folded dips line up at zero hours')
@@ -285,6 +287,10 @@ class GroupReviewTests(CampaignTests):
         self.assertEqual(len(leads), 1, 'One row for the whole train')
         self.assertEqual(leads[0]['members'], max(len(train['members']), train['best_transits']), 'Detections plus covered predictions that dip')
         self.assertAlmostEqual(leads[0]['period_days'], 17.37, delta=.01)
+        shown = hunt.detail(owner, leads[0]['id'])['groups'][0]
+        self.assertAlmostEqual(shown['periods'][0]['period_days'], 17.37, delta=.01)
+        self.assertEqual(shown['best_transits'], leads[0]['members'], 'The review counts dips as the list does')
+        self.assertGreater(shown['periods'][0]['next'][0]['mid_bjd_tdb'], hunt._now_btjd() + 2457000, 'Next transits are in the future when read')
         hunt.decide(owner, leads[0]['id'], 'dismiss', 'systematics')
         with hunt._decisions() as db:
             decided = {row[0] for row in db.execute('select dip from decisions where owner = ?', (str(owner),))}
@@ -322,6 +328,14 @@ class KnownPeriodTests(CampaignTests):
         self.assertEqual(hunt.known_periods(shifted, [signal]), ([], {}), 'The catalogued transit must lie on the ephemeris')
         self.assertEqual(hunt.known_periods({**group, 'best_period_days': 10.02}, [{**signal, 'period_days': 20.}]), (['TOI-4706.01'], {}),
                          'Twice the period refines the timing')
+
+    def test_a_stored_period_table_gains_its_own_period_first(self):
+        group = {'best_period_days': 2.6981, 'best_transits': 5, 'members': [1.] * 9, 'gap_days': 1367.956}
+        stored = [{'n': n, 'period_days': 1367.956 / n, 'transits_seen': 2, 'covered': 2} for n in range(1, 31)]
+        rows = hunt.lead_with_best(group, stored)
+        self.assertEqual((round(rows[0]['period_days'], 4), rows[0]['n'], rows[0]['transits_seen']), (2.6981, 507, 9))
+        self.assertEqual(len(rows), 30)
+        self.assertEqual(hunt.lead_with_best({**group, 'best_period_days': 1367.956}, stored)[0]['n'], 1, 'A pair keeps its widest period')
 
     def test_flagged_dips_rank_after_clean_ones_whatever_their_group(self):
         self.assertEqual(hunt.category({'flags': ['near-gap']}, 'train'), 3)
