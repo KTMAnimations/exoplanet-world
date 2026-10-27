@@ -315,6 +315,40 @@ All raw results and scripts are preserved in `discovery-missed-signal-replay.tar
 `discovery-missed-signal-plan.json` and `discovery-missed-signal-result.json` contain
 the frozen selection and paired accounting. No scientific policy changed.
 
+### QLP control inventory for the next comparison
+
+The historical latest-sector selection contains only 11 eligible CP/KP signals
+using QLP, all previously detected, versus 599 eligible FP/FA signals (287
+detected) and 687 unconfirmed signals (445 detected). Those counts reflect
+product selection: confirmed hosts often received SPOC products preferentially.
+They are not a representative QLP population or an adequate broad validation set.
+
+`audit-discovery-qlp-controls.py` instead inspected all 210 saved archive
+inventory files, without requesting photometry or looking at new outcomes.
+Of 1,280 CP/KP hosts, 1,203 have a frozen QLP product entry; 1,007 have one in
+the original selected sector. There are 1,042 hosts with a scorable confirmed
+reference inside 0.5–15 days and a QLP entry, including 865 with a same-sector
+entry. These are metadata availability counts, not measured cadence coverage
+or successful-download counts. Prefer same-sector comparisons to avoid changing
+both extraction and observation coverage at once.
+
+The derived inventory preserves stellar values and all reference signals,
+records original products/sectors, and never carries a SPOC byte hash over to
+an alternate QLP product. Two tests check this separation, same-sector preference,
+preservation of caller data and exclusion of unconfirmed/missing-timing references
+from the scorable confirmed count. The verified manifest and source inventory
+hashes are retained in `discovery-qlp-control-inventory-replay.tar.gz`, with a
+summary in `discovery-qlp-control-inventory.json`. Byte hashes must be measured
+and frozen on download before paired scientific execution. Reused host history
+must be disclosed; alternate extraction alone does not make a host independent.
+
+A bounded public ExoFOP lookup for the nine labelled false-alert causes timed
+out. Their individual rejection reasons are therefore **not established** by
+this audit. Clear one-dimensional flux checks do not identify whether the cause
+is blending, a binary, instrumental behavior or another limitation. Pixel/source
+evidence and matched positive controls remain necessary; no QLP suppression or
+extension of the SPOC-trained policy is authorized by these inventory counts.
+
 `benchmark-discovery-controls.py` selects a separate background cohort before
 looking at flux. These TOI-unreported stars are not certified nonplanets. Their
 alert counts measure review workload, not population specificity or the expected
