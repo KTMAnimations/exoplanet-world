@@ -1,0 +1,185 @@
+{
+  "scope": "Conditional synthetic Gaussian-noise development experiment at TOI-7127.01 observed timestamps and errors. Not population accuracy or real correlated-noise calibration.",
+  "decision": "Do not deploy this exposure-integration fit change: finite Hessian errors under-cover injected timing even with model-matched white noise. Signed residuals do not resolve it.",
+  "arms": {
+    "absolute": {
+      "execution": {
+        "state": "completed",
+        "wall_seconds": 12.506323792040348,
+        "wall_limit_seconds": 90
+      },
+      "plan": {
+        "scope": "Bounded synthetic uncertainty check; conditional on observed sampling/errors.\n\nThis is not real-star validation: independent Gaussian noise, model-correct\ninjections, and the already-selected target window are deliberately optimistic.\n",
+        "seed": 712701,
+        "trials_per_regime": 32,
+        "truth": {
+          "per": 3.3719242518285535,
+          "epo": 3436.4840494229884,
+          "dep": 0.0033790338524957164,
+          "qtran": 0.04554394169124171,
+          "qin": 0.00010579192018897454,
+          "zpt": 1.000358631310959
+        },
+        "exposure_days": 0.0023148148148148147,
+        "input_sha256": {
+          "mast:HLSP/qlp/s0078/0000/0002/5641/8577/hlsp_qlp_tess_ffi_s0078-0000000256418577_tess_v02_llc.fits": "2d5e56cc08efb1c53c6e6a3b5558f309c53cf38042eb31af11bcf0315a2654a4"
+        },
+        "fit_window_samples": 1208,
+        "observed_photometry_sha256": "d31fddfc155d47bc2acdcc456feb4325cbc7145700acd28676f73ffb37dceb78",
+        "runner_sha256": "23edce2e9ccadd9077dfcd8020e82ebc58e5554d245837774713cf46839afcbe",
+        "model_sha256": "4450a4d05a94bb8ba442c2029275c1d51a34d617aebbda4ffec7314a5d3c7f32"
+      },
+      "trial_sha256": "48e01a6b4b6d0b99c1cdab967d260424e149c37f88c6d160c768d03e3ecbacf3",
+      "regimes": {
+        "unresolved": {
+          "trials": 32,
+          "parameters": {
+            "per": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 13
+            },
+            "epo": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 10
+            },
+            "dep": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 19
+            },
+            "qtran": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 20
+            },
+            "qin": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 15
+            },
+            "zpt": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 21
+            }
+          }
+        },
+        "resolved": {
+          "trials": 32,
+          "parameters": {
+            "per": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 8
+            },
+            "epo": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 10
+            },
+            "dep": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 14
+            },
+            "qtran": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 11
+            },
+            "qin": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 10
+            },
+            "zpt": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 17
+            }
+          }
+        }
+      }
+    },
+    "signed": {
+      "execution": {
+        "state": "completed",
+        "wall_seconds": 11.404564374941401,
+        "wall_limit_seconds": 90
+      },
+      "plan": {
+        "scope": "Bounded synthetic uncertainty check; conditional on observed sampling/errors.\n\nThis is not real-star validation: independent Gaussian noise, model-correct\ninjections, and the already-selected target window are deliberately optimistic.\n",
+        "seed": 712701,
+        "trials_per_regime": 32,
+        "signed_residual": true,
+        "truth": {
+          "per": 3.3719242518285535,
+          "epo": 3436.4840494229884,
+          "dep": 0.0033790338524957164,
+          "qtran": 0.04554394169124171,
+          "qin": 0.00010579192018897454,
+          "zpt": 1.000358631310959
+        },
+        "exposure_days": 0.0023148148148148147,
+        "input_sha256": {
+          "mast:HLSP/qlp/s0078/0000/0002/5641/8577/hlsp_qlp_tess_ffi_s0078-0000000256418577_tess_v02_llc.fits": "2d5e56cc08efb1c53c6e6a3b5558f309c53cf38042eb31af11bcf0315a2654a4"
+        },
+        "fit_window_samples": 1208,
+        "observed_photometry_sha256": "d31fddfc155d47bc2acdcc456feb4325cbc7145700acd28676f73ffb37dceb78",
+        "runner_sha256": "d485d29ef2272ba1b2d6cae17bbc2927c1b3d61c0f6c9747aac410ae63984274",
+        "model_sha256": "4450a4d05a94bb8ba442c2029275c1d51a34d617aebbda4ffec7314a5d3c7f32"
+      },
+      "trial_sha256": "ef01ca4f60b28f9a3d270f246f8281c888d305a589660715230c13081d2d377b",
+      "regimes": {
+        "unresolved": {
+          "trials": 32,
+          "parameters": {
+            "per": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 13
+            },
+            "epo": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 10
+            },
+            "dep": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 19
+            },
+            "qtran": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 21
+            },
+            "qin": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 15
+            },
+            "zpt": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 21
+            }
+          }
+        },
+        "resolved": {
+          "trials": 32,
+          "parameters": {
+            "per": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 8
+            },
+            "epo": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 10
+            },
+            "dep": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 14
+            },
+            "qtran": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 12
+            },
+            "qin": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 11
+            },
+            "zpt": {
+              "finite_intervals": 32,
+              "truth_in_1sigma_interval": 17
+            }
+          }
+        }
+      }
+    }
+  }
+}

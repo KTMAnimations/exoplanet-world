@@ -177,6 +177,34 @@ The raw paired results, execution receipt and exact scripts are retained in
 `discovery-exposure-integration-replay.tar.gz`; the summary is
 `discovery-exposure-integration.json`. All experiment downloads were removed.
 
+### Uncertainty coverage gate: exposure-fit change rejected
+
+`check-discovery-trapezoid-coverage.py` generated 32 fixed-seed Gaussian-noise
+realizations in each of two ingress regimes using TOI-7127.01's actual sampling,
+reported errors and original fit window. Other true parameters came from the
+integrated development fit. The regimes use its near-zero ingress fraction and
+a resolved fraction of 0.2. Each realization runs LEO's complete seven-start
+trapezoid fit with exposure integration. This deliberately optimistic,
+model-correct, conditional experiment does not model correlated stellar noise,
+selection effects or population performance.
+
+All 64 fits produced finite error bars, but the nominal one-sigma epoch intervals
+contained the injected truth in only **10/32** trials in each regime. Period
+coverage was 13/32 (unresolved) and 8/32 (resolved). A second paired 64-trial arm
+used signed rather than absolute residuals, preserving the squared objective;
+it produced identical period/epoch coverage. Sampling, true parameters, seeds
+and error arrays matched across arms. The two runs took 12.51 and 11.40 seconds,
+each under a 90-second cap, and their temporary downloads were removed.
+
+**Do not deploy this exposure-fit change.** The recovered review alert in the
+three-case ablation depends on finite errors that fail this uncertainty check.
+This does not disprove exposure integration as a physical model; it rejects
+treating the current optimizer's covariance as adequate validation. Signed
+residuals alone did not solve the issue. A robust fitting/profile-interval method
+needs its own coverage tests before a wider real-control comparison or activation.
+`discovery-trapezoid-coverage.json` records every parameter's finite/coverage
+counts; the accompanying replay archive preserves all 128 trials and scripts.
+
 `benchmark-discovery-controls.py` selects a separate background cohort before
 looking at flux. These TOI-unreported stars are not certified nonplanets. Their
 alert counts measure review workload, not population specificity or the expected
