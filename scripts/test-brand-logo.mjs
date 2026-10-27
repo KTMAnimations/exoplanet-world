@@ -12,8 +12,8 @@ test("the supplied C6 wordmark uses an asset-specific cache version", () => {
 });
 
 test("the header keeps the reference artwork aspect ratio and accessible label", () => {
-  assert.ok(logo.includes('viewBox="0 0 1904 258"'));
-  assert.ok(component.includes("width={1904}"));
+  assert.ok(logo.includes('viewBox="0 0 1758 258"'));
+  assert.ok(component.includes("width={1758}"));
   assert.ok(component.includes("height={258}"));
   assert.ok(component.includes('alt="Exoplanet World"'));
   assert.ok(!logo.includes("<text"));
