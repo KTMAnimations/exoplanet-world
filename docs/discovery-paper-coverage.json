@@ -1,0 +1,878 @@
+{
+  "scope": "One previously inspected positive host; diagnostic, not independent population evaluation. Current unchanged pipeline on public paper-sector products; not a replication of the paper TLS algorithm. Published references enter grading only.",
+  "paper": "https://arxiv.org/abs/2205.02501",
+  "source_revision": "c04b8ce",
+  "arms": [
+    {
+      "state": "complete",
+      "seconds": 10.318566791946068,
+      "scores": [
+        {
+          "toi": "TOI 822.01",
+          "disposition": "KP",
+          "scorable": true,
+          "covered_events": 2.0,
+          "observable_periodic": true,
+          "within_declared_search": true,
+          "recovered": true,
+          "matched_ranks": [
+            1.0,
+            5.0
+          ],
+          "aliases": [
+            4.0
+          ],
+          "flux_clear": false,
+          "retained_for_review": true,
+          "alias_review_ranks": [],
+          "flux_statuses": [
+            "not_evaluated",
+            "not_evaluated"
+          ]
+        },
+        {
+          "toi": "TOI 822.02",
+          "disposition": "CP",
+          "scorable": true,
+          "covered_events": 17.0,
+          "observable_periodic": true,
+          "within_declared_search": true,
+          "recovered": true,
+          "matched_ranks": [
+            2.0
+          ],
+          "aliases": [],
+          "flux_clear": true,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": [
+            "clear"
+          ]
+        }
+      ],
+      "reference_covered_sectors": [
+        11.0
+      ],
+      "enhanced_covered_sectors": [
+        11.0
+      ],
+      "initial_coverage": {
+        "requested_sectors": [
+          11.0
+        ],
+        "selected_sectors": [
+          11.0
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "experiment": {
+        "scope": "Bounded WASP-132 paper-input comparison using the current pipeline, not TLS.\n\nThree fixed arms: sector 11 (2 min), sector 38 (20 s), and both. All use the\nsame search/review policy. Reports explicitly retain selected sector coverage;\npassing two input files does not establish that the search combined both.\n",
+        "arm": "11",
+        "wall_budget_seconds": 120,
+        "paper": "https://arxiv.org/abs/2205.02501",
+        "script_sha256": "5dc6f3e3622398e1de2acfc4bf5f89e8df5abad01e4b302cd2b0b0bf268ca545"
+      },
+      "harness_sha256": "62d2e6d85abea5e43851362788cd08d5fcbc55095f76a882065874781f5e85ab",
+      "inputs": [
+        {
+          "path": "runtime/discovery-wasp132-literature-20261027/127530399-11.fits",
+          "sha256": "6ebb22df9fdc14985f1d1728fb6c0df5d31cf16652607c514c03bf2c0922dca6",
+          "product": {
+            "sequence_number": 11.0,
+            "provenance_name": "SPOC",
+            "dataURL": "mast:TESS/product/tess2019112060037-s0011-0000000127530399-0143-s_lc.fits",
+            "obsid": "tess/public/tid/s0011/0000/0001/2753/0399/tess2019112060037-s0011-0000000127530399-0143-s_lc.fits"
+          }
+        }
+      ],
+      "raw_result_sha256": "f8278871bcb3b382a9a2883d1d52077fb6b1f276544eb4182164c90d781dd189",
+      "search_seconds": 4.293007583008148,
+      "vetting_seconds": 2.468712499947287,
+      "review_seconds": 3.4938014169456437,
+      "inner_review": {
+        "candidate_rank": 2,
+        "period_days": 1.012126410339062,
+        "vetting_status": "clear",
+        "review": {
+          "version": "whole-native-GLS-review-v4-missing-odd-even-20261027",
+          "alert": false,
+          "score": 0.254866061078038,
+          "threshold": 1.5,
+          "origin": "native",
+          "associated_covariance_rank": null,
+          "model_sha256": "28ad9ca540982fd1421002b259e1cd167d1747c20e650d0c9001a42e425b6659",
+          "source_sectors": [
+            11.0
+          ],
+          "decision_basis": "frozen_model",
+          "score_meaning": "Uncalibrated review logit, not a planet probability",
+          "event_group_rank": 2.0,
+          "event_group_ranks": [
+            2.0
+          ]
+        },
+        "feature_contributions": [
+          {
+            "feature": "intercept",
+            "contribution": 2.6176580960296123
+          },
+          {
+            "feature": "gp_available",
+            "contribution": -0.9360640620664211
+          },
+          {
+            "feature": "native_clear",
+            "contribution": 0.5501539571157092
+          },
+          {
+            "feature": "native_log_period",
+            "contribution": -0.37291118861260186
+          },
+          {
+            "feature": "native_log_Rp",
+            "contribution": 0.33838625808242356
+          },
+          {
+            "feature": "native_transit_b",
+            "contribution": -0.3291960322259322
+          },
+          {
+            "feature": "native_SHP",
+            "contribution": -0.24551390228892137
+          },
+          {
+            "feature": "native_log_N_transit",
+            "contribution": -0.24297169460606982
+          },
+          {
+            "feature": "native_secondary_depth_fraction",
+            "contribution": -0.15439695422786617
+          },
+          {
+            "feature": "native_secondary_margin",
+            "contribution": -0.1267842735655584
+          },
+          {
+            "feature": "native_log_MES",
+            "contribution": -0.11227607543027214
+          },
+          {
+            "feature": "native_log_depth",
+            "contribution": -0.11038923718088972
+          },
+          {
+            "feature": "native_log_CHI",
+            "contribution": 0.09011568253859009
+          },
+          {
+            "feature": "native_retained_event_fraction",
+            "contribution": -0.06834033377467857
+          },
+          {
+            "feature": "native_log_new_MES",
+            "contribution": -0.06223596450670506
+          },
+          {
+            "feature": "native_mean_chases",
+            "contribution": 0.050886287161784304
+          },
+          {
+            "feature": "missing_log_snr",
+            "contribution": -0.04667355434126191
+          },
+          {
+            "feature": "missing_log_radius_earth",
+            "contribution": -0.04667355434126191
+          },
+          {
+            "feature": "missing_impact",
+            "contribution": -0.04667355434126191
+          },
+          {
+            "feature": "missing_log_radius_ratio",
+            "contribution": -0.04667355434126191
+          },
+          {
+            "feature": "missing_log_density_ratio",
+            "contribution": -0.04667355434126191
+          },
+          {
+            "feature": "missing_abs_log_density_ratio",
+            "contribution": -0.04667355434126191
+          },
+          {
+            "feature": "missing_event_tail",
+            "contribution": -0.04667355434126191
+          },
+          {
+            "feature": "missing_odd_even_sigma",
+            "contribution": -0.04667355434126191
+          },
+          {
+            "feature": "missing_secondary_snr",
+            "contribution": -0.04667355434126191
+          },
+          {
+            "feature": "missing_secondary_fraction",
+            "contribution": -0.04667355434126191
+          },
+          {
+            "feature": "missing_log_duration_fraction",
+            "contribution": -0.04667355434126191
+          },
+          {
+            "feature": "missing_log_period",
+            "contribution": -0.04667355434126191
+          },
+          {
+            "feature": "missing_log_events",
+            "contribution": -0.04667355434126191
+          },
+          {
+            "feature": "missing_box_physical_snr_ratio",
+            "contribution": -0.04667355434126191
+          },
+          {
+            "feature": "missing_noise_jitter_fraction",
+            "contribution": -0.04667355434126191
+          },
+          {
+            "feature": "native_transit_RpRs",
+            "contribution": 0.04550881481178469
+          },
+          {
+            "feature": "native_Fred",
+            "contribution": 0.011420233769107252
+          },
+          {
+            "feature": "native_single_event_fraction",
+            "contribution": 0.006188245026803733
+          },
+          {
+            "feature": "native_DMM",
+            "contribution": 0.005758338594479299
+          },
+          {
+            "feature": "native_odd_even_sigma",
+            "contribution": -2.68184474103511e-05
+          },
+          {
+            "feature": "log_snr",
+            "contribution": 0.0
+          },
+          {
+            "feature": "log_radius_earth",
+            "contribution": -0.0
+          },
+          {
+            "feature": "impact",
+            "contribution": -0.0
+          },
+          {
+            "feature": "log_radius_ratio",
+            "contribution": -0.0
+          },
+          {
+            "feature": "log_density_ratio",
+            "contribution": -0.0
+          },
+          {
+            "feature": "abs_log_density_ratio",
+            "contribution": -0.0
+          },
+          {
+            "feature": "event_tail",
+            "contribution": -0.0
+          },
+          {
+            "feature": "odd_even_sigma",
+            "contribution": -0.0
+          },
+          {
+            "feature": "secondary_snr",
+            "contribution": -0.0
+          },
+          {
+            "feature": "secondary_fraction",
+            "contribution": -0.0
+          },
+          {
+            "feature": "log_duration_fraction",
+            "contribution": 0.0
+          },
+          {
+            "feature": "log_period",
+            "contribution": -0.0
+          },
+          {
+            "feature": "log_events",
+            "contribution": 0.0
+          },
+          {
+            "feature": "box_physical_snr_ratio",
+            "contribution": 0.0
+          },
+          {
+            "feature": "noise_jitter_fraction",
+            "contribution": 0.0
+          },
+          {
+            "feature": "native_concern_weak",
+            "contribution": 0.0
+          },
+          {
+            "feature": "native_concern_invalid_transits",
+            "contribution": 0.0
+          },
+          {
+            "feature": "native_concern_bad_shape",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_concern_non_unique",
+            "contribution": 0.0
+          },
+          {
+            "feature": "native_concern_chases",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_concern_dmm",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_concern_single_event",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_concern_bad_fit",
+            "contribution": 0.0
+          },
+          {
+            "feature": "native_concern_sinusoidal",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_concern_unphysical_duration",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_concern_asymmetric",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_concern_chi",
+            "contribution": 0.0
+          },
+          {
+            "feature": "native_concern_data_gapped",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_concern_odd_even",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_concern_vshaped",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_concern_large",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_concern_secondary",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_missing_check_weak",
+            "contribution": 0.0
+          },
+          {
+            "feature": "native_missing_check_invalid_transits",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_missing_check_bad_shape",
+            "contribution": 0.0
+          },
+          {
+            "feature": "native_missing_check_non_unique",
+            "contribution": 0.0
+          },
+          {
+            "feature": "native_missing_check_chases",
+            "contribution": 0.0
+          },
+          {
+            "feature": "native_missing_check_dmm",
+            "contribution": 0.0
+          },
+          {
+            "feature": "native_missing_check_single_event",
+            "contribution": 0.0
+          },
+          {
+            "feature": "native_missing_check_bad_fit",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_missing_check_sinusoidal",
+            "contribution": 0.0
+          },
+          {
+            "feature": "native_missing_check_unphysical_duration",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_missing_check_asymmetric",
+            "contribution": 0.0
+          },
+          {
+            "feature": "native_missing_check_chi",
+            "contribution": 0.0
+          },
+          {
+            "feature": "native_missing_check_data_gapped",
+            "contribution": 0.0
+          },
+          {
+            "feature": "native_missing_check_odd_even",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_missing_check_vshaped",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_missing_check_large",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_missing_check_secondary",
+            "contribution": -0.0
+          },
+          {
+            "feature": "native_available",
+            "contribution": 0.0
+          },
+          {
+            "feature": "missing_native_log_MES",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_log_new_MES",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_log_CHI",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_log_N_transit",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_retained_event_fraction",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_mean_chases",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_DMM",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_SHP",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_Fred",
+            "contribution": 0.0
+          },
+          {
+            "feature": "missing_native_single_event_fraction",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_log_Rp",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_transit_b",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_transit_RpRs",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_secondary_depth_fraction",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_secondary_margin",
+            "contribution": 0.0
+          },
+          {
+            "feature": "missing_native_log_period",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_log_depth",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_odd_even_sigma",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_weak",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_invalid_transits",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_bad_shape",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_non_unique",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_chases",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_dmm",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_single_event",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_bad_fit",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_sinusoidal",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_unphysical_duration",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_asymmetric",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_chi",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_data_gapped",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_odd_even",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_vshaped",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_large",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_concern_secondary",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_weak",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_invalid_transits",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_bad_shape",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_non_unique",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_chases",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_dmm",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_single_event",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_bad_fit",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_sinusoidal",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_unphysical_duration",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_asymmetric",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_chi",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_data_gapped",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_odd_even",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_vshaped",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_large",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_missing_check_secondary",
+            "contribution": -0.0
+          },
+          {
+            "feature": "missing_native_clear",
+            "contribution": 0.0
+          },
+          {
+            "feature": "missing_gp_available",
+            "contribution": 0.0
+          },
+          {
+            "feature": "missing_native_available",
+            "contribution": 0.0
+          }
+        ],
+        "interpretation": "Additive frozen-logit contributions, not causal effects or planet probabilities. No threshold or feature changed."
+      }
+    },
+    {
+      "state": "complete",
+      "seconds": 44.66284416697454,
+      "scores": [
+        {
+          "toi": "TOI 822.01",
+          "disposition": "KP",
+          "scorable": true,
+          "covered_events": 4.0,
+          "observable_periodic": true,
+          "within_declared_search": true,
+          "recovered": true,
+          "matched_ranks": [
+            1.0,
+            5.0,
+            9.0
+          ],
+          "aliases": [
+            6.0,
+            7.0
+          ],
+          "flux_clear": true,
+          "retained_for_review": true,
+          "alias_review_ranks": [],
+          "flux_statuses": [
+            "clear",
+            "not_evaluated",
+            "not_evaluated"
+          ]
+        },
+        {
+          "toi": "TOI 822.02",
+          "disposition": "CP",
+          "scorable": true,
+          "covered_events": 25.0,
+          "observable_periodic": true,
+          "within_declared_search": true,
+          "recovered": false,
+          "matched_ranks": [],
+          "aliases": [],
+          "flux_clear": false,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": []
+        }
+      ],
+      "reference_covered_sectors": [
+        38.0
+      ],
+      "enhanced_covered_sectors": [
+        38.0
+      ],
+      "initial_coverage": {
+        "requested_sectors": [
+          38.0
+        ],
+        "selected_sectors": [
+          38.0
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "experiment": {
+        "scope": "Bounded WASP-132 paper-input comparison using the current pipeline, not TLS.\n\nThree fixed arms: sector 11 (2 min), sector 38 (20 s), and both. All use the\nsame search/review policy. Reports explicitly retain selected sector coverage;\npassing two input files does not establish that the search combined both.\n",
+        "arm": "38",
+        "wall_budget_seconds": 120,
+        "paper": "https://arxiv.org/abs/2205.02501",
+        "script_sha256": "5dc6f3e3622398e1de2acfc4bf5f89e8df5abad01e4b302cd2b0b0bf268ca545"
+      },
+      "harness_sha256": "62d2e6d85abea5e43851362788cd08d5fcbc55095f76a882065874781f5e85ab",
+      "inputs": [
+        {
+          "path": "runtime/discovery-wasp132-literature-20261027/127530399-38.fits",
+          "sha256": "a19eb95d196f0658fe875e7ccc790d64e473e4cfcb229b7880f8000eb4ddf828",
+          "product": {
+            "sequence_number": 38.0,
+            "provenance_name": "SPOC",
+            "dataURL": "mast:TESS/product/tess2021118034608-s0038-0000000127530399-0209-a_fast-lc.fits",
+            "obsid": "tess/public/tid/s0038/0000/0001/2753/0399/tess2021118034608-s0038-0000000127530399-0209-a_fast-lc.fits"
+          }
+        }
+      ],
+      "raw_result_sha256": "7d541219613a5448cc853a078e83c8eba3954dd10c753952f2ec2fbc93d8edbc",
+      "search_seconds": 8.16558441601228,
+      "vetting_seconds": 31.105163417058066,
+      "review_seconds": 4.992784125031903
+    },
+    {
+      "state": "complete",
+      "seconds": 88.11997987504583,
+      "scores": [
+        {
+          "toi": "TOI 822.01",
+          "disposition": "KP",
+          "scorable": true,
+          "covered_events": 6.0,
+          "observable_periodic": true,
+          "within_declared_search": true,
+          "recovered": true,
+          "matched_ranks": [
+            1.0,
+            6.0,
+            10.0
+          ],
+          "aliases": [
+            7.0,
+            8.0
+          ],
+          "flux_clear": true,
+          "retained_for_review": true,
+          "alias_review_ranks": [],
+          "flux_statuses": [
+            "clear",
+            "not_evaluated",
+            "not_evaluated"
+          ]
+        },
+        {
+          "toi": "TOI 822.02",
+          "disposition": "CP",
+          "scorable": true,
+          "covered_events": 42.0,
+          "observable_periodic": true,
+          "within_declared_search": true,
+          "recovered": false,
+          "matched_ranks": [],
+          "aliases": [],
+          "flux_clear": false,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": []
+        }
+      ],
+      "reference_covered_sectors": [
+        38.0
+      ],
+      "enhanced_covered_sectors": [
+        11.0,
+        38.0
+      ],
+      "initial_coverage": {
+        "requested_sectors": [
+          11.0,
+          38.0
+        ],
+        "selected_sectors": [
+          11.0,
+          38.0
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "experiment": {
+        "scope": "Bounded WASP-132 paper-input comparison using the current pipeline, not TLS.\n\nThree fixed arms: sector 11 (2 min), sector 38 (20 s), and both. All use the\nsame search/review policy. Reports explicitly retain selected sector coverage;\npassing two input files does not establish that the search combined both.\n",
+        "arm": "both",
+        "wall_budget_seconds": 120,
+        "paper": "https://arxiv.org/abs/2205.02501",
+        "script_sha256": "5dc6f3e3622398e1de2acfc4bf5f89e8df5abad01e4b302cd2b0b0bf268ca545"
+      },
+      "harness_sha256": "62d2e6d85abea5e43851362788cd08d5fcbc55095f76a882065874781f5e85ab",
+      "inputs": [
+        {
+          "path": "runtime/discovery-wasp132-literature-20261027/127530399-11.fits",
+          "sha256": "6ebb22df9fdc14985f1d1728fb6c0df5d31cf16652607c514c03bf2c0922dca6",
+          "product": {
+            "sequence_number": 11.0,
+            "provenance_name": "SPOC",
+            "dataURL": "mast:TESS/product/tess2019112060037-s0011-0000000127530399-0143-s_lc.fits",
+            "obsid": "tess/public/tid/s0011/0000/0001/2753/0399/tess2019112060037-s0011-0000000127530399-0143-s_lc.fits"
+          }
+        },
+        {
+          "path": "runtime/discovery-wasp132-literature-20261027/127530399-38.fits",
+          "sha256": "a19eb95d196f0658fe875e7ccc790d64e473e4cfcb229b7880f8000eb4ddf828",
+          "product": {
+            "sequence_number": 38.0,
+            "provenance_name": "SPOC",
+            "dataURL": "mast:TESS/product/tess2021118034608-s0038-0000000127530399-0209-a_fast-lc.fits",
+            "obsid": "tess/public/tid/s0038/0000/0001/2753/0399/tess2021118034608-s0038-0000000127530399-0209-a_fast-lc.fits"
+          }
+        }
+      ],
+      "raw_result_sha256": "cf80281fc3ff88f843faf41bce6772194ba2b1d63eb2be05cccf06609510ae9f",
+      "search_seconds": 36.125369957997464,
+      "vetting_seconds": 46.66465799999423,
+      "review_seconds": 4.8828792499843985
+    }
+  ],
+  "outcome": "Inner planet detected but withheld in sector 11; absent in sector 38 and combined search. Outer planet detected and retained in all arms.",
+  "limitations": [
+    "Selected known miss; no false-positive measurement.",
+    "Combined search includes both sectors; reference review applies only to sector 38.",
+    "No new population accuracy estimate or deployed scientific change."
+  ]
+}

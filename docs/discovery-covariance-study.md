@@ -680,3 +680,42 @@ script and input/timing manifests. Two tests verify data-only interval selection
 nonmutation of input flux and refusal to treat sparse samples as a full event.
 This ablation is diagnostic and does not change the deployed pipeline or frozen
 panel scores.
+
+### Paper-sector comparison separates search misses from review suppression
+
+The [WASP-132 discovery paper](https://arxiv.org/abs/2205.02501) used sectors
+11 and 38, including a TLS search on 2-minute sector 11 and 20-second sector 38
+PDCSAP data. Our earlier missed reference used sector 65. The new
+[receipt](discovery-paper-coverage.json) compares the unchanged current pipeline
+on those two public products, individually and together. This tests input
+coverage, not a replication of TLS or the paper's full validation procedure.
+
+| Input | Runtime | WASP-132 c detected | Retained for review |
+| --- | ---: | --- | --- |
+| Sector 11, 2-minute | 10.32 s | Yes | No |
+| Sector 38, 20-second | 44.66 s | No | No |
+| Both sectors | 88.12 s | No | No |
+
+All arms completed inside their fixed 120-second wall limits. The outer planet
+was detected and retained in every arm. The combined enhanced search actually
+covered both sectors; its preserved reference lane and covariance review used
+sector 38. Thus additional input did not preserve the sector-11 recovery.
+This is a concrete limitation of selecting one reference sector, alongside
+the combined search's miss; it is not evidence for discarding either sector.
+
+In sector 11, the inner planet's native assessment is clear, but its frozen
+review logit is 0.254866, below 1.5. Recomputing the score from stored metrics
+matches to 1e-12. There is no associated covariance hypothesis. The receipt
+includes every additive feature contribution; unavailable covariance support
+contributes -0.936064 in the standardized model. These are accounting terms,
+not causal explanations or probabilities. No model threshold was changed.
+
+The [replay supplement](discovery-paper-coverage-replay.tar.gz) preserves raw
+outputs (including upstream diagnostic text), the exact executed script,
+input URLs/hashes and timing manifests. The committed runner now directs
+upstream diagnostic prints to stderr to keep future JSON outputs parseable;
+the numerical results above came from the archived original runner.
+This selected, previously inspected host cannot establish population recovery
+or false-positive rates. The next comparison should separately test preserving
+per-sector hypotheses and review of native signals without covariance matches,
+with negative controls, before any production policy change.
