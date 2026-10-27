@@ -656,3 +656,27 @@ repeatable dips without deleting either from the diagnostic. The full
 measurement took approximately three seconds; the
 [replay supplement](discovery-known-timing-replay.tar.gz) supplies exact code
 and timing inputs.
+
+### Fixed isolated-dip ablation: diversion confirmed, no inner-planet recovery
+
+The [WASP-132 ablation](discovery-isolated-dip-ablation.json) selects the deepest
+adequately sampled one-hour interval using only initially detrended flux and
+errors. No reference timing enters interval selection or either blind search.
+The selected center is BTJD 3089.541599; 31 cadences are omitted only in the
+experimental arm, with an explicit mask hash. The original FITS and original
+search remain intact. Both arms use the same 0.5–15 day search and stellar
+inputs; published timing is joined only after both searches finish.
+
+Removing that interval moves the matching outer planet from native rank 2
+(7.130206 days) to rank 1 (7.131411 days), replacing the initial 8.596494-day
+alias. **The inner planet at 1.011536 days is not recovered in either arm.**
+The complete two-arm search took 4.49 seconds. This supports the diagnosis of
+search diversion by a deep event but does not demonstrate improved planet
+recovery. It does not justify a production clipping rule, and no wider-window
+sweep or model-score evaluation on altered photons was run.
+
+The [replay supplement](discovery-isolated-dip-replay.tar.gz) contains the fixed
+script and input/timing manifests. Two tests verify data-only interval selection,
+nonmutation of input flux and refusal to treat sparse samples as a full event.
+This ablation is diagnostic and does not change the deployed pipeline or frozen
+panel scores.
