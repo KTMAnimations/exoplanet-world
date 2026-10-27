@@ -146,8 +146,8 @@ def public_record(manager, owner, record, detail=False):
                         or (current or {}).get('capacity_retry_at', 0) > time.time()))
         if storage:
             record['wait_reason'] = 'storage'
-        elif record.get('pause_reason') == 'queue' and record.get('retry_at', 0) > time.time():
-            # DetailsPending: its search's evidence is being rebuilt first.
+        elif record.get('pause_reason') == 'queue':
+            # DetailsPending: its search's evidence is rebuilt first; admission clears this.
             record['wait_reason'] = 'details'
         elif record['state'] == 'queued' and not record.get('job_id') and record.get('retry_at', 0) > time.time():
             record['wait_reason'] = 'retry'
