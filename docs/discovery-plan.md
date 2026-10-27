@@ -183,13 +183,23 @@ candidate timing.
     The restore itself is not faster yet. Options need an owner and operator
     review: serve reads from the previous ledger snapshot during the rebuild (WAL
     readers already see it), or skip the full rebuild after a clean stop.
-- Releases are blocked from 27 Oct 05:55 UTC. The server has 2.8 GiB free and
-  `manual-release.py` needs 3 GiB. Two builder-owned items under
-  `~ubuntu/.cache/exoplanet-world-native-build` could be freed, waiting for
-  operator approval:
-  - `release-xturkr_x` (741 MB), a workspace left by a build that died on 25 Oct.
-  - `dependencies/81d26f…` (642 MB), the oldest dependency cache. The builder
-    would remove it itself after its next successful build.
+- Release disk space, 27 Oct 05:55 UTC: the build stopped with 2.8 GiB free, under
+  the 3 GiB it needs. With operator approval I removed a dead build workspace and the
+  oldest dependency cache (1.4 GB) from `~ubuntu/.cache/exoplanet-world-native-build`,
+  leaving 4.2 GiB free.
+- Investigations and the survey stalled from 26 Oct about 22:00 until 27 Oct 08:31
+  UTC (`3a02071` onward):
+  - Details rebuilds are `local_only` and waited for paired computers that never
+    connected. Eight queued rebuilds blocked the survey's active job and 523
+    automatic investigations (`DetailsPending`). The server now claims a rebuild no
+    helper has taken within `LOCAL_GRACE_SECONDS` (15 min).
+  - astrocut 1.x TESScut files dropped the keywords transit-diffImage reads, so
+    every source check reported "Source checks unavailable". `legacy_cutout`
+    restores them. `INVESTIGATION_VERSION` 10 reassesses earlier reports once.
+  - The Investigations list and detail no longer take the supervisor lock or
+    restore evidence. Measured after the fix: list median 0.26 s (was up to 3.3 s);
+    detail median 0.13 s and 12 KB (was up to 14 s and 829 KB).
+  - Investigation maintenance runs every 5 s, not every second.
 - Release archive size, 27 Oct 07:05 UTC: `13b8722` built to 104,860,130 bytes, over
   the receiver's reviewed 104,857,600-byte limit. Almost all of it is the frontend:
   the in-browser Python runtime (88 MB of `.whl.gz` and `python.zip`) and sharp's
