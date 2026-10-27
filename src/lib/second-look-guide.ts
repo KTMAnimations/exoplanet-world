@@ -21,8 +21,8 @@ export const guideCases: GuideCase[] = [
   { id: "systematics", name: "Systematics", decision: "Dismiss: Systematics",
     panels: ["A ramp, a step or no clear dip", "One line flat: some transits have no dip", "Flat or noisy", "Dips at gaps, edges or jumps, not at every tick"] },
   { id: "nearby", name: "Nearby source", decision: "Dismiss: Nearby source",
-    panels: ["Can look like a planet", "Can match", "Can be flat", "Can dip at every tick"],
-    note: "Only a Centroid offset or TOI nearby tag shows that another star causes the dip." },
+    panels: ["Like a planet, or a shallow binary", "Usually match", "Usually flat", "A dip at every tick"],
+    note: "Usually a neighbouring star's eclipsing binary, diluted so its dip looks shallow. Only a Centroid offset or TOI nearby tag shows it; with either, choose Nearby source over Eclipsing binary." },
 ];
 
 export type GuideExample = {
@@ -34,4 +34,4 @@ export type GuideExample = {
 
 export type GuideExamples = { version: 1; cases: Record<GuideCase["id"], GuideExample[]> };
 
-export const GUIDE_EXAMPLES_URL = "/guides/second-look-examples.json?v=1";
+export const GUIDE_EXAMPLES_URL = "/guides/second-look-examples.json?v=2";

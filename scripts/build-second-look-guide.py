@@ -29,8 +29,10 @@ EXAMPLES = [
     ('systematics', 'ddeafbcd-2dcf-58d0-a86f-32b3309f93e6', 'TIC 1740238', 'From the queue', []),
     ('systematics', 'b1ddea3f-04f0-58ce-b39a-5f1b958b6409', 'TIC 12435154', 'From the queue', []),
     ('systematics', 'a5c79c7a-6d4d-522e-a68c-cf02e1609ad8', 'TOI-4341.01', 'TESS false alarm', ['near-threshold']),
+    # Nearby sources: two that look like planets, then one that looks like the binary it is.
+    ('nearby', '69810cb9-db6c-5a9d-a09f-07a0f7ecd9ce', 'TOI-4279.01', 'TESS false positive', ['toi-neighbor', 'ctoi']),
+    ('nearby', '5499d385-9ddc-5724-8f46-a222d1a6329f', 'TOI-2550.01', 'TESS false positive', ['offset', 'ctoi']),
     ('nearby', '1954a818-61bd-5475-93db-1e9a0ee02e8c', 'TOI-189.01', 'TESS false positive', ['offset', 'binary-host']),
-    ('nearby', '370066a7-ce2c-5061-887d-f320be46f287', 'TOI-1023.01', 'TESS false positive', ['too-large', 'odd-even', 'offset']),
 ]
 SECTORS = 3  # the review shows every sector; the guide keeps the first and last ones with transits
 POINTS = 100  # per sector, as averages of neighbouring timeline points; the release archive is size-capped

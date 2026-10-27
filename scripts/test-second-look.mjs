@@ -234,7 +234,8 @@ test("the field guide shows Dips decisions, and each Second look decision in all
   const loading = renderToStaticMarkup(React.createElement(guide.FieldGuide, { screen: "secondLook" }));
   assert.match(loading, /Loading examples/, "Examples load only when the guide opens");
   const examples = JSON.parse(readFileSync(new URL("../public/guides/second-look-examples.json", import.meta.url), "utf8"));
-  const rules = new Map([["offset", { kind: "flag", label: "Centroid offset", description: "Centroid over 7.5″ off at 3σ." }]]);
+  const rules = new Map([["offset", { kind: "flag", label: "Centroid offset", description: "Centroid over 7.5″ off at 3σ." }],
+    ["toi-neighbor", { kind: "flag", label: "TOI nearby", description: "Unconfirmed or rejected TOI within 2.5′ at this period or an alias." }]]);
   const second = renderToStaticMarkup(React.createElement(guide.SecondLookGuide, { rules, initial: examples }));
   assert.deepEqual([...second.matchAll(/aria-pressed="(?:true|false)"[^>]*>([^<]+)</g)].map(match => match[1]),
     ["Planet-like", "Eclipsing binary", "Variability", "Systematics", "Nearby source"]);
@@ -254,8 +255,10 @@ test("the field guide shows Dips decisions, and each Second look decision in all
       assert.ok(curve.timeline.length >= 1 && curve.timeline.length <= 4 && curve.timeline.every(part => part.points.length > 50), `${example.name} sectors`);
     }
   }
-  const nearby = examples.cases.nearby.map(example => secondLookFlags(example.tags, rules, example.curve).join(" · "));
-  assert.ok(nearby.every(line => line.includes("Centroid offset: centroid over 7.5″ off at 3σ")), "Nearby-source examples carry SPOC's centroid flag");
+  const nearby = examples.cases.nearby.map(example => secondLookFlags(example.tags, rules, example.curve));
+  assert.ok(nearby.every(flags => flags.some(flag => /^(Centroid offset|TOI nearby):/.test(flag))), "Nearby-source examples carry the tag that shows it");
+  assert.deepEqual(nearby.slice(0, 2).map(flags => flags.filter(flag => !/^(Centroid offset|TOI nearby):/.test(flag))), [[], []],
+    "The first nearby sources look like planets; only their tag shows otherwise");
   const button = renderToStaticMarkup(React.createElement(guide.FieldGuideButton, { open: false, onToggle() {} }));
   assert.match(button, /aria-expanded="false"[^>]*>.*What to look for/);
 });

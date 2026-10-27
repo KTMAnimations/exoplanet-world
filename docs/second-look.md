@@ -131,7 +131,7 @@ planet" line:
 | Eclipsing binary | V690 Pup; TIC 55602946; TOI-184.01 (TESS false positive) |
 | Variability | TIC 350559457 and TIC 410421717 (from the queue); TOI-796.01 (TESS false alarm) |
 | Systematics | TIC 300295060, TIC 1740238 and TIC 12435154 (from the queue); TOI-4341.01 (TESS false alarm) |
-| Nearby source | TOI-189.01 and TOI-1023.01 (TESS false positives with SPOC centroid offsets) |
+| Nearby source | TOI-4279.01 (TOI nearby) and TOI-2550.01 (centroid offset), which look like planets; TOI-189.01, which looks like a binary. All are TESS false positives |
 
 The queue examples come from the first 40 open signals on 27 Oct 2026. All 40 were
 untagged, and 57 of the first 100 had three or four transits.
