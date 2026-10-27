@@ -420,3 +420,18 @@ assembly and meaningful localization controls are prerequisites to trusting a
 comparison with the existing fitter. Its centroid initializer also assumes a
 21-by-21 image; the available 11-by-11 TPFs cannot be substituted without
 explicitly addressing that difference.
+
+The production correction is now implemented in `discovery/tess_prf.py`: all
+25 tiles enter the same inverse-distance weighting, normalization and detector
+coordinate convention, while LEO's fitter and offset threshold remain unchanged.
+Source version `flux-supported-source-2-complete-prf-grid` invalidates reuse of
+older source checks. Investigation version 9 schedules reassessment through the
+normal bounded queue; immutable previous reports remain available.
+
+Four targeted tests verify each of the 25 tiles affects the model, compare its
+weighted combination to an independent calculation, reject invalid calibration
+data, and recover synthetic target/offset positions with the existing fitter to
+0.01 pixel. These are implementation tests, not independent survey accuracy or
+real-pixel completeness measurements. The 46 investigation and 22 candidate
+tests cover integration and reuse; the investigation test explicitly verifies
+the adapter is installed only during the source check and restored afterward.

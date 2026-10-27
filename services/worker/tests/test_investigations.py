@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from app.discovery import investigations as inv, survey
 from app.discovery.api import router
 from app.discovery.archive import ArchiveError, atomic_json
-from app.discovery.investigation_science import INVESTIGATION_VERSION, raven_applicability, refresh_catalogs, repair_flux, run, source_check, source_plan, source_identity, summarize
+from app.discovery.investigation_science import INVESTIGATION_VERSION, SOURCE_VERSION, raven_applicability, refresh_catalogs, repair_flux, run, source_check, source_plan, source_identity, summarize
 from app.discovery.manager import DiscoveryManager, SHARED_OWNER
 from app.discovery.limits import CapacityError
 
@@ -278,7 +278,10 @@ class InvestigationTests(unittest.TestCase):
         record = inv.read(self.a, record['id'])
         first = self.manager.read(self.a, record['job_id'])
         first_dir = self.manager.directory(self.a, first['id'])
-        with patch('app.discovery.investigation_science.refresh_catalogs'), patch('app.discovery.investigation_science.source_check', return_value={'status': 'clear', 'finding': 'Passed'}):
+        def successful_source(directory, result, candidate, progress):
+            return {'status': 'clear', 'finding': 'Passed', 'method_version': SOURCE_VERSION,
+                    'input_sha256': source_identity(result, candidate)}
+        with patch('app.discovery.investigation_science.refresh_catalogs'), patch('app.discovery.investigation_science.source_check', side_effect=successful_source):
             run(first_dir, first, lambda *a: None)
         report = json.loads((first_dir / 'investigation.json').read_text())
         report.update(retryable=True, state='needs_followup')
@@ -294,8 +297,9 @@ class InvestigationTests(unittest.TestCase):
         inv.maintain(self.manager)
         second = self.manager.read(self.a, inv.read(self.a, record['id'])['job_id'])
         self.assertEqual(second['reuse_job'], first['id'])
-        with patch('app.discovery.investigation_science.refresh_catalogs'), patch('app.discovery.investigation_science.source_check', side_effect=AssertionError('Source must not rerun')):
+        with patch('app.discovery.investigation_science.refresh_catalogs'), patch('app.discovery.investigation_science.source_check', side_effect=AssertionError('Source must not rerun')) as source:
             run(self.manager.directory(self.a, second['id']), second, lambda *a: None)
+        source.assert_not_called()
 
     def test_server_pause_prevents_a_private_investigation_starting(self):
         parent = self.seed(shared=False)
@@ -376,7 +380,10 @@ class InvestigationTests(unittest.TestCase):
         from astroquery.mast import Catalogs
         from types import SimpleNamespace
         image_class = pixel.tessDiffImage.tessDiffImage
+        original_prf = pixel.tessprfmodel.SimpleTessPRF
         def upstream_continue(*args, **kwargs):
+            from app.discovery.tess_prf import CompleteGridTessPRF
+            self.assertIs(pixel.tessprfmodel.SimpleTessPRF, CompleteGridTessPRF)
             try:
                 image_class.make_ffi_difference_image(SimpleNamespace(ticData={'sector': 1}))
             except ValueError:
@@ -386,6 +393,7 @@ class InvestigationTests(unittest.TestCase):
             with patch.object(image_class, 'make_ffi_difference_image', side_effect=ArchiveError('Archive unavailable')), patch.object(pixel, 'multisector_images', side_effect=upstream_continue):
                 result = source_check(Path(self.tmp.name), {**self.result, 'star': {'ra': 12., 'dec': 10.}}, self.candidate, lambda *a: None)
             self.assertEqual(Catalogs._portal_api_connection.TIMEOUT, 123)  # Next job reuses this interpreter.
+            self.assertIs(pixel.tessprfmodel.SimpleTessPRF, original_prf)
         self.assertEqual(result['status'], 'unavailable')
         self.assertEqual(result['input_failures'], [{'sector': 1, 'reason': 'Archive unavailable'}])
         self.assertTrue(summarize(self.result, self.candidate, result, {'status': 'not_evaluated'})['retryable'])

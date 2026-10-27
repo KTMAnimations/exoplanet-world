@@ -19,8 +19,8 @@ from .archive import ArchiveError, atomic_json, request_bytes, root
 from .catalog_policy import catalog_class
 
 PIXEL_REVISION = '2b13199132ce67f437b8cd9bb4eb128bd78e0d81'
-INVESTIGATION_VERSION = 8
-SOURCE_VERSION = 'flux-supported-source-1'
+INVESTIGATION_VERSION = 9
+SOURCE_VERSION = 'flux-supported-source-2-complete-prf-grid'
 
 
 def raven_applicability(candidate, products):
@@ -262,6 +262,7 @@ def source_check(directory, result, candidate, progress):
     from astropy.io import fits
     from astroquery.mast import Catalogs
     from leo_vetter import pixel, thresholds
+    from .tess_prf import CompleteGridTessPRF, GRID_VERSION
     from .reports import json_numbers
 
     star = result.get('star', {})
@@ -354,13 +355,13 @@ def source_check(directory, result, candidate, progress):
         return fits_open(path, *args, **kwargs)
 
     progress(35, 'Locating the transit source', 'pixels')
-    with patch.object(Catalogs._portal_api_connection, 'TIMEOUT', 45), patch.object(pixel.tessDiffImage.tessDiffImage, 'get_tess_cut', bounded_cutout), patch.object(pixel.tessDiffImage.tessDiffImage, 'get_cadence_data', checked_cadences), patch.object(pixel.tessDiffImage.tessDiffImage, 'make_ffi_difference_image', checked_image), patch.object(pixel.tessDiffImage.pickle, 'dump', compact_intermediate), patch.object(fits, 'open', secure_fits):
+    with patch.object(pixel.tessprfmodel, 'SimpleTessPRF', CompleteGridTessPRF), patch.object(Catalogs._portal_api_connection, 'TIMEOUT', 45), patch.object(pixel.tessDiffImage.tessDiffImage, 'get_tess_cut', bounded_cutout), patch.object(pixel.tessDiffImage.tessDiffImage, 'get_cadence_data', checked_cadences), patch.object(pixel.tessDiffImage.tessDiffImage, 'make_ffi_difference_image', checked_image), patch.object(pixel.tessDiffImage.pickle, 'dump', compact_intermediate), patch.object(fits, 'open', secure_fits):
         tdi, good_sectors, data, centroids = pixel.multisector_images(star_data, sectors, save_dir=str(retained), max_sectors=2, nPixOnSide=21, cleanFiles=False)
     atomic_json(retained / 'downloads.json', downloads)
     versions = {name: version(name) for name in ('leo-vetter', 'transit-diffimage', 'tess-point', 'spiceypy', 'astropy', 'numpy')}
-    common = {**identity, 'software': versions, 'source_revision': PIXEL_REVISION, 'sectors_requested': sectors, 'sectors_measured': good_sectors,
+    common = {**identity, 'software': versions, 'source_revision': PIXEL_REVISION, 'prf_grid_version': GRID_VERSION, 'sectors_requested': sectors, 'sectors_measured': good_sectors,
               'centroids': json_numbers(centroids), 'downloads': downloads, 'input_failures': failures,
-              'method': 'LEO-Vetter multisector_images / transit-diffImage PRF centroid; unchanged LEO offset threshold',
+              'method': 'LEO-Vetter multisector_images / transit-diffImage PRF centroid with complete 25-tile calibration grid; unchanged LEO offset threshold',
               'limitations': ['At most two sectors and 21 × 21 pixel cutouts.', 'A passing centroid test does not rule out unresolved blends.', 'No survey-specific completeness calibration.']}
     if not centroids:
         # An oversized cutout fails identically on every retry.
