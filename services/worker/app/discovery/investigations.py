@@ -119,7 +119,7 @@ def public_record(manager, owner, record, detail=False):
     if display_job:
         # A list row needs only the job's state and progress: read its files
         # directly instead of waiting for the supervisor's lock in manager.status.
-        job = manager.status(owner, display_job, detail=True) if detail else _job_state(manager, owner, display_job)
+        job = _job_report(manager, owner, display_job) if detail else _job_state(manager, owner, display_job)
         current = job
         if record.get('job_id') and job['state'] in ACTIVE:
             record.update(state=job['state'], progress=job['progress'], message=job['message'], pause_reason=job.get('pause_reason'))
@@ -130,7 +130,7 @@ def public_record(manager, owner, record, detail=False):
     if detail and (not job or not job.get('investigation') or job['state'] in ACTIVE):
         for attempt in reversed(record.get('history', [])):
             try:
-                previous = manager.status(owner, attempt['job_id'], detail=True)
+                previous = _job_report(manager, owner, attempt['job_id'])
             except FileNotFoundError:
                 continue
             if previous.get('investigation'):
@@ -183,6 +183,18 @@ def _job_state(manager, owner, job_id):
             job.update(json.loads(progress.read_text()))
         except (FileNotFoundError, ValueError):
             pass
+    return job
+
+
+def _job_report(manager, owner, job_id):
+    """A job with its results and investigation report, read from compressed evidence
+    in place: manager.status(detail=True) restored every evidence file to disk first."""
+    from .compression import result_documents, stored_bytes, stored_exists
+    job = _job_state(manager, owner, job_id)
+    directory = manager.directory(owner, job_id, restore=False)
+    job['results'] = [result for _, result in result_documents(directory)]
+    if stored_exists(directory, 'investigation.json'):
+        job['investigation'] = json.loads(stored_bytes(directory, 'investigation.json'))
     return job
 
 
