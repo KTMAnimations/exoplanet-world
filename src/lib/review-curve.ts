@@ -6,6 +6,8 @@ export type ReviewCurve = {
   sectors: { sector: number; pipeline: string; cadence_seconds: number | null }[];
   skipped: { sector: number; reason: string }[];
   measured: { depth_ppm: number | null; depth_error_ppm: number | null; snr: number | null; odd_even_sigma: number | null; secondary_sigma: number | null; transits: number; red_noise?: number };
+  /** Each transit's own box depth, from the survey's vet_signal. */
+  events?: { epoch: number; depth_ppm: number; error_ppm: number }[];
   transit: { points: [number, number][]; bins: CurveBin[] };
   odd: CurveBin[]; even: CurveBin[]; secondary: CurveBin[];
   timeline: { sector: number; points: [number, number][]; transits: number[] }[];

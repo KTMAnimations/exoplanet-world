@@ -183,8 +183,18 @@ test("review shows SPOC facts, keys beside each decision and the curve state", (
   assert.doesNotMatch(loading, /No flags/, "Nothing is cleared before the curve is measured");
   const binary = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("200955016", { tags: ["secondary", "ghost", "toi-host"] }),
     curve: curve({ measured: { ...curve().measured, odd_even_sigma: 18.2, secondary_sigma: 45.4 } }) }));
-  assert.match(binary, /<strong>Against a planet<\/strong> · Dip at phase 0\.5 \(45σ\) · Odd and even depths differ \(18σ\) · Secondary eclipse: secondary · Signal strongest outside the star: halo</);
+  assert.match(binary, /<strong>Against a planet<\/strong> · Odd and even depths differ \(18σ\) · Dip at phase 0\.5 \(45σ\) · Secondary eclipse: secondary · Signal strongest outside the star: halo</);
   assert.match(binary, /Star already has a TOI</, "Rescue tags stay as context");
+  const measured = changes => ({ measured: { ...curve().measured, ...changes }, events: [] });
+  const event = (depth_ppm, error_ppm = 25) => ({ epoch: 1400, depth_ppm, error_ppm });
+  const few = { ...measured({ depth_ppm: 291, odd_even_sigma: 23, red_noise: 1.8 }), events: [event(924), event(-19), event(-74)] };
+  assert.deepEqual(secondLookFlags([], new Map(), few), ["No dip at 2 of 3 transits"], "Missing transits explain an odd/even mismatch; it is not called a binary");
+  const steady = { ...measured({ depth_ppm: 1943, red_noise: 1 }), events: [1989, 1500, 2195, 2202, 1859, 1843].map(depth => event(depth, 230)) };
+  assert.deepEqual(secondLookFlags([], new Map(), steady), []);
+  const many = { ...measured({ depth_ppm: 1400 }), events: Array.from({ length: 100 }, (_, i) => event(i < 2 ? -200 : 1400, 100)) };
+  assert.deepEqual(secondLookFlags([], new Map(), many), [], "Two outliers among 100 transits are not a pattern");
+  assert.deepEqual(secondLookFlags([], new Map(), measured({ snr: -27, secondary_sigma: -20 })), ["No clear dip in this light curve", "Brighter at phase 0.5 (20σ)"]);
+  assert.deepEqual(secondLookFlags([], new Map(), measured({ snr: null, transits: 0, secondary_sigma: null })), ["No measurable transits in this light curve"]);
   const noisy = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101"), curve: curve({ measured: { ...curve().measured, snr: 8, red_noise: 6.43 } }) }));
   assert.match(noisy, /SNR 8 · β 6\.4/);
   assert.match(ready, /0\.8σ apart/);
@@ -220,18 +230,18 @@ test("the field guide matches each screen: decisions on Dips, review panels on S
   assert.match(dips, /TIC 37117064 · S107 · TOI-4706\.01/, "Examples name their real source");
   assert.doesNotMatch(dips, /Nearby source/, "Dips has no nearby-source decision");
   assert.match(dips, /Not sure\? Skip\./);
-  // Second look cards carry the review panels' own titles, in the review's order.
+  // Second look cards show what its queue holds most, each titled like the review panel that shows it.
   const titles = [...second.matchAll(/<figcaption><strong>(.*?)<\/strong><span>(.*?)<\/span>/g)].map(match => [match[1].replace(/<[^>]+>/g, ""), match[2]]);
-  assert.deepEqual(titles, [["Transit", "TOI-191.01 · known planet"], ["Odd · Even", "V690 Pup · TIC 145338612"],
-    ["Phase 0.5", "TIC 55602946 · not a TOI"], ["Sectors 90, 94", "TOI-796.01 · false alarm"]]);
-  assert.match(second, /Planet<\/strong> · Investigate/);
-  assert.match(second, /Eclipsing binary<\/strong> · Dismiss: Eclipsing binary/);
-  assert.match(second, /Variability<\/strong> · Dismiss: Variability/);
+  assert.deepEqual(titles, [["Transit", "TIC 345897708 · 21.1 d"], ["Transit", "TIC 350559457 · 0.57 d"], ["Transit", "TIC 300295060 · 84.8 d"],
+    ["Odd · Even", "TIC 1740238 · 44.2 d"], ["Phase 0.5", "TIC 55602946 · 4.94 d"], ["Sectors 2, 29, 69, 96", "TIC 12435154 · 6.71 d"]]);
+  for (const line of ["Box-shaped dip</strong> · Investigate", "A wave</strong> · Dismiss: Variability", "A ramp or step</strong> · Dismiss: Systematics",
+    "Only one dips</strong> · Dismiss: Systematics", "A second dip</strong> · Dismiss: Eclipsing binary", "Dips at gaps or edges</strong> · Dismiss: Systematics"]) assert.ok(second.includes(line), line);
   assert.match(second, /Nearby source<\/strong> · Dismiss: Nearby source/);
+  assert.match(second, /No clear dip in Transit, or not sure\? Skip\./);
   assert.doesNotMatch(second, /PDCSAP|SAP/, "Second look never shows SAP flux");
   for (const example of fieldGuideLib.fieldGuide) assert.ok(example.series.every(points => points.length > 50), `${example.id} has real data`);
-  for (const example of secondLookGuideLib.guidePanels) assert.ok(example.series.every(bins => bins.length > 50) && example.transit.length > 50, `${example.panel} has real data`);
-  assert.ok(secondLookGuideLib.guideSectors.curve.timeline.every(part => part.points.length > 300 && part.transits.length > 10));
+  for (const example of secondLookGuideLib.guidePanels) assert.ok(example.series.every(bins => bins.length > 50) && (example.transit ?? example.series[0]).length > 50, `${example.verdict} has real data`);
+  assert.ok(secondLookGuideLib.guideSectors.curve.timeline.every(part => part.points.length > 250 && part.transits.length > 0));
   const button = renderToStaticMarkup(React.createElement(guide.FieldGuideButton, { open: false, onToggle() {} }));
   assert.match(button, /aria-expanded="false"[^>]*>.*What to look for/);
 });

@@ -119,21 +119,32 @@ SNR, odd/even and phase-0.5 significances are divided by a red-noise factor β
 (Pont et al. 2006): out-of-transit scatter binned to the duration, over its
 white-noise expectation, at least 1. β ≥ 1.5 is shown beside the SNR.
 
-"What to look for" shows one card per review panel, titled like the panel and drawn
-from a real review curve (`src/lib/second-look-guide.ts`):
-- Transit: TOI-191.01, a known planet.
-- Odd · Even: V690 Pup (TIC 145338612), an eclipsing binary that SPOC found at half
-  its period.
-- Phase 0.5: TIC 55602946, whose secondary is too bright for a planet.
-- Sectors: TOI-796.01, which TESS retired as a false alarm. The star varies by
-  more than the dip.
+"What to look for" shows what the queue holds most, each card titled like the review
+panel that shows it and drawn from a real review curve (`src/lib/second-look-guide.ts`).
+The cases come from the first 40 open signals on 27 Oct 2026. All 40 were untagged, and
+57 of the first 100 had three or four transits.
+- Transit, box-shaped dip (TIC 345897708): Investigate.
+- Transit, a wave (TIC 350559457): Variability.
+- Transit, a ramp or step (TIC 300295060): Systematics.
+- Odd · Even, only one dips (TIC 1740238, a dip in 1 of 3 transits): Systematics.
+  If both dip but to different depths: Eclipsing binary.
+- Phase 0.5, a second dip (TIC 55602946): Eclipsing binary.
+- Sectors, dips at gaps or edges (TIC 12435154): Systematics.
 
 The Dips review keeps its own decision examples (`src/lib/field-guide.ts`). The
 guide is open until a reviewer hides it.
 
-"Against a planet" lists what argues against each signal:
-- this curve's phase-0.5 dip or odd/even difference above 3σ;
-- every SPOC flag or hide tag, with the threshold it tripped.
+"Against a planet" lists what argues against each signal (`secondLookFlags`). Curve
+significances are divided by β and use the survey's 3σ:
+- "No clear dip in this light curve" when the SNR is under 3, or "No measurable
+  transits" when none could be measured.
+- "No dip at k of n transits": transits whose own box depth is below 1 error (× β)
+  and more than 3 errors below the folded depth. This appears at up to eight transits,
+  or when at least a quarter are missing. It replaces the odd/even line, because
+  missing transits cause that mismatch.
+- "Odd and even depths differ", "Dip at phase 0.5" and "Brighter at phase 0.5". A
+  brightening is how a wave looks.
+- Every SPOC flag or hide tag, with the threshold it tripped.
 
 "No flags against a planet" appears once the curve is measured and nothing argues
 against it. TESS does not publish why it passed over a TCE, so these are the

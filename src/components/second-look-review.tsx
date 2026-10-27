@@ -157,7 +157,7 @@ export function SignalReview({ signal, curve, rules, busy, dismissing, first, on
     "binary-star": simbad ? `${simbad.name}, SIMBAD ${simbad.type}` : null,
   };
   const tags = signal.tags.filter(tag => !secondLookFlag(tag, rules.get(tag))).map(tag => `${rules.get(tag)?.label ?? tag}${detail[tag] ? `: ${detail[tag]}` : ""}`);
-  const flags = secondLookFlags(signal.tags, rules, curve?.state === "ready" ? curve.measured : null, detail);
+  const flags = secondLookFlags(signal.tags, rules, curve?.state === "ready" ? curve : null, detail);
   const facts = [signal.period_days != null ? `${signal.period_days.toFixed(4)} d` : null, secondLookDepth(signal.depth_ppm),
     signal.radius_earth != null ? `${signal.radius_earth.toFixed(1)} R⊕` : null, signal.mes != null ? `MES ${signal.mes.toFixed(1)}` : null,
     `${signal.transits} transit${signal.transits === 1 ? "" : "s"}`].filter(Boolean).join(" · ");

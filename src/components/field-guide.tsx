@@ -27,13 +27,13 @@ export function FieldGuideButton({ open, onToggle }: { open: boolean; onToggle: 
   return <button className="text-button" aria-expanded={open} onClick={onToggle}><BookOpen size={14} /> {open ? "Hide guide" : "What to look for"}</button>;
 }
 
-/** Real examples drawn like the review panels: one per decision on Dips, one per panel on Second look. */
+/** Real examples drawn like the review panels: one per decision on Dips; on Second look, what its queue shows most. */
 export function FieldGuide({ screen }: { screen: Screen }) {
   return <section className={guide.guide} aria-label="What to look for">
-    <div className={guide.examples}>{screen === "secondLook"
-      ? <>{guidePanels.map(example => <PanelExample key={example.panel} example={example} />)}<SectorsExample /></>
+    <div className={`${guide.examples} ${screen === "secondLook" ? guide.panels : ""}`}>{screen === "secondLook"
+      ? <>{guidePanels.map(example => <PanelExample key={example.verdict} example={example} />)}<SectorsExample /></>
       : fieldGuide.map(example => <Example key={example.id} example={example} />)}</div>
-    <p className={guide.note}>{screen === "secondLook" && <><strong>Nearby source</strong> · Dismiss: Nearby source. {nearbySource} </>}Not sure? Skip.</p>
+    <p className={guide.note}>{screen === "secondLook" && <><strong>Nearby source</strong> · Dismiss: Nearby source. {nearbySource} No clear dip in Transit, or not sure? Skip.</>}{screen === "dips" && "Not sure? Skip."}</p>
   </section>;
 }
 
@@ -51,7 +51,7 @@ function Example({ example }: { example: GuideExample }) {
 
 function PanelExample({ example }: { example: GuidePanel }) {
   const series = useMemo(() => example.series.map(part => ({ bins: part })), [example]);
-  const range = useMemo(() => foldRange({ transit: { bins: example.transit } }), [example]);
+  const range = useMemo(() => foldRange({ transit: { bins: example.transit ?? example.series[0] } }), [example]);
   const title = example.panel === "Odd · Even" ? <><span className={local.oddKey}>Odd</span> · <span className={local.evenKey}>Even</span></> : example.panel;
   return <div className={guide.example}>
     <Fold title={title} note={example.source} series={series} half={Math.min(example.period_days * 12, example.duration_hours * 3)} hours={example.duration_hours}

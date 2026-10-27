@@ -1,3 +1,5 @@
+import type { ReviewCurve } from "./review-curve.ts";
+
 export type SecondLookRule = { id: string; kind: "hide" | "flag" | "rescue"; label: string; description: string };
 export type SecondLookDecision = { decision: "investigate" | "dismiss"; reason: string | null; notes: string; investigation_id: string | null; updated_at: number };
 export type SecondLookSignal = {
@@ -39,13 +41,23 @@ export function secondLookDepth(ppm: number | null) {
   return ppm >= 10_000 ? `${(ppm / 10_000).toFixed(2)}%` : `${Math.round(ppm).toLocaleString()} ppm`;
 }
 
-/** What argues against a planet: SPOC's flags with what tripped them, and this curve's own
- * odd/even and phase-0.5 tests above the survey's 3σ (red-noise scaled). */
+/** What argues against a planet: this curve's own checks, then SPOC's flags with what tripped them.
+ * Significances use the survey's 3σ, scaled by the curve's red noise β. */
 export function secondLookFlags(tags: string[], rules: Map<string, { kind: string; label: string; description?: string }>,
-  measured: { odd_even_sigma: number | null; secondary_sigma: number | null } | null, detail: Record<string, string | null> = {}) {
+  curve: Pick<ReviewCurve, "measured" | "events"> | null, detail: Record<string, string | null> = {}) {
   const flags: string[] = [];
-  if (measured?.secondary_sigma != null && measured.secondary_sigma > 3) flags.push(`Dip at phase 0.5 (${Math.round(measured.secondary_sigma)}σ)`);
-  if (measured?.odd_even_sigma != null && measured.odd_even_sigma > 3) flags.push(`Odd and even depths differ (${Math.round(measured.odd_even_sigma)}σ)`);
+  const m = curve?.measured;
+  if (m && !(m.snr != null && m.snr >= 3)) flags.push(m.transits ? "No clear dip in this light curve" : "No measurable transits in this light curve");
+  else if (m) {
+    // A transit lacks the dip when it is consistent with none and well below the folded depth.
+    // With many transits, a few such outliers are expected, so a quarter must be missing.
+    const beta = Math.max(1, m.red_noise ?? 1), fold = m.depth_ppm ?? 0, events = curve.events ?? [];
+    const missing = events.filter(e => e.error_ppm > 0 && e.depth_ppm < e.error_ppm * beta && fold - e.depth_ppm > 3 * e.error_ppm * beta).length;
+    if (missing && missing >= (events.length <= 8 ? 1 : events.length / 4)) flags.push(`No dip at ${missing} of ${events.length} transits`);
+    else if (m.odd_even_sigma != null && m.odd_even_sigma > 3) flags.push(`Odd and even depths differ (${Math.round(m.odd_even_sigma)}σ)`);
+  }
+  if (m?.secondary_sigma != null && m.secondary_sigma > 3) flags.push(`Dip at phase 0.5 (${Math.round(m.secondary_sigma)}σ)`);
+  if (m?.secondary_sigma != null && m.secondary_sigma < -3) flags.push(`Brighter at phase 0.5 (${Math.round(-m.secondary_sigma)}σ)`);
   for (const tag of tags) {
     const rule = rules.get(tag);
     if (!rule || !secondLookFlag(tag, rule)) continue;
