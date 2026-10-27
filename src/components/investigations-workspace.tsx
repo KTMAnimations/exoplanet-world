@@ -9,6 +9,7 @@ import { DiscoveryFigureViewer } from "./discovery-figure";
 import { discoveryApi, discoveryErrorText } from "@/lib/discovery-client";
 import { capitalized, checkLabel, checkResult, withoutInvestigation, investigationActivity, investigationOrigin, investigationSource, investigationState, knownAs, queueText, stateResult, type Investigation, type InvestigationGroup, type InvestigationScope, type Investigations } from "@/lib/investigations";
 import { plainFinding } from "@/lib/plain-findings";
+import { binaryCatalogText } from "@/lib/review-curve";
 import { supportUrl } from "@/lib/support";
 import styles from "./discovery.module.css";
 import { CandidateInvestigationStart } from "./candidate-investigation-start";
@@ -16,7 +17,7 @@ import { DeleteInvestigationConfirmation } from "./delete-investigation-confirma
 import { InvestigationArchiveEvidence } from "./investigation-archive";
 import { Terms, type Term } from "./terms";
 
-const TERMS: Term[] = ["TIC", "TOI", "TCE", "SPOC", "Sector", "Centroid", "Gaia", "VSX · ASAS-SN · ZTF", "LCO", "ExoFOP", "ADS", "Ephemeris", "ppm"];
+const TERMS: Term[] = ["TIC", "TOI", "TCE", "TESS EB catalog", "SPOC", "Sector", "Centroid", "Gaia", "VSX · ASAS-SN · ZTF", "LCO", "ExoFOP", "ADS", "Ephemeris", "ppm"];
 
 export function InvestigateButton({ jobId, tic, rank, disabled }: { jobId: string; tic: string; rank: number; disabled?: boolean }) {
   const router = useRouter();
@@ -153,7 +154,7 @@ function Library({ id }: { id?: string }) {
         {group === "active" && <p className={styles.caption}>One at a time, in this order: ones you start, then signals no catalog lists, then known candidates, then known planets and false positives. Every fourth turn goes to the oldest.</p>}
         {data.items.length ? <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Signal</th><th>Already known as</th><th>Period</th><th>Status</th><th /></tr></thead><tbody>{data.items.map(item => <tr key={item.id}>
           <td><Link href={`/investigations/${item.id}`}><strong>{item.catalog_candidate?.name ?? `TIC ${item.tic}`}</strong></Link><small>{investigationSource(item) ?? `Signal ${item.rank}`}</small></td>
-          <td>{knownAs(item)}</td>
+          <td>{knownAs(item)}{item.binary_catalog && <small>{item.binary_catalog.catalog}: {binaryCatalogText(item.binary_catalog)}</small>}</td>
           <td>{item.period_days != null ? `${item.period_days.toFixed(4)} d` : "—"}</td>
           <td><span className={styles.outcome} data-result={stateResult(item.state)}>{queueText(item, data.enabled)}</span>{(item.state === "needs_followup" || item.wait_reason === "retry") && <small>{plainFinding(capitalized(item.message))}</small>}{item.wait_reason === "retry" && item.retry_at && <small><RetryTime at={item.retry_at} /></small>}{item.state === "running" && <progress aria-label={`TIC ${item.tic} progress`} max={100} value={item.progress} />}</td>
           <td><div className={styles.rowActions}><button className="icon-button" title={item.source_type === "catalog" && !item.shared ? "Delete" : "Remove"} aria-label={item.source_type === "catalog" && !item.shared ? `Delete ${item.catalog_candidate?.name ?? `TIC ${item.tic}`} investigation` : `Remove TIC ${item.tic}, signal ${item.rank}`} disabled={busy} onClick={() => { if (item.source_type === "catalog" && !item.shared) { setError(""); setDeleting(item); } else void remove(item.id); }}><Trash2 size={15} /></button></div></td>
@@ -186,7 +187,7 @@ function Detail({ item, enabled, busy, onRetry, onRemove, onDelete }: { item: In
   const provenance = item.catalog_candidate?.provenance;
   return <article className={styles.result}>
     <Link className={styles.back} href="/investigations"><ArrowLeft size={15} /> Investigations</Link>
-    <header className={`${styles.resultHead} ${styles.investigationHead}`}><div><h2>{name}</h2><p>{facts}{item.automatic ? " · Selected automatically" : ""}</p></div><div className={styles.rowActions}>{report && evidenceId && <a className="secondary-button" href={`/api/discovery/jobs/${evidenceId}/export`}><Download size={14} /> Export</a>}<button className="text-button" disabled={busy} onClick={onRemove}>{item.removed ? "Restore" : "Remove"}</button>{item.source_type === "catalog" && !item.shared && <button className="text-button" disabled={busy} onClick={onDelete}>Delete</button>}</div></header>
+    <header className={`${styles.resultHead} ${styles.investigationHead}`}><div><h2>{name}</h2><p>{facts}{item.automatic ? " · Selected automatically" : ""}</p>{item.binary_catalog && <p><a href={item.binary_catalog.url} target="_blank" rel="noreferrer">{item.binary_catalog.catalog}</a>: {binaryCatalogText(item.binary_catalog)}</p>}</div><div className={styles.rowActions}>{report && evidenceId && <a className="secondary-button" href={`/api/discovery/jobs/${evidenceId}/export`}><Download size={14} /> Export</a>}<button className="text-button" disabled={busy} onClick={onRemove}>{item.removed ? "Restore" : "Remove"}</button>{item.source_type === "catalog" && !item.shared && <button className="text-button" disabled={busy} onClick={onDelete}>Delete</button>}</div></header>
     <section className={styles.verdict} aria-live="polite">
       <strong className={styles.outcome} data-result={stateResult(item.state)}>{active ? investigationActivity(item, enabled) : investigationState(item.state)}</strong>
       {active ? <>

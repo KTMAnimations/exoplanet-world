@@ -665,6 +665,30 @@ def parse_catalogs(toi_bytes, planet_bytes, binary_bytes):
     return {'planets': planets, 'binaries': binaries, 'tmag': tmag, 'star': star}
 
 
+def catalogued_binary(tic, period_days=None):
+    """The star's entry in the eclipsing-binary catalogs Dips uses, from their last download
+    and never fetching: context for reviewers, not evidence against a planet. TESS-EBs lists
+    about 6% of confirmed TOI planets at their own period (docs/second-look.md)."""
+    import hashlib
+    from . import hunt_catalog
+    from .archive import _read_cached_json, root
+    for key, catalog in (('hunt-catalogs:' + VERSION, 'TESS EB catalog'), ('hunt-catalogs:' + hunt_catalog.VERSION, 'TESS full-frame EB catalog')):
+        path = root() / 'cache' / (hashlib.sha256(key.encode()).hexdigest() + '.json')
+        try:
+            stat = path.stat()
+            entry = _read_cached_json(str(path), stat.st_mtime_ns, stat.st_size)['binaries'].get(str(tic))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if not entry or not entry.get('period_days'):
+            continue
+        period = entry['period_days']
+        ratio = next((k for k in (1, 2, .5, 3, 1 / 3) if period_days and abs(period / (k * period_days) - 1) < .01), None)
+        url = (f'https://tessebs.villanova.edu/{int(tic)}' if catalog == 'TESS EB catalog'
+               else f'https://vizier.cds.unistra.fr/viz-bin/VizieR-5?-source={hunt_catalog.TABLE}&TIC={int(tic)}')
+        return {'catalog': catalog, 'period_days': period, 'period_ratio': ratio, 'url': url}
+    return None
+
+
 def catalogs():
     from .archive import cached_json, request_bytes
     from . import hunt_catalog

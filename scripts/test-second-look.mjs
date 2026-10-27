@@ -313,3 +313,10 @@ test("each transit's depth is drawn against the folded depth, and transits witho
   assert.equal((plot.missingPoints.match(/M/g) ?? []).length, 1);
   assert.equal(curveLib.missingDip({ depth_ppm: 980, error_ppm: 60 }, 1000, 1), false);
 });
+
+test("a star in the TESS eclipsing-binary catalogs is named with how its period compares", () => {
+  const binary = { catalog: "TESS EB catalog", period_days: 1.577227, period_ratio: 2, url: "https://tessebs.villanova.edu/150101799" };
+  assert.equal(curveLib.binaryCatalogText(binary), "eclipsing binary at 1.5772 d, twice this period");
+  assert.equal(curveLib.binaryCatalogText({ ...binary, period_ratio: null }), "eclipsing binary at 1.5772 d");
+  assert.equal(curveLib.binaryCatalogText({ ...binary, period_ratio: 1 }), "eclipsing binary at 1.5772 d, this period");
+});

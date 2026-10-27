@@ -1,4 +1,5 @@
 import type { DiscoveryFigure, DiscoveryJob } from "./discovery";
+import type { BinaryCatalog } from "./review-curve";
 
 export type InvestigationState = "queued" | "running" | "paused" | "ready" | "needs_followup" | "reported";
 export type InvestigationCheck = { key: string; label: string; status: string; finding: string };
@@ -26,6 +27,8 @@ export type Investigation = {
   state: InvestigationState; message: string; progress: number; catalog_class: string; updated_at: number; retry_at?: number; pause_reason?: string;
   /** The catalogued object the signal is; null when catalogs share only its period, absent on records not yet rechecked. */
   catalog_match?: CatalogMatch | null;
+  /** The star in the TESS eclipsing-binary catalogs, as context. */
+  binary_catalog?: BinaryCatalog | null;
   /** Place in the order queued investigations start; absent while running, waiting or finished. */
   queue_position?: number;
   wait_reason?: "retry" | "observations" | "worker" | "storage" | "details";

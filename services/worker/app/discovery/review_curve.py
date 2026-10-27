@@ -68,7 +68,8 @@ def survey(manager, owner, job_id, rank):
 def _cached(item):
     saved = _saved(item['id'])
     if saved and (saved['state'] == 'ready' or time.time() - saved.get('built_at', 0) < RETRY_SECONDS):
-        return saved
+        from .hunt import catalogued_binary
+        return {**saved, 'binary_catalog': catalogued_binary(item.get('tic'), item.get('period_days'))}
     with _lock:
         if item['id'] not in _pending:
             if len(_pending) >= PENDING:

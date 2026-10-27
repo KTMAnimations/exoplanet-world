@@ -74,3 +74,22 @@ class AdditionalBinaries(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CataloguedBinary(unittest.TestCase):
+    def test_a_star_in_the_eb_catalogs_is_named_with_its_period_ratio_without_fetching(self):
+        import hashlib, tempfile
+        from app.discovery.archive import atomic_json
+        with tempfile.TemporaryDirectory() as folder, patch.dict('os.environ', {'EXORELAY_WORK_ROOT': folder}):
+            from app.discovery.archive import root
+            cache = root() / 'cache'
+            name = lambda key: cache / (hashlib.sha256(key.encode()).hexdigest() + '.json')
+            atomic_json(name('hunt-catalogs:' + hunt.VERSION), {'binaries': {'150101799': {'period_days': 1.577227, 'morph': .341}}})
+            atomic_json(name('hunt-catalogs:' + hunt_catalog.VERSION), {'binaries': {'20': {'period_days': 10., 'source': hunt_catalog.TABLE}}})
+            with patch.object(hunt, 'request_bytes', side_effect=AssertionError('no fetch'), create=True):
+                found = hunt.catalogued_binary('150101799', .78864)
+                self.assertEqual((found['catalog'], found['period_ratio']), ('TESS EB catalog', 2))
+                self.assertEqual(found['url'], 'https://tessebs.villanova.edu/150101799')
+                self.assertEqual(hunt.catalogued_binary('20', 3.)['catalog'], 'TESS full-frame EB catalog')
+                self.assertIsNone(hunt.catalogued_binary('20', 3.)['period_ratio'], 'Another period: the star is still a catalogued binary')
+                self.assertIsNone(hunt.catalogued_binary('1', 1.))

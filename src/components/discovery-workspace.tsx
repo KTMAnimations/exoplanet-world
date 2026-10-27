@@ -72,9 +72,9 @@ const matchMeaning: Record<string, string> = {
 
 /** The names each TESS tab shows. */
 const tessTerms: Record<TessView, Term[]> = {
-  "second-look": ["TIC", "TOI", "CTOI", "TCE", "SPOC", "Sector", "ppm", "SNR · MES · σ", "β", "R⊕ · R☉", "Odd · Even", "Phase 0.5", "Centroid", "Gaia", "VSX · ASAS-SN · ZTF", "SIMBAD", "ExoFOP"],
+  "second-look": ["TIC", "TOI", "CTOI", "TCE", "TESS EB catalog", "SPOC", "Sector", "ppm", "SNR · MES · σ", "β", "R⊕ · R☉", "Odd · Even", "Phase 0.5", "Centroid", "Gaia", "VSX · ASAS-SN · ZTF", "SIMBAD", "ExoFOP"],
   dips: ["TIC", "TOI", "BTJD", "T", "Sector", "ppm", "SNR · MES · σ", "PDCSAP · SAP", "ExoFOP"],
-  survey: ["TIC", "TOI", "Sector", "ppm", "SNR · MES · σ", "β", "Odd · Even", "Phase 0.5", "Centroid", "ExoFOP"],
+  survey: ["TIC", "TOI", "TESS EB catalog", "Sector", "ppm", "SNR · MES · σ", "β", "Odd · Even", "Phase 0.5", "Centroid", "ExoFOP"],
   followup: ["TOI", "TIC", "T", "ppm", "Ephemeris", "BTJD", "ExoFOP"],
 };
 

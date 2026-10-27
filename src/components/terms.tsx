@@ -21,6 +21,7 @@ const TERMS = {
   Gaia: "ESA's star catalog (DR3), used to list nearby stars. RUWE above 1.4 hints the star is double.",
   "VSX · ASAS-SN · ZTF": "Surveys and catalogs of known variable stars; ZTF's images can show which nearby star dims.",
   SIMBAD: "A database of published information on each star.",
+  "TESS EB catalog": "Villanova's catalog of eclipsing binaries TESS observed, with a newer one from full-frame images. It also lists some transiting planets, so a listing alone does not rule a planet out.",
   ExoFOP: "The TESS follow-up website: each star's TOIs, observations and notes.",
   ADS: "NASA's index of astronomy papers.",
   LCO: "Las Cumbres Observatory, a global telescope network whose archived images may already cover a transit.",

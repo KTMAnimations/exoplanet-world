@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ArrowLeft, ArrowUpRight, LoaderCircle, Search, Undo2 } from "lucide-react";
 import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/discovery-client";
 import { secondLookDepth, secondLookFlag, secondLookFlags, secondLookReasons, variableText, type SecondLookSignal } from "@/lib/second-look";
-import { eventsPlot, foldPlot, foldRange, parseCurve, sectorList, sigma, timelinePlot, type CurveBin, type CurveState, type Frame, type ReviewCurve, type TimelineCurve } from "@/lib/review-curve";
+import { binaryCatalogText, eventsPlot, foldPlot, foldRange, parseCurve, sectorList, sigma, timelinePlot, type CurveBin, type CurveState, type Frame, type ReviewCurve, type TimelineCurve } from "@/lib/review-curve";
 import { FieldGuide, FieldGuideButton, useFieldGuide } from "./field-guide";
 import { rememberReview } from "@/lib/review-url";
 import styles from "./discovery.module.css";
@@ -208,9 +208,10 @@ export function SignalReview({ signal, curve, rules, busy, dismissing, first, on
 /** What variable-star catalogues already call this star and its neighbours within 2.5′. */
 export function CatalogLine({ curve }: { curve: CurveState | null }) {
   const found = curve && (curve.state === "ready" || curve.state === "failed") ? curve.variables : undefined;
+  const binary = curve && (curve.state === "ready" || curve.state === "failed") ? curve.binary_catalog : null;
   if (!found) return null;
-  return <p className={local.reviewTags}>{found.variables.length ? <>Known variable stars · {found.variables.slice(0, 3).map(variableText).join(" · ")}{found.variables.length > 3 ? ` · ${found.variables.length - 3} more` : ""}</>
-    : found.status === "unavailable" ? "Variable-star catalogues unavailable." : "No catalogued variable star within 2.5′."}</p>;
+  return <>{binary && <p className={local.reviewTags}><a href={binary.url} target="_blank" rel="noreferrer">{binary.catalog}</a>: {binaryCatalogText(binary)}</p>}<p className={local.reviewTags}>{found.variables.length ? <>Known variable stars · {found.variables.slice(0, 3).map(variableText).join(" · ")}{found.variables.length > 3 ? ` · ${found.variables.length - 3} more` : ""}</>
+    : found.status === "unavailable" ? "Variable-star catalogues unavailable." : "No catalogued variable star within 2.5′."}</p></>;
 }
 
 const margins = { left: 58, right: 12, top: 10, bottom: 40 };

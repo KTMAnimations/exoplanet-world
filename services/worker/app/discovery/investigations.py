@@ -112,8 +112,10 @@ def delete_catalog(manager, owner, investigation_id):
 
 
 def public_record(manager, owner, record, detail=False):
+    from .hunt import catalogued_binary
     record = dict(record)
     record['removed'] = removal_path(owner, record['id']).exists()
+    record['binary_catalog'] = catalogued_binary(record['tic'], record.get('period_days'))
     job = current = None
     display_job = record.get('job_id')
     if display_job:

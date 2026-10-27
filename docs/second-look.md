@@ -92,8 +92,13 @@ orbit (Triaud et al. 2017). Its 2020 CTOI from photometry alone still reads PC.
 | TESS-EBs at the period | 10.6% | 15.3% | 5.4% |
 
 SIMBAD binaries therefore flag rather than hide. A CTOI is not evidence either way;
-it says the signal needs follow-up, not discovery. TESS-EBs is not used: it lists
-almost as many confirmed planets as false positives at their own period.
+it says the signal needs follow-up, not discovery. TESS-EBs is not evidence either: it lists
+almost as many confirmed planets as false positives at their own period. On all TOIs
+(27 Oct 2026) it lists 5.8% of confirmed planets and 4.6% of false positives at the
+period, and 1.1% and 0.9% at twice it; its morphology does not separate them (median
+0.3 for both). Review screens and investigations still name the listing, with its period
+against the signal's, from the copy Dips downloads (`hunt.catalogued_binary`). Example:
+TIC 150101799.01 (0.7886 d) is TESS-EBs' detached binary at 1.5772 d, twice the period.
 
 ## Placeholder uncertainties
 

@@ -7,17 +7,24 @@ export type ReviewCurve = {
   skipped: { sector: number; reason: string }[];
   measured: { depth_ppm: number | null; depth_error_ppm: number | null; snr: number | null; odd_even_sigma: number | null; secondary_sigma: number | null; transits: number; red_noise?: number };
   variables?: CurveVariables;
+  binary_catalog?: BinaryCatalog | null;
   /** Each transit's own box depth, from the survey's vet_signal. */
   events?: { epoch: number; depth_ppm: number; error_ppm: number }[];
   transit: { points: [number, number][]; bins: CurveBin[] };
   odd: CurveBin[]; even: CurveBin[]; secondary: CurveBin[];
   timeline: { sector: number; points: [number, number][]; transits: number[] }[];
 };
+/** The star's entry in the TESS eclipsing-binary catalogs: context, since they also list some planets. */
+export type BinaryCatalog = { catalog: string; period_days: number; period_ratio: number | null; url: string };
+const ratioWords: Record<string, string> = { "1": "this period", "2": "twice this period", "0.5": "half this period", "3": "3× this period" };
+/** "eclipsing binary at 1.5772 d, twice this period" */
+export const binaryCatalogText = (binary: BinaryCatalog) =>
+  `eclipsing binary at ${binary.period_days.toFixed(4)} d${binary.period_ratio != null ? `, ${ratioWords[String(binary.period_ratio)] ?? `${binary.period_ratio.toFixed(2)}× this period`}` : ""}`;
 export type CatalogVariable = { catalog: string; name: string; type: string; period_days: number | null; separation_arcsec: number;
   period_ratio: number | null; binary: boolean; exoplanet: boolean; url: string };
 /** Catalogued variable stars within 2.5′: VSX, ASAS-SN, ZTF and Gaia DR3 eclipsing binaries. */
 export type CurveVariables = { status: "checked" | "partial" | "unavailable"; variables: CatalogVariable[] };
-export type CurveState = ReviewCurve | { state: "building" | "queued" } | { state: "failed"; error: string; variables?: CurveVariables };
+export type CurveState = ReviewCurve | { state: "building" | "queued" } | { state: "failed"; error: string; variables?: CurveVariables; binary_catalog?: BinaryCatalog | null };
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const rows = (value: unknown, columns: number, max: number) =>
@@ -31,7 +38,8 @@ export function parseCurve(value: unknown): CurveState | null {
   if (!value || typeof value !== "object") return null;
   const data = value as Omit<Partial<ReviewCurve>, "state"> & { state?: string; error?: unknown };
   if (data.state === "building" || data.state === "queued") return { state: data.state };
-  if (data.state === "failed") return { state: "failed", error: typeof data.error === "string" ? data.error : "The light curve could not be built.", ...(variables(data.variables) ? { variables: data.variables } : {}) };
+  if (data.state === "failed") return { state: "failed", error: typeof data.error === "string" ? data.error : "The light curve could not be built.", ...(variables(data.variables) ? { variables: data.variables } : {}),
+    ...(data.binary_catalog ? { binary_catalog: data.binary_catalog } : {}) };
   if (data.state !== "ready" || !data.ephemeris || !finite(data.ephemeris.period_days) || !finite(data.ephemeris.duration_hours)
       || !data.measured || !data.transit || !Array.isArray(data.sectors) || !Array.isArray(data.timeline) || !data.timeline.length
       || !rows(data.transit.points, 2, 20000) || !rows(data.transit.bins, 4, 1000) || !rows(data.odd, 4, 1000)
