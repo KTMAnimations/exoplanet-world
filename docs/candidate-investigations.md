@@ -49,6 +49,12 @@ false positive is reported as such and never admitted automatically. A TOI candi
 named, and automatic signals that match no catalog are investigated first. A shared
 period with transits at other times identifies nothing.
 
+The list's Already known as column names that object. Its Queue tab numbers queued
+investigations in the order they will start, following the admission rules: requested
+ones first, then automatic signals no catalog lists, then known candidates, with every
+fourth automatic turn going to the oldest. Investigations waiting on a retry time or a
+details rebuild get a number once they can start.
+
 ## Persistence and privacy
 
 Each account gets a separate candidate investigation. Repeated starts reopen the

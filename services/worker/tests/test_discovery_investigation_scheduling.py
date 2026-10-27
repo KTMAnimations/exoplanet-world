@@ -128,6 +128,30 @@ class InvestigationScheduling(unittest.TestCase):
         self.assertEqual(current['source_hash'], hashlib.sha256(path.read_bytes()).hexdigest())
         self.assertEqual((current['state'], current['attempts']), ('queued', 0))
 
+    def test_the_queue_lists_investigations_in_the_order_they_start(self):
+        from app.discovery.archive import atomic_json, root
+        from app.discovery.manager import SHARED_OWNER
+        result = copy.deepcopy(self.fixture.result)
+        result['candidates'] = [{**self.fixture.candidate, 'rank': rank} for rank in range(1, 7)]
+        job = self.fixture.seed(result=result)
+        layout = {1: ('manual', False, 'unresolved', 30, {}), 2: ('new', True, 'unmatched', 20, {}),
+                  3: ('old', True, 'unresolved', 1, {}), 4: ('known', True, 'unresolved', 10, {}),
+                  5: ('retry', True, 'unmatched', 2, {'retry_at': inv.time.time() + 600}), 6: ('running', True, 'unmatched', 3, {'job_id': 'j'})}
+        ids = {}
+        for rank, (name, automatic, kind, created, extra) in layout.items():
+            record = inv.create(self.manager, SHARED_OWNER, job['id'], '123', rank, automatic=False)
+            record.update(automatic=automatic, catalog_class=kind, created_at=created, **extra)
+            record.pop('removed', None)
+            atomic_json(inv.path_for(SHARED_OWNER, record['id']), record)
+            ids[record['id']] = name
+        atomic_json(root() / 'investigation-scheduler.json', {'admissions': 9, 'automatic_admissions': 2})
+        # Turn 3 ranks (a signal no catalog lists first), turn 4 takes the oldest, turn 5 ranks again.
+        self.assertEqual({ids[k]: v for k, v in inv.queue_positions().items()}, {'manual': 1, 'new': 2, 'old': 3, 'known': 4})
+        with patch.object(inv, 'requested', return_value=False), patch.object(inv, 'public_record', side_effect=lambda m, o, r: dict(r)):
+            items = inv.listing(self.manager, SHARED_OWNER, group='active')['items']
+        self.assertEqual([(ids[i['id']], i.get('queue_position')) for i in items],
+                         [('running', None), ('manual', 1), ('new', 2), ('old', 3), ('known', 4), ('retry', None)])
+
     def setUp(self):
         self.fixture = fixtures.InvestigationTests(methodName='runTest')
         self.fixture.setUp()

@@ -26,6 +26,8 @@ export type Investigation = {
   state: InvestigationState; message: string; progress: number; catalog_class: string; updated_at: number; retry_at?: number; pause_reason?: string;
   /** The catalogued object the signal is; null when catalogs share only its period, absent on records not yet rechecked. */
   catalog_match?: CatalogMatch | null;
+  /** Place in the order queued investigations start; absent while running, waiting or finished. */
+  queue_position?: number;
   wait_reason?: "retry" | "observations" | "worker" | "storage" | "details";
   history: { job_id: string; at: number }[]; job?: DiscoveryJob & { investigation?: InvestigationReport };
   /** Detail responses say whether processing runs, so the detail view needs no list request. */
@@ -50,6 +52,8 @@ export function checkResult(status: string, key?: string): [string, Result] {
 }
 export const stateResult = (state: InvestigationState): Result => state === "ready" ? "pass" : state === "needs_followup" ? "followup" : state === "reported" ? "known" : "open";
 export const investigationState = (state: InvestigationState) => ({ queued: "Queued", running: "Investigating", paused: "Paused", ready: "Ready for review", needs_followup: "Needs follow-up", reported: "Previously reported" })[state];
+/** A queued investigation's place, or its activity. */
+export const queueText = (item: Investigation, enabled: boolean) => item.queue_position && investigationActivity(item, enabled) === "Queued" ? `#${item.queue_position} in queue` : investigationActivity(item, enabled);
 /** Worker messages can begin with a lowercase vetting phrase. */
 export const capitalized = (text: string | null | undefined) => text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
 
@@ -69,8 +73,21 @@ export function investigationOrigin(item: { catalog_class: string; catalog_match
   if (item.catalog_class === "unmatched") return "No catalog match";
   if (item.catalog_class !== "unresolved") return "Catalog checks incomplete";
   if (match === undefined) return "Known TESS candidate";
-  return !match ? "No catalog match at these transit times" : match.source === "TCE" ? `Earlier TESS pipeline signal${name}` : `Known TESS candidate${name}`;
+  return !match ? "No catalog match at these transit times" : `${match.source === "TCE" ? "Earlier" : "Known"} ${candidateKind(match.source)}${name}`;
 }
+
+const candidateKind = (source: string | null) => source === "TOI" ? "TESS candidate" : source === "CTOI" ? "community candidate" : source === "TCE" ? "TESS pipeline signal" : "published candidate";
+
+/** What the catalogs already call a signal, for the list's own column. */
+export function knownAs(item: Pick<Investigation, "catalog_class" | "catalog_match" | "catalog_candidate">) {
+  const seed = item.catalog_candidate, match = item.catalog_match;
+  if (seed) return seed.source === "TCE" ? "TESS pipeline signal, never a TOI" : "TESS candidate";
+  if (item.catalog_class === "confirmed") return match ? `Planet ${match.name}` : "Known planet";
+  if (item.catalog_class === "rejected") return match ? `False positive ${match.name}` : "Reported false positive";
+  if (item.catalog_class === "unresolved" && match !== null) return match ? `${sentence(candidateKind(match.source))} ${match.name}` : "TESS candidate";
+  return item.catalog_class === "unmatched" || item.catalog_class === "unresolved" ? "Not catalogued" : "Catalogs unchecked";
+}
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** Check names in plain words; the report keeps the worker's. */
 const checkLabels: Record<string, string> = {

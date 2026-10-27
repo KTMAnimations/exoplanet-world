@@ -200,6 +200,30 @@ def _job_report(manager, owner, job_id):
 
 
 GROUPS = {'ready': {'ready'}, 'followup': {'needs_followup'}, 'active': ACTIVE, 'known': {'reported'}}
+
+
+def queue_positions():
+    """The order queued investigations start in, as maintain() admits them if nothing new
+    arrives: requested ones first, then by admission_key, every fourth automatic turn
+    taking the oldest. Ones waiting on a retry time or a details rebuild have no place yet."""
+    now = time.time()
+    records = [json.loads(path.read_text()) for path in [*folder(SHARED_OWNER).glob('*.json'), *(root() / 'surveys').glob('*/investigations/*.json')]]
+    ready = [r for r in records if r['state'] == 'queued' and not r.get('job_id') and not r.get('deleting')
+             and r.get('retry_at', 0) <= now and r.get('pause_reason') != 'queue']
+    try:
+        admitted = json.loads((root() / 'investigation-scheduler.json').read_text()).get('automatic_admissions', 0)
+    except (OSError, ValueError):
+        admitted = 0
+    order = sorted((r for r in ready if not r.get('automatic')), key=admission_key)
+    automatic = [r for r in ready if r.get('automatic')]
+    lanes = (iter(sorted(automatic, key=admission_key)), iter(sorted(automatic, key=lambda r: admission_key(r, True))))
+    taken = set()
+    while len(order) < len(ready):
+        admitted += 1
+        record = next(r for r in lanes[admitted % 4 == 0] if r['id'] not in taken)
+        taken.add(record['id'])
+        order.append(record)
+    return {record['id']: number for number, record in enumerate(order, 1)}
 ORDER = {'ready': 0, 'needs_followup': 1, 'running': 2, 'paused': 3, 'queued': 4, 'reported': 5}
 
 
@@ -224,10 +248,14 @@ def listing(manager, owner, page=1, group=None, scope=None):
     total = len(rows)
     if group:
         rows = [r for r in rows if r['state'] in GROUPS[group]]
-    # Results first, then work in progress; newest first within each.
-    rows.sort(key=lambda r: (ORDER.get(r['state'], 6), -r['updated_at']))
+    # Results first, then work in progress; the queue in starting order, otherwise newest first.
+    positions = queue_positions() if group in {None, 'active'} else {}
+    # An admitted record stays 'queued' with its job's ID until the job finishes.
+    rows.sort(key=lambda r: (ORDER.get('running' if r['state'] == 'queued' and r.get('job_id') else r['state'], 6),
+                             positions.get(r['id'], math.inf), -r['updated_at']))
     start = (page - 1) * 20
-    return {'items': [public_record(manager, owner, row) for row in rows[start:start + 20]],
+    return {'items': [{**public_record(manager, owner, row), **({'queue_position': positions[row['id']]} if row['id'] in positions else {})}
+                      for row in rows[start:start + 20]],
             'page': page, 'has_more': start + 20 < len(rows), 'enabled': enabled(), 'counts': counts, 'total': total,
             'scopes': scopes}
 

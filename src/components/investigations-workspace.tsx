@@ -7,7 +7,7 @@ import { ArrowLeft, ArrowUpRight, Download, LoaderCircle, LockKeyhole, Trash2 } 
 import { DiscoveryRestartNotice, PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
 import { DiscoveryFigureViewer } from "./discovery-figure";
 import { discoveryApi, discoveryErrorText } from "@/lib/discovery-client";
-import { capitalized, checkLabel, checkResult, withoutInvestigation, investigationActivity, investigationOrigin, investigationSource, investigationState, stateResult, type Investigation, type InvestigationGroup, type InvestigationScope, type Investigations } from "@/lib/investigations";
+import { capitalized, checkLabel, checkResult, withoutInvestigation, investigationActivity, investigationOrigin, investigationSource, investigationState, knownAs, queueText, stateResult, type Investigation, type InvestigationGroup, type InvestigationScope, type Investigations } from "@/lib/investigations";
 import { plainFinding } from "@/lib/plain-findings";
 import { supportUrl } from "@/lib/support";
 import styles from "./discovery.module.css";
@@ -46,7 +46,7 @@ function Content({ userId, accountLoading, onSignIn }: { userId?: string; accoun
   </div>;
 }
 
-const groups: [InvestigationGroup | "all", string][] = [["all", "All"], ["ready", "Ready"], ["followup", "Needs follow-up"], ["active", "In progress"], ["known", "Known"]];
+const groups: [InvestigationGroup | "all", string][] = [["all", "All"], ["ready", "Ready"], ["followup", "Needs follow-up"], ["active", "Queue"], ["known", "Previously reported"]];
 const scopes: [InvestigationScope, string, string][] = [
   ["mine", "Yours", "Investigations you started: a TOI search above, or Investigate on a Discover signal."],
   ["automatic", "Automatic", "Signals the server or other reviewers picked from the shared survey and Second look, checked one at a time."],
@@ -150,10 +150,12 @@ function Library({ id }: { id?: string }) {
         <div className="record-tabs" aria-label="Who started them">{scopes.map(([value, label]) => <button key={value} className={scope === value ? "active" : ""} aria-pressed={scope === value} disabled={busy} onClick={() => { setScope(value); setGroup("all"); setPage(1); try { localStorage.setItem(SCOPE_KEY, value); } catch { /* this visit only */ } }}>{label}<span className={styles.count}>{data.scopes?.[value] ?? "—"}</span></button>)}</div>
         <p className={styles.caption}>{scopes.find(([value]) => value === scope)?.[2]}</p>
         <div className={styles.tabs} aria-label="Investigation state">{groups.map(([value, label]) => <button key={value} disabled={busy} aria-pressed={group === value} onClick={() => { setGroup(value); setPage(1); }}>{label}<span className={styles.count}>{count(value) ?? "—"}</span></button>)}</div>
-        {data.items.length ? <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Signal</th><th>Period</th><th>Status</th><th /></tr></thead><tbody>{data.items.map(item => <tr key={item.id}>
-          <td><Link href={`/investigations/${item.id}`}><strong>{item.catalog_candidate?.name ?? `TIC ${item.tic}`}</strong></Link><small>{investigationSource(item) ?? `Signal ${item.rank} · ${investigationOrigin(item)}`}</small></td>
+        {group === "active" && <p className={styles.caption}>One at a time, in this order: ones you start, then signals no catalog lists, then known candidates. Every fourth turn goes to the oldest.</p>}
+        {data.items.length ? <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Signal</th><th>Already known as</th><th>Period</th><th>Status</th><th /></tr></thead><tbody>{data.items.map(item => <tr key={item.id}>
+          <td><Link href={`/investigations/${item.id}`}><strong>{item.catalog_candidate?.name ?? `TIC ${item.tic}`}</strong></Link><small>{investigationSource(item) ?? `Signal ${item.rank}`}</small></td>
+          <td>{knownAs(item)}</td>
           <td>{item.period_days != null ? `${item.period_days.toFixed(4)} d` : "—"}</td>
-          <td><span className={styles.outcome} data-result={stateResult(item.state)}>{investigationActivity(item, data.enabled)}</span>{(item.state === "needs_followup" || item.wait_reason === "retry") && <small>{plainFinding(capitalized(item.message))}</small>}{item.wait_reason === "retry" && item.retry_at && <small><RetryTime at={item.retry_at} /></small>}{item.state === "running" && <progress aria-label={`TIC ${item.tic} progress`} max={100} value={item.progress} />}</td>
+          <td><span className={styles.outcome} data-result={stateResult(item.state)}>{queueText(item, data.enabled)}</span>{(item.state === "needs_followup" || item.wait_reason === "retry") && <small>{plainFinding(capitalized(item.message))}</small>}{item.wait_reason === "retry" && item.retry_at && <small><RetryTime at={item.retry_at} /></small>}{item.state === "running" && <progress aria-label={`TIC ${item.tic} progress`} max={100} value={item.progress} />}</td>
           <td><div className={styles.rowActions}><button className="icon-button" title={item.source_type === "catalog" && !item.shared ? "Delete" : "Remove"} aria-label={item.source_type === "catalog" && !item.shared ? `Delete ${item.catalog_candidate?.name ?? `TIC ${item.tic}`} investigation` : `Remove TIC ${item.tic}, signal ${item.rank}`} disabled={busy} onClick={() => { if (item.source_type === "catalog" && !item.shared) { setError(""); setDeleting(item); } else void remove(item.id); }}><Trash2 size={15} /></button></div></td>
         </tr>)}</tbody></table></div> : <p className={styles.empty}>{group === "all" && scope === "mine" ? "None yet." : "None."}</p>}
         {(page > 1 || data.has_more) && <div className={styles.pagination}><button className="secondary-button" disabled={busy || page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={busy || !data.has_more} onClick={() => setPage(p => p + 1)}>Next</button></div>}

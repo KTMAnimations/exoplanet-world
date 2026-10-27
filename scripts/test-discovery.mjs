@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { hashDiscoveryPassword, checkDiscoveryPassword, discoveryToken, verifyDiscoveryToken, validDiscoveryConfig, DISCOVERY_SECONDS } from "../src/lib/discovery-security.ts";
 import { discoveryCatalogClass, discoveryFollowupEligible, parseDiscoveryIds, chartPoints, needsDiscoveryReview, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, discoveryGroup, discoveryDecision, discoveryActivity } from "../src/lib/discovery.ts";
 
-import { capitalized, checkResult, investigationActivity, investigationOrigin, investigationSource } from "../src/lib/investigations.ts";
+import { capitalized, checkResult, investigationActivity, investigationOrigin, investigationSource, knownAs, queueText } from "../src/lib/investigations.ts";
 import { plainFinding } from "../src/lib/plain-findings.ts";
 
 const secret = "test-only-signing-key-".repeat(3);
@@ -183,6 +183,16 @@ test("investigations name the catalogued object a signal is", () => {
   assert.equal(investigationOrigin({ catalog_class: "unresolved" }), "Known TESS candidate", "Records not yet rechecked keep the old meaning");
   assert.equal(investigationOrigin({ catalog_class: "unmatched" }), "No catalog match");
   assert.deepEqual(checkResult("clear", "catalog"), ["Checked", "open"], "A known planet is not a pass");
+  assert.equal(knownAs({ catalog_class: "confirmed", catalog_match: { name: "TOI-261.01", source: "Confirmed", disposition: "CP" } }), "Planet TOI-261.01");
+  assert.equal(knownAs({ catalog_class: "unresolved", catalog_match: { name: "TOI 1234.01", source: "TOI", disposition: "PC" } }), "TESS candidate TOI 1234.01");
+  assert.equal(knownAs({ catalog_class: "unresolved", catalog_match: { name: "CTOI 46627823.01", source: "CTOI", disposition: "PC" } }), "Community candidate CTOI 46627823.01");
+  assert.equal(knownAs({ catalog_class: "unresolved", catalog_match: null }), "Not catalogued");
+  assert.equal(knownAs({ catalog_class: "unmatched" }), "Not catalogued");
+  assert.equal(knownAs({ catalog_class: "unmatched", catalog_candidate: { name: "TIC 1.01", source: "TCE" } }), "TESS pipeline signal, never a TOI");
+  const queued = { id: "q", tic: "1", rank: 1, state: "queued", message: "Queued", progress: 0, catalog_class: "unmatched", updated_at: 0, history: [], parent_job: null, source_job: null, period_days: 1 };
+  assert.equal(queueText({ ...queued, queue_position: 12 }, true), "#12 in queue");
+  assert.equal(queueText({ ...queued, queue_position: 12 }, false), "Paused", "No place shown while processing is paused");
+  assert.equal(queueText({ ...queued, wait_reason: "details" }, true), "Waiting for search details");
   assert.equal(discoveryCatalogClass([{ source: "TOI", disposition: "CP", identity_confirmed: false, match_confidence: "ephemeris_candidate" }]), "confirmed");
   assert.equal(discoveryCatalogClass([{ source: "TOI", disposition: "CP", identity_confirmed: false, match_confidence: "inconsistent_ephemeris" }]), "unresolved");
 });
