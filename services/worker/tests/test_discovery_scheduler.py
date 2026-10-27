@@ -47,6 +47,7 @@ class SchedulerTests(unittest.TestCase):
         self.assertIsNone(ledger.claim('server-2'), f"{waiting['id']} is still within its grace")
         plain = self.job(local_only=True, created_at=time.time() - ledger.LOCAL_GRACE_SECONDS - 5)
         self.assertIsNone(ledger.claim('server-3'), f"{plain['id']}: other local-only work stays with paired computers")
+        self.assertEqual(ledger.claim('server-4', local_grace=0)['id'], waiting['id'], 'With no helper connected, rebuilds run at once')
 
     def test_full_hard_queue_still_blocks_maintenance_admission(self):
         self.manager.worker_count = 1

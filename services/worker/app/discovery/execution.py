@@ -161,9 +161,13 @@ class WorkerPool:
             if worker.elapsed > self.timeout:
                 worker.close(); self._finish(worker, reason='Search exceeded its active compute budget. Completed evidence is retained.')
         if not observations_busy and not self.manager.stopping.is_set():
+            grace = None
             for worker in self.workers:
                 if worker.job: continue
-                row = ledger.claim(worker.id, shared_enabled)
+                if grace is None:
+                    from .remote import capacity
+                    grace = ledger.LOCAL_GRACE_SECONDS if capacity() else 0  # no helper connected: run rebuilds now
+                row = ledger.claim(worker.id, shared_enabled, local_grace=grace)
                 if not row: break
                 try: worker.assign(row)
                 except CapacityError as exc:

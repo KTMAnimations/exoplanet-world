@@ -496,12 +496,13 @@ def release(job):
         db.execute('DELETE FROM reservations WHERE job>=? AND job<?',(prefix,prefix+'\uffff'))
 
 
-# Details rebuilds prefer paired computers. With none connected, the server runs
-# them itself after this wait, so investigations and the survey never stall on them.
+# Details rebuilds prefer paired computers. The server runs one itself once no
+# helper has taken it for this long, or at once when no helper is connected, so
+# investigations and the survey never stall on them.
 LOCAL_GRACE_SECONDS = 900
 
 
-def claim(worker, shared_enabled=True, remote=False, browser=False, exclude_contributor=None):
+def claim(worker, shared_enabled=True, remote=False, browser=False, exclude_contributor=None, local_grace=LOCAL_GRACE_SECONDS):
     # Weighted, persisted round robin: bounded service for every stage even under a
     # permanent backlog. FIFO within each stage. One lease per job across processes.
     stages = ('search',) if remote else ('search','search','followup','source','search','recheck','render','pixels','followup','investigate')
@@ -528,7 +529,7 @@ def claim(worker, shared_enabled=True, remote=False, browser=False, exclude_cont
               AND (?=1 OR coalesce(json_extract(j.payload,'$.browser_replica_until'),0)<=?)
               AND (?=0 OR coalesce(json_extract(j.payload,'$.browser_unavailable'),0)=0)
               AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(json_extract(j.payload,'$.contribution_peers')) WHERE value=?))
-              ORDER BY (json_extract(j.payload,'$.cache_rebuild_of') IS NOT NULL) DESC,j.created LIMIT 1''', (stages[index],now,int(shared_enabled),int(remote),int(remote),now-LOCAL_GRACE_SECONDS,int(remote),
+              ORDER BY (json_extract(j.payload,'$.cache_rebuild_of') IS NOT NULL) DESC,j.created LIMIT 1''', (stages[index],now,int(shared_enabled),int(remote),int(remote),now-local_grace,int(remote),
                   int(remote),int(browser),int(remote),now,int(browser),exclude_contributor,exclude_contributor)).fetchone()
             if row:
                 db.execute('INSERT INTO leases VALUES(?,?,?)', (row['id'],worker,now+120))
