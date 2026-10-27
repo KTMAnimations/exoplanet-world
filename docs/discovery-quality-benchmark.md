@@ -190,3 +190,31 @@ from the denominator or establish the cause of every other missed signal. It
 argues against spending a larger candidate-fit budget merely because these seven
 injections have large nominal depths. No production thresholds or search behavior
 were changed by this diagnostic.
+
+### Published timing sensitivity (27 October 2026)
+
+The development-only [ephemeris audit](discovery-development-ephemeris-audit.json)
+compares frozen TOI ephemerides against [NASA PS default solutions](discovery-development-published-ephemerides.json),
+retrieved via the NASA Exoplanet Archive TAP endpoint. Selection uses the same TIC
+and a unique published period within 1%, independently of search outputs. Period
+and epoch come from one default solution; original durations and eligibility stay
+fixed. This is a sensitivity analysis, not replacement benchmark ground truth.
+Of 109 eligible positive signals, 93 have usable comparisons, 12 lack a default
+published epoch, and four lack a uniquely matching published identity. Unresolved
+references remain unchanged and explicit.
+
+Matching hypotheses remain 89/109 overall, with three gains and three losses;
+retained positives change from 73/109 to 74/109. Injection and negative-control
+counts are unchanged. TOI-4201 b illustrates stale TOI timing: its retained native
+hypothesis differs from the frozen TOI prediction by 16 hours, but by less than
+seven minutes from each of four published solutions retrieved from NASA PS.
+Other timing changes remove matches, so selecting whichever reference improves a
+score would be invalid. None of these changes is a detection improvement or an
+independent accuracy result. Original frozen scores remain the reported baseline.
+
+Reproduce with `python3 scripts/audit-discovery-ephemerides.py --pool POOL
+--predictions PREDICTIONS --published docs/discovery-development-published-ephemerides.json
+--output REPORT`. Inputs POOL and PREDICTIONS are the same archived development
+files used above. `python3 scripts/test-discovery-ephemeris-audit.py` verifies
+immutability, unresolved references, default-solution selection, duplicate rejection
+and rejection of holdout data. No production behavior changed.

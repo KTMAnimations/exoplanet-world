@@ -1,0 +1,4153 @@
+{
+  "scope": "Development label-sensitivity diagnostic only; not a new independent accuracy estimate or detection improvement",
+  "policy": "PS default_flag=1; unique TIC + period within 1%; no aliases; original duration and eligibility preserved; unresolved references unchanged",
+  "original_groups": {
+    "negative": {
+      "eligible": 87,
+      "matching_hypothesis": 65,
+      "retained": 3,
+      "absent_from_candidate_pool": 22,
+      "rejected_in_review": 62
+    },
+    "positive": {
+      "eligible": 109,
+      "matching_hypothesis": 89,
+      "retained": 73,
+      "absent_from_candidate_pool": 20,
+      "rejected_in_review": 16
+    },
+    "injection": {
+      "eligible": 180,
+      "matching_hypothesis": 85,
+      "retained": 61,
+      "absent_from_candidate_pool": 95,
+      "rejected_in_review": 24
+    }
+  },
+  "published_timing_groups": {
+    "negative": {
+      "eligible": 87,
+      "matching_hypothesis": 65,
+      "retained": 3,
+      "absent_from_candidate_pool": 22,
+      "rejected_in_review": 62
+    },
+    "positive": {
+      "eligible": 109,
+      "matching_hypothesis": 89,
+      "retained": 74,
+      "absent_from_candidate_pool": 20,
+      "rejected_in_review": 15
+    },
+    "injection": {
+      "eligible": 180,
+      "matching_hypothesis": 85,
+      "retained": 61,
+      "absent_from_candidate_pool": 95,
+      "rejected_in_review": 24
+    }
+  },
+  "references": [
+    {
+      "case": "426032475-1-catalog",
+      "truth": {
+        "name": "TOI 6729.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 7.837455,
+        "epoch_btjd": 3931.4594169999473,
+        "duration_hours": 4.7082106,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-6729 c",
+        "tic_id": "TIC 426032475",
+        "pl_orbper": 7.837435,
+        "pl_tranmid": 2458329.41854,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=COLLIER_ET_AL_2026 href=https://ui.adsabs.harvard.edu/abs/2026arXiv260821560C/abstract target=ref>Collier et al. 2026</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 6729.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 7.837435,
+        "epoch_btjd": 1329.4185399999842,
+        "duration_hours": 4.7082106,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "426032475-1-catalog",
+      "truth": {
+        "name": "TOI 6729.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.8638303,
+        "epoch_btjd": 3204.9915749998763,
+        "duration_hours": 2.992,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-6729 b",
+        "tic_id": "TIC 426032475",
+        "pl_orbper": 3.863828,
+        "pl_tranmid": 2458327.19364,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=COLLIER_ET_AL_2026 href=https://ui.adsabs.harvard.edu/abs/2026arXiv260821560C/abstract target=ref>Collier et al. 2026</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 6729.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.863828,
+        "epoch_btjd": 1327.1936400001869,
+        "duration_hours": 2.992,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "366568760-61-catalog",
+      "truth": {
+        "name": "TOI 5121.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 8.4071591,
+        "epoch_btjd": 3269.5111569999717,
+        "duration_hours": 5.002,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "K2-97 b",
+        "tic_id": "TIC 366568760",
+        "pl_orbper": 8.407115,
+        "pl_tranmid": 2457722.1447,
+        "pl_trandur": 6.2712,
+        "pl_refname": "<a refstr=THYGESEN_ET_AL__2023 href=https://ui.adsabs.harvard.edu/abs/2023AJ....165..155T/abstract target=ref>Thygesen et al. 2023</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 5121.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 8.407115,
+        "epoch_btjd": 722.1447000000626,
+        "duration_hours": 5.002,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "94986319-98-catalog",
+      "truth": {
+        "name": "TOI 421.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 5.1976858,
+        "epoch_btjd": 1441.2806689999998,
+        "duration_hours": 1.8810737,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-421 b",
+        "tic_id": "TIC 94986319",
+        "pl_orbper": 5.197576,
+        "pl_tranmid": 2459189.7341,
+        "pl_trandur": 1.09,
+        "pl_refname": "<a refstr=KRENN_ET_AL__2024 href=https://ui.adsabs.harvard.edu/abs/2024A&A...686A.301K/abstract target=ref>Krenn et al. 2024</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 421.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 5.197576,
+        "epoch_btjd": 2189.7341000000015,
+        "duration_hours": 1.8810737,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "231702397-1-catalog",
+      "truth": {
+        "name": "TOI 122.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 5.0780325,
+        "epoch_btjd": 1329.1189879998565,
+        "duration_hours": 1.2100353,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-122 b",
+        "tic_id": "TIC 231702397",
+        "pl_orbper": 5.07803,
+        "pl_tranmid": 2458425.602564,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=WAALKES_ET_AL__2021 href=https://ui.adsabs.harvard.edu/abs/2021AJ....161...13W/abstract target=ref>Waalkes et al. 2021</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 122.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 5.07803,
+        "epoch_btjd": 1425.602564000059,
+        "duration_hours": 1.2100353,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5,
+        6,
+        7,
+        10
+      ],
+      "published_matching_ranks": [
+        1,
+        5,
+        6,
+        7,
+        10
+      ]
+    },
+    {
+      "case": "306362738-98-catalog",
+      "truth": {
+        "name": "TOI 479.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.7817379,
+        "epoch_btjd": 2221.8887740001082,
+        "duration_hours": 2.1508237,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "missing_published_epoch"
+    },
+    {
+      "case": "293612446-98-catalog",
+      "truth": {
+        "name": "TOI 2466.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.6266983,
+        "epoch_btjd": 2493.944500000216,
+        "duration_hours": 4.087,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "K2-260 b",
+        "tic_id": "TIC 293612446",
+        "pl_orbper": 2.62669762,
+        "pl_tranmid": 2457894.284876,
+        "pl_trandur": 4.19904,
+        "pl_refname": "<a refstr=THYGESEN_ET_AL__2023 href=https://ui.adsabs.harvard.edu/abs/2023AJ....165..155T/abstract target=ref>Thygesen et al. 2023</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 2466.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.62669762,
+        "epoch_btjd": 894.2848760001361,
+        "duration_hours": 4.087,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6
+      ],
+      "published_matching_ranks": [
+        1,
+        6
+      ]
+    },
+    {
+      "case": "92352620-1-catalog",
+      "truth": {
+        "name": "TOI 107.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.9502008,
+        "epoch_btjd": 3176.993333999999,
+        "duration_hours": 4.444,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "missing_published_epoch"
+    },
+    {
+      "case": "307210830-98-catalog",
+      "truth": {
+        "name": "TOI 175.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.6906759,
+        "epoch_btjd": 3688.708370000124,
+        "duration_hours": 1.107,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "L 98-59 c",
+        "tic_id": "TIC 307210830",
+        "pl_orbper": 3.6906764,
+        "pl_tranmid": 2458367.27303,
+        "pl_trandur": 1.28,
+        "pl_refname": "<a refstr=CADIEUX_ET_AL_2025 href=https://ui.adsabs.harvard.edu/abs/2025AJ....170..154C/abstract target=ref>Cadieux et al. 2025</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 175.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.6906764,
+        "epoch_btjd": 1367.2730299998075,
+        "duration_hours": 1.107,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5,
+        6,
+        8
+      ],
+      "published_matching_ranks": [
+        1,
+        5,
+        6,
+        8
+      ]
+    },
+    {
+      "case": "307210830-98-catalog",
+      "truth": {
+        "name": "TOI 175.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 7.4507305,
+        "epoch_btjd": 3039.154502999969,
+        "duration_hours": 0.475,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "L 98-59 d",
+        "tic_id": "TIC 307210830",
+        "pl_orbper": 7.450729,
+        "pl_tranmid": 2458362.74002,
+        "pl_trandur": 0.84,
+        "pl_refname": "<a refstr=CADIEUX_ET_AL_2025 href=https://ui.adsabs.harvard.edu/abs/2025AJ....170..154C/abstract target=ref>Cadieux et al. 2025</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 175.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 7.450729,
+        "epoch_btjd": 1362.7400199999101,
+        "duration_hours": 0.475,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        4
+      ],
+      "published_matching_ranks": [
+        4
+      ]
+    },
+    {
+      "case": "307210830-98-catalog",
+      "truth": {
+        "name": "TOI 175.03",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 2.2531062,
+        "epoch_btjd": 1354.907236999832,
+        "duration_hours": 0.9939837,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "L 98-59 b",
+        "tic_id": "TIC 307210830",
+        "pl_orbper": 2.253114,
+        "pl_tranmid": 2458366.17056,
+        "pl_trandur": 1.01,
+        "pl_refname": "<a refstr=CADIEUX_ET_AL_2025 href=https://ui.adsabs.harvard.edu/abs/2025AJ....170..154C/abstract target=ref>Cadieux et al. 2025</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 175.03",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 2.253114,
+        "epoch_btjd": 1366.1705599999987,
+        "duration_hours": 0.9939837,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        2
+      ],
+      "published_matching_ranks": [
+        2
+      ]
+    },
+    {
+      "case": "437333618-37-catalog",
+      "truth": {
+        "name": "TOI 843.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 4.2986466,
+        "epoch_btjd": 1598.4248529998586,
+        "duration_hours": 3.1434483,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HATS-25 b",
+        "tic_id": "TIC 437333618",
+        "pl_orbper": 4.2986432,
+        "pl_tranmid": 2456870.36872,
+        "pl_trandur": 3.204,
+        "pl_refname": "<a refstr=ESPINOZA_ET_AL__2016 href=https://ui.adsabs.harvard.edu/abs/2016AJ....152..108E/abstract target=ref>Espinoza et al. 2016</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 843.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 4.2986432,
+        "epoch_btjd": -129.6312799998559,
+        "duration_hours": 3.1434483,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5,
+        6,
+        10
+      ],
+      "published_matching_ranks": [
+        1,
+        5,
+        6,
+        10
+      ]
+    },
+    {
+      "case": "441420236-1-catalog",
+      "truth": {
+        "name": "TOI 2221.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 8.4536777,
+        "epoch_btjd": 2041.2817460000515,
+        "duration_hours": 3.5738006,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "AU Mic b",
+        "tic_id": "TIC 441420236",
+        "pl_orbper": 8.463446,
+        "pl_tranmid": 2458330.350878,
+        "pl_trandur": 3.24,
+        "pl_refname": "<a refstr=MALLORQUIN_ET_AL_2024 href=https://ui.adsabs.harvard.edu/abs/2024A&A...689A.132M/abstract target=ref>Mallorqu&iacute;n et al. 2024</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 2221.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 8.463446,
+        "epoch_btjd": 1330.3508779997937,
+        "duration_hours": 3.5738006,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "124778445-98-catalog",
+      "truth": {
+        "name": "TOI 2503.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 1.6751568,
+        "epoch_btjd": 2203.3958680001087,
+        "duration_hours": 2.2718194,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "NGTS-3 A b",
+        "tic_id": "TIC 124778445",
+        "pl_orbper": 1.6753728,
+        "pl_tranmid": 2457620.1679,
+        "pl_trandur": 2.3,
+        "pl_refname": "<a refstr=G_UUML_NTHER_ET_AL__2018 href=https://ui.adsabs.harvard.edu/abs/2018MNRAS.478.4720G/abstract target=ref>G&uuml;nther et al. 2018</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 2503.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 1.6753728,
+        "epoch_btjd": 620.1678999997675,
+        "duration_hours": 2.2718194,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": [
+        1,
+        4,
+        5,
+        7
+      ]
+    },
+    {
+      "case": "33521996-98-catalog",
+      "truth": {
+        "name": "TOI 468.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.3252703,
+        "epoch_btjd": 2220.820400999859,
+        "duration_hours": 2.0538144,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HATS-6 b",
+        "tic_id": "TIC 33521996",
+        "pl_orbper": 3.3252725,
+        "pl_tranmid": 2456643.74058,
+        "pl_trandur": 2.04096,
+        "pl_refname": "<a refstr=HARTMAN_ET_AL__2015 href=https://ui.adsabs.harvard.edu/abs/2015AJ....149..166H/abstract target=ref>Hartman et al. 2015</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 468.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.3252725,
+        "epoch_btjd": -356.2594200000167,
+        "duration_hours": 2.0538144,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6,
+        7,
+        9
+      ],
+      "published_matching_ranks": [
+        1,
+        6,
+        7,
+        9
+      ]
+    },
+    {
+      "case": "388104525-61-catalog",
+      "truth": {
+        "name": "TOI 112.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.4997996,
+        "epoch_btjd": 3069.7736459998414,
+        "duration_hours": 2.865171,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-119 b",
+        "tic_id": "TIC 388104525",
+        "pl_orbper": 2.49979,
+        "pl_tranmid": 2456537.547,
+        "pl_trandur": 3.024,
+        "pl_refname": "<a refstr=MAXTED_ET_AL__2016 href=https://ui.adsabs.harvard.edu/abs/2016A&A...591A..55M/abstract target=ref>Maxted et al. 2016</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 112.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.49979,
+        "epoch_btjd": -462.45300000021234,
+        "duration_hours": 2.865171,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4,
+        9
+      ],
+      "published_matching_ranks": [
+        1,
+        4,
+        9
+      ]
+    },
+    {
+      "case": "32949762-98-catalog",
+      "truth": {
+        "name": "TOI 2464.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.7684981,
+        "epoch_btjd": 2222.681030999869,
+        "duration_hours": 2.727,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-160 B b",
+        "tic_id": "TIC 32949762",
+        "pl_orbper": 3.7684952,
+        "pl_tranmid": 2457383.65494,
+        "pl_trandur": 2.84424,
+        "pl_refname": "<a refstr=LENDL_ET_AL__2019 href=https://ui.adsabs.harvard.edu/abs/2019MNRAS.482..301L/abstract target=ref>Lendl et al. 2019</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 2464.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.7684952,
+        "epoch_btjd": 383.6549399998039,
+        "duration_hours": 2.727,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5,
+        8
+      ],
+      "published_matching_ranks": [
+        1,
+        5,
+        8
+      ]
+    },
+    {
+      "case": "52368076-1-catalog",
+      "truth": {
+        "name": "TOI 125.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 4.6517186,
+        "epoch_btjd": 3206.744249000214,
+        "duration_hours": 2.709,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-125 b",
+        "tic_id": "TIC 52368076",
+        "pl_orbper": 4.65382,
+        "pl_tranmid": 2458355.35529,
+        "pl_trandur": 2.9616,
+        "pl_refname": "<a refstr=NIELSEN_ET_AL__2020 href=https://ui.adsabs.harvard.edu/abs/2020MNRAS.492.5399N/abstract target=ref>Nielsen et al. 2020</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 125.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 4.65382,
+        "epoch_btjd": 1355.3552899998613,
+        "duration_hours": 2.709,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5,
+        7
+      ],
+      "published_matching_ranks": [
+        1,
+        5,
+        7
+      ]
+    },
+    {
+      "case": "52368076-1-catalog",
+      "truth": {
+        "name": "TOI 125.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 9.1549418,
+        "epoch_btjd": 3202.049893000163,
+        "duration_hours": 2.457,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-125 c",
+        "tic_id": "TIC 52368076",
+        "pl_orbper": 9.15059,
+        "pl_tranmid": 2458361.9085,
+        "pl_trandur": 2.9544,
+        "pl_refname": "<a refstr=NIELSEN_ET_AL__2020 href=https://ui.adsabs.harvard.edu/abs/2020MNRAS.492.5399N/abstract target=ref>Nielsen et al. 2020</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 125.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 9.15059,
+        "epoch_btjd": 1361.9084999999031,
+        "duration_hours": 2.457,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        6,
+        8
+      ],
+      "published_matching_ranks": [
+        6,
+        8
+      ]
+    },
+    {
+      "case": "178367144-61-catalog",
+      "truth": {
+        "name": "TOI 966.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.4091568,
+        "epoch_btjd": 2965.700000999961,
+        "duration_hours": 3.2067861,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-180 A b",
+        "tic_id": "TIC 178367144",
+        "pl_orbper": 3.409264,
+        "pl_tranmid": 2457763.315,
+        "pl_trandur": 3.1176,
+        "pl_refname": "<a refstr=TEMPLE_ET_AL__2019 href=https://ui.adsabs.harvard.edu/abs/2019MNRAS.490.2467T/abstract target=ref>Temple et al. 2019</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 966.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.409264,
+        "epoch_btjd": 763.3149999999441,
+        "duration_hours": 3.2067861,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5
+      ],
+      "published_matching_ranks": [
+        1,
+        5
+      ]
+    },
+    {
+      "case": "101955023-9-catalog",
+      "truth": {
+        "name": "TOI 667.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 1.6289322,
+        "epoch_btjd": 2280.9894039998762,
+        "duration_hours": 0.809276,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "GJ 1132 b",
+        "tic_id": "TIC 101955023",
+        "pl_orbper": 1.62892911,
+        "pl_tranmid": 2459280.98988,
+        "pl_trandur": 0.76646,
+        "pl_refname": "<a refstr=XUE_ET_AL_2024 href=https://ui.adsabs.harvard.edu/abs/2024ApJ...973L...8X/abstract target=ref>Xue et al. 2024</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 667.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 1.62892911,
+        "epoch_btjd": 2280.9898799997754,
+        "duration_hours": 0.809276,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6,
+        7,
+        9
+      ],
+      "published_matching_ranks": [
+        1,
+        6,
+        7,
+        9
+      ]
+    },
+    {
+      "case": "178879588-98-catalog",
+      "truth": {
+        "name": "TOI 1900.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.0566277,
+        "epoch_btjd": 2145.4680039999075,
+        "duration_hours": 2.3926375,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HATS-63 b",
+        "tic_id": "TIC 178879588",
+        "pl_orbper": 3.0566527,
+        "pl_tranmid": 2457659.93755,
+        "pl_trandur": 2.448,
+        "pl_refname": "<a refstr=HARTMAN_ET_AL__2019 href=https://ui.adsabs.harvard.edu/abs/2019AJ....157...55H/abstract target=ref>Hartman et al. 2019</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 1900.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.0566527,
+        "epoch_btjd": 659.9375499999151,
+        "duration_hours": 2.3926375,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4,
+        5,
+        8
+      ],
+      "published_matching_ranks": [
+        1,
+        4,
+        5,
+        8
+      ]
+    },
+    {
+      "case": "83092282-61-catalog",
+      "truth": {
+        "name": "TOI 622.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 6.4025295,
+        "epoch_btjd": 3006.0781470001675,
+        "duration_hours": 3.9233956,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-622 b",
+        "tic_id": "TIC 83092282",
+        "pl_orbper": 6.402513,
+        "pl_tranmid": 2458520.69176,
+        "pl_trandur": 3.907,
+        "pl_refname": "<a refstr=PSARIDI_ET_AL__2023 href=https://ui.adsabs.harvard.edu/abs/2023A&A...675A..39P/abstract target=ref>Psaridi et al. 2023</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 622.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 6.402513,
+        "epoch_btjd": 1520.6917599998415,
+        "duration_hours": 3.9233956,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4,
+        6
+      ],
+      "published_matching_ranks": [
+        1,
+        4,
+        6
+      ]
+    },
+    {
+      "case": "178709444-37-catalog",
+      "truth": {
+        "name": "TOI 762.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.4716808,
+        "epoch_btjd": 2329.5056309998035,
+        "duration_hours": 1.3816978,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-762 A b",
+        "tic_id": "TIC 178709444",
+        "pl_orbper": 3.4716826,
+        "pl_tranmid": 2459850.25847,
+        "pl_trandur": 1.389,
+        "pl_refname": "<a refstr=HARTMAN_ET_AL_2024 href=https://ui.adsabs.harvard.edu/abs/2024AJ....168..202H/abstract target=ref>Hartman et al. 2024</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 762.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.4716826,
+        "epoch_btjd": 2850.258469999768,
+        "duration_hours": 1.3816978,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4,
+        5,
+        8
+      ],
+      "published_matching_ranks": [
+        1,
+        4,
+        5,
+        8
+      ]
+    },
+    {
+      "case": "178819686-37-catalog",
+      "truth": {
+        "name": "TOI 763.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 5.6057748,
+        "epoch_btjd": 3046.424157000147,
+        "duration_hours": 3.0213897,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-763 b",
+        "tic_id": "TIC 178819686",
+        "pl_orbper": 5.6057,
+        "pl_tranmid": 2458572.102,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=FRIDLUND_ET_AL__2020 href=https://ui.adsabs.harvard.edu/abs/2020MNRAS.498.4503F/abstract target=ref>Fridlund et al. 2020</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 763.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 5.6057,
+        "epoch_btjd": 1572.1019999999553,
+        "duration_hours": 3.0213897,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4,
+        6
+      ],
+      "published_matching_ranks": [
+        1,
+        4,
+        6
+      ]
+    },
+    {
+      "case": "178819686-37-catalog",
+      "truth": {
+        "name": "TOI 763.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 12.2772444,
+        "epoch_btjd": 3046.2120449999347,
+        "duration_hours": 3.8398889,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-763 c",
+        "tic_id": "TIC 178819686",
+        "pl_orbper": 12.2737,
+        "pl_tranmid": 2458572.9661,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=FRIDLUND_ET_AL__2020 href=https://ui.adsabs.harvard.edu/abs/2020MNRAS.498.4503F/abstract target=ref>Fridlund et al. 2020</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 763.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 12.2737,
+        "epoch_btjd": 1572.966099999845,
+        "duration_hours": 3.8398889,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "170102285-61-catalog",
+      "truth": {
+        "name": "TOI 477.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.9444273,
+        "epoch_btjd": 1470.6611159997992,
+        "duration_hours": 2.4478494,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-23 b",
+        "tic_id": "TIC 170102285",
+        "pl_orbper": 2.9444256,
+        "pl_tranmid": 2455320.12363,
+        "pl_trandur": 2.39424,
+        "pl_refname": "<a refstr=TRIAUD_ET_AL__2011 href=https://ui.adsabs.harvard.edu/abs/2011A%26A...531A..24T/abstract target=ref> Triaud et al. 2011 </a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 477.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.9444256,
+        "epoch_btjd": -1679.8763700001873,
+        "duration_hours": 2.4478494,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4
+      ],
+      "published_matching_ranks": [
+        1,
+        4
+      ]
+    },
+    {
+      "case": "104024556-37-catalog",
+      "truth": {
+        "name": "TOI 748.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.0219583,
+        "epoch_btjd": 3064.168409000151,
+        "duration_hours": 2.681,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-167 b",
+        "tic_id": "TIC 104024556",
+        "pl_orbper": 2.0219596,
+        "pl_tranmid": 2456592.4643,
+        "pl_trandur": 2.724,
+        "pl_refname": "<a refstr=TEMPLE_ET_AL__2017 href=https://ui.adsabs.harvard.edu/abs/2017MNRAS.471.2743T/abstract target=ref>Temple et al. 2017</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 748.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.0219596,
+        "epoch_btjd": -407.5356999998912,
+        "duration_hours": 2.681,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6
+      ],
+      "published_matching_ranks": [
+        1,
+        6
+      ]
+    },
+    {
+      "case": "317548889-98-catalog",
+      "truth": {
+        "name": "TOI 480.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 6.8659582,
+        "epoch_btjd": 1469.5620030001737,
+        "duration_hours": 3.455761,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-480 b",
+        "tic_id": "TIC 317548889",
+        "pl_orbper": 6.866196,
+        "pl_tranmid": 2458469.5659,
+        "pl_trandur": 3.5709418,
+        "pl_refname": "<a refstr=POLANSKI_ET_AL__2024 href=https://ui.adsabs.harvard.edu/abs/2024ApJS..272...32P/abstract target=ref>Polanski et al. 2024</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 480.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 6.866196,
+        "epoch_btjd": 1469.5658999998122,
+        "duration_hours": 3.455761,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5,
+        7,
+        8
+      ],
+      "published_matching_ranks": [
+        1,
+        5,
+        7
+      ]
+    },
+    {
+      "case": "77156829-98-catalog",
+      "truth": {
+        "name": "TOI 696.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 0.8602406,
+        "epoch_btjd": 1411.4736270001158,
+        "duration_hours": 0.5124345,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "LHS 1678 b",
+        "tic_id": "TIC 77156829",
+        "pl_orbper": 0.8602325,
+        "pl_tranmid": 2458998.15553,
+        "pl_trandur": 0.801,
+        "pl_refname": "<a refstr=SILVERSTEIN_ET_AL_2024 href=https://ui.adsabs.harvard.edu/abs/2024AJ....167..255S/abstract target=ref>Silverstein et al. 2024</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 696.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 0.8602325,
+        "epoch_btjd": 1998.1555300001055,
+        "duration_hours": 0.5124345,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        6,
+        9
+      ],
+      "published_matching_ranks": [
+        1,
+        6,
+        9
+      ]
+    },
+    {
+      "case": "77156829-98-catalog",
+      "truth": {
+        "name": "TOI 696.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.6942604,
+        "epoch_btjd": 1411.0675169997849,
+        "duration_hours": 1.1278521,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "LHS 1678 c",
+        "tic_id": "TIC 77156829",
+        "pl_orbper": 3.694284,
+        "pl_tranmid": 2458998.45607,
+        "pl_trandur": 1.23,
+        "pl_refname": "<a refstr=SILVERSTEIN_ET_AL_2024 href=https://ui.adsabs.harvard.edu/abs/2024AJ....167..255S/abstract target=ref>Silverstein et al. 2024</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 696.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.694284,
+        "epoch_btjd": 1998.45606999984,
+        "duration_hours": 1.1278521,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        2,
+        5,
+        7
+      ],
+      "published_matching_ranks": [
+        2,
+        5,
+        7
+      ]
+    },
+    {
+      "case": "77156829-98-catalog",
+      "truth": {
+        "name": "TOI 696.03",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 4.9652069,
+        "epoch_btjd": 1414.5629329998046,
+        "duration_hours": 0.9361524,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "LHS 1678 d",
+        "tic_id": "TIC 77156829",
+        "pl_orbper": 4.9652229,
+        "pl_tranmid": 2459000.45806,
+        "pl_trandur": 1.0,
+        "pl_refname": "<a refstr=SILVERSTEIN_ET_AL_2024 href=https://ui.adsabs.harvard.edu/abs/2024AJ....167..255S/abstract target=ref>Silverstein et al. 2024</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 696.03",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 4.9652229,
+        "epoch_btjd": 2000.4580600000918,
+        "duration_hours": 0.9361524,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "398943781-37-catalog",
+      "truth": {
+        "name": "TOI 780.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.0524018,
+        "epoch_btjd": 2329.9020219999366,
+        "duration_hours": 2.483,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "missing_published_epoch"
+    },
+    {
+      "case": "119292328-98-catalog",
+      "truth": {
+        "name": "TOI 512.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 7.1887332,
+        "epoch_btjd": 1471.2182040000334,
+        "duration_hours": 2.9505752,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-512 b",
+        "tic_id": "TIC 119292328",
+        "pl_orbper": 7.18886,
+        "pl_tranmid": 2458471.212,
+        "pl_trandur": 3.31,
+        "pl_refname": "<a refstr=RODRIGUES_ET_AL_2025 href=https://ui.adsabs.harvard.edu/abs/2025A&A...695A.237R/abstract target=ref>Rodrigues et al. 2025</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 512.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 7.18886,
+        "epoch_btjd": 1471.211999999825,
+        "duration_hours": 2.9505752,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        5,
+        7
+      ],
+      "published_matching_ranks": [
+        5,
+        7
+      ]
+    },
+    {
+      "case": "36724087-9-catalog",
+      "truth": {
+        "name": "TOI 732.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 0.7683904,
+        "epoch_btjd": 2988.468158000149,
+        "duration_hours": 1.0241242,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "LTT 3780 b",
+        "tic_id": "TIC 36724087",
+        "pl_orbper": 0.76837931,
+        "pl_tranmid": 2459606.58098,
+        "pl_trandur": 0.7883,
+        "pl_refname": "<a refstr=BONFANTI_ET_AL__2024 href=https://ui.adsabs.harvard.edu/abs/2024A&A...682A..66B/abstract target=ref>Bonfanti et al. 2024</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 732.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 0.76837931,
+        "epoch_btjd": 2606.580980000086,
+        "duration_hours": 1.0241242,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6,
+        8
+      ],
+      "published_matching_ranks": [
+        1,
+        6,
+        8
+      ]
+    },
+    {
+      "case": "36724087-9-catalog",
+      "truth": {
+        "name": "TOI 732.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 12.2534308,
+        "epoch_btjd": 2992.6127849998884,
+        "duration_hours": 1.369949,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "LTT 3780 c",
+        "tic_id": "TIC 36724087",
+        "pl_orbper": 12.252284,
+        "pl_tranmid": 2459600.54227,
+        "pl_trandur": 1.54,
+        "pl_refname": "<a refstr=BONFANTI_ET_AL__2024 href=https://ui.adsabs.harvard.edu/abs/2024A&A...682A..66B/abstract target=ref>Bonfanti et al. 2024</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 732.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 12.252284,
+        "epoch_btjd": 2600.5422700000927,
+        "duration_hours": 1.369949,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": [
+        4,
+        7,
+        9,
+        10
+      ]
+    },
+    {
+      "case": "101011575-61-catalog",
+      "truth": {
+        "name": "TOI 560.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 6.3980642,
+        "epoch_btjd": 2982.8453990002163,
+        "duration_hours": 2.004,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HD 73583 b",
+        "tic_id": "TIC 101011575",
+        "pl_orbper": 6.398042,
+        "pl_tranmid": 2458517.69013,
+        "pl_trandur": 2.143,
+        "pl_refname": "<a refstr=BARRAGAN_ET_AL_2022 href=https://ui.adsabs.harvard.edu/abs/2022MNRAS.514.1606B/abstract target=ref>Barrag&aacute;n et al. 2022</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 560.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 6.398042,
+        "epoch_btjd": 1517.6901300000027,
+        "duration_hours": 2.004,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        7
+      ],
+      "published_matching_ranks": [
+        7
+      ]
+    },
+    {
+      "case": "317060587-1-catalog",
+      "truth": {
+        "name": "TOI 1052.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 9.139804,
+        "epoch_btjd": 1332.941229000222,
+        "duration_hours": 3.0912936,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-1052 b",
+        "tic_id": "TIC 317060587",
+        "pl_orbper": 9.139703,
+        "pl_tranmid": 2458332.9442,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=ARMSTRONG_ET_AL_2023 href=https://ui.adsabs.harvard.edu/abs/2023MNRAS.524.5804A/abstract target=ref>Armstrong et al. 2023</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 1052.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 9.139703,
+        "epoch_btjd": 1332.9441999997944,
+        "duration_hours": 3.0912936,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6,
+        7
+      ],
+      "published_matching_ranks": [
+        1,
+        6,
+        7
+      ]
+    },
+    {
+      "case": "150428135-61-catalog",
+      "truth": {
+        "name": "TOI 700.03",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 9.977273,
+        "epoch_btjd": 1331.3496449999511,
+        "duration_hours": 2.2583631,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-700 b",
+        "tic_id": "TIC 150428135",
+        "pl_orbper": 9.97722,
+        "pl_tranmid": 2458880.0994,
+        "pl_trandur": 2.13,
+        "pl_refname": "<a refstr=PASS_ET_AL_2026 href=https://ui.adsabs.harvard.edu/abs/2026AJ....172..175P/abstract target=ref>Pass et al. 2026</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 700.03",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 9.97722,
+        "epoch_btjd": 1880.099400000181,
+        "duration_hours": 2.2583631,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "146520535-98-catalog",
+      "truth": {
+        "name": "TOI 942.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 4.32765,
+        "epoch_btjd": 1441.5716699999757,
+        "duration_hours": 3.181,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-942 b",
+        "tic_id": "TIC 146520535",
+        "pl_orbper": 4.32421,
+        "pl_tranmid": 2458441.579,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=WIRTH_ET_AL__2021 href=https://ui.adsabs.harvard.edu/abs/2021ApJ...917L..34W/abstract target=ref>Wirth et al. 2021</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 942.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 4.32421,
+        "epoch_btjd": 1441.5789999999106,
+        "duration_hours": 3.181,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "89020549-1-catalog",
+      "truth": {
+        "name": "TOI 132.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 2.1096805,
+        "epoch_btjd": 1326.904918000102,
+        "duration_hours": 2.1344043,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-132 b",
+        "tic_id": "TIC 89020549",
+        "pl_orbper": 2.1097019,
+        "pl_tranmid": 2458333.23095,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=D_IACUTE_AZ_ET_AL__2020 href=https://ui.adsabs.harvard.edu/abs/2020MNRAS.493..973D/abstract target=ref>D&iacute;az et al. 2020</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 132.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 2.1097019,
+        "epoch_btjd": 1333.2309500002302,
+        "duration_hours": 2.1344043,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5,
+        6,
+        7,
+        8
+      ],
+      "published_matching_ranks": [
+        1,
+        5,
+        6,
+        7,
+        8
+      ]
+    },
+    {
+      "case": "53189332-9-catalog",
+      "truth": {
+        "name": "TOI 660.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 9.2897006,
+        "epoch_btjd": 1544.6507779997773,
+        "duration_hours": 5.3589155,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-106 b",
+        "tic_id": "TIC 53189332",
+        "pl_orbper": 9.28969,
+        "pl_tranmid": 2457977.9796,
+        "pl_trandur": 5.334,
+        "pl_refname": "<a refstr=WRIGHT_ET_AL__2023 href=https://ui.adsabs.harvard.edu/abs/2023AJ....166..217W/abstract target=ref>Wright et al. 2023</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 660.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 9.28969,
+        "epoch_btjd": 977.9796000001952,
+        "duration_hours": 5.3589155,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6,
+        10
+      ],
+      "published_matching_ranks": [
+        1,
+        6,
+        10
+      ]
+    },
+    {
+      "case": "19342878-61-catalog",
+      "truth": {
+        "name": "TOI 6101.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 1.3328252,
+        "epoch_btjd": 2963.429938000161,
+        "duration_hours": 2.0496174,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-149 b",
+        "tic_id": "TIC 19342878",
+        "pl_orbper": 1.332813,
+        "pl_tranmid": 2457757.6245,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=SCHANCHE_ET_AL_2025 href=https://ui.adsabs.harvard.edu/abs/2025AJ....169..334S/abstract target=ref>Schanche et al. 2025</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 6101.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 1.332813,
+        "epoch_btjd": 757.624499999918,
+        "duration_hours": 2.0496174,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6,
+        7
+      ],
+      "published_matching_ranks": [
+        1,
+        6,
+        7
+      ]
+    },
+    {
+      "case": "151825527-9-catalog",
+      "truth": {
+        "name": "TOI 672.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.6335834,
+        "epoch_btjd": 1546.4789040000178,
+        "duration_hours": 1.8069693,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-672 b",
+        "tic_id": "TIC 151825527",
+        "pl_orbper": 3.633581,
+        "pl_tranmid": 2458546.4796,
+        "pl_trandur": 1.8,
+        "pl_refname": "<a refstr=OSBORN_ET_AL_2026 href=https://ui.adsabs.harvard.edu/abs/2026A&A...709A..23O/abstract target=ref>Osborn et al. 2026</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 672.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.633581,
+        "epoch_btjd": 1546.4796000001952,
+        "duration_hours": 1.8069693,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4,
+        6,
+        9
+      ],
+      "published_matching_ranks": [
+        1,
+        4,
+        6,
+        9
+      ]
+    },
+    {
+      "case": "220076110-98-catalog",
+      "truth": {
+        "name": "TOI 2796.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 4.808498,
+        "epoch_btjd": 2189.977940000128,
+        "duration_hours": 1.405,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-2796 b",
+        "tic_id": "TIC 220076110",
+        "pl_orbper": 4.8084983,
+        "pl_tranmid": 2459026.48882,
+        "pl_trandur": 1.96,
+        "pl_refname": "<a refstr=YEE_ET_AL__2023 href=https://ui.adsabs.harvard.edu/abs/2023ApJS..265....1Y/abstract target=ref>Yee et al. 2023</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 2796.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 4.8084983,
+        "epoch_btjd": 2026.488820000086,
+        "duration_hours": 1.405,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4,
+        5,
+        6
+      ],
+      "published_matching_ranks": [
+        1,
+        4,
+        5,
+        6
+      ]
+    },
+    {
+      "case": "451645081-37-catalog",
+      "truth": {
+        "name": "TOI 783.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 8.1125147,
+        "epoch_btjd": 2312.1212410000153,
+        "duration_hours": 2.0330298,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-783 b",
+        "tic_id": "TIC 451645081",
+        "pl_orbper": 8.1125118,
+        "pl_tranmid": 2458573.88164,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=COLLIER_ET_AL_2026 href=https://ui.adsabs.harvard.edu/abs/2026arXiv260821560C/abstract target=ref>Collier et al. 2026</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 783.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 8.1125118,
+        "epoch_btjd": 1573.8816399998032,
+        "duration_hours": 2.0330298,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6,
+        7
+      ],
+      "published_matching_ranks": [
+        1,
+        6,
+        7
+      ]
+    },
+    {
+      "case": "411839167-98-catalog",
+      "truth": {
+        "name": "TOI 2461.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 6.1802614,
+        "epoch_btjd": 2175.3273009997793,
+        "duration_hours": 4.1830206,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "EPIC 246851721 b",
+        "tic_id": "TIC 411839167",
+        "pl_orbper": 6.180235,
+        "pl_tranmid": 2457865.11032,
+        "pl_trandur": 4.10808,
+        "pl_refname": "<a refstr=YU_ET_AL__2018 href=https://ui.adsabs.harvard.edu/abs/2018AJ....156..250Y/abstract target=ref>Yu et al. 2018</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 2461.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 6.180235,
+        "epoch_btjd": 865.110319999978,
+        "duration_hours": 4.1830206,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6,
+        7,
+        10
+      ],
+      "published_matching_ranks": [
+        1,
+        6,
+        7,
+        10
+      ]
+    },
+    {
+      "case": "25375553-1-catalog",
+      "truth": {
+        "name": "TOI 143.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.3109689,
+        "epoch_btjd": 3155.870810000226,
+        "duration_hours": 3.4303821,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "no_published_identity"
+    },
+    {
+      "case": "364395234-61-catalog",
+      "truth": {
+        "name": "TOI 1232.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 14.2545623,
+        "epoch_btjd": 3938.7736430000514,
+        "duration_hours": 4.7250029,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "missing_published_epoch"
+    },
+    {
+      "case": "455135327-61-catalog",
+      "truth": {
+        "name": "TOI 490.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.8106013,
+        "epoch_btjd": 1491.915477000177,
+        "duration_hours": 2.2499254,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "missing_published_epoch"
+    },
+    {
+      "case": "259377017-98-catalog",
+      "truth": {
+        "name": "TOI 270.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 5.6604773,
+        "epoch_btjd": 3982.0047410000116,
+        "duration_hours": 1.6617716,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-270 c",
+        "tic_id": "TIC 259377017",
+        "pl_orbper": 5.66051,
+        "pl_tranmid": 2458463.08056,
+        "pl_trandur": 1.682,
+        "pl_refname": "<a refstr=KAYE_ET_AL__2022 href=https://ui.adsabs.harvard.edu/abs/2022MNRAS.510.5464K/abstract target=ref>Kaye et al. 2022</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 270.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 5.66051,
+        "epoch_btjd": 1463.0805600001477,
+        "duration_hours": 1.6617716,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4,
+        5,
+        8
+      ],
+      "published_matching_ranks": [
+        1,
+        4,
+        5,
+        8
+      ]
+    },
+    {
+      "case": "259377017-98-catalog",
+      "truth": {
+        "name": "TOI 270.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 11.3796991,
+        "epoch_btjd": 3984.2470909999683,
+        "duration_hours": 2.0489434,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-270 d",
+        "tic_id": "TIC 259377017",
+        "pl_orbper": 11.38194,
+        "pl_tranmid": 2458469.33823,
+        "pl_trandur": 2.117,
+        "pl_refname": "<a refstr=KAYE_ET_AL__2022 href=https://ui.adsabs.harvard.edu/abs/2022MNRAS.510.5464K/abstract target=ref>Kaye et al. 2022</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 270.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 11.38194,
+        "epoch_btjd": 1469.3382299998775,
+        "duration_hours": 2.0489434,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        2
+      ],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "259377017-98-catalog",
+      "truth": {
+        "name": "TOI 270.03",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.3601671,
+        "epoch_btjd": 3987.8584050000645,
+        "duration_hours": 1.3266673,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-270 b",
+        "tic_id": "TIC 259377017",
+        "pl_orbper": 3.35992,
+        "pl_tranmid": 2458461.01464,
+        "pl_trandur": 1.294,
+        "pl_refname": "<a refstr=KAYE_ET_AL__2022 href=https://ui.adsabs.harvard.edu/abs/2022MNRAS.510.5464K/abstract target=ref>Kaye et al. 2022</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 270.03",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.35992,
+        "epoch_btjd": 1461.0146400001831,
+        "duration_hours": 1.3266673,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        3
+      ],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "106402532-9-catalog",
+      "truth": {
+        "name": "TOI 733.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 4.8847937,
+        "epoch_btjd": 3030.7570930002257,
+        "duration_hours": 2.51,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-733 b",
+        "tic_id": "TIC 106402532",
+        "pl_orbper": 4.884765,
+        "pl_tranmid": 2458545.7767,
+        "pl_trandur": 2.61,
+        "pl_refname": "<a refstr=GEORGIEVA_ET_AL_2023 href=https://ui.adsabs.harvard.edu/abs/2023A&A...674A.117G/abstract target=ref>Georgieva et al. 2023</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 733.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 4.884765,
+        "epoch_btjd": 1545.776699999813,
+        "duration_hours": 2.51,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6,
+        8,
+        9
+      ],
+      "published_matching_ranks": [
+        1,
+        6,
+        8,
+        9
+      ]
+    },
+    {
+      "case": "201248411-1-catalog",
+      "truth": {
+        "name": "TOI 129.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 0.980972,
+        "epoch_btjd": 3205.646862000227,
+        "duration_hours": 0.5405036,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HIP 65 A b",
+        "tic_id": "TIC 201248411",
+        "pl_orbper": 0.9809734,
+        "pl_tranmid": 2458326.10418,
+        "pl_trandur": 0.78576,
+        "pl_refname": "<a refstr=NIELSEN_ET_AL__2020 href=https://ui.adsabs.harvard.edu/abs/2020A&A...639A..76N/abstract target=ref>Nielsen et al. 2020</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 129.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 0.9809734,
+        "epoch_btjd": 1326.104179999791,
+        "duration_hours": 0.5405036,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5,
+        7,
+        8
+      ],
+      "published_matching_ranks": [
+        1,
+        5,
+        7,
+        8
+      ]
+    },
+    {
+      "case": "287563610-37-catalog",
+      "truth": {
+        "name": "TOI 840.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.7993182,
+        "epoch_btjd": 2328.560231000185,
+        "duration_hours": 2.302,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "no_published_identity"
+    },
+    {
+      "case": "399870368-98-catalog",
+      "truth": {
+        "name": "TOI 624.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 2.7443216,
+        "epoch_btjd": 2197.0075440001674,
+        "duration_hours": 3.42,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HAT-P-70 b",
+        "tic_id": "TIC 399870368",
+        "pl_orbper": 2.74432452,
+        "pl_tranmid": 2458439.57519,
+        "pl_trandur": 3.48,
+        "pl_refname": "<a refstr=ZHOU_ET_AL__2019 href=https://ui.adsabs.harvard.edu/abs/2019AJ....158..141Z/abstract target=ref>Zhou et al. 2019</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 624.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 2.74432452,
+        "epoch_btjd": 1439.5751899997704,
+        "duration_hours": 3.42,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5
+      ],
+      "published_matching_ranks": [
+        1,
+        5
+      ]
+    },
+    {
+      "case": "336732616-1-catalog",
+      "truth": {
+        "name": "TOI 103.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.547854,
+        "epoch_btjd": 1327.2525599999353,
+        "duration_hours": 3.494333,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HATS-3 b",
+        "tic_id": "TIC 336732616",
+        "pl_orbper": 3.547851,
+        "pl_tranmid": 2456155.96734,
+        "pl_trandur": 3.5856,
+        "pl_refname": "<a refstr=BAYLISS_ET_AL__2013 href=https://ui.adsabs.harvard.edu/abs/2013AJ....146..113B/abstract target=ref> Bayliss et al. 2013 </a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 103.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.547851,
+        "epoch_btjd": -844.0326600000262,
+        "duration_hours": 3.494333,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4
+      ],
+      "published_matching_ranks": [
+        1,
+        4
+      ]
+    },
+    {
+      "case": "444013020-61-catalog",
+      "truth": {
+        "name": "TOI 2547.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.3114203,
+        "epoch_btjd": 2228.7942579998635,
+        "duration_hours": 2.7479753,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-65 b",
+        "tic_id": "TIC 444013020",
+        "pl_orbper": 2.3114243,
+        "pl_tranmid": 2456110.68772,
+        "pl_trandur": 2.73504,
+        "pl_refname": "<a refstr=GOMEZ_ET_AL__2013 href=https://ui.adsabs.harvard.edu/abs/2013A%26A...559A..36G/abstract target=ref> Gomez et al. 2013 </a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 2547.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.3114243,
+        "epoch_btjd": -889.3122800001875,
+        "duration_hours": 2.7479753,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6,
+        11
+      ],
+      "published_matching_ranks": [
+        1,
+        6,
+        11
+      ]
+    },
+    {
+      "case": "98545929-61-catalog",
+      "truth": {
+        "name": "TOI 1916.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 1.888231,
+        "epoch_btjd": 2251.405757999979,
+        "duration_hours": 3.6693894,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HATS-70 b",
+        "tic_id": "TIC 98545929",
+        "pl_orbper": 1.8882378,
+        "pl_tranmid": 2456911.87486,
+        "pl_trandur": 3.624,
+        "pl_refname": "<a refstr=ZHOU_ET_AL__2019 href=https://ui.adsabs.harvard.edu/abs/2019AJ....157...31Z/abstract target=ref>Zhou et al. 2019</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 1916.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 1.8882378,
+        "epoch_btjd": -88.1251400001347,
+        "duration_hours": 3.6693894,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4,
+        5,
+        6
+      ],
+      "published_matching_ranks": [
+        1,
+        4,
+        5,
+        6
+      ]
+    },
+    {
+      "case": "102192004-37-catalog",
+      "truth": {
+        "name": "TOI 1919.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 4.2337078,
+        "epoch_btjd": 2328.761216000188,
+        "duration_hours": 2.008,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-174 b",
+        "tic_id": "TIC 102192004",
+        "pl_orbper": 4.2337005,
+        "pl_tranmid": 2458545.5266,
+        "pl_trandur": 2.094,
+        "pl_refname": "<a refstr=MANCINI_ET_AL__2020 href=https://ui.adsabs.harvard.edu/abs/2020A&A...633A..30M/abstract target=ref>Mancini et al. 2020</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 1919.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 4.2337005,
+        "epoch_btjd": 1545.5265999999829,
+        "duration_hours": 2.008,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "published_matching_ranks": [
+        1,
+        4,
+        5,
+        6,
+        7,
+        8
+      ]
+    },
+    {
+      "case": "29344935-1-catalog",
+      "truth": {
+        "name": "TOI 109.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.76676,
+        "epoch_btjd": 1326.127479000017,
+        "duration_hours": 2.6872178,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HATS-14 b",
+        "tic_id": "TIC 29344935",
+        "pl_orbper": 2.7667641,
+        "pl_tranmid": 2456408.76462,
+        "pl_trandur": 2.64216,
+        "pl_refname": "<a refstr=MANCINI_ET_AL__2015 href=https://ui.adsabs.harvard.edu/abs/2015A&A...580A..63M/abstract target=ref>Mancini et al. 2015</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 109.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.7667641,
+        "epoch_btjd": -591.2353799999692,
+        "duration_hours": 2.6872178,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4,
+        5,
+        6
+      ],
+      "published_matching_ranks": [
+        1,
+        4,
+        5,
+        6
+      ]
+    },
+    {
+      "case": "50618703-98-catalog",
+      "truth": {
+        "name": "TOI 544.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 1.5483542,
+        "epoch_btjd": 1469.7569829998538,
+        "duration_hours": 1.2030925,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-544 b",
+        "tic_id": "TIC 50618703",
+        "pl_orbper": 1.548352,
+        "pl_tranmid": 2459199.031363,
+        "pl_trandur": 1.21,
+        "pl_refname": "<a refstr=OSBORNE_ET_AL_2024 href=https://ui.adsabs.harvard.edu/abs/2024MNRAS.52711138O/abstract target=ref>Osborne et al. 2024</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 544.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 1.548352,
+        "epoch_btjd": 2199.031363000162,
+        "duration_hours": 1.2030925,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5,
+        6,
+        8
+      ],
+      "published_matching_ranks": [
+        1,
+        5,
+        6,
+        8
+      ]
+    },
+    {
+      "case": "268644785-61-catalog",
+      "truth": {
+        "name": "TOI 505.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.3294649,
+        "epoch_btjd": 2299.865443999879,
+        "duration_hours": 4.0123108,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "missing_published_epoch"
+    },
+    {
+      "case": "386259537-61-catalog",
+      "truth": {
+        "name": "TOI 1932.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 5.6107737,
+        "epoch_btjd": 2228.937202999834,
+        "duration_hours": 6.3384834,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-169 b",
+        "tic_id": "TIC 386259537",
+        "pl_orbper": 5.6114118,
+        "pl_tranmid": 2457697.0176,
+        "pl_trandur": 6.0528,
+        "pl_refname": "<a refstr=NIELSEN_ET_AL__2019 href=https://ui.adsabs.harvard.edu/abs/2019MNRAS.489.2478N/abstract target=ref>Nielsen et al. 2019</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 1932.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 5.6114118,
+        "epoch_btjd": 697.0175999999046,
+        "duration_hours": 6.3384834,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        6
+      ],
+      "published_matching_ranks": [
+        6
+      ]
+    },
+    {
+      "case": "231670397-1-catalog",
+      "truth": {
+        "name": "TOI 104.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 4.0872956,
+        "epoch_btjd": 3150.6086769998074,
+        "duration_hours": 5.586113,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "missing_published_epoch"
+    },
+    {
+      "case": "95057860-98-catalog",
+      "truth": {
+        "name": "TOI 4201.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.5809733,
+        "epoch_btjd": 1485.2863090001047,
+        "duration_hours": 2.18,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-4201 b",
+        "tic_id": "TIC 95057860",
+        "pl_orbper": 3.5819194,
+        "pl_tranmid": 2458470.9619,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=GAN_ET_AL_2023 href=https://ui.adsabs.harvard.edu/abs/2023AJ....166..165G/abstract target=ref>Gan et al. 2023</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 4201.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.5819194,
+        "epoch_btjd": 1470.9618999999948,
+        "duration_hours": 2.18,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": [
+        1,
+        4,
+        6,
+        8
+      ]
+    },
+    {
+      "case": "134537478-61-catalog",
+      "truth": {
+        "name": "TOI 501.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 1.7100122,
+        "epoch_btjd": 2987.847957999911,
+        "duration_hours": 1.79,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "KELT-14 b",
+        "tic_id": "TIC 134537478",
+        "pl_orbper": 1.7100566,
+        "pl_tranmid": 2456665.22401,
+        "pl_trandur": 2.18808,
+        "pl_refname": "<a refstr=TURNER_ET_AL__2016 href=https://ui.adsabs.harvard.edu/abs/2016PASP..128f4401T/abstract target=ref>Turner et al. 2016</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 501.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 1.7100566,
+        "epoch_btjd": -334.77598999999464,
+        "duration_hours": 1.79,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4,
+        5
+      ],
+      "published_matching_ranks": [
+        1,
+        4,
+        5
+      ]
+    },
+    {
+      "case": "55650590-98-catalog",
+      "truth": {
+        "name": "TOI 206.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 0.7363132,
+        "epoch_btjd": 1325.5425359997898,
+        "duration_hours": 0.6736853,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-206 b",
+        "tic_id": "TIC 55650590",
+        "pl_orbper": 0.7363104,
+        "pl_tranmid": 2458325.5431,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=GIACALONE_ET_AL__2022 href=https://ui.adsabs.harvard.edu/abs/2022AJ....163...99G/abstract target=ref>Giacalone et al. 2022</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 206.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 0.7363104,
+        "epoch_btjd": 1325.5430999998935,
+        "duration_hours": 0.6736853,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        3,
+        4,
+        5
+      ],
+      "published_matching_ranks": [
+        1,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "case": "468979441-61-catalog",
+      "truth": {
+        "name": "TOI 5493.03",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 14.5643289,
+        "epoch_btjd": 2238.318897999823,
+        "duration_hours": 4.6039057,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-5493 b",
+        "tic_id": "TIC 468979441",
+        "pl_orbper": 14.56485,
+        "pl_tranmid": 2459238.29388,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=COLLIER_ET_AL_2026 href=https://ui.adsabs.harvard.edu/abs/2026arXiv260821560C/abstract target=ref>Collier et al. 2026</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 5493.03",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 14.56485,
+        "epoch_btjd": 2238.293879999779,
+        "duration_hours": 4.6039057,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "1003831-61-catalog",
+      "truth": {
+        "name": "TOI 564.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 1.6511456,
+        "epoch_btjd": 1518.2034280002117,
+        "duration_hours": 0.9495247,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-564 b",
+        "tic_id": "TIC 1003831",
+        "pl_orbper": 1.651144,
+        "pl_tranmid": 2458549.57554,
+        "pl_trandur": 1.0272,
+        "pl_refname": "<a refstr=DAVIS_ET_AL__2020 href=https://ui.adsabs.harvard.edu/abs/2020AJ....160..229D/abstract target=ref>Davis et al. 2020</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 564.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 1.651144,
+        "epoch_btjd": 1549.5755400001071,
+        "duration_hours": 0.9495247,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6,
+        7
+      ],
+      "published_matching_ranks": [
+        1,
+        6,
+        7
+      ]
+    },
+    {
+      "case": "468987719-61-catalog",
+      "truth": {
+        "name": "TOI 491.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.3326812,
+        "epoch_btjd": 3279.866473000031,
+        "duration_hours": 3.125,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HAT-P-43 b",
+        "tic_id": "TIC 468987719",
+        "pl_orbper": 3.3326414,
+        "pl_tranmid": 2458253.5965728,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=CASTRO_GONZ_AACUTE_LEZ_ET_AL__2022 href=https://ui.adsabs.harvard.edu/abs/2022MNRAS.509.1075C/abstract target=ref>Castro-Gonz&aacute;lez et al. 2022</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 491.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.3326414,
+        "epoch_btjd": 1253.5965728000738,
+        "duration_hours": 3.125,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4,
+        9
+      ],
+      "published_matching_ranks": [
+        1,
+        4,
+        9
+      ]
+    },
+    {
+      "case": "70440470-1-catalog",
+      "truth": {
+        "name": "TOI 126.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.0354017,
+        "epoch_btjd": 1326.7308609997854,
+        "duration_hours": 2.8809533,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "no_published_identity"
+    },
+    {
+      "case": "50712784-61-catalog",
+      "truth": {
+        "name": "TOI 1912.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 5.4053583,
+        "epoch_btjd": 2249.035676000174,
+        "duration_hours": 4.859,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-161 b",
+        "tic_id": "TIC 50712784",
+        "pl_orbper": 5.4060425,
+        "pl_tranmid": 2457416.5289,
+        "pl_trandur": 5.1288,
+        "pl_refname": "<a refstr=BARKAOUI_ET_AL__2019 href=https://ui.adsabs.harvard.edu/abs/2019AJ....157...43B/abstract target=ref>Barkaoui et al. 2019</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 1912.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 5.4060425,
+        "epoch_btjd": 416.52889999980107,
+        "duration_hours": 4.859,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4
+      ],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "281541555-1-catalog",
+      "truth": {
+        "name": "TOI 115.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 4.7423709,
+        "epoch_btjd": 1329.903154999949,
+        "duration_hours": 2.4988145,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HATS-46 b",
+        "tic_id": "TIC 281541555",
+        "pl_orbper": 4.7423749,
+        "pl_tranmid": 2457983.70725,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=AHRER_ET_AL_2023 href=https://ui.adsabs.harvard.edu/abs/2023MNRAS.521.5636A/abstract target=ref>Ahrer et al. 2023</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 115.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 4.7423749,
+        "epoch_btjd": 983.7072499999776,
+        "duration_hours": 2.4988145,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5,
+        6,
+        8,
+        9
+      ],
+      "published_matching_ranks": [
+        1,
+        5,
+        6,
+        8,
+        9
+      ]
+    },
+    {
+      "case": "25155310-98-catalog",
+      "truth": {
+        "name": "TOI 114.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.2887898,
+        "epoch_btjd": 1327.5199580001645,
+        "duration_hours": 3.4367717,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "missing_published_epoch"
+    },
+    {
+      "case": "97409519-1-catalog",
+      "truth": {
+        "name": "TOI 113.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.372877,
+        "epoch_btjd": 1327.0530849997886,
+        "duration_hours": 2.63426,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-124 b",
+        "tic_id": "TIC 97409519",
+        "pl_orbper": 3.37265,
+        "pl_tranmid": 2457028.5834,
+        "pl_trandur": 2.5704,
+        "pl_refname": "<a refstr=MAXTED_ET_AL__2016 href=https://ui.adsabs.harvard.edu/abs/2016A&A...591A..55M/abstract target=ref>Maxted et al. 2016</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 113.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.37265,
+        "epoch_btjd": 28.58339999988675,
+        "duration_hours": 2.63426,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5
+      ],
+      "published_matching_ranks": [
+        1,
+        5
+      ]
+    },
+    {
+      "case": "52204645-1-catalog",
+      "truth": {
+        "name": "TOI 209.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 4.3794298,
+        "epoch_btjd": 1325.8848390001804,
+        "duration_hours": 1.6639354,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-209 b",
+        "tic_id": "TIC 52204645",
+        "pl_orbper": 4.37943587445,
+        "pl_tranmid": 2459070.38747492,
+        "pl_trandur": 1.6504345,
+        "pl_refname": "<a refstr=LAFARGA_ET_AL_2026 href=https://ui.adsabs.harvard.edu/abs/2026MNRAS.548ag512L/abstract target=ref>Lafarga et al. 2026</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 209.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 4.37943587445,
+        "epoch_btjd": 2070.387474920135,
+        "duration_hours": 1.6639354,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5,
+        6,
+        7,
+        10
+      ],
+      "published_matching_ranks": [
+        1,
+        5,
+        6,
+        7,
+        10
+      ]
+    },
+    {
+      "case": "98283926-61-catalog",
+      "truth": {
+        "name": "TOI 1915.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.2920348,
+        "epoch_btjd": 2253.248463000171,
+        "duration_hours": 3.1812507,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HATS-42 b",
+        "tic_id": "TIC 98283926",
+        "pl_orbper": 2.292102,
+        "pl_tranmid": 2456768.60734,
+        "pl_trandur": 3.2664,
+        "pl_refname": "<a refstr=BENTO_ET_AL__2018 href=https://ui.adsabs.harvard.edu/abs/2018MNRAS.477.3406B/abstract target=ref>Bento et al. 2018</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 1915.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.292102,
+        "epoch_btjd": -231.39265999989584,
+        "duration_hours": 3.1812507,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5,
+        6,
+        10
+      ],
+      "published_matching_ranks": [
+        1,
+        5,
+        6,
+        10
+      ]
+    },
+    {
+      "case": "43647325-98-catalog",
+      "truth": {
+        "name": "TOI 423.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.1615697,
+        "epoch_btjd": 2176.7684530001134,
+        "duration_hours": 3.1425792,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "missing_published_epoch"
+    },
+    {
+      "case": "62483237-1-catalog",
+      "truth": {
+        "name": "TOI 139.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 11.0708575,
+        "epoch_btjd": 1334.8915630001575,
+        "duration_hours": 2.1937617,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-139 b",
+        "tic_id": "TIC 62483237",
+        "pl_orbper": 11.07085,
+        "pl_tranmid": 2458334.8906,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=MISTRY_ET_AL_2023 href=https://ui.adsabs.harvard.edu/abs/2023AJ....166....9M/abstract target=ref>Mistry et al. 2023</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 139.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 11.07085,
+        "epoch_btjd": 1334.8906000000425,
+        "duration_hours": 2.1937617,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6
+      ],
+      "published_matching_ranks": [
+        1,
+        6
+      ]
+    },
+    {
+      "case": "38846515-98-catalog",
+      "truth": {
+        "name": "TOI 106.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.8493827,
+        "epoch_btjd": 3988.0682489997707,
+        "duration_hours": 3.548888,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "missing_published_epoch"
+    },
+    {
+      "case": "243200602-37-catalog",
+      "truth": {
+        "name": "TOI 826.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 11.5509742,
+        "epoch_btjd": 3063.0083599998616,
+        "duration_hours": 3.571,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-130 b",
+        "tic_id": "TIC 243200602",
+        "pl_orbper": 11.55098,
+        "pl_tranmid": 2456921.14307,
+        "pl_trandur": 3.72,
+        "pl_refname": "<a refstr=HELLIER_ET_AL__2017 href=https://ui.adsabs.harvard.edu/abs/2017MNRAS.465.3693H/abstract target=ref>Hellier et al. 2017</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 826.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 11.55098,
+        "epoch_btjd": -78.85692999977618,
+        "duration_hours": 3.571,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6
+      ],
+      "published_matching_ranks": [
+        1,
+        6
+      ]
+    },
+    {
+      "case": "294301883-37-catalog",
+      "truth": {
+        "name": "TOI 774.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 4.4656306,
+        "epoch_btjd": 1573.6146539999172,
+        "duration_hours": 3.4927618,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-55 b",
+        "tic_id": "TIC 294301883",
+        "pl_orbper": 4.465631,
+        "pl_tranmid": 2455737.93919,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=MCGRUDER_ET_AL__2023 href=https://ui.adsabs.harvard.edu/abs/2023ApJ...944L..56M/abstract target=ref>McGruder et al. 2023</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 774.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 4.465631,
+        "epoch_btjd": -1262.06081000017,
+        "duration_hours": 3.4927618,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4
+      ],
+      "published_matching_ranks": [
+        1,
+        4
+      ]
+    },
+    {
+      "case": "403224672-1-catalog",
+      "truth": {
+        "name": "TOI 141.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 1.0082361,
+        "epoch_btjd": 3178.671411999967,
+        "duration_hours": 1.41,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HD 213885 b",
+        "tic_id": "TIC 403224672",
+        "pl_orbper": 1.008035,
+        "pl_tranmid": 2458379.97043,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=ESPINOZA_ET_AL__2020 href=https://ui.adsabs.harvard.edu/abs/2020MNRAS.491.2982E/abstract target=ref>Espinoza et al. 2020</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 141.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 1.008035,
+        "epoch_btjd": 1379.9704300002195,
+        "duration_hours": 1.41,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        3,
+        5,
+        6,
+        7,
+        8
+      ],
+      "published_matching_ranks": [
+        1,
+        3,
+        5,
+        6,
+        7,
+        8
+      ]
+    },
+    {
+      "case": "260647166-37-catalog",
+      "truth": {
+        "name": "TOI 1233.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 14.1758947,
+        "epoch_btjd": 2308.481159000192,
+        "duration_hours": 3.7543827,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-1233.01",
+        "tic_id": "TIC 260647166",
+        "pl_orbper": 14.175685,
+        "pl_tranmid": 2458769.79682,
+        "pl_trandur": 3.85,
+        "pl_refname": "<a refstr=BONFANTI_ET_AL__2021 href=https://ui.adsabs.harvard.edu/abs/2021A&A...646A.157B/abstract target=ref>Bonfanti et al. 2021</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 1233.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 14.175685,
+        "epoch_btjd": 1769.796819999814,
+        "duration_hours": 3.7543827,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "260647166-37-catalog",
+      "truth": {
+        "name": "TOI 1233.03",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 6.2036219,
+        "epoch_btjd": 2310.632995000109,
+        "duration_hours": 3.01098,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HD 108236 c",
+        "tic_id": "TIC 260647166",
+        "pl_orbper": 6.203449,
+        "pl_tranmid": 2458770.90586,
+        "pl_trandur": 2.86,
+        "pl_refname": "<a refstr=BONFANTI_ET_AL__2021 href=https://ui.adsabs.harvard.edu/abs/2021A&A...646A.157B/abstract target=ref>Bonfanti et al. 2021</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 1233.03",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 6.203449,
+        "epoch_btjd": 1770.9058599998243,
+        "duration_hours": 3.01098,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        2,
+        5
+      ],
+      "published_matching_ranks": [
+        2,
+        5
+      ]
+    },
+    {
+      "case": "260647166-37-catalog",
+      "truth": {
+        "name": "TOI 1233.04",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.79589,
+        "epoch_btjd": 1572.107559000142,
+        "duration_hours": 2.4602856,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HD 108236 b",
+        "tic_id": "TIC 260647166",
+        "pl_orbper": 3.795963,
+        "pl_tranmid": 2458773.2964,
+        "pl_trandur": 2.384,
+        "pl_refname": "<a refstr=BONFANTI_ET_AL__2021 href=https://ui.adsabs.harvard.edu/abs/2021A&A...646A.157B/abstract target=ref>Bonfanti et al. 2021</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 1233.04",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.795963,
+        "epoch_btjd": 1773.2963999998756,
+        "duration_hours": 2.4602856,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "263003176-1-catalog",
+      "truth": {
+        "name": "TOI 130.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 14.3391387,
+        "epoch_btjd": 3888.9313420001417,
+        "duration_hours": 4.2356531,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HD 5278 b",
+        "tic_id": "TIC 263003176",
+        "pl_orbper": 14.339156,
+        "pl_tranmid": 2458680.69932,
+        "pl_trandur": 4.8,
+        "pl_refname": "<a refstr=SOZZETTI_ET_AL__2021 href=https://ui.adsabs.harvard.edu/abs/2021A&A...648A..75S/abstract target=ref>Sozzetti et al. 2021</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 130.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 14.339156,
+        "epoch_btjd": 1680.6993200001307,
+        "duration_hours": 4.2356531,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        4,
+        6
+      ],
+      "published_matching_ranks": [
+        4,
+        6
+      ]
+    },
+    {
+      "case": "157266693-37-catalog",
+      "truth": {
+        "name": "TOI 1929.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.8537616,
+        "epoch_btjd": 2329.3574029998854,
+        "duration_hours": 3.392,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HATS-53 b",
+        "tic_id": "TIC 157266693",
+        "pl_orbper": 3.8537768,
+        "pl_tranmid": 2457236.75653,
+        "pl_trandur": 3.5064,
+        "pl_refname": "<a refstr=HENNING_ET_AL__2018 href=https://ui.adsabs.harvard.edu/abs/2018AJ....155...79H/abstract target=ref>Henning et al. 2018</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 1929.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 3.8537768,
+        "epoch_btjd": 236.75652999989688,
+        "duration_hours": 3.392,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        3,
+        6
+      ],
+      "published_matching_ranks": [
+        1,
+        3,
+        6
+      ]
+    },
+    {
+      "case": "371188886-37-catalog",
+      "truth": {
+        "name": "TOI 2000.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 9.1270519,
+        "epoch_btjd": 3086.6607750002295,
+        "duration_hours": 3.549,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-2000 c",
+        "tic_id": "TIC 371188886",
+        "pl_orbper": 9.127055,
+        "pl_tranmid": 2459110.06588,
+        "pl_trandur": 3.654,
+        "pl_refname": "<a refstr=SHA_ET_AL_2023 href=https://ui.adsabs.harvard.edu/abs/2023MNRAS.524.1113S/abstract target=ref>Sha et al. 2023</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 2000.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 9.127055,
+        "epoch_btjd": 2110.0658800001256,
+        "duration_hours": 3.549,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6,
+        9
+      ],
+      "published_matching_ranks": [
+        1,
+        6,
+        9
+      ]
+    },
+    {
+      "case": "371188886-37-catalog",
+      "truth": {
+        "name": "TOI 2000.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.098367,
+        "epoch_btjd": 3038.81987700006,
+        "duration_hours": 1.963,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-2000 b",
+        "tic_id": "TIC 371188886",
+        "pl_orbper": 3.09833,
+        "pl_tranmid": 2458855.2442,
+        "pl_trandur": 1.959,
+        "pl_refname": "<a refstr=SHA_ET_AL_2023 href=https://ui.adsabs.harvard.edu/abs/2023MNRAS.524.1113S/abstract target=ref>Sha et al. 2023</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 2000.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.09833,
+        "epoch_btjd": 1855.2442000000738,
+        "duration_hours": 1.963,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "404421005-37-catalog",
+      "truth": {
+        "name": "TOI 4628.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 6.32668,
+        "epoch_btjd": 1575.1581939999014,
+        "duration_hours": 2.0310601,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "K2-277 b",
+        "tic_id": "TIC 404421005",
+        "pl_orbper": 6.326768,
+        "pl_tranmid": 2457303.4771,
+        "pl_trandur": 1.9656,
+        "pl_refname": "<a refstr=THYGESEN_ET_AL__2023 href=https://ui.adsabs.harvard.edu/abs/2023AJ....165..155T/abstract target=ref>Thygesen et al. 2023</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 4628.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 6.326768,
+        "epoch_btjd": 303.4770999997854,
+        "duration_hours": 2.0310601,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "231077395-98-catalog",
+      "truth": {
+        "name": "TOI 2238.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.3904897,
+        "epoch_btjd": 2965.3503600000404,
+        "duration_hours": 2.878,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-2238 b",
+        "tic_id": "TIC 231077395",
+        "pl_orbper": 3.390463,
+        "pl_tranmid": 2459965.34238,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=COLLIER_ET_AL_2026 href=https://ui.adsabs.harvard.edu/abs/2026arXiv260821560C/abstract target=ref>Collier et al. 2026</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 2238.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.390463,
+        "epoch_btjd": 2965.3423799998127,
+        "duration_hours": 2.878,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5,
+        10
+      ],
+      "published_matching_ranks": [
+        1,
+        5,
+        10
+      ]
+    },
+    {
+      "case": "455036659-98-catalog",
+      "truth": {
+        "name": "TOI 2707.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 4.007232,
+        "epoch_btjd": 2194.067913999781,
+        "duration_hours": 4.78,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HAT-P-64 b",
+        "tic_id": "TIC 455036659",
+        "pl_orbper": 4.007232,
+        "pl_tranmid": 2457751.46354,
+        "pl_trandur": 4.925,
+        "pl_refname": "<a refstr=BAKOS_ET_AL__2021 href=https://ui.adsabs.harvard.edu/abs/2021AJ....162....7B/abstract target=ref>Bakos et al. 2021</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 2707.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 4.007232,
+        "epoch_btjd": 751.4635399999097,
+        "duration_hours": 4.78,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5
+      ],
+      "published_matching_ranks": [
+        1,
+        5
+      ]
+    },
+    {
+      "case": "277634430-37-catalog",
+      "truth": {
+        "name": "TOI 771.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 2.3260077,
+        "epoch_btjd": 2335.35228500003,
+        "duration_hours": 0.9960868,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-771 b",
+        "tic_id": "TIC 277634430",
+        "pl_orbper": 2.3260155,
+        "pl_tranmid": 2458572.4191,
+        "pl_trandur": 0.96,
+        "pl_refname": "<a refstr=LACEDELLI_ET_AL_2025 href=https://ui.adsabs.harvard.edu/abs/2025A&A...698A.223L/abstract target=ref>Lacedelli et al. 2025</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 771.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 2.3260155,
+        "epoch_btjd": 1572.4191000000574,
+        "duration_hours": 0.9960868,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        4,
+        5,
+        6,
+        8
+      ],
+      "published_matching_ranks": [
+        1,
+        4,
+        5,
+        6,
+        8
+      ]
+    },
+    {
+      "case": "232038798-98-catalog",
+      "truth": {
+        "name": "TOI 1909.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 4.1536624,
+        "epoch_btjd": 2252.1384470001794,
+        "duration_hours": 1.702,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-168 b",
+        "tic_id": "TIC 232038798",
+        "pl_orbper": 4.153658,
+        "pl_tranmid": 2457424.5278,
+        "pl_trandur": 1.9128,
+        "pl_refname": "<a refstr=HELLIER_ET_AL__2019 href=https://ui.adsabs.harvard.edu/abs/2019MNRAS.482.1379H/abstract target=ref>Hellier et al. 2019</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 1909.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 4.153658,
+        "epoch_btjd": 424.52779999980703,
+        "duration_hours": 1.702,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "published_matching_ranks": [
+        1,
+        5,
+        6,
+        7,
+        8,
+        9
+      ]
+    },
+    {
+      "case": "366411016-61-catalog",
+      "truth": {
+        "name": "TOI 5529.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 8.8652886,
+        "epoch_btjd": 2235.7067579999566,
+        "duration_hours": 3.2904518,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "K2-180 b",
+        "tic_id": "TIC 366411016",
+        "pl_orbper": 8.865663,
+        "pl_tranmid": 2457489.1566,
+        "pl_trandur": 2.8488,
+        "pl_refname": "<a refstr=THYGESEN_ET_AL__2023 href=https://ui.adsabs.harvard.edu/abs/2023AJ....165..155T/abstract target=ref>Thygesen et al. 2023</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 5529.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 8.865663,
+        "epoch_btjd": 489.1565999998711,
+        "duration_hours": 3.2904518,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": []
+    },
+    {
+      "case": "272212970-37-catalog",
+      "truth": {
+        "name": "TOI 1902.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 1.6091845,
+        "epoch_btjd": 2332.0428450000472,
+        "duration_hours": 1.63,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HATS-67 b",
+        "tic_id": "TIC 272212970",
+        "pl_orbper": 1.6091788,
+        "pl_tranmid": 2457796.88127,
+        "pl_trandur": 1.9464,
+        "pl_refname": "<a refstr=HARTMAN_ET_AL__2019 href=https://ui.adsabs.harvard.edu/abs/2019AJ....157...55H/abstract target=ref>Hartman et al. 2019</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 1902.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 1.6091788,
+        "epoch_btjd": 796.8812699997798,
+        "duration_hours": 1.63,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        2,
+        5,
+        6,
+        8
+      ],
+      "published_matching_ranks": [
+        1,
+        2,
+        5,
+        6,
+        8
+      ]
+    },
+    {
+      "case": "53735810-9-catalog",
+      "truth": {
+        "name": "TOI 661.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 4.0860495,
+        "epoch_btjd": 1544.1704919999465,
+        "duration_hours": 4.5420607,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "missing_published_epoch"
+    },
+    {
+      "case": "35516889-9-catalog",
+      "truth": {
+        "name": "TOI 655.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 0.7888389,
+        "epoch_btjd": 2304.0627150000073,
+        "duration_hours": 1.6416539,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "WASP-19 b",
+        "tic_id": "TIC 35516889",
+        "pl_orbper": 0.78883852,
+        "pl_tranmid": 2456402.7128,
+        "pl_trandur": 1.607,
+        "pl_refname": "<a refstr=CORT_EACUTE_S_ZULETA_ET_AL__2020 href=https://ui.adsabs.harvard.edu/abs/2020A&A...636A..98C/abstract target=ref>Cort&eacute;s-Zuleta et al. 2020</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 655.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 0.78883852,
+        "epoch_btjd": -597.2872000001371,
+        "duration_hours": 1.6416539,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5,
+        7
+      ],
+      "published_matching_ranks": [
+        1,
+        5,
+        7
+      ]
+    },
+    {
+      "case": "22221375-9-catalog",
+      "truth": {
+        "name": "TOI 652.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.9846589,
+        "epoch_btjd": 3013.5917329997756,
+        "duration_hours": 2.146,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HD 86226 c",
+        "tic_id": "TIC 22221375",
+        "pl_orbper": 3.98442,
+        "pl_tranmid": 2458543.2539,
+        "pl_trandur": 3.12,
+        "pl_refname": "<a refstr=TESKE_ET_AL__2020 href=https://ui.adsabs.harvard.edu/abs/2020AJ....160...96T/abstract target=ref>Teske et al. 2020</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 652.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 3.98442,
+        "epoch_btjd": 1543.2538999998942,
+        "duration_hours": 2.146,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        5,
+        6,
+        8
+      ],
+      "published_matching_ranks": [
+        1,
+        5,
+        6,
+        8
+      ]
+    },
+    {
+      "case": "452808876-98-catalog",
+      "truth": {
+        "name": "TOI 453.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.70582,
+        "epoch_btjd": 1438.9658699999563,
+        "duration_hours": 4.968,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "missing_published_epoch"
+    },
+    {
+      "case": "268301217-61-catalog",
+      "truth": {
+        "name": "TOI 1937.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 0.9466787,
+        "epoch_btjd": 2989.0415170001797,
+        "duration_hours": 1.09,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-1937 A b",
+        "tic_id": "TIC 268301217",
+        "pl_orbper": 0.94667944,
+        "pl_tranmid": 2459085.91023,
+        "pl_trandur": 1.377,
+        "pl_refname": "<a refstr=YEE_ET_AL__2023 href=https://ui.adsabs.harvard.edu/abs/2023ApJS..265....1Y/abstract target=ref>Yee et al. 2023</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 1937.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 0.94667944,
+        "epoch_btjd": 2085.9102300000377,
+        "duration_hours": 1.09,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        6
+      ],
+      "published_matching_ranks": [
+        1,
+        6
+      ]
+    },
+    {
+      "case": "4070275-98-catalog",
+      "truth": {
+        "name": "TOI 4364.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 5.4240691,
+        "epoch_btjd": 1439.3402430000715,
+        "duration_hours": 1.6875037,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-4364 b",
+        "tic_id": "TIC 4070275",
+        "pl_orbper": 5.424019,
+        "pl_tranmid": 2458439.3428,
+        "pl_trandur": 1.6,
+        "pl_refname": "<a refstr=DISTLER_ET_AL__2025 href=https://ui.adsabs.harvard.edu/abs/2025AJ....169..166D/abstract target=ref>Distler et al. 2025</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 4364.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 5.424019,
+        "epoch_btjd": 1439.3428000002168,
+        "duration_hours": 1.6875037,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        11
+      ],
+      "published_matching_ranks": [
+        11
+      ]
+    },
+    {
+      "case": "404340025-37-catalog",
+      "truth": {
+        "name": "TOI 834.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 2.6755521,
+        "epoch_btjd": 1597.038666000124,
+        "duration_hours": 3.2277336,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "no_published_identity"
+    },
+    {
+      "case": "248111245-37-catalog",
+      "truth": {
+        "name": "TOI 770.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 4.6370479,
+        "epoch_btjd": 2310.764622999821,
+        "duration_hours": 4.8238322,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HATS-27 b",
+        "tic_id": "TIC 248111245",
+        "pl_orbper": 4.637038,
+        "pl_tranmid": 2457029.3374,
+        "pl_trandur": 4.8312,
+        "pl_refname": "<a refstr=ESPINOZA_ET_AL__2016 href=https://ui.adsabs.harvard.edu/abs/2016AJ....152..108E/abstract target=ref>Espinoza et al. 2016</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 770.01",
+        "label": 1.0,
+        "disposition": "KP",
+        "period_days": 4.637038,
+        "epoch_btjd": 29.33740000007674,
+        "duration_hours": 4.8238322,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        1,
+        3,
+        5,
+        7
+      ],
+      "published_matching_ranks": [
+        1,
+        3,
+        5,
+        7
+      ]
+    },
+    {
+      "case": "339672028-61-catalog",
+      "truth": {
+        "name": "TOI 481.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 10.3311621,
+        "epoch_btjd": 3970.457349999808,
+        "duration_hours": 5.626,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "TOI-481 b",
+        "tic_id": "TIC 339672028",
+        "pl_orbper": 10.33111,
+        "pl_tranmid": 2458511.6418,
+        "pl_trandur": null,
+        "pl_refname": "<a refstr=BRAHM_ET_AL__2020 href=https://ui.adsabs.harvard.edu/abs/2020AJ....160..235B/abstract target=ref>Brahm et al. 2020</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 481.01",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 10.33111,
+        "epoch_btjd": 1511.6417999998666,
+        "duration_hours": 5.626,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [
+        4,
+        5
+      ],
+      "published_matching_ranks": [
+        4,
+        5
+      ]
+    },
+    {
+      "case": "279741379-61-catalog",
+      "truth": {
+        "name": "TOI 186.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 7.7897886,
+        "epoch_btjd": 3980.8065740000457,
+        "duration_hours": 2.3434341,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "state": "compared",
+      "source": {
+        "pl_name": "HD 21749 c",
+        "tic_id": "TIC 279741379",
+        "pl_orbper": 7.78993,
+        "pl_tranmid": 2458371.2287,
+        "pl_trandur": 2.515,
+        "pl_refname": "<a refstr=DRAGOMIR_ET_AL__2019 href=https://ui.adsabs.harvard.edu/abs/2019ApJ...875L...7D/abstract target=ref>Dragomir et al. 2019</a>",
+        "default_flag": 1
+      },
+      "comparison_truth": {
+        "name": "TOI 186.02",
+        "label": 1.0,
+        "disposition": "CP",
+        "period_days": 7.78993,
+        "epoch_btjd": 1371.2286999998614,
+        "duration_hours": 2.3434341,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "original_matching_ranks": [],
+      "published_matching_ranks": []
+    }
+  ],
+  "sha256": {
+    "pool": "9e0eaf5dbce23b20066f92bbca37329d7aef183ea41de8166cb83b965994d0a8",
+    "predictions": "759c0525e3c97b5d20075fbe4fe712daac72b616f0375c0bcec173ff5f437ee6",
+    "published": "db23701df7ef71582985be88c3fef7cdbd4d66f1cd0bfdc5b789a4fb3e058a75",
+    "auditor": "52b934b9ddf66f8e7ba7c0d455ea905138b250438605cc53e8c0028853056641"
+  }
+}
