@@ -719,3 +719,37 @@ This selected, previously inspected host cannot establish population recovery
 or false-positive rates. The next comparison should separately test preserving
 per-sector hypotheses and review of native signals without covariance matches,
 with negative controls, before any production policy change.
+
+### Fixed native-without-covariance rescue: small gain, two unlabelled alerts
+
+The [cached ablation](discovery-unmatched-native.json) tests one rule: preserve
+the existing decision, additionally retaining a **clear**, complete native
+assessment meeting its existing MES/event thresholds when no covariance
+hypothesis matches it. It does not rescue failed/incomplete native assessments,
+change any threshold, or override a matched covariance assessment. All archived
+baseline logits reproduced exactly. The 1,128-case replay took about two seconds;
+153 unavailable injection constructions remain explicit.
+
+| Matched references | Current | Alternative |
+| --- | ---: | ---: |
+| Labelled positives | 178/308 | 179/308 |
+| Labelled negatives | 24/297 | 24/297 |
+| Injected transits | 78/220 | 78/220 |
+| Inverted controls with alerts | 0/48 | 0/48 |
+| Permuted controls with alerts | 1/48 | 1/48 |
+
+The recovered reference is TOI 880.02. Three hypotheses are added in total:
+the other two, on TIC 186000935 and 75490265, do not match a labelled reference.
+They are **unlabelled**, so unchanged labelled-negative counts do not prove zero
+additional false positives. Their identities and scores are retained for review.
+
+The [current-panel check](discovery-unmatched-native-panel.json) changes no
+decisions on the fixed 32-host panel. On the separately selected paper-sector
+WASP-132 case it retains the previously suppressed inner planet, while preserving
+the outer planet. This does not solve the combined-sector search miss.
+
+These are reused regression sets, not fresh evaluation. This rule remains
+experimental pending assessment of its extra alerts and independent evaluation;
+no production review policy changed. The committed checker verifies cache
+hashes and input/coverage agreement before replay, and two tests exercise its
+eligibility requirements and asymmetric positive/negative alias grading.
