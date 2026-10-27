@@ -541,7 +541,8 @@ class InvestigationTests(unittest.TestCase):
             request = {k: first[k] for k in ('targets', 'sectors', 'source', 'period_min', 'period_max', 'trend_days', 'mask_known', 'source_job', 'source_hash', 'rank', 'parent_job')}
             second = self.manager.create(SHARED_OWNER, {**request, 'operation': 'investigate', 'shared': True, 'survey': True, 'reuse_job': first['id']})
             run(self.manager.directory(self.a, second['id']), second, lambda *a: None)
-        self.assertEqual(build.call_count, 1)
+        numerical = [c for c in build.call_args_list if c.kwargs.get('vet', True)]
+        self.assertEqual(len(numerical), 1, 'Figures may be drawn; measurements are not recomputed')
         self.assertEqual(pixels.call_count, 1)
         saved = json.loads((self.manager.directory(self.a, second['id']) / 'result-123.json').read_text())
         self.assertEqual(saved['vetting_version'], VETTING_VERSION)
@@ -622,6 +623,29 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(original.read_bytes(), b'original plot')
         self.assertTrue(result['investigation_flux_repair']['recomputed'])
         self.assertFalse(result['investigation_flux_repair']['retryable'])
+
+    def test_deferred_search_figures_are_drawn_for_the_investigated_signal_only(self):
+        import os
+        from app.discovery.investigation_science import draw_transit
+        folder = Path(self.tmp.name) / 'draw'; folder.mkdir()
+        original = Path(self.tmp.name) / 'search-lightcurve.png'; original.write_bytes(b'search plot')
+        os.link(original, folder / 'figure-123-lightcurve.png')
+        result = copy.deepcopy(self.result)
+        candidate = result['candidates'][0]
+        candidate['figures'] = []
+        def render(directory, data, **options):
+            (directory / 'figure-123-lightcurve.png').write_bytes(b'investigation plot')
+            data['candidates'][0]['figures'] = [{'file': 'figure-123-fold-1.png'}]
+        with patch('app.discovery.reports.build_reports', side_effect=render) as build:
+            draw_transit(folder, result, candidate, lambda *a: None)
+            draw_transit(folder, result, candidate, lambda *a: None)
+        build.assert_called_once()
+        self.assertEqual(build.call_args.kwargs, {'vet': False, 'ranks': {1}}, 'Saved measurements only, this signal only')
+        self.assertEqual(original.read_bytes(), b'search plot', 'The search evidence is not overwritten through a link')
+        self.assertEqual(candidate['figures'][0]['file'], 'figure-123-fold-1.png')
+        with patch('app.discovery.reports.build_reports') as build:
+            draw_transit(folder, {**result, 'candidate_input_issue': 'No measurements'}, {**candidate, 'figures': []}, lambda *a: None)
+        build.assert_not_called()
 
     def test_genuinely_missing_stellar_data_is_not_invented_or_recomputed_repeatedly(self):
         from app.discovery.reports import VETTING_VERSION

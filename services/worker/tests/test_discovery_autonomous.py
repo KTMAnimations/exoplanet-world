@@ -74,6 +74,18 @@ class IntegrationTests(fixture.Fixture):
         self.assertNotEqual(first['id'], second['id'])
         self.assertEqual(investigations.create_seeded(manager, self.owner, seed)['id'], first['id'])
 
+    def test_a_shared_catalog_investigation_opens_for_any_account(self):
+        manager = DiscoveryManager()
+        survey.control(manager, SHARED_OWNER, 'start')
+        item, raw = second_look.get(self.owner, self.items()[0]['id'])
+        record = investigations.create_seeded(manager, SHARED_OWNER, second_look.seed(item, raw), automatic=True,
+            selection={'policy': autonomous.VERSION, 'signal_id': item['id']})
+        investigations.maintain(manager)
+        record = investigations.read(SHARED_OWNER, record['id'])
+        self.assertTrue(record['job_id'])
+        shown = investigations.public_record(manager, self.owner, record, detail=True)
+        self.assertEqual(shown['id'], record['id'], 'A SPOC-seeded job has no survey sector to look up')
+
     def test_monitor_does_no_numerical_work_for_unchanged_products(self):
         manager = DiscoveryManager()
         survey.control(manager, SHARED_OWNER, 'start')

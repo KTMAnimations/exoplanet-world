@@ -262,11 +262,12 @@ def vet_candidate(data, candidate, result, *, companions=None):
         return None
 
 
-def build_reports(directory: Path, result: dict, *, render=True, vet=True, data=None):
+def build_reports(directory: Path, result: dict, *, render=True, vet=True, data=None, ranks=None):
     """Numerical vetting and optional figures, with no numerical rerun for rendering.
 
     Production searches use render=False. Offline legacy replot scripts keep the
     full-report default. render=True, vet=False uses the saved metrics verbatim.
+    ``ranks`` limits the candidate figures to those signals.
     """
     from .cadence import read_curve
     from .evidence import snapshot_source
@@ -296,10 +297,10 @@ def build_reports(directory: Path, result: dict, *, render=True, vet=True, data=
     if not render:
         result["figure_state"] = "deferred"
         return
-    render_figures(directory, result, data, lightcurves)
+    render_figures(directory, result, data, lightcurves, ranks)
 
 
-def render_figures(directory, result, data, lightcurves=None):
+def render_figures(directory, result, data, lightcurves=None, ranks=None):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -342,6 +343,8 @@ def render_figures(directory, result, data, lightcurves=None):
                 result["figures"].append(save(fig, "periodogram", "Verified period samples" if sampled else "Period search", "Lightkurve BoxLeastSquaresPeriodogram.plot; native verification samples" if sampled else "Lightkurve BoxLeastSquaresPeriodogram.plot; peak-preserving display sampling"))
             for candidate in result["candidates"]:
                 rank = candidate["rank"]
+                if ranks is not None and rank not in ranks:
+                    continue
                 input_data = lane_data(directory, result, candidate, data)
                 candidate_lc = lk.LightCurve(time=Time(input_data['time_btjd'] + 2457000, format='jd', scale='tdb'),
                                              flux=input_data['detrended_normalized'], flux_err=input_data['flux_error'], label=f'TIC {tic}')

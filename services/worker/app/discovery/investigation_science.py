@@ -184,6 +184,29 @@ def repair_flux(directory, result, progress, rank=None):
     result['investigation_flux_repair'] = repair
 
 
+def draw_transit(directory, result, candidate, progress):
+    """Draw this signal's folded transit from the saved measurements when the search deferred its figures.
+
+    Survey searches skip figures until someone opens the signal, so automatic
+    investigations would otherwise report without a transit plot. No measurement
+    is recomputed; only this signal is drawn.
+    """
+    if result.get('candidate_input_issue') or any('-fold-' in f.get('file', '') for f in candidate.get('figures') or []):
+        return
+    progress(28, 'Drawing the transit', 'vetting')
+    # Figures linked from the original search must not be overwritten through the link.
+    for figure in directory.glob('figure-*.png'):
+        if figure.stat().st_nlink > 1:
+            content = figure.read_bytes()
+            figure.unlink()
+            figure.write_bytes(content)
+    try:
+        from .reports import build_reports
+        build_reports(directory, result, vet=False, ranks={candidate['rank']})
+    except Exception:
+        logging.exception('Investigation transit figure failed for %s', result['tic'])
+
+
 def source_plan(result, candidate):
     """Locate a deficit where this timing hypothesis was actually measured."""
     ordered = list(dict.fromkeys([int(p['sector']) for p in result.get('products', [])]
@@ -483,6 +506,7 @@ def run(directory, request, progress):
     if catalog_seed:
         from .catalog_candidates import retain_identity
         retain_identity(result, candidate)
+    draw_transit(directory, result, candidate, progress)
     atomic_json(directory / f'result-{tic}.json', result)
     pixel_path = directory / 'source-check.json'
     expected_source = source_identity(result, candidate)

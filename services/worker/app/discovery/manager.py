@@ -274,8 +274,10 @@ class DiscoveryManager:
                 while original.get('parent_job') and original['id'] not in visited:
                     visited.add(original['id'])
                     original = self.read(owner,original['parent_job'])
-                entry = survey_directory(SHARED_OWNER) / "entries" / f"{entry_key(original['targets'][0], original['sectors'][0])}.json"
-                if entry.exists():
+                # Catalog-seeded investigations (Second look TCEs) have no survey sector and no survey entry.
+                entry = (survey_directory(SHARED_OWNER) / "entries" / f"{entry_key(original['targets'][0], original['sectors'][0])}.json"
+                         if original.get('targets') and original.get('sectors') else None)
+                if entry and entry.exists():
                     entry_ledger = json.loads(entry.read_text())
                     job["followups"] = entry_ledger.get("followups", [])
                     job["latest_recheck"] = entry_ledger.get("latest_recheck") if entry_ledger.get("latest_recheck") != job_id else None
