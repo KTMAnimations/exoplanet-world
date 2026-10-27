@@ -113,7 +113,10 @@ def gp_features(candidate, row):
         log(a.get("fixed_covariance_snr")), log(a.get("planet_radius_earth")),
         number(a.get("impact_parameter")), log(a.get("radius_ratio")), log(ratio),
         abs(log(ratio)), min(30, -log(max(1e-15, tail if np.isfinite(tail) else 0))),
-        min(30, number(events.get("odd_even_sigma_full_covariance")) or 0),
+        # Match the frozen training transform: unavailable odd/even is zero.
+        # Converting None to NaN first makes `or 0` ineffective, and min(30,
+        # NaN) then turns missing evidence into the maximum discrepancy.
+        min(30, number(events.get("odd_even_sigma_full_covariance") or 0)),
         number(sec.get("snr_conditional_primary")),
         min(3, number(sec.get("depth_fraction_of_primary"))),
         log(a["duration_hours"] / 24 / a["period_days"]), log(a["period_days"]),

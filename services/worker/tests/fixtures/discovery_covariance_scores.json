@@ -1160,5 +1160,366 @@
         3.7349682506641315e-06
       ]
     }
+  },
+  {
+    "case": "94986319-98-catalog",
+    "gp": {
+      "snr": 19.736062608993958,
+      "joint_assessment": {
+        "state": "fit",
+        "optimizer_success": true,
+        "fixed_covariance_snr": 26.10353402159604,
+        "amplitude_scale_check": 0.9999929534228024,
+        "period_days": 8.03282187527811,
+        "duration_hours": 2.8225931606643475,
+        "planet_radius_earth": 4.860455517472997,
+        "impact_parameter": 0.4784944904461396,
+        "radius_ratio": 0.051806792971539735,
+        "density_ratio_to_catalogue_point": 1.216924562383146,
+        "other_phases": {
+          "max_other_phase": {
+            "phase": 0.32291666666666663,
+            "duration_hours": 0.5,
+            "snr_conditional_primary": 3.712446267641774,
+            "depth": 0.0004131316917042232,
+            "depth_fraction_of_primary": 0.1350226000911344
+          }
+        },
+        "events": {
+          "state": "evaluated",
+          "events": 4.0,
+          "event_consistency_p_conditional_fixed_covariance": 0.55643361126764,
+          "odd_even_sigma_full_covariance": null
+        }
+      }
+    },
+    "native": {
+      "vetting": {
+        "status": "not_evaluated",
+        "checks": [
+          {
+            "test": "weak",
+            "description": "signal too weak",
+            "status": "clear",
+            "missing_metrics": []
+          },
+          {
+            "test": "invalid_transits",
+            "description": "not enough valid transits",
+            "status": "clear",
+            "missing_metrics": []
+          },
+          {
+            "test": "bad_shape",
+            "description": "bad transit shape",
+            "status": "clear",
+            "missing_metrics": []
+          },
+          {
+            "test": "non_unique",
+            "description": "events not unique in phased light curve",
+            "status": "clear",
+            "missing_metrics": []
+          },
+          {
+            "test": "chases",
+            "description": "events not unique in local light curve",
+            "status": "clear",
+            "missing_metrics": []
+          },
+          {
+            "test": "dmm",
+            "description": "inconsistent transit depths",
+            "status": "clear",
+            "missing_metrics": []
+          },
+          {
+            "test": "single_event",
+            "description": "dominated by single event",
+            "status": "clear",
+            "missing_metrics": []
+          },
+          {
+            "test": "bad_fit",
+            "description": "bad transit model fit",
+            "status": "clear",
+            "missing_metrics": []
+          },
+          {
+            "test": "sinusoidal",
+            "description": "sinusoidal variations",
+            "status": "clear",
+            "missing_metrics": []
+          },
+          {
+            "test": "unphysical_duration",
+            "description": "unphysical transit orbit",
+            "status": "clear",
+            "missing_metrics": []
+          },
+          {
+            "test": "asymmetric",
+            "description": "asymmetric events",
+            "status": "clear",
+            "missing_metrics": []
+          },
+          {
+            "test": "chi",
+            "description": "inconsistent transit SNRs",
+            "status": "clear",
+            "missing_metrics": []
+          },
+          {
+            "test": "data_gapped",
+            "description": "too many transits near gaps",
+            "status": "clear",
+            "missing_metrics": []
+          },
+          {
+            "test": "odd_even",
+            "description": "odd-even transit differences",
+            "status": "not_evaluated",
+            "missing_metrics": [
+              "sig_dep",
+              "transit_sig_dep",
+              "transit_sig_epo",
+              "trap_sig_dep",
+              "trap_sig_epo"
+            ]
+          },
+          {
+            "test": "vshaped",
+            "description": "V-shaped events",
+            "status": "clear",
+            "missing_metrics": []
+          },
+          {
+            "test": "large",
+            "description": "radius too large",
+            "status": "clear",
+            "missing_metrics": []
+          },
+          {
+            "test": "secondary",
+            "description": "significant secondary",
+            "status": "clear",
+            "missing_metrics": []
+          }
+        ],
+        "thresholds": {
+          "MES": 6.2,
+          "N_transit": 3.0,
+          "SHP": 0.6,
+          "MS1": 0.2,
+          "MS2": 0.8,
+          "MS3": 0.8,
+          "chases": 0.78,
+          "DMM": 1.5,
+          "max_SES_to_MES": 0.8,
+          "AIC1": -60.0,
+          "AIC2": -30.0,
+          "SWEET": 15.0,
+          "ASYM": 8.0,
+          "CHI": 7.8,
+          "frac_gap": 0.5,
+          "V_shape": 1.5,
+          "size": 22.0,
+          "MS4": 0.0,
+          "MS5": -1.0,
+          "MS6": -1.0,
+          "offset": 15.0
+        },
+        "metrics": {
+          "tic": 94986319.0,
+          "planetno": 1.0,
+          "per": 8.03246291871758,
+          "epo": 3994.866593539046,
+          "dur": 0.125,
+          "qtran": 0.015561852107492436,
+          "N_transit": 4.0,
+          "n_in": 360.0,
+          "n_before": 423.0,
+          "n_after": 412.0,
+          "zpt": 0.9999937734837309,
+          "dep": 0.002360702225320588,
+          "sig_w": 0.0007688594094378078,
+          "sig_r": 3.935923184196878e-05,
+          "err": 4.504837564244258e-05,
+          "MES": 52.40371471011352,
+          "SHP": 0.04963784776633141,
+          "line_chisqr": 3.5249158122342297,
+          "line_aic": 2074.462812769648,
+          "trap_chisqr": 1.1761296818591394,
+          "trap_aic": 272.8559286777329,
+          "trap_per": 8.032779694450902,
+          "trap_per_err": 0.00016875164494702463,
+          "trap_epo": 3994.870684627779,
+          "trap_epo_err": 0.000632856375475506,
+          "trap_dep": 0.002806100979027726,
+          "trap_dep_err": 5.01209777289416e-05,
+          "trap_qtran": 0.014618593936623958,
+          "trap_qtran_err": 0.00018659540551486695,
+          "trap_qin": 0.09823012998388236,
+          "trap_qin_err": 0.010179064437256448,
+          "trap_zpt": 1.0000040647902648,
+          "trap_zpt_err": 2.0881817071569195e-05,
+          "trap_qtran_left": 0.014641781021196232,
+          "trap_qtran_err_left": 0.0002653059390332882,
+          "trap_qtran_right": 0.014536945814907998,
+          "trap_qtran_err_right": 0.00026108420133413385,
+          "transit_u1": 0.3891,
+          "transit_u2": 0.2293,
+          "transit_chisqr": 1.176479636617012,
+          "transit_aic": 273.34532194539156,
+          "transit_per": 8.032708282145117,
+          "transit_per_err": 0.0001870662469280509,
+          "transit_epo": 3994.8707732351436,
+          "transit_epo_err": 0.0007009279118177757,
+          "transit_RpRs": 0.05177420122728765,
+          "transit_RpRs_err": 0.001648526365989813,
+          "transit_aRs": 19.60566056970722,
+          "transit_aRs_err": 2.7244100907149322,
+          "transit_b": 0.5366135457507543,
+          "transit_b_err": 0.1865982013750955,
+          "transit_zpt": 1.0000017605204556,
+          "transit_zpt_err": 2.087278880165241e-05,
+          "sine_sig": 1.484084120956698,
+          "sine_amp": 9.625090491516275e-06,
+          "odd_dep": 0.002360702225320588,
+          "odd_dep_err": 4.504837564244258e-05,
+          "even_dep": null,
+          "even_dep_err": null,
+          "sig_dep": null,
+          "trap_odd_dep": 0.002806100979027726,
+          "trap_odd_dep_err": 4.394885790920732e-05,
+          "trap_even_dep": null,
+          "trap_even_dep_err": null,
+          "trap_odd_epo": 3994.870684627779,
+          "trap_odd_epo_err": 0.00038141741581940305,
+          "trap_even_epo": null,
+          "trap_even_epo_err": null,
+          "trap_sig_dep": null,
+          "trap_sig_epo": null,
+          "transit_odd_RpRs": 0.05177420867189103,
+          "transit_odd_RpRs_err": 0.00040720509650316516,
+          "transit_even_RpRs": null,
+          "transit_even_RpRs_err": null,
+          "transit_odd_epo": 3994.8707733459996,
+          "transit_odd_epo_err": 0.000416327101684101,
+          "transit_even_epo": null,
+          "transit_even_epo_err": null,
+          "transit_sig_dep": null,
+          "transit_sig_epo": null,
+          "N_gap_0.5": 0.0,
+          "N_gap_1.0": 0.0,
+          "N_gap_1.5": 0.0,
+          "N_gap_2.0": 0.0,
+          "CHI": 490.2951296885131,
+          "med_chases": 1.0,
+          "mean_chases": 1.0,
+          "max_SES": 26.629980832336795,
+          "DMM": 0.9942671918923661,
+          "new_N_transit": 4.0,
+          "new_MES": 52.40371471011352,
+          "FA1": 4.940783518609699,
+          "FA2": 2.4190324450796816,
+          "phs_pri": 0.9998640755652298,
+          "phs_sec": 0.5608986025043169,
+          "phs_ter": 0.12712740588046142,
+          "phs_pos": 0.16677193587430106,
+          "sig_pri": 52.780997312614346,
+          "sig_sec": 4.520565275158329,
+          "sig_ter": 2.9277349806106474,
+          "sig_pos": 2.7553610647316185,
+          "dep_sec": 0.00018230889127368588,
+          "err_sec": 4.032878195023976e-05,
+          "Fred": 0.9689552222441379,
+          "trap_dur": 0.117427944535536,
+          "trap_dur_err": 0.0014988818145635885,
+          "transit_dur": 0.11805851298183033,
+          "transit_dur_err": 0.021885899111582244,
+          "q": 0.016676463829558938,
+          "Rp": 4.86282752741453,
+          "Rp_err": null,
+          "a": 0.07634419942657877,
+          "a_err": null,
+          "aRs": 19.086424317904825,
+          "aRs_err": null,
+          "Teq": 787.6057120784708,
+          "Teq_err": null,
+          "Seff": 91.09723737204419,
+          "Seff_err": null,
+          "albedo": 24.775942496824893,
+          "albedo_err": null
+        },
+        "stellar_inputs": {
+          "Teff": 5320.0,
+          "rad": 0.86012399,
+          "mass": 0.9199931515644317,
+          "rho": 1.4457773338242914,
+          "e_Teff": null,
+          "e_rad": null,
+          "e_mass": null,
+          "u1": 0.3891,
+          "u2": 0.2293
+        },
+        "stellar_source": "Frozen FITS catalogue values; mass from catalogue logg and radius when absent",
+        "limb_darkening": "LEO-Vetter / Claret 2017, nearest grid point; solar metallicity if TIC metallicity missing",
+        "pixel_status": "not_evaluated",
+        "validation_status": "not_evaluated",
+        "reason": "LEO-Vetter default flux thresholds; pixel vetting and statistical validation remain outstanding",
+        "ses_mes_execution": "equivalent-native-windows-v1",
+        "policy_version": 1.0
+      }
+    },
+    "noise_fit": {
+      "model": "rotation",
+      "success": true,
+      "message": "CONVERGENCE: REL_REDUCTION_OF_F_<=_FACTR*EPSMCH",
+      "parameters": [
+        0.0007195450084036045,
+        13.611680417781093,
+        0.8718411216379959,
+        1.0828653125248247,
+        0.000665452987405792,
+        0.5,
+        0.00019038133215077888
+      ],
+      "nll": -69779.919270283,
+      "nfev": 264.0,
+      "cpu_seconds": 0.5571270000000004,
+      "bounds": [
+        [
+          8.967681858816112e-07,
+          0.008967681858816103
+        ],
+        [
+          8.711475467379904,
+          13.611680417781093
+        ],
+        [
+          0.10000000000000002,
+          999.9999999999998
+        ],
+        [
+          0.10000000000000002,
+          999.9999999999998
+        ],
+        [
+          8.967681858816112e-07,
+          0.008967681858816103
+        ],
+        [
+          0.5,
+          40.0
+        ],
+        [
+          4.895727617605025e-07,
+          0.000896768185881611
+        ]
+      ]
+    },
+    "expected_score": 2.375741994675553,
+    "provenance": "Development missing-odd/even regression; expected score from archived study_gls.py feature transform SHA256 4da0a08d1cb79f44374ab88a43c112d6aca44b4be711ad50570d91d1b22eee53 and frozen model"
   }
 ]

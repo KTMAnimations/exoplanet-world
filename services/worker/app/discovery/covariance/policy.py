@@ -1,7 +1,8 @@
 """Lightweight review identity and applicability for queue indexing."""
 
-VERSION = 'whole-native-GLS-review-v4-reference-scope-20261026'
-REVIEW_VERSIONS = frozenset({VERSION, 'whole-native-GLS-review-v4-validation-preflight-20261025'})
+VERSION = 'whole-native-GLS-review-v4-missing-odd-even-20261027'
+REVIEW_VERSIONS = frozenset({VERSION, 'whole-native-GLS-review-v4-reference-scope-20261026',
+                           'whole-native-GLS-review-v4-validation-preflight-20261025'})
 
 
 def needs_repair(result):

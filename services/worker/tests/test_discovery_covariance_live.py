@@ -212,6 +212,17 @@ class CovarianceLiveTests(TestCase):
                 row["expected_score"], places=12,
             )
 
+    def test_unavailable_odd_even_matches_training_without_hiding_measured_discrepancy(self):
+        row = copy.deepcopy(FIXTURES[0])
+        events = row['gp']['joint_assessment']['events']
+        index = review.GP_FEATURES.index('odd_even_sigma')
+        for value, expected in [(None, 0.), (0., 0.), (12., 12.), (50., 30.)]:
+            with self.subTest(value=value):
+                events['odd_even_sigma_full_covariance'] = value
+                self.assertEqual(review.gp_features(row['gp'], row)[index], expected)
+        events.pop('odd_even_sigma_full_covariance')
+        self.assertEqual(review.gp_features(row['gp'], row)[index], 0.)
+
     def test_qualified_survey_preserves_native_and_adds_separate_covariance_hypothesis(self):
         row = FIXTURES[0]
         native = {**row["native"], "analysis_lane": "baseline", "lane_rank": 1,

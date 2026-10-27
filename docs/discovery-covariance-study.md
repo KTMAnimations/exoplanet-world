@@ -215,3 +215,35 @@ cleanup. Frozen-policy evaluators and coefficients are in that archive; the
 portable CLI reproduces raw searches and its separately named diagnostic rule.
 The optional numerical and benchmark suites pass 33 tests in the recorded
 research environment. Production worker requirements and decisions are unchanged.
+
+## Missing odd/even feature correction (27 October 2026)
+
+Production feature encoding diverged from the frozen training transform when
+`odd_even_sigma_full_covariance` was null or absent. The training code used zero;
+production converted null to NaN before applying `or 0`, then `min(30, NaN)`
+returned 30. Missing evidence therefore became the maximum discrepancy penalty.
+The correction applies the training fallback before numeric conversion. Measured
+odd/even discrepancies retain their original values and cap; model coefficients,
+thresholds and raw scientific measurements are unchanged.
+
+Against the archived development pool, all 2,892 covariance feature vectors now
+match the archived research transform exactly, including 168 null measurements.
+Of those, 98 assessments were score-eligible and 23 change alert decision under
+the frozen final model. These are candidate assessments, including duplicates,
+not a count of unique planets or independent accuracy evidence. Re-fitting the
+original five host-separated development folds reproduces every archived score
+with maximum absolute error zero. The regression fixture for TIC 94986319 includes
+a null odd/even measurement and an independently calculated archived-model score.
+The review version records the correction; prior saved reports remain identifiable
+and are not silently rewritten or automatically rerun.
+
+A separate bounded development experiment tested a shallow histogram-boosted
+classifier with the same features, labels and five TIC folds: depth 3, eight
+leaves, 100 iterations, minimum 20 samples per leaf, learning rate .08, L2=1,
+seed 20261027, no early stopping, mean-one versions of the original relative
+host/class/source weights, and fixed raw-score threshold 1.5. It retained 76/109
+known planets and 68/180 injections, versus 73/109 and 61/180 for the reproduced
+linear baseline, while labelled negatives increased from 3/87 to 4/87. Inverted
+control alerts fell from 1/33 to 0/33; block-permuted alerts remained 0/33.
+These development results do not qualify a deployment or provide field precision.
+Only the encoding correction is part of the production fix.
