@@ -90,6 +90,8 @@ class ReviewEndpointTests(unittest.TestCase):
         self.assertEqual(record['covariance_review']['state'], 'complete')
         self.assertTrue(record['scores'][0]['recovered'])
         self.assertFalse(record['scores'][0]['retained_for_review'])
+        self.assertEqual(record['review_alert_ranks'], [])
+        self.assertEqual(record['scores'][0]['alias_review_ranks'], [])
         self.assertIn('review_seconds', record)
 
 

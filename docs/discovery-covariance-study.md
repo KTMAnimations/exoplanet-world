@@ -517,3 +517,32 @@ ordering/recording before scoring. The next bounded current-pipeline run must
 use a new experiment name. A `sealed-test` string by itself does not establish
 independence after prior reuse; historical host exposure must be audited before
 claiming a fresh independent validation cohort.
+
+### Bounded current-survey integration pilot
+
+The [two-host execution receipt](discovery-current-pilot.json) runs the deployed
+search, LEO vetting, covariance review and investigation-eligibility endpoint on
+hash-verified cached positive TIC27318774 and negative TIC279177746. Both hosts
+were already examined; this is integration/cost evidence, not fresh validation.
+The fixed plan allowed two concurrent single-threaded workers and 180 wall
+seconds per host. Both completed: 11.72 and 18.53 seconds including imports.
+
+| Host | Native search | LEO vetting | Covariance review | Matched transit | Current review |
+|---|---:|---:|---:|---|---|
+| TIC27318774, KP | 4.85 s | 1.82 s | 4.11 s | Detected | Retained |
+| TIC279177746, FP | 5.26 s | 3.57 s | 8.71 s | Detected | Withheld |
+
+Both have complete covariance-stage metadata. The positive has one selected
+alert (rank 1); the negative has no selected alerts, including its half/double
+period hypotheses. The native matched hypotheses were clear in both cases,
+demonstrating why native-only counts cannot describe the current review policy.
+The harness now also retains all selected alert ranks and alias-review ranks,
+so aliases and unmatched hypotheses can be audited without rerunning search.
+
+The [replay bundle](discovery-current-pilot-replay.tar.gz) retains the original
+plan, harness at execution, complete result records, execution receipt and
+bounded runner. FITS bytes are fetched from plan URLs and checked against their
+hashes. Reproduction requires the recorded scientific revision; neither a
+timeout nor a failed download is replaced with a more favorable host. Seven
+endpoint/integration tests pass. No new population recovery or false-alert rate
+is inferred from this pair, and no application release is changed by this pilot.

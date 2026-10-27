@@ -1,0 +1,107 @@
+{
+  "scope": "Two previously inspected hosts; integration/cost pilot, not independent accuracy. Positive and negative source-diagnostic controls. No model tuning.",
+  "source_commit": "668b0a991a65adc1aac293a8be4afffeb05e3015",
+  "execution": {
+    "plan_sha256": "2b4d623672116cad18d29d21e1591a4fe85e87f1d75550b12aa83d59f706a330",
+    "script_sha256": "0032d6179dbc9273ba73b181c7508aaba91e13cafff5886506fb4f73e4a349af",
+    "source_commit": "668b0a991a65adc1aac293a8be4afffeb05e3015",
+    "executions": [
+      {
+        "tic": "27318774",
+        "execution_state": "child_completed",
+        "wall_seconds": 11.72304691595491
+      },
+      {
+        "tic": "279177746",
+        "execution_state": "child_completed",
+        "wall_seconds": 18.530989791965112
+      }
+    ]
+  },
+  "results": [
+    {
+      "tic": "27318774",
+      "state": "complete",
+      "scores": [
+        {
+          "toi": "TOI 4471.01",
+          "disposition": "KP",
+          "scorable": true,
+          "covered_events": 8.0,
+          "observable_periodic": true,
+          "within_declared_search": true,
+          "recovered": true,
+          "matched_ranks": [
+            1.0,
+            4.0,
+            5.0,
+            6.0
+          ],
+          "aliases": [
+            7.0
+          ],
+          "flux_clear": true,
+          "retained_for_review": true,
+          "flux_statuses": [
+            "clear",
+            "not_evaluated",
+            "not_evaluated",
+            "not_evaluated"
+          ]
+        }
+      ],
+      "review_alert_ranks": [
+        1.0
+      ],
+      "covariance_state": "complete",
+      "review_version": "whole-native-GLS-review-v4-missing-odd-even-20261027",
+      "search_seconds": 4.853318957961164,
+      "vetting_seconds": 1.8192448749905452,
+      "review_seconds": 4.105471125105396,
+      "result_sha256": "e2d96605cd91fcf092876db354384742c09b03bd348489e913570a079628ac69"
+    },
+    {
+      "tic": "279177746",
+      "state": "complete",
+      "scores": [
+        {
+          "toi": "TOI 1353.01",
+          "disposition": "FP",
+          "scorable": true,
+          "covered_events": 5.0,
+          "observable_periodic": true,
+          "within_declared_search": true,
+          "recovered": true,
+          "matched_ranks": [
+            1.0,
+            5.0,
+            6.0,
+            7.0,
+            9.0
+          ],
+          "aliases": [
+            10.0
+          ],
+          "flux_clear": true,
+          "retained_for_review": false,
+          "flux_statuses": [
+            "clear",
+            "not_evaluated",
+            "not_evaluated",
+            "not_evaluated",
+            "not_evaluated"
+          ]
+        }
+      ],
+      "review_alert_ranks": [],
+      "covariance_state": "complete",
+      "review_version": "whole-native-GLS-review-v4-missing-odd-even-20261027",
+      "search_seconds": 5.259486542083323,
+      "vetting_seconds": 3.5721590840257704,
+      "review_seconds": 8.709861833951436,
+      "result_sha256": "59a8ad4498fd11981759951b3be20ad8abff4df1df9627e7cff006bff8832ccc"
+    }
+  ],
+  "replay_bundle_sha256": "7150c4ee16f65dbe54591316f738d53895b4599aba2e3c22113c6c1836831584",
+  "limitations": "Previously examined positive/negative pair. No population accuracy claim. Initial screening/review only; no pixels or planet validation. Three-minute experimental wall cap, not production timeout. Alert rank summaries added from saved candidates without rerunning searches."
+}

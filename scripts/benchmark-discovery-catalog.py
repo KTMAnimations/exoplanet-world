@@ -280,6 +280,8 @@ def run_host(host, root):
                       initial_coverage=result.get('initial_coverage'), analysis_lanes=result.get('analysis_lanes'),
                       reference_covered_sectors=result.get('reference_covered_sectors'),
                       enhanced_covered_sectors=result.get('enhanced_covered_sectors'), enhanced_cache=result.get('enhanced_cache'))
+        record['review_alert_ranks'] = [c['rank'] for c in result['candidates']
+                                       if retained_for_review(result, c, _REVIEW_POLICY)]
         for truth, score in zip(host['references'], record['scores']):
             if not score['scorable']:
                 continue
@@ -296,6 +298,7 @@ def run_host(host, root):
             score.update(recovered=bool(matches), matched_ranks=[candidate['rank'] for candidate in matches], aliases=aliases,
                 flux_clear=any(candidate.get('vetting', {}).get('status') == 'clear' for candidate in matches),
                 retained_for_review=any(retained_for_review(result, candidate, _REVIEW_POLICY) for candidate in matches),
+                alias_review_ranks=[rank for rank in aliases if rank in record['review_alert_ranks']],
                 flux_statuses=[candidate.get('vetting', {}).get('status') for candidate in matches])
     except (Exception, BenchmarkTimeout) as error:
         record.update(state='failed', error=type(error).__name__ + ': ' + str(error))
