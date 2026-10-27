@@ -320,3 +320,42 @@ not imported by application code.
 The canonical archive is the same server-side evidence archive documented above;
 only these approximately 252 MB of cached reports are needed for replay. No new
 photometry or population-scale run was launched for this experiment.
+
+
+### Bounded support and warning-flag diagnostic
+
+Inspection of the failed additive replay found that the newly promoted inverted
+control has covariance SNR 5.26, below the already-defined 7.1 eligibility check,
+while its native assessment has isolation and fit concerns. All nine added
+labelled-negative cases have at least one promoted hypothesis with eligible
+covariance support; four of those cases have no native concern flags.
+
+A fixed [development 2×2 comparison](discovery-review-support-study.json) tested
+requiring existing `gp_eligible` support for new promotions and constraining each
+native concern flag to be nonincreasing in the tree score, with all other features
+held fixed. `native_clear` was constrained nondecreasing. Tree parameters, five
+host folds, baseline alerts and threshold 1.5 stayed fixed; no parameter sweep ran.
+
+| Additive review policy | Known positives / 109 | Labelled negatives / 87 | Injections / 180 |
+|---|---:|---:|---:|
+| Original tree | 80 | 5 | 70 |
+| Original tree, covariance-supported promotions | 80 | 4 | 68 |
+| Constrained tree | 80 | 5 | 70 |
+| Constrained tree, covariance-supported promotions | 80 | 4 | 68 |
+
+All four preserve the baseline's control alerts without new development control
+hosts. Constraining warning flags gives no aggregate benefit here; the support
+requirement removes one added negative and two added injection recoveries, with
+no lost known positives. It cannot remove the nine eligible false alerts in the
+previous regression, so it does not repair that failed gate. This ends this small
+classifier branch; none of these variants is deployed. The constrained fit took
+1.39 seconds and reproduced every original linear-model cross-validation score.
+The [source/diagnostic bundle](discovery-review-support-study.tar.gz) supplements
+the original replay bundle; its checksum is in the comparison report.
+
+The next source-evidence diagnostic follows the distinction in
+[NASA's vetting overview](https://exoplanet.ipac.caltech.edu/docs/PurposeOfKOITable.html)
+between light-curve morphology, centroid offsets, and contamination identified by
+matching another object's ephemeris. The four false positives passing native
+shape checks motivate that test; this does not yet establish their individual
+astrophysical causes or demonstrate a source-vetting improvement.
