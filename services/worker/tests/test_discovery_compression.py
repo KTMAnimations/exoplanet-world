@@ -146,6 +146,14 @@ class CompressionTests(unittest.TestCase):
         with patch.object(compression, '_bundle', side_effect=restored_before_open):
             self.assertIn('result-123.json', compression.result_names(self.folder))
 
+    def test_startup_publication_recovery_keeps_cold_evidence_compressed(self):
+        from app.discovery import remote
+        self.pack()
+        self.assertFalse(remote.restore(self.manager, self.job))
+        self.assertTrue((self.folder/compression.ARCHIVE).exists())
+        self.assertFalse((self.folder/'result-123.json').exists())
+        self.assertFalse((self.folder/compression.ACCESS).exists())
+
     def test_portable_export_restores_original_paths_and_exact_fits(self):
         data = (self.folder/'pixels-123-1.fits').read_bytes()
         self.pack()

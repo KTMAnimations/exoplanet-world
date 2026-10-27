@@ -75,7 +75,8 @@ def control(owner, device, enabled):
 
 
 def recover_publication(manager, job):
-    directory = manager.directory(job['owner'], job['id'])
+    # A publication journal remains loose; do not inflate old evidence at startup.
+    directory = manager.directory(job['owner'], job['id'], restore=False)
     journal = directory / '.remote-publication.json'
     if not journal.exists(): return job
     saved = json.loads(journal.read_text())
