@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, LoaderCircle, Play, RefreshCw, Search, Undo2 } from "lucide-react";
+import { ArrowUpRight, LoaderCircle, Play, RefreshCw, Undo2 } from "lucide-react";
 import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/discovery-client";
 import { secondLookDepth, secondLookReasons, secondLookValidation, type SecondLookSignal, type SecondLookStatus } from "@/lib/second-look";
 import styles from "./discovery.module.css";
@@ -134,7 +134,6 @@ function SignalRow({ item, open, rules, busy, onInspect, onDecide, onView }: {
   item: SecondLookSignal; open: SecondLookSignal | null; rules: Map<string, { kind: string; label: string; description: string }>; busy: boolean;
   onInspect: () => void; onDecide: (action: Action, reason?: string) => void; onView?: () => void;
 }) {
-  const [reason, setReason] = useState("");
   const decision = item.decision;
   const neighbor = item.context?.neighbor;
   return <>
@@ -146,8 +145,7 @@ function SignalRow({ item, open, rules, busy, onInspect, onDecide, onView }: {
       <td><div className={styles.rowActions}>
         {decision?.decision === "investigate" && decision.investigation_id ? <Link href={`/investigations/${decision.investigation_id}`}>Open <ArrowUpRight size={14} /></Link>
           : decision?.decision === "dismiss" ? <span className={styles.caption}>Dismissed: {secondLookReasons[decision.reason ?? "other"]}</span>
-          : <><button className="secondary-button" disabled={busy} onClick={() => onDecide("investigate")}>{busy ? <LoaderCircle className="spin" size={14} /> : <Search size={14} />} Investigate</button>
-            <select aria-label={`Dismiss TIC ${item.tic}.${item.planet}`} className={local.dismiss} value={reason} disabled={busy} onChange={event => { setReason(""); if (event.target.value) onDecide("dismiss", event.target.value); }}><option value="">Dismiss…</option>{Object.entries(secondLookReasons).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></>}
+          : onView && <button className="secondary-button" onClick={onView}><Play size={14} /> Review</button>}
         {decision && <button className="text-button" disabled={busy} onClick={() => onDecide("reset")}><Undo2 size={14} /> Undo</button>}
         <button className="text-button" aria-expanded={!!open} onClick={onInspect}>Details</button>
       </div></td>

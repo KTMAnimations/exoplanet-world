@@ -314,6 +314,15 @@ class RetentionTests(unittest.TestCase):
             for key in ('candidates','curve','periodogram','products','analysis_lanes','cadences','algorithm'):
                 self.assertEqual(rebuilt[key],original[key],key)
 
+    def test_a_search_a_queued_investigation_waits_on_keeps_its_details(self):
+        waiting=self.complete();ordinary=self.complete()
+        archive.atomic_json(archive.root()/'shared'/'investigations'/'waiting.json',
+            {'id':'waiting','state':'queued','source_job':waiting['id'],'parent_job':waiting['id'],'shared':True})
+        with patch.object(retention,'CACHE_BYTES',1):
+            for _ in range(4):retention.maintain(self.manager)
+        self.assertFalse(retention.expired(self.manager.read(SHARED_OWNER,waiting['id'])), 'Expiring it would only queue a rebuild')
+        self.assertTrue(retention.expired(self.manager.read(SHARED_OWNER,ordinary['id'])))
+
     def test_cache_inventory_uses_indexes_instead_of_reading_expired_folders(self):
         job=self.expire(self.complete())
         with patch.object(Path,'rglob',side_effect=AssertionError('Inventory traversed scientific files')):

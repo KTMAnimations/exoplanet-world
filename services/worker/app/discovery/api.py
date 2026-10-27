@@ -238,6 +238,11 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
         from .investigations import set_removed
         return execute(lambda: set_removed(manager, owner, investigation_id, True))
 
+    @api.delete('/investigations/{investigation_id}/request')
+    def withdraw_investigation(owner: UUID, investigation_id: UUID):
+        from .investigations import withdraw
+        return execute(lambda: withdraw(manager, owner, investigation_id))
+
     @api.delete('/investigations/{investigation_id}/data')
     def delete_candidate_investigation(owner: UUID, investigation_id: UUID):
         from .investigations import delete_catalog

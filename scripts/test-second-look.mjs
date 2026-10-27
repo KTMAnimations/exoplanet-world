@@ -78,7 +78,8 @@ test("the queue shows tags, review decisions and the validation in Tags", () => 
   assert.match(html, /href="\/investigations\/inv-1"/);
   assert.match(html, /Dismissed: Systematics/);
   assert.equal((html.match(/ Undo</g) ?? []).length, 2, "Decided signals can be undone");
-  assert.equal((html.match(/ Investigate</g) ?? []).length, 3, "Only open signals offer Investigate");
+  assert.equal((html.match(/ Review</g) ?? []).length, 3, "Undecided signals open the review, where the evidence is");
+  assert.equal((html.match(/ Investigate</g) ?? []).length, 0, "No decision without the light curve");
   assert.match(html, /Hiding removes 5 of 396 known planets and 53 of 182 false positives/);
   assert.doesNotMatch(html, /<option value="ghost"/, "Hidden-only tags are offered only with hidden signals included");
   assert.match(renderToStaticMarkup(React.createElement(SecondLookView, props({ hidden: true }))), /<option value="ghost"/);

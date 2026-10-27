@@ -66,7 +66,7 @@ export function ToiFollowupView({ view, reach, unobserved, page, list, error, op
       <label className={local.toggle}><input type="checkbox" checked={unobserved} onChange={event => onUnobserved(event.target.checked)} /> No ground light curves</label>
       <label className={local.filter}>Telescope<select value={reach} onChange={event => onReach(event.target.value)}>{followupReach.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
     </div>
-    {list && <p className={styles.caption}>{view === "lost" ? "The next transit may come over half a transit-length from its predicted time." : "Listed period over 300 d: usually the gap between two transits, so the true period may be a fraction of it."} {list.matching.toLocaleString()} TOIs. NASA TOI table, {checked}; ground light curves are counted from ExoFOP, not used for timing.</p>}
+    {list && <p className={styles.caption}>{view === "lost" ? "The next transit may come over half a transit-length from its predicted time." : "Listed period over 300 d: usually the gap between two transits, so the true period may be a fraction of it."} {list.matching.toLocaleString()} suit this telescope. NASA TOI table, {checked}; ground light curves are counted from ExoFOP, not used for timing.</p>}
     {!list ? <p className={styles.empty}><LoaderCircle size={18} className="spin" /></p> : !list.items.length ? <p className={styles.empty}>None with these filters.</p> :
       <div className={styles.tableScroll}><table className={`${styles.table} ${local.list}`}>
         <thead><tr><th>TOI</th><th>Depth</th><th>Period</th>{view === "lost" ? <><th>Next transit</th><th>Timing</th></> : <th />}<th /></tr></thead>
@@ -82,7 +82,7 @@ export function ToiFollowupView({ view, reach, unobserved, page, list, error, op
 function Row({ item, view, open, onOpen }: { item: FollowupTarget; view: View; open: boolean; onOpen: () => void }) {
   const next = item.next?.[0];
   return <tr>
-    <td><strong>TOI-{item.toi}</strong><small>TIC {item.tic}{item.tmag != null ? ` · T ${item.tmag.toFixed(1)}` : ""}</small>{groundSeries(item.ground_series) && <small>{groundSeries(item.ground_series)}</small>}</td>
+    <td><strong>TOI-{item.toi}</strong><small>{item.disposition === "APC" ? "TESS candidate, possibly not a planet" : "TESS candidate"} · TIC {item.tic}{item.tmag != null ? ` · T ${item.tmag.toFixed(1)}` : ""}</small>{groundSeries(item.ground_series) && <small>{groundSeries(item.ground_series)}</small>}</td>
     <td data-label="Depth">{secondLookDepth(item.depth_ppm)}</td>
     <td data-label="Period">{days(item.period_days)}<small>{hours(item.duration_hours)} transit</small></td>
     {view === "lost" ? <>

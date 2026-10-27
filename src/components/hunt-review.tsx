@@ -100,7 +100,7 @@ export function HuntView({ status, campaign, review, hidden, items, hasMore, pag
           <td><div className={styles.rowActions}>
             {item.decision ? <><span className={styles.caption}>{item.decision.decision === "keep" ? "Kept" : `Dismissed: ${huntReasons[item.decision.reason ?? "other"]}`}</span>
               <button className="text-button" disabled={busy === item.id} onClick={() => onDecide(item, "reset")}><Undo2 size={14} /> Undo</button></>
-              : <button className="secondary-button" disabled={busy === item.id} onClick={() => onDecide(item, "keep")}><Check size={14} /> Keep</button>}
+              : review === "open" && <button className="secondary-button" onClick={() => onStart(index)}><Play size={14} /> Review</button>}
             <a href={item.links.exofop} target="_blank" rel="noreferrer">ExoFOP <ArrowUpRight size={13} /></a>
           </div></td>
         </tr>)}</tbody></table></div>}

@@ -30,6 +30,8 @@ export type Investigation = {
   catalog_match?: CatalogMatch | null;
   /** The star in the TESS eclipsing-binary catalogs, as context. */
   binary_catalog?: BinaryCatalog | null;
+  /** What the latest report found: a check against a planet, an unresolved source, missing data, or none of these. */
+  science_state?: InvestigationReport["science_state"];
   /** Place in the order queued investigations start; absent while running, waiting or finished. */
   queue_position?: number;
   wait_reason?: "retry" | "observations" | "worker" | "storage" | "details";
@@ -56,8 +58,33 @@ export function checkResult(status: string, key?: string): [string, Result] {
 }
 export const stateResult = (state: InvestigationState): Result => state === "ready" ? "pass" : state === "needs_followup" ? "followup" : state === "reported" ? "known" : "open";
 export const investigationState = (state: InvestigationState) => ({ queued: "Queued", running: "Investigating", paused: "Paused", ready: "Ready for review", needs_followup: "Needs follow-up", reported: "Previously reported" })[state];
+/** What a finished investigation asks of a reviewer next. */
+export function nextStep(item: Pick<Investigation, "state" | "science_state">) {
+  if (item.state === "ready") return "Next: check papers on this star and its follow-up notes. If nothing explains the signal, it can be reported to ExoFOP as a community candidate (CTOI).";
+  if (item.state === "reported") return "Nothing to do: catalogs already categorize it.";
+  if (item.state !== "needs_followup") return null;
+  if (item.science_state === "flagged") return "A check below argues against a planet. If you agree, remove it; if the check looks wrong, compare it with the figures.";
+  if (item.science_state === "source_unresolved") return "A nearby star could be the source. Images that separate the stars, or the dip's position in more sectors, can settle it.";
+  if (item.science_state === "awaiting_data") return "More transits or better timing are needed. New TESS sectors are checked automatically.";
+  return "The checks marked Concern or Unresolved below need more data or a closer look.";
+}
+/** The finished state in words, split by what the report found. */
+export function outcomeText(item: Pick<Investigation, "state" | "science_state">) {
+  if (item.state !== "needs_followup") return investigationState(item.state);
+  return item.science_state === "flagged" ? "Failed a check" : item.science_state === "source_unresolved" ? "Unclear which star"
+    : item.science_state === "awaiting_data" ? "Needs more data" : "Needs follow-up";
+}
+/** What each list group holds. */
+export const groupHelp: Record<InvestigationGroup, string> = {
+  ready: "Passed every automatic check, and no catalog categorizes it. Check papers, then report it if nothing explains it.",
+  followup: "Not ready yet: a check failed, it is unclear which star dims, or more data is needed. Each row says which.",
+  active: "One at a time, in this order: ones you start, then signals no catalog lists, then known candidates, then known planets and false positives. Every fourth turn goes to the oldest.",
+  known: "Already categorized: known planets, reported false positives and catalogued eclipsing binaries.",
+};
+
 /** A queued investigation's place, or its activity. */
-export const queueText = (item: Investigation, enabled: boolean) => investigationActivity(item, enabled) !== "Queued" ? investigationActivity(item, enabled)
+export const queueText = (item: Investigation, enabled: boolean) => !["queued", "running", "paused"].includes(item.state) ? outcomeText(item)
+  : investigationActivity(item, enabled) !== "Queued" ? investigationActivity(item, enabled)
   : item.queue_position ? `#${item.queue_position} in queue` : item.job_id ? "Up next" : "Queued";
 /** Worker messages can begin with a lowercase vetting phrase. */
 export const capitalized = (text: string | null | undefined) => text ? text.charAt(0).toUpperCase() + text.slice(1) : "";

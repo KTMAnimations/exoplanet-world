@@ -193,6 +193,15 @@ def _profile(manager, now):
                  or job.get('investigation_id')}
     with ledger.connection() as db:
         protected.update(row[0] for row in db.execute("SELECT DISTINCT job FROM reviews WHERE disposition='follow-up'"))
+    # A search a queued investigation is waiting on keeps its details until that investigation
+    # runs; expiring them first only queues a rebuild of the same data.
+    for path in [*(root() / 'shared' / 'investigations').glob('*.json'), *(root() / 'surveys').glob('*/investigations/*.json')]:
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if record.get('state') in ACTIVE:
+            protected.update(job_id for job_id in (record.get('source_job'), record.get('parent_job')) if job_id)
     # Older account notes predate the explicit pin marker. They are small human
     # records, not a traversal of the scientific arrays or FITS directories.
     legacy = getattr(manager, '_legacy_evidence_pins', None)

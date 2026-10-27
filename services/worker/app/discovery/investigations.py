@@ -59,6 +59,32 @@ def set_removed(manager, owner, investigation_id, removed):
         return public_record(manager, owner, record)
 
 
+def withdraw(manager, owner, investigation_id):
+    """Undo an Investigate click: drop this account's request, and the investigation itself if
+    nothing else wants it and it has no report yet. A finished report stays for Delete or Remove."""
+    owner, investigation_id = identifier(owner), identifier(investigation_id)
+    try:
+        record = read(owner, investigation_id)
+    except FileNotFoundError:
+        return {'withdrawn': False}
+    if record.get('history') or record.get('deleting'):
+        return {'withdrawn': False}
+    if not record.get('shared'):
+        try:
+            delete_catalog(manager, owner, investigation_id)
+        except ValueError:
+            return {'withdrawn': False}  # Its evidence is referenced elsewhere; the decision still resets.
+        return {'withdrawn': True}
+    (root() / 'surveys' / owner / 'investigation-contributions' / f'{investigation_id}.json').unlink(missing_ok=True)
+    with manager.lock:
+        record = read(owner, investigation_id)
+        others = any((path / f'{investigation_id}.json').exists() for path in (root() / 'surveys').glob('*/investigation-contributions'))
+        if record.get('automatic') or others or record.get('history') or record.get('job_id'):
+            return {'withdrawn': False}
+        path_for(owner, investigation_id).unlink(missing_ok=True)
+    return {'withdrawn': True}
+
+
 def delete_catalog(manager, owner, investigation_id):
     """Delete one account's catalog workspace, never its original observations."""
     import shutil
@@ -207,6 +233,18 @@ def _job_report(manager, owner, job_id):
 GROUPS = {'ready': {'ready'}, 'followup': {'needs_followup'}, 'active': ACTIVE, 'known': {'reported'}}
 
 
+def _science_state(manager, owner, record):
+    """What the latest report found, for records finished before they cached it."""
+    from .compression import stored_bytes, stored_exists
+    if not record.get('history'):
+        return None
+    try:
+        directory = manager.directory(SHARED_OWNER if record.get('shared') else owner, record['history'][-1]['job_id'], restore=False)
+        return json.loads(stored_bytes(directory, 'investigation.json')).get('science_state') if stored_exists(directory, 'investigation.json') else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def queue_positions():
     """The order queued investigations start in, as maintain() admits them if nothing new
     arrives: requested ones first, then by admission_key, every fourth automatic turn
@@ -259,7 +297,8 @@ def listing(manager, owner, page=1, group=None, scope=None):
     rows.sort(key=lambda r: (ORDER.get('running' if r['state'] == 'queued' and r.get('job_id') else r['state'], 6),
                              positions.get(r['id'], math.inf), -r['updated_at']))
     start = (page - 1) * 20
-    return {'items': [{**public_record(manager, owner, row), **({'queue_position': positions[row['id']]} if row['id'] in positions else {})}
+    return {'items': [{**public_record(manager, owner, row), **({'queue_position': positions[row['id']]} if row['id'] in positions else {}),
+                       **({'science_state': row.get('science_state') or _science_state(manager, owner, row)} if row['state'] in {'ready', 'needs_followup', 'reported'} else {})}
                       for row in rows[start:start + 20]],
             'page': page, 'has_more': start + 20 < len(rows), 'enabled': enabled(), 'counts': counts, 'total': total,
             'scopes': scopes}
@@ -617,6 +656,7 @@ def maintain(manager):
                                   message='Queued' if stale else (report.get('retry_reason') if needs_retry else None)
                                           or report.get('issue', 'Checks could not finish. Contact support.'),
                                   catalog_class=report.get('catalog_class', record['catalog_class']),
+                                  science_state=report.get('science_state'),
                                   progress=100, updated_at=time.time(),
                                   retry_at=0 if stale else max(time.time() + 3600, report.get('retry_at', 0)) if needs_retry else 0)
                     if stale:

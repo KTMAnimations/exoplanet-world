@@ -114,6 +114,23 @@ class InvestigationScheduling(unittest.TestCase):
         survey.reclassify_entries(self.manager, inv.time.monotonic() + 5)
         self.assertEqual(survey.read_entry(path)['signals'][0]['group'], 'reported')
 
+    def test_undoing_investigate_withdraws_an_unstarted_request_but_keeps_a_report(self):
+        from app.discovery.archive import atomic_json
+        from app.discovery.manager import SHARED_OWNER
+        job = self.fixture.seed()
+        record = inv.create(self.manager, self.fixture.a, job['id'], '123', 1)
+        self.assertTrue(inv.withdraw(self.manager, self.fixture.a, record['id'])['withdrawn'])
+        self.assertFalse(inv.path_for(SHARED_OWNER, record['id']).exists(), 'Nobody else asked for it and it never ran')
+        record = inv.create(self.manager, self.fixture.a, job['id'], '123', 1)
+        atomic_json(inv.path_for(SHARED_OWNER, record['id']), {**inv.read(SHARED_OWNER, record['id']), 'history': [{'job_id': 'done'}]})
+        self.assertFalse(inv.withdraw(self.manager, self.fixture.a, record['id'])['withdrawn'])
+        self.assertTrue(inv.path_for(SHARED_OWNER, record['id']).exists(), 'A finished report stays')
+        seed = {'name': 'TIC 9.01', 'tic': '9', 'source': 'TCE', 'period_days': 3., 'disposition': 'TCE', 'missing': [],
+                'provenance': {'run': 'r', 'tceid': '9', 'checked_at': 1.}}
+        private = inv.create_seeded(self.manager, self.fixture.a, seed)
+        self.assertTrue(inv.withdraw(self.manager, self.fixture.a, private['id'])['withdrawn'])
+        self.assertFalse(inv.path_for(self.fixture.a, private['id']).exists())
+
     def test_second_look_investigations_of_catalogued_binaries_leave_the_queue(self):
         from app.discovery.archive import atomic_json
         from app.discovery.manager import SHARED_OWNER

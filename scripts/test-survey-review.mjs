@@ -44,7 +44,8 @@ test("survey rows read like the other review lists", () => {
   assert.match(html, /<button class="name">TIC 123<\/button><small>Signal 1 · sector 40 · 8 transits<\/small>/);
   assert.match(html, /3\.2500 d/);
   assert.match(html, /1,200 ppm/);
-  assert.match(html, /Investigate<\/button><select aria-label="Dismiss TIC 123 signal 1"/);
+  assert.match(html, / Review<\/button><a href="\/discover\/job-1\?signal=1/, "Rows open the review; decisions are made beside the evidence");
+  assert.doesNotMatch(html, /Dismiss TIC/);
   assert.match(html, /Dismissed: Eclipsing binary<\/span><button class="text-button"[^>]*>.*Undo/);
   assert.match(html, /href="\/discover\/job-1\?signal=1&amp;period=3\.25">Details/);
 });

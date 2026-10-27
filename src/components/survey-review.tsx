@@ -36,6 +36,8 @@ export async function decideSurvey(row: SurveyRow, action: Action, reason?: stri
     const item = await api<Investigation>("investigations", "POST", { job_id: entry.latest_recheck ?? entry.latest_followup ?? entry.job_id, tic: signal.tic, rank: signal.rank });
     investigation = item.id;
   }
+  // Undo after Investigate also withdraws the request; the server keeps a finished report.
+  if (action === "reset" && investigation) await api(`investigations/${investigation}/request`, "DELETE");
   const disposition = action === "investigate" ? "follow-up" : action === "dismiss" ? "rejected" : "unreviewed";
   const notes = signal.review?.notes ?? "";
   await api(`jobs/${entry.job_id}`, "POST", { action: "save", tic: signal.tic, rank: signal.rank, disposition, notes, ...(reason ? { reason } : {}) });
@@ -66,10 +68,7 @@ function SurveyTableRow({ row, busy, onStart, onDecide }: { row: SurveyRow; busy
       {decided(signal.review) ? <><span className={styles.caption}>{decisionText(row)}</span>
         {row.investigation && <Link href={`/investigations/${row.investigation}`}>Open <ArrowUpRight size={14} /></Link>}
         <button className="text-button" disabled={busy} onClick={() => onDecide("reset")}><Undo2 size={14} /> Undo</button></>
-        : <><button className="secondary-button" disabled={busy} onClick={() => onDecide("investigate")}>{busy ? <LoaderCircle className="spin" size={14} /> : <Search size={14} />} Investigate</button>
-          <select aria-label={`Dismiss TIC ${signal.tic} signal ${signal.rank}`} className={local.dismiss} value="" disabled={busy}
-            onChange={event => { if (event.target.value) onDecide("dismiss", event.target.value); }}><option value="">Dismiss…</option>
-            {reasons.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></>}
+        : <button className="secondary-button" onClick={onStart}><Play size={14} /> Review</button>}
       <Link href={searchLink(row)}>Details <ArrowUpRight size={14} /></Link>
     </div></td>
   </tr>;

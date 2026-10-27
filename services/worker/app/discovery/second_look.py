@@ -595,6 +595,9 @@ def decide(manager, owner, identifier, action, reason=None, notes=''):
     if action == 'investigate':
         from .investigations import create_seeded
         investigation = create_seeded(manager, owner, seed(item, raw))
+    if action == 'reset' and (item.get('decision') or {}).get('investigation_id'):
+        from .investigations import withdraw
+        withdraw(manager, owner, item['decision']['investigation_id'])
     with _decisions() as db:
         if action == 'reset':
             db.execute('delete from decisions where owner = ? and signal = ?', (str(owner), item['id']))

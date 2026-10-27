@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { hashDiscoveryPassword, checkDiscoveryPassword, discoveryToken, verifyDiscoveryToken, validDiscoveryConfig, DISCOVERY_SECONDS } from "../src/lib/discovery-security.ts";
 import { discoveryCatalogClass, discoveryFollowupEligible, parseDiscoveryIds, chartPoints, needsDiscoveryReview, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, discoveryGroup, discoveryDecision, discoveryActivity } from "../src/lib/discovery.ts";
 
-import { capitalized, checkResult, investigationActivity, investigationOrigin, investigationSource, knownAs, queueText } from "../src/lib/investigations.ts";
+import { capitalized, checkResult, investigationActivity, investigationOrigin, investigationSource, knownAs, nextStep, outcomeText, queueText } from "../src/lib/investigations.ts";
 import { plainFinding } from "../src/lib/plain-findings.ts";
 import { consensusLine } from "../src/lib/consensus.ts";
 import { investigationConsensus } from "../src/lib/investigations.ts";
@@ -243,4 +243,18 @@ test("every screen states what catalogs currently call a signal in the same word
   assert.equal(discoveryCatalogClass([{ ...matches[0], source: "TOI", disposition: "PC" }], { period_days: 1.577227 }, .78864), "unresolved", "A TESS candidate keeps its say");
   assert.equal(discoveryGroup({ status: "review", flux_status: "clear", catalog_status: "checked", catalog_class: "binary" }), "reported");
   assert.equal(discoveryDecision({ status: "review", flux_status: "clear", catalog_status: "checked", catalog_class: "binary" }), "Catalogued eclipsing binary");
+});
+
+test("an unfinished investigation says what it found and what it needs next", () => {
+  assert.equal(outcomeText({ state: "needs_followup", science_state: "flagged" }), "Failed a check");
+  assert.equal(outcomeText({ state: "needs_followup", science_state: "source_unresolved" }), "Unclear which star");
+  assert.equal(outcomeText({ state: "needs_followup", science_state: "awaiting_data" }), "Needs more data");
+  assert.equal(outcomeText({ state: "needs_followup" }), "Needs follow-up", "Older reports keep the general word");
+  assert.equal(outcomeText({ state: "ready" }), "Ready for review");
+  assert.match(nextStep({ state: "ready" }), /reported to ExoFOP as a community candidate/);
+  assert.match(nextStep({ state: "needs_followup", science_state: "flagged" }), /argues against a planet/);
+  assert.match(nextStep({ state: "reported" }), /already categorize/);
+  assert.equal(nextStep({ state: "queued" }), null);
+  const done = { id: "d", tic: "1", rank: 1, state: "needs_followup", science_state: "flagged", message: "", progress: 100, catalog_class: "unmatched", updated_at: 0, history: [], parent_job: null, source_job: null, period_days: 1 };
+  assert.equal(queueText(done, true), "Failed a check");
 });
