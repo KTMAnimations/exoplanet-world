@@ -1,0 +1,1935 @@
+{
+  "scope": "Three selected development cases, no independent accuracy or confirmed new recovery claim. Exact exposure integration only; search and thresholds unchanged. Not deployed.",
+  "execution": {
+    "scope": "Selected development cases: unresolved PC, labelled FP, confirmed Kepler-93 b. No population accuracy claim.",
+    "source_revision": "0e73bd0",
+    "cases": {
+      "256418577": "runtime/discovery-roster-smoke-20261027",
+      "36574157": "runtime/discovery-roster-smoke-20261027",
+      "137151335": "runtime/discovery-current-panel-20261027"
+    },
+    "per_case_wall_limit_seconds": 120,
+    "hashes": {
+      "check-discovery-exposure-integration.py": "2531237b503982f928ae06cfc2b5eba62cda7de23d0a00c9357707f31ff73594",
+      "discovery_integrated_trapezoid.py": "4450a4d05a94bb8ba442c2029275c1d51a34d617aebbda4ffec7314a5d3c7f32"
+    },
+    "executions": [
+      {
+        "tic": "256418577",
+        "execution": "exited",
+        "wall_seconds": 10.737314624944702
+      },
+      {
+        "tic": "36574157",
+        "execution": "exited",
+        "wall_seconds": 12.943015625001863
+      },
+      {
+        "tic": "137151335",
+        "execution": "exited",
+        "wall_seconds": 33.32297558395658
+      }
+    ]
+  },
+  "cases": [
+    {
+      "tic": "256418577",
+      "exposure": {
+        "days": 0.0023148148148148147,
+        "basis": "Frozen MAST t_exptime seconds",
+        "headers": [
+          [
+            0,
+            null,
+            null
+          ],
+          [
+            1,
+            0.002314814814814814,
+            "d"
+          ]
+        ],
+        "input_sha256": "2d5e56cc08efb1c53c6e6a3b5558f309c53cf38042eb31af11bcf0315a2654a4"
+      },
+      "modes": {
+        "original": {
+          "state": "complete",
+          "sha256": "8fd2ea9df440540ea48053513c77a3a4b4b8e3ff850148c728113e83557b6045",
+          "scores": [
+            {
+              "toi": "7127.01",
+              "disposition": "PC",
+              "scorable": true,
+              "covered_events": 4.0,
+              "observable_periodic": true,
+              "within_declared_search": true,
+              "recovered": true,
+              "matched_ranks": [
+                1.0
+              ],
+              "aliases": [],
+              "flux_clear": false,
+              "retained_for_review": false,
+              "alias_review_ranks": [],
+              "flux_statuses": [
+                "not_evaluated"
+              ]
+            }
+          ],
+          "alert_ranks": [],
+          "matched_vetting": {
+            "1.0": {
+              "status": "not_evaluated",
+              "checks": [
+                {
+                  "test": "weak",
+                  "description": "signal too weak",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "invalid_transits",
+                  "description": "not enough valid transits",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "bad_shape",
+                  "description": "bad transit shape",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "non_unique",
+                  "description": "events not unique in phased light curve",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "chases",
+                  "description": "events not unique in local light curve",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "dmm",
+                  "description": "inconsistent transit depths",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "single_event",
+                  "description": "dominated by single event",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "bad_fit",
+                  "description": "bad transit model fit",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "sinusoidal",
+                  "description": "sinusoidal variations",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "unphysical_duration",
+                  "description": "unphysical transit orbit",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "asymmetric",
+                  "description": "asymmetric events",
+                  "status": "not_evaluated",
+                  "missing_metrics": [
+                    "trap_qtran_err_left",
+                    "trap_qtran_err_right"
+                  ]
+                },
+                {
+                  "test": "chi",
+                  "description": "inconsistent transit SNRs",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "data_gapped",
+                  "description": "too many transits near gaps",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "odd_even",
+                  "description": "odd-even transit differences",
+                  "status": "not_evaluated",
+                  "missing_metrics": [
+                    "trap_sig_dep",
+                    "trap_sig_epo"
+                  ]
+                },
+                {
+                  "test": "vshaped",
+                  "description": "V-shaped events",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "large",
+                  "description": "radius too large",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "secondary",
+                  "description": "significant secondary",
+                  "status": "clear",
+                  "missing_metrics": []
+                }
+              ],
+              "thresholds": {
+                "MES": 6.2,
+                "N_transit": 3.0,
+                "SHP": 0.6,
+                "MS1": 0.2,
+                "MS2": 0.8,
+                "MS3": 0.8,
+                "chases": 0.78,
+                "DMM": 1.5,
+                "max_SES_to_MES": 0.8,
+                "AIC1": -60.0,
+                "AIC2": -30.0,
+                "SWEET": 15.0,
+                "ASYM": 8.0,
+                "CHI": 7.8,
+                "frac_gap": 0.5,
+                "V_shape": 1.5,
+                "size": 22.0,
+                "MS4": 0.0,
+                "MS5": -1.0,
+                "MS6": -1.0,
+                "offset": 15.0
+              },
+              "metrics": {
+                "tic": 256418577.0,
+                "planetno": 1.0,
+                "per": 3.371448114700099,
+                "epo": 3436.4961096280254,
+                "dur": 0.17499999999999996,
+                "qtran": 0.05190647877301435,
+                "N_transit": 4.0,
+                "n_in": 303.0,
+                "n_before": 302.0,
+                "n_after": 302.0,
+                "zpt": 0.9999290133937834,
+                "dep": 0.0026349601773548725,
+                "sig_w": 0.005231247572472493,
+                "sig_r": 0.0,
+                "err": 0.00030052732073789705,
+                "MES": 8.76778913439599,
+                "SHP": 0.22209022503578493,
+                "line_chisqr": 0.9837267875122735,
+                "line_aic": -17.821404602854063,
+                "trap_chisqr": 0.9145429904720681,
+                "trap_aic": -101.92655954057936,
+                "trap_per": 3.3718817283882405,
+                "trap_per_err": null,
+                "trap_epo": 3436.4844369073653,
+                "trap_epo_err": null,
+                "trap_dep": 0.0033832063526882394,
+                "trap_dep_err": null,
+                "trap_qtran": 0.04591947093750676,
+                "trap_qtran_err": null,
+                "trap_qin": 0.003870725876845782,
+                "trap_qin_err": null,
+                "trap_zpt": 1.000364194597616,
+                "trap_zpt_err": null,
+                "trap_qtran_left": 0.04591947093750676,
+                "trap_qtran_err_left": null,
+                "trap_qtran_right": 0.04591947093750676,
+                "trap_qtran_err_right": null,
+                "transit_u1": 0.1757,
+                "transit_u2": 0.3271,
+                "transit_chisqr": 0.9228514649686971,
+                "transit_aic": -91.00162660556431,
+                "transit_per": 3.370481549036125,
+                "transit_per_err": 0.0030544731089657286,
+                "transit_epo": 3436.496747963487,
+                "transit_epo_err": 0.005701908097687573,
+                "transit_RpRs": 0.05365735309319175,
+                "transit_RpRs_err": 0.006065613411625322,
+                "transit_aRs": 6.0492422790614295,
+                "transit_aRs_err": 4.851416879831644,
+                "transit_b": 0.02172215119867671,
+                "transit_b_err": 36.92236726550454,
+                "transit_zpt": 1.0003857808288825,
+                "transit_zpt_err": 0.00016889721420344986,
+                "sine_sig": 1.1105779980782866,
+                "sine_amp": 0.00011321600354707861,
+                "odd_dep": 0.0028262054341897658,
+                "odd_dep_err": 0.0004257128899452759,
+                "even_dep": 0.002444986125543225,
+                "even_dep_err": 0.0004243102077466697,
+                "sig_dep": 0.6342472151126286,
+                "trap_odd_dep": 0.0037103003458632267,
+                "trap_odd_dep_err": null,
+                "trap_even_dep": 0.003058564477264436,
+                "trap_even_dep_err": null,
+                "trap_odd_epo": 3436.4844369073653,
+                "trap_odd_epo_err": null,
+                "trap_even_epo": 3436.4844369073653,
+                "trap_even_epo_err": null,
+                "trap_sig_dep": null,
+                "trap_sig_epo": null,
+                "transit_odd_RpRs": 0.055973206354833105,
+                "transit_odd_RpRs_err": 0.0034601587553057486,
+                "transit_even_RpRs": 0.051424116508476225,
+                "transit_even_RpRs_err": 0.0037373295291676266,
+                "transit_odd_epo": 3436.489275515626,
+                "transit_odd_epo_err": 0.004492616351165516,
+                "transit_even_epo": 3436.4975791580396,
+                "transit_even_epo_err": 0.00504640312998058,
+                "transit_sig_dep": 0.8931754158889474,
+                "transit_sig_epo": 1.2289925901942589,
+                "N_gap_0.5": 0.0,
+                "N_gap_1.0": 0.0,
+                "N_gap_1.5": 0.0,
+                "N_gap_2.0": 0.0,
+                "CHI": 27.91653532393131,
+                "med_chases": 1.0,
+                "mean_chases": 1.0,
+                "max_SES": 4.96773075699527,
+                "DMM": 0.9608252584129844,
+                "new_N_transit": 4.0,
+                "new_MES": 8.76778913439599,
+                "FA1": 4.700494384143922,
+                "FA2": 1.9439085604261286,
+                "phs_pri": 0.9998612313809372,
+                "phs_sec": 0.7471955154739588,
+                "phs_ter": 0.20721183612862454,
+                "phs_pos": 0.27005769948759495,
+                "sig_pri": 8.708241455386865,
+                "sig_sec": 2.6228973504169915,
+                "sig_ter": 1.813833687141026,
+                "sig_pos": 1.341757445071443,
+                "dep_sec": 0.0007085507047506212,
+                "err_sec": 0.0002701404630409859,
+                "Fred": 0.6784529189570568,
+                "trap_dur": 0.15483502503143387,
+                "trap_dur_err": null,
+                "transit_dur": 0.18778932514314622,
+                "transit_dur_err": 0.20487943164199462,
+                "q": 0.07127580784981663,
+                "Rp": 14.097056360177241,
+                "Rp_err": 1.7281975540420715,
+                "a": 0.05036145156994114,
+                "a_err": 0.003156612173096463,
+                "aRs": 4.5011453456771875,
+                "aRs_err": 0.3538152560857092,
+                "Teq": 2104.1318422629415,
+                "Teq_err": 131.0606580904179,
+                "Seff": 4640.46576163947,
+                "Seff_err": 1156.168039189856,
+                "albedo": 4.986071680726109,
+                "albedo_err": 2.344981680399442
+              },
+              "stellar_inputs": {
+                "Teff": 6902.0,
+                "rad": 2.40594,
+                "mass": 1.5,
+                "rho": 0.10770525202926284,
+                "e_Teff": 333.517,
+                "e_rad": 0.114128,
+                "e_mass": 0.282043,
+                "u1": 0.1757,
+                "u2": 0.3271
+              },
+              "stellar_source": "MAST TIC",
+              "limb_darkening": "LEO-Vetter / Claret 2017, nearest grid point; solar metallicity if TIC metallicity missing",
+              "pixel_status": "not_evaluated",
+              "validation_status": "not_evaluated",
+              "reason": "LEO-Vetter default flux thresholds; pixel vetting and statistical validation remain outstanding",
+              "ses_mes_execution": "equivalent-native-windows-v1",
+              "policy_version": 1.0
+            }
+          }
+        },
+        "integrated": {
+          "state": "complete",
+          "sha256": "bb81fccf0da87458f2da0f16b7c3fb419764b7bb19567450b7c12e330f6375f3",
+          "scores": [
+            {
+              "toi": "7127.01",
+              "disposition": "PC",
+              "scorable": true,
+              "covered_events": 4.0,
+              "observable_periodic": true,
+              "within_declared_search": true,
+              "recovered": true,
+              "matched_ranks": [
+                1.0
+              ],
+              "aliases": [],
+              "flux_clear": true,
+              "retained_for_review": true,
+              "alias_review_ranks": [],
+              "flux_statuses": [
+                "clear"
+              ]
+            }
+          ],
+          "alert_ranks": [
+            1.0
+          ],
+          "matched_vetting": {
+            "1.0": {
+              "status": "clear",
+              "checks": [
+                {
+                  "test": "weak",
+                  "description": "signal too weak",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "invalid_transits",
+                  "description": "not enough valid transits",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "bad_shape",
+                  "description": "bad transit shape",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "non_unique",
+                  "description": "events not unique in phased light curve",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "chases",
+                  "description": "events not unique in local light curve",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "dmm",
+                  "description": "inconsistent transit depths",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "single_event",
+                  "description": "dominated by single event",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "bad_fit",
+                  "description": "bad transit model fit",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "sinusoidal",
+                  "description": "sinusoidal variations",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "unphysical_duration",
+                  "description": "unphysical transit orbit",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "asymmetric",
+                  "description": "asymmetric events",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "chi",
+                  "description": "inconsistent transit SNRs",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "data_gapped",
+                  "description": "too many transits near gaps",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "odd_even",
+                  "description": "odd-even transit differences",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "vshaped",
+                  "description": "V-shaped events",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "large",
+                  "description": "radius too large",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "secondary",
+                  "description": "significant secondary",
+                  "status": "clear",
+                  "missing_metrics": []
+                }
+              ],
+              "thresholds": {
+                "MES": 6.2,
+                "N_transit": 3.0,
+                "SHP": 0.6,
+                "MS1": 0.2,
+                "MS2": 0.8,
+                "MS3": 0.8,
+                "chases": 0.78,
+                "DMM": 1.5,
+                "max_SES_to_MES": 0.8,
+                "AIC1": -60.0,
+                "AIC2": -30.0,
+                "SWEET": 15.0,
+                "ASYM": 8.0,
+                "CHI": 7.8,
+                "frac_gap": 0.5,
+                "V_shape": 1.5,
+                "size": 22.0,
+                "MS4": 0.0,
+                "MS5": -1.0,
+                "MS6": -1.0,
+                "offset": 15.0
+              },
+              "metrics": {
+                "tic": 256418577.0,
+                "planetno": 1.0,
+                "per": 3.371448114700099,
+                "epo": 3436.4961096280254,
+                "dur": 0.17499999999999996,
+                "qtran": 0.05190647877301435,
+                "N_transit": 4.0,
+                "n_in": 303.0,
+                "n_before": 302.0,
+                "n_after": 302.0,
+                "zpt": 0.9999290133937834,
+                "dep": 0.0026349601773548725,
+                "sig_w": 0.005231247572472493,
+                "sig_r": 0.0,
+                "err": 0.00030052732073789705,
+                "MES": 8.76778913439599,
+                "SHP": 0.22209022503578493,
+                "line_chisqr": 0.9837267875122735,
+                "line_aic": -17.821404602854063,
+                "trap_chisqr": 0.9155015483514571,
+                "trap_aic": -100.6610843025376,
+                "trap_per": 3.3719242518285535,
+                "trap_per_err": 0.0010984293650329116,
+                "trap_epo": 3436.4840494229884,
+                "trap_epo_err": 0.002094109877689164,
+                "trap_dep": 0.0033790338524957164,
+                "trap_dep_err": 0.0003503722123238113,
+                "trap_qtran": 0.04554394169124171,
+                "trap_qtran_err": 0.002872589398064228,
+                "trap_qin": 0.00010579192018897454,
+                "trap_qin_err": 0.0627481441372975,
+                "trap_zpt": 1.000358631310959,
+                "trap_zpt_err": 0.00016334849913390357,
+                "trap_qtran_left": 0.04553750902119036,
+                "trap_qtran_err_left": 0.001704102275314699,
+                "trap_qtran_right": 0.04553975304116992,
+                "trap_qtran_err_right": 0.0016000232027313483,
+                "transit_u1": 0.1757,
+                "transit_u2": 0.3271,
+                "transit_chisqr": 0.9228514649686971,
+                "transit_aic": -91.00162660556431,
+                "transit_per": 3.370481549036125,
+                "transit_per_err": 0.0030544731089657286,
+                "transit_epo": 3436.496747963487,
+                "transit_epo_err": 0.005701908097687573,
+                "transit_RpRs": 0.05365735309319175,
+                "transit_RpRs_err": 0.006065613411625322,
+                "transit_aRs": 6.0492422790614295,
+                "transit_aRs_err": 4.851416879831644,
+                "transit_b": 0.02172215119867671,
+                "transit_b_err": 36.92236726550454,
+                "transit_zpt": 1.0003857808288825,
+                "transit_zpt_err": 0.00016889721420344986,
+                "sine_sig": 1.1105779980782866,
+                "sine_amp": 0.00011321600354707861,
+                "odd_dep": 0.0028262054341897658,
+                "odd_dep_err": 0.0004257128899452759,
+                "even_dep": 0.002444986125543225,
+                "even_dep_err": 0.0004243102077466697,
+                "sig_dep": 0.6342472151126286,
+                "trap_odd_dep": 0.0037030023589399996,
+                "trap_odd_dep_err": 0.00043541028896184556,
+                "trap_even_dep": 0.003058426121304636,
+                "trap_even_dep_err": 0.000434023784839154,
+                "trap_odd_epo": 3436.4840537409195,
+                "trap_odd_epo_err": 0.001649260645536767,
+                "trap_even_epo": 3436.4840166196013,
+                "trap_even_epo_err": 0.0018852812070416477,
+                "trap_sig_dep": 1.0484605165571712,
+                "trap_sig_epo": 0.014819691428570361,
+                "transit_odd_RpRs": 0.055973206354833105,
+                "transit_odd_RpRs_err": 0.0034601587553057486,
+                "transit_even_RpRs": 0.051424116508476225,
+                "transit_even_RpRs_err": 0.0037373295291676266,
+                "transit_odd_epo": 3436.489275515626,
+                "transit_odd_epo_err": 0.004492616351165516,
+                "transit_even_epo": 3436.4975791580396,
+                "transit_even_epo_err": 0.00504640312998058,
+                "transit_sig_dep": 0.8931754158889474,
+                "transit_sig_epo": 1.2289925901942589,
+                "N_gap_0.5": 0.0,
+                "N_gap_1.0": 0.0,
+                "N_gap_1.5": 0.0,
+                "N_gap_2.0": 0.0,
+                "CHI": 27.91653532393131,
+                "med_chases": 1.0,
+                "mean_chases": 1.0,
+                "max_SES": 4.96773075699527,
+                "DMM": 0.9608252584129844,
+                "new_N_transit": 4.0,
+                "new_MES": 8.76778913439599,
+                "FA1": 4.700494384143922,
+                "FA2": 1.9439085604261286,
+                "phs_pri": 0.9998612313809372,
+                "phs_sec": 0.7471955154739588,
+                "phs_ter": 0.20721183612862454,
+                "phs_pos": 0.27005769948759495,
+                "sig_pri": 8.708241455386865,
+                "sig_sec": 2.6228973504169915,
+                "sig_ter": 1.813833687141026,
+                "sig_pos": 1.341757445071443,
+                "dep_sec": 0.0007085507047506212,
+                "err_sec": 0.0002701404630409859,
+                "Fred": 0.6784529189570568,
+                "trap_dur": 0.15357072151256346,
+                "trap_dur_err": 0.009686283044601429,
+                "transit_dur": 0.18778932514314622,
+                "transit_dur_err": 0.20487943164199462,
+                "q": 0.07127580784981663,
+                "Rp": 14.097056360177241,
+                "Rp_err": 1.7281975540420715,
+                "a": 0.05036145156994114,
+                "a_err": 0.003156612173096463,
+                "aRs": 4.5011453456771875,
+                "aRs_err": 0.3538152560857092,
+                "Teq": 2104.1318422629415,
+                "Teq_err": 131.0606580904179,
+                "Seff": 4640.46576163947,
+                "Seff_err": 1156.168039189856,
+                "albedo": 4.986071680726109,
+                "albedo_err": 2.344981680399442
+              },
+              "stellar_inputs": {
+                "Teff": 6902.0,
+                "rad": 2.40594,
+                "mass": 1.5,
+                "rho": 0.10770525202926284,
+                "e_Teff": 333.517,
+                "e_rad": 0.114128,
+                "e_mass": 0.282043,
+                "u1": 0.1757,
+                "u2": 0.3271
+              },
+              "stellar_source": "MAST TIC",
+              "limb_darkening": "LEO-Vetter / Claret 2017, nearest grid point; solar metallicity if TIC metallicity missing",
+              "pixel_status": "not_evaluated",
+              "validation_status": "not_evaluated",
+              "reason": "LEO-Vetter default flux thresholds; pixel vetting and statistical validation remain outstanding",
+              "ses_mes_execution": "equivalent-native-windows-v1",
+              "policy_version": 1.0
+            }
+          }
+        }
+      }
+    },
+    {
+      "tic": "36574157",
+      "exposure": {
+        "days": 0.0023148148148148147,
+        "basis": "Frozen MAST t_exptime seconds",
+        "headers": [
+          [
+            0,
+            null,
+            null
+          ],
+          [
+            1,
+            0.002314814814814814,
+            "d"
+          ]
+        ],
+        "input_sha256": "cd852b7c20dca886bb2beca55861e28428a780bc02e8a525bd32aa76a58de0a5"
+      },
+      "modes": {
+        "original": {
+          "state": "complete",
+          "sha256": "0038adc41d132f3621d3645e331a0b59924e7e24014277b955adb0050b605ed6",
+          "scores": [
+            {
+              "toi": "2775.01",
+              "disposition": "FP",
+              "scorable": true,
+              "covered_events": 7.0,
+              "observable_periodic": true,
+              "within_declared_search": true,
+              "recovered": true,
+              "matched_ranks": [
+                1.0,
+                5.0
+              ],
+              "aliases": [],
+              "flux_clear": false,
+              "retained_for_review": false,
+              "alias_review_ranks": [],
+              "flux_statuses": [
+                "concern",
+                "concern"
+              ]
+            }
+          ],
+          "alert_ranks": [],
+          "matched_vetting": {
+            "1.0": {
+              "status": "concern",
+              "checks": [
+                {
+                  "test": "weak",
+                  "description": "signal too weak",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "invalid_transits",
+                  "description": "not enough valid transits",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "bad_shape",
+                  "description": "bad transit shape",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "non_unique",
+                  "description": "events not unique in phased light curve",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "chases",
+                  "description": "events not unique in local light curve",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "dmm",
+                  "description": "inconsistent transit depths",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "single_event",
+                  "description": "dominated by single event",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "bad_fit",
+                  "description": "bad transit model fit",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "sinusoidal",
+                  "description": "sinusoidal variations",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "unphysical_duration",
+                  "description": "unphysical transit orbit",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "asymmetric",
+                  "description": "asymmetric events",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "chi",
+                  "description": "inconsistent transit SNRs",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "data_gapped",
+                  "description": "too many transits near gaps",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "odd_even",
+                  "description": "odd-even transit differences",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "vshaped",
+                  "description": "V-shaped events",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "large",
+                  "description": "radius too large",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "secondary",
+                  "description": "significant secondary",
+                  "status": "concern",
+                  "missing_metrics": []
+                }
+              ],
+              "thresholds": {
+                "MES": 6.2,
+                "N_transit": 3.0,
+                "SHP": 0.6,
+                "MS1": 0.2,
+                "MS2": 0.8,
+                "MS3": 0.8,
+                "chases": 0.78,
+                "DMM": 1.5,
+                "max_SES_to_MES": 0.8,
+                "AIC1": -60.0,
+                "AIC2": -30.0,
+                "SWEET": 15.0,
+                "ASYM": 8.0,
+                "CHI": 7.8,
+                "frac_gap": 0.5,
+                "V_shape": 1.5,
+                "size": 22.0,
+                "MS4": 0.0,
+                "MS5": -1.0,
+                "MS6": -1.0,
+                "offset": 15.0
+              },
+              "metrics": {
+                "tic": 36574157.0,
+                "planetno": 1.0,
+                "per": 3.778447573984624,
+                "epo": 3666.099276931025,
+                "dur": 0.08333333333333333,
+                "qtran": 0.022054913215443343,
+                "N_transit": 7.0,
+                "n_in": 236.0,
+                "n_before": 237.0,
+                "n_after": 199.0,
+                "zpt": 0.9994753145824335,
+                "dep": 0.016115044324938044,
+                "sig_w": 0.012168143249168928,
+                "sig_r": 0.002678126348645251,
+                "err": 0.0012853060199865892,
+                "MES": 12.537904650214108,
+                "SHP": 0.24344421887943682,
+                "line_chisqr": 1.5234637706337315,
+                "line_aic": 369.0979647503109,
+                "trap_chisqr": 1.059427349488558,
+                "trap_aic": 56.318537126052945,
+                "trap_per": 3.7803553052029417,
+                "trap_per_err": 0.000982719485225553,
+                "trap_epo": 3666.0961877723676,
+                "trap_epo_err": 0.00326883202870889,
+                "trap_dep": 0.023374944974486167,
+                "trap_dep_err": 0.0019502512031634675,
+                "trap_qtran": 0.0397984611613591,
+                "trap_qtran_err": 0.002178649480814831,
+                "trap_qin": 0.44363942139044543,
+                "trap_qin_err": 0.04368685700225855,
+                "trap_zpt": 1.0023700626201655,
+                "trap_zpt_err": 0.0005852163622818113,
+                "trap_qtran_left": 0.035732390055665975,
+                "trap_qtran_err_left": 0.002701205100645589,
+                "trap_qtran_right": 0.045093616361692235,
+                "trap_qtran_err_right": 0.0033477382174939532,
+                "transit_u1": 0.4338,
+                "transit_u2": 0.2008,
+                "transit_chisqr": 1.060145050226269,
+                "transit_aic": 56.909066675585215,
+                "transit_per": 3.78067980133661,
+                "transit_per_err": 0.0010156105998318744,
+                "transit_epo": 3666.094906328559,
+                "transit_epo_err": 0.0033746307824367707,
+                "transit_RpRs": 0.24117158200270444,
+                "transit_RpRs_err": 0.7430908169501719,
+                "transit_aRs": 5.820419064273228,
+                "transit_aRs_err": 1.3514298196405947,
+                "transit_b": 0.9999999975450764,
+                "transit_b_err": 0.9492164707764102,
+                "transit_zpt": 1.0023447206041989,
+                "transit_zpt_err": 0.000586752031458959,
+                "sine_sig": 2.692485834290935,
+                "sine_amp": 0.0005191758986471395,
+                "odd_dep": 0.015018025136257496,
+                "odd_dep_err": 0.0017175092198400401,
+                "even_dep": 0.01741366567206304,
+                "even_dep_err": 0.001939522413406296,
+                "sig_dep": 0.9247175541053976,
+                "trap_odd_dep": 0.022001556784403187,
+                "trap_odd_dep_err": 0.001243436646420911,
+                "trap_even_dep": 0.025031247236719845,
+                "trap_even_dep_err": 0.0014515387528710613,
+                "trap_odd_epo": 3666.0950867011143,
+                "trap_odd_epo_err": 0.002590478316255788,
+                "trap_even_epo": 3666.0976134324756,
+                "trap_even_epo_err": 0.002652614155524498,
+                "trap_sig_dep": 1.5851395827030967,
+                "trap_sig_epo": 0.6814846151975651,
+                "transit_odd_RpRs": 0.23510084610514909,
+                "transit_odd_RpRs_err": 0.005502236756822216,
+                "transit_even_RpRs": 0.24789523085016457,
+                "transit_even_RpRs_err": 0.005972747464120385,
+                "transit_odd_epo": 3666.092929415382,
+                "transit_odd_epo_err": 0.002623128139634736,
+                "transit_even_epo": 3666.0967438798575,
+                "transit_even_epo_err": 0.0027707157910031245,
+                "transit_sig_dep": 1.5754968270188456,
+                "transit_sig_epo": 0.9997414087607116,
+                "N_gap_0.5": 0.0,
+                "N_gap_1.0": 1.0,
+                "N_gap_1.5": 1.0,
+                "N_gap_2.0": 1.0,
+                "CHI": 18.424411755226846,
+                "med_chases": 1.0,
+                "mean_chases": 0.8892620026684998,
+                "max_SES": 7.4065860699058925,
+                "DMM": 1.1328176821128122,
+                "new_N_transit": 5.0,
+                "new_MES": 9.975116333546545,
+                "FA1": 4.872357186492007,
+                "FA2": 2.2894208265160962,
+                "phs_pri": 0.00011924941071349354,
+                "phs_sec": 0.8840536827495994,
+                "phs_ter": 0.1124841058568269,
+                "phs_pos": 0.44997162207120034,
+                "sig_pri": 12.591114417164942,
+                "sig_sec": 4.395139258293896,
+                "sig_ter": 2.77097633117002,
+                "sig_pos": 2.7806796334598705,
+                "dep_sec": 0.006053683634625662,
+                "err_sec": 0.0013773587772451103,
+                "Fred": 1.8593314742982132,
+                "trap_dur": 0.1504523237902571,
+                "trap_dur_err": 0.00823616198524001,
+                "transit_dur": 0.15472836413930552,
+                "transit_dur_err": 0.38281461260233207,
+                "q": 0.02648126615982457,
+                "Rp": 21.25733275574786,
+                "Rp_err": 65.51079419611396,
+                "a": 0.04514928075522241,
+                "a_err": 0.0018114905850848003,
+                "aRs": 12.027965839287184,
+                "aRs_err": 0.8897771424888365,
+                "Teq": 953.3541563964778,
+                "Teq_err": 42.65066459310137,
+                "Seff": 195.56306503453462,
+                "Seff_err": 34.995996556469706,
+                "albedo": 15.05746382752761,
+                "albedo_err": 92.87917864940738
+              },
+              "stellar_inputs": {
+                "Teff": 5112.0,
+                "rad": 0.807176,
+                "mass": 0.859,
+                "rho": 1.6333845471932804,
+                "e_Teff": 128.65,
+                "e_rad": 0.0501659,
+                "e_mass": 0.103394,
+                "u1": 0.4338,
+                "u2": 0.2008
+              },
+              "stellar_source": "MAST TIC",
+              "limb_darkening": "LEO-Vetter / Claret 2017, nearest grid point; solar metallicity if TIC metallicity missing",
+              "pixel_status": "not_evaluated",
+              "validation_status": "not_evaluated",
+              "reason": "LEO-Vetter default flux thresholds; pixel vetting and statistical validation remain outstanding",
+              "ses_mes_execution": "equivalent-native-windows-v1",
+              "policy_version": 1.0
+            },
+            "5.0": {
+              "status": "concern",
+              "checks": [
+                {
+                  "test": "weak",
+                  "description": "signal too weak",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "invalid_transits",
+                  "description": "not enough valid transits",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "bad_shape",
+                  "description": "bad transit shape",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "non_unique",
+                  "description": "events not unique in phased light curve",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "chases",
+                  "description": "events not unique in local light curve",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "dmm",
+                  "description": "inconsistent transit depths",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "single_event",
+                  "description": "dominated by single event",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "bad_fit",
+                  "description": "bad transit model fit",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "sinusoidal",
+                  "description": "sinusoidal variations",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "unphysical_duration",
+                  "description": "unphysical transit orbit",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "asymmetric",
+                  "description": "asymmetric events",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "chi",
+                  "description": "inconsistent transit SNRs",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "data_gapped",
+                  "description": "too many transits near gaps",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "odd_even",
+                  "description": "odd-even transit differences",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "vshaped",
+                  "description": "V-shaped events",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "large",
+                  "description": "radius too large",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "secondary",
+                  "description": "significant secondary",
+                  "status": "concern",
+                  "missing_metrics": []
+                }
+              ],
+              "thresholds": {
+                "MES": 6.2,
+                "N_transit": 3.0,
+                "SHP": 0.6,
+                "MS1": 0.2,
+                "MS2": 0.8,
+                "MS3": 0.8,
+                "chases": 0.78,
+                "DMM": 1.5,
+                "max_SES_to_MES": 0.8,
+                "AIC1": -60.0,
+                "AIC2": -30.0,
+                "SWEET": 15.0,
+                "ASYM": 8.0,
+                "CHI": 7.8,
+                "frac_gap": 0.5,
+                "V_shape": 1.5,
+                "size": 22.0,
+                "MS4": 0.0,
+                "MS5": -1.0,
+                "MS6": -1.0,
+                "offset": 15.0
+              },
+              "metrics": {
+                "tic": 36574157.0,
+                "planetno": 5.0,
+                "per": 3.78067980133661,
+                "epo": 3666.094906328559,
+                "dur": 0.15472836413930552,
+                "qtran": 0.04092606945571094,
+                "N_transit": 7.0,
+                "n_in": 428.0,
+                "n_before": 402.0,
+                "n_after": 336.0,
+                "zpt": 0.9993188934672017,
+                "dep": 0.009808304893442643,
+                "sig_w": 0.012149328160486594,
+                "sig_r": 0.0020239286791146963,
+                "err": 0.0009643952197141939,
+                "MES": 10.170420480049051,
+                "SHP": 0.2517004567051483,
+                "line_chisqr": 1.3376988855074363,
+                "line_aic": 437.2611906234194,
+                "trap_chisqr": 1.0373737317026062,
+                "trap_aic": 60.87955860033065,
+                "trap_per": 3.780025710738242,
+                "trap_per_err": 0.0009824605592241636,
+                "trap_epo": 3666.0961738938818,
+                "trap_epo_err": 0.0032786540857578372,
+                "trap_dep": 0.022167999605448407,
+                "trap_dep_err": 0.0017527362883970516,
+                "trap_qtran": 0.037871560656719594,
+                "trap_qtran_err": 0.002056656062641687,
+                "trap_qin": 0.43330795062804506,
+                "trap_qin_err": 0.04333554144604385,
+                "trap_zpt": 1.0013374117785867,
+                "trap_zpt_err": 0.00037316007765840855,
+                "trap_qtran_left": 0.034918126808464955,
+                "trap_qtran_err_left": 0.0027453730792248816,
+                "trap_qtran_right": 0.04190561596856951,
+                "trap_qtran_err_right": 0.003069311946058372,
+                "transit_u1": 0.4338,
+                "transit_u2": 0.2008,
+                "transit_chisqr": 1.0377066771436678,
+                "transit_aic": 61.35962325901009,
+                "transit_per": 3.7804570927486645,
+                "transit_per_err": 0.00101259927794647,
+                "transit_epo": 3666.094862465881,
+                "transit_epo_err": 0.0033823647940718,
+                "transit_RpRs": 0.23690464118335197,
+                "transit_RpRs_err": 0.7499926981153441,
+                "transit_aRs": 6.029181306651553,
+                "transit_aRs_err": 1.5049835486365635,
+                "transit_b": 0.9999988941336402,
+                "transit_b_err": 0.898678040566131,
+                "transit_zpt": 1.0013251204789388,
+                "transit_zpt_err": 0.0003735395732483729,
+                "sine_sig": 4.5689377847051915,
+                "sine_amp": 0.0009271557378180972,
+                "odd_dep": 0.009107169923954106,
+                "odd_dep_err": 0.0012906733907983219,
+                "even_dep": 0.010621894842174018,
+                "even_dep_err": 0.0014528987681347988,
+                "sig_dep": 0.7794253014731988,
+                "trap_odd_dep": 0.02079848352246383,
+                "trap_odd_dep_err": 0.001268180885391306,
+                "trap_even_dep": 0.0238310108636261,
+                "trap_even_dep_err": 0.0014175455698509083,
+                "trap_odd_epo": 3666.094876110487,
+                "trap_odd_epo_err": 0.0026936942384764378,
+                "trap_even_epo": 3666.098103784848,
+                "trap_even_epo_err": 0.0025858739491515497,
+                "trap_sig_dep": 1.594363552481564,
+                "trap_sig_epo": 0.8644019963064447,
+                "transit_odd_RpRs": 0.23058604632189483,
+                "transit_odd_RpRs_err": 0.005810786031999663,
+                "transit_even_RpRs": 0.24439786231204041,
+                "transit_even_RpRs_err": 0.006002984477829871,
+                "transit_odd_epo": 3666.092908166461,
+                "transit_odd_epo_err": 0.0026877094304754096,
+                "transit_even_epo": 3666.097008545083,
+                "transit_even_epo_err": 0.0027011999243765515,
+                "transit_sig_dep": 1.6531786361875875,
+                "transit_sig_epo": 1.0760605730078068,
+                "N_gap_0.5": 0.0,
+                "N_gap_1.0": 1.0,
+                "N_gap_1.5": 1.0,
+                "N_gap_2.0": 1.0,
+                "CHI": 12.87963179718552,
+                "med_chases": 1.0,
+                "mean_chases": 0.8659609531580158,
+                "max_SES": 5.771542896373872,
+                "DMM": 1.216341392967086,
+                "new_N_transit": 4.0,
+                "new_MES": 7.937340875855138,
+                "FA1": 4.7487968659596484,
+                "FA2": 2.044278221680582,
+                "phs_pri": 0.0029943428844888113,
+                "phs_sec": 0.8779526029656818,
+                "phs_ter": 0.12286676356128405,
+                "phs_pos": 0.4570284442410348,
+                "sig_pri": 10.43189105101536,
+                "sig_sec": 4.519832985810033,
+                "sig_ter": 2.922245518281304,
+                "sig_pos": 2.711259120228921,
+                "dep_sec": 0.004643471079600614,
+                "err_sec": 0.0010273545713256975,
+                "Fred": 2.071152326411222,
+                "trap_dur": 0.14315547298818293,
+                "trap_dur_err": 0.0077743018313632,
+                "transit_dur": 0.14770524189931183,
+                "transit_dur_err": 0.3638339469548252,
+                "q": 0.026482308572039096,
+                "Rp": 20.881236284957858,
+                "Rp_err": 66.11855393891253,
+                "a": 0.04514750766470001,
+                "a_err": 0.0018114193399748134,
+                "aRs": 12.027493480217965,
+                "aRs_err": 0.8897421842649327,
+                "Teq": 953.3728768830589,
+                "Teq_err": 42.651501604661284,
+                "Seff": 195.57842614056707,
+                "Seff_err": 34.99874501839734,
+                "albedo": 11.968669296464922,
+                "albedo_err": 75.84775004339254
+              },
+              "stellar_inputs": {
+                "Teff": 5112.0,
+                "rad": 0.807176,
+                "mass": 0.859,
+                "rho": 1.6333845471932804,
+                "e_Teff": 128.65,
+                "e_rad": 0.0501659,
+                "e_mass": 0.103394,
+                "u1": 0.4338,
+                "u2": 0.2008
+              },
+              "stellar_source": "MAST TIC",
+              "limb_darkening": "LEO-Vetter / Claret 2017, nearest grid point; solar metallicity if TIC metallicity missing",
+              "pixel_status": "not_evaluated",
+              "validation_status": "not_evaluated",
+              "reason": "LEO-Vetter default flux thresholds; pixel vetting and statistical validation remain outstanding",
+              "ses_mes_execution": "equivalent-native-windows-v1",
+              "policy_version": 1.0
+            }
+          }
+        },
+        "integrated": {
+          "state": "complete",
+          "sha256": "352758d22feef25768b33abae755daef79c652534fe1ca0217e91bf2a6315096",
+          "scores": [
+            {
+              "toi": "2775.01",
+              "disposition": "FP",
+              "scorable": true,
+              "covered_events": 7.0,
+              "observable_periodic": true,
+              "within_declared_search": true,
+              "recovered": true,
+              "matched_ranks": [
+                1.0,
+                5.0
+              ],
+              "aliases": [],
+              "flux_clear": false,
+              "retained_for_review": false,
+              "alias_review_ranks": [],
+              "flux_statuses": [
+                "concern",
+                "concern"
+              ]
+            }
+          ],
+          "alert_ranks": [],
+          "matched_vetting": {
+            "1.0": {
+              "status": "concern",
+              "checks": [
+                {
+                  "test": "weak",
+                  "description": "signal too weak",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "invalid_transits",
+                  "description": "not enough valid transits",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "bad_shape",
+                  "description": "bad transit shape",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "non_unique",
+                  "description": "events not unique in phased light curve",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "chases",
+                  "description": "events not unique in local light curve",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "dmm",
+                  "description": "inconsistent transit depths",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "single_event",
+                  "description": "dominated by single event",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "bad_fit",
+                  "description": "bad transit model fit",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "sinusoidal",
+                  "description": "sinusoidal variations",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "unphysical_duration",
+                  "description": "unphysical transit orbit",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "asymmetric",
+                  "description": "asymmetric events",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "chi",
+                  "description": "inconsistent transit SNRs",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "data_gapped",
+                  "description": "too many transits near gaps",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "odd_even",
+                  "description": "odd-even transit differences",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "vshaped",
+                  "description": "V-shaped events",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "large",
+                  "description": "radius too large",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "secondary",
+                  "description": "significant secondary",
+                  "status": "concern",
+                  "missing_metrics": []
+                }
+              ],
+              "thresholds": {
+                "MES": 6.2,
+                "N_transit": 3.0,
+                "SHP": 0.6,
+                "MS1": 0.2,
+                "MS2": 0.8,
+                "MS3": 0.8,
+                "chases": 0.78,
+                "DMM": 1.5,
+                "max_SES_to_MES": 0.8,
+                "AIC1": -60.0,
+                "AIC2": -30.0,
+                "SWEET": 15.0,
+                "ASYM": 8.0,
+                "CHI": 7.8,
+                "frac_gap": 0.5,
+                "V_shape": 1.5,
+                "size": 22.0,
+                "MS4": 0.0,
+                "MS5": -1.0,
+                "MS6": -1.0,
+                "offset": 15.0
+              },
+              "metrics": {
+                "tic": 36574157.0,
+                "planetno": 1.0,
+                "per": 3.778447573984624,
+                "epo": 3666.099276931025,
+                "dur": 0.08333333333333333,
+                "qtran": 0.022054913215443343,
+                "N_transit": 7.0,
+                "n_in": 236.0,
+                "n_before": 237.0,
+                "n_after": 199.0,
+                "zpt": 0.9994753145824335,
+                "dep": 0.016115044324938044,
+                "sig_w": 0.012168143249168928,
+                "sig_r": 0.002678126348645251,
+                "err": 0.0012853060199865892,
+                "MES": 12.537904650214108,
+                "SHP": 0.24344421887943682,
+                "line_chisqr": 1.5234637706337315,
+                "line_aic": 369.0979647503109,
+                "trap_chisqr": 1.0594084687341383,
+                "trap_aic": 56.30299649972138,
+                "trap_per": 3.7804285296852904,
+                "trap_per_err": 0.0009936228916202204,
+                "trap_epo": 3666.096087643809,
+                "trap_epo_err": 0.0033033574731253005,
+                "trap_dep": 0.023291767709461897,
+                "trap_dep_err": 0.001913973608139975,
+                "trap_qtran": 0.03985696420960322,
+                "trap_qtran_err": 0.0022196420477915645,
+                "trap_qin": 0.4414845445747214,
+                "trap_qin_err": 0.04427673291971328,
+                "trap_zpt": 1.0023800897250483,
+                "trap_zpt_err": 0.0005867709866272978,
+                "trap_qtran_left": 0.03569048572455291,
+                "trap_qtran_err_left": 0.0027078849545855294,
+                "trap_qtran_right": 0.045077989287893305,
+                "trap_qtran_err_right": 0.0033831798402762193,
+                "transit_u1": 0.4338,
+                "transit_u2": 0.2008,
+                "transit_chisqr": 1.060145050226269,
+                "transit_aic": 56.909066675585215,
+                "transit_per": 3.78067980133661,
+                "transit_per_err": 0.0010156105998318744,
+                "transit_epo": 3666.094906328559,
+                "transit_epo_err": 0.0033746307824367707,
+                "transit_RpRs": 0.24117158200270444,
+                "transit_RpRs_err": 0.7430908169501719,
+                "transit_aRs": 5.820419064273228,
+                "transit_aRs_err": 1.3514298196405947,
+                "transit_b": 0.9999999975450764,
+                "transit_b_err": 0.9492164707764102,
+                "transit_zpt": 1.0023447206041989,
+                "transit_zpt_err": 0.000586752031458959,
+                "sine_sig": 2.692485834290935,
+                "sine_amp": 0.0005191758986471395,
+                "odd_dep": 0.015018025136257496,
+                "odd_dep_err": 0.0017175092198400401,
+                "even_dep": 0.01741366567206304,
+                "even_dep_err": 0.001939522413406296,
+                "sig_dep": 0.9247175541053976,
+                "trap_odd_dep": 0.021925319861369807,
+                "trap_odd_dep_err": 0.0012382108202048452,
+                "trap_even_dep": 0.024938357754343554,
+                "trap_even_dep_err": 0.0014458532534044805,
+                "trap_odd_epo": 3666.0946777072822,
+                "trap_odd_epo_err": 0.002607104178665287,
+                "trap_even_epo": 3666.0975942740815,
+                "trap_even_epo_err": 0.002666281171019875,
+                "trap_sig_dep": 1.5828181164110036,
+                "trap_sig_epo": 0.7821140248869233,
+                "transit_odd_RpRs": 0.23510084610514909,
+                "transit_odd_RpRs_err": 0.005502236756822216,
+                "transit_even_RpRs": 0.24789523085016457,
+                "transit_even_RpRs_err": 0.005972747464120385,
+                "transit_odd_epo": 3666.092929415382,
+                "transit_odd_epo_err": 0.002623128139634736,
+                "transit_even_epo": 3666.0967438798575,
+                "transit_even_epo_err": 0.0027707157910031245,
+                "transit_sig_dep": 1.5754968270188456,
+                "transit_sig_epo": 0.9997414087607116,
+                "N_gap_0.5": 0.0,
+                "N_gap_1.0": 1.0,
+                "N_gap_1.5": 1.0,
+                "N_gap_2.0": 1.0,
+                "CHI": 18.424411755226846,
+                "med_chases": 1.0,
+                "mean_chases": 0.8892620026684998,
+                "max_SES": 7.4065860699058925,
+                "DMM": 1.1328176821128122,
+                "new_N_transit": 5.0,
+                "new_MES": 9.975116333546545,
+                "FA1": 4.872357186492007,
+                "FA2": 2.2894208265160962,
+                "phs_pri": 0.00011924941071349354,
+                "phs_sec": 0.8840536827495994,
+                "phs_ter": 0.1124841058568269,
+                "phs_pos": 0.44997162207120034,
+                "sig_pri": 12.591114417164942,
+                "sig_sec": 4.395139258293896,
+                "sig_ter": 2.77097633117002,
+                "sig_pos": 2.7806796334598705,
+                "dep_sec": 0.006053683634625662,
+                "err_sec": 0.0013773587772451103,
+                "Fred": 1.8593314742982132,
+                "trap_dur": 0.15067640460462953,
+                "trap_dur_err": 0.008391291576584954,
+                "transit_dur": 0.15472836413930552,
+                "transit_dur_err": 0.38281461260233207,
+                "q": 0.02648126615982457,
+                "Rp": 21.25733275574786,
+                "Rp_err": 65.51079419611396,
+                "a": 0.04514928075522241,
+                "a_err": 0.0018114905850848003,
+                "aRs": 12.027965839287184,
+                "aRs_err": 0.8897771424888365,
+                "Teq": 953.3541563964778,
+                "Teq_err": 42.65066459310137,
+                "Seff": 195.56306503453462,
+                "Seff_err": 34.995996556469706,
+                "albedo": 15.05746382752761,
+                "albedo_err": 92.87917864940738
+              },
+              "stellar_inputs": {
+                "Teff": 5112.0,
+                "rad": 0.807176,
+                "mass": 0.859,
+                "rho": 1.6333845471932804,
+                "e_Teff": 128.65,
+                "e_rad": 0.0501659,
+                "e_mass": 0.103394,
+                "u1": 0.4338,
+                "u2": 0.2008
+              },
+              "stellar_source": "MAST TIC",
+              "limb_darkening": "LEO-Vetter / Claret 2017, nearest grid point; solar metallicity if TIC metallicity missing",
+              "pixel_status": "not_evaluated",
+              "validation_status": "not_evaluated",
+              "reason": "LEO-Vetter default flux thresholds; pixel vetting and statistical validation remain outstanding",
+              "ses_mes_execution": "equivalent-native-windows-v1",
+              "policy_version": 1.0
+            },
+            "5.0": {
+              "status": "concern",
+              "checks": [
+                {
+                  "test": "weak",
+                  "description": "signal too weak",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "invalid_transits",
+                  "description": "not enough valid transits",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "bad_shape",
+                  "description": "bad transit shape",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "non_unique",
+                  "description": "events not unique in phased light curve",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "chases",
+                  "description": "events not unique in local light curve",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "dmm",
+                  "description": "inconsistent transit depths",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "single_event",
+                  "description": "dominated by single event",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "bad_fit",
+                  "description": "bad transit model fit",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "sinusoidal",
+                  "description": "sinusoidal variations",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "unphysical_duration",
+                  "description": "unphysical transit orbit",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "asymmetric",
+                  "description": "asymmetric events",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "chi",
+                  "description": "inconsistent transit SNRs",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "data_gapped",
+                  "description": "too many transits near gaps",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "odd_even",
+                  "description": "odd-even transit differences",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "vshaped",
+                  "description": "V-shaped events",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "large",
+                  "description": "radius too large",
+                  "status": "clear",
+                  "missing_metrics": []
+                },
+                {
+                  "test": "secondary",
+                  "description": "significant secondary",
+                  "status": "concern",
+                  "missing_metrics": []
+                }
+              ],
+              "thresholds": {
+                "MES": 6.2,
+                "N_transit": 3.0,
+                "SHP": 0.6,
+                "MS1": 0.2,
+                "MS2": 0.8,
+                "MS3": 0.8,
+                "chases": 0.78,
+                "DMM": 1.5,
+                "max_SES_to_MES": 0.8,
+                "AIC1": -60.0,
+                "AIC2": -30.0,
+                "SWEET": 15.0,
+                "ASYM": 8.0,
+                "CHI": 7.8,
+                "frac_gap": 0.5,
+                "V_shape": 1.5,
+                "size": 22.0,
+                "MS4": 0.0,
+                "MS5": -1.0,
+                "MS6": -1.0,
+                "offset": 15.0
+              },
+              "metrics": {
+                "tic": 36574157.0,
+                "planetno": 5.0,
+                "per": 3.78067980133661,
+                "epo": 3666.094906328559,
+                "dur": 0.15472836413930552,
+                "qtran": 0.04092606945571094,
+                "N_transit": 7.0,
+                "n_in": 428.0,
+                "n_before": 402.0,
+                "n_after": 336.0,
+                "zpt": 0.9993188934672017,
+                "dep": 0.009808304893442643,
+                "sig_w": 0.012149328160486594,
+                "sig_r": 0.0020239286791146963,
+                "err": 0.0009643952197141939,
+                "MES": 10.170420480049051,
+                "SHP": 0.2517004567051483,
+                "line_chisqr": 1.3376988855074363,
+                "line_aic": 437.2611906234194,
+                "trap_chisqr": 1.0373779752034897,
+                "trap_aic": 60.88567815410733,
+                "trap_per": 3.7800525296364706,
+                "trap_per_err": 0.0009892225618962883,
+                "trap_epo": 3666.0960638118822,
+                "trap_epo_err": 0.003301732327159669,
+                "trap_dep": 0.0222183838000789,
+                "trap_dep_err": 0.0017572679855344577,
+                "trap_qtran": 0.03792143464367048,
+                "trap_qtran_err": 0.002081486081137765,
+                "trap_qin": 0.4350907883939236,
+                "trap_qin_err": 0.04385484093696634,
+                "trap_zpt": 1.00133874850273,
+                "trap_zpt_err": 0.00037321171702419607,
+                "trap_qtran_left": 0.03496682366240528,
+                "trap_qtran_err_left": 0.0028066496334730275,
+                "trap_qtran_right": 0.04188028081781359,
+                "trap_qtran_err_right": 0.003061397108639182,
+                "transit_u1": 0.4338,
+                "transit_u2": 0.2008,
+                "transit_chisqr": 1.0377066771436678,
+                "transit_aic": 61.35962325901009,
+                "transit_per": 3.7804570927486645,
+                "transit_per_err": 0.00101259927794647,
+                "transit_epo": 3666.094862465881,
+                "transit_epo_err": 0.0033823647940718,
+                "transit_RpRs": 0.23690464118335197,
+                "transit_RpRs_err": 0.7499926981153441,
+                "transit_aRs": 6.029181306651553,
+                "transit_aRs_err": 1.5049835486365635,
+                "transit_b": 0.9999988941336402,
+                "transit_b_err": 0.898678040566131,
+                "transit_zpt": 1.0013251204789388,
+                "transit_zpt_err": 0.0003735395732483729,
+                "sine_sig": 4.5689377847051915,
+                "sine_amp": 0.0009271557378180972,
+                "odd_dep": 0.009107169923954106,
+                "odd_dep_err": 0.0012906733907983219,
+                "even_dep": 0.010621894842174018,
+                "even_dep_err": 0.0014528987681347988,
+                "sig_dep": 0.7794253014731988,
+                "trap_odd_dep": 0.02083806858848164,
+                "trap_odd_dep_err": 0.0012711604103699838,
+                "trap_even_dep": 0.02388384271951499,
+                "trap_even_dep_err": 0.001420618446572363,
+                "trap_odd_epo": 3666.0950031518028,
+                "trap_odd_epo_err": 0.0026867289742031953,
+                "trap_even_epo": 3666.0979300891795,
+                "trap_even_epo_err": 0.0026081438837742337,
+                "trap_sig_dep": 1.5977355557562025,
+                "trap_sig_epo": 0.7816729169400595,
+                "transit_odd_RpRs": 0.23058604632189483,
+                "transit_odd_RpRs_err": 0.005810786031999663,
+                "transit_even_RpRs": 0.24439786231204041,
+                "transit_even_RpRs_err": 0.006002984477829871,
+                "transit_odd_epo": 3666.092908166461,
+                "transit_odd_epo_err": 0.0026877094304754096,
+                "transit_even_epo": 3666.097008545083,
+                "transit_even_epo_err": 0.0027011999243765515,
+                "transit_sig_dep": 1.6531786361875875,
+                "transit_sig_epo": 1.0760605730078068,
+                "N_gap_0.5": 0.0,
+                "N_gap_1.0": 1.0,
+                "N_gap_1.5": 1.0,
+                "N_gap_2.0": 1.0,
+                "CHI": 12.87963179718552,
+                "med_chases": 1.0,
+                "mean_chases": 0.8659609531580158,
+                "max_SES": 5.771542896373872,
+                "DMM": 1.216341392967086,
+                "new_N_transit": 4.0,
+                "new_MES": 7.937340875855138,
+                "FA1": 4.7487968659596484,
+                "FA2": 2.044278221680582,
+                "phs_pri": 0.0029943428844888113,
+                "phs_sec": 0.8779526029656818,
+                "phs_ter": 0.12286676356128405,
+                "phs_pos": 0.4570284442410348,
+                "sig_pri": 10.43189105101536,
+                "sig_sec": 4.519832985810033,
+                "sig_ter": 2.922245518281304,
+                "sig_pos": 2.711259120228921,
+                "dep_sec": 0.004643471079600614,
+                "err_sec": 0.0010273545713256975,
+                "Fred": 2.071152326411222,
+                "trap_dur": 0.1433450149522507,
+                "trap_dur_err": 0.007868216150334296,
+                "transit_dur": 0.14770524189931183,
+                "transit_dur_err": 0.3638339469548252,
+                "q": 0.026482308572039096,
+                "Rp": 20.881236284957858,
+                "Rp_err": 66.11855393891253,
+                "a": 0.04514750766470001,
+                "a_err": 0.0018114193399748134,
+                "aRs": 12.027493480217965,
+                "aRs_err": 0.8897421842649327,
+                "Teq": 953.3728768830589,
+                "Teq_err": 42.651501604661284,
+                "Seff": 195.57842614056707,
+                "Seff_err": 34.99874501839734,
+                "albedo": 11.968669296464922,
+                "albedo_err": 75.84775004339254
+              },
+              "stellar_inputs": {
+                "Teff": 5112.0,
+                "rad": 0.807176,
+                "mass": 0.859,
+                "rho": 1.6333845471932804,
+                "e_Teff": 128.65,
+                "e_rad": 0.0501659,
+                "e_mass": 0.103394,
+                "u1": 0.4338,
+                "u2": 0.2008
+              },
+              "stellar_source": "MAST TIC",
+              "limb_darkening": "LEO-Vetter / Claret 2017, nearest grid point; solar metallicity if TIC metallicity missing",
+              "pixel_status": "not_evaluated",
+              "validation_status": "not_evaluated",
+              "reason": "LEO-Vetter default flux thresholds; pixel vetting and statistical validation remain outstanding",
+              "ses_mes_execution": "equivalent-native-windows-v1",
+              "policy_version": 1.0
+            }
+          }
+        }
+      }
+    },
+    {
+      "tic": "137151335",
+      "exposure": {
+        "days": 0.001388888888888889,
+        "basis": "FITS TIMEDEL days (boxcar time bin approximation)",
+        "headers": [
+          [
+            0,
+            null,
+            null
+          ],
+          [
+            1,
+            0.001388888888888889,
+            "d"
+          ],
+          [
+            2,
+            null,
+            null
+          ]
+        ],
+        "input_sha256": "35c95b0fde17c3cd6c82e4e634f563974a9f0253828a26765d9821d8bc981d20"
+      },
+      "modes": {
+        "original": {
+          "state": "complete",
+          "sha256": "9acf0092ccf63387b97c7a2b1e74459bbe4aebfd1d1ada020fbf594d9c828151",
+          "scores": [
+            {
+              "toi": "TOI 5979.01",
+              "disposition": "KP",
+              "scorable": true,
+              "covered_events": 6.0,
+              "observable_periodic": true,
+              "within_declared_search": true,
+              "recovered": true,
+              "matched_ranks": [
+                9.0
+              ],
+              "aliases": [],
+              "flux_clear": false,
+              "retained_for_review": true,
+              "alias_review_ranks": [],
+              "flux_statuses": [
+                "not_evaluated"
+              ]
+            }
+          ],
+          "alert_ranks": [
+            9.0
+          ],
+          "matched_vetting": {
+            "9.0": {
+              "status": "not_evaluated",
+              "reason": "Covariance physical fit; LEO flux checks have not been run on this timing hypothesis.",
+              "pixel_status": "not_evaluated",
+              "validation_status": "not_evaluated"
+            }
+          }
+        },
+        "integrated": {
+          "state": "complete",
+          "sha256": "f8363834eff418afae09a11a3c19c52b1c2b3465540cf472daa6fcd558e42871",
+          "scores": [
+            {
+              "toi": "TOI 5979.01",
+              "disposition": "KP",
+              "scorable": true,
+              "covered_events": 6.0,
+              "observable_periodic": true,
+              "within_declared_search": true,
+              "recovered": true,
+              "matched_ranks": [
+                9.0
+              ],
+              "aliases": [],
+              "flux_clear": false,
+              "retained_for_review": true,
+              "alias_review_ranks": [],
+              "flux_statuses": [
+                "not_evaluated"
+              ]
+            }
+          ],
+          "alert_ranks": [
+            9.0
+          ],
+          "matched_vetting": {
+            "9.0": {
+              "status": "not_evaluated",
+              "reason": "Covariance physical fit; LEO flux checks have not been run on this timing hypothesis.",
+              "pixel_status": "not_evaluated",
+              "validation_status": "not_evaluated"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "limitations": [
+    "TOI-7127.01 is unconfirmed.",
+    "Its ingress-width estimate remains near the physical boundary with uncertainty larger than its value; finite covariance is not coverage calibration.",
+    "Kepler-93 retains its covariance-origin alert; this does not prove preservation of every native assessment.",
+    "A single false-positive control cannot establish false-alert performance."
+  ]
+}

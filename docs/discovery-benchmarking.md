@@ -143,6 +143,40 @@ data was removed. A physically justified exposure-integrated or profile-based
 uncertainty treatment would require separate validation against real positives
 and negatives before affecting alerts; no scientific policy changed here.
 
+### Exposure integration development ablation
+
+Finite exposure averaging changes observed transit shape, as described by
+[Kipping (2010)](https://arxiv.org/abs/1004.3741). The offline module
+`scripts/discovery_integrated_trapezoid.py` integrates LEO's piecewise-linear
+periodic trapezoid analytically over a boxcar. Two numerical tests compare dense
+quadrature at transit edges and phase wraps and check zero-duration/periodic
+limits. It does not modify installed LEO or application code.
+
+`check-discovery-exposure-integration.py` compared original and integrated fits
+on three selected development cases with pinned original FITS hashes, unchanged
+search settings and thresholds, three workers and a 120-second per-case cap.
+All six arms completed; the slowest pair took 33.32 seconds. Both QLP products
+record 200-second exposures in frozen MAST metadata and matching FITS TIMEDEL;
+the SPOC control records a 120-second TIMEDEL, treated as a boxcar approximation.
+No cadence spacing was substituted for missing exposure metadata.
+
+| Reference | Original review | Integrated review |
+| --- | --- | --- |
+| TOI-7127.01, unconfirmed PC | Withheld: incomplete asymmetry/odd-even | Retained: native checks clear |
+| TOI-2775.01, labelled FP | Withheld: secondary eclipse | Withheld: secondary eclipse |
+| Kepler-93 b, confirmed | Retained, covariance rank 9 | Retained, covariance rank 9 |
+
+TOI-7127.01 now has finite timing/depth uncertainties, but its fitted ingress
+fraction `0.0001058 ± 0.062748` remains near a boundary and poorly constrained.
+Finite covariance alone does not demonstrate calibrated uncertainty coverage.
+This result does not validate the unconfirmed signal or establish population
+recovery/false-positive performance. The Kepler-93 result preserves its selected
+covariance alert, not every native measurement. Broader controls and uncertainty
+coverage checks are required before activation. No production change was made.
+The raw paired results, execution receipt and exact scripts are retained in
+`discovery-exposure-integration-replay.tar.gz`; the summary is
+`discovery-exposure-integration.json`. All experiment downloads were removed.
+
 `benchmark-discovery-controls.py` selects a separate background cohort before
 looking at flux. These TOI-unreported stars are not certified nonplanets. Their
 alert counts measure review workload, not population specificity or the expected
