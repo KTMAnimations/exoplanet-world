@@ -846,3 +846,33 @@ Failures remain explicit; no replacement hosts or automatic expansion are
 allowed. If the panel has no eligible rescue proposals it is uninformative,
 not a passing validation. There is no production promotion gate based solely
 on this panel. No scientific run has been claimed for this plan yet.
+
+### Prospective run complete: no rescue proposals, so no validation of the rule
+
+The [completed receipt](discovery-rescue-prospective-result.json) records all
+48 hosts completing without pipeline failures or timeouts. Median host wall
+time was 12.59 seconds; downloads totalled 95,958,720 bytes. The 52 planned
+references include four unadjudicated references on selected hosts; 48 have
+adjudicated labels, of which 13 fail coverage/search eligibility. These remain
+explicit in the receipt rather than entering the scored denominator.
+
+| Coverage-eligible references | Detected | Current retained | Alternative retained |
+| --- | ---: | ---: | ---: |
+| Positive (13) | 11 | 9 | 9 |
+| Negative (22) | 14 | 1 | 1 |
+
+**There were zero eligible rescue proposals.** This cohort does not validate
+the guard's sensitivity or safety, and unchanged counts are not an improvement.
+The frozen no-expansion rule is honoured: no replacement or additional hosts
+were selected. These small enriched counts are not population precision.
+
+Four separate [implementation controls](discovery-rescue-runner-controls.json)
+verify that the actual runner exercises its branch correctly: it proposes and
+rejects the two inferred secondary eclipses, and proposes and passes TOI 880.02
+and WASP-132 c. These previously inspected cases are excluded from the 48-host
+cohort. They verify implementation, not independent scientific performance.
+The [replay archive](discovery-rescue-prospective-replay.tar.gz) preserves all
+raw outputs, hashes, execution receipts and runner code. No production review
+change is justified by this experiment. The narrow rule remains experimental;
+further work should target the larger search/coverage losses rather than
+expanding this panel to find a favourable rescue outcome.

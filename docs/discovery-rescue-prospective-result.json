@@ -1,0 +1,1670 @@
+{
+  "scope": "Report frozen-panel rescue outcomes without treating unmatched alerts as planets.",
+  "plan_sha256": "8342c578e3ea9c0bf0cb5709cbe9cac8e3c9defbeec470fa5c461d5b1afd1446",
+  "execution": {
+    "plan_sha256": "8342c578e3ea9c0bf0cb5709cbe9cac8e3c9defbeec470fa5c461d5b1afd1446",
+    "runner_sha256": "e5855a62620c47a2f77c15356b42502a44d4bbade02e097b555a79db0faace94",
+    "source_revision": "d0b443f022cc349bd640dbbecf7b56d4bdf2a4ab",
+    "executions": [
+      {
+        "tic": "260128333",
+        "state": "completed",
+        "wall_seconds": 24.31406333297491
+      },
+      {
+        "tic": "92449173",
+        "state": "completed",
+        "wall_seconds": 14.625888374983333
+      },
+      {
+        "tic": "453789494",
+        "state": "completed",
+        "wall_seconds": 19.037439749925397
+      },
+      {
+        "tic": "271749758",
+        "state": "completed",
+        "wall_seconds": 13.254000167013146
+      },
+      {
+        "tic": "317597583",
+        "state": "completed",
+        "wall_seconds": 11.918150334036909
+      },
+      {
+        "tic": "116264089",
+        "state": "completed",
+        "wall_seconds": 11.751451292075217
+      },
+      {
+        "tic": "180991313",
+        "state": "completed",
+        "wall_seconds": 14.044882665970363
+      },
+      {
+        "tic": "333473672",
+        "state": "completed",
+        "wall_seconds": 14.570467834011652
+      },
+      {
+        "tic": "188768068",
+        "state": "completed",
+        "wall_seconds": 14.993809874984436
+      },
+      {
+        "tic": "198588220",
+        "state": "completed",
+        "wall_seconds": 13.277381667052396
+      },
+      {
+        "tic": "377293776",
+        "state": "completed",
+        "wall_seconds": 11.495287792058662
+      },
+      {
+        "tic": "353459965",
+        "state": "completed",
+        "wall_seconds": 12.052452082978562
+      },
+      {
+        "tic": "53728859",
+        "state": "completed",
+        "wall_seconds": 11.16372137493454
+      },
+      {
+        "tic": "424435940",
+        "state": "completed",
+        "wall_seconds": 12.765696250018664
+      },
+      {
+        "tic": "81247740",
+        "state": "completed",
+        "wall_seconds": 12.396516500040889
+      },
+      {
+        "tic": "237232044",
+        "state": "completed",
+        "wall_seconds": 12.018268792075105
+      },
+      {
+        "tic": "64837857",
+        "state": "completed",
+        "wall_seconds": 12.186388625064865
+      },
+      {
+        "tic": "420108587",
+        "state": "completed",
+        "wall_seconds": 9.326531124999747
+      },
+      {
+        "tic": "131979339",
+        "state": "completed",
+        "wall_seconds": 24.495784500031732
+      },
+      {
+        "tic": "4294779",
+        "state": "completed",
+        "wall_seconds": 15.3014185000211
+      },
+      {
+        "tic": "229770036",
+        "state": "completed",
+        "wall_seconds": 13.964653249946423
+      },
+      {
+        "tic": "402740809",
+        "state": "completed",
+        "wall_seconds": 12.238407166907564
+      },
+      {
+        "tic": "110936761",
+        "state": "completed",
+        "wall_seconds": 13.722103458014317
+      },
+      {
+        "tic": "360286627",
+        "state": "completed",
+        "wall_seconds": 17.5731606669724
+      },
+      {
+        "tic": "113919944",
+        "state": "completed",
+        "wall_seconds": 10.858200334012508
+      },
+      {
+        "tic": "15682927",
+        "state": "completed",
+        "wall_seconds": 14.417516167042777
+      },
+      {
+        "tic": "37575651",
+        "state": "completed",
+        "wall_seconds": 9.467080583097413
+      },
+      {
+        "tic": "84788795",
+        "state": "completed",
+        "wall_seconds": 11.923732957919128
+      },
+      {
+        "tic": "304025075",
+        "state": "completed",
+        "wall_seconds": 9.962944416096434
+      },
+      {
+        "tic": "233684293",
+        "state": "completed",
+        "wall_seconds": 14.521962624974549
+      },
+      {
+        "tic": "74197917",
+        "state": "completed",
+        "wall_seconds": 10.566521832952276
+      },
+      {
+        "tic": "219239945",
+        "state": "completed",
+        "wall_seconds": 26.568981874966994
+      },
+      {
+        "tic": "284925600",
+        "state": "completed",
+        "wall_seconds": 12.565179875004105
+      },
+      {
+        "tic": "314294022",
+        "state": "completed",
+        "wall_seconds": 14.279371124925092
+      },
+      {
+        "tic": "317191077",
+        "state": "completed",
+        "wall_seconds": 9.0125103329774
+      },
+      {
+        "tic": "238742795",
+        "state": "completed",
+        "wall_seconds": 8.412002500030212
+      },
+      {
+        "tic": "167717848",
+        "state": "completed",
+        "wall_seconds": 11.172944250050932
+      },
+      {
+        "tic": "347552724",
+        "state": "completed",
+        "wall_seconds": 12.423821875010617
+      },
+      {
+        "tic": "24194061",
+        "state": "completed",
+        "wall_seconds": 15.084197374992073
+      },
+      {
+        "tic": "165470014",
+        "state": "completed",
+        "wall_seconds": 10.994254040997475
+      },
+      {
+        "tic": "407594410",
+        "state": "completed",
+        "wall_seconds": 9.478608582983725
+      },
+      {
+        "tic": "294206429",
+        "state": "completed",
+        "wall_seconds": 14.087853000033647
+      },
+      {
+        "tic": "144194304",
+        "state": "completed",
+        "wall_seconds": 12.690722416969948
+      },
+      {
+        "tic": "453152562",
+        "state": "completed",
+        "wall_seconds": 11.265301915933378
+      },
+      {
+        "tic": "232527356",
+        "state": "completed",
+        "wall_seconds": 11.178850915981457
+      },
+      {
+        "tic": "248403190",
+        "state": "completed",
+        "wall_seconds": 13.579703833907843
+      },
+      {
+        "tic": "367681735",
+        "state": "completed",
+        "wall_seconds": 12.611215749988332
+      },
+      {
+        "tic": "468293391",
+        "state": "completed",
+        "wall_seconds": 13.84062970802188
+      }
+    ],
+    "download_bytes": 95958720
+  },
+  "planned_hosts": 48,
+  "complete_hosts": 48,
+  "proposed_rescues": 0,
+  "passed_rescues": 0,
+  "totals": {
+    "positive": {
+      "eligible": 13,
+      "detected": 11,
+      "baseline": 9,
+      "alternative": 9,
+      "gained": 0,
+      "lost": 0
+    },
+    "negative": {
+      "eligible": 22,
+      "detected": 14,
+      "baseline": 1,
+      "alternative": 1,
+      "gained": 0,
+      "lost": 0
+    }
+  },
+  "median_host_wall_seconds": 12.588197812496219,
+  "hosts": [
+    {
+      "tic": "260128333",
+      "cohort": "positive",
+      "execution": {
+        "tic": "260128333",
+        "state": "completed",
+        "wall_seconds": 24.31406333297491
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "969620a4b2c93bac030f1d4892e51371e012c374ba05fa0ad05d2b5fef007525",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "1338.01",
+          "label": "positive",
+          "coverage_eligible": false,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "92449173",
+      "cohort": "positive",
+      "execution": {
+        "tic": "92449173",
+        "state": "completed",
+        "wall_seconds": 14.625888374983333
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "5fe19421eaf43201dd73578272a874e11cc841f6ff2494e8920d45700d986a81",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "6719.01",
+          "label": "positive",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": true,
+          "alternative": true
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "453789494",
+      "cohort": "positive",
+      "execution": {
+        "tic": "453789494",
+        "state": "completed",
+        "wall_seconds": 19.037439749925397
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "4721f74ca31a81cfd4ec1c17de9562e605a22f13156dc0a129e5bb431fb8cb3b",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "1907.01",
+          "label": "positive",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": true,
+          "alternative": true
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "271749758",
+      "cohort": "positive",
+      "execution": {
+        "tic": "271749758",
+        "state": "completed",
+        "wall_seconds": 13.254000167013146
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "3f0c6070ba427bd98adc5bf5d3a7e161023709cefacc0fd854aa2a4a7e079de9",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "6970.01",
+          "label": "positive",
+          "coverage_eligible": true,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "317597583",
+      "cohort": "positive",
+      "execution": {
+        "tic": "317597583",
+        "state": "completed",
+        "wall_seconds": 11.918150334036909
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "a8c77bab3edc350d36ba99ee216c597640a4c1d1ed44f55691776f06e2f547cc",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "1630.01",
+          "label": "positive",
+          "coverage_eligible": false,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "116264089",
+      "cohort": "positive",
+      "execution": {
+        "tic": "116264089",
+        "state": "completed",
+        "wall_seconds": 11.751451292075217
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "c8adf4ef020ff8522b2042a81a5f3ccef1d27dc840fb91c35226e06b9cdb80e7",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "2126.01",
+          "label": "positive",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": true,
+          "alternative": true
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "180991313",
+      "cohort": "positive",
+      "execution": {
+        "tic": "180991313",
+        "state": "completed",
+        "wall_seconds": 14.044882665970363
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "1abe93f17c2f526d0449e973f52c91abb2d16a43955d9576001a474619512b19",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "2330.01",
+          "label": "positive",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": true,
+          "alternative": true
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "333473672",
+      "cohort": "positive",
+      "execution": {
+        "tic": "333473672",
+        "state": "completed",
+        "wall_seconds": 14.570467834011652
+      },
+      "result_present": true,
+      "planned_reference_count": 2,
+      "result_sha256": "6b90f4f0f48e4938e59a438c25bfa639923980dc99cfa597f5ba4468b14f5a09",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "1422.01",
+          "label": "positive",
+          "coverage_eligible": true,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "188768068",
+      "cohort": "positive",
+      "execution": {
+        "tic": "188768068",
+        "state": "completed",
+        "wall_seconds": 14.993809874984436
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "ffed029fd509c2c6ea1fa96b71a20048649f969cd732d53ef9307aefd80290d1",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "1462.01",
+          "label": "positive",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": true,
+          "alternative": true
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "198588220",
+      "cohort": "positive",
+      "execution": {
+        "tic": "198588220",
+        "state": "completed",
+        "wall_seconds": 13.277381667052396
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "75a5293139b649f46cd49d26df3d1d1217b206266d82efdbba62163dc2b0ad84",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "2014.01",
+          "label": "positive",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "377293776",
+      "cohort": "positive",
+      "execution": {
+        "tic": "377293776",
+        "state": "completed",
+        "wall_seconds": 11.495287792058662
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "cfc28e65c500af2fb8f76f915c568ea4004cae27db59eb9e421fe925cdca9ca3",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "1450.01",
+          "label": "positive",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "353459965",
+      "cohort": "positive",
+      "execution": {
+        "tic": "353459965",
+        "state": "completed",
+        "wall_seconds": 12.052452082978562
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "f85ba7e19c0ec91938596695e59a48536cb80ff2183a95d477db26bba07e3b55",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "6049.01",
+          "label": "positive",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": true,
+          "alternative": true
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "53728859",
+      "cohort": "positive",
+      "execution": {
+        "tic": "53728859",
+        "state": "completed",
+        "wall_seconds": 11.16372137493454
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "e809b09b6035ee3371e563cad47041c344439a5c19d196821caa4db8af6dadcc",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "6013.01",
+          "label": "positive",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": true,
+          "alternative": true
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "424435940",
+      "cohort": "positive",
+      "execution": {
+        "tic": "424435940",
+        "state": "completed",
+        "wall_seconds": 12.765696250018664
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "b5c5a754111d54f3f72e8c2793e2f51c1070b1d7c823754fea37dd76f90f1666",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "1627.01",
+          "label": "positive",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": true,
+          "alternative": true
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "81247740",
+      "cohort": "positive",
+      "execution": {
+        "tic": "81247740",
+        "state": "completed",
+        "wall_seconds": 12.396516500040889
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "09dd758b24d16451131f71ded6f1e7b84d3e7f25f338c836519884836532a0d0",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "1855.01",
+          "label": "positive",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": true,
+          "alternative": true
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "237232044",
+      "cohort": "positive",
+      "execution": {
+        "tic": "237232044",
+        "state": "completed",
+        "wall_seconds": 12.018268792075105
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "3fdab506126f36c8c5ac239a351d53e4ef92903e0c4d41405d40c1512cb69811",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "1443.01",
+          "label": "positive",
+          "coverage_eligible": false,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "64837857",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "64837857",
+        "state": "completed",
+        "wall_seconds": 12.186388625064865
+      },
+      "result_present": true,
+      "planned_reference_count": 4,
+      "result_sha256": "8c2be02cd2faced0070bd1df64ab4b3ae351fa9ff7f6c885a3dd2c83699ebce7",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "6650.03",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "420108587",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "420108587",
+        "state": "completed",
+        "wall_seconds": 9.326531124999747
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "3bf216755c2fc7e36956c5e864d38b160f7c03443d99aba650b0af46eab36418",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "4164.01",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "131979339",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "131979339",
+        "state": "completed",
+        "wall_seconds": 24.495784500031732
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "1a7f4f8a75f4f57cde8c7968cff00ce474ae7fe9fd357f442b5040d6136c38e0",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "586.01",
+          "label": "negative",
+          "coverage_eligible": false,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "4294779",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "4294779",
+        "state": "completed",
+        "wall_seconds": 15.3014185000211
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "57afd1ff6d41c10ed2204b752f9abb6eddcc4a126b17b3f11e5f25ea0214adcb",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "2451.01",
+          "label": "negative",
+          "coverage_eligible": false,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "229770036",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "229770036",
+        "state": "completed",
+        "wall_seconds": 13.964653249946423
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "1d1b542f8421755a929698dfcee9400468a2bb6e9a5d0e72c4da4696fbf2b86d",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "1348.01",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "402740809",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "402740809",
+        "state": "completed",
+        "wall_seconds": 12.238407166907564
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "3f80a6ff145c0a627a92781c7a6abce3d0aee8f7edf4a26414fad4a8249db208",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "6147.01",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "110936761",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "110936761",
+        "state": "completed",
+        "wall_seconds": 13.722103458014317
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "0c24a6aad9bd0ecf02d733f5edbffad2e837c45d7a99f567a40229fa75c85943",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "5791.01",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "360286627",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "360286627",
+        "state": "completed",
+        "wall_seconds": 17.5731606669724
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "b485b672cc01e39529b52802b1ed25c49ff1ca044cfa140132870e7e4ec364c5",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "1042.01",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "113919944",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "113919944",
+        "state": "completed",
+        "wall_seconds": 10.858200334012508
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "386ad7c3f45557f6691b460526b35a5e490c21875df1187729bc24e7103fe074",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "5353.01",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "15682927",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "15682927",
+        "state": "completed",
+        "wall_seconds": 14.417516167042777
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "910071dd52f93a4d5a6546319b3ef7ad5e63d7d68918da3be4421957730022cf",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "5886.01",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "37575651",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "37575651",
+        "state": "completed",
+        "wall_seconds": 9.467080583097413
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "b1cbd03cda5d1980b13bff27248961ef2b496b42fd03370b3ba151f036d517a7",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "568.01",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "84788795",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "84788795",
+        "state": "completed",
+        "wall_seconds": 11.923732957919128
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "bed41e3ec7235a3c893587a546371b295e8d22c4bd39c2e0adbb3c48e4099ebe",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "5446.01",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": true,
+          "alternative": true
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "304025075",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "304025075",
+        "state": "completed",
+        "wall_seconds": 9.962944416096434
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "538c0a445056754810775ad48a6810181faf853802f065d15655f1478e9dfeaa",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "2951.01",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "233684293",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "233684293",
+        "state": "completed",
+        "wall_seconds": 14.521962624974549
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "9663124efe5d0c0ab9941cc2959c9875ed1c3cae3e3b1145ab02809847441c92",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "1791.01",
+          "label": "negative",
+          "coverage_eligible": false,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "74197917",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "74197917",
+        "state": "completed",
+        "wall_seconds": 10.566521832952276
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "9105eba9671a12485fc3a6f23845ad2427917f1dff5e72104559f45691a49aad",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "4261.01",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "219239945",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "219239945",
+        "state": "completed",
+        "wall_seconds": 26.568981874966994
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "dfdb5464b918bda56d61e6b110d8647f2368e1ef8bc522fe9ca4cb1cb09c0e8f",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "701.01",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "284925600",
+      "cohort": "eb",
+      "execution": {
+        "tic": "284925600",
+        "state": "completed",
+        "wall_seconds": 12.565179875004105
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "6deda843f1fa71d152b0587fc4526abc21def9c58e09130b7f58fbc94fec06e6",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "EB:284925600:1",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "314294022",
+      "cohort": "eb",
+      "execution": {
+        "tic": "314294022",
+        "state": "completed",
+        "wall_seconds": 14.279371124925092
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "e718080bfdb033e4d28105704bfdd4e0e740e8f3d459698e7ae33e19a6f3dca9",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "EB:314294022:1",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "317191077",
+      "cohort": "eb",
+      "execution": {
+        "tic": "317191077",
+        "state": "completed",
+        "wall_seconds": 9.0125103329774
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "5509b2edd72db1ada8cd2a4913a3ca813fd62eff5f8d005bea6e20a876d69aa0",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "EB:317191077:1",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "238742795",
+      "cohort": "eb",
+      "execution": {
+        "tic": "238742795",
+        "state": "completed",
+        "wall_seconds": 8.412002500030212
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "c9f4ab68fe21e0df623ab82d9dffadcafd29343b18af1909c7cf321a9a1fc3eb",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "EB:238742795:1",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "167717848",
+      "cohort": "eb",
+      "execution": {
+        "tic": "167717848",
+        "state": "completed",
+        "wall_seconds": 11.172944250050932
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "f37a1f0a2bdf8cda59a04bc5b581620a1810a0bdbc1e702c394c13c14438536c",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "EB:167717848:1",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "347552724",
+      "cohort": "eb",
+      "execution": {
+        "tic": "347552724",
+        "state": "completed",
+        "wall_seconds": 12.423821875010617
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "d0180854cc74121b2ee54df17564fe0ff9ade906a78b03e797e6c16b705e3cb2",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "EB:347552724:1",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "24194061",
+      "cohort": "eb",
+      "execution": {
+        "tic": "24194061",
+        "state": "completed",
+        "wall_seconds": 15.084197374992073
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "97a18e34909d8d827e96ea091301717887b7c4b165a8ddef1c16404786ebb3be",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "EB:24194061:1",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "165470014",
+      "cohort": "eb",
+      "execution": {
+        "tic": "165470014",
+        "state": "completed",
+        "wall_seconds": 10.994254040997475
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "5967d4f52d9cf0d9d9101c6f037ec636a98b62acf704aed834b766645f5a700a",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "EB:165470014:1",
+          "label": "negative",
+          "coverage_eligible": false,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "407594410",
+      "cohort": "eb",
+      "execution": {
+        "tic": "407594410",
+        "state": "completed",
+        "wall_seconds": 9.478608582983725
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "71afd2589570094ff12f4b86d0e665c38c7f51871152662f9a350766f8e9f3e7",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "EB:407594410:1",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "294206429",
+      "cohort": "eb",
+      "execution": {
+        "tic": "294206429",
+        "state": "completed",
+        "wall_seconds": 14.087853000033647
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "805fdaa077203804f981c51e2553a9fd36bf4e9ad0ff10d96ef4681ec582fd20",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "EB:294206429:1",
+          "label": "negative",
+          "coverage_eligible": false,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "144194304",
+      "cohort": "eb",
+      "execution": {
+        "tic": "144194304",
+        "state": "completed",
+        "wall_seconds": 12.690722416969948
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "b74c1f225c47e58ea7cc5bb38e5f908acda4362832f392b859449d7653e835f3",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "EB:144194304:1",
+          "label": "negative",
+          "coverage_eligible": false,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "453152562",
+      "cohort": "eb",
+      "execution": {
+        "tic": "453152562",
+        "state": "completed",
+        "wall_seconds": 11.265301915933378
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "4328cd1b03ce9d84727bc7abf6fc6e16a5167bb28fdd7d1fe14efa0b6392ad82",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "EB:453152562:1",
+          "label": "negative",
+          "coverage_eligible": false,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "232527356",
+      "cohort": "eb",
+      "execution": {
+        "tic": "232527356",
+        "state": "completed",
+        "wall_seconds": 11.178850915981457
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "a25aaea06b4c77d687d217ee1b202ce93a0e30484409a781f2d7d1123a588251",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "EB:232527356:1",
+          "label": "negative",
+          "coverage_eligible": false,
+          "detected": false,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "248403190",
+      "cohort": "eb",
+      "execution": {
+        "tic": "248403190",
+        "state": "completed",
+        "wall_seconds": 13.579703833907843
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "5b9091d3f1f633ff0229c3f4439b65a24a0de74bd3c70857801defb860957490",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "EB:248403190:1",
+          "label": "negative",
+          "coverage_eligible": true,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "367681735",
+      "cohort": "eb",
+      "execution": {
+        "tic": "367681735",
+        "state": "completed",
+        "wall_seconds": 12.611215749988332
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "2d21cdbf996d7ff312ab224bd67a3f4af182958c914bd2b813c107036276ee90",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "EB:367681735:1",
+          "label": "negative",
+          "coverage_eligible": false,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    },
+    {
+      "tic": "468293391",
+      "cohort": "eb",
+      "execution": {
+        "tic": "468293391",
+        "state": "completed",
+        "wall_seconds": 13.84062970802188
+      },
+      "result_present": true,
+      "planned_reference_count": 1,
+      "result_sha256": "6cdb364ee94ac9a215486502c3406aed0594f2fa821c60a395b47d051fff1fec",
+      "state": "complete",
+      "error": null,
+      "references": [
+        {
+          "identity": "EB:468293391:1",
+          "label": "negative",
+          "coverage_eligible": false,
+          "detected": true,
+          "baseline": false,
+          "alternative": false
+        }
+      ],
+      "added_alert_ranks": [],
+      "removed_alert_ranks": [],
+      "proposed_rescues": 0,
+      "passed_rescues": 0,
+      "guard_failures": 0
+    }
+  ],
+  "limitations": "Historically exposed prospective regression panel; not independent population accuracy. Negative primary/alias matches do not include all secondary eclipses. Unmatched alerts remain unlabelled. Zero rescue proposals is uninformative about rescue safety."
+}
