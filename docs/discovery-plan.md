@@ -201,5 +201,10 @@ candidate timing.
   period). Flagged signals are category 2, so automatic admissions reach them only through
   the exploration turn. The top untagged signal had been EBLM J1201-36, a published
   F+M eclipsing binary. Rates on matched TOIs are in [second-look.md](second-look.md).
+- Investigations list (27 Oct): it opens on Yours (private investigations plus shared ones
+  the account requested) with Automatic separate (`scope=mine|automatic`). This landed
+  inside `c0c498b`, whose message describes only the cancellation change: that commit
+  picked up the Clearable session's staged files from the shared git index. To avoid
+  this, commit with explicit paths (`git commit -m … -- <paths>`) while others work.
 - Rubin: the RSP token is not on the server yet. The user has to run the command
   themselves.
