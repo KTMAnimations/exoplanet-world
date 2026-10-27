@@ -1,0 +1,306 @@
+{
+  "scope": "Development diagnostic at known injected timing; not blind detection or accuracy evidence",
+  "results": [
+    {
+      "case": "255631110-61-injection-3",
+      "input_sha256": "a333c41680791a6576b6f39c63b63ff4a49c5ffe8913d8364644dd3d17530f60",
+      "truth": {
+        "period_days": 2.2304762689549946,
+        "epoch_btjd": 2965.0970604511563,
+        "duration_hours": 1.0393357899936306,
+        "nominal_depth_ppm": 7314.496941365728,
+        "radius_ratio": 0.08552483230831691,
+        "impact_parameter": 0.22003345040591402,
+        "a_over_rstar": 17.439599068385327,
+        "planet_radius_earth": 2.319093876599911,
+        "injection_geometry_version": 2,
+        "limb_darkening": [
+          0.1606,
+          0.4974
+        ],
+        "supersamples": 7,
+        "exposure_days": 0.0013888739049434662,
+        "stellar_density_consistent": true
+      },
+      "cadences": 15301,
+      "in_transit_cadences": 301,
+      "max_injected_depth_ppm": 8430.367665164473,
+      "baseline_p05_p95": [
+        0.8609209343443182,
+        1.1413704629370247
+      ],
+      "formal_error_median_ppm": 90470.04016362697,
+      "native_flattened_in_minus_out_ppm": 16209.04625653008,
+      "template_white_noise_snr_diagnostic_only": 1.4256749212340047
+    },
+    {
+      "case": "255631110-61-injection-4",
+      "input_sha256": "a333c41680791a6576b6f39c63b63ff4a49c5ffe8913d8364644dd3d17530f60",
+      "truth": {
+        "period_days": 1.1084278905837288,
+        "epoch_btjd": 2965.0078744130174,
+        "duration_hours": 0.8702572230899619,
+        "nominal_depth_ppm": 16184.545174205052,
+        "radius_ratio": 0.12721849383719747,
+        "impact_parameter": 0.10346177357810382,
+        "a_over_rstar": 10.941488002881172,
+        "planet_radius_earth": 3.4496604329432596,
+        "injection_geometry_version": 2,
+        "limb_darkening": [
+          0.1606,
+          0.4974
+        ],
+        "supersamples": 7,
+        "exposure_days": 0.0013888739049434662,
+        "stellar_density_consistent": true
+      },
+      "cadences": 15301,
+      "in_transit_cadences": 493,
+      "max_injected_depth_ppm": 18710.319641770613,
+      "baseline_p05_p95": [
+        0.8609209343443182,
+        1.1413704629370247
+      ],
+      "formal_error_median_ppm": 90470.04016362697,
+      "native_flattened_in_minus_out_ppm": 21817.50457727094,
+      "template_white_noise_snr_diagnostic_only": 3.920635650056087
+    },
+    {
+      "case": "255631110-61-injection-5",
+      "input_sha256": "a333c41680791a6576b6f39c63b63ff4a49c5ffe8913d8364644dd3d17530f60",
+      "truth": {
+        "period_days": 6.96228951570082,
+        "epoch_btjd": 2967.130790179736,
+        "duration_hours": 1.6455775260070413,
+        "nominal_depth_ppm": 40537.618755711286,
+        "radius_ratio": 0.2013395608312268,
+        "impact_parameter": 0.34011424684809805,
+        "a_over_rstar": 37.24827322331923,
+        "planet_radius_earth": 5.45952947277053,
+        "injection_geometry_version": 2,
+        "limb_darkening": [
+          0.1606,
+          0.4974
+        ],
+        "supersamples": 7,
+        "exposure_days": 0.0013888739049434662,
+        "stellar_density_consistent": true
+      },
+      "cadences": 15301,
+      "in_transit_cadences": 149,
+      "max_injected_depth_ppm": 46251.116679612125,
+      "baseline_p05_p95": [
+        0.8609209343443182,
+        1.1413704629370247
+      ],
+      "formal_error_median_ppm": 90470.04016362697,
+      "native_flattened_in_minus_out_ppm": 31171.616076309027,
+      "template_white_noise_snr_diagnostic_only": 5.050258623186046
+    },
+    {
+      "case": "255631110-61-injection-6",
+      "input_sha256": "a333c41680791a6576b6f39c63b63ff4a49c5ffe8913d8364644dd3d17530f60",
+      "truth": {
+        "period_days": 12.474434332163355,
+        "epoch_btjd": 2967.216668727696,
+        "duration_hours": 1.7887609424373063,
+        "nominal_depth_ppm": 78960.8819963094,
+        "radius_ratio": 0.2809997900289418,
+        "impact_parameter": 0.7599523923022747,
+        "a_over_rstar": 54.948013870223974,
+        "planet_radius_earth": 7.619598598366479,
+        "injection_geometry_version": 2,
+        "limb_darkening": [
+          0.1606,
+          0.4974
+        ],
+        "supersamples": 7,
+        "exposure_days": 0.0013888739049434662,
+        "stellar_density_consistent": true
+      },
+      "cadences": 15301,
+      "in_transit_cadences": 108,
+      "max_injected_depth_ppm": 74037.99947389467,
+      "baseline_p05_p95": [
+        0.8609209343443182,
+        1.1413704629370247
+      ],
+      "formal_error_median_ppm": 90470.04016362697,
+      "native_flattened_in_minus_out_ppm": 49109.18750158177,
+      "template_white_noise_snr_diagnostic_only": 5.647169146878149
+    },
+    {
+      "case": "255631110-61-injection-7",
+      "input_sha256": "a333c41680791a6576b6f39c63b63ff4a49c5ffe8913d8364644dd3d17530f60",
+      "truth": {
+        "period_days": 1.1285282236761187,
+        "epoch_btjd": 2965.139244240593,
+        "duration_hours": 1.1271855900748464,
+        "nominal_depth_ppm": 198280.47396044468,
+        "radius_ratio": 0.4452869568721328,
+        "impact_parameter": 0.06926031056793834,
+        "a_over_rstar": 11.073367372277357,
+        "planet_radius_earth": 12.074414262389032,
+        "injection_geometry_version": 2,
+        "limb_darkening": [
+          0.1606,
+          0.4974
+        ],
+        "supersamples": 7,
+        "exposure_days": 0.0013888739049434662,
+        "stellar_density_consistent": true
+      },
+      "cadences": 15301,
+      "in_transit_cadences": 642,
+      "max_injected_depth_ppm": 227115.81730152675,
+      "baseline_p05_p95": [
+        0.8609209343443182,
+        1.1413704629370247
+      ],
+      "formal_error_median_ppm": 90470.04016362697,
+      "native_flattened_in_minus_out_ppm": 155441.86106858248,
+      "template_white_noise_snr_diagnostic_only": 45.49456249191293
+    },
+    {
+      "case": "294099075-98-injection-4",
+      "input_sha256": "0131ff1747c939834d0520eef3859dbca947087e95615d59e34d8641afa7dd2a",
+      "truth": {
+        "period_days": 2.7970076726343844,
+        "epoch_btjd": 3988.771081221792,
+        "duration_hours": 0.9362621827866537,
+        "nominal_depth_ppm": 8413.983374727723,
+        "radius_ratio": 0.09172776774089579,
+        "impact_parameter": 0.8361857569787823,
+        "a_over_rstar": 16.04582163839809,
+        "planet_radius_earth": 3.696683016328681,
+        "injection_geometry_version": 2,
+        "limb_darkening": [
+          0.1606,
+          0.4974
+        ],
+        "supersamples": 7,
+        "exposure_days": 0.0013889130204916,
+        "stellar_density_consistent": true
+      },
+      "cadences": 27276,
+      "in_transit_cadences": 449,
+      "max_injected_depth_ppm": 7969.881925735889,
+      "baseline_p05_p95": [
+        0.8504162874447279,
+        1.1474982355373005
+      ],
+      "formal_error_median_ppm": 90432.67061843435,
+      "native_flattened_in_minus_out_ppm": -5333.742973963828,
+      "template_white_noise_snr_diagnostic_only": 1.4112203134117562
+    },
+    {
+      "case": "294099075-98-injection-5",
+      "input_sha256": "0131ff1747c939834d0520eef3859dbca947087e95615d59e34d8641afa7dd2a",
+      "truth": {
+        "period_days": 1.3730847003234452,
+        "epoch_btjd": 3988.8681228319574,
+        "duration_hours": 1.1731799841543347,
+        "nominal_depth_ppm": 13564.550206396238,
+        "radius_ratio": 0.11646694898723946,
+        "impact_parameter": 0.06733019812400019,
+        "a_over_rstar": 9.985375640145211,
+        "planet_radius_earth": 4.693686578102509,
+        "injection_geometry_version": 2,
+        "limb_darkening": [
+          0.1606,
+          0.4974
+        ],
+        "supersamples": 7,
+        "exposure_days": 0.0013889130204916,
+        "stellar_density_consistent": true
+      },
+      "cadences": 27276,
+      "in_transit_cadences": 950,
+      "max_injected_depth_ppm": 15692.238972151774,
+      "baseline_p05_p95": [
+        0.8504162874447279,
+        1.1474982355373005
+      ],
+      "formal_error_median_ppm": 90432.67061843435,
+      "native_flattened_in_minus_out_ppm": 9367.179210133525,
+      "template_white_noise_snr_diagnostic_only": 4.56399870817293
+    },
+    {
+      "case": "294099075-98-injection-6",
+      "input_sha256": "0131ff1747c939834d0520eef3859dbca947087e95615d59e34d8641afa7dd2a",
+      "truth": {
+        "period_days": 6.803996370977233,
+        "epoch_btjd": 3994.173845634076,
+        "duration_hours": 1.6018770440244134,
+        "nominal_depth_ppm": 38015.93255525859,
+        "radius_ratio": 0.1949767487554826,
+        "impact_parameter": 0.7929792451884938,
+        "a_over_rstar": 29.022995696559292,
+        "planet_radius_earth": 7.857677707140264,
+        "injection_geometry_version": 2,
+        "limb_darkening": [
+          0.1606,
+          0.4974
+        ],
+        "supersamples": 7,
+        "exposure_days": 0.0013889130204916,
+        "stellar_density_consistent": true
+      },
+      "cadences": 27276,
+      "in_transit_cadences": 289,
+      "max_injected_depth_ppm": 36628.365933017216,
+      "baseline_p05_p95": [
+        0.8504162874447279,
+        1.1474982355373005
+      ],
+      "formal_error_median_ppm": 90432.67061843435,
+      "native_flattened_in_minus_out_ppm": 26957.57122055753,
+      "template_white_noise_snr_diagnostic_only": 4.624507307604136
+    },
+    {
+      "case": "294099075-98-injection-7",
+      "input_sha256": "0131ff1747c939834d0520eef3859dbca947087e95615d59e34d8641afa7dd2a",
+      "truth": {
+        "period_days": 7.600356599113824,
+        "epoch_btjd": 3994.7551420464883,
+        "duration_hours": 2.220313415288689,
+        "nominal_depth_ppm": 110120.52041271875,
+        "radius_ratio": 0.331844120654139,
+        "impact_parameter": 0.5893917076787268,
+        "a_over_rstar": 31.24559755831575,
+        "planet_radius_earth": 13.373513333016177,
+        "injection_geometry_version": 2,
+        "limb_darkening": [
+          0.1606,
+          0.4974
+        ],
+        "supersamples": 7,
+        "exposure_days": 0.0013889130204916,
+        "stellar_density_consistent": true
+      },
+      "cadences": 27276,
+      "in_transit_cadences": 269,
+      "max_injected_depth_ppm": 117803.17719799027,
+      "baseline_p05_p95": [
+        0.8504162874447279,
+        1.1474982355373005
+      ],
+      "formal_error_median_ppm": 90432.67061843435,
+      "native_flattened_in_minus_out_ppm": 77466.31024674178,
+      "template_white_noise_snr_diagnostic_only": 14.76745098267345
+    }
+  ],
+  "method": "Verify frozen FITS SHA256; load_curve QUALITY==0; reproduce benchmark-discovery-quality.inject with frozen case seed and stellar inputs; assert archived injected period; compute sqrt(sum((injected fractional template / normalized cadence error)^2)). This uses known timing and diagonal errors, not blind recovery or correlated-noise significance.",
+  "fits_checks": {
+    "255631110-61": {
+      "tess_magnitude": 15.86620045,
+      "normalized_fits_error": 0.09047003835439682,
+      "difference_scatter": 0.08305341158409033
+    },
+    "294099075-98": {
+      "tess_magnitude": 16.01440048,
+      "normalized_fits_error": 0.09043266624212265,
+      "difference_scatter": 0.08743111823491843
+    }
+  }
+}

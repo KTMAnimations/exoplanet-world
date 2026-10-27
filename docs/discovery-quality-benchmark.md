@@ -166,3 +166,27 @@ This breakdown directs the next bounded experiment toward candidate generation:
 changing a review threshold alone cannot recover the 95 injected signals absent
 from the saved pool. Any modification still needs separate held-out validation;
 the already inspected validation hosts cannot provide that evidence again.
+
+### Deep missed injections: two-host diagnostic
+
+All seven development injections deeper than 5,000 ppm with no matching saved
+hypothesis occur on TIC 255631110 (sector 61) and TIC 294099075 (sector 98).
+The original public FITS files were restored and their frozen hashes verified;
+regenerated injection periods matched the archived truths. The
+[diagnostic receipt](discovery-deep-injection-diagnostic.json) preserves the inputs,
+truths, cadence counts and calculations for these cases plus two deeper controls.
+
+Their normalized FITS uncertainties are approximately 9.05% and 9.04% per cadence;
+measured successive-difference scatter is 8.31% and 8.74%. Thus the uncertainties
+are present in the source products, not introduced by our error-floor fallback.
+The seven missed templates have diagonal-error expected SNRs of 1.41–5.65,
+even using their known injected timing. Their percentage depths alone do not
+establish easy detectability. The two deeper comparison injections yield 45.49
+and 14.77 by the same calculation.
+
+This is a development diagnostic, not detection credit, a calibrated significance,
+or proof that improved extraction cannot help. It does not remove these misses
+from the denominator or establish the cause of every other missed signal. It
+argues against spending a larger candidate-fit budget merely because these seven
+injections have large nominal depths. No production thresholds or search behavior
+were changed by this diagnostic.
