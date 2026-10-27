@@ -4,6 +4,8 @@ docs/reports export-ignore
 # migrations under docs/migrations still ship for operators.
 docs/screenshots export-ignore
 docs/*.md export-ignore
+# The local helper ships this one as its README (scripts/build-local-runner.mjs).
+docs/local-execution.md -export-ignore
 # Discovery benchmark receipts/replay bundles remain in Git, not runtime releases.
 docs/discovery-*.tar.gz export-ignore
 docs/discovery-*.json export-ignore
