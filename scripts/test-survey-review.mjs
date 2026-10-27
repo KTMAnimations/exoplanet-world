@@ -21,7 +21,7 @@ function load(calls = []) {
     "@/lib/discovery-client": { discoveryApi: async (path, method = "GET", data) => { calls.push({ path, method, data }); return path === "investigations" ? { id: "inv-1" } : {}; }, discoveryErrorText: String },
     "@/lib/discovery": discoveryLib, "@/lib/second-look": secondLookLib, "@/lib/review-curve": curveLib, "@/lib/investigations": {},
     "./field-guide": { FieldGuide: () => null, FieldGuideButton: () => null, useFieldGuide: () => [false, () => {}] },
-    "./second-look-review": { CurvePlots: () => React.createElement("div", null, "panels") },
+    "./second-look-review": { CurvePlots: () => React.createElement("div", null, "panels"), CatalogLine: () => React.createElement("p", null, "catalogued") },
     "./discovery.module.css": { __esModule: true, default: classes }, "./second-look.module.css": { __esModule: true, default: classes },
   };
   const source = ts.transpileModule(readFileSync(new URL("../src/components/survey-review.tsx", import.meta.url), "utf8"), {
@@ -75,6 +75,7 @@ test("the survey review shows the same panels, flags and keys as Second look", (
   const ready = renderToStaticMarkup(React.createElement(SurveySignalReview, { ...base, row: row(), curve: { state: "ready", measured, events: [] } }));
   assert.match(ready, /<strong>Against a planet<\/strong> · Dip at phase 0\.5 \(12σ\)/);
   assert.match(ready, />panels</);
+  assert.match(ready, />catalogued</, "Catalogued variables show as on Second look");
   const menu = renderToStaticMarkup(React.createElement(SurveySignalReview, { ...base, dismissing: true, row: row(), curve: null }));
   assert.match(menu, /Eclipsing binary<kbd>1<\/kbd>.*Nearby source<kbd>2<\/kbd>.*Systematics<kbd>3<\/kbd>.*Variability<kbd>4<\/kbd>.*Other<kbd>5<\/kbd>/s);
 });

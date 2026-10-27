@@ -8,7 +8,7 @@ import { secondLookDepth, secondLookFlags, secondLookReasons } from "@/lib/secon
 import { parseCurve, type CurveState } from "@/lib/review-curve";
 import type { Investigation } from "@/lib/investigations";
 import { FieldGuide, FieldGuideButton, useFieldGuide } from "./field-guide";
-import { CurvePlots } from "./second-look-review";
+import { CatalogLine, CurvePlots } from "./second-look-review";
 import styles from "./discovery.module.css";
 import local from "./second-look.module.css";
 
@@ -168,6 +168,7 @@ export function SurveySignalReview({ row, curve, busy, dismissing, first, onDeci
         <p className={local.facts}>Survey: {signal.period_days.toFixed(4)} d · {secondLookDepth(signal.depth_ppm)} · {signal.transits} transit{signal.transits === 1 ? "" : "s"} · sector {entry.sector}</p>
         {reason && <p className={local.reviewTags}>{reason}</p>}
         {(flags.length > 0 || curve?.state === "ready") && <p className={local.flags}>{flags.length ? <><strong>Against a planet</strong> · {flags.join(" · ")}</> : "No flags against a planet."}</p>}
+        <CatalogLine curve={curve} />
       </div>
       <span className={local.links}><Link href={searchLink(row)}>Search details <ArrowUpRight size={13} /></Link>
         <a href={`https://exofop.ipac.caltech.edu/tess/target.php?id=${signal.tic}`} target="_blank" rel="noreferrer">ExoFOP <ArrowUpRight size={13} /></a></span>

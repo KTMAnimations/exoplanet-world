@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
-import { secondLookDepth, secondLookFlag, secondLookFlags, secondLookValidation } from "../src/lib/second-look.ts";
+import { secondLookDepth, secondLookFlag, secondLookFlags, secondLookValidation, variableKind, variableText } from "../src/lib/second-look.ts";
 import * as curveLib from "../src/lib/review-curve.ts";
 import * as fieldGuideLib from "../src/lib/field-guide.ts";
 import * as secondLookGuideLib from "../src/lib/second-look-guide.ts";
@@ -21,7 +21,7 @@ function load(file, extra = {}) {
     react: React, "react/jsx-runtime": require("react/jsx-runtime"), "lucide-react": require("lucide-react"),
     "next/link": { __esModule: true, default: ({ href, children, ...props }) => React.createElement("a", { href, ...props }, children) },
     "@/lib/discovery-client": { discoveryApi: async () => { throw new Error("no network in tests"); }, discoveryErrorText: String },
-    "@/lib/second-look": { secondLookDepth, secondLookFlag, secondLookFlags, secondLookValidation, secondLookReasons: { "eclipsing-binary": "Eclipsing binary", systematics: "Systematics", other: "Other" } },
+    "@/lib/second-look": { secondLookDepth, secondLookFlag, secondLookFlags, secondLookValidation, variableText, secondLookReasons: { "eclipsing-binary": "Eclipsing binary", systematics: "Systematics", other: "Other" } },
     "@/lib/review-curve": curveLib,
     "./discovery.module.css": { __esModule: true, default: classes }, "./second-look.module.css": { __esModule: true, default: classes },
     "./field-guide.module.css": { __esModule: true, default: classes },
@@ -195,6 +195,19 @@ test("review shows SPOC facts, keys beside each decision and the curve state", (
   assert.deepEqual(secondLookFlags([], new Map(), many), [], "Two outliers among 100 transits are not a pattern");
   assert.deepEqual(secondLookFlags([], new Map(), measured({ snr: -27, secondary_sigma: -20 })), ["No clear dip in this light curve", "Brighter at phase 0.5 (20σ)"]);
   assert.deepEqual(secondLookFlags([], new Map(), measured({ snr: null, transits: 0, secondary_sigma: null })), ["No measurable transits in this light curve"]);
+  const variable = (changes = {}) => ({ catalog: "VSX", name: "V690 Pup", type: "EA", period_days: 2.4496, separation_arcsec: .8, period_ratio: 1, binary: true, exoplanet: false, url: "https://vizier.test", ...changes });
+  const catalogued = { ...measured({}), variables: { status: "checked", variables: [variable(), variable({ catalog: "Gaia DR3", name: "Gaia DR3 42", type: "EB", separation_arcsec: 36.4, period_ratio: 2 }),
+    variable({ name: "ASASSN-V J1", catalog: "ASAS-SN", type: "ROT", binary: false, period_ratio: null })] } };
+  assert.deepEqual(secondLookFlags([], new Map(), catalogued), ["Catalogued binary at this period: V690 Pup", "Catalogued binary 36″ away at 2× this period: Gaia DR3 42"],
+    "A binary at the period on the star or a neighbour argues against a planet; other variables are context");
+  assert.deepEqual(["EA", "EW", "ELL", "EP", "ROT", "BY", "RRAB", "DSCT", "SR", "XYZ", ""].map(type => variableKind({ catalog: "VSX", type })),
+    ["eclipsing binary", "eclipsing binary", "ellipsoidal binary", "exoplanet transit", "spotted, rotating star", "spotted, rotating star", "RR Lyrae pulsator", "pulsating star", "long-period variable", "XYZ variable", "variable"]);
+  assert.equal(variableText(variable({ separation_arcsec: 36.4 })), "V690 Pup (VSX: eclipsing binary, 2.4496 d, 36″ away)");
+  const listed = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("145338612"), curve: curve({ variables: catalogued.variables }) }));
+  assert.match(listed, /Catalogued · V690 Pup \(VSX: eclipsing binary, 2\.4496 d\) · Gaia DR3 42 \(Gaia DR3: eclipsing binary, 2\.4496 d, 36″ away\) · ASASSN-V J1/);
+  const none = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101"), curve: curve({ variables: { status: "checked", variables: [] } }) }));
+  assert.match(none, /No catalogued variable star within 2\.5′\./);
+  assert.doesNotMatch(ready, /Catalogued|catalogued variable/, "Curves built before the lookup say nothing");
   const noisy = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101"), curve: curve({ measured: { ...curve().measured, snr: 8, red_noise: 6.43 } }) }));
   assert.match(noisy, /SNR 8 · β 6\.4/);
   assert.match(ready, /0\.8σ apart/);

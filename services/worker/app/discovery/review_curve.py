@@ -20,7 +20,7 @@ import numpy as np
 from . import second_look
 from .archive import ArchiveError, atomic_json
 
-VERSION = 'second-look-curve-2'
+VERSION = 'second-look-curve-3'  # 3 adds catalogued variable stars
 SECTORS = 6
 POINTS = 2500
 TIMELINE_POINTS = 3000
@@ -78,6 +78,26 @@ def _cached(item):
     return {'state': 'building'}
 
 
+class _Unsaved:
+    """Review curves keep the catalogue answer, not the archive responses investigations retain."""
+    def save(self, *args, **kwargs):
+        pass
+
+
+def variables(item):
+    """Catalogued variable stars within 2.5′, from the investigations' archive checks.
+
+    A catalogue outage reports itself; it never fails the light curve."""
+    from .archive_checks import known_variables
+    try:
+        position = second_look.positions([item['tic']]).get(item['tic'])
+        if not position or not item.get('period_days'):
+            return {'status': 'unavailable', 'variables': [], 'failures': [{'catalog': 'all', 'error': 'No TIC position or period.'}]}
+        return known_variables({'ra': position[0], 'dec': position[1]}, item['period_days'], _Unsaved())
+    except (ArchiveError, OSError, ValueError) as exc:
+        return {'status': 'unavailable', 'variables': [], 'failures': [{'catalog': 'all', 'error': str(exc)}]}
+
+
 def _build(item):
     try:
         try:
@@ -87,6 +107,7 @@ def _build(item):
         except Exception:  # A background failure must still reach the reviewer.
             log.exception('Second look curve failed for %s', item['id'])
             result = {'state': 'failed', 'error': 'The light curve could not be built. Retry later.'}
+        result['variables'] = variables(item)
         path = _path(item['id'])
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_json(path, {**result, 'version': VERSION, 'signal': item['id'], 'built_at': time.time()})

@@ -154,7 +154,18 @@ significances are divided by β and use the survey's 3σ:
   missing transits cause that mismatch.
 - "Odd and even depths differ", "Dip at phase 0.5" and "Brighter at phase 0.5". A
   brightening is how a wave looks.
+- "Catalogued binary at this period" for a catalogued eclipsing or ellipsoidal binary
+  at the signal's period or ½, 2 or 3 times it. A binary over 5″ away also gives its
+  distance, which points to a nearby source.
 - Every SPOC flag or hide tag, with the threshold it tripped.
+
+"Catalogued" lists up to three variable stars within 2.5′, nearest period matches
+first, in plain words (for example "V690 Pup (VSX: eclipsing binary, 2.4496 d)").
+The list comes from `known_variables`, the investigations' query of VSX, ASAS-SN,
+ZTF and Gaia DR3 eclipsing binaries. The background curve build runs it at the TIC
+position (`review_curve.variables`), so Survey reviews get it too. A catalogue
+outage shows as unavailable and never fails the curve. Curves from before
+`second-look-curve-3` rebuild when opened.
 
 "No flags against a planet" appears once the curve is measured and nothing argues
 against it. TESS does not publish why it passed over a TCE, so these are the

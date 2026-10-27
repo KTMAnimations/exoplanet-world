@@ -138,6 +138,12 @@ class MeasureTests(unittest.TestCase):
 
 
 class BackgroundTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        lookup = patch.object(rc, 'variables', return_value={'status': 'checked', 'variables': [], 'failures': []})
+        lookup.start()
+        self.addCleanup(lookup.stop)
+
     def wait(self, identifier):
         for _ in range(200):
             result = rc.get(self.owner, identifier)
@@ -229,6 +235,20 @@ class CursorTests(Fixture):
         self.assertEqual([i['id'] for i in self.items(after=queue[0])], queue[1:], 'A decided cursor still marks its place')
         self.assertEqual([i['id'] for i in self.items(after='00000000-0000-4000-8000-000000000000')], queue[1:],
                          'An unknown cursor starts from the beginning')
+
+
+class VariableTests(Fixture):
+    def test_catalogued_variables_come_from_the_investigation_checks(self):
+        item = {'id': 'x', 'tic': '123', 'period_days': 2.45}
+        found = {'status': 'checked', 'variables': [{'catalog': 'VSX', 'name': 'V690 Pup', 'type': 'EA', 'period_ratio': 1, 'binary': True}], 'failures': []}
+        with patch.object(sl, 'positions', return_value={'123': [122.59, -35.77]}), \
+                patch('app.discovery.archive_checks.known_variables', return_value=found) as known:
+            self.assertEqual(rc.variables(item), found)
+        self.assertEqual(known.call_args.args[:2], ({'ra': 122.59, 'dec': -35.77}, 2.45))
+        with patch.object(sl, 'positions', return_value={'123': None}):
+            self.assertEqual(rc.variables(item)['status'], 'unavailable', 'No TIC position: nothing to look up')
+        with patch.object(sl, 'positions', side_effect=ArchiveError('MAST is down')):
+            self.assertEqual(rc.variables(item)['failures'][0]['error'], 'MAST is down', 'An outage is reported, not raised')
 
 
 if __name__ == '__main__':
