@@ -79,9 +79,24 @@ and reference without refreshing archive metadata; `--limit` does not subset a
 frozen manifest. Use `--prepare-only` first. The harness rejects duplicate hosts,
 missing reference signals, incompatible partitions/sector limits, and changed
 resume settings before overwriting the experiment's saved host manifest.
-This freezes product identities, not the bytes served later by the archive:
-compare recorded input SHA-256 values against the original outcomes before
-claiming a paired comparison. Reused roster hosts are regression evidence, not
+This alone freezes product identities, not the bytes served later by the archive.
+Before a paired run, create a byte-pinned manifest:
+
+```sh
+python scripts/freeze-discovery-catalog-inputs.py \
+  --hosts /path/to/original-hosts.json \
+  --outcomes /path/to/original-outcomes.jsonl \
+  --output /tmp/pinned-hosts.json
+```
+
+Pass that output as `--hosts-manifest`. The runner rejects missing historical
+hashes before downloading and changed bytes before loading the light curve.
+Missing input identities stay in the full host manifest and become explicit
+failed cases, never silently excluded or replaced. The sidecar receipt hashes
+the source manifest, outcome stream and pinned output. The October 27 audit
+found byte identities for 7,822 of 7,826 historical hosts; the other four had
+failed before input recording. This is input availability, not recovery accuracy.
+Reused roster hosts are regression evidence, not
 a fresh independent test, even if their old partition says `sealed-test`.
 
 `benchmark-discovery-controls.py` selects a separate background cohort before

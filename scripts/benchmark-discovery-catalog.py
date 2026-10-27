@@ -223,6 +223,18 @@ def initialize(source, root, name='baseline', review_policy='native'):
     sys.path.insert(0, str(Path(source) / 'services/worker'))
 
 
+def download_frozen(root, product, host):
+    expected = None
+    if 'input_sha256' in host:
+        expected = host['input_sha256'].get(product['dataURL'])
+        if not expected:
+            raise ValueError('Frozen historical input hash unavailable for ' + product['dataURL'])
+    item = download(root, product)
+    if expected is not None and item['sha256'] != expected:
+        raise ValueError('Frozen historical input bytes changed for ' + product['dataURL'])
+    return item
+
+
 def run_host(host, root):
     import csv
     import numpy as np
@@ -241,7 +253,7 @@ def run_host(host, root):
             raise ValueError('No supported public light curve found for this host.')
         inputs, curves = [], []
         for product in host['products']:
-            item = download(root, product)
+            item = download_frozen(root, product, host)
             inputs.append(item)
             curves.append(science.load_curve(Path(item['path']), item['product'], host['tic']))
         record['inputs'] = inputs

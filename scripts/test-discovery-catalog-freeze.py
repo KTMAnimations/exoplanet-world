@@ -9,6 +9,9 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location('catalog', Path(__file__).with_name('benchmark-discovery-catalog.py'))
 catalog = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(catalog)
+spec = importlib.util.spec_from_file_location('pin', Path(__file__).with_name('freeze-discovery-catalog-inputs.py'))
+pin = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pin)
 
 
 class FrozenManifestTests(unittest.TestCase):
@@ -56,6 +59,35 @@ class FrozenManifestTests(unittest.TestCase):
         catalog.write(self.manifest, self.hosts * 2)
         with self.assertRaisesRegex(ValueError, 'duplicate TICs'):
             self.prepare()
+
+    def test_missing_hash_prevents_download(self):
+        with patch.object(catalog, 'download') as download:
+            with self.assertRaisesRegex(ValueError, 'hash unavailable'):
+                catalog.download_frozen(self.root, {'dataURL': 'fixture'}, {'input_sha256': {}})
+            download.assert_not_called()
+
+    def test_reprocessed_bytes_are_rejected(self):
+        item = {'sha256': 'b' * 64}
+        with patch.object(catalog, 'download', return_value=item):
+            with self.assertRaisesRegex(ValueError, 'bytes changed'):
+                catalog.download_frozen(self.root, {'dataURL': 'fixture'}, {'input_sha256': {'fixture': 'a' * 64}})
+            self.assertEqual(catalog.download_frozen(self.root, {'dataURL': 'fixture'},
+                             {'input_sha256': {'fixture': 'b' * 64}}), item)
+
+    def test_pinning_keeps_missing_hosts_in_denominator(self):
+        hosts = [{**self.hosts[0], 'products': [{'dataURL': 'fixture'}]},
+                 {**self.hosts[0], 'tic': '456', 'products': [{'dataURL': 'other'}]}]
+        outcomes = self.root / 'outcomes.jsonl'
+        outcomes.write_text(json.dumps({'tic': '123', 'inputs': [{'product': {'dataURL': 'fixture'},
+                                                               'sha256': 'a' * 64}]}) + '\n')
+        frozen, receipt = pin.freeze(hosts, outcomes)
+        self.assertEqual(len(frozen), 2)
+        self.assertEqual(frozen[1]['input_sha256'], {})
+        self.assertEqual(receipt['fully_pinned_hosts'], 1)
+        self.assertEqual(receipt['missing'][0]['tic'], '456')
+        outcomes.write_text(outcomes.read_text() * 2)
+        with self.assertRaisesRegex(ValueError, 'Duplicate outcome'):
+            pin.freeze(hosts, outcomes)
 
 
 if __name__ == '__main__':
