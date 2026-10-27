@@ -16,7 +16,9 @@ from app.discovery.contribution_api import Poll, Submission
 class Manager:
     def __init__(self):
         self.lock, self.stopping = RLock(), Event()
-    def directory(self, owner, job):
+    def directory(self, owner, job, *, restore=True, touch=False):
+        # Match the production manager's archive controls. These assignment
+        # fixtures contain only loose files, so neither option changes the path.
         path = archive.root() / 'shared/jobs' / str(job)
         path.mkdir(parents=True, exist_ok=True)
         return path
