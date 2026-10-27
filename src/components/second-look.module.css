@@ -54,7 +54,7 @@
 .compact:has(.events) { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 2fr); }
 .compact.single { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 2fr); }
 .compact .canvas, .compact .transit .canvas, .compact .timeline .canvas, .compact .events .canvas { flex: none; height: 130px; min-height: 0; }
-@container (max-width: 700px) { .compact { grid-template-columns: repeat(3, minmax(0, 1fr)); } .compact:has(.events) { grid-template-columns: repeat(4, minmax(0, 1fr)); } .compact.single { grid-template-columns: repeat(2, minmax(0, 1fr)); } .compact .timeline { grid-column: 1 / -1; } }
+@container (max-width: 700px) { .compact { grid-template-columns: repeat(3, minmax(0, 1fr)); } .compact:has(.events) { grid-template-columns: repeat(4, minmax(0, 1fr)); } .compact.single { grid-template-columns: repeat(2, minmax(0, 1fr)); } .compact .timeline, .compact:has(.events) .timeline { grid-column: 1 / -1; } }
 .grid { stroke: #e3e8e6; stroke-dasharray: 3 3; }
 .window { fill: var(--green-pale); }
 .raw { fill: #9aa5a0; opacity: .5; }
@@ -102,7 +102,7 @@
 /* Example panels in a narrow guide: two small plots a row, the sector below. */
 @container (max-width: 520px) {
   .compact, .compact.single, .compact:has(.events) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  .compact .timeline, .compact .events { grid-column: 1 / -1; }
+  .compact .timeline, .compact .events, .compact:has(.events) .timeline { grid-column: 1 / -1; }
   .compact .canvas, .compact .transit .canvas, .compact .timeline .canvas, .compact .events .canvas { height: 96px; }
   .compact:not(.single) .transit { grid-row: span 2; }
   .compact:not(.single) .transit .canvas { flex: 1; height: auto; min-height: 96px; }
