@@ -463,3 +463,30 @@ sources. No classification threshold is chosen from these cases.
 The run, including downloading the camera-4/CCD-3 calibration grid once, took
 11.88 seconds. Real positive controls and independently calibrated source
 uncertainty remain necessary before claiming a recovery/false-alert improvement.
+
+### Three predetermined real positive controls
+
+The [positive-control receipt](discovery-prf-positive-controls.json) retains the
+selection plan, complete selection audit, pixel hashes and old/corrected fits.
+Before inspecting pixels, select the first three ascending TIC IDs among frozen
+sector-76 positive inputs whose blind rank-1 hypothesis matches a positive
+reference (period relative tolerance 0.001; modulo epoch within one reference
+duration). Missing downloads are not replaced. All three selected downloads and
+fits succeeded. This deliberately conditions on successful transit recovery and
+cannot measure search completeness; the reused cohort is not fresh validation.
+
+| Frozen positive control | Events | Old offset, pixels | Corrected offset, pixels |
+|---|---:|---:|---:|
+| TIC27318774 / TOI4471.01 | 8 | 0.2156 | 0.2112 |
+| TIC28230919 / TOI1144.01 | 6 | 0.3153 | 0.3071 |
+| TIC141205978 / TOI3862.01 | 10 | 0.0846 | 0.0614 |
+
+All are nearer the target than the two examined false alerts, but three
+positives and two selected negatives do not establish a cutoff or population
+accuracy. The real positive offsets are larger than the matched-model injection
+offsets, reinforcing the need for real-image and registration uncertainty.
+No threshold is selected, and the bounded cutout fitter remains diagnostic.
+The comparison took 24.05 seconds including new camera calibration downloads;
+the three TPF downloads occupied approximately 143 MB, within the local budget.
+The [replay bundle](discovery-prf-positive-replay.tar.gz) includes exact script
+and input/timing manifests. Large FITS inputs remain at the recorded public URLs.

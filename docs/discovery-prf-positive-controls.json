@@ -1,0 +1,566 @@
+{
+  "scope": "Bounded old/new PRF comparison on cached 11x11 TPFs, not production vetting.\n\nUses a cutout-sized bounded fit because the production initializer assumes\n21x21 pixels. No alert thresholds or planet probabilities are evaluated.\n",
+  "observed_only": true,
+  "limitations": "Selected diagnostic inputs, not population validation. When enabled, PRF injections use the corrected fitting model and cannot establish independent completeness; zero-injection controls are retained. Cutout fitter differs from production. No threshold selection.",
+  "script_sha256": "302724eab302a2b31a20f0a00c596e30fce1559bb720610b39a0d354f8f3bdbb",
+  "inputs": [
+    {
+      "tic": "27318774",
+      "url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0076/0000/0000/2731/8774/tess2024058030222-s0076-0000000027318774-0271-s_tp.fits",
+      "path": "runtime/discovery-source-diagnostic-20261027/positives/27318774-pixels.fits",
+      "sha256": "e511f9e82c26441e1c018ca7028f53121f72ba5c06588c5f4ede502dd58b8dd5",
+      "bytes": 47779200
+    },
+    {
+      "tic": "28230919",
+      "url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0076/0000/0000/2823/0919/tess2024058030222-s0076-0000000028230919-0271-s_tp.fits",
+      "path": "runtime/discovery-source-diagnostic-20261027/positives/28230919-pixels.fits",
+      "sha256": "00f210fcdc8e72338b75f6c7eb1551c6840a103a8bc2288e886d1cf88ed2304e",
+      "bytes": 47779200
+    },
+    {
+      "tic": "141205978",
+      "url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0076/0000/0001/4120/5978/tess2024058030222-s0076-0000000141205978-0271-s_tp.fits",
+      "path": "runtime/discovery-source-diagnostic-20261027/positives/141205978-pixels.fits",
+      "sha256": "6cb24ed8f231be87231050a4aedb37f90d03f73b44f50cecfea6f70494138772",
+      "bytes": 47779200
+    }
+  ],
+  "calibration_sha256": {
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row0001-col0045.fits": "acfd1edeac63fe11d58de7521cb896a79208e15a72bc1b81573c8cd71156c14d",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row0001-col0557.fits": "15702f096a4bd522b5eee99113cb7b91ecadbd6e7eb3aaaa2ded8eac69df15a4",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row0001-col1069.fits": "6e385bfc3b721a7aaf1b5f75c4603e5020ef931244db7b4d3fb3b4d7f01b2b37",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row0001-col1580.fits": "e0e8d3a4f77416c8c1ed860fc608fea8ff220c5b7378ba90e5f495e2d4118e05",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row0001-col2092.fits": "88c7296faa2ecf7ebf37e26d115a284fec093d782f1d8bef9e316b9722bb9854",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row0513-col0045.fits": "bcc9672169185c11ff382ffbc1f7284ecdad74bb1c697eb18f04ec887ece7a33",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row0513-col0557.fits": "75244ecb65f4f3d48bcad34152d66f3156de2153facc48e3fc28e4cd05bb8cf4",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row0513-col1069.fits": "c9e03cce46c8d810f0cab75f9da13cd3cf55a9ae81f757c33c44fa6d99af4259",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row0513-col1580.fits": "ef6491b0960ec9829477ec2c9138d611c8d7651b6d371678df74120ca8de2f74",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row0513-col2092.fits": "677af28a9e1220996bdfd4dc0d445fc498b757883596c1d6417c1543f0039f95",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row1025-col0045.fits": "4d8840b683ce27f2d75bb4752e0dd3fce0282653deb20df938862ae6cef546b8",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row1025-col0557.fits": "1fb1ae7b065dd00c3e630ebdc6372455e3fb8e47fafef197755a600ebc5756c1",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row1025-col1069.fits": "a01189f0361311202f8616c31899066710a336ac51f6c2a90bd0fae47ac540a6",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row1025-col1580.fits": "8b4fb1deafaa7e14fc4e31b8af5a3267d1570856dacb2da6b7d18860b222b58b",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row1025-col2092.fits": "f00090f93954c751361dacf50aa7ce5f85d8318dd221fb2ae30621a547f300a4",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row1536-col0045.fits": "fb77edb7b694034165a5a56253a100ee4ae2b0dabb5e5d85eeb402147ba68253",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row1536-col0557.fits": "b1ed10df3c2045d0aab872f4a0eba9812c8a44ecaabcbc94f89c032b056a4857",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row1536-col1069.fits": "ac487b8ad2fcbf4d66434f9d98588817d629586368f566722cdacf3009be2e7a",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row1536-col1580.fits": "9b6ab02a3db3196b04560575b8e5047040ad5e2fcd68860570cdeef97ea06f45",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row1536-col2092.fits": "66480ac8c98a485a39b5e068f40c6dc0aab4f7b1fbebcd78b52c5e3aa8142199",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row2048-col0045.fits": "a168d1bf9e0c2f46a3d4cdab28d4c9e93a3e88a67449793d77e4791586bf924e",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row2048-col0557.fits": "41a9fc8c4fc7f28a54f2983105f14729c07e4a1e9189bb115d1a19c1c56531a7",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row2048-col1069.fits": "5a7ec18d3ca65600b06bba7d7c70218d5fa324cfe952638ef0e7e41bf87d1595",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row2048-col1580.fits": "5a716ba3abf084d690c29e3a3b5f0bf68259fb5c57fb49ebf5b971fa3beb7066",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam4_ccd2/tess2019107181902-prf-4-2-row2048-col2092.fits": "2053f9d2f82734ab269b44d4c50a734c07d7c895dbe6f4d9c8e68ec10bd340d7",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row0001-col0045.fits": "6bf1816c3ff88f789fb9d498bc9892ce107b1a4d9e41ccb3bf90e29bf6c6874b",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row0001-col0557.fits": "a077e72645309a9e8fe805c05fdf5a25c4da5d09adb083b665cda22393f01da1",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row0001-col1069.fits": "afc3f4d27fac454f2fcd97af3edfaaeaf3bd5965b6797840e14ec657f2ad5743",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row0001-col1580.fits": "b01e213c944177237fd75501b7fb82bdc4b38aafab3fd57ae887d84d9d0696c4",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row0001-col2092.fits": "7bbe4489b2f2cda7766db24ec758f4bcbfe0c0168b059386df8e85fabbfa12d4",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row0513-col0045.fits": "556418e6c0641349401c1d5315f5499fbb129de22922468476c6b9fe8367cf4d",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row0513-col0557.fits": "3528d87c50f56f1c8674d46bdabaad9eda2b004562c85a7b7b70eabf64214da3",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row0513-col1069.fits": "b5a89b1b6d1c9889dab5b17f004cde2f6eefab6e9cd5ec0d7011118101f70d6a",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row0513-col1580.fits": "0acc0ca3b16d20d35941705337016967a9abbfd26fcfe3bf27d955bb4b0c0371",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row0513-col2092.fits": "704d4a21faf499b0898c54cb2892fdb5036fa195b64225ed52cdef68dbe326ad",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row1025-col0045.fits": "67cbd1d0dd97a0298b6b540218de7d0ecd07a5e639a2dbeb0f91fa5c2e582afc",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row1025-col0557.fits": "ae3d0ba47f5d0b12fc556c0da8cef3ae1822deb812e590c9d36e7faafecbfa07",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row1025-col1069.fits": "68ff652dd6c67c603d31de3cccee090101c3d542dab34e7acc346681d043aa2c",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row1025-col1580.fits": "7d587404e6ac15703f27b73f9f346d5d34c63dc50f5919a009b54cf5fc4386a2",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row1025-col2092.fits": "c313d421677cd44d8178600f7c4f2b58d0841bd112152c32208799dc5a7c6829",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row1536-col0045.fits": "7f9cf3aa4773259213aff60d378fbe2c3b9a2d59fab110c846fbbcc24a0cd056",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row1536-col0557.fits": "0de8db3be5c6d0c321283bb32e603b247d39af7cd50e3af3a423b308febb246e",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row1536-col1069.fits": "047685d87b89571cddbdca4883048a23da28639cd46a75a20bc97c7d1e25f95e",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row1536-col1580.fits": "86829d56247f9a223bca4b863eb953e965716066f1bcbb57ccd75d78e821e3fd",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row1536-col2092.fits": "e25838755d8af423b4e96d68e13d4f63e194c0f29de531a524040b91ad4600d4",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row2048-col0045.fits": "900976ee1e2457e604f1e7e76f9e4c76abbb5df4a69fa69539043153a9b868cc",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row2048-col0557.fits": "d3a0aa47d8642b88d2b50df6b2548c7ae534c5d8a5ee3651849015691473ed9a",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row2048-col1069.fits": "8fd57cad34e360cca2b46991778f876abe7d05e0c6ec1b2a2587ba68f60b2f0b",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row2048-col1580.fits": "e6272ac3d3736b3e586e3a76715de52154bddb49bd8f58d4312a93bfd6119e40",
+    "https://archive.stsci.edu/missions/tess/models/prf_fitsfiles/start_s0004/cam1_ccd2/tess2019107181901-prf-1-2-row2048-col2092.fits": "a65dfa5519c86165e1f93aca3555ee1ed3eb14bde6382f55f317a1622779be8b"
+  },
+  "elapsed_seconds": 24.045716500026174,
+  "results": [
+    {
+      "tic": "27318774",
+      "case": "blind_observed",
+      "target_pixel": [
+        3.3266954022673714,
+        5.787350800798608
+      ],
+      "event_count": 8,
+      "fits": {
+        "old": {
+          "pixel": [
+            3.5404388028592693,
+            5.759314550958093
+          ],
+          "offset_pixels": 0.2155742855762447,
+          "sse": 10.860065425964425,
+          "amplitude": 3.427402868083778,
+          "converged_starts": 6
+        },
+        "corrected": {
+          "pixel": [
+            3.5278823525884615,
+            5.72305233672218
+          ],
+          "offset_pixels": 0.2112119349423429,
+          "sse": 10.83437262498323,
+          "amplitude": 3.429422248884583,
+          "converged_starts": 6
+        }
+      }
+    },
+    {
+      "tic": "28230919",
+      "case": "blind_observed",
+      "target_pixel": [
+        4.583362795316994,
+        4.698384826954206
+      ],
+      "event_count": 6,
+      "fits": {
+        "old": {
+          "pixel": [
+            4.273029338173605,
+            4.642871765073048
+          ],
+          "offset_pixels": 0.31525950368226635,
+          "sse": 18.000524573792873,
+          "amplitude": 234.57087229823725,
+          "converged_starts": 6
+        },
+        "corrected": {
+          "pixel": [
+            4.284120219424373,
+            4.629228140422717
+          ],
+          "offset_pixels": 0.30712988542124287,
+          "sse": 20.565600971008777,
+          "amplitude": 233.9119365606163,
+          "converged_starts": 6
+        }
+      }
+    },
+    {
+      "tic": "141205978",
+      "case": "blind_observed",
+      "target_pixel": [
+        4.610300240641985,
+        4.301721470846138
+      ],
+      "event_count": 10,
+      "fits": {
+        "old": {
+          "pixel": [
+            4.567214494143404,
+            4.228933698525424
+          ],
+          "offset_pixels": 0.08458393080693319,
+          "sse": 1.6124428971497329,
+          "amplitude": 13.755803445832523,
+          "converged_starts": 6
+        },
+        "corrected": {
+          "pixel": [
+            4.550997142253978,
+            4.285747870915123
+          ],
+          "offset_pixels": 0.061416719003653655,
+          "sse": 1.5104282287171196,
+          "amplitude": 13.397725372935929,
+          "converged_starts": 6
+        }
+      }
+    }
+  ],
+  "selection_plan": {
+    "rule": "First three TIC IDs ascending in frozen positive sector-76 inputs whose blind native rank1 matches a positive reference: period relative tolerance .001, modulo epoch <= reference duration. No pixel evidence examined before selection. No replacements for missing pixels. Conditional source-localization controls, not search completeness or independent validation.",
+    "manifest_sha256": "ed581997b4b234c36b51799a2e284ea815e45feb2e56f00e1bbf3f5c9c4822dc",
+    "selected": [
+      {
+        "input": {
+          "tic": "27318774",
+          "sector": 76,
+          "download_url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0076/0000/0000/2731/8774/tess2024058030222-s0076-0000000027318774-0271-s_lc.fits",
+          "bytes": 1981440,
+          "product": {
+            "dataURL": "mast:TESS/product/tess2024058030222-s0076-0000000027318774-0271-s_lc.fits",
+            "sequence_number": 76,
+            "provenance_name": "SPOC",
+            "obsid": "tess/public/tid/s0076/0000/0000/2731/8774/tess2024058030222-s0076-0000000027318774-0271-s_lc.fits",
+            "target_name": "27318774"
+          },
+          "references": [
+            {
+              "name": "TOI 4471.01",
+              "label": 1,
+              "disposition": "KP",
+              "period_days": 3.2432488,
+              "epoch_btjd": 2422.907792999875,
+              "duration_hours": 3.0748441,
+              "catalog": "NASA TOI",
+              "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+            }
+          ],
+          "cohort": "positive",
+          "path": "/private/tmp/discovery-gls-research-20261025/unseen-catalogue/fits/27318774-76.fits",
+          "sha256": "c7e238733136a5e7ceb7e74ac385363510ac0b32f45739a60ee3ee36d5021ab3",
+          "state": "ready",
+          "id": "27318774-76",
+          "partition": "unseen-validation",
+          "star": {
+            "teff": 5778.0,
+            "logg": 4.37783003,
+            "radius": 1.09303999,
+            "mass": 1.0400027924633874,
+            "mass_source": "Derived from FITS catalogue logg and radius: M=gR^2/G; not an independent mass measurement",
+            "catalog_header_source_sha256": "c7e238733136a5e7ceb7e74ac385363510ac0b32f45739a60ee3ee36d5021ab3"
+          },
+          "stellar_source": "Frozen exact FITS catalogue headers; M=gR2/G when no measured mass field"
+        },
+        "candidate": {
+          "rank": 1.0,
+          "period_days": 3.2442016299384138,
+          "epoch_btjd": 3369.940136549082,
+          "duration_hours": 3.0
+        },
+        "matched_references": [
+          {
+            "name": "TOI 4471.01",
+            "label": 1,
+            "disposition": "KP",
+            "period_days": 3.2432488,
+            "epoch_btjd": 2422.907792999875,
+            "duration_hours": 3.0748441,
+            "catalog": "NASA TOI",
+            "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+          }
+        ]
+      },
+      {
+        "input": {
+          "tic": "28230919",
+          "sector": 76,
+          "download_url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0076/0000/0000/2823/0919/tess2024058030222-s0076-0000000028230919-0271-s_lc.fits",
+          "bytes": 1981440,
+          "product": {
+            "dataURL": "mast:TESS/product/tess2024058030222-s0076-0000000028230919-0271-s_lc.fits",
+            "sequence_number": 76,
+            "provenance_name": "SPOC",
+            "obsid": "tess/public/tid/s0076/0000/0000/2823/0919/tess2024058030222-s0076-0000000028230919-0271-s_lc.fits",
+            "target_name": "28230919"
+          },
+          "references": [
+            {
+              "name": "TOI 1144.01",
+              "label": 1,
+              "disposition": "KP",
+              "period_days": 4.8878037,
+              "epoch_btjd": 3554.347021999769,
+              "duration_hours": 2.184,
+              "catalog": "NASA TOI",
+              "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+            }
+          ],
+          "cohort": "positive",
+          "path": "/private/tmp/discovery-gls-research-20261025/unseen-catalogue/fits/28230919-76.fits",
+          "sha256": "911de97ee951cf62635deb8d1378340b5ff14e4b77327c17acff4e033ae242f0",
+          "state": "ready",
+          "id": "28230919-76",
+          "partition": "unseen-validation",
+          "star": {
+            "teff": 4777.56005859,
+            "logg": 4.56309986,
+            "radius": 0.75985402,
+            "mass": 0.770003259485176,
+            "mass_source": "Derived from FITS catalogue logg and radius: M=gR^2/G; not an independent mass measurement",
+            "catalog_header_source_sha256": "911de97ee951cf62635deb8d1378340b5ff14e4b77327c17acff4e033ae242f0"
+          },
+          "stellar_source": "Frozen exact FITS catalogue headers; M=gR2/G when no measured mass field"
+        },
+        "candidate": {
+          "rank": 1.0,
+          "period_days": 4.888244122730904,
+          "epoch_btjd": 3368.608611897838,
+          "duration_hours": 2.0
+        },
+        "matched_references": [
+          {
+            "name": "TOI 1144.01",
+            "label": 1,
+            "disposition": "KP",
+            "period_days": 4.8878037,
+            "epoch_btjd": 3554.347021999769,
+            "duration_hours": 2.184,
+            "catalog": "NASA TOI",
+            "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+          }
+        ]
+      },
+      {
+        "input": {
+          "tic": "141205978",
+          "sector": 76,
+          "download_url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0076/0000/0001/4120/5978/tess2024058030222-s0076-0000000141205978-0271-s_lc.fits",
+          "bytes": 1981440,
+          "product": {
+            "dataURL": "mast:TESS/product/tess2024058030222-s0076-0000000141205978-0271-s_lc.fits",
+            "sequence_number": 76,
+            "provenance_name": "SPOC",
+            "obsid": "tess/public/tid/s0076/0000/0001/4120/5978/tess2024058030222-s0076-0000000141205978-0271-s_lc.fits",
+            "target_name": "141205978"
+          },
+          "references": [
+            {
+              "name": "TOI 3862.01",
+              "label": 1,
+              "disposition": "CP",
+              "period_days": 1.5574603,
+              "epoch_btjd": 2662.7386079998687,
+              "duration_hours": 1.272,
+              "catalog": "NASA TOI",
+              "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+            }
+          ],
+          "cohort": "positive",
+          "path": "/private/tmp/discovery-gls-research-20261025/unseen-catalogue/fits/141205978-76.fits",
+          "sha256": "7ed0c62d1e5afcabb98cb168e1bfdee96d9ca177f8c52670ef3d97654e8c44da",
+          "state": "ready",
+          "id": "141205978-76",
+          "partition": "unseen-validation",
+          "star": {
+            "teff": 5343.0,
+            "logg": 4.46212006,
+            "radius": 0.93296897,
+            "mass": 0.91999789129645,
+            "mass_source": "Derived from FITS catalogue logg and radius: M=gR^2/G; not an independent mass measurement",
+            "catalog_header_source_sha256": "7ed0c62d1e5afcabb98cb168e1bfdee96d9ca177f8c52670ef3d97654e8c44da"
+          },
+          "stellar_source": "Frozen exact FITS catalogue headers; M=gR2/G when no measured mass field"
+        },
+        "candidate": {
+          "rank": 1.0,
+          "period_days": 1.5572472945252922,
+          "epoch_btjd": 3368.2730252161778,
+          "duration_hours": 1.0
+        },
+        "matched_references": [
+          {
+            "name": "TOI 3862.01",
+            "label": 1,
+            "disposition": "CP",
+            "period_days": 1.5574603,
+            "epoch_btjd": 2662.7386079998687,
+            "duration_hours": 1.272,
+            "catalog": "NASA TOI",
+            "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+          }
+        ]
+      }
+    ],
+    "selection_audit": [
+      {
+        "tic": "23769326",
+        "rank1_matches_reference": false
+      },
+      {
+        "tic": "27318774",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "28230919",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "53498154",
+        "rank1_matches_reference": false
+      },
+      {
+        "tic": "141205978",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "142394656",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "153976959",
+        "rank1_matches_reference": false
+      },
+      {
+        "tic": "154220877",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "161687211",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "165464482",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "165598669",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "180695581",
+        "rank1_matches_reference": false
+      },
+      {
+        "tic": "193336820",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "198108326",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "198153540",
+        "rank1_matches_reference": false
+      },
+      {
+        "tic": "199671901",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "202426247",
+        "rank1_matches_reference": false
+      },
+      {
+        "tic": "219015370",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "219016883",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "219041246",
+        "rank1_matches_reference": false
+      },
+      {
+        "tic": "219860288",
+        "rank1_matches_reference": false
+      },
+      {
+        "tic": "224297258",
+        "rank1_matches_reference": false
+      },
+      {
+        "tic": "232976128",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "237104103",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "239332587",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "257060897",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "258920431",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "259172249",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "264508014",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "267574918",
+        "rank1_matches_reference": false
+      },
+      {
+        "tic": "284475976",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "286201103",
+        "rank1_matches_reference": false
+      },
+      {
+        "tic": "286916251",
+        "rank1_matches_reference": false
+      },
+      {
+        "tic": "286923464",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "293954617",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "299161524",
+        "rank1_matches_reference": false
+      },
+      {
+        "tic": "311035838",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "343628284",
+        "rank1_matches_reference": false
+      },
+      {
+        "tic": "375506058",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "395171208",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "396133015",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "417679385",
+        "rank1_matches_reference": false
+      },
+      {
+        "tic": "458478250",
+        "rank1_matches_reference": true
+      },
+      {
+        "tic": "467179528",
+        "rank1_matches_reference": true
+      }
+    ]
+  },
+  "download_coverage": [
+    {
+      "tic": "27318774",
+      "url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0076/0000/0000/2731/8774/tess2024058030222-s0076-0000000027318774-0271-s_tp.fits",
+      "path": "runtime/discovery-source-diagnostic-20261027/positives/27318774-pixels.fits",
+      "sha256": "e511f9e82c26441e1c018ca7028f53121f72ba5c06588c5f4ede502dd58b8dd5",
+      "bytes": 47779200
+    },
+    {
+      "tic": "28230919",
+      "url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0076/0000/0000/2823/0919/tess2024058030222-s0076-0000000028230919-0271-s_tp.fits",
+      "path": "runtime/discovery-source-diagnostic-20261027/positives/28230919-pixels.fits",
+      "sha256": "00f210fcdc8e72338b75f6c7eb1551c6840a103a8bc2288e886d1cf88ed2304e",
+      "bytes": 47779200
+    },
+    {
+      "tic": "141205978",
+      "url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0076/0000/0001/4120/5978/tess2024058030222-s0076-0000000141205978-0271-s_tp.fits",
+      "path": "runtime/discovery-source-diagnostic-20261027/positives/141205978-pixels.fits",
+      "sha256": "6cb24ed8f231be87231050a4aedb37f90d03f73b44f50cecfea6f70494138772",
+      "bytes": 47779200
+    }
+  ],
+  "replay_bundle_sha256": "e434c38bfd24bdcb0bade4a68a0ed285860e885c3e7f9b802c7e4acb0863b517",
+  "replay": "Extract bundle at repository root. Download each input URL to the manifest path, checking SHA256. Run runtime/discovery-science-venv/bin/python scripts/compare-discovery-prf-localization.py runtime/discovery-source-diagnostic-20261027/positives --observed-only. Calibration files download once into its prf subdirectory."
+}

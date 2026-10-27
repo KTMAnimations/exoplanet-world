@@ -24,7 +24,7 @@ from app.discovery.science import candidate_mask, phase
 from transitDiffImage.tessprfmodel import SimpleTessPRF
 
 
-def run(folder):
+def run(folder, observed_only=False):
     cache = folder / 'prf'
     cache.mkdir(exist_ok=True)
     downloads = {}
@@ -98,6 +98,8 @@ def run(folder):
                 raise ValueError('Missing event coverage')
             return images
         measure('blind_observed',differences(candidate,cube,valid))
+        if observed_only:
+            continue
         clean = valid & ~candidate_mask(t,[candidate],padding=2)
         template = profile(models['corrected'],target)
         template /= template.sum()
@@ -109,10 +111,11 @@ def run(folder):
                 pixels[inside] -= amplitude*template
                 measure(f'phase_{shift}_injection_{amplitude}',differences(c,pixels,clean))
         print(f'Finished TIC {item["tic"]}',file=sys.stderr,flush=True)
-    return {'scope':__doc__, 'limitations':'Two selected negatives; PRF injections use the corrected fitting model and cannot establish independent completeness. Zero-injection controls retained. Cutout fitter differs from production. No threshold selection.',
+    return {'scope':__doc__, 'observed_only':observed_only,
+            'limitations':'Selected diagnostic inputs, not population validation. When enabled, PRF injections use the corrected fitting model and cannot establish independent completeness; zero-injection controls are retained. Cutout fitter differs from production. No threshold selection.',
             'script_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'inputs':inputs, 'calibration_sha256':downloads,
             'elapsed_seconds':time.monotonic()-started,'results':output}
 
 
 if __name__ == '__main__':
-    print(json.dumps(run(Path(sys.argv[1])),indent=2,allow_nan=False))
+    print(json.dumps(run(Path(sys.argv[1]), observed_only='--observed-only' in sys.argv[2:]),indent=2,allow_nan=False))
