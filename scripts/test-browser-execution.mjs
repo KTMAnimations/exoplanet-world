@@ -975,7 +975,7 @@ test('choosing Local shows the transfer before its original files finish downloa
       archiveImportNeedsServer, URL,
       browser: { open: async id => { requested.push(id); await transfer; } },
       setExecutionChoices: update => Object.assign(choices, update(choices)),
-      setJobAction() {}, setToast: message => messages.push(message), apiErrorMessage: error => error.message,
+      setLocalOpenRequests() {}, setJobAction() {}, setToast: message => messages.push(message), apiErrorMessage: error => error.message,
       window: { location: { href: 'https://example.test/observations/large-lco?execution=server' },
         history: { replaceState(_state, _title, url) { this.url = String(url); } } },
       fetch() { throw Error('Opening Local must not start or cancel server processing'); },
@@ -988,7 +988,7 @@ test('choosing Local shows the transfer before its original files finish downloa
     assert.equal(new URL(context.window.history.url).searchParams.has('execution'), false);
     if (fail) reject(Error('The transfer was interrupted')); else finish();
     await pending;
-    assert.deepEqual(messages, fail ? ['The transfer was interrupted'] : []);
+    assert.deepEqual(messages, [], 'Opening errors are displayed by the workspace; cancellation must not toast an error');
   }
 });
 
@@ -1678,4 +1678,38 @@ test('concurrent PiP requests share one window and a completed task cannot leave
   const first=h.api.openProgressWindow(),second=h.api.openProgressWindow();assert.equal(first,second);assert.equal(h.requests(),1);
   await h.render(null);h.release();await first;
   assert.equal(h.windows[0].closed,true);assert.equal(h.requests(),1);
+});
+
+test('switching during a local download suppresses late inspection and cancellation errors', async () => {
+  const exports = {}, states = [], clients = new Map();
+  let finish, started = 0, cancellations = 0;
+  class Workspace {
+    jobs = new Map();
+    constructor(user, id) { this.user = user; this.observationId = id; clients.set(id, this); }
+    async initialize() {}
+    isBusy() { return true; }
+    async importObservation(id) {
+      await new Promise(resolve => { finish = resolve; });
+      const job = { id, state: 'queued' }; this.jobs.set(id, job); return job;
+    }
+    async cancel(id) { cancellations++; finish(); const job = this.jobs.get(id); if (job) job.state = 'cancelled'; }
+    startStaged() { started++; }
+  }
+  const react = {
+    useState(initial) { const index = states.length; states.push(initial); return [initial, value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }]; },
+    useRef: current => ({ current }), useCallback: callback => callback, useEffect() {},
+  };
+  const source = ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
+  vm.runInNewContext(source, { exports, require: name => name === 'react' ? react
+    : name.includes('services/browser_runner/client') ? { BrowserWorkspace: Workspace }
+    : name === '@/lib/api-response' ? { ApiResponseError, apiErrorMessage: error => error.message } : {} });
+  const hook = exports.useBrowserWorkspace({ id: 'owner', observerCode: 'TEST' });
+
+  const opening = hook.open('first'); await new Promise(setImmediate);
+  const client = await hook.cancelOpening('first'); await opening;
+  assert.equal(started, 0, 'A late file commit must never start inspection after switching');
+  assert.equal(client.jobs.get('first').state, 'cancelled');
+  assert.equal(cancellations, 2);
+  assert.equal(states[3], '');
 });

@@ -484,7 +484,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
       useContext: () => null,
       useState: value => {
         const name = names[index++];
-        if (!(name in states)) states[name] = value;
+        if (!(name in states)) states[name] = typeof value === 'function' ? value() : value;
         return [states[name], next => { states[name] = typeof next === 'function' ? next(states[name]) : next; }];
       },
       useRef: current => refs[refIndex++] ?? (refs[refIndex - 1] = { current }),
@@ -509,7 +509,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/components/result-plot': { ResultPlot: 'ResultPlot' },
     '@/components/observation-inputs': { useObservationInputs: () => windowMocks.inputs ?? ({ checking: false }), ObservationInputRecovery: 'ObservationInputRecovery' },
     '@/components/citisens-status': { useCitisens: () => ({ snapshot: null, loading: false }), CitisensSource: 'CitisensSource', CitisensStatus: 'CitisensStatus' },
-    '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: windowMocks.browserJobs ?? [], workspace: windowMocks.workspace ?? null, error: '', open: windowMocks.openBrowser ?? (async () => {}) }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
+    '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: windowMocks.browserJobs ?? [], workspace: windowMocks.workspace ?? null, error: '', cancelOpening: windowMocks.cancelOpening ?? (async () => windowMocks.workspace ?? null), open: windowMocks.openBrowser ?? (async () => {}) }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
     '@/lib/gallery': { publicGraphs: () => [] },
     '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),
     '@/lib/reduction-execution': reductionExecution,
@@ -1256,4 +1256,24 @@ test('reconnecting never resumes an upload whose status or owning account change
     await d.render().find(node=>node.props?.jobId==='job'&&typeof node.props.onConnected==='function').props.onConnected();
     assert.deepEqual(posts,[],changed+' must not authorize another upload');
   }
+});
+
+ test('account originals wait for an explicit run location and Server avoids a local download', async () => {
+  const job = { id: 'archive', state: 'ready', sourceName: 'LCO-night.zip', artifacts: [] };
+  const opened = [], cancelled = [];
+  const d = dashboard({ loading: false, pathname: '/observations/archive', jobs: [job], user: { id: 'owner' } }, async url => Response.json(url === '/api/auth/session' ? { user: { id: 'owner' } } : url === '/api/jobs' ? { jobs: [job] } : { job }), {
+    openBrowser: async id => opened.push(id), cancelOpening: async id => { cancelled.push(id); return null; },
+    location: { pathname: '/observations/archive', href: 'https://example.test/observations/archive', search: '' }, history: { replaceState() {} },
+  });
+  const workbench = () => d.render().find(node => node.props.value?.workbench).props.value.workbench;
+  const first = workbench();
+  assert.equal(first.props.browserContent.props.awaitingChoice, true);
+  d.flushEffects();
+  await new Promise(setImmediate);
+  assert.deepEqual(opened, []);
+  await workbench().props.onExecution('server');
+  await new Promise(setImmediate);
+  assert.equal(workbench().props.execution, 'server');
+  assert.deepEqual(opened, []);
+  assert.deepEqual(cancelled, ['archive']);
 });

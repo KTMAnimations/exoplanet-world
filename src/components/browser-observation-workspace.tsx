@@ -19,6 +19,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   const [openingMessage, setOpeningMessage] = useState("Opening browser storage…");
   const controllers = useRef(new Map<string, { client: BrowserWorkspace; ready: Promise<BrowserWorkspace> }>());
   const opening = useRef(new Map<string, Promise<void>>());
+  const cancelledOpenings = useRef(new WeakMap<Promise<void>, { cancelled: boolean }>());
   const selected = useRef<string | null>(null);
   const userId = user?.id, observerCode = user?.observerCode;
 
@@ -116,25 +117,54 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
       }
       return pending;
     }
+    const cancellation = { cancelled: false };
     const promise = (async () => {
       const client = await ensureClient(id);
+      if (cancellation.cancelled) return;
       const current = controllers.current.get(id);
       if (selected.current === id) setWorkspace(client);
       const job = await client.importObservation(id);
-      if (controllers.current.get(id) !== current) return;
+      if (controllers.current.get(id) !== current || cancellation.cancelled) return;
       client.startStaged(job);
       client.onChange();
     })().catch(reason => {
-      if (selected.current === id) {
+      if (selected.current === id && !cancellation.cancelled) {
         setError(apiErrorMessage(reason, "Could not open this observation in the browser"));
         setRequiresServer(reason instanceof ApiResponseError && reason.status === 413);
       }
       throw reason;
     })
       .finally(() => { if (opening.current.get(id) === promise) opening.current.delete(id); });
+    cancelledOpenings.current.set(promise, cancellation);
     opening.current.set(id, promise);
     return promise;
   }, [userId, ensureClient]);
+
+  /** Stop an opening transfer before switching; never start its inspection afterwards. */
+  const cancelOpening = useCallback(async (id: string) => {
+    const pending = opening.current.get(id);
+    const current = controllers.current.get(id);
+    if (!pending || !current) return current?.client ?? null;
+    const cancellation = cancelledOpenings.current.get(pending);
+    if (cancellation) cancellation.cancelled = true;
+    if (selected.current === id) selected.current = null;
+    const client = current.client;
+    if (!client.isBusy(id) && !client.jobs.has(id)) {
+      // Initialization may still be waiting for storage or another tab's lock.
+      controllers.current.delete(id);
+      client.dispose();
+      if (opening.current.get(id) === pending) opening.current.delete(id);
+      setWorkspace(value => value === client ? null : value);
+      return null;
+    }
+    await client.cancel(id);
+    await pending.catch(() => {});
+    // The final file may have committed just as cancellation was requested.
+    // Preserve that original, but prevent a queued inspection from owning it.
+    if (client.jobs.has(id)) await client.cancel(id);
+    setError(""); setRequiresServer(false);
+    return client;
+  }, []);
 
   useEffect(() => {
     const leaving = (event: BeforeUnloadEvent) => {
@@ -143,12 +173,13 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     window.addEventListener("beforeunload", leaving);
     return () => window.removeEventListener("beforeunload", leaving);
   }, []);
-  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, open, stop, discard };
+  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, open, cancelOpening, stop, discard };
 }
 
-export function BrowserObservationWorkspace({ workspace, job, error, requiresServer = false, openingMessage, onRetry, onServer, onSynced, renderStage }: {
+export function BrowserObservationWorkspace({ workspace, job, error, requiresServer = false, openingMessage, awaitingChoice = false, onOpenLocal, onRetry, onServer, onSynced, renderStage }: {
   workspace: BrowserWorkspace | null; jobId?: string; job: BrowserJob | undefined; error: string; openingMessage?: string; onRetry: () => void; onSynced: () => void;
   requiresServer?: boolean; onServer?: () => void;
+  awaitingChoice?: boolean; onOpenLocal?: () => void;
   renderStage: (job: JobRecord, controls: { busy: boolean; start: (selection: ReductionSelection | RefitSelection) => Promise<void>; retry: () => void }) => React.ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
@@ -185,6 +216,7 @@ export function BrowserObservationWorkspace({ workspace, job, error, requiresSer
     const report = job.sourceName.toLowerCase().endsWith(".txt");
     await action(`/api/jobs/${job.id}/${report ? "refit" : "run"}`, report ? { settings: selection } : { selection });
   };
+  if (awaitingChoice) return <section className="single-task"><h2>Choose where to run</h2><p>Use Server for large datasets or overnight runs. Local uses this browser.</p><div className="task-controls"><button className="primary-button" onClick={onServer}>Use Server</button><button className="secondary-button" onClick={onOpenLocal}>Open locally</button></div></section>;
   if (!workspace || !job || !workspace.jobs.has(job.id)) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : "Opening observation"}</h2>{error ? <><p role="alert">{requiresServer ? "Dataset too large for Local. Use Server." : error}</p>{requiresServer && onServer
     ? <button className="secondary-button" onClick={onServer}>Use Server</button>
     : scienceRuntimeNeedsReload(error) ? <button className="secondary-button" onClick={() => window.location.reload()}>Reload page</button>
