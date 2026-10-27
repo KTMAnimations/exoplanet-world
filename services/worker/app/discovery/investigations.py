@@ -81,7 +81,7 @@ def delete_catalog(manager, owner, investigation_id):
                     attempt_ids.add(job_id)
         other_records = [r for r in visible(owner) if r['id'] != investigation_id]
         for job in attempts:
-            if manager.directory(owner, job['id']) != root() / 'jobs' / owner / job['id']:
+            if manager.directory(owner, job['id'], restore=False) != root() / 'jobs' / owner / job['id']:
                 raise ValueError('Shared evidence cannot be deleted.')
             if (job.get('source_type') != 'catalog' or job.get('owner') != owner
                     or ledger.jobs(parent=job['id'])
@@ -89,7 +89,7 @@ def delete_catalog(manager, owner, investigation_id):
                                         *(h['job_id'] for h in r.get('history', []))} for r in other_records)):
                 raise ValueError('This evidence is referenced elsewhere and cannot be deleted.')
         for job in attempts:
-            if (manager.directory(owner, job['id']) / 'job.json').exists():
+            if (manager.directory(owner, job['id'], restore=False) / 'job.json').exists():
                 # Completed attempts have nothing to stop. cancel() returns a
                 # detailed status, which reads every report we are about to erase.
                 # Read current metadata rather than trusting a stale ledger row.
@@ -101,7 +101,7 @@ def delete_catalog(manager, owner, investigation_id):
                       message='Deletion incomplete. Try Delete again.', progress=0)
         atomic_json(path_for(owner, investigation_id), record)
         for job in attempts:
-            directory = manager.directory(owner, job['id'])
+            directory = manager.directory(owner, job['id'], restore=False)
             if directory.exists():
                 shutil.rmtree(directory)
             ledger.forget_job(job['id'])

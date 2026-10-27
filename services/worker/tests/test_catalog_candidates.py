@@ -148,7 +148,8 @@ class CatalogCandidateTests(unittest.TestCase):
         # Deletion must not need to parse an old or damaged scientific report.
         (directory / 'result-123.json').write_text('incomplete JSON')
         with patch.object(self.manager, 'status', side_effect=AssertionError('Detailed status loaded')), \
-             patch.object(self.manager, 'cancel', side_effect=AssertionError('Finished work cancelled')):
+             patch.object(self.manager, 'cancel', side_effect=AssertionError('Finished work cancelled')), \
+             patch('app.discovery.compression.restore', side_effect=AssertionError('Evidence expanded before deletion')):
             self.assertTrue(inv.delete_catalog(self.manager, self.owner, record['id'])['deleted'])
         self.assertFalse(directory.exists())
         self.assertFalse(inv.path_for(self.owner, record['id']).exists())
