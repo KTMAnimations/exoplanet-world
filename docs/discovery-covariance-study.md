@@ -359,3 +359,40 @@ between light-curve morphology, centroid offsets, and contamination identified b
 matching another object's ephemeris. The four false positives passing native
 shape checks motivate that test; this does not yet establish their individual
 astrophysical causes or demonstrate a source-vetting improvement.
+
+### Source localization controls: a failed prerequisite
+
+Two of the four shape-clear false alerts have explicit nearby-eclipsing-binary
+and centroid-offset dispositions in public ExoFOP records:
+[TOI-1353.01](https://exofop.ipac.caltech.edu/tess/target.php?id=279177746) and
+[TOI-1395.01](https://exofop.ipac.caltech.edu/tess/target.php?id=468472950).
+At the archived blind native hypothesis timing, the existing simple difference
+centroid is respectively 1.175 and 1.980 pixels from the target WCS position.
+These selected cases establish neither general accuracy nor a rejection rule.
+
+The [bounded control receipt](discovery-source-controls.json) retains input URLs,
+SHA256 values, blind timing, measurements and the exact experiment script hash.
+Two fixed phase shifts per cutout, with the original events masked, each received
+zero, 500 or 2,000 electrons/s of artificial dimming at the target position.
+The artificial spatial profile is an explicitly simplified static Gaussian
+(sigma 0.8 pixels), not a calibrated TESS PRF or a physical planet-depth model.
+No thresholds were adjusted. Twelve measurements took 3.55 seconds locally.
+
+All eight nonzero on-target injections received **ambiguous** localization;
+the four zero-injection controls lacked sufficient phase-control support.
+Even without noise, the fixed 3-by-3 positive-weight centroid is biased by
+0.147 and 0.098 pixels at these two subpixel target positions. Event-bootstrap
+covariance does not capture that deterministic bias, so stronger injections
+can make the target appear more statistically inconsistent rather than less.
+This rules out using this diagnostic's current covariance-distance threshold
+as an automatic rejection criterion. It does not measure a population false
+rejection rate, and no production threshold or classifier was changed.
+
+The [replay bundle](discovery-source-control-replay.tar.gz) contains the script
+and compact timing/input manifests; public FITS files are downloaded separately.
+The current investigation flow uses a separate LEO/transit-diffImage PRF source
+check. This finding concerns `source_attribution.py`, also used by explicit
+pixel review, and must not be generalized to that separate PRF implementation.
+A suitable next comparison must test fitted source positions with appropriate
+position-systematic uncertainty against these same controls before applying
+them to automatic alert decisions.
