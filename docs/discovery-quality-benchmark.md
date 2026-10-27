@@ -133,3 +133,36 @@ The [independent covariance study](discovery-covariance-study.md) records a furt
 648-host validation, exact fast interval scoring, policy failures and measured
 costs. `scripts/benchmark-discovery-covariance.py` is an optional offline tool;
 neither experimental review policy changes the production search.
+
+## Development miss attribution (27 October 2026)
+
+The [saved stage audit](discovery-development-stage-audit.json) reuses the archived
+joint-model development pool and out-of-fold predictions. It performs no search,
+fit, or threshold tuning, and reproduces the archived threshold-1.5 totals:
+
+| Eligible signals | Retained | Matching hypothesis rejected in review | No matching saved hypothesis |
+|---|---:|---:|---:|
+| Known planets (109) | 73 | 16 | 20 |
+| Physical injections (180) | 61 | 24 | 95 |
+
+Three of 87 labelled negative signals were retained, including half/double-period
+aliases. These are development results, not independent accuracy or field alert
+precision. The pool includes fitted hypotheses, so its matches are not an
+initial-search recall measurement. All 80 unavailable constructions remain
+explicit in the audit's state counts. Absence from the saved pool does not prove
+that no transit is present in the original photons.
+
+Run `scripts/audit-discovery-development.py --pool POOL --predictions PREDICTIONS
+--output REPORT` using `joint-gls-v4-development/pool.json` and `predictions.json`
+under `discovery-gls-research-20261025/` in the canonical covariance evidence
+archive documented in [the covariance study](discovery-covariance-study.md).
+The output records both input hashes and the auditor hash. The auditor rejects
+non-development partitions, mismatched prediction identities and nonfinite scores.
+It rematches ephemerides: inherited `matched_ranks` in the pool refer to an older
+candidate collection and cannot be used to attribute the joint-model misses.
+`python3 scripts/test-discovery-development-audit.py` checks these safeguards.
+
+This breakdown directs the next bounded experiment toward candidate generation:
+changing a review threshold alone cannot recover the 95 injected signals absent
+from the saved pool. Any modification still needs separate held-out validation;
+the already inspected validation hosts cannot provide that evidence again.

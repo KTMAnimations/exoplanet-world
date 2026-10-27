@@ -1,0 +1,37 @@
+{
+  "threshold": 1.5,
+  "states": {
+    "complete": 469,
+    "unavailable": 80
+  },
+  "groups": {
+    "negative": {
+      "eligible": 87,
+      "matching_hypothesis": 65,
+      "retained": 3,
+      "absent_from_candidate_pool": 22,
+      "rejected_in_review": 62
+    },
+    "positive": {
+      "eligible": 109,
+      "matching_hypothesis": 89,
+      "retained": 73,
+      "absent_from_candidate_pool": 20,
+      "rejected_in_review": 16
+    },
+    "injection": {
+      "eligible": 180,
+      "matching_hypothesis": 85,
+      "retained": 61,
+      "absent_from_candidate_pool": 95,
+      "rejected_in_review": 24
+    }
+  },
+  "scope": "Development-only, saved fitted-hypothesis and out-of-fold review diagnostic. Not independent validation, initial-search recall, or field alert precision. Missing injection constructions remain in states, not eligible denominators.",
+  "sha256": {
+    "pool": "9e0eaf5dbce23b20066f92bbca37329d7aef183ea41de8166cb83b965994d0a8",
+    "predictions": "759c0525e3c97b5d20075fbe4fe712daac72b616f0375c0bcec173ff5f437ee6",
+    "audit": "f32a9cd272c8e9509db841ce47ccdfae5f27139011ec255d1b08f568291c5f21"
+  },
+  "archived_cross_validation_totals_reproduced": true
+}
