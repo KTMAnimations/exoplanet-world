@@ -27,8 +27,10 @@ export function DiscoveryComputers() {
   }, []);
   useEffect(() => {
     const requestGeneration = generation;
-    const initial = setTimeout(() => void load(), 0);
-    const timer = setInterval(() => { if (!document.hidden) void load(); }, 10_000);
+    let pending = false;
+    const poll = async () => { if (pending) return; pending = true; await load(); pending = false; };
+    const initial = setTimeout(() => void poll(), 0);
+    const timer = setInterval(() => { if (!document.hidden) void poll(); }, 10_000);
     return () => { requestGeneration.current++; clearTimeout(initial); clearInterval(timer); };
   }, [load]);
   async function toggle(computer: Computer) {

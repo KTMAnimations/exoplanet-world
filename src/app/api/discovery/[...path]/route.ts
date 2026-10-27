@@ -25,6 +25,7 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
     const headers = new Headers({ "Cache-Control": "private, no-store", "Content-Type": response.headers.get("Content-Type") ?? "application/json", "X-Content-Type-Options": "nosniff" });
     if (response.headers.has("Content-Disposition")) headers.set("Content-Disposition", response.headers.get("Content-Disposition")!);
     if (!response.ok) {
+      if (response.headers.has("Retry-After")) headers.set("Retry-After", response.headers.get("Retry-After")!);
       const data = await response.json().catch(() => null);
       return Response.json({ error: typeof data?.detail === "string" ? data.detail : response.status === 422 ? "Check the target, sectors and period range." : "Discovery request failed. Retry or contact support." }, { status: response.status, headers });
     }

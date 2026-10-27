@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Download, LoaderCircle, LockKeyhole, Trash2 } from "lucide-react";
-import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
+import { DiscoveryRestartNotice, PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
 import { DiscoveryFigureViewer } from "./discovery-figure";
 import { discoveryApi, discoveryErrorText } from "@/lib/discovery-client";
 import { capitalized, checkResult, withoutInvestigation, investigationActivity, investigationOrigin, investigationSource, investigationState, stateResult, type Investigation, type InvestigationGroup, type InvestigationScope, type Investigations } from "@/lib/investigations";
@@ -35,6 +35,7 @@ function Content({ userId, accountLoading, onSignIn }: { userId?: string; accoun
   const { investigationId } = useParams<{ investigationId?: string }>();
   return <div className={`product-page ${styles.page}`}>
     <header className={styles.heading}><h1>Investigations</h1>{access.unlocked && userId && <button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock</button>}</header>
+    <DiscoveryRestartNotice />
     {accountLoading ? <p className={styles.empty}><LoaderCircle className="spin" size={18} /> Loading…</p> : access.checking || !userId || !access.unlocked
       ? <PrivateWorkspacePrompt access={access} title="Investigations" onSignIn={onSignIn} />
       : <Library key={investigationId ?? "library"} id={investigationId} />}

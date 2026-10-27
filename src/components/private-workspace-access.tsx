@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { ArrowRight, LoaderCircle, LockKeyhole } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
+import { discoveryRestarting } from "@/lib/discovery-client";
 import styles from "./private-workspace-access.module.css";
 
 async function accessRequest(method = "GET", password?: string, signal?: AbortSignal) {
@@ -76,4 +77,12 @@ export function PrivateWorkspacePrompt({ access, title, onSignIn }: {
       </form>}
     {access.error && <p className={styles.error} role="alert">{access.error} <Link href="/contact">Contact support</Link></p>}
   </section>;
+}
+
+const onRestart = (update: () => void) => { window.addEventListener("discovery-restarting", update); return () => window.removeEventListener("discovery-restarting", update); };
+
+/** Reads wait out a worker restart instead of failing; say why the page is waiting. */
+export function DiscoveryRestartNotice() {
+  const restarting = useSyncExternalStore(onRestart, discoveryRestarting, () => false);
+  return restarting ? <p className={styles.restarting} role="status"><LoaderCircle className="spin" size={15} /> Discover is restarting after an update. This takes a few minutes; the page will load by itself.</p> : null;
 }
