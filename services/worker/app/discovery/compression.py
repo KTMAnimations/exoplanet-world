@@ -28,7 +28,10 @@ def policy():
     from .archive import root
     try:
         value = json.loads((root() / 'compression-policy.json').read_text())
-        return value if isinstance(value, dict) and value.get('schema') == 1 and value.get('enabled') is True else {}
+        if (not isinstance(value, dict) or value.get('schema') != 1 or value.get('enabled') is not True
+                or ('jobs' in value and (not isinstance(value['jobs'], list) or not all(isinstance(job, str) for job in value['jobs'])))):
+            return {}
+        return value
     except (OSError, ValueError):
         return {}
 
@@ -285,7 +288,7 @@ def _protected(manager):
         if job['id'] in protected:
             continue
         protected.add(job['id'])
-        for field in ('parent_job', 'checks_job', 'recheck_basis', 'source_job'):
+        for field in ('parent_job', 'checks_job', 'recheck_basis', 'source_job', 'reuse_job'):
             if job.get(field) and job[field] not in protected:
                 try:
                     queue.append(manager.read(job['owner'], job[field]))

@@ -166,10 +166,14 @@ class CompressionTests(unittest.TestCase):
         self.assertFalse((self.folder/compression.ARCHIVE).exists())
 
     def test_active_descendants_protect_all_their_input_ancestors(self):
+        reused = self.manager.create(SHARED_OWNER, {**OPTIONS, 'targets': ['456']})
+        reused['state'] = 'complete'
+        archive.atomic_json(self.manager.directory(SHARED_OWNER, reused['id'])/'job.json', reused)
         child = self.manager.create(SHARED_OWNER, {**OPTIONS, 'operation': 'source', 'parent_job': self.job['id']})
-        grandchild = self.manager.create(SHARED_OWNER, {**OPTIONS, 'operation': 'followup', 'parent_job': child['id'], 'checks_job': self.job['id']})
+        grandchild = self.manager.create(SHARED_OWNER, {**OPTIONS, 'operation': 'followup', 'parent_job': child['id'],
+                                         'checks_job': self.job['id'], 'reuse_job': reused['id']})
         protected = compression._protected(self.manager)
-        self.assertTrue({self.job['id'], child['id'], grandchild['id']} <= protected)
+        self.assertTrue({self.job['id'], child['id'], grandchild['id'], reused['id']} <= protected)
 
     def test_existing_retention_policy_can_compact_cold_evidence(self):
         self.pack()
