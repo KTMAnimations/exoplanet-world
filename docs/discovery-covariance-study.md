@@ -918,3 +918,28 @@ reference count instead of the original panel's hard-coded 13 and records
 published-timing group membership separately. Next, representative selection
 can be evaluated on cached panels without changing any event-group alert
 decision; changing detection thresholds is not required to test that issue.
+
+### Equal-status representative selection uses the existing review ranking
+
+The [cached ablation](discovery-representative-score.json) compares the old
+input-order tie-break with the highest existing finite review score after
+native check-status priority. It selects one whole qualified, alerted assessment;
+it never combines checks, changes group membership, promotes a withheld score,
+or treats score as timing uncertainty. Exact score ties retain stable order.
+
+Across the 32-host and 48-host panels (80 hosts, 574 groups), four representatives
+change. All four remain eligible before and after, with no alert-group count
+change. In the first panel, frozen strict positive matches rise from 5/13 to
+6/13 (Kepler-93 b); published-timing matches rise from 6/13 to 7/13. In the
+second, frozen matches remain 9/13 while published-timing matches rise from
+9/13 to 10/13 (TOI-1422 b). Negative matches remain 1/16 and 1/22. The other
+two representative changes preserve their reference matches.
+
+This supports improving representative choice on these cases, not a claim of
+new planet detections or independent population accuracy. Model scores are
+classification evidence, not a guarantee of more accurate timing. The
+production selector now implements this tie-break; the replay freezes the old
+policy explicitly so it stays reproducible. Production and experimental
+selection agree across all 574 cached groups. Eleven timing tests and 88
+covariance/investigation tests passed, including whole-assessment identity,
+status precedence, stable exact ties, and excluding nonfinite/withheld scores.

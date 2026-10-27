@@ -37,6 +37,33 @@ def refined(parent, rank):
 
 
 class TimingRefinementTests(unittest.TestCase):
+    def scored_group(self, scores=(2., 3.), statuses=('not_evaluated', 'not_evaluated')):
+        from app.discovery.covariance.policy import VERSION
+        return [{'rank': i+1, 'vetting': {'status': status},
+                 'covariance_review': {'version': VERSION, 'event_group_rank': 1,
+                                       'source_sectors': [1], 'score': score, 'alert': True}}
+                for i, (score, status) in enumerate(zip(scores, statuses))]
+
+    def test_equal_status_prefers_higher_review_score_as_one_whole_assessment(self):
+        group = self.scored_group()
+        original = deepcopy(group)
+        self.assertIs(fit.selected_candidates(group)[0], group[1])
+        self.assertEqual(group, original)
+        self.assertEqual(len(fit.review_groups(group)), 1)
+
+    def test_native_status_precedes_score_and_exact_ties_remain_stable(self):
+        group = self.scored_group(statuses=('clear', 'not_evaluated'))
+        self.assertIs(fit.selected_candidates(group)[0], group[0])
+        group = self.scored_group(scores=(3., 3.))
+        self.assertIs(fit.selected_candidates(group)[0], group[0])
+
+    def test_unqualified_or_withheld_scores_cannot_replace_alerted_assessment(self):
+        group = self.scored_group(scores=(2., float('nan')))
+        self.assertIs(fit.selected_candidates(group)[0], group[0])
+        group = self.scored_group(scores=(2., 100.))
+        group[1]['covariance_review']['alert'] = False
+        self.assertIs(fit.selected_candidates(group)[0], group[0])
+
     def test_followup_does_not_repeat_or_mask_the_same_signal_with_its_alternative(self):
         from app.discovery import followup
         parent = candidate(); child = refined(parent, 2); child['vetting'] = {'status': 'clear'}

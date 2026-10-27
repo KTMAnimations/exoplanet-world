@@ -90,7 +90,12 @@ def review_groups(candidates):
         alerted = [c for c in group if c.get('covariance_review', {}).get('version') in REVIEW_VERSIONS
                    and c['covariance_review'].get('alert') is True]
         qualified = [c for c in alerted if finite(c['covariance_review'].get('score'))]
-        selected = min(qualified or alerted or group, key=lambda c: strength.get(c.get('vetting', {}).get('status'), 3))
+        # Equal-status assessments should use the existing review ranking,
+        # rather than accidentally preferring whichever fit was appended first.
+        # Keep one whole assessment; the score is not a timing uncertainty.
+        selected = min(qualified or alerted or group, key=lambda c: (
+            strength.get(c.get('vetting', {}).get('status'), 3),
+            -c['covariance_review']['score'] if qualified else 0))
         answer.append((origin, selected, group))
     return answer
 
