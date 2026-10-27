@@ -795,3 +795,28 @@ failed and was corrected to reflect the actual policy. This does not establish
 that re-vetting would reject the real inner planet, but it makes that paired
 control mandatory before adopting the guard. Period proximity alone must not
 be treated as proof of a secondary eclipse.
+
+### WASP-132 rejects the broad guard; same-period-only check remains experimental
+
+The [WASP-132 paired control](discovery-wasp132-guard.json) took 5.52 seconds.
+Keeping the outer planet visible changed the real inner planet's native
+assessment from clear to concern. MES fell from 8.1916 to 0.5692 and retained
+MES from 7.8399 to 0.6131. Its weak, non-unique, CHI and secondary checks failed.
+The original-mask arm reproduced archived MES and secondary metrics within
+1e-10. Thus the broad integer-ratio guard defeats the proposed recovery on this
+positive control and must not be adopted as tested.
+
+The [narrower diagnostic](discovery-sameperiod-guard.json) leaves only
+**same-period** previous signals visible (symmetric 1% relative tolerance),
+retaining the original mask for different periods, including integer ratios.
+It requires complete re-vetting; same-period proximity alone is not a rejection.
+For these four cases its mask is identical to one of the already measured arms,
+so no new fits were needed. Both inferred secondary eclipses remain concerns;
+TOI 880.02 and WASP-132 c retain clear assessments. The checker refuses to reuse
+an arm whose mask differs, and tests exercise this requirement and symmetry.
+
+This narrower rule was chosen after examining these cases. Their outcomes are
+development evidence, not an independent performance gain. No production
+policy changed. The next evaluation must freeze the rule before checking new
+hosts and include same-period secondaries in negative interpretation; the
+primary-only matching score is insufficient to judge extra-alert purity.

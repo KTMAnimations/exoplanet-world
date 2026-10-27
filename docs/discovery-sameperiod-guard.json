@@ -1,0 +1,59 @@
+{
+  "scope": "Evaluate a narrower guard from identical-mask paired experiments.\n\nSame-period events stay visible; other periods retain the original companion\nmask. Existing measurements can be reused only when mask identities match.\nThis post-hoc four-case check is not independent validation or a deployed rule.\n",
+  "source_sha256": {
+    "docs/discovery-secondary-rescue.json": "7964a1f1276fc5dce7ec247cb1e66619804592e1a36133147dbd02da77d5a02d",
+    "docs/discovery-wasp132-guard.json": "00a31047ec3d0efe91b2ff36741364d50bcbf1214bdc84032130a9789b180fd3",
+    "runtime/discovery-review-study-20261027/regression-native.json": "a8b21a028b729874213d97f42149089c7fde785a02456b816932ad7a5b350c57"
+  },
+  "rows": [
+    {
+      "tic": "186000935",
+      "selected_measured_arm": "related_visible",
+      "previous_periods": [
+        [
+          1.0,
+          8.874154019282745
+        ]
+      ],
+      "candidate_period": 8.876023988321652,
+      "status": "concern"
+    },
+    {
+      "tic": "75490265",
+      "selected_measured_arm": "related_visible",
+      "previous_periods": [
+        [
+          1.0,
+          3.7382278154911655
+        ]
+      ],
+      "candidate_period": 3.7398314221480065,
+      "status": "concern"
+    },
+    {
+      "tic": "34077285",
+      "selected_measured_arm": "original_previous",
+      "previous_periods": [
+        [
+          1.0,
+          6.390461087692112
+        ]
+      ],
+      "candidate_period": 2.5733945260579887,
+      "status": "clear"
+    },
+    {
+      "tic": "127530399",
+      "selected_measured_arm": "original_previous",
+      "previous_periods": [
+        [
+          1.0,
+          7.13444101108058
+        ]
+      ],
+      "candidate_period": 1.012126410339062,
+      "status": "clear"
+    }
+  ],
+  "interpretation": "Two inferred secondary eclipses remain concerns; TOI 880.02 and WASP-132 c retain clear assessments. No refitting was needed because proposed masks match already measured arms exactly. This does not measure performance for other stars, aliases, or resonant systems."
+}
