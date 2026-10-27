@@ -435,3 +435,31 @@ data, and recover synthetic target/offset positions with the existing fitter to
 real-pixel completeness measurements. The 46 investigation and 22 candidate
 tests cover integration and reuse; the investigation test explicitly verifies
 the adapter is installed only during the source check and restored afterward.
+
+### Cached-pixel comparison after the grid correction
+
+The [14-case receipt](discovery-prf-localization-comparison.json) and
+`scripts/compare-discovery-prf-localization.py` compare old and corrected PRFs
+against the same cached 11-by-11 images. A bounded multistart position fit with
+analytically fitted nonnegative amplitude and constant background accommodates
+these small cutouts; this is explicitly not the production 21-by-21 initializer
+or an end-to-end LEO decision. Detector coordinates come from FITS physical WCS,
+and original blind timing and calibration-file hashes are retained.
+
+| Observed false alert | Old offset, pixels | Corrected offset, pixels |
+|---|---:|---:|
+| TIC279177746 | 1.1851 | 1.1808 |
+| TIC468472950 | 2.0815 | 2.0637 |
+
+Both remain visibly off-target; correcting the grid does not materially change
+this two-case conclusion. Eight on-target PRF injections at the two predefined
+phase shifts and amplitudes recover within 0.011 pixel under the corrected
+model, versus 0.027–0.047 pixel using the old model. The injections are generated
+with the corrected fitting PRF, so this is a model-consistency check, **not**
+independent astrophysical validation or a completeness estimate. Four paired
+zero-injection controls are retained without calling their fitted positions
+sources. No classification threshold is chosen from these cases.
+
+The run, including downloading the camera-4/CCD-3 calibration grid once, took
+11.88 seconds. Real positive controls and independently calibrated source
+uncertainty remain necessary before claiming a recovery/false-alert improvement.
