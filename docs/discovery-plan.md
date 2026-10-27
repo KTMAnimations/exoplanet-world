@@ -206,7 +206,9 @@ candidate timing.
   libvips (18 MB). Shrinking the Second look examples left about 60 KB of room, so
   any frontend growth will block every release. Raising the limit is a receiver
   change that needs operator review; the other option is to stop shipping the
-  browser runtime inside the release.
+  browser runtime inside the release. 27 Oct 14:54 UTC: `e2c87c3` (Dips guide
+  examples, stored as evenly spaced points) built to 104,843,217 bytes, leaving
+  14,383 bytes. Public files are packed twice (`public/` and `.native/web/public/`).
 - Open performance issues:
   - The survey API sometimes takes 1–6 s.
   - Search detail loads a 677 KB payload.
