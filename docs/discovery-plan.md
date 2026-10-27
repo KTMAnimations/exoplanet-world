@@ -315,3 +315,7 @@ candidate timing.
 - Detail rebuilds (27 Oct): 259 of 908 had failed, 248 of them on 26 Oct archive errors. Opening
   the page again now retries such a rebuild (`retention.temporary_failure`). A queued rebuild
   says "Details queued"; the server runs it after 15 minutes if no computer takes it.
+- Detail cache (27 Oct): the fixed 2 GiB, 24-hour detail cache made follow-up stages rebuild
+  the same searches again and again (427 rebuilds of 275 searches in 12 hours), so no new
+  star was searched for 12 hours. It now keeps details 7 days within a quarter of the
+  evidence budget (10 GiB in production) and expires screened-out searches first.

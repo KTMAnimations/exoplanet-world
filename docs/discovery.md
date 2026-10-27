@@ -311,6 +311,13 @@ keywords restored; the retained download is unchanged.
 
 `INVESTIGATION_VERSION` 10 reassesses earlier reports once with the corrected check.
 
+A shared search keeps its full details (light curves, pixels, figures) for 7 days
+within a cache of a quarter of the evidence budget, at least 2 GiB
+(`retention.CACHE_BYTES`; 10 GiB in production). Over budget, searches whose signals
+were all screened out expire first, then the least recently used. Until 27 Oct the cache
+was a fixed 2 GiB for 24 hours: follow-up stages then rebuilt 275 searches 427 times in
+12 hours, which filled the queue and kept the survey from starting new stars.
+
 Details rebuilds (`cache_rebuild_of`, `local_only`) prefer paired computers. If none
 claims one within `LOCAL_GRACE_SECONDS` (15 min), the server runs it. Without this,
 eight rebuilds queued on 26 Oct never ran, which stalled the survey and 523 automatic

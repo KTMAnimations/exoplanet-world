@@ -324,6 +324,25 @@ class RetentionTests(unittest.TestCase):
             for key in ('candidates','curve','periodogram','products','analysis_lanes','cadences','algorithm'):
                 self.assertEqual(rebuilt[key],original[key],key)
 
+    def test_over_budget_screened_out_searches_expire_before_followed_ones(self):
+        followed=self.complete(completed_at=time.time()-7200);screened=self.complete(completed_at=time.time()-3600)
+        entries=survey.directory(SHARED_OWNER)/'entries'
+        archive.atomic_json(entries/'followed.json',{'tic':'123','sector':1,'job_id':followed['id'],'state':'complete',
+            'completed_at':followed['completed_at'],'signals':[{'rank':1,'status':'review','catalog_status':'checked','followup_eligible':True}]})
+        archive.atomic_json(entries/'screened.json',{'tic':'123','sector':1,'job_id':screened['id'],'state':'complete',
+            'completed_at':screened['completed_at'],'signals':[]})
+        size=retention._profile(self.manager,time.time())['bytes']
+        with patch.object(retention,'CACHE_BYTES',size-1):
+            retention.maintain(self.manager)
+        self.assertTrue(retention.expired(self.manager.read(SHARED_OWNER,screened['id'])))
+        self.assertFalse(retention.expired(self.manager.read(SHARED_OWNER,followed['id'])),'The older search still has a signal to follow')
+
+    def test_details_stay_a_week_within_the_budget(self):
+        recent=self.complete(completed_at=time.time()-3*86400)
+        retention.maintain(self.manager)
+        self.assertFalse(retention.expired(self.manager.read(SHARED_OWNER,recent['id'])))
+        self.assertGreaterEqual(retention.CACHE_BYTES,2*1024**3)
+
     def test_a_search_a_queued_investigation_waits_on_keeps_its_details(self):
         waiting=self.complete();ordinary=self.complete()
         archive.atomic_json(archive.root()/'shared'/'investigations'/'waiting.json',

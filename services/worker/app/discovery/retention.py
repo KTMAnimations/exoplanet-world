@@ -9,14 +9,16 @@ import time
 
 from . import ledger
 from .archive import atomic_json, root
-from .limits import CapacityError
+from .limits import CapacityError, EVIDENCE_BYTES
 from .compression import ARCHIVE
 
 ACTIVE = {'queued', 'running', 'paused'}
 TERMINAL = {'complete', 'failed', 'cancelled'}
-TTL = 86400
+# Follow-up stages reopen a search's details days later; expiring them sooner only
+# downloads the same light curves again. A quarter of the evidence budget, at least 2 GiB.
+TTL = 7 * 86400
 VIEW_GRACE = 900
-CACHE_BYTES = 2 * 1024**3
+CACHE_BYTES = max(2 * 1024**3, EVIDENCE_BYTES // 4)
 VISUALS = {'curve', 'periodogram', 'folded', 'figures'}
 
 
@@ -260,8 +262,11 @@ def _profile(manager, now):
                 per_job.setdefault(job_id, {})[identity] = row['size']
     candidates = [job for job in jobs.values() if eligible(job) and
                   job.get('evidence_cache', {}).get('state') != 'expired' and job['id'] not in protected]
-    candidates.sort(key=lambda job: job.get('evidence_cache', {}).get('accessed_at',
-                        job.get('completed_at', job.get('created_at', 0))))
+    # Searches whose signals were all screened out expire first: nothing reopens them.
+    with ledger.connection() as db:
+        followed = {row[0] for row in db.execute('SELECT job FROM entries WHERE shared=1 AND monitoring=1')}
+    candidates.sort(key=lambda job: ((job.get('cache_rebuild_of') or job.get('parent_job') or job['id']) in followed,
+                                     job.get('evidence_cache', {}).get('accessed_at', job.get('completed_at', job.get('created_at', 0)))))
     return {'until': now+30, 'candidates': deque(candidates), 'protected': protected,
             'bytes': sum(blocks.values()), 'sizes': {key:sum(value.values()) for key,value in per_job.items()}}
 
