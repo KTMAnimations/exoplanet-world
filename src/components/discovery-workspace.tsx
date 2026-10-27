@@ -80,10 +80,10 @@ const tessTerms: Record<TessView, Term[]> = {
 
 /** What each TESS tab holds and what a reviewer decides there. */
 const tessPurpose: Record<TessView, string> = {
-  "second-look": "TESS pipeline signals that never became TOIs. Investigate any that look like a planet.",
-  dips: "Dips left in known planet systems and eclipsing binaries once their known transits and eclipses are removed. Keep any that look like a transit.",
-  survey: "This site's own search of TESS stars for repeating transits.",
-  followup: "Known candidates whose transit times or periods need new observations.",
+  "second-look": "TESS pipeline signals that never became TOIs and that no catalog has categorized. Investigate the ones that look like planets; known binaries are hidden.",
+  dips: "Dips left around known planets and eclipsing binaries once their catalogued transits and eclipses are removed: possible unknown planets around known stars. Keep the ones that look like transits.",
+  survey: "This site's own search of TESS stars for repeating transits. Ready to inspect holds signals no catalog has categorized; known ones are under Catalog matches.",
+  followup: "Known TESS candidates, not yet confirmed or ruled out, whose transit times or periods need new observations.",
 };
 
 function GroupHelp({ group }: { group?: DiscoveryGroup }) {
@@ -259,8 +259,8 @@ function Signal({ candidate: c, result, job, busy, onAction }: { candidate: Disc
   const covariance = c.covariance_review;
   const screening = {
     status: c.matches.length ? "known" as const : covariance ? (covariance.alert ? "review" as const : "concern" as const) : vet?.status === "concern" ? "concern" as const : "review" as const,
-    catalog_class: discoveryCatalogClass(c.matches),
-    followup_eligible: discoveryFollowupEligible(c),
+    catalog_class: discoveryCatalogClass(c.matches, result.binary_catalog, c.period_days),
+    followup_eligible: discoveryFollowupEligible(c, result.binary_catalog),
     flux_status: vet?.status ?? "not_evaluated",
     covariance_alert: covariance?.alert,
     covariance_score: covariance?.score,

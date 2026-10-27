@@ -10,7 +10,10 @@ import time
 from uuid import NAMESPACE_URL, uuid5
 
 from .archive import atomic_json, root, tic_id
-from .catalog_policy import CLASS_VERSION, catalog_class, catalog_match
+from .catalog_policy import CLASS_VERSION, consensus
+
+# Already categorized: no open question for an automatic investigation to answer.
+CATEGORIZED = {'confirmed', 'rejected', 'binary'}
 from .manager import ACTIVE, SHARED_OWNER, identifier
 from .limits import CapacityError
 from .investigation_science import INVESTIGATION_VERSION
@@ -287,11 +290,12 @@ def source(manager, owner, job_id, tic, rank):
 
 def eligible(result, candidate):
     from .catalog_policy import followup_eligible
+    from .hunt import catalogued_binary
     from .vetting_policy import two_intact_transits
     vetting = candidate.get('vetting', {})
     # Investigating gathers missing evidence. Catalog outages cannot prevent
     # entry into that stage, and the deployed covariance decision must reach it.
-    return (followup_eligible(candidate) and
+    return (followup_eligible(candidate, catalogued_binary(result.get('tic'), candidate.get('period_days'))) and
             (vetting.get('status') == 'clear' or candidate.get('covariance_review', {}).get('alert') is True
              or (vetting.get('status') == 'not_evaluated' and two_intact_transits(vetting))))
 
@@ -354,24 +358,27 @@ def admission_key(record, exploration=False):
     score = score if qualified else 0.
     tier = 2 if priority.get('covariance_alert') and qualified else 1 if priority.get('flux_status') == 'clear' else 0
     known = (0 if not record.get('automatic') or record.get('catalog_class') == 'unmatched'
-             else 2 if record.get('catalog_class') in {'confirmed', 'rejected'} else 1)
+             else 2 if record.get('catalog_class') in CATEGORIZED else 1)
     return (bool(record.get('automatic')), 0 if exploration else known, 0 if exploration else -tier,
             0 if exploration else -score, record.get('created_at', 0), record['id'])
 
 
-def catalog_fields(candidate):
+def catalog_fields(candidate, tic):
     """What catalogs say a signal is, and which object, as a record caches it."""
-    matches = candidate.get('matches', [])
-    return {'catalog_class': catalog_class(matches), 'catalog_match': catalog_match(matches), 'catalog_version': CLASS_VERSION}
+    from .hunt import catalogued_binary
+    kind, match = consensus(candidate, catalogued_binary(tic, candidate.get('period_days')))
+    return {'catalog_class': kind, 'catalog_match': match, 'catalog_version': CLASS_VERSION}
 
 
 _reclassified = False
 
 
 def reclassify(manager):
-    """Once per catalog policy, give each search-based record its current catalog class
-    and name. An automatic one that is a known planet or false positive is dropped if it
-    never ran, as create() now refuses it, and rerun on saved evidence if it finished."""
+    """Once per catalog policy, give each record its current catalog class and name. An
+    automatic one already categorized (a known planet, false positive or catalogued binary)
+    is dropped if it never ran, as create() and Second look's selection now refuse it, and
+    rerun on saved evidence if it finished. Second look's TCEs are judged by the binary
+    catalogs alone; a TOI investigation keeps its candidate."""
     global _reclassified
     if _reclassified:
         return
@@ -383,21 +390,28 @@ def reclassify(manager):
             record = json.loads(path.read_text())
         except (FileNotFoundError, ValueError):
             continue
-        if record.get('catalog_version') == CLASS_VERSION or record.get('source_type') == 'catalog' or record.get('deleting'):
+        if record.get('catalog_version') == CLASS_VERSION or record.get('deleting'):
             continue
         owner = SHARED_OWNER if record['shared'] else path.parents[1].name
-        try:
-            candidate = source(manager, owner, record['source_job'], record['tic'], record['rank'])[3]
-            fields = catalog_fields(candidate)
-        except (OSError, ValueError, KeyError):
-            fields = {'catalog_version': CLASS_VERSION}  # The search is gone; keep what the record says.
+        if record.get('source_type') == 'catalog':
+            seed = record.get('catalog_candidate', {})
+            fields = (catalog_fields({'period_days': record.get('period_days')}, record['tic']) if seed.get('source') == 'TCE'
+                      else {'catalog_version': CLASS_VERSION})
+            if fields.get('catalog_class') != 'binary':
+                fields = {'catalog_version': CLASS_VERSION}  # The report's own catalog checks stand.
+        else:
+            try:
+                candidate = source(manager, owner, record['source_job'], record['tic'], record['rank'])[3]
+                fields = catalog_fields(candidate, record['tic'])
+            except (OSError, ValueError, KeyError):
+                fields = {'catalog_version': CLASS_VERSION}  # The search is gone; keep what the record says.
         with manager.lock:
             try:
                 record = json.loads(path.read_text())
             except FileNotFoundError:
                 continue
             record.update(fields)
-            if record.get('automatic') and record['catalog_class'] in {'confirmed', 'rejected'}:
+            if record.get('automatic') and record['catalog_class'] in CATEGORIZED:
                 if record['state'] == 'queued' and not record.get('job_id') and not record.get('history'):
                     path.unlink()
                     continue
@@ -427,7 +441,7 @@ def create(manager, owner, job_id, tic, rank, automatic=False, *, _prepared=None
             # would fail every attempt with "evidence changed".
             if digest != record['source_hash'] and (job['created_at'] > record['source_created_at'] or job['id'] == record['source_job']):
                 record.update(source_job=job['id'], source_hash=digest, source_created_at=job['created_at'], updated_at=now,
-                              period_days=candidate['period_days'], **catalog_fields(candidate))
+                              period_days=candidate['period_days'], **catalog_fields(candidate, tic))
                 if record['state'] not in ACTIVE or not record.get('job_id'):
                     record.update(state='queued', message='Queued', job_id=None, retry_at=0, attempts=0)
                 atomic_json(path, record)
@@ -436,7 +450,7 @@ def create(manager, owner, job_id, tic, rank, automatic=False, *, _prepared=None
                 return None
             record = {'id': inv_id, 'tic': tic, 'rank': rank, 'parent_job': parent['id'], 'source_job': job['id'],
                       'source_hash': digest, 'source_created_at': job['created_at'], 'period_days': candidate['period_days'],
-                      **catalog_fields(candidate), 'shared': bool(job.get('shared')),
+                      **catalog_fields(candidate, tic), 'shared': bool(job.get('shared')),
                       'state': 'queued', 'message': 'Queued', 'progress': 0, 'created_at': now, 'updated_at': now,
                       'attempts': 0, 'history': [], 'automatic': automatic}
             atomic_json(path, record)

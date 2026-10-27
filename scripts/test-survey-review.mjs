@@ -7,6 +7,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import * as discoveryLib from "../src/lib/discovery.ts";
 import * as secondLookLib from "../src/lib/second-look.ts";
+import * as consensusLib from "../src/lib/consensus.ts";
 import * as curveLib from "../src/lib/review-curve.ts";
 
 const require = createRequire(import.meta.url);
@@ -20,7 +21,7 @@ function load(calls = []) {
     react: React, "react/jsx-runtime": require("react/jsx-runtime"), "lucide-react": require("lucide-react"),
     "next/link": { __esModule: true, default: ({ href, children, ...props }) => React.createElement("a", { href, ...props }, children) },
     "@/lib/discovery-client": { discoveryApi: async (path, method = "GET", data) => { calls.push({ path, method, data }); return path === "investigations" ? { id: "inv-1" } : {}; }, discoveryErrorText: String },
-    "@/lib/discovery": discoveryLib, "@/lib/second-look": secondLookLib, "@/lib/review-curve": curveLib, "@/lib/review-url": reviewUrlLib, "@/lib/investigations": {},
+    "@/lib/discovery": discoveryLib, "@/lib/second-look": secondLookLib, "@/lib/review-curve": curveLib, "@/lib/review-url": reviewUrlLib, "@/lib/consensus": consensusLib, "@/lib/investigations": {},
     "./field-guide": { FieldGuide: () => null, FieldGuideButton: () => null, useFieldGuide: () => [false, () => {}] },
     "./second-look-review": { CurvePlots: () => React.createElement("div", null, "panels"), CatalogLine: () => React.createElement("p", null, "catalogued") },
     "./discovery.module.css": { __esModule: true, default: classes }, "./second-look.module.css": { __esModule: true, default: classes },

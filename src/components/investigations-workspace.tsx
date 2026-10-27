@@ -7,7 +7,7 @@ import { ArrowLeft, ArrowUpRight, Download, LoaderCircle, LockKeyhole, Trash2 } 
 import { DiscoveryRestartNotice, PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
 import { DiscoveryFigureViewer } from "./discovery-figure";
 import { discoveryApi, discoveryErrorText } from "@/lib/discovery-client";
-import { capitalized, checkLabel, checkResult, withoutInvestigation, investigationActivity, investigationOrigin, investigationSource, investigationState, knownAs, queueText, stateResult, type Investigation, type InvestigationGroup, type InvestigationScope, type Investigations } from "@/lib/investigations";
+import { capitalized, checkLabel, checkResult, withoutInvestigation, investigationActivity, investigationConsensus, investigationSource, investigationState, knownAs, queueText, stateResult, type Investigation, type InvestigationGroup, type InvestigationScope, type Investigations } from "@/lib/investigations";
 import { plainFinding } from "@/lib/plain-findings";
 import { binaryCatalogText } from "@/lib/review-curve";
 import { supportUrl } from "@/lib/support";
@@ -140,6 +140,7 @@ function Library({ id }: { id?: string }) {
   };
   const count = (value: InvestigationGroup | "all") => value === "all" ? data?.total : data?.counts?.[value];
   return <>
+    {!id && <p className={styles.caption}>Evidence on signals worth a closer look: what catalogs already call each one, which star dims, and what else could cause the dip. Known planets, false positives and catalogued binaries are already categorized, so none are started automatically.</p>}
     {!id && <CandidateInvestigationStart />}
     {(id ? selected : data) && !enabled && <p className={styles.note}>Processing is paused. <button className="text-button" disabled={busy} onClick={() => void action("survey", { action: "start" })}>Resume</button></p>}
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button> <Link href="/contact">Contact support</Link></p>}
@@ -182,12 +183,12 @@ function Detail({ item, enabled, busy, onRetry, onRemove, onDelete }: { item: In
   const current = plots.find(p => p.key === view) ?? plots[0];
   const active = ["queued", "running", "paused"].includes(item.state);
   const name = item.catalog_candidate?.name ?? `TIC ${item.tic}`;
-  const facts = [investigationSource(item) ?? `Signal ${item.rank} · ${investigationOrigin(item)}`,
+  const facts = [investigationSource(item) ?? `Signal ${item.rank}`,
     item.period_days != null ? `P = ${item.period_days.toFixed(4)} d` : null].filter(Boolean).join(" · ");
   const provenance = item.catalog_candidate?.provenance;
   return <article className={styles.result}>
     <Link className={styles.back} href="/investigations"><ArrowLeft size={15} /> Investigations</Link>
-    <header className={`${styles.resultHead} ${styles.investigationHead}`}><div><h2>{name}</h2><p>{facts}{item.automatic ? " · Selected automatically" : ""}</p>{item.binary_catalog && <p><a href={item.binary_catalog.url} target="_blank" rel="noreferrer">{item.binary_catalog.catalog}</a>: {binaryCatalogText(item.binary_catalog)}</p>}</div><div className={styles.rowActions}>{report && evidenceId && <a className="secondary-button" href={`/api/discovery/jobs/${evidenceId}/export`}><Download size={14} /> Export</a>}<button className="text-button" disabled={busy} onClick={onRemove}>{item.removed ? "Restore" : "Remove"}</button>{item.source_type === "catalog" && !item.shared && <button className="text-button" disabled={busy} onClick={onDelete}>Delete</button>}</div></header>
+    <header className={`${styles.resultHead} ${styles.investigationHead}`}><div><h2>{name}</h2><p className={styles.knownAs}><strong>Known as</strong> · {investigationConsensus(item)}{item.binary_catalog && <> · <a href={item.binary_catalog.url} target="_blank" rel="noreferrer">{item.binary_catalog.catalog} entry</a></>}</p><p>{facts}{item.automatic ? " · Selected automatically" : ""}</p></div><div className={styles.rowActions}>{report && evidenceId && <a className="secondary-button" href={`/api/discovery/jobs/${evidenceId}/export`}><Download size={14} /> Export</a>}<button className="text-button" disabled={busy} onClick={onRemove}>{item.removed ? "Restore" : "Remove"}</button>{item.source_type === "catalog" && !item.shared && <button className="text-button" disabled={busy} onClick={onDelete}>Delete</button>}</div></header>
     <section className={styles.verdict} aria-live="polite">
       <strong className={styles.outcome} data-result={stateResult(item.state)}>{active ? investigationActivity(item, enabled) : investigationState(item.state)}</strong>
       {active ? <>

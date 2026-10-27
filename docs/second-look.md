@@ -96,8 +96,12 @@ it says the signal needs follow-up, not discovery. TESS-EBs is not evidence eith
 almost as many confirmed planets as false positives at their own period. On all TOIs
 (27 Oct 2026) it lists 5.8% of confirmed planets and 4.6% of false positives at the
 period, and 1.1% and 0.9% at twice it; its morphology does not separate them (median
-0.3 for both). Review screens and investigations still name the listing, with its period
-against the signal's, from the copy Dips downloads (`hunt.catalogued_binary`). Example:
+0.3 for both). Discover's purpose is uncategorized signals, though, and a listing is a categorization,
+so since `second-look-triage-6` a TCE whose star is listed at its period or ½, 2 or 3 times
+it is hidden ("Catalogued binary") and never selected automatically. The rule is left out
+of the validation above, which measures signal quality. Review screens and
+investigations name the listing, with its period against the signal's, from the copy
+Dips downloads (`hunt.catalogued_binary`, read without fetching). Example:
 TIC 150101799.01 (0.7886 d) is TESS-EBs' detached binary at 1.5772 d, twice the period.
 
 ## Placeholder uncertainties
@@ -151,9 +155,10 @@ archive has a size limit. The file also carries the worker's labels for the
 examples' tags, so Survey, which has no Second look status, shows the same flags.
 
 The Dips review has its own guide, laid out the same way (see [hunt.md](hunt.md)).
-The guide is open until a reviewer hides it. On screens over 1100 px it sits in a column
-beside the review and stays in view while scrolling, so its example panels can be
-compared with the signal's; on narrower screens it sits above the review.
+The guide is open until a reviewer hides it. On screens 1280 px and wider it sits in a
+column beside the review and stays in view while scrolling; the pair widens into the
+window's margins so the signal's panels keep close to their usual size. On narrower
+screens it sits above the review.
 
 "Against a planet" lists what argues against each signal (`secondLookFlags`). Curve
 significances are divided by β and use the survey's 3σ:

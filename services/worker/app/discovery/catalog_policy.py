@@ -106,7 +106,7 @@ def period_matches(period, signals, *, epoch_bjd=None, duration_days=None, obser
 
 
 # Records and survey entries cache catalog_class; a new version recomputes them once.
-CLASS_VERSION = 'catalog-class-2'
+CLASS_VERSION = 'catalog-class-3'
 PLANET = {'CP', 'KP', 'CONFIRMED', 'CONFIRMED PLANET', 'KNOWN PLANET'}
 REJECTED = {'FP', 'FA', 'EB', 'FALSE POSITIVE', 'FALSE ALARM', 'ECLIPSING BINARY'}
 
@@ -151,9 +151,25 @@ def catalog_match(matches):
     return None
 
 
-def followup_eligible(candidate):
+def with_binary(kind, match, binary):
+    """'binary' when the eclipsing-binary catalogs list the star at the signal's period or a
+    simple multiple and no planet or candidate catalog names the signal: already categorized.
+    A planet or candidate catalog keeps its say; the binary catalogs also list some planets."""
+    named = bool(match) and match.get('source') not in (None, 'TCE')
+    return 'binary' if kind in {'unmatched', 'unresolved'} and not named and binary and binary.get('period_ratio') is not None else kind
+
+
+def consensus(candidate, binary=None):
+    """What the catalogs currently call a signal, and which object."""
+    matches = candidate.get('matches', [])
+    match = catalog_match(matches)
+    return with_binary(catalog_class(matches), match, binary), match
+
+
+def followup_eligible(candidate, binary=None):
     from .covariance.policy import REVIEW_VERSIONS
     covariance = candidate.get('covariance_review')
+    open_question = consensus(candidate, binary)[0] in {'unmatched', 'unresolved'}
     if covariance and covariance.get('version') in REVIEW_VERSIONS:
-        return catalog_class(candidate.get('matches', [])) in {'unmatched', 'unresolved'} and covariance.get('alert') is True
-    return catalog_class(candidate.get('matches', [])) in {'unmatched', 'unresolved'} and candidate.get('vetting', {}).get('status') != 'concern'
+        return open_question and covariance.get('alert') is True
+    return open_question and candidate.get('vetting', {}).get('status') != 'concern'

@@ -665,20 +665,30 @@ def parse_catalogs(toi_bytes, planet_bytes, binary_bytes):
     return {'planets': planets, 'binaries': binaries, 'tmag': tmag, 'star': star}
 
 
-def catalogued_binary(tic, period_days=None):
-    """The star's entry in the eclipsing-binary catalogs Dips uses, from their last download
-    and never fetching: context for reviewers, not evidence against a planet. TESS-EBs lists
-    about 6% of confirmed TOI planets at their own period (docs/second-look.md)."""
+def cached_binaries():
+    """The eclipsing-binary catalogs Dips uses, from their last download and never fetching:
+    (catalog name, binaries by TIC) for TESS-EBs, then the full-frame additions."""
     import hashlib
     from . import hunt_catalog
     from .archive import _read_cached_json, root
+    found = []
     for key, catalog in (('hunt-catalogs:' + VERSION, 'TESS EB catalog'), ('hunt-catalogs:' + hunt_catalog.VERSION, 'TESS full-frame EB catalog')):
         path = root() / 'cache' / (hashlib.sha256(key.encode()).hexdigest() + '.json')
         try:
             stat = path.stat()
-            entry = _read_cached_json(str(path), stat.st_mtime_ns, stat.st_size)['binaries'].get(str(tic))
+            found.append((catalog, _read_cached_json(str(path), stat.st_mtime_ns, stat.st_size)['binaries']))
         except (OSError, ValueError, KeyError, TypeError):
             continue
+    return found
+
+
+def catalogued_binary(tic, period_days=None):
+    """The star's entry in the eclipsing-binary catalogs: context for reviewers and, at a
+    harmonic of a signal's period, the consensus that the signal is that binary. TESS-EBs also
+    lists about 6% of confirmed TOI planets at their own period (docs/second-look.md)."""
+    from . import hunt_catalog
+    for catalog, binaries in cached_binaries():
+        entry = binaries.get(str(tic))
         if not entry or not entry.get('period_days'):
             continue
         period = entry['period_days']
@@ -687,6 +697,13 @@ def catalogued_binary(tic, period_days=None):
                else f'https://vizier.cds.unistra.fr/viz-bin/VizieR-5?-source={hunt_catalog.TABLE}&TIC={int(tic)}')
         return {'catalog': catalog, 'period_days': period, 'period_ratio': ratio, 'url': url}
     return None
+
+
+def binary_text(binary):
+    """'TESS EB catalog: eclipsing binary at 1.5772 d, twice this period'"""
+    words = {1: 'this period', 2: 'twice this period', .5: 'half this period', 3: '3× this period', 1 / 3: 'a third of this period'}
+    ratio = binary.get('period_ratio')
+    return f"{binary['catalog']}: eclipsing binary at {binary['period_days']:.4f} d" + (f', {words[ratio]}' if ratio in words else '')
 
 
 def catalogs():

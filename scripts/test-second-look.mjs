@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
 import { secondLookDepth, secondLookFlag, secondLookFlags, secondLookValidation, variableKind, variableText } from "../src/lib/second-look.ts";
+import * as consensusLib from "../src/lib/consensus.ts";
 import * as curveLib from "../src/lib/review-curve.ts";
 import * as dipsGuideLib from "../src/lib/dips-guide.ts";
 import * as secondLookGuideLib from "../src/lib/second-look-guide.ts";
@@ -23,7 +24,7 @@ function load(file, extra = {}) {
     "next/link": { __esModule: true, default: ({ href, children, ...props }) => React.createElement("a", { href, ...props }, children) },
     "@/lib/discovery-client": { discoveryApi: async () => { throw new Error("no network in tests"); }, discoveryErrorText: String },
     "@/lib/second-look": { secondLookDepth, secondLookFlag, secondLookFlags, secondLookValidation, variableText, secondLookReasons: { "eclipsing-binary": "Eclipsing binary", systematics: "Systematics", other: "Other" } },
-    "@/lib/review-curve": curveLib, "@/lib/review-url": reviewUrlLib,
+    "@/lib/review-curve": curveLib, "@/lib/review-url": reviewUrlLib, "@/lib/consensus": consensusLib,
     "./discovery.module.css": { __esModule: true, default: classes }, "./second-look.module.css": { __esModule: true, default: classes },
     "./field-guide.module.css": { __esModule: true, default: classes },
     "./field-guide": { FieldGuide: () => null, FieldGuideButton: () => null, useFieldGuide: () => [false, () => {}] },

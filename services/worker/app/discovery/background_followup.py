@@ -158,12 +158,14 @@ def _run_target(directory, request, progress):
     eligible_ranks = None
     if request.get('checks_job') and request['checks_job'] != request['parent_job']:
         from .catalog_policy import followup_eligible
+        from .hunt import catalogued_binary
         from .timing_refinement import selected_candidates
         from .compression import restore
         checked_directory = parent.parent / request['checks_job']
         restore(checked_directory)
         checked = json.loads((checked_directory / f'result-{target}.json').read_text())
-        eligible_ranks = {c['rank'] for c in selected_candidates(checked['candidates']) if followup_eligible(c)}
+        eligible_ranks = {c['rank'] for c in selected_candidates(checked['candidates'])
+                          if followup_eligible(c, catalogued_binary(target, c.get('period_days')))}
         result = checked
         parent = checked_directory
     # Preserve original plots, cadences and source without duplicating disk blocks.

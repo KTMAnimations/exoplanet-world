@@ -129,6 +129,7 @@ def _signal_group(signal):
     if review == 'follow-up': return 'shortlist'
     if review == 'rejected': return 'screened'
     if review == 'known' or (signal.get('status') == 'known' and not signal.get('followup_eligible')): return 'reported'
+    if signal.get('catalog_class') == 'binary': return 'reported'
     if signal.get('catalog_class') == 'unresolved': return 'incomplete'
     if signal.get('status') == 'concern': return 'screened'
     if signal.get('flux_status') == 'clear' and signal.get('catalog_status') == 'checked': return 'shortlist'
@@ -220,12 +221,12 @@ def _notify(db, path, data):
                 result = next((payload for name, payload in result_documents(job_folder) if name == result_path.name), None)
                 if result is None:
                     raise FileNotFoundError(result_path)
-                from .catalog_policy import catalog_class, followup_eligible
+                from .survey import catalog_signal
                 checks = result.get('known',{}).get('checks',[])
                 for item in signals:
                     item.setdefault('catalog_status','checked' if checks and all(c['status']=='checked' for c in checks) else 'incomplete')
                     candidate = next((c for c in result.get('candidates',[]) if c.get('rank') == item.get('rank')),None)
-                    if candidate: item.update(catalog_class=catalog_class(candidate.get('matches',[])),followup_eligible=followup_eligible(candidate))
+                    if candidate: item.update(**catalog_signal(data.get('tic'), candidate))
             except (OSError, ValueError, KeyError): pass
         recheck_due = data.get('recheck_after',0)
         from .covariance.policy import needs_repair as covariance_repair, VERSION as COVARIANCE_VERSION

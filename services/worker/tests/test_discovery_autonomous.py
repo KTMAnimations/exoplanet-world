@@ -31,6 +31,11 @@ class SelectionTests(unittest.TestCase):
                 archive.mast('fixture', {})
         self.assertIs(raised.exception, failure)
 
+    def test_catalogued_binaries_are_never_selected(self):
+        catalogued = [{**item, 'tags': ['eb-catalog'], 'category': 3} for item in items(3)]
+        self.assertIsNone(autonomous.selection(catalogued, [], 100000.), 'Already categorized: nothing for an investigation to answer')
+        self.assertTrue(second_look.triage({'tce_max_mult_ev': '20'}, eb_catalog=True)['hidden'])
+
     def test_budget_exploration_and_restart_deduplication(self):
         records = []
         chosen = []

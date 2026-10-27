@@ -27,7 +27,9 @@
 .reviewTitle > a { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; white-space: nowrap; }
 .links { display: inline-flex; gap: 14px; }
 .links a { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; white-space: nowrap; }
-.facts { margin: 6px 0 0; font-size: 13px; color: #4b5560; font-variant-numeric: tabular-nums; }
+.known { margin: 6px 0 0; font-size: 13px; color: var(--ink); }
+.known strong { font-weight: 600; }
+.facts { margin: 4px 0 0; font-size: 13px; color: #4b5560; font-variant-numeric: tabular-nums; }
 .reviewTags { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
 .flags { margin: 4px 0 0; font-size: 12px; color: #4b5560; }
 .flags strong { color: var(--ink); }
@@ -91,20 +93,22 @@
   .actions kbd { display: none; }
   .steps { margin-left: 0; }
 }
-/* The guide beside a review on wide screens, above it otherwise. */
-.withGuide { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 32%); gap: 16px; align-items: start; }
+/* The guide beside a review on wide screens: the pair widens past the page's content width into
+   the window's margins, so the signal's panels keep close to their usual size. Narrower, it sits above. */
+.withGuide { --pair: min(calc(100vw - 64px), 1760px); display: grid; width: var(--pair); margin-left: calc(50% - var(--pair) / 2);
+  grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
 .withGuide > :first-child { min-width: 0; }
 .guideSide { position: sticky; top: calc(var(--site-header-height) + 12px); max-height: calc(100vh - var(--site-header-height) - 24px); overflow-y: auto; overscroll-behavior: contain; }
-@media (max-width: 1100px) {
-  .withGuide { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 1279px) {
+  .withGuide { width: auto; margin-left: 0; grid-template-columns: minmax(0, 1fr); }
   .guideSide { position: static; max-height: none; order: -1; }
 }
 /* Example panels in a narrow guide: two small plots a row, the sector below. */
 @container (max-width: 520px) {
   .compact, .compact.single, .compact:has(.events) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .compact .timeline, .compact .events, .compact:has(.events) .timeline { grid-column: 1 / -1; }
-  .compact .canvas, .compact .transit .canvas, .compact .timeline .canvas, .compact .events .canvas { height: 96px; }
+  .compact .canvas, .compact .transit .canvas, .compact .timeline .canvas, .compact .events .canvas { height: 116px; }
   .compact:not(.single) .transit { grid-row: span 2; }
-  .compact:not(.single) .transit .canvas { flex: 1; height: auto; min-height: 96px; }
+  .compact:not(.single) .transit .canvas { flex: 1; height: auto; min-height: 116px; }
 }
 

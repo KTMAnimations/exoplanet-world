@@ -125,3 +125,10 @@ test("a train whose dips outlast any transit at its period says so", () => {
   assert.equal(hunt.longDips({ groups: [{ ...train, periods: [{ ...train.periods[0], duration_ratio: 1.05 }] }] }), null);
   assert.equal(hunt.longDips({ groups: [{ ...train, kind: "pair" }] }), null, "A pair has no single period");
 });
+
+test("a dip says what its star is and whether the dip itself is catalogued", () => {
+  const detail = { masked: [{ name: "Kepler-1518 b", kind: "transit", period_days: 5.11 }, { name: "Kepler-1518 c", kind: "transit", period_days: 9.63 }], binary: null };
+  assert.equal(hunt.dipKnownAs({ campaign: "systems", flags: [] }, detail), "Star: host of Kepler-1518 b, Kepler-1518 c · This dip: uncategorized; no catalog lists it");
+  assert.equal(hunt.dipKnownAs({ campaign: "systems", flags: ["known-planet"] }, detail), "Star: host of Kepler-1518 b, Kepler-1518 c · This dip: a known planet's transit");
+  assert.equal(hunt.dipKnownAs({ campaign: "binaries", flags: ["eclipse-phase"] }, { masked: [], binary: { period_days: 1.577227 } }), "Star: eclipsing binary (1.5772 d) · This dip: at the binary's eclipse timing");
+});

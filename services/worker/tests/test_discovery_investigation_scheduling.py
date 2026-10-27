@@ -114,6 +114,21 @@ class InvestigationScheduling(unittest.TestCase):
         survey.reclassify_entries(self.manager, inv.time.monotonic() + 5)
         self.assertEqual(survey.read_entry(path)['signals'][0]['group'], 'reported')
 
+    def test_second_look_investigations_of_catalogued_binaries_leave_the_queue(self):
+        from app.discovery.archive import atomic_json
+        from app.discovery.manager import SHARED_OWNER
+        seed = {'name': 'TIC 150101799.01', 'tic': '150101799', 'source': 'TCE', 'period_days': .78864, 'disposition': 'TCE', 'missing': [],
+                'provenance': {'run': 'r', 'tceid': '1', 'checked_at': 1.}}
+        record = inv.create_seeded(self.manager, SHARED_OWNER, seed, automatic=True)
+        stored = inv.read(SHARED_OWNER, record['id'])
+        stored.pop('catalog_version', None)
+        atomic_json(inv.path_for(SHARED_OWNER, record['id']), stored)
+        binary = {'catalog': 'TESS EB catalog', 'period_days': 1.577227, 'period_ratio': 2, 'url': 'u'}
+        inv._reclassified = False
+        with patch('app.discovery.hunt.catalogued_binary', return_value=binary):
+            inv.reclassify(self.manager)
+        self.assertFalse(inv.path_for(SHARED_OWNER, record['id']).exists(), 'Never run and already categorized')
+
     def test_a_search_rewritten_in_place_requeues_its_investigation_with_the_new_hash(self):
         import hashlib
         from app.discovery.archive import atomic_json

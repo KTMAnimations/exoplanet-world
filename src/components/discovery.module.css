@@ -97,6 +97,8 @@
 .resultHead > a { font-size: 12px; }
 .investigationHead { flex-wrap: wrap; }
 .investigationHead > .rowActions { flex-shrink: 0; }
+.investigationHead .knownAs { margin: 6px 0 2px; font-size: 14px; color: var(--ink); }
+.investigationHead .knownAs strong { font-weight: 600; }
 .investigationHead .rowActions a { font-size: 12px; }
 .figure { margin: 24px 0; border: 1px solid var(--line); padding: 18px; border-radius: 8px; background: white; }
 .figure figcaption { display: flex; justify-content: space-between; gap: 16px; font-size: 13px; margin-bottom: 18px; }

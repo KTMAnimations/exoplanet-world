@@ -285,3 +285,13 @@ candidate timing.
     revisits finished searches and Second look keeps selecting. They come back under
     `catalog-class-2`, so known planets and false positives are not recreated.
   - The user's Second look and Survey "Investigated" decisions were kept.
+- Consensus (27 Oct, evening): every review screen and investigation opens with a "Known as"
+  line in one vocabulary (`src/lib/consensus.ts`): confirmed planet, TESS or community
+  candidate, false positive, catalogued eclipsing binary, or uncategorized with its source.
+  - A star in the TESS eclipsing-binary catalogs at the signal's period or a simple
+    multiple now counts as categorized (`catalog_policy.consensus`, class `binary`,
+    `catalog-class-3`). Second look hides it (`second-look-triage-6`), automatic selection
+    skips it, investigations report it, and Survey files it under Catalog matches.
+  - TOI and CTOI candidates stay open questions, as the user asked.
+  - The catalogs come from Dips' cached download, which is never fetched in a request or a
+    Second look load.

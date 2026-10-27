@@ -5,6 +5,8 @@ import { discoveryCatalogClass, discoveryFollowupEligible, parseDiscoveryIds, ch
 
 import { capitalized, checkResult, investigationActivity, investigationOrigin, investigationSource, knownAs, queueText } from "../src/lib/investigations.ts";
 import { plainFinding } from "../src/lib/plain-findings.ts";
+import { consensusLine } from "../src/lib/consensus.ts";
+import { investigationConsensus } from "../src/lib/investigations.ts";
 
 const secret = "test-only-signing-key-".repeat(3);
 const hash = await hashDiscoveryPassword("test-only-password");
@@ -220,4 +222,25 @@ test("investigation rows name the source once and capitalize worker messages", (
   assert.equal(capitalized(null), "");
   assert.deepEqual(checkResult("not_evaluated"), ["Unresolved", "open"], "A check that ran but could not settle is not 'Not checked'");
   assert.deepEqual(checkResult("something-new"), ["Not checked", "open"]);
+});
+
+test("every screen states what catalogs currently call a signal in the same words", () => {
+  const binary = { catalog: "TESS EB catalog", period_days: 1.577227, period_ratio: 2, url: "u" };
+  const uncategorized = "a TESS pipeline signal that never became a TOI";
+  assert.equal(consensusLine("binary", { binary, uncategorized }), "Eclipsing binary (TESS EB catalog: 1.5772 d, twice this period)");
+  assert.equal(consensusLine("confirmed", { match: { name: "TOI-261.01", source: "Confirmed", disposition: "CP" }, uncategorized }), "Confirmed planet TOI-261.01");
+  assert.equal(consensusLine("unresolved", { match: { name: "TOI 371.01", source: "TOI", disposition: "PC" }, uncategorized }), "TESS candidate TOI 371.01: not yet confirmed or ruled out");
+  assert.equal(consensusLine("unresolved", { match: { name: "CTOI 1.01", source: "CTOI", disposition: "PC" }, uncategorized }), "Community candidate CTOI 1.01: not yet a TOI");
+  assert.equal(consensusLine("unmatched", { uncategorized }), "Uncategorized: a TESS pipeline signal that never became a TOI");
+  assert.match(consensusLine("unmatched", { binary: { ...binary, period_ratio: null }, uncategorized }), /catalogued eclipsing binary at 1\.5772 d, so this could be a third body/,
+    "A binary at another period leaves the signal open: possibly a third body");
+  assert.equal(investigationConsensus({ catalog_class: "binary", catalog_match: null, binary_catalog: binary, catalog_candidate: { name: "TIC 150101799.01", tic: "150101799", source: "TCE", disposition: "TCE", period_days: .7886, duration_hours: 1, missing: [], provenance: { url: "", checked_at: 0 } } }),
+    "Eclipsing binary (TESS EB catalog: 1.5772 d, twice this period)");
+  assert.equal(investigationConsensus({ catalog_class: "unresolved", catalog_candidate: { name: "TOI-7094.01", tic: "1", source: "TOI", disposition: "PC", period_days: 2, duration_hours: 1, missing: [], provenance: { url: "", checked_at: 0 } } }),
+    "TESS candidate TOI-7094.01: not yet confirmed or ruled out");
+  const matches = [{ source: "TCE", name: "TCE 1.1", period: .7886, epoch: 1, disposition: null, identity_confirmed: false, match_confidence: "ephemeris_candidate" }];
+  assert.equal(discoveryCatalogClass(matches, { period_days: 1.577227 }, .78864), "binary");
+  assert.equal(discoveryCatalogClass([{ ...matches[0], source: "TOI", disposition: "PC" }], { period_days: 1.577227 }, .78864), "unresolved", "A TESS candidate keeps its say");
+  assert.equal(discoveryGroup({ status: "review", flux_status: "clear", catalog_status: "checked", catalog_class: "binary" }), "reported");
+  assert.equal(discoveryDecision({ status: "review", flux_status: "clear", catalog_status: "checked", catalog_class: "binary" }), "Catalogued eclipsing binary");
 });

@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowUpRight, Check, LoaderCircle, Play, Undo2 } from "lucid
 import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/discovery-client";
 import { secondLookDepth } from "@/lib/second-look";
 import { days, durationFit, utcTime } from "@/lib/toi-followup";
-import { dipName, huntFlags, huntKind, huntReasons, longDips, maskedText,
+import { dipKnownAs, dipName, huntFlags, huntKind, huntReasons, longDips, maskedText,
   type HuntCampaign, type HuntDetail, type HuntDip, type HuntGroup, type HuntStatus } from "@/lib/hunt";
 import { FieldGuide, FieldGuideButton, useFieldGuide } from "./field-guide";
 import { reviewParam, rememberReview } from "@/lib/review-url";
@@ -206,6 +206,7 @@ export function DipReview({ dip, detail, busy, dismissing, first, onDecide, onDi
     <div className={local.reviewTitle}>
       <div>
         <h3>{dipName(dip)}</h3>
+        <p className={local.known}><strong>Known as</strong> · {dipKnownAs(dip, ready)}</p>
         <p className={local.facts}>{huntKind(dip)}: {facts}</p>
         {dip.flags.length > 0 && <p className={local.reviewTags}>{flagText(dip.flags)}</p>}
         {ready && longDips(ready) && <p className={local.flags}><strong>Against a planet</strong> · {longDips(ready)}</p>}

@@ -1,5 +1,6 @@
 import type { DiscoveryFigure, DiscoveryJob } from "./discovery";
 import type { BinaryCatalog } from "./review-curve";
+import { consensusLine } from "./consensus.ts";
 
 export type InvestigationState = "queued" | "running" | "paused" | "ready" | "needs_followup" | "reported";
 export type InvestigationCheck = { key: string; label: string; status: string; finding: string };
@@ -74,6 +75,7 @@ export function investigationOrigin(item: { catalog_class: string; catalog_match
   const match = item.catalog_match, name = match ? ` ${match.name}` : "";
   if (item.catalog_class === "confirmed") return `Known planet${name}`;
   if (item.catalog_class === "rejected") return `Reported false positive${name}`;
+  if (item.catalog_class === "binary") return "Catalogued eclipsing binary";
   if (item.catalog_class === "unmatched") return "No catalog match";
   if (item.catalog_class !== "unresolved") return "Catalog checks incomplete";
   if (match === undefined) return "Known TESS candidate";
@@ -85,6 +87,7 @@ const candidateKind = (source: string | null) => source === "TOI" ? "TESS candid
 /** What the catalogs already call a signal, for the list's own column. */
 export function knownAs(item: Pick<Investigation, "catalog_class" | "catalog_match" | "catalog_candidate">) {
   const seed = item.catalog_candidate, match = item.catalog_match;
+  if (item.catalog_class === "binary") return "Eclipsing binary (catalogued)";
   if (seed) return seed.source === "TCE" ? "TESS pipeline signal, never a TOI" : "TESS candidate";
   if (item.catalog_class === "confirmed") return match ? `Planet ${match.name}` : "Known planet";
   if (item.catalog_class === "rejected") return match ? `False positive ${match.name}` : "Reported false positive";
@@ -94,6 +97,16 @@ export function knownAs(item: Pick<Investigation, "catalog_class" | "catalog_mat
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** Check names in plain words; the report keeps the worker's. */
+/** The Known as line on an investigation's page. */
+export function investigationConsensus(item: Pick<Investigation, "catalog_class" | "catalog_match" | "catalog_candidate" | "binary_catalog">) {
+  const seed = item.catalog_candidate;
+  const uncategorized = seed?.source === "TCE" ? "a TESS pipeline signal that never became a TOI" : "found by this site's search; no catalog lists it";
+  if (seed && seed.source !== "TCE" && !["confirmed", "rejected"].includes(item.catalog_class))
+    return consensusLine("unresolved", { match: { name: seed.name, source: "TOI", disposition: seed.disposition }, uncategorized });
+  if (seed && item.catalog_class === "unresolved") return "A catalogued signal shares this period; see Catalogs below";
+  return consensusLine(item.catalog_class, { match: item.catalog_match, binary: item.binary_catalog, uncategorized });
+}
+
 const checkLabels: Record<string, string> = {
   catalog: "Catalogs", inputs: "TESS observations", ephemeris: "Predicted transit times", flux: "Light-curve tests",
   pixels: "Which star dims", nearby: "Nearby stars", variables: "Known variable stars", lco: "Archived telescope images",

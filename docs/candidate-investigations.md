@@ -45,7 +45,11 @@ satisfy the released RAVEN model's data requirements.
 A signal whose covered transits all fall on a catalogued object's ephemeris at the same
 period is that object. This holds even without an explicit BJD_TDB label or published
 period errors, which TOI and NASA archive rows lack. A confirmed planet or reported
-false positive is reported as such and never admitted automatically. A TOI candidate is
+false positive is reported as such and never admitted automatically. So is a star the
+TESS eclipsing-binary catalogs list at the signal's period or ½, 2 or 3 times it, unless a
+planet or candidate catalog names the signal (`catalog_policy.consensus`): that signal is
+already categorized. A binary at another period leaves the signal open; it could be a
+third body, and Dips searches binaries for those. A TOI candidate is
 named, and automatic signals that match no catalog are investigated first. A shared
 period with transits at other times identifies nothing.
 

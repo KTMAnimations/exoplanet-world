@@ -315,7 +315,14 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
 
     @api.get("/jobs/{job_id}")
     def status(owner: UUID, job_id: UUID, summary: bool = False):
-        return execute(lambda: manager.status(owner, job_id, detail=not summary))
+        def read():
+            job = manager.status(owner, job_id, detail=not summary)
+            from .hunt import catalogued_binary
+            # The page compares each signal's period with the star's catalogued binary.
+            for result in job.get('results', []) if not summary else []:
+                result['binary_catalog'] = catalogued_binary(result.get('tic'))
+            return job
+        return execute(read)
 
     @api.post("/jobs/{job_id}")
     def action(owner: UUID, job_id: UUID, request: Action):

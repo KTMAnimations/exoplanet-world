@@ -17,7 +17,7 @@ from uuid import UUID, uuid5
 from .manager import DiscoveryManager, SHARED_OWNER, storage_available
 from . import ledger
 from .limits import CapacityError, check_capacity, RETRY_SECONDS
-from .catalog_policy import catalog_class, followup_eligible
+from .catalog_policy import consensus, followup_eligible
 
 from .archive import ArchiveError, atomic_json, observations, root, valid_light_curve, released_sectors, star_details
 
@@ -50,6 +50,8 @@ def signal_group(signal):
     if review == "rejected":
         return "screened"
     if review == "known" or (signal["status"] == "known" and not signal.get('followup_eligible')):
+        return "reported"
+    if signal.get('catalog_class') == 'binary':
         return "reported"
     if signal.get('catalog_class') == 'unresolved':
         return 'incomplete'
@@ -135,7 +137,7 @@ def read_entry(path, owner=None):
             signal.setdefault("catalog_status", catalog_status(result))
             candidate = next((c for c in result.get('candidates', []) if c['rank'] == signal.get('rank')), None)
             if candidate:
-                signal.update(catalog_class=catalog_class(candidate.get('matches', [])), followup_eligible=followup_eligible(candidate))
+                signal.update(**catalog_signal(entry.get('tic'), candidate))
     if shared:
         job_file = job_path / "job.json"
         saved = DiscoveryManager().assessment(owner, json.loads(job_file.read_text())) if owner and job_file.exists() else {}
@@ -150,17 +152,26 @@ def read_entry(path, owner=None):
 _entries_reclassified = False
 
 
+def catalog_signal(tic, candidate):
+    """A survey signal's cached catalog class and follow-up eligibility, with the binary catalogs."""
+    from .hunt import catalogued_binary
+    binary = catalogued_binary(tic, candidate.get('period_days'))
+    return {'catalog_class': consensus(candidate, binary)[0], 'followup_eligible': followup_eligible(candidate, binary)}
+
+
 def reclassify_entries(manager, deadline):
-    """Recompute signals cached as unresolved under an earlier catalog policy, once per
-    entry; atomic_json reindexes each rewritten entry."""
+    """Recompute the cached catalog classes of entries an earlier policy could have judged
+    otherwise: unresolved signals, and stars in the binary catalogs. Once per entry;
+    atomic_json reindexes each rewritten entry."""
     global _entries_reclassified
     from .catalog_policy import CLASS_VERSION
     from .compression import result_bytes
     if _entries_reclassified:
         return
+    from .hunt import catalogued_binary
     with ledger.connection() as db:
-        paths = [Path(row[0]) for row in db.execute("SELECT path FROM entries WHERE payload LIKE '%unresolved%' AND payload NOT LIKE ?",
-                                                    (f'%{CLASS_VERSION}%',))]
+        rows = db.execute("SELECT path, tic, payload LIKE '%unresolved%' FROM entries WHERE payload NOT LIKE ?", (f'%{CLASS_VERSION}%',)).fetchall()
+    paths = [Path(path) for path, tic, unresolved in rows if unresolved or catalogued_binary(tic)]
     for path in paths:
         if time.monotonic() >= deadline or manager.stopping.is_set():
             return
@@ -179,8 +190,8 @@ def reclassify_entries(manager, deadline):
                 continue
             for signal in entry.get('signals', []):
                 candidate = candidates.get(signal.get('rank'))
-                if candidate and signal.get('catalog_class') == 'unresolved':
-                    signal.update(catalog_class=catalog_class(candidate.get('matches', [])), followup_eligible=followup_eligible(candidate))
+                if candidate:
+                    signal.update(**catalog_signal(entry.get('tic'), candidate))
             entry['catalog_version'] = CLASS_VERSION
             atomic_json(path, entry)
     _entries_reclassified = True
@@ -279,13 +290,15 @@ def summarize(job):
                      or job.get('saved', {}).get(f"{result['tic']}:{c['rank']}") for c in group]
             review = max((s for s in saved if s), key=lambda s: s.get('updated_at', 0), default={})
             covariance = candidate.get("covariance_review", {})
-            if candidate.get("matches"):
+            catalogued = catalog_signal(result['tic'], candidate)
+            if candidate.get("matches") or catalogued['catalog_class'] == 'binary':
                 state = "known"
             elif covariance:
                 state = "review" if covariance.get("alert") else "concern"
             else:
                 state = "concern" if vet.get("status") == "concern" else "review"
-            reason = ("Catalog period or harmonic match" if state == "known"
+            reason = ("Catalogued eclipsing binary" if catalogued['catalog_class'] == 'binary'
+                      else "Catalog period or harmonic match" if state == "known"
                       else "Covariance score unavailable; original flux checks retained" if covariance and covariance.get('score') is None
                       else "Frozen covariance review score passed" if covariance and covariance.get("alert")
                       else "Frozen covariance review score did not pass" if covariance
@@ -293,7 +306,7 @@ def summarize(job):
                                 next((c["description"] for c in vet.get("checks", []) if c["status"] == "needs_data"),
                                      "Source verification needed" if vet.get("status") == "clear" else "Flux checks incomplete")))
             results.append({"tic": result["tic"], "rank": candidate["rank"], "period_days": candidate["period_days"],
-                            "catalog_class": catalog_class(candidate.get('matches', [])), "followup_eligible": followup_eligible(candidate),
+                            **catalogued,
                             "depth_ppm": candidate["depth_ppm"], "transits": candidate["transits"], "status": state,
                             "catalog_status": catalog_status(result),
                             "flux_status": vet.get("status", "not_evaluated"), "review": review,

@@ -49,6 +49,18 @@ export function dipName(dip: Pick<HuntDip, "tic" | "mid_btjd">) {
   return `TIC ${dip.tic} · BTJD ${dip.mid_btjd.toFixed(3)}`;
 }
 
+/** What catalogs call the star and this dip: the star is known by construction (a planet host or a
+ * catalogued binary); the dip is uncategorized unless it falls on something catalogued. */
+export function dipKnownAs(dip: Pick<HuntDip, "campaign" | "flags">, detail: Pick<HuntDetail, "masked" | "binary"> | null) {
+  const planets = (detail?.masked ?? []).filter(item => item.kind === "transit").map(item => item.name);
+  const star = dip.campaign === "binaries" ? `eclipsing binary${detail?.binary ? ` (${detail.binary.period_days.toFixed(4)} d)` : ""}`
+    : planets.length ? `host of ${planets.join(", ")}` : "known planet host";
+  const flags = dip.flags;
+  const found = flags.includes("known-planet") ? "a known planet's transit" : flags.includes("known-period") ? "at a known planet's period"
+    : flags.includes("eclipse-phase") || flags.includes("binary-period") ? "at the binary's eclipse timing" : "uncategorized; no catalog lists it";
+  return `Star: ${star} · This dip: ${found}`;
+}
+
 /** A train whose dips outlast any central transit around this star at its period: a sign of an
  * eclipsing binary, a larger star than catalogued, or another period. The period table's "Long". */
 export function longDips(detail: Pick<HuntDetail, "groups">) {

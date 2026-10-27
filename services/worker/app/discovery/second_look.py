@@ -26,7 +26,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from .archive import ArchiveError, atomic_json, request_bytes, root, tic_id
 
-TRIAGE_VERSION = 'second-look-triage-5'
+TRIAGE_VERSION = 'second-look-triage-6'
 TCE_RUNS = (
     ('tess2018206190142-s0001-s0096',
      'https://archive.stsci.edu/missions/tess/catalogs/tce/tess2018206190142-s0001-s0096_dvr-tcestats.csv'),
@@ -54,6 +54,7 @@ DISMISS_REASONS = ('eclipsing-binary', 'nearby-source', 'systematics', 'stellar-
 # threshold, TESS's 7.5 arcsec centroid systematic floor (Guerrero et al. 2021),
 # one 21 arcsec TESS pixel and the 22 Earth-radius planet size bound.
 RULES = (
+    {'id': 'eb-catalog', 'kind': 'hide', 'label': 'Catalogued binary', 'description': "Already categorized: the TESS eclipsing-binary catalogs list this star at this period or a simple multiple."},
     {'id': 'known-neighbor', 'kind': 'flag', 'label': 'Known planet nearby', 'description': 'A known planet on a nearby star has this period; its light may cause the dip.'},
     {'id': 'hot-secondary', 'kind': 'hide', 'label': 'Bright secondary', 'description': "A second dip halfway between transits, too deep for a planet's reflected light (above 7.1σ)."},
     {'id': 'ghost', 'kind': 'hide', 'label': 'Halo signal', 'description': 'The dip is stronger around the star than on it, so the light comes from elsewhere.'},
@@ -108,7 +109,7 @@ def _significant(value, error, minimum):
 BINARY_SIGNS = ('secondary', 'odd-even', 'v-shaped')
 
 
-def triage(row, toi_host=False, binary_host=False, known_neighbor=False, toi_neighbor=False, binary_star=False, ctoi=False):
+def triage(row, toi_host=False, binary_host=False, known_neighbor=False, toi_neighbor=False, binary_star=False, ctoi=False, eb_catalog=False):
     """Tags from SPOC's published statistics; the measurements are not altered."""
     v = lambda key, **kw: _value(row, key, **kw)
     secondary = (v('tce_ws_maxmes') or 0) > 7.1
@@ -118,6 +119,7 @@ def triage(row, toi_host=False, binary_host=False, known_neighbor=False, toi_nei
     far = _significant(v('tce_dicco_msky'), v('tce_dicco_msky_err', sentinel=True), 21)
     hap, cap = v('tce_hap_stat'), v('tce_cap_stat')
     tags = {
+        'eb-catalog': eb_catalog,
         'known-neighbor': known_neighbor,
         'toi-neighbor': toi_neighbor and not known_neighbor,
         'ctoi': ctoi,
@@ -280,11 +282,11 @@ def positions(tics):
     return {tic: known.get(tic) for tic in tics}
 
 
-def build(tce_sources, toi_bytes, destination, planet_bytes=b'', located_tics=None, ctoi_bytes=b'', simbad=None):
+def build(tce_sources, toi_bytes, destination, planet_bytes=b'', located_tics=None, ctoi_bytes=b'', simbad=None, binaries=None):
     """Write the signal index from raw published files; returns counts and validation."""
     tois, located = _known(toi_bytes, planet_bytes)
     ctois = _ctois(ctoi_bytes) if ctoi_bytes else {}
-    simbad = simbad or {}
+    simbad, binaries = simbad or {}, binaries or {}
     declinations = [signal['dec'] for signal in located]
     located_tics = located_tics or {}
     destination.unlink(missing_ok=True)
@@ -325,10 +327,14 @@ def build(tce_sources, toi_bytes, destination, planet_bytes=b'', located_tics=No
             community = next((c for c in ctois.get(tic, []) if _period_match(period, [c['period']])), None)
             star = simbad.get(tic)
             companion = SIMBAD_BINARIES.get((star or {}).get('type'))
+            eclipsing = binaries.get(tic) if _period_match(period, [binaries.get(tic, {}).get('period_days')]) else None
             result = triage(row, toi_host=bool(host) and match is None,
                             binary_host=bool(binary_stars.get(tic, set()) - {row['tceid']}),
                             known_neighbor=bool(neighbor and neighbor['confirmed']), toi_neighbor=neighbor is not None,
-                            binary_star=companion is not None, ctoi=community is not None)
+                            binary_star=companion is not None, ctoi=community is not None, eb_catalog=eclipsing is not None)
+            # The binary-catalog rule records consensus, not signal quality: the validation
+            # below measures what the quality rules would hide among published TOIs.
+            quality_hidden = any(rule['kind'] == 'hide' for rule in RULES if rule['id'] in result['tags'] and rule['id'] != 'eb-catalog')
             counts['tces'] += 1
             status = 'rejected' if not match else 'known' if match['disposition'] == 'KNOWN' else 'toi'
             if status == 'toi':
@@ -338,7 +344,7 @@ def build(tce_sources, toi_bytes, destination, planet_bytes=b'', located_tics=No
                     bucket = validation[str(_split(tic))]
                     planet = label in {'CP', 'KP'}
                     bucket['planets' if planet else 'false_positives'] += 1
-                    bucket['planets_hidden' if planet else 'false_positives_hidden'] += result['hidden']
+                    bucket['planets_hidden' if planet else 'false_positives_hidden'] += quality_hidden
                     if planet:
                         bucket['planet_categories'][result['category']] += 1
             elif status == 'known':
@@ -351,7 +357,8 @@ def build(tce_sources, toi_bytes, destination, planet_bytes=b'', located_tics=No
                     counts['tags'][tag] = counts['tags'].get(tag, 0) + 1
             context = {'position': located_tics.get(tic), **({'neighbor': neighbor} if neighbor else {}),
                        **({'ctoi': {key: community[key] for key in ('name', 'disposition')}} if community else {}),
-                       **({'simbad': {'name': star['name'], 'type': companion}} if companion else {})}
+                       **({'simbad': {'name': star['name'], 'type': companion}} if companion else {}),
+                       **({'eb_catalog': {'catalog': eclipsing.get('catalog', 'TESS EB catalog'), 'period_days': eclipsing['period_days']}} if eclipsing else {})}
             db.execute('insert into signals values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (
                 signal_id(run, row['tceid']), run, row['tceid'], tic, int(_value(row, 'tce_plnt_num') or 1),
                 period, _value(row, 'tce_time0bt'), _value(row, 'tce_duration'), _value(row, 'tce_depth'),
@@ -407,6 +414,12 @@ def load():
             extras['simbad'] = {'url': SIMBAD_URL, 'stars': len(hosts), 'found': len(simbad)}
         except (ArchiveError, OSError) as exc:
             simbad, extras['simbad'] = {}, {'url': SIMBAD_URL, 'error': str(exc)}
+        # Dips keeps these catalogs current; their last download is read, never fetched here.
+        from .hunt import cached_binaries
+        binaries = {}
+        for catalog, rows in reversed(cached_binaries()):
+            binaries.update({tic: {**row, 'catalog': catalog} for tic, row in rows.items()})
+        extras['eb_catalog'] = {'stars': len(binaries)}
         archive = folder() / 'sources'
         archive.mkdir(exist_ok=True)
         if ctoi:
@@ -420,7 +433,7 @@ def load():
         (archive / f'{toi_digest}.csv').write_bytes(toi)
         (archive / f'{planet_digest}.csv').write_bytes(planets)
         temporary = folder() / 'signals.sqlite3.tmp'
-        counts, validation = build([(run, data) for run, _, data in sources], toi, temporary, planets, located, ctoi, simbad)
+        counts, validation = build([(run, data) for run, _, data in sources], toi, temporary, planets, located, ctoi, simbad, binaries)
         temporary.replace(folder() / 'signals.sqlite3')
         return _write_state(state='ready', message='', loaded_at=time.time(), load_seconds=round(time.time() - started, 1),
                             triage_version=TRIAGE_VERSION, sources=recorded,

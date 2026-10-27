@@ -18,7 +18,7 @@ from unittest.mock import patch
 import zipfile
 
 from .archive import ArchiveError, atomic_json, request_bytes, root
-from .catalog_policy import catalog_class, catalog_match
+from .catalog_policy import consensus
 
 PIXEL_REVISION = '2b13199132ce67f437b8cd9bb4eb128bd78e0d81'
 INVESTIGATION_VERSION = 10  # 10: source checks read astrocut 1.x TESScut files
@@ -42,8 +42,9 @@ def sentence(text):
 
 
 def summarize(result, candidate, pixels, validation, archive=None):
-    kind = catalog_class(candidate.get('matches', []))
-    match = catalog_match(candidate.get('matches', []))
+    from .hunt import binary_text, catalogued_binary
+    binary = catalogued_binary(result.get('tic'), candidate.get('period_days'))
+    kind, match = consensus(candidate, binary)
     name = match['name'] if match else 'in a catalog'
     checks = result.get('known', {}).get('checks', [])
     catalog_complete = bool(checks) and all(c.get('status') == 'checked' for c in checks)
@@ -57,6 +58,7 @@ def summarize(result, candidate, pixels, validation, archive=None):
     rows = [
         {'key': 'catalog', 'label': 'Prior reports', 'status': 'clear' if catalog_complete else 'unavailable',
          'finding': f'Known planet {name}' if kind == 'confirmed' else f'Reported false positive {name}' if kind == 'rejected' else
+                    f'Catalogued eclipsing binary ({binary_text(binary)})' if kind == 'binary' else
                     f'{", ".join(missing_catalogs)} unchecked' if missing_catalogs else
                     'Catalog checks incomplete' if not catalog_complete else
                     ('No match at these transit times' if not match else f'Earlier TESS pipeline signal {match["name"]}'
@@ -113,18 +115,19 @@ def summarize(result, candidate, pixels, validation, archive=None):
             issue = result['candidate_input_issue']
         elif result.get('input_errors'):
             issue = coverage
-    if kind in {'confirmed', 'rejected'}:
-        issue = f'Already a confirmed planet: {name}.' if kind == 'confirmed' else f'Previously reported as a false positive: {name}.'
+    if kind in {'confirmed', 'rejected', 'binary'}:
+        issue = (f'Already a confirmed planet: {name}.' if kind == 'confirmed' else f'Previously reported as a false positive: {name}.'
+                 if kind == 'rejected' else f'Already catalogued as an eclipsing binary ({binary_text(binary)}).')
     transient_catalog = (bool(missing) and all(c.get('failure_kind') == 'service' for c in missing)
                          and pixels['status'] != 'unavailable'
                          and not result.get('investigation_flux_repair', {}).get('retryable', False))
     unavailable = next((row['finding'] for row in rows if row['status'] == 'unavailable'), None)
-    summary = {'state': 'reported' if kind in {'confirmed', 'rejected'} else 'ready' if ready else 'needs_followup', 'issue': issue, 'checks': rows,
+    summary = {'state': 'reported' if kind in {'confirmed', 'rejected', 'binary'} else 'ready' if ready else 'needs_followup', 'issue': issue, 'checks': rows,
             'retry_reason': unavailable or (catalog_issue if not catalog_complete else None),
             'catalog_class': kind, 'novelty_verified': False, 'planet_validated': False,
             'retry_kind': 'catalog' if transient_catalog else 'checks',
             'retry_at': max((c.get('retry_at') or 0 for c in missing), default=0),
-            'retryable': kind not in {'confirmed', 'rejected'} and (result.get('input_retryable', False) if result.get('candidate_input_issue') else result.get('input_retryable', False) or pixels['status'] == 'unavailable' or not catalog_complete
+            'retryable': kind not in {'confirmed', 'rejected', 'binary'} and (result.get('input_retryable', False) if result.get('candidate_input_issue') else result.get('input_retryable', False) or pixels['status'] == 'unavailable' or not catalog_complete
                                                                   or any(row['status'] == 'unavailable' for row in archive_rows)
                                                                   or result.get('investigation_flux_repair', {}).get('retryable', False))}
     from .decision import assess

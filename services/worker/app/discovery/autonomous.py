@@ -37,6 +37,8 @@ def selection(items, records, now):
     for item in items:
         if item['id'] in seen or (item['run'], item['tceid']) in seeds:
             continue
+        if 'eb-catalog' in item['tags']:
+            continue  # Already categorized: a catalogued eclipsing binary at this period.
         values = [item.get(k) for k in ('period_days', 'epoch_btjd', 'duration_hours', 'depth_ppm', 'mes')]
         if any(not isinstance(v, (int, float)) or not math.isfinite(v) for v in values):
             continue

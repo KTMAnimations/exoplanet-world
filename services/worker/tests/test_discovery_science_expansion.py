@@ -28,6 +28,19 @@ class EphemerisIdentityTests(unittest.TestCase):
             self.assertFalse(evaluate_ephemeris_match(self.candidate, dict(self.signal, **changes), self.times)['identity_confirmed'])
         self.assertFalse(evaluate_ephemeris_match(dict(self.candidate, period_days=10.), self.signal, self.times)['identity_confirmed'])
 
+    def test_a_catalogued_binary_is_categorized_unless_a_planet_or_candidate_catalog_names_the_signal(self):
+        from app.discovery.catalog_policy import consensus, followup_eligible
+        binary = {'catalog': 'TESS EB catalog', 'period_days': 1.5772, 'period_ratio': 2}
+        pipeline = {'source': 'TCE', 'name': 'TCE 1.1', 'disposition': 'Automated signal', 'match_policy': 'ephemeris-identity-2',
+                    'match_confidence': 'ephemeris_candidate', 'identity_confirmed': False}
+        self.assertEqual(consensus({'matches': []}, binary)[0], 'binary')
+        self.assertEqual(consensus({'matches': [pipeline]}, binary)[0], 'binary', 'A pipeline signal is not a classification')
+        self.assertEqual(consensus({'matches': [dict(pipeline, source='TOI', name='TOI 1.01', disposition='PC')]}, binary)[0], 'unresolved',
+                         'A TESS candidate keeps its say')
+        self.assertEqual(consensus({'matches': [dict(pipeline, source='TOI', name='TOI 1.01', disposition='CP')]}, binary)[0], 'confirmed')
+        self.assertEqual(consensus({'matches': []}, dict(binary, period_ratio=None))[0], 'unmatched', 'Another period may be a planet around the binary')
+        self.assertFalse(followup_eligible({'matches': [], 'vetting': {'status': 'clear'}}, binary))
+
     def test_coinciding_transits_identify_a_catalogued_object_without_a_bjd_tdb_label(self):
         catalog = dict(self.signal, source='TOI', name='TOI 261.01', disposition='CP', time_reference='BJD', period_error_days=None)
         match = evaluate_ephemeris_match(self.candidate, catalog, self.times)

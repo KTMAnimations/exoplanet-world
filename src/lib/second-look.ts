@@ -11,6 +11,8 @@ export type SecondLookSignal = {
   context?: {
     position?: [number, number] | null; neighbor?: { name: string; tic: string; disposition: string; confirmed: boolean; separation_arcsec: number };
     ctoi?: { name: string; disposition: string | null }; simbad?: { name: string; type: string };
+    /** The TESS eclipsing-binary catalogs list the star at this period or a simple multiple. */
+    eb_catalog?: { catalog: string; period_days: number };
   };
 };
 type Validation = { planets: number; planets_hidden: number; false_positives: number; false_positives_hidden: number; planet_categories: number[] };

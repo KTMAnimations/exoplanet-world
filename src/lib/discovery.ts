@@ -26,6 +26,8 @@ export type DiscoveryResult = {
   candidates: DiscoveryCandidate[]; periodogram: number[][]; curve: (number | null)[][]; cadences: number; quality_rejected: number; time_system: string;
   searched_period_days: number[]; trial_periods: number; products: { sector: number; pipeline: string; uri: string; flux_column: string; sha256: string; cadence_seconds: number }[];
   known: { signals: KnownSignal[]; checks: { source: string; status: string; checked_at?: number; url: string; provider?: string; scope?: string }[]; exofop_url: string; tce_url: string };
+  /** The star in the TESS eclipsing-binary catalogs, if listed. */
+  binary_catalog?: { catalog: string; period_days: number; url: string } | null;
 };
 export type DiscoveryJointFit = {
   rank: number; status: "refined" | "ambiguous" | "insufficient" | "uncertain" | "unavailable"; reason?: string;
@@ -33,8 +35,18 @@ export type DiscoveryJointFit = {
   best?: { period_days: number; epoch_btjd: number; period_error_days: number | null; epoch_error_days: number | null; duration_hours: number; events: number };
   alternatives?: { period_days: number; delta_chi2: number }[];
 };
-export type DiscoveryCatalogClass = "unmatched" | "unresolved" | "confirmed" | "rejected";
-export function discoveryCatalogClass(matches: KnownSignal[]): DiscoveryCatalogClass {
+export type DiscoveryCatalogClass = "unmatched" | "unresolved" | "confirmed" | "rejected" | "binary";
+/** The binary catalog's period over the signal's, when it is the signal's or a simple multiple. */
+export const binaryRatio = (binaryPeriod: number, period: number) => [1, 2, .5, 3, 1 / 3].find(k => period > 0 && Math.abs(binaryPeriod / (k * period) - 1) < .01) ?? null;
+
+/** As the worker's catalog_policy.consensus: a star the binary catalogs list at the signal's period
+ * or a simple multiple is a catalogued binary, unless a planet or candidate catalog names the signal. */
+export function discoveryCatalogClass(matches: KnownSignal[], binary?: { period_days: number } | null, period?: number): DiscoveryCatalogClass {
+  const kind = matchClass(matches);
+  const named = matches.some(m => (m.identity_confirmed !== false || m.match_confidence === "ephemeris_candidate") && m.source !== "TCE");
+  return (kind === "unmatched" || kind === "unresolved") && !named && binary && period && binaryRatio(binary.period_days, period) != null ? "binary" : kind;
+}
+function matchClass(matches: KnownSignal[]): DiscoveryCatalogClass {
   if (!matches.length) return "unmatched";
   // Transits that coincide at the catalogued period identify the object, as the worker's catalog_class decides.
   const identified = matches.filter(m => m.identity_confirmed !== false || m.match_confidence === "ephemeris_candidate");
@@ -43,8 +55,8 @@ export function discoveryCatalogClass(matches: KnownSignal[]): DiscoveryCatalogC
   if (dispositions.some(d => ["FP", "FA", "EB", "FALSE POSITIVE", "FALSE ALARM", "ECLIPSING BINARY"].includes(d))) return "rejected";
   return "unresolved";
 }
-export function discoveryFollowupEligible(candidate: Pick<DiscoveryCandidate, "matches" | "vetting" | "covariance_review">) {
-  const eligibleCatalog = ["unmatched", "unresolved"].includes(discoveryCatalogClass(candidate.matches));
+export function discoveryFollowupEligible(candidate: Pick<DiscoveryCandidate, "matches" | "vetting" | "covariance_review"> & { period_days?: number }, binary?: { period_days: number } | null) {
+  const eligibleCatalog = ["unmatched", "unresolved"].includes(discoveryCatalogClass(candidate.matches, binary, candidate.period_days));
   return eligibleCatalog && (candidate.covariance_review ? candidate.covariance_review.alert : candidate.vetting?.status !== "concern");
 }
 export type DiscoveryPixel = { tic: string; rank: number; sector: number; mean: (number | null)[][]; difference: (number | null)[][]; snr: (number | null)[][]; target: number[] | null; centroid: number[] | null; offset_pixels: number | null; in_cadences: number; out_cadences: number; method: string };
@@ -88,13 +100,14 @@ export const discoveryGroups: Record<DiscoveryGroup, { label: string; descriptio
   shortlist: { label: "Ready to inspect", description: "Passed the automated review and matches nothing in the catalogs, or you kept it.", next: "Look at the folded transits and the checks. Which star dims, and whether it is a planet, are still open." },
   incomplete: { label: "Awaiting evidence", description: "A catalogued signal has its period, or some checks have not finished.", next: "Unfinished checks retry while the survey runs. Open the signal to see what is missing." },
   screened: { label: "Flagged", description: "The automated review did not keep it, or you screened it out. That does not prove the dip is false.", next: "Look at the score and light-curve tests. You can still keep it." },
-  reported: { label: "Catalog matches", description: "Already a known planet, TESS candidate or false positive, or you marked it reported.", next: "Open Prior reports for the catalog entries and transit times. Sharing a period alone does not make two signals the same." },
+  reported: { label: "Catalog matches", description: "Already a known planet, TESS candidate, false positive or catalogued eclipsing binary, or you marked it reported.", next: "Open Prior reports for the catalog entries and transit times. Sharing a period alone does not make two signals the same." },
 };
 export function discoveryGroup(signal: Pick<SurveySignal, "status" | "flux_status" | "catalog_status" | "catalog_class" | "followup_eligible" | "review" | "covariance_alert">): DiscoveryGroup {
   const review = signal.review?.disposition;
   if (review === "follow-up") return "shortlist";
   if (review === "rejected") return "screened";
   if (review === "known" || (signal.status === "known" && !signal.followup_eligible)) return "reported";
+  if (signal.catalog_class === "binary") return "reported";
   if (signal.catalog_class === "unresolved") return "incomplete";
   if (signal.status === "concern") return "screened";
   if (signal.covariance_alert && signal.catalog_status === "checked") return "shortlist";
@@ -105,6 +118,7 @@ export function discoveryDecision(signal: Pick<SurveySignal, "status" | "flux_st
   if (review === "follow-up") return "Kept by you";
   if (review === "rejected") return "Screened out by you";
   if (review === "known") return "Marked as reported by you";
+  if (signal.catalog_class === "binary") return "Catalogued eclipsing binary";
   if (signal.catalog_class === "unresolved" && signal.followup_eligible) return "A catalogued signal has this period";
   if (signal.status === "known") {
     const identity = signal.catalog_class === "confirmed" ? "Known planet" : signal.catalog_class === "rejected" ? "Reported false positive" : signal.catalog_class === "unresolved" ? "Known TESS candidate" : "A catalogued signal has this period";
