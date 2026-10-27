@@ -1,0 +1,2765 @@
+{
+  "scope": "Selected development domain-transfer comparison: 16 same-sector QLP confirmed hosts, eight known native false-alert sentinels and eight label-selected negative controls. Not independent validation or field precision.",
+  "execution": {
+    "wall_seconds": 188.73574541695416,
+    "executions": [
+      {
+        "tic": "267650535",
+        "state": "exited",
+        "wall_seconds": 20.27865620900411,
+        "temporary_bytes_removed": 2995959
+      },
+      {
+        "tic": "87216634",
+        "state": "exited",
+        "wall_seconds": 24.37156858399976,
+        "temporary_bytes_removed": 2970288
+      },
+      {
+        "tic": "17993892",
+        "state": "exited",
+        "wall_seconds": 17.37786987493746,
+        "temporary_bytes_removed": 2125515
+      },
+      {
+        "tic": "7088246",
+        "state": "exited",
+        "wall_seconds": 25.301485207979567,
+        "temporary_bytes_removed": 3018842
+      },
+      {
+        "tic": "372264750",
+        "state": "exited",
+        "wall_seconds": 24.14586116699502,
+        "temporary_bytes_removed": 3018320
+      },
+      {
+        "tic": "376939759",
+        "state": "exited",
+        "wall_seconds": 24.274318624986336,
+        "temporary_bytes_removed": 2995993
+      },
+      {
+        "tic": "142748283",
+        "state": "exited",
+        "wall_seconds": 19.353067249991,
+        "temporary_bytes_removed": 2991171
+      },
+      {
+        "tic": "219860288",
+        "state": "exited",
+        "wall_seconds": 23.423396458034404,
+        "temporary_bytes_removed": 3063817
+      },
+      {
+        "tic": "284475976",
+        "state": "exited",
+        "wall_seconds": 18.169555707951076,
+        "temporary_bytes_removed": 3015733
+      },
+      {
+        "tic": "288421619",
+        "state": "exited",
+        "wall_seconds": 15.925229582935572,
+        "temporary_bytes_removed": 2991302
+      },
+      {
+        "tic": "306996324",
+        "state": "exited",
+        "wall_seconds": 17.78289779194165,
+        "temporary_bytes_removed": 2970258
+      },
+      {
+        "tic": "29344935",
+        "state": "exited",
+        "wall_seconds": 22.71773604094051,
+        "temporary_bytes_removed": 2938063
+      },
+      {
+        "tic": "198390247",
+        "state": "exited",
+        "wall_seconds": 24.54264008300379,
+        "temporary_bytes_removed": 3017897
+      },
+      {
+        "tic": "389900760",
+        "state": "exited",
+        "wall_seconds": 16.306588958017528,
+        "temporary_bytes_removed": 2883200
+      },
+      {
+        "tic": "198008005",
+        "state": "exited",
+        "wall_seconds": 36.92522970796563,
+        "temporary_bytes_removed": 3937775
+      },
+      {
+        "tic": "101721385",
+        "state": "exited",
+        "wall_seconds": 22.229944583959877,
+        "temporary_bytes_removed": 3072865
+      },
+      {
+        "tic": "22020459",
+        "state": "exited",
+        "wall_seconds": 16.2323237080127,
+        "temporary_bytes_removed": 2794656
+      },
+      {
+        "tic": "372505528",
+        "state": "exited",
+        "wall_seconds": 18.966243083006702,
+        "temporary_bytes_removed": 2921976
+      },
+      {
+        "tic": "199162630",
+        "state": "exited",
+        "wall_seconds": 21.898732249974273,
+        "temporary_bytes_removed": 3034834
+      },
+      {
+        "tic": "289988797",
+        "state": "exited",
+        "wall_seconds": 18.54505183303263,
+        "temporary_bytes_removed": 2861954
+      },
+      {
+        "tic": "289047954",
+        "state": "exited",
+        "wall_seconds": 17.962080457946286,
+        "temporary_bytes_removed": 3035809
+      },
+      {
+        "tic": "275562670",
+        "state": "exited",
+        "wall_seconds": 11.034491166006774,
+        "temporary_bytes_removed": 1841826
+      },
+      {
+        "tic": "219151731",
+        "state": "exited",
+        "wall_seconds": 27.681332167005166,
+        "temporary_bytes_removed": 3922827
+      },
+      {
+        "tic": "264460005",
+        "state": "exited",
+        "wall_seconds": 29.516080749919638,
+        "temporary_bytes_removed": 3928926
+      },
+      {
+        "tic": "348673213",
+        "state": "exited",
+        "wall_seconds": 17.624538666917942,
+        "temporary_bytes_removed": 2936611
+      },
+      {
+        "tic": "300871545",
+        "state": "exited",
+        "wall_seconds": 32.4938149160007,
+        "temporary_bytes_removed": 3931565
+      },
+      {
+        "tic": "97700520",
+        "state": "exited",
+        "wall_seconds": 12.72900670801755,
+        "temporary_bytes_removed": 3119271
+      },
+      {
+        "tic": "459997997",
+        "state": "exited",
+        "wall_seconds": 20.76894454099238,
+        "temporary_bytes_removed": 2794769
+      },
+      {
+        "tic": "220435095",
+        "state": "exited",
+        "wall_seconds": 31.845445167040452,
+        "temporary_bytes_removed": 3925187
+      },
+      {
+        "tic": "220518305",
+        "state": "exited",
+        "wall_seconds": 31.125729624996893,
+        "temporary_bytes_removed": 3929498
+      },
+      {
+        "tic": "255918903",
+        "state": "exited",
+        "wall_seconds": 16.95056070794817,
+        "temporary_bytes_removed": 3004483
+      },
+      {
+        "tic": "219164808",
+        "state": "exited",
+        "wall_seconds": 28.059114415897056,
+        "temporary_bytes_removed": 3916330
+      }
+    ]
+  },
+  "counts": {
+    "confirmed": {
+      "planned_hosts": 16,
+      "paired_complete_hosts": 16,
+      "planned_reference_signals": 19,
+      "baseline_coverage_eligible": 18,
+      "paired_eligible_signals": 18,
+      "native_strict_detected": 9,
+      "native_strict_alerted": 6,
+      "native_alias_alerted": 0,
+      "transfer_strict_detected": 12,
+      "transfer_strict_alerted": 7,
+      "transfer_alias_alerted": 0,
+      "strict_alert_gains": 1,
+      "strict_alert_losses": 0
+    },
+    "false_alert_sentinel": {
+      "planned_hosts": 8,
+      "paired_complete_hosts": 8,
+      "planned_reference_signals": 8,
+      "baseline_coverage_eligible": 8,
+      "paired_eligible_signals": 8,
+      "native_strict_detected": 8,
+      "native_strict_alerted": 8,
+      "native_alias_alerted": 0,
+      "transfer_strict_detected": 8,
+      "transfer_strict_alerted": 5,
+      "transfer_alias_alerted": 0,
+      "strict_alert_gains": 0,
+      "strict_alert_losses": 3
+    },
+    "negative_control": {
+      "planned_hosts": 8,
+      "paired_complete_hosts": 8,
+      "planned_reference_signals": 8,
+      "baseline_coverage_eligible": 8,
+      "paired_eligible_signals": 8,
+      "native_strict_detected": 7,
+      "native_strict_alerted": 2,
+      "native_alias_alerted": 0,
+      "transfer_strict_detected": 7,
+      "transfer_strict_alerted": 2,
+      "transfer_alias_alerted": 0,
+      "strict_alert_gains": 0,
+      "strict_alert_losses": 0
+    }
+  },
+  "comparison_valid": true,
+  "identity_or_coverage_violations": [],
+  "hosts": [
+    {
+      "tic": "267650535",
+      "cohort": "confirmed",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "3597.01",
+          "label": "KP",
+          "native": {
+            "toi": "3597.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "transfer": {
+            "toi": "3597.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              4.0,
+              5.0
+            ],
+            "aliases": [
+              6.0,
+              7.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          1.0
+        ],
+        "transfer": [
+          1.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "37dc52d5bf7482b2e20bc3f2050e5da14214c05740fa16a83ac053aada634a27",
+        "transfer": "2a338c1c5d7adc26bb01f166f01ca6fed619649e8a10c995acaea0c324855548"
+      }
+    },
+    {
+      "tic": "87216634",
+      "cohort": "confirmed",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "5789.01",
+          "label": "CP",
+          "native": {
+            "toi": "5789.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          },
+          "transfer": {
+            "toi": "5789.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [],
+        "transfer": [
+          8.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "407915f23f0707758f838a6f9d40739984ec144e1217b13d8193cf2fbe769ad5",
+        "transfer": "29bf6eeb4fb2ef3d7ceb0502dcdb12c016ecf9728637f504e47311eafac90e78"
+      }
+    },
+    {
+      "tic": "17993892",
+      "cohort": "confirmed",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "1800.01",
+          "label": "KP",
+          "native": {
+            "toi": "1800.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "transfer": {
+            "toi": "1800.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              3.0,
+              5.0,
+              8.0
+            ],
+            "aliases": [
+              4.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          1.0
+        ],
+        "transfer": [
+          1.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "3b4e5e3299980869e0eb46838cd4222bb7085b9968f06ae9913f708892244fe8",
+        "transfer": "beef7d5cb65f21b92e23c198365b009cec8de4506cf709b3d2acdc8debe22e8b"
+      }
+    },
+    {
+      "tic": "7088246",
+      "cohort": "confirmed",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "1065.01",
+          "label": "KP",
+          "native": {
+            "toi": "1065.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 11.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "transfer": {
+            "toi": "1065.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 11.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              6.0,
+              7.0,
+              8.0,
+              11.0
+            ],
+            "aliases": [
+              9.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          1.0
+        ],
+        "transfer": [
+          1.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "29a63daf15b0927522bfd4165a50fc4eccb33206141d519c106d5032baebe0e9",
+        "transfer": "1d8f8ddd09f044b0006ca66536f9c11634e6dd05f080631a9e3d9813f986ad79"
+      }
+    },
+    {
+      "tic": "372264750",
+      "cohort": "confirmed",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "1355.01",
+          "label": "CP",
+          "native": {
+            "toi": "1355.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 11.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              2.0,
+              4.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern",
+              "clear"
+            ]
+          },
+          "transfer": {
+            "toi": "1355.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 11.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              2.0,
+              4.0,
+              5.0,
+              6.0,
+              7.0,
+              10.0
+            ],
+            "aliases": [
+              8.0,
+              9.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern",
+              "clear",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          4.0
+        ],
+        "transfer": [
+          4.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "0457f22074c7fbe18cc6855cab83ac2e6efa58c9dde7723118377a4ef27438e2",
+        "transfer": "9c271974a9136bb9356bda7ef5c35cd7804f14381ba7cfd5250a83ae6abf2ada"
+      }
+    },
+    {
+      "tic": "376939759",
+      "cohort": "confirmed",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "4532.01",
+          "label": "KP",
+          "native": {
+            "toi": "4532.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          },
+          "transfer": {
+            "toi": "4532.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              7.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [],
+        "transfer": []
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "6405418cc772e81f09cc3f909ce09cbe851e44a5b8e3ede2170e6c34ef52fbcd",
+        "transfer": "42c3fffdc95b9a81b963e0f60ae7cdc752e3275ba052abe366becfeb00fdffc5"
+      }
+    },
+    {
+      "tic": "142748283",
+      "cohort": "confirmed",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "2096.01",
+          "label": "CP",
+          "native": {
+            "toi": "2096.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 7.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          },
+          "transfer": {
+            "toi": "2096.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 7.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        },
+        {
+          "identity": "2096.02",
+          "label": "CP",
+          "native": {
+            "toi": "2096.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          },
+          "transfer": {
+            "toi": "2096.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [],
+        "transfer": []
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "c6ac45dcefb4d91f8b5bd52fd97a4d4e8473dcd2e9f8a2e62979a63bbd6005c0",
+        "transfer": "4fa1ccbfb7242f71c98787db20c4ef48a9f70b6c071740a5b1a0d2db878b5caf"
+      }
+    },
+    {
+      "tic": "219860288",
+      "cohort": "confirmed",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "1743.01",
+          "label": "CP",
+          "native": {
+            "toi": "1743.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          },
+          "transfer": {
+            "toi": "1743.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [],
+        "transfer": []
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "e684199b840a838e3f5bb76e7efab44dda7b665e57175cc472ba5de983839274",
+        "transfer": "2654483e10baa6deedcc00c78b1cc1d54a87a8f67ee71181e0b2be4e97217d14"
+      }
+    },
+    {
+      "tic": "284475976",
+      "cohort": "confirmed",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "1628.01",
+          "label": "KP",
+          "native": {
+            "toi": "1628.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 12.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "transfer": {
+            "toi": "1628.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 12.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              4.0,
+              7.0,
+              9.0
+            ],
+            "aliases": [
+              5.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [],
+        "transfer": []
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "fae35e712b3f02c15c4cccb3e68f2703ee75b5d3e0e579cd6abd1843e10bae59",
+        "transfer": "359e4c8768c44798b2d0cf2d1ffc8abec7e15ed5cfc46b1c4b839b2fcc189a52"
+      }
+    },
+    {
+      "tic": "288421619",
+      "cohort": "confirmed",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "7166.01",
+          "label": "CP",
+          "native": {
+            "toi": "7166.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          },
+          "transfer": {
+            "toi": "7166.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              7.0,
+              8.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [],
+        "transfer": []
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "95291943aae8739e89a3be25dd2d2078fa1f559b1534c09d7a88988dcda64097",
+        "transfer": "3316f6bd1e99bfedbd6ea6f97fc61c3bf1843fb5c0bf91f712dfcb2813b7a13f"
+      }
+    },
+    {
+      "tic": "306996324",
+      "cohort": "confirmed",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "776.01",
+          "label": "CP",
+          "native": {
+            "toi": "776.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 1.0,
+            "observable_periodic": false,
+            "within_declared_search": false,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          },
+          "transfer": {
+            "toi": "776.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 1.0,
+            "observable_periodic": false,
+            "within_declared_search": false,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        },
+        {
+          "identity": "776.02",
+          "label": "CP",
+          "native": {
+            "toi": "776.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          },
+          "transfer": {
+            "toi": "776.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 3.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              10.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [],
+        "transfer": []
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "8530d8e1dffdc9ccc5183ffe05f4d8e1c0258cd8928611de5c8e82c23406a273",
+        "transfer": "fa2d6e1d9fcbc0c033fd59a049670a5c75782f29b68c7d4872ada218b64bf310"
+      }
+    },
+    {
+      "tic": "29344935",
+      "cohort": "confirmed",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "109.01",
+          "label": "KP",
+          "native": {
+            "toi": "109.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 7.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "transfer": {
+            "toi": "109.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 7.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0,
+              6.0,
+              7.0
+            ],
+            "aliases": [
+              8.0,
+              10.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          1.0
+        ],
+        "transfer": [
+          1.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "aaa7deccfa89192499370223595c6d6779e30614830943f2865a3a9f192c41b7",
+        "transfer": "82965620e3f7d64286ff0cd4774de6d513691315832940f302b838cfdb7e1914"
+      }
+    },
+    {
+      "tic": "198390247",
+      "cohort": "confirmed",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "1453.01",
+          "label": "CP",
+          "native": {
+            "toi": "1453.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              3.0,
+              6.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern"
+            ]
+          },
+          "transfer": {
+            "toi": "1453.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              3.0,
+              6.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern"
+            ]
+          }
+        },
+        {
+          "identity": "1453.02",
+          "label": "CP",
+          "native": {
+            "toi": "1453.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          },
+          "transfer": {
+            "toi": "1453.02",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 6.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [],
+        "transfer": []
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "0a8313c3c061e68610a96081c9fd7affe838a080627f8ac8f82e7bbe85437dbc",
+        "transfer": "238d57dd37e5d98b3c2e9d2aaf93d469c592e7d196ebeedbd769d4977f9ed036"
+      }
+    },
+    {
+      "tic": "389900760",
+      "cohort": "confirmed",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "2120.01",
+          "label": "CP",
+          "native": {
+            "toi": "2120.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          },
+          "transfer": {
+            "toi": "2120.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 2.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [],
+        "transfer": []
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "a2ccde0fe5f0e85217a7990634a4e4da505e13b5c03b39931508f964652ddd9d",
+        "transfer": "ce538ec32416cef7ba052bfb95bc475b29b694961975305d0c9d29ce2b825a38"
+      }
+    },
+    {
+      "tic": "198008005",
+      "cohort": "confirmed",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "858.01",
+          "label": "CP",
+          "native": {
+            "toi": "858.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 11.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern"
+            ]
+          },
+          "transfer": {
+            "toi": "858.01",
+            "disposition": "CP",
+            "scorable": true,
+            "covered_events": 11.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0,
+              7.0
+            ],
+            "aliases": [
+              8.0,
+              9.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [],
+        "transfer": [
+          7.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "ed056def707c7061648a06ac8091b90302a150f5fb74ce22b32b74b7d1ceb42f",
+        "transfer": "7def8aa1688fc413348753979903725938f06c268b92a8322e06d815567de4ee"
+      }
+    },
+    {
+      "tic": "101721385",
+      "cohort": "confirmed",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "2129.01",
+          "label": "KP",
+          "native": {
+            "toi": "2129.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "transfer": {
+            "toi": "2129.01",
+            "disposition": "KP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              6.0,
+              7.0,
+              8.0
+            ],
+            "aliases": [
+              9.0,
+              10.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          1.0
+        ],
+        "transfer": [
+          1.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "16796c56d46d807fdba3f5ed9007eff716cdddbde2092bf22f6df2c218f7bb7f",
+        "transfer": "7e02972d93715a58adae291821abd3251d95570997cccb444364d04b04115274"
+      }
+    },
+    {
+      "tic": "22020459",
+      "cohort": "false_alert_sentinel",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "2936.01",
+          "label": "FP",
+          "native": {
+            "toi": "2936.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 12.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "transfer": {
+            "toi": "2936.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 12.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              6.0,
+              7.0,
+              8.0
+            ],
+            "aliases": [
+              9.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          1.0
+        ],
+        "transfer": [
+          2.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "911740886dd0d2710f047a6e834278f26cb3529fae26e7cf615cfc4d14ac0580",
+        "transfer": "4cd439b87d0e95a80c553c44f12f08a8f8199e8fd4286de3422b3f9bd8b9c311"
+      }
+    },
+    {
+      "tic": "372505528",
+      "cohort": "false_alert_sentinel",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "3994.01",
+          "label": "FP",
+          "native": {
+            "toi": "3994.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "transfer": {
+            "toi": "3994.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              4.0,
+              7.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          1.0
+        ],
+        "transfer": [
+          1.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "6534f811404e902f0b5e784061ca4a370ec21c10bffa0c7869d4d10ccd49cf28",
+        "transfer": "eae30928dbeefe539b7f0b0d673245df2b7c5b6d6ac25a959afaf93ccfec3fab"
+      }
+    },
+    {
+      "tic": "199162630",
+      "cohort": "false_alert_sentinel",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "6181.01",
+          "label": "FP",
+          "native": {
+            "toi": "6181.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 8.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "transfer": {
+            "toi": "6181.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 8.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              8.0,
+              13.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          1.0
+        ],
+        "transfer": []
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "381859f734b2badbdfdcbbccf20eebf9bd44cf1eeec3c9bd088bdab12487291e",
+        "transfer": "dbb883803be52162141bff92ff17cbd533318813a85df990f8e1494f72a6c3cb"
+      }
+    },
+    {
+      "tic": "289988797",
+      "cohort": "false_alert_sentinel",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "4178.01",
+          "label": "FP",
+          "native": {
+            "toi": "4178.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 8.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "transfer": {
+            "toi": "4178.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 8.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              7.0,
+              8.0,
+              9.0,
+              12.0
+            ],
+            "aliases": [
+              10.0,
+              11.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          1.0
+        ],
+        "transfer": [
+          1.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "69508e4a5d143a8637af882ab25eab8bc58a10db22632dea18c2a2afe3066523",
+        "transfer": "2a7b09d71e905ac435c5a18a45ee0e64f141092d0bd4351137c7401295af0acd"
+      }
+    },
+    {
+      "tic": "289047954",
+      "cohort": "false_alert_sentinel",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "7252.01",
+          "label": "FP",
+          "native": {
+            "toi": "7252.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 17.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "transfer": {
+            "toi": "7252.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 17.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0,
+              6.0,
+              7.0,
+              8.0,
+              9.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          1.0
+        ],
+        "transfer": [
+          1.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "bdc38f445a2b0e378d506b96eb659ebf49e9f62cb297c4ca9d6b65dd001a81c9",
+        "transfer": "3cee8a801d1590219beb17c0395cca92f808aa9a8edacc866ae3adeaa11c417e"
+      }
+    },
+    {
+      "tic": "275562670",
+      "cohort": "false_alert_sentinel",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "3472.01",
+          "label": "FP",
+          "native": {
+            "toi": "3472.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 15.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "transfer": {
+            "toi": "3472.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 15.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              3.0,
+              4.0,
+              5.0
+            ],
+            "aliases": [
+              7.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          1.0
+        ],
+        "transfer": [
+          1.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "5434cfacbffa238013de26bd5fdd96877e2b113cfeeb6d848bb79fcbe34e011a",
+        "transfer": "712ed42aabd98f09f6fedf34b1fa9699d8a95ec9b9ad632ece2040d79ac2e589"
+      }
+    },
+    {
+      "tic": "219151731",
+      "cohort": "false_alert_sentinel",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "2483.01",
+          "label": "FP",
+          "native": {
+            "toi": "2483.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 22.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "transfer": {
+            "toi": "2483.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 22.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              3.0,
+              4.0,
+              5.0,
+              7.0
+            ],
+            "aliases": [
+              6.0,
+              8.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          1.0
+        ],
+        "transfer": []
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "1a33a36ed1cf71a24d23a7ca052e56943dcdeb03c45d3d4395e0c65af6e98d3b",
+        "transfer": "a731825d91e71297d4d2bf9913689f94310b17e01b5bb4f3b1f96abf997b4ae4"
+      }
+    },
+    {
+      "tic": "264460005",
+      "cohort": "false_alert_sentinel",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "4683.01",
+          "label": "FP",
+          "native": {
+            "toi": "4683.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 11.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "transfer": {
+            "toi": "4683.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 11.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              6.0,
+              7.0,
+              8.0
+            ],
+            "aliases": [
+              9.0,
+              10.0,
+              11.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          1.0
+        ],
+        "transfer": [
+          1.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "1878e83d847cec1b5e7c8d88fcf43e2e6dee20082b85aab2f7137c8052f6d8a1",
+        "transfer": "b39b342815e05397751a76c24aaee74c0d8cf989b6b47c5d8793f0dc65b5c363"
+      }
+    },
+    {
+      "tic": "348673213",
+      "cohort": "negative_control",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "1639.01",
+          "label": "FP",
+          "native": {
+            "toi": "1639.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 20.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          },
+          "transfer": {
+            "toi": "1639.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 20.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": false,
+            "matched_ranks": [],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": []
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          1.0
+        ],
+        "transfer": [
+          1.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "6b9a4e0e2a173057c33ff8bd6673bf69b4687a67872f3a66780af17c6e06cf8c",
+        "transfer": "fb35a4324cbe31f76c9fad79a4c1e0c2798b09f61ffac4cf5366d095e8d6763f"
+      }
+    },
+    {
+      "tic": "300871545",
+      "cohort": "negative_control",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "184.01",
+          "label": "FP",
+          "native": {
+            "toi": "184.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 8.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              6.0
+            ],
+            "aliases": [
+              2.0,
+              7.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern"
+            ]
+          },
+          "transfer": {
+            "toi": "184.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 8.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              6.0,
+              8.0
+            ],
+            "aliases": [
+              2.0,
+              7.0,
+              9.0,
+              11.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [],
+        "transfer": []
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "5897d1bc1be3ae90f737e01a2a02663d8eb4a605f798824b0b033ce37b799410",
+        "transfer": "171dd4c8897eacabac6d852d02d219fef56843accdb8ed733705046117cb33e2"
+      }
+    },
+    {
+      "tic": "97700520",
+      "cohort": "negative_control",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "1013.01",
+          "label": "FP",
+          "native": {
+            "toi": "1013.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern"
+            ]
+          },
+          "transfer": {
+            "toi": "1013.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 5.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [],
+        "transfer": []
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "0cec12b38f915bc924e88d3e714a66156cbd1780cd81811bc6bd6eff5b7497b2",
+        "transfer": "29b4f914a4a4590e8623e1bf1e50d3cb4dcf25758892f8ea55e0d811877fefb5"
+      }
+    },
+    {
+      "tic": "459997997",
+      "cohort": "negative_control",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "1888.01",
+          "label": "FP",
+          "native": {
+            "toi": "1888.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              6.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern"
+            ]
+          },
+          "transfer": {
+            "toi": "1888.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              6.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [],
+        "transfer": []
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "c0653247a3ba37bfe09b2265ce29a8a66f53f1ed0fece654ee39dee58d5e305f",
+        "transfer": "6b134610cae6dd8b6e20a706563954af1a3111cd8ecdbd5a874231521a1592a0"
+      }
+    },
+    {
+      "tic": "220435095",
+      "cohort": "negative_control",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "147.01",
+          "label": "FP",
+          "native": {
+            "toi": "147.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 9.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              4.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern"
+            ]
+          },
+          "transfer": {
+            "toi": "147.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 9.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              4.0,
+              5.0,
+              6.0,
+              7.0
+            ],
+            "aliases": [
+              8.0,
+              9.0,
+              10.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [],
+        "transfer": []
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "67451f0afc7f7d847b29b6d8ccfc1538051a397c3343a0018933e5f344ef77fa",
+        "transfer": "a5ef2cab479797c5c2da22d16ba1ad881b242994ef1d28c29ad4d87550724054"
+      }
+    },
+    {
+      "tic": "220518305",
+      "cohort": "negative_control",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "156.01",
+          "label": "FP",
+          "native": {
+            "toi": "156.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [
+              4.0,
+              6.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "transfer": {
+            "toi": "156.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 4.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              8.0,
+              10.0,
+              11.0
+            ],
+            "aliases": [
+              4.0,
+              6.0,
+              7.0,
+              9.0,
+              12.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          1.0
+        ],
+        "transfer": [
+          1.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "409aba8d27f999ac99f367e1f4f53aae03308834c633ab48bf8e67e5561f191f",
+        "transfer": "4d3ebca5252b212cd8c8a4b7821af7a76e2c50d66e385be0670029fe6adac557"
+      }
+    },
+    {
+      "tic": "255918903",
+      "cohort": "negative_control",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "4292.01",
+          "label": "FP",
+          "native": {
+            "toi": "4292.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 14.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0
+            ],
+            "aliases": [],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear"
+            ]
+          },
+          "transfer": {
+            "toi": "4292.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 14.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0,
+              6.0
+            ],
+            "aliases": [
+              7.0,
+              8.0
+            ],
+            "flux_clear": true,
+            "retained_for_review": true,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "clear",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [
+          1.0
+        ],
+        "transfer": [
+          1.0
+        ]
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "cc3b329a0431c3817b19e50c85f8c6d8bc70762a4d484d375de7beb8d689aa79",
+        "transfer": "0dea88c10309fcce3e64d73b529cf1ac95cd1d6f64e592c778da4bb432e05189"
+      }
+    },
+    {
+      "tic": "219164808",
+      "cohort": "negative_control",
+      "states": {
+        "native": "complete",
+        "transfer": "complete"
+      },
+      "errors": {
+        "native": null,
+        "transfer": null
+      },
+      "pairs": [
+        {
+          "identity": "504.01",
+          "label": "FP",
+          "native": {
+            "toi": "504.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 17.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0
+            ],
+            "aliases": [],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern"
+            ]
+          },
+          "transfer": {
+            "toi": "504.01",
+            "disposition": "FP",
+            "scorable": true,
+            "covered_events": 17.0,
+            "observable_periodic": true,
+            "within_declared_search": true,
+            "recovered": true,
+            "matched_ranks": [
+              1.0,
+              5.0,
+              6.0,
+              7.0,
+              8.0
+            ],
+            "aliases": [
+              9.0,
+              10.0
+            ],
+            "flux_clear": false,
+            "retained_for_review": false,
+            "alias_review_ranks": [],
+            "flux_statuses": [
+              "concern",
+              "concern",
+              "not_evaluated",
+              "not_evaluated",
+              "not_evaluated"
+            ]
+          }
+        }
+      ],
+      "alert_ranks": {
+        "native": [],
+        "transfer": []
+      },
+      "review_states": {
+        "native": "out_of_domain",
+        "transfer": "complete"
+      },
+      "result_hashes": {
+        "native": "b1753b2d9480aaae99aa83624e425ac9a050947ea60f7906bbeb921a8347ac5e",
+        "transfer": "90c18422ab33a37cded8a9c6be5811776bb250df452d06b1b170f350b35ccb42"
+      }
+    }
+  ],
+  "plan_sha256": "4c7908d5a3e3d68bf769fc3e6febf80148e7ff368d9e1c02ea43bca224692534",
+  "interpretation": "Unvalidated transfer of a frozen SPOC model to QLP. Enriched, reused controls and selected false-alert sentinels are not field precision or independent validation. Failed and missing hosts remain planned; conditional paired counts require both arms complete. No production change."
+}

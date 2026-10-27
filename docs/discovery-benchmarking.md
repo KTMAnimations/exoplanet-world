@@ -349,6 +349,43 @@ is blending, a binary, instrumental behavior or another limitation. Pixel/source
 evidence and matched positive controls remain necessary; no QLP suppression or
 extension of the SPOC-trained policy is authorized by these inventory counts.
 
+### Frozen QLP transfer pilot, offline only
+
+`check-discovery-qlp-transfer.py` froze 16 same-sector confirmed QLP hosts in
+TIC-hash order, the eight QLP false-alert sentinels, and eight additional
+label-selected QLP negatives. It ran the current native path and an explicitly
+experimental domain extension of the existing covariance policy on the same
+bytes. QLP metadata stayed QLP; only the offline applicability predicate changed.
+Model weights, threshold and search range were unchanged; reference labels were
+withheld from the search and review policy.
+New alternate-product hashes were recorded before the experimental arm and
+checked on reload. This is reused, enriched development data, not independent
+validation or field precision.
+
+All 32 paired hosts completed in 188.74 seconds, using four workers, a
+300-second total cap and 90-second per-host cap. Input identities and coverage
+matched across arms. Cleanup removed 99,907,520 temporary bytes.
+
+| Coverage-eligible reference signals | Native detections → transfer | Native alerts → transfer |
+| --- | ---: | ---: |
+| 18 confirmed signals | 9 → 12 | 6 → 7 |
+| 8 selected false-alert sentinels | 8 → 8 | 8 → 5 |
+| 8 additional FP/FA controls | 7 → 7 | 2 → 2 |
+
+The confirmed hosts contain 19 confirmed references; the remaining one is not
+coverage-eligible and stays in the receipt. No previously retained confirmed
+signal was lost in this pilot. The additional controls added no false-alert
+gains, but seven labelled false signals still alert across the two negative
+strata. This narrow result supports further frozen validation; it does not
+qualify the transferred model for production or establish alert purity.
+
+The plan, paired summary, environment, raw outputs and exact executed scripts
+are preserved in `discovery-qlp-transfer-plan.json`,
+`discovery-qlp-transfer-result.json` and `discovery-qlp-transfer-replay.tar.gz`.
+Two accounting tests ensure a failed arm remains planned rather than becoming a
+planet loss and changed input bytes invalidate the comparison. Production
+applicability remains SPOC-only; no application code was changed.
+
 `benchmark-discovery-controls.py` selects a separate background cohort before
 looking at flux. These TOI-unreported stars are not certified nonplanets. Their
 alert counts measure review workload, not population specificity or the expected
