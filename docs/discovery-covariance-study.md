@@ -820,3 +820,29 @@ development evidence, not an independent performance gain. No production
 policy changed. The next evaluation must freeze the rule before checking new
 hosts and include same-period secondaries in negative interpretation; the
 primary-only matching score is insufficient to judge extra-alert purity.
+
+### Prospective rescue cohort frozen before running the rule
+
+The [48-host plan](discovery-rescue-prospective-plan.json) selects 16 confirmed
+positive hosts, 16 TOI false-positive/false-alarm hosts, and 16 TESS-EB hosts by
+seeded hash order, using catalogue identity, labels and extraction availability
+only. It excludes all 219 frozen-model training hosts and all 648 hosts from
+the reused regression cohort. EB hosts appearing anywhere in the TOI roster
+are excluded from the EB stratum to avoid ambiguous host-level labels. Two
+tests verify deterministic selection, exclusions, extraction scope, disjoint
+strata and refusal to silently shrink a missing stratum.
+
+**This is not an untouched independent test.** All 32 selected TOI hosts appeared
+in the earlier catalogue-wide search manifest. Other historical exposure is
+not exhaustively reconstructed, including for the 16 EB hosts. Training-set
+exclusion alone cannot erase that history. The plan records this limitation
+alongside source hashes and every selected host before rescue outcomes exist.
+
+The rule preserves current alerts and adds only complete, eligible, clear
+native assessments without covariance matches that pass the same-period
+re-vetting guard. The fixed resource limit is 48 hosts, four workers, 60 seconds
+per host including transfer, 900 seconds overall, and 512 MiB of new downloads.
+Failures remain explicit; no replacement hosts or automatic expansion are
+allowed. If the panel has no eligible rescue proposals it is uninformative,
+not a passing validation. There is no production promotion gate based solely
+on this panel. No scientific run has been claimed for this plan yet.
