@@ -126,6 +126,23 @@ signal. Raw scores, results and logs remain in
 The replay preserves the exact executed runner, whose hash matches the plan;
 the committed runner additionally provides `--summarize`.
 
+The bounded TOI-7127.01 diagnostic reproduced every candidate and score exactly
+while recording upstream `lmfit` fit results. All seven fixed-ingress grid fits
+had finite uncertainties and 60–305 slope samples. The preferred free-ingress
+fit collapsed to `qin=0.003870725876845782`, with **zero** ingress/egress samples;
+it and the four dependent half/odd/even fits reported success but no covariance
+or parameter error bars. This is an unresolved shape/timing constraint, not an
+application exception or evidence that the transit is false.
+[lmfit documents](https://lmfit.github.io/lmfit-py/fitting.html) that parameters
+with no local effect can make the covariance singular despite optimizer success.
+Selecting a less-preferred fixed-ingress fit solely to obtain finite errors
+would impose a different assumption and is not an approved recovery policy.
+`diagnose-discovery-trapezoid.py`, `discovery-trapezoid-diagnostic.json` and its
+replay archive preserve the unmodified-fit diagnostic. Temporary downloaded
+data was removed. A physically justified exposure-integrated or profile-based
+uncertainty treatment would require separate validation against real positives
+and negatives before affecting alerts; no scientific policy changed here.
+
 `benchmark-discovery-controls.py` selects a separate background cohort before
 looking at flux. These TOI-unreported stars are not certified nonplanets. Their
 alert counts measure review workload, not population specificity or the expected

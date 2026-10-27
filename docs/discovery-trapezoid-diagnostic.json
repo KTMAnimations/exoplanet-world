@@ -1,0 +1,668 @@
+{
+  "scope": "Read-only instrumentation of upstream fits for rank 1, TIC 256418577; no alternative fit or decision.",
+  "runner_sha256": "9fd417f6aa9bbc761d67619a41a520a4bf2b6b1ff453382b61b5a13ad855bfec",
+  "input_sha256": {
+    "mast:HLSP/qlp/s0078/0000/0002/5641/8577/hlsp_qlp_tess_ffi_s0078-0000000256418577_tess_v02_llc.fits": "2d5e56cc08efb1c53c6e6a3b5558f309c53cf38042eb31af11bcf0315a2654a4"
+  },
+  "calls": [
+    {
+      "caller": "trapezoid",
+      "success": true,
+      "errorbars": true,
+      "covariance_available": true,
+      "message": "Fit succeeded.",
+      "ndata": 1208.0,
+      "ingress_egress_samples": 60.0,
+      "redchi": 0.9194003912107033,
+      "parameters": {
+        "per": {
+          "value": 3.3695632237397057,
+          "stderr": 0.0029949284084807093,
+          "vary": true,
+          "minimum": 3.0343033032300895,
+          "maximum": 3.7085929261701094
+        },
+        "epo": {
+          "value": 3436.4858783925088,
+          "stderr": 0.005641962365886624,
+          "vary": true,
+          "minimum": 3436.1589648165555,
+          "maximum": 3436.8332544394952
+        },
+        "dep": {
+          "value": 0.0033260717992111832,
+          "stderr": 0.00035895526956501934,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qtran": {
+          "value": 0.05104386920232035,
+          "stderr": 0.002303636537543058,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qin": {
+          "value": 0.1,
+          "stderr": 0.0,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": 0.5
+        },
+        "zpt": {
+          "value": 1.0003521105519089,
+          "stderr": 0.0001655075045708235,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": null
+        }
+      }
+    },
+    {
+      "caller": "trapezoid",
+      "success": true,
+      "errorbars": true,
+      "covariance_available": true,
+      "message": "Fit succeeded.",
+      "ndata": 1208.0,
+      "ingress_egress_samples": 98.0,
+      "redchi": 0.9213009411995995,
+      "parameters": {
+        "per": {
+          "value": 3.3694005667238263,
+          "stderr": 0.003934766193188103,
+          "vary": true,
+          "minimum": 3.0343033032300895,
+          "maximum": 3.7085929261701094
+        },
+        "epo": {
+          "value": 3436.4908785008965,
+          "stderr": 0.0073069651289922885,
+          "vary": true,
+          "minimum": 3436.1589648165555,
+          "maximum": 3436.8332544394952
+        },
+        "dep": {
+          "value": 0.00328087889193035,
+          "stderr": 0.0003632560307716946,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qtran": {
+          "value": 0.05588166071380585,
+          "stderr": 0.0031989523981228096,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qin": {
+          "value": 0.15,
+          "stderr": 0.0,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": 0.5
+        },
+        "zpt": {
+          "value": 1.0003680863563975,
+          "stderr": 0.00016847138079863523,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": null
+        }
+      }
+    },
+    {
+      "caller": "trapezoid",
+      "success": true,
+      "errorbars": true,
+      "covariance_available": true,
+      "message": "Fit succeeded.",
+      "ndata": 1208.0,
+      "ingress_egress_samples": 140.0,
+      "redchi": 0.9220181130322581,
+      "parameters": {
+        "per": {
+          "value": 3.3694554239501255,
+          "stderr": 0.004594419363978854,
+          "vary": true,
+          "minimum": 3.0343033032300895,
+          "maximum": 3.7085929261701094
+        },
+        "epo": {
+          "value": 3436.4925290648976,
+          "stderr": 0.00859433499941273,
+          "vary": true,
+          "minimum": 3436.1589648165555,
+          "maximum": 3436.8332544394952
+        },
+        "dep": {
+          "value": 0.0033232097483842926,
+          "stderr": 0.0003712246046602151,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qtran": {
+          "value": 0.05970647124540096,
+          "stderr": 0.0040939987998863895,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qin": {
+          "value": 0.2,
+          "stderr": 0.0,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": 0.5
+        },
+        "zpt": {
+          "value": 1.0003814072875485,
+          "stderr": 0.00017072621506370833,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": null
+        }
+      }
+    },
+    {
+      "caller": "trapezoid",
+      "success": true,
+      "errorbars": true,
+      "covariance_available": true,
+      "message": "Fit succeeded.",
+      "ndata": 1208.0,
+      "ingress_egress_samples": 183.0,
+      "redchi": 0.923009883890964,
+      "parameters": {
+        "per": {
+          "value": 3.370693565119064,
+          "stderr": 0.005225242861116856,
+          "vary": true,
+          "minimum": 3.0343033032300895,
+          "maximum": 3.7085929261701094
+        },
+        "epo": {
+          "value": 3436.494306326188,
+          "stderr": 0.009732775002780985,
+          "vary": true,
+          "minimum": 3436.1589648165555,
+          "maximum": 3436.8332544394952
+        },
+        "dep": {
+          "value": 0.0033779260641741415,
+          "stderr": 0.0003824858087663151,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qtran": {
+          "value": 0.06294152317068008,
+          "stderr": 0.005020588205177657,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qin": {
+          "value": 0.25,
+          "stderr": 0.0,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": 0.5
+        },
+        "zpt": {
+          "value": 1.0003826994627332,
+          "stderr": 0.00017282533614116442,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": null
+        }
+      }
+    },
+    {
+      "caller": "trapezoid",
+      "success": true,
+      "errorbars": true,
+      "covariance_available": true,
+      "message": "Fit succeeded.",
+      "ndata": 1208.0,
+      "ingress_egress_samples": 225.0,
+      "redchi": 0.9242300375792617,
+      "parameters": {
+        "per": {
+          "value": 3.370189752270675,
+          "stderr": 0.005614207799578148,
+          "vary": true,
+          "minimum": 3.0343033032300895,
+          "maximum": 3.7085929261701094
+        },
+        "epo": {
+          "value": 3436.4953605562864,
+          "stderr": 0.010479599248830719,
+          "vary": true,
+          "minimum": 3436.1589648165555,
+          "maximum": 3436.8332544394952
+        },
+        "dep": {
+          "value": 0.0034787302065745207,
+          "stderr": 0.0004012445517528157,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qtran": {
+          "value": 0.06457725022187888,
+          "stderr": 0.005892086171242193,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qin": {
+          "value": 0.3,
+          "stderr": 0.0,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": 0.5
+        },
+        "zpt": {
+          "value": 1.000374459063662,
+          "stderr": 0.00017364344187718308,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": null
+        }
+      }
+    },
+    {
+      "caller": "trapezoid",
+      "success": true,
+      "errorbars": true,
+      "covariance_available": true,
+      "message": "Fit succeeded.",
+      "ndata": 1208.0,
+      "ingress_egress_samples": 268.0,
+      "redchi": 0.9258839397176096,
+      "parameters": {
+        "per": {
+          "value": 3.3704097310098398,
+          "stderr": 0.005905105927692613,
+          "vary": true,
+          "minimum": 3.0343033032300895,
+          "maximum": 3.7085929261701094
+        },
+        "epo": {
+          "value": 3436.4944021552487,
+          "stderr": 0.011048094784513516,
+          "vary": true,
+          "minimum": 3436.1589648165555,
+          "maximum": 3436.8332544394952
+        },
+        "dep": {
+          "value": 0.003581832346120084,
+          "stderr": 0.0004258635960916606,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qtran": {
+          "value": 0.06524714665954257,
+          "stderr": 0.006740490314810596,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qin": {
+          "value": 0.35,
+          "stderr": 0.0,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": 0.5
+        },
+        "zpt": {
+          "value": 1.0003469625853296,
+          "stderr": 0.0001745846299489326,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": null
+        }
+      }
+    },
+    {
+      "caller": "trapezoid",
+      "success": true,
+      "errorbars": true,
+      "covariance_available": true,
+      "message": "Fit succeeded.",
+      "ndata": 1208.0,
+      "ingress_egress_samples": 305.0,
+      "redchi": 0.9273649510550996,
+      "parameters": {
+        "per": {
+          "value": 3.369255114969082,
+          "stderr": 0.006055143004355669,
+          "vary": true,
+          "minimum": 3.0343033032300895,
+          "maximum": 3.7085929261701094
+        },
+        "epo": {
+          "value": 3436.4978809124445,
+          "stderr": 0.011309064470265189,
+          "vary": true,
+          "minimum": 3436.1589648165555,
+          "maximum": 3436.8332544394952
+        },
+        "dep": {
+          "value": 0.003779610005219758,
+          "stderr": 0.00045608286873726937,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qtran": {
+          "value": 0.0659546466887646,
+          "stderr": 0.007471582853116342,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qin": {
+          "value": 0.4,
+          "stderr": 0.0,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": 0.5
+        },
+        "zpt": {
+          "value": 1.0003379739637657,
+          "stderr": 0.00017526533989359176,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": null
+        }
+      }
+    },
+    {
+      "caller": "trapezoid",
+      "success": true,
+      "errorbars": false,
+      "covariance_available": false,
+      "message": "Fit succeeded. Could not estimate error-bars.",
+      "ndata": 1208.0,
+      "ingress_egress_samples": 0.0,
+      "redchi": 0.9145429904720681,
+      "parameters": {
+        "per": {
+          "value": 3.3718817283882405,
+          "stderr": null,
+          "vary": true,
+          "minimum": 3.0343033032300895,
+          "maximum": 3.7085929261701094
+        },
+        "epo": {
+          "value": 3436.4844369073653,
+          "stderr": null,
+          "vary": true,
+          "minimum": 3436.1589648165555,
+          "maximum": 3436.8332544394952
+        },
+        "dep": {
+          "value": 0.0033832063526882394,
+          "stderr": null,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qtran": {
+          "value": 0.04591947093750676,
+          "stderr": null,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qin": {
+          "value": 0.003870725876845782,
+          "stderr": null,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 0.5
+        },
+        "zpt": {
+          "value": 1.000364194597616,
+          "stderr": null,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": null
+        }
+      }
+    },
+    {
+      "caller": "half_trapezoid",
+      "success": true,
+      "errorbars": false,
+      "covariance_available": false,
+      "message": "Fit succeeded. Could not estimate error-bars.",
+      "ndata": 604.0,
+      "ingress_egress_samples": 0.0,
+      "redchi": 0.939465033083931,
+      "parameters": {
+        "per": {
+          "value": 3.3718817283882405,
+          "stderr": null,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": null
+        },
+        "epo": {
+          "value": 3436.4844369073653,
+          "stderr": null,
+          "vary": false,
+          "minimum": null,
+          "maximum": null
+        },
+        "dep": {
+          "value": 0.0033832063526882394,
+          "stderr": null,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qtran": {
+          "value": 0.04591947093750676,
+          "stderr": null,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qin": {
+          "value": 0.003870725876845782,
+          "stderr": null,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 0.5
+        },
+        "zpt": {
+          "value": 1.0004093548122608,
+          "stderr": null,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": null
+        }
+      }
+    },
+    {
+      "caller": "half_trapezoid",
+      "success": true,
+      "errorbars": false,
+      "covariance_available": false,
+      "message": "Fit succeeded. Could not estimate error-bars.",
+      "ndata": 604.0,
+      "ingress_egress_samples": 0.0,
+      "redchi": 0.8894709326097442,
+      "parameters": {
+        "per": {
+          "value": 3.3718817283882405,
+          "stderr": null,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": null
+        },
+        "epo": {
+          "value": 3436.4844369073653,
+          "stderr": null,
+          "vary": false,
+          "minimum": null,
+          "maximum": null
+        },
+        "dep": {
+          "value": 0.0033832063526882394,
+          "stderr": null,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qtran": {
+          "value": 0.04591947093750676,
+          "stderr": null,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qin": {
+          "value": 0.003870725876845782,
+          "stderr": null,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 0.5
+        },
+        "zpt": {
+          "value": 1.0003190429009452,
+          "stderr": null,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": null
+        }
+      }
+    },
+    {
+      "caller": "trapezoid",
+      "success": true,
+      "errorbars": false,
+      "covariance_available": false,
+      "message": "Fit succeeded. Could not estimate error-bars.",
+      "ndata": 604.0,
+      "ingress_egress_samples": 0.0,
+      "redchi": 0.9150486453366966,
+      "parameters": {
+        "per": {
+          "value": 3.3718817283882405,
+          "stderr": null,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": null
+        },
+        "epo": {
+          "value": 3436.4844369073653,
+          "stderr": null,
+          "vary": true,
+          "minimum": 3436.1472487345263,
+          "maximum": 3436.8216250802043
+        },
+        "dep": {
+          "value": 0.0037103003458632267,
+          "stderr": null,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qtran": {
+          "value": 0.04591947093750676,
+          "stderr": null,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qin": {
+          "value": 0.003870725876845782,
+          "stderr": null,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": 0.5
+        },
+        "zpt": {
+          "value": 1.000364194597616,
+          "stderr": null,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": null
+        }
+      }
+    },
+    {
+      "caller": "trapezoid",
+      "success": true,
+      "errorbars": false,
+      "covariance_available": false,
+      "message": "Fit succeeded. Could not estimate error-bars.",
+      "ndata": 604.0,
+      "ingress_egress_samples": 0.0,
+      "redchi": 0.9092750665830194,
+      "parameters": {
+        "per": {
+          "value": 3.3718817283882405,
+          "stderr": null,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": null
+        },
+        "epo": {
+          "value": 3436.4844369073653,
+          "stderr": null,
+          "vary": true,
+          "minimum": 3436.1472487345263,
+          "maximum": 3436.8216250802043
+        },
+        "dep": {
+          "value": 0.003058564477264436,
+          "stderr": null,
+          "vary": true,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qtran": {
+          "value": 0.04591947093750676,
+          "stderr": null,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "qin": {
+          "value": 0.003870725876845782,
+          "stderr": null,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": 0.5
+        },
+        "zpt": {
+          "value": 1.000364194597616,
+          "stderr": null,
+          "vary": false,
+          "minimum": 0.0,
+          "maximum": null
+        }
+      }
+    }
+  ],
+  "upstream_sha256": {
+    "fits.py": "d531953c3b5f256bbb95f35a05185109f9a41c57bfccb7f20cc15eec453f369b",
+    "oddeven.py": "ee44006b00f7e6167f665e209636584a99c0a798bf2f9cd8c2542c1756040fa3"
+  },
+  "state": "complete",
+  "identical_candidates": true,
+  "identical_scores": true,
+  "original_result_sha256": "f728d805a6b100a837f29ab591558ddaf9ae6047798cdac27a6425cb8208d615",
+  "instrumented_result_sha256": "bd6d672c5dc3ced025599a4dec467f66b23a64a49fdaf3637a8301ccc7e99174",
+  "model_source_sha256": "193e310612291fc930b4f307ed8061393852398cf30667d9b93d48f2fa8f5c53",
+  "finding": "The final free-ingress trapezoid and all four dependent half/odd/even fits have zero ingress/egress samples and unavailable covariance. Fixed ingress grid fits have finite errors but are different restricted models. Missing uncertainty is not a failed transit detection or proof of nonplanet status."
+}
