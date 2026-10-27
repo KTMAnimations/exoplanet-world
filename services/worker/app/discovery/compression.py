@@ -100,9 +100,13 @@ def result_names(directory):
     names = {path.name for path in directory.glob('result-*.json')}
     archive = directory / ARCHIVE
     if archive.exists():
-        with _bundle(archive) as bundle:
-            names.update(name for name in _manifest(bundle)
-                         if '/' not in name and name.startswith('result-') and name.endswith('.json'))
+        try:
+            with _bundle(archive) as bundle:
+                names.update(name for name in _manifest(bundle)
+                             if '/' not in name and name.startswith('result-') and name.endswith('.json'))
+        except FileNotFoundError:
+            # Restoration publishes every original before removing the bundle.
+            names.update(path.name for path in directory.glob('result-*.json'))
     return sorted(names)
 
 
@@ -114,14 +118,17 @@ def stored_bytes(directory, name):
     try:
         return (directory / name).read_bytes()
     except FileNotFoundError:
-        with _bundle(directory / ARCHIVE) as bundle:
-            files = _manifest(bundle)
-            if name not in files:
-                raise FileNotFoundError(directory / name)
-            data = bundle.read(name)
-            if hashlib.sha256(data).hexdigest() != files[name]['sha256']:
-                raise ValueError('Compressed Discovery checksum mismatch.')
-            return data
+        try:
+            with _bundle(directory / ARCHIVE) as bundle:
+                files = _manifest(bundle)
+                if name not in files:
+                    raise FileNotFoundError(directory / name)
+                data = bundle.read(name)
+                if hashlib.sha256(data).hexdigest() != files[name]['sha256']:
+                    raise ValueError('Compressed Discovery checksum mismatch.')
+                return data
+        except FileNotFoundError:
+            return (directory / name).read_bytes()
 
 
 def stored_exists(directory, name):
@@ -133,8 +140,11 @@ def stored_exists(directory, name):
     archive = directory / ARCHIVE
     if not archive.exists():
         return False
-    with _bundle(archive) as bundle:
-        return name in _manifest(bundle)
+    try:
+        with _bundle(archive) as bundle:
+            return name in _manifest(bundle)
+    except FileNotFoundError:
+        return (directory / name).exists()
 
 
 def result_bytes(directory, name):

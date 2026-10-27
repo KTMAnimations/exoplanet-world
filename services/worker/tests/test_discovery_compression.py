@@ -132,6 +132,20 @@ class CompressionTests(unittest.TestCase):
         self.assertFalse((self.folder/'investigation.json').exists())
         self.assertFalse((self.folder/compression.ACCESS).exists())
 
+    def test_metadata_read_survives_concurrent_restoration(self):
+        self.pack()
+        original_bundle = compression._bundle
+        def restored_before_open(path):
+            with patch.object(compression, '_bundle', original_bundle):
+                compression.restore(self.folder, touch=False)
+            return original_bundle(path)
+        with patch.object(compression, '_bundle', side_effect=restored_before_open):
+            self.assertEqual(compression.result_bytes(self.folder, 'result-123.json'),
+                             (self.folder/'result-123.json').read_bytes())
+        self.pack()
+        with patch.object(compression, '_bundle', side_effect=restored_before_open):
+            self.assertIn('result-123.json', compression.result_names(self.folder))
+
     def test_portable_export_restores_original_paths_and_exact_fits(self):
         data = (self.folder/'pixels-123-1.fits').read_bytes()
         self.pack()
