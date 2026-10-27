@@ -117,19 +117,23 @@ def public_record(manager, owner, record, detail=False):
     job = current = None
     display_job = record.get('job_id')
     if display_job:
-        job = manager.status(owner, display_job, detail=detail)
+        # A list row needs only the job's state and progress: read its files
+        # directly instead of waiting for the supervisor's lock in manager.status.
+        job = manager.status(owner, display_job, detail=True) if detail else _job_state(manager, owner, display_job)
         current = job
         if record.get('job_id') and job['state'] in ACTIVE:
             record.update(state=job['state'], progress=job['progress'], message=job['message'], pause_reason=job.get('pause_reason'))
+    if not detail and (not job or job['state'] in ACTIVE) and record.get('history'):
+        display_job = record['history'][-1]['job_id']
     # Keep the last completed report visible while the next attempt is queued,
     # running or failed. Activity belongs to the current job; evidence does not.
-    if not job or (detail and not job.get('investigation')) or job['state'] in ACTIVE:
+    if detail and (not job or not job.get('investigation') or job['state'] in ACTIVE):
         for attempt in reversed(record.get('history', [])):
             try:
-                previous = manager.status(owner, attempt['job_id'], detail=detail)
+                previous = manager.status(owner, attempt['job_id'], detail=True)
             except FileNotFoundError:
                 continue
-            if not detail or previous.get('investigation'):
+            if previous.get('investigation'):
                 job = previous
                 display_job = attempt['job_id']
                 break
@@ -168,6 +172,18 @@ def viewer_result(result, rank):
     signals = [{'rank': s['rank'], 'figure': s.get('figure')} for s in ((result.get('followup') or {}).get('joint') or {}).get('signals', [])
                if s.get('rank') == rank]
     return {'tic': result.get('tic'), 'candidates': candidates, **({'followup': {'joint': {'signals': signals}}} if signals else {})}
+
+
+def _job_state(manager, owner, job_id):
+    """State, progress and message of a job from its files, as manager.status reports them."""
+    job = manager.read(owner, job_id)
+    if job['state'] == 'running':
+        progress = manager.directory(owner, job_id, restore=False) / 'progress.json'
+        try:
+            job.update(json.loads(progress.read_text()))
+        except (FileNotFoundError, ValueError):
+            pass
+    return job
 
 
 GROUPS = {'ready': {'ready'}, 'followup': {'needs_followup'}, 'active': ACTIVE, 'known': {'reported'}}
