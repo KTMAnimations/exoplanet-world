@@ -1,9 +1,9 @@
-"""Folded TESS light curves for reviewing Second look signals.
+"""Folded TESS light curves for reviewing Second look and survey signals.
 
-The fold uses SPOC's published period, epoch and duration unchanged; nothing is
-fitted. Flux is the archive's corrected flux read by ``load_curve`` and
-detrended with the transit windows masked, then measured by the survey's
-``vet_signal``. Builds run in the background because downloads can outlast the
+The fold uses SPOC's published period, epoch and duration, or the survey's own
+measured ones, unchanged; nothing is fitted. Flux is the archive's corrected flux
+read by ``load_curve`` and detrended with the transit windows masked, then
+measured by the survey's ``vet_signal``. Builds run in the background because downloads can outlast the
 web proxy's request timeout; the client polls.
 """
 from __future__ import annotations
@@ -49,6 +49,23 @@ def _saved(identifier):
 def get(owner, identifier):
     """A ready or failed curve, else start building it and report progress."""
     item, _ = second_look.get(owner, identifier)
+    return _cached(item)
+
+
+def survey(manager, owner, job_id, rank):
+    """The same review panels for one of the survey's own signals, at its measured ephemeris."""
+    from .compression import result_documents
+    job = manager.read(owner, job_id)
+    directory = manager.directory(owner, job['id'], restore=False)
+    for _, result in result_documents(directory):
+        for candidate in result.get('candidates', []):
+            if candidate.get('rank') == rank:
+                return _cached({'id': f"survey-{job['id']}-{rank}", 'tic': str(result['tic']), 'period_days': candidate.get('period_days'),
+                                'epoch_btjd': candidate.get('epoch_btjd'), 'duration_hours': candidate.get('duration_hours')})
+    raise FileNotFoundError('Signal not found.')
+
+
+def _cached(item):
     saved = _saved(item['id'])
     if saved and (saved['state'] == 'ready' or time.time() - saved.get('built_at', 0) < RETRY_SECONDS):
         return saved

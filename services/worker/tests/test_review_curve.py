@@ -162,6 +162,24 @@ class BackgroundTests(Fixture):
         with patch.object(rc, 'measure', side_effect=AssertionError('rebuilt')):
             self.assertEqual(rc.get(self.owner, target['id'])['state'], 'ready')
 
+    def test_survey_signals_use_their_own_measured_ephemeris(self):
+        import tempfile
+        from pathlib import Path
+        folder = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        (folder / 'result-123.json').write_text(json.dumps({'tic': 123, 'candidates': [
+            {'rank': 1, 'period_days': 3.5, 'epoch_btjd': 1401.25, 'duration_hours': 2.5},
+            {'rank': 2, 'period_days': 7., 'epoch_btjd': 1402., 'duration_hours': 4.}]}))
+        class Manager:
+            def read(self, owner, job): return {'id': 'job-1'}
+            def directory(self, owner, job, restore=True):
+                assert not restore, 'Reading a result never expands cold evidence'
+                return folder
+        with patch.object(rc, '_cached', side_effect=lambda item: item):
+            item = rc.survey(Manager(), self.owner, 'job-1', 2)
+            with self.assertRaises(FileNotFoundError):
+                rc.survey(Manager(), self.owner, 'job-1', 3)
+        self.assertEqual(item, {'id': 'survey-job-1-2', 'tic': '123', 'period_days': 7., 'epoch_btjd': 1402., 'duration_hours': 4.})
+
     def test_failures_are_shown_then_retried_later(self):
         target = self.items()[0]
         with patch.object(rc, 'measure', side_effect=ArchiveError('MAST is unavailable.')):

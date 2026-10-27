@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Download, LockKeyhole, Play, Pause, LoaderCircle, Bookmark } from "lucide-react";
 import { DiscoveryRestartNotice, PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
-import { discoveryCatalogClass, discoveryFollowupEligible, type DiscoveryJointFit, discoveryActive, discoveryGroups, discoveryGroup, discoveryDecision, discoveryActivity, type DiscoveryGroup, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, type DiscoveryCandidate, type DiscoveryJob, type DiscoveryResult, type DiscoveryReview, type DiscoverySurvey, type SurveySignal } from "@/lib/discovery";
+import { discoveryCatalogClass, discoveryFollowupEligible, type DiscoveryJointFit, discoveryActive, discoveryGroups, discoveryGroup, discoveryDecision, discoveryActivity, type DiscoveryGroup, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, type DiscoveryCandidate, type DiscoveryJob, type DiscoveryResult, type DiscoveryReview, type DiscoverySurvey } from "@/lib/discovery";
 import { supportUrl } from "@/lib/support";
 import styles from "./discovery.module.css";
 import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/discovery-client";
@@ -16,6 +16,9 @@ import { RubinWorkspace } from "./rubin-workspace";
 import { SecondLook } from "./second-look";
 import { ToiFollowup } from "./toi-followup";
 import { Hunt } from "./hunt-review";
+import { decideSurvey, StartReview, SurveyReview, SurveyTable, surveyKey, type SurveyRow } from "./survey-review";
+import { showResults } from "./second-look-review";
+import local from "./second-look.module.css";
 
 type TessView = "second-look" | "dips" | "survey" | "followup";
 function Support({ id }: { id?: string }) { return id ? <a href={supportUrl(id, "discovery")}>Contact support <ArrowUpRight size={13} /></a> : <Link href="/contact">Contact support <ArrowUpRight size={13} /></Link>; }
@@ -69,9 +72,6 @@ function GroupHelp({ group }: { group?: DiscoveryGroup }) {
     <dl>{groups.map(key => <div key={key}><dt>{discoveryGroups[key].label}</dt><dd>{discoveryGroups[key].description}<p>{discoveryGroups[key].next}</p></dd></div>)}</dl>
   </details>;
 }
-function rowReason(signal: SurveySignal) {
-  return discoveryDecision(signal);
-}
 function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promise<void> }) {
   const [survey, setSurvey] = useState<DiscoverySurvey | null>(null);
   const [error, setError] = useState("");
@@ -94,47 +94,41 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
   const enabled = survey?.enabled ?? (survey?.state === "running" || survey?.state === "waiting");
   const activity = survey ? discoveryActivity(survey) : null;
   const ready = loaded === `${view}:${page}`;
-  const rows = ready ? survey?.entries.flatMap(entry => entry.signals.filter(signal => discoveryGroup(signal) === view).map(signal => ({ entry, signal }))) ?? [] : [];
-  const showReasons = rows.some(({ signal }) => rowReason(signal));
+  const [overrides, setOverrides] = useState<Record<string, SurveyRow>>({});
+  const [decisionBusy, setDecisionBusy] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState<number | null>(null);
+  const rows: SurveyRow[] = ready ? survey?.entries.flatMap(entry => entry.signals.filter(signal => discoveryGroup(signal) === view)
+    .map(signal => overrides[`${entry.job_id}:${signal.rank}`] ?? { entry, signal })) ?? [] : [];
+  const decide = async (row: SurveyRow, action: "investigate" | "dismiss" | "reset", reason?: string) => {
+    setDecisionBusy(surveyKey(row));
+    try { const updated = await decideSurvey(row, action, reason); setOverrides(all => ({ ...all, [surveyKey(updated)]: updated })); setError(""); }
+    catch (error) { setError(errorText(error)); } finally { setDecisionBusy(null); }
+  };
+  if (reviewing != null && rows.length) return <SurveyReview initial={rows} start={reviewing} onExit={() => { setReviewing(null); setOverrides({}); void load(); }} />;
+  const groups = [
+    ["shortlist", "Ready to inspect", survey?.counts?.shortlist], ["incomplete", "Awaiting evidence", survey?.counts?.incomplete], ["screened", "Flagged", survey?.counts?.screened], ["reported", "Catalog matches", survey?.counts?.reported], ["history", "All searches", survey?.total],
+  ] as const;
   return <>
-    <section className={styles.surveyCard} aria-live="polite" aria-label="Shared survey status">
-      <div className={styles.surveyCardBody}>
-        <div>
-          <h3>{error && survey ? "Status unavailable" : activity?.title ?? "Loading…"}</h3>
-          {survey?.active_search && <p className={styles.currentTarget}>TIC {survey.active_search.targets.join(", ")} · sector {survey.active_search.sectors.join(", ")}</p>}
-          {activity?.detail && <p>{activity.detail}</p>}
-          {survey && activity && (activity.state === "waiting_for_storage" || (activity.state === "waiting" && survey.wait_reason === "storage")) && <Support id={survey.active_job} />}
-          {activity?.progress != null && <div className="run-progress"><div className="run-progress__label"><span>This star</span><span>{activity.progress}%</span></div><span className="run-meter"><i style={{ width: `${Math.max(0, Math.min(100, activity.progress))}%` }} /></span></div>}
-          {!enabled && survey?.shared && ["running", "waiting"].includes(survey.state) && <p>Running for other accounts.</p>}
-          {activity?.pauseAfterCurrent && <p className={styles.pauseNote}>Pausing after this star.</p>}
-          {survey?.state === "waiting" && !!survey.next_check && <p>Next check: {new Date(survey.next_check * 1000).toLocaleString()}</p>}
-        </div>
-        <div className={styles.activityTotal}><strong>{survey ? survey.screened.toLocaleString() : "—"}</strong><span>screened</span></div>
-      </div>
-      <div className={styles.surveyCardActions}>
-        <button className={enabled ? "secondary-button" : "primary-button"} disabled={busy || !survey} onClick={() => void control(enabled ? "pause" : "start")}>{busy ? <LoaderCircle className="spin" size={16} /> : enabled ? <Pause size={16} /> : <Play size={16} />}{enabled ? "Pause survey" : "Start survey"}</button>
-        {survey?.active_job && <Link href={survey.active_search?.investigation_id ? `/investigations/${survey.active_search.investigation_id}` : `/discover/${survey.active_job}`}>{survey.active_search?.investigation_id ? "Investigation" : "Current search"} <ArrowUpRight size={12} /></Link>}
-      </div>
-    </section>
-    <details className={styles.surveyControls}><summary>Your computers</summary><DiscoveryComputers /></details>
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button> <Support /></p>}
-    <div className={styles.resultsHeading}><h3>Signals</h3>{!!survey?.total && <a href="/api/discovery/survey/export" download><Download size={14} /> Export audit log</a>}</div>
-    <div className={styles.toolbar}>
-      <div className={styles.tabs} aria-label="Discovery results">{([
-        ["shortlist", "Ready to inspect", survey?.counts?.shortlist], ["incomplete", "Awaiting evidence", survey?.counts?.incomplete], ["screened", "Flagged", survey?.counts?.screened], ["reported", "Catalog matches", survey?.counts?.reported], ["history", "All searches", survey?.total],
-      ] as const).map(([value, label, count]) => <button key={value} aria-pressed={view === value} onClick={() => selectView(value)}>{label}<span className={styles.count}>{count ?? "—"}</span></button>)}</div>
+    <div className={`${styles.toolbar} ${local.filters}`}>
+      <div className={styles.tabs} aria-label="Signal groups">{groups.map(([value, label, count]) => <button key={value} aria-pressed={view === value} onClick={() => selectView(value)}>{label}<span className={styles.count}>{count?.toLocaleString() ?? "—"}</span></button>)}</div>
+      {view !== "history" && view !== "reported" && !!rows.length && <StartReview onStart={() => { setReviewing(0); showResults(); }} />}
     </div>
-    {view === "shortlist" && <GroupHelp group="shortlist" />}
-    {view === "incomplete" && <GroupHelp group="incomplete" />}
-
-    {view === "reported" && <GroupHelp group="reported" />}
-    {!!survey?.incomplete_searches && view !== "history" && <p className={styles.note}>{survey.incomplete_searches} search{survey.incomplete_searches === 1 ? "" : "es"} did not finish completely. <button className="text-button" onClick={() => selectView("history")}>View history</button></p>}
-    {!ready ? <p className={styles.empty}>{error ? "Results unavailable." : "Loading results…"}</p> : view === "history" ? <div className={styles.history}>{survey?.entries.length ? survey.entries.map(entry => <Link className={styles.historyRow} key={entry.job_id} href={`/discover/${entry.latest_recheck ?? entry.job_id}`}><span><strong>TIC {entry.tic}</strong><small>Sector {entry.sector} · {entry.state === "complete" ? "Saved" : entry.state === "cancelled" ? "Stopped" : "Incomplete"} · {entry.signals.length} signal{entry.signals.length === 1 ? "" : "s"}</small></span><span>{entry.message}</span><ArrowUpRight size={16} /></Link>) : <p className={styles.empty}>No completed searches yet.</p>}</div> : <>
-      {!!rows.length && <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Signal</th><th>Period</th><th>Dimming</th><th>Measured events</th>{showReasons && <th>Reason</th>}<th /></tr></thead><tbody>{rows.map(({ entry, signal }) => <tr key={`${entry.job_id}:${signal.rank}`}><td><strong>TIC {signal.tic}</strong><small>Signal {signal.rank} · sector {entry.sector}</small>{entry.shared === false && <small>Earlier private search</small>}{!!entry.new_sectors?.length && <small>Follow-up pending · sector {entry.new_sectors.join(", ")}</small>}{entry.latest_followup && <small><Link href={`/discover/${entry.latest_followup}?signal=${signal.rank}&period=${signal.period_days}`}>New measurements <ArrowUpRight size={12} /></Link></small>}</td><td>{signal.period_days.toFixed(4)} days</td><td>{signal.depth_ppm == null ? "—" : `${(signal.depth_ppm / 10000).toFixed(3)}%`}</td><td>{signal.transits}</td>{showReasons && <td>{rowReason(signal) && <small>{rowReason(signal)}</small>}</td>}<td><div className={styles.rowActions}><Link href={`/discover/${entry.latest_recheck ?? entry.job_id}?signal=${signal.rank}&period=${signal.period_days}`}>Inspect <ArrowUpRight size={14} /></Link><InvestigateButton jobId={entry.latest_recheck ?? entry.latest_followup ?? entry.job_id} tic={signal.tic} rank={signal.rank} /></div></td></tr>)}</tbody></table></div>}
-      {!rows.length && <p className={styles.empty}>{view === "shortlist" ? "No signals ready to inspect yet." : view === "screened" ? "No flagged signals." : view === "reported" ? "No catalog matches yet." : "No signals awaiting evidence."}</p>}
-    </>}
+    <p className={styles.caption} aria-live="polite">{survey ? `${survey.screened.toLocaleString()} stars screened. ` : ""}{error && survey ? "Status unavailable" : activity?.title ?? "Loading…"}
+      {survey?.active_search && ` · TIC ${survey.active_search.targets.join(", ")}, sector ${survey.active_search.sectors.join(", ")}`}{activity?.progress != null && ` · ${activity.progress}%`}
+      {activity?.pauseAfterCurrent && " · Pausing after this star"}{!enabled && survey?.shared && ["running", "waiting"].includes(survey.state) && " · Running for other accounts"}
+      {survey?.state === "waiting" && !!survey.next_check && ` · Next check ${new Date(survey.next_check * 1000).toLocaleString()}`}.{" "}
+      <button className="text-button" disabled={busy || !survey} onClick={() => void control(enabled ? "pause" : "start")}>{busy ? <LoaderCircle className="spin" size={14} /> : enabled ? <Pause size={14} /> : <Play size={14} />} {enabled ? "Pause survey" : "Start survey"}</button>
+      {survey?.active_job && <> <Link href={survey.active_search?.investigation_id ? `/investigations/${survey.active_search.investigation_id}` : `/discover/${survey.active_job}`}>{survey.active_search?.investigation_id ? "Investigation" : "Current search"} <ArrowUpRight size={12} /></Link></>}
+      {survey && activity && (activity.state === "waiting_for_storage" || (activity.state === "waiting" && survey.wait_reason === "storage")) && <> <Support id={survey.active_job} /></>}</p>
+    {!!survey?.incomplete_searches && view !== "history" && <p className={styles.caption}>{survey.incomplete_searches} search{survey.incomplete_searches === 1 ? "" : "es"} did not finish completely. <button className="text-button" onClick={() => selectView("history")}>View history</button></p>}
+    {!ready ? <p className={styles.empty}>{error ? "Results unavailable." : <LoaderCircle size={18} className="spin" />}</p> : view === "history" ? <div className={styles.history}>{survey?.entries.length ? survey.entries.map(entry => <Link className={styles.historyRow} key={entry.job_id} href={`/discover/${entry.latest_recheck ?? entry.job_id}`}><span><strong>TIC {entry.tic}</strong><small>Sector {entry.sector} · {entry.state === "complete" ? "Saved" : entry.state === "cancelled" ? "Stopped" : "Incomplete"} · {entry.signals.length} signal{entry.signals.length === 1 ? "" : "s"}</small></span><span>{entry.message}</span><ArrowUpRight size={16} /></Link>) : <p className={styles.empty}>No completed searches yet.</p>}</div>
+      : rows.length ? <SurveyTable rows={rows} busy={decisionBusy} onStart={index => { setReviewing(index); showResults(); }} onDecide={(row, action, reason) => void decide(row, action, reason)} />
+      : <p className={styles.empty}>{view === "shortlist" ? "No signals ready to inspect yet." : view === "screened" ? "No flagged signals." : view === "reported" ? "No catalog matches yet." : "No signals awaiting evidence."}</p>}
     {(page > 1 || survey?.has_more) && <div className={styles.pagination}><button className="secondary-button" disabled={page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={!ready || !survey?.has_more} onClick={() => setPage(p => p + 1)}>Next</button></div>}
-    <details className={styles.methods}><summary>Methods</summary><MethodLinks /></details>
+    {view !== "history" && <GroupHelp group={view} />}
+    <details className={styles.methods}><summary>Your computers</summary><DiscoveryComputers /></details>
+    <details className={styles.methods}><summary>Methods</summary><MethodLinks />{!!survey?.total && <a href="/api/discovery/survey/export" download><Download size={14} /> Export audit log</a>}</details>
   </>;
 }
 function MethodLinks() { return <div className={styles.sources}><a {...external} href="https://docs.astropy.org/en/stable/timeseries/bls.html">Astropy BLS ↗</a><a {...external} href="https://lightkurve.github.io/lightkurve/">Lightkurve ↗</a><a {...external} href="https://github.com/mkunimoto/LEO-Vetter">LEO-Vetter code ↗</a><a {...external} href="https://arxiv.org/abs/2509.10619">Vetting paper ↗</a><a {...external} href="https://archive.stsci.edu/missions-and-data/tess">MAST data ↗</a></div>; }

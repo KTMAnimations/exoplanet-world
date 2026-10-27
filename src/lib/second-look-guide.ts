@@ -34,4 +34,4 @@ export type GuideExample = {
 
 export type GuideExamples = { version: 1; cases: Record<GuideCase["id"], GuideExample[]> };
 
-export const GUIDE_EXAMPLES_URL = "/guides/second-look-examples.json?v=2";
+export const GUIDE_EXAMPLES_URL = "/guides/second-look-examples.json?v=3";

@@ -72,6 +72,7 @@ class Action(BaseModel):
     rank: int = Field(default=1, ge=1, le=6)
     sector: int = Field(default=1, ge=1, le=999)
     disposition: Literal["unreviewed", "follow-up", "known", "rejected"] = "unreviewed"
+    reason: Literal['eclipsing-binary', 'nearby-source', 'systematics', 'stellar-variability', 'other'] | None = None
     notes: str = Field(default="", max_length=4000)
 
     @field_validator("tic")
@@ -245,6 +246,11 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
         from .investigations import set_removed
         return execute(lambda: set_removed(manager, owner, investigation_id, False))
 
+    @api.get('/survey/signals/{job_id}/{rank}/curve')
+    def survey_curve(owner: UUID, job_id: UUID, rank: int = FastPath(ge=1, le=6)):
+        from . import review_curve
+        return execute(lambda: review_curve.survey(manager, owner, job_id, rank))
+
     @api.get("/survey")
     def survey_status(owner: UUID, page: int = Query(default=1, ge=1, le=100000), view: Literal["all", "review", "shortlist", "incomplete", "screened", "reported"] = "all"):
         from .survey import status, activity
@@ -323,7 +329,7 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
                 if request.action == 'cancel':
                     return manager.cancel(owner, job_id)
                 if request.action == 'save':
-                    return manager.save(owner, job_id, request.tic, request.rank, request.disposition, request.notes)
+                    return manager.save(owner, job_id, request.tic, request.rank, request.disposition, request.notes, request.reason)
                 return manager.pixels(owner, job_id, request.tic, request.rank, request.sector)
             except DetailsPending:
                 return manager.status(owner, job_id)

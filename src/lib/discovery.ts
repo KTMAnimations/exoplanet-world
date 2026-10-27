@@ -46,7 +46,7 @@ export function discoveryFollowupEligible(candidate: Pick<DiscoveryCandidate, "m
   return eligibleCatalog && (candidate.covariance_review ? candidate.covariance_review.alert : candidate.vetting?.status !== "concern");
 }
 export type DiscoveryPixel = { tic: string; rank: number; sector: number; mean: (number | null)[][]; difference: (number | null)[][]; snr: (number | null)[][]; target: number[] | null; centroid: number[] | null; offset_pixels: number | null; in_cadences: number; out_cadences: number; method: string };
-export type DiscoveryReview = { disposition: "unreviewed" | "follow-up" | "known" | "rejected"; notes: string; updated_at?: number };
+export type DiscoveryReview = { disposition: "unreviewed" | "follow-up" | "known" | "rejected"; notes: string; reason?: string; updated_at?: number };
 export type DiscoveryFollowupJob = { id: string; state: string; sectors: number[]; measured_sectors: number[]; completed_at: number };
 export type DiscoveryJob = {
   cache_rebuild_of?: string;

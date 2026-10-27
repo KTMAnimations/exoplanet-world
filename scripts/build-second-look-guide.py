@@ -12,22 +12,22 @@ from pathlib import Path
 
 OUTPUT = Path(__file__).resolve().parent.parent / 'public/guides/second-look-examples.json'
 
-# case, signal id, name, where it comes from, SPOC tags. "From the queue" signals were
+# case, signal id, name, where it comes from, SPOC tags. "Second look signal" examples were
 # open, untagged Second look signals on 27 Oct 2026; TESS dispositions are from the TOI list.
 EXAMPLES = [
     ('planet', '2525b504-46e6-5614-bc1c-41f56a56e5d3', 'TOI-191.01', 'Known planet', []),
-    ('planet', '5ff2f101-7953-5582-9c56-ad6036ae4c1e', 'TIC 345897708', 'From the queue', []),
-    ('planet', 'cb410c3c-6974-56e3-bd04-873da4f364b0', 'TIC 355095316', 'From the queue', []),
+    ('planet', '5ff2f101-7953-5582-9c56-ad6036ae4c1e', 'TIC 345897708', 'Second look signal', []),
+    ('planet', 'cb410c3c-6974-56e3-bd04-873da4f364b0', 'TIC 355095316', 'Second look signal', []),
     ('binary', 'db2716de-c39a-532a-9022-a92d6a994d2d', 'V690 Pup', 'SIMBAD eclipsing binary',
      ['too-large', 'binary-star', 'odd-even', 'v-shaped', 'binary-host']),
     ('binary', 'fa14fba0-8b28-563f-9e48-d7fa61dce0f4', 'TIC 55602946', 'Not a TOI', ['hot-secondary', 'too-large', 'secondary', 'binary-host']),
     ('binary', 'ffa405d2-9197-5df9-8626-6b3d7f714736', 'TOI-184.01', 'TESS false positive', ['hot-secondary', 'too-large', 'binary-star', 'secondary']),
-    ('variability', '82c0284d-49c4-55bd-a56b-23cac68b01b6', 'TIC 350559457', 'From the queue', []),
-    ('variability', '1b22cc05-cd41-59ee-a8ec-6538d5dbd36a', 'TIC 410421717', 'From the queue', []),
+    ('variability', '82c0284d-49c4-55bd-a56b-23cac68b01b6', 'TIC 350559457', 'Second look signal', []),
+    ('variability', '1b22cc05-cd41-59ee-a8ec-6538d5dbd36a', 'TIC 410421717', 'Second look signal', []),
     ('variability', '109bd712-8927-5ac0-b1ea-2b3979d26024', 'TOI-796.01', 'TESS false alarm', ['binary-host']),
-    ('systematics', '9755e27c-cac3-5dac-a9d4-fd426d953d1a', 'TIC 300295060', 'From the queue', []),
-    ('systematics', 'ddeafbcd-2dcf-58d0-a86f-32b3309f93e6', 'TIC 1740238', 'From the queue', []),
-    ('systematics', 'b1ddea3f-04f0-58ce-b39a-5f1b958b6409', 'TIC 12435154', 'From the queue', []),
+    ('systematics', '9755e27c-cac3-5dac-a9d4-fd426d953d1a', 'TIC 300295060', 'Second look signal', []),
+    ('systematics', 'ddeafbcd-2dcf-58d0-a86f-32b3309f93e6', 'TIC 1740238', 'Second look signal', []),
+    ('systematics', 'b1ddea3f-04f0-58ce-b39a-5f1b958b6409', 'TIC 12435154', 'Second look signal', []),
     ('systematics', 'a5c79c7a-6d4d-522e-a68c-cf02e1609ad8', 'TOI-4341.01', 'TESS false alarm', ['near-threshold']),
     # Nearby sources: two that look like planets, then one that looks like the binary it is.
     ('nearby', '69810cb9-db6c-5a9d-a09f-07a0f7ecd9ce', 'TOI-4279.01', 'TESS false positive', ['toi-neighbor', 'ctoi']),

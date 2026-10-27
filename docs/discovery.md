@@ -46,7 +46,21 @@ Plots are rendered on demand in an immutable child job, using saved numerical me
 
 The paginated audit ledger retains every screening outcome. The Candidates tab contains unmatched signals with clear flux tests and completed catalog checks, plus signals explicitly kept by the user. Monitoring shows unresolved signals awaiting further checks or observations; candidates can appear in both tabs. History retains every search, including catalog matches and screened-out signals. The Needs checks badge includes unresolved published detections and unfinished flux/catalog checks; Screened out contains failed flux checks or user exclusions; Catalog matches contains resolved/ineligible catalog matches or user-marked reports. Group counts cover all pages. Manual assessments override grouping without changing the recorded automated evidence; restoring automatic screening reverses the override. Older ledgers read catalog status from their original result files without rewriting scientific measurements. None of these groups establishes a planet or novelty. No results or existing observations are auto-deleted.
 
-The activity panel distinguishes processing stages, waiting for observation priority, queuing behind other searches, saving a completed result, archive retry and an idle/paused survey. Pressing Pause suspends the shared server process; the activity panel distinguishes this from observation priority and reports a brief pausing state before suspension. Stage percentages describe that star, not progress through the entire archive. Personal assessments are optional and separate from automatic result storage.
+The Survey tab follows the Second look and Dips screens. Group tabs carry counts beside
+**Start review**, and one status line holds the survey control. **Start review** shows
+one signal at a time with the same Transit, Odd · Even, Phase 0.5 and Sectors panels,
+"Against a planet" line, guide and keys. These are built by `review_curve.survey` at
+the search's own period, epoch and duration
+(`GET /discovery/<owner>/survey/signals/<job>/<rank>/curve`).
+
+Decisions are this account's assessments:
+- **Investigate** opens an investigation and saves "follow-up".
+- **Dismiss** saves "rejected" with a Second look reason, moving the signal to Flagged.
+- **Undo** restores automatic grouping.
+
+**Details** opens the full search page.
+
+The status line distinguishes processing stages, waiting for observation priority, queuing behind other searches, saving a completed result, archive retry and an idle/paused survey. Pressing Pause suspends the shared server process; the activity panel distinguishes this from observation priority and reports a brief pausing state before suspension. Stage percentages describe that star, not progress through the entire archive. Personal assessments are optional and separate from automatic result storage.
 
 ## Access and resource controls
 

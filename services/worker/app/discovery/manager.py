@@ -296,7 +296,7 @@ class DiscoveryManager:
             request(self, owner, job_id, retry)
             return self.status(owner, job_id)
 
-    def save(self, owner, job_id, tic, rank, disposition, notes):
+    def save(self, owner, job_id, tic, rank, disposition, notes, reason=None):
         with self.lock:
             job = self.read(owner, job_id)
             result_path = self.directory(owner, job_id) / f"result-{tic}.json"
@@ -314,7 +314,9 @@ class DiscoveryManager:
                 visited.add(job['id'])
                 job = self.read(owner, job['parent_job'])
             saved = self.assessment(owner, job)
-            saved[f"{tic}:{rank}"] = {"disposition": disposition, "notes": notes, "updated_at": time.time()}
+            # A rejection may name why, with the same reasons as Second look.
+            saved[f"{tic}:{rank}"] = {"disposition": disposition, "notes": notes, "updated_at": time.time(),
+                                      **({"reason": reason} if reason and disposition == "rejected" else {})}
             from .retention import pin
             pin(self, job, disposition == 'follow-up' or bool(notes))
             if job.get("shared"):

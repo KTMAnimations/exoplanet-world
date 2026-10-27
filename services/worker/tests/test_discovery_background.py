@@ -106,8 +106,9 @@ class BackgroundTests(unittest.TestCase):
         self.assertEqual(len(self.manager.all_jobs()), 3)
         self.assertEqual(sum(self.manager.read(SHARED_OWNER,p.parent.name).get('operation') == 'source' for p in self.manager.all_jobs()),1)
         self.assertEqual(survey.status(self.owner)['screened'], 1)
-        self.manager.save(self.owner, job['id'], '123', 1, 'rejected', 'New private assessment')
-        self.assertEqual(self.manager.status(self.owner, parent['id'])['saved']['123:1']['disposition'], 'rejected')
+        self.manager.save(self.owner, job['id'], '123', 1, 'rejected', 'New private assessment', 'eclipsing-binary')
+        saved = self.manager.status(self.owner, parent['id'])['saved']['123:1']
+        self.assertEqual((saved['disposition'], saved['reason']), ('rejected', 'eclipsing-binary'))
         self.assertEqual(survey.status(self.owner)['counts']['screened'], 1)
         self.assertEqual(survey.status(uuid4())['counts']['shortlist'], 1)
         self.assertEqual(snapshot, (original / 'result-123.json').read_bytes())
