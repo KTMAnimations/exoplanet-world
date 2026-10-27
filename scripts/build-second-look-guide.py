@@ -32,23 +32,23 @@ EXAMPLES = [
     ('nearby', '1954a818-61bd-5475-93db-1e9a0ee02e8c', 'TOI-189.01', 'TESS false positive', ['offset', 'binary-host']),
     ('nearby', '370066a7-ce2c-5061-887d-f320be46f287', 'TOI-1023.01', 'TESS false positive', ['too-large', 'odd-even', 'offset']),
 ]
-SECTORS = 4  # the review shows every sector; the guide keeps the first and last two with transits
-POINTS = 200  # per sector, as averages of neighbouring timeline points
+SECTORS = 3  # the review shows every sector; the guide keeps the first and last ones with transits
+POINTS = 100  # per sector, as averages of neighbouring timeline points; the release archive is size-capped
 
 
 def bins(rows):
-    return [[round(h, 2), round(f, 5), float(f'{e:.2g}'), int(n)] for h, f, e, n in rows]
+    return [[round(h, 2), round(f, 5), float(f'{e:.1g}'), int(n)] for h, f, e, n in rows]
 
 
 def sectors(timeline):
     marked = [part for part in timeline if part['transits']] or timeline
-    kept = marked if len(marked) <= SECTORS else marked[:SECTORS // 2] + marked[-SECTORS // 2:]
+    kept = marked if len(marked) <= SECTORS else marked[:1] + marked[1 - SECTORS:]
     result = []
     for part in kept:
         points, size = part['points'], math.ceil(len(part['points']) / POINTS)
         groups = [points[i:i + size] for i in range(0, len(points), size)]
         result.append({'sector': part['sector'], 'transits': [round(t, 3) for t in part['transits']],
-                       'points': [[round(sum(p[0] for p in g) / len(g), 3), round(sum(p[1] for p in g) / len(g), 4)] for g in groups]})
+                       'points': [[round(sum(p[0] for p in g) / len(g), 2), round(sum(p[1] for p in g) / len(g), 4)] for g in groups]})
     return result
 
 

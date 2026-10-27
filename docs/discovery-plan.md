@@ -190,6 +190,13 @@ candidate timing.
   - `release-xturkr_x` (741 MB), a workspace left by a build that died on 25 Oct.
   - `dependencies/81d26f…` (642 MB), the oldest dependency cache. The builder
     would remove it itself after its next successful build.
+- Release archive size, 27 Oct 07:05 UTC: `13b8722` built to 104,860,130 bytes, over
+  the receiver's reviewed 104,857,600-byte limit. Almost all of it is the frontend:
+  the in-browser Python runtime (88 MB of `.whl.gz` and `python.zip`) and sharp's
+  libvips (18 MB). Shrinking the Second look examples left about 60 KB of room, so
+  any frontend growth will block every release. Raising the limit is a receiver
+  change that needs operator review; the other option is to stop shipping the
+  browser runtime inside the release.
 - Open performance issues:
   - The survey API sometimes takes 1–6 s.
   - Search detail loads a 677 KB payload.

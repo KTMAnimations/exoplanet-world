@@ -138,7 +138,8 @@ untagged, and 57 of the first 100 had three or four transits.
 
 `scripts/build-second-look-guide.py` builds `public/guides/second-look-examples.json`
 from the saved review curves. The examples load when the guide opens. Sectors keeps up
-to four sectors with transits, each averaged to 200 points.
+to three sectors with transits, each averaged to 100 points, because the release
+archive has a size limit.
 
 The Dips review keeps its own decision examples (`src/lib/field-guide.ts`). The
 guide is open until a reviewer hides it.
