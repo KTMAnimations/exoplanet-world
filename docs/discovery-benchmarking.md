@@ -244,6 +244,38 @@ never to claim blind transit recovery. `discovery-trapezoid-profile.json` and
 its replay archive retain all trials and these failure counts. No application
 change was made; experimental exposure integration remains disabled.
 
+### Full-roster loss accounting, historical native search
+
+`audit-discovery-roster-coverage.py` streamed all 7,826 historical host outcomes
+and reconciled them with the frozen manifest. All 8,151 signals remain counted;
+7,822 hosts completed and four failed. Three tests cover missing/failed/scorer
+records, alias-only detections, unconfirmed labels and duplicate outcomes.
+`discovery-roster-coverage-audit.json` binds the exact manifest and outcome hashes
+and provides disjoint counts by disposition, overlapping diagnostics and example
+identities. This is the older native single-sector search, **not current-policy
+accuracy or review-alert precision**.
+
+| Historical outcome | CP/KP confirmed or known | PC/APC unconfirmed | FP/FA labelled false |
+| --- | ---: | ---: | ---: |
+| All reference signals | 1,421 | 5,310 | 1,415 |
+| Eligible, strict detection | 819 | 2,918 | 612 |
+| Eligible, no strict detection | 292 | 1,416 | 600 |
+| Outside 0.5–15-day search | 218 | 704 | 141 |
+| In range, fewer than two observed events | 70 | 190 | 47 |
+| Reference not scorable | 19 | 81 | 15 |
+| Host execution incomplete | 3 | 1 | 0 |
+
+Five additional signals have no disposition and remain separate in the receipt.
+For CP/KP, 19 scorable signals were below 0.5 days and 199 above 15 days. Only
+four of the 292 eligible strict misses had a reported half/double alias. These
+counts use frozen catalogue timing and measured event coverage; timing errors,
+low signal-to-noise and extraction quality may still explain individual misses.
+Detecting a labelled false signal is not a false review alert, and unconfirmed
+signals must not be counted as proven planets. The audit prioritizes both
+eligible detection misses and expanded observational/search coverage over
+continued tuning of the single unresolved-ingress case. Re-evaluation with the
+current policy is required before claiming a present-day detection rate.
+
 `benchmark-discovery-controls.py` selects a separate background cohort before
 looking at flux. These TOI-unreported stars are not certified nonplanets. Their
 alert counts measure review workload, not population specificity or the expected
