@@ -24,6 +24,10 @@ export type HuntDetail = HuntDip & {
   binary: { period_days: number } | null; groups: HuntGroup[];
   others: { id: string; mid_btjd: number; duration_hours: number; depth_ppm: number; snr: number; flags: string[]; category: number }[];
 };
+/** What a dip's review panels draw. */
+export type HuntFigures = Pick<HuntDetail, "cutout" | "duration_hours" | "depth_ppm" | "sap_ratio" | "sector" | "mid_btjd"> & {
+  groups: Pick<HuntGroup, "fold" | "best_period_days" | "members" | "duration_hours">[];
+};
 export type HuntStatus = {
   campaigns: Record<HuntCampaign, { label: string; targets: number | null; searched: number; dips: number; review: number }>;
   running: { tic: string; campaign: HuntCampaign } | null; reviewed: { keep: number; dismiss: number }; threshold: number; reasons: string[];

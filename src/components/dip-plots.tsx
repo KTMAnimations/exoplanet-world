@@ -1,0 +1,43 @@
+"use client";
+import { useMemo } from "react";
+import { days } from "@/lib/toi-followup";
+import { bins, dipRange, sectorPlot, type HuntFigures } from "@/lib/hunt";
+import { Fold, useCanvas } from "./second-look-review";
+import local from "./second-look.module.css";
+
+/** A dip's review panels: the dip, its repeats folded, raw PDCSAP and SAP flux, and its sector. Compact puts them in one shorter row for the guide. */
+export function DipPlots({ detail, compact }: { detail: HuntFigures; compact?: boolean }) {
+  const cutout = detail.cutout!;
+  const half = Math.max(...cutout.dip.map(point => Math.abs(point[0])), detail.duration_hours);
+  const range = useMemo(() => dipRange(cutout.dip, detail.depth_ppm), [cutout.dip, detail.depth_ppm]);
+  const raw = useMemo(() => [{ bins: bins(cutout.raw.map(([h, f]) => [h, f])) }, { bins: bins(cutout.raw.map(([h, , r]) => [h, r])) }], [cutout.raw]);
+  const rawRange = useMemo(() => dipRange(cutout.raw.map(([h, f]) => [h, f] as [number, number]), detail.depth_ppm), [cutout.raw, detail.depth_ppm]);
+  const series = useMemo(() => [{ bins: bins(cutout.dip) }], [cutout.dip]);
+  const group = detail.groups.find(item => item.fold?.length);
+  const folded = useMemo(() => group ? [{ bins: bins(group.fold) }] : [], [group]);
+  const foldHalf = group ? Math.max(...group.fold.map(point => Math.abs(point[0])), group.duration_hours) : 0;
+  return <div className={`${local.plots} ${group ? "" : local.single} ${compact ? local.compact : ""}`}>
+    <Fold className={local.transit} title="Dip" note={detail.sap_ratio != null ? `SAP depth ${Math.round(detail.sap_ratio * 100)}% of PDCSAP` : ""}
+      series={series} half={half} hours={detail.duration_hours} range={range} label="Hours from mid-dip" />
+    {group && <Fold title={`Folded at ${days(group.best_period_days)}`} note={`${group.members.length} dips`}
+      series={folded} half={foldHalf} hours={group.duration_hours} range={range} label="Hours from mid-dip" />}
+    <Fold title={<><span className={local.oddKey}>PDCSAP</span> · <span className={local.evenKey}>SAP</span></>} note="Not detrended"
+      series={raw} half={24} hours={detail.duration_hours} range={rawRange} label="Hours from mid-dip" />
+    <SectorFigure detail={detail} />
+  </div>;
+}
+
+function SectorFigure({ detail }: { detail: HuntFigures }) {
+  const [ref, frame] = useCanvas();
+  const plot = useMemo(() => frame && detail.cutout?.sector.length ? sectorPlot(detail.cutout.sector, detail.mid_btjd, { ...frame, bottom: 30 }) : null, [frame, detail]);
+  return <figure className={`${local.plot} ${local.timeline}`}>
+    <figcaption><strong>Sector {detail.sector}</strong><span>Not detrended · dip marked</span></figcaption>
+    <div ref={ref} className={local.canvas}>{frame && plot && <svg width={frame.width} height={frame.height} role="img" aria-label={`Sector ${detail.sector} light curve with the dip marked; flux in ${plot.unit}`}>
+      {plot.yTicks.map(tick => <g key={tick.position}><line className={local.grid} x1={frame.left} x2={frame.width - frame.right} y1={tick.position} y2={tick.position} /><text x={frame.left - 8} y={tick.position + 4} textAnchor="end">{tick.label}</text></g>)}
+      {plot.xTicks.map(tick => <text key={tick.position} x={tick.position} y={frame.height - 4} textAnchor="middle">{tick.label}</text>)}
+      <path className={local.binned} d={plot.points} />
+      <path className={local.marks} d={plot.mark} />
+      <text transform={`translate(12 ${(frame.top + frame.height - 30) / 2}) rotate(-90)`} textAnchor="middle">{plot.unit}</text>
+    </svg>}</div>
+  </figure>;
+}

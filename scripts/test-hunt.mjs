@@ -24,6 +24,7 @@ function load() {
     "./discovery.module.css": { __esModule: true, default: classes }, "./second-look.module.css": { __esModule: true, default: classes },
     "./toi-followup.module.css": { __esModule: true, default: classes },
     "./field-guide": { FieldGuide: () => null, FieldGuideButton: () => null, useFieldGuide: () => [false, () => {}] },
+    "./dip-plots": { DipPlots: () => React.createElement("div", null, "panels") },
   };
   const source = ts.transpileModule(readFileSync(new URL("../src/components/hunt-review.tsx", import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },

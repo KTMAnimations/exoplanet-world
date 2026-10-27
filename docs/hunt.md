@@ -65,7 +65,23 @@ tested widest gap first.
 Each dip is reviewed in one group. Trains with the most dips are chosen first,
 then pairs with the fewest flags and strongest dips, without overlap.
 Review order: clean trains, clean pairs, clean single dips, then anything flagged.
-The review's "What to look for" guide shows real examples of each decision (see [second-look.md](second-look.md)).
+The review's "What to look for" guide takes one decision at a time: Transit (Keep),
+Eclipsing binary, Variability or Systematics. For each, it says what the decision
+looks like in each review panel (`src/lib/dips-guide.ts`). It then shows three real
+examples drawn with the review's own panels and flags:
+
+| Decision | Examples |
+|---|---|
+| Transit | TOI-3296.01, TOI-2398.01 and TOI-2350.01 (TESS planet candidates), found again by the search |
+| Eclipsing binary | TIC 138650903, TIC 92743594 and TIC 156577475 (TESS-EBs binaries, eclipses under 3%) |
+| Variability | TIC 391903064, TIC 142276270 and TIC 143842198 (flagged part of a wider dimming) |
+| Systematics | TIC 261136679, TIC 287776397 and TIC 139702105 (flagged near a data gap) |
+
+The search keeps no light curve for eclipses, so the eclipse examples are the
+search's own functions run on each binary's two most recent sectors with nothing
+masked. `scripts/build-dips-guide.py` builds `public/guides/dips-examples.json`
+from the saved dip details, as evenly spaced points with flux in 10 ppm units,
+because the release archive has a size limit.
 A pair or train is one review item, led by its strongest dip. A decision applies
 to all of its dips. The review screen shows the dips folded at the best period,
 the surviving periods with duration fit (as in [toi-followup.md](toi-followup.md))

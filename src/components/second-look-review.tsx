@@ -134,7 +134,7 @@ export function SecondLookReview({ initial, start, hasMore, tag, hidden, rules, 
       <FieldGuideButton open={guideOpen} onToggle={toggleGuide} />
       <span>{position}</span>
     </div>
-    {guideOpen && <FieldGuide screen="secondLook" rules={rules} />}
+    {guideOpen && <FieldGuide screen="secondLook" />}
     {error && <p className={styles.error} role="alert">{error}</p>}
     {current ? <SignalReview signal={current} curve={curves[current.id] ?? null} rules={rules} busy={busy} dismissing={dismissing}
       first={index === 0} onDecide={(action, reason) => void decide(action, reason)} onDismissing={setDismissing}

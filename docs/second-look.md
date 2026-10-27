@@ -139,10 +139,11 @@ untagged, and 57 of the first 100 had three or four transits.
 `scripts/build-second-look-guide.py` builds `public/guides/second-look-examples.json`
 from the saved review curves. The examples load when the guide opens. Sectors keeps up
 to three sectors with transits, each averaged to 100 points, because the release
-archive has a size limit.
+archive has a size limit. The file also carries the worker's labels for the
+examples' tags, so Survey, which has no Second look status, shows the same flags.
 
-The Dips review keeps its own decision examples (`src/lib/field-guide.ts`). The
-guide is open until a reviewer hides it.
+The Dips review has its own guide, laid out the same way (see [hunt.md](hunt.md)).
+The guide is open until a reviewer hides it.
 
 "Against a planet" lists what argues against each signal (`secondLookFlags`). Curve
 significances are divided by β and use the survey's 3σ:

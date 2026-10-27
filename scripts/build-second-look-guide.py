@@ -5,12 +5,14 @@ Each curve is the worker's own review_curve.py output for a SPOC TCE, fetched fr
 GET /discovery/<owner>/second-look/signals/<id>/curve and saved as <id>.json.
 Usage: scripts/build-second-look-guide.py CURVE_DIRECTORY
 """
+import ast
 import json
 import math
 import sys
 from pathlib import Path
 
-OUTPUT = Path(__file__).resolve().parent.parent / 'public/guides/second-look-examples.json'
+ROOT = Path(__file__).resolve().parent.parent
+OUTPUT = ROOT / 'public/guides/second-look-examples.json'
 
 # case, signal id, name, where it comes from, SPOC tags. "Second look signal" examples were
 # open, untagged Second look signals on 27 Oct 2026; TESS dispositions are from the TOI list.
@@ -71,6 +73,14 @@ def example(directory, identifier, name, note, tags):
     }
 
 
+def rules(tags):
+    """The worker's labels for the examples' SPOC tags, so the guide needs no Second look status."""
+    module = ast.parse((ROOT / 'services/worker/app/discovery/second_look.py').read_text())
+    table = next(ast.literal_eval(node.value) for node in module.body
+                 if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', None) == 'RULES')
+    return {rule['id']: {key: rule[key] for key in ('kind', 'label', 'description')} for rule in table if rule['id'] in tags}
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
@@ -79,7 +89,8 @@ def main():
     for case, identifier, name, note, tags in EXAMPLES:
         cases.setdefault(case, []).append(example(directory, identifier, name, note, tags))
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    OUTPUT.write_text(json.dumps({'version': 1, 'cases': cases}, separators=(',', ':')) + '\n')
+    tags = {tag for *_, labels in EXAMPLES for tag in labels}
+    OUTPUT.write_text(json.dumps({'version': 1, 'rules': rules(tags), 'cases': cases}, separators=(',', ':')) + '\n')
     print(f'{OUTPUT}: {OUTPUT.stat().st_size:,} bytes')
 
 
