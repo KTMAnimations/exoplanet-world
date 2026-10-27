@@ -618,3 +618,41 @@ the exact PS rows, query/hash receipt and auditor; combined with the panel bundl
 it needs no photons or search rerun. Three tests verify that sensitivity leaves
 frozen values intact, ambiguous identities cannot be chosen by fit agreement,
 and duplicate/non-default source rows are rejected.
+
+### Event-level evidence at published timing
+
+A [label-informed depth diagnostic](discovery-known-timing-depths.json) measures
+all 13 positive references, including recovered controls, on the same FITS
+photons. It compares the production two-day detrend with an optimistic trend
+protecting all available published companion windows. Each event uses a local
+out-of-transit baseline, retaining its depth, diagonal variance and cadence
+counts. Neither published timing nor these measurements enter blind detection.
+
+| Reference without a strict matching detection | Protected diagonal SNR | Minimum after leaving out one event |
+|---|---:|---:|
+| TOI-2392 b | −0.07 | −2.24 |
+| Kepler-433 b | 5.44 | 3.88 |
+| TOI-1435 b | 2.63 | 2.04 |
+| Kepler-1520 b | 3.23 | 2.80 |
+| WASP-132 c | 21.79 | 5.09 |
+
+These are **not blind-search significances or discovery limits**: diagonal
+errors omit correlated noise, local baselines can be biased, only listed
+companions are masked, and timing is supplied. Still, they distinguish a weak
+single-sector reference measurement from a strong stable signal plainly lost
+by search. Protecting published windows does not materially strengthen four
+of the five absent references. WASP-132 c's unusually high aggregate is driven
+by one approximately 27,000 ppm event among 21; its event-mean depth is
+1,684 ± 1,271 ppm using between-event scatter. All events remain visible.
+Its blind hypotheses are dominated by strong long-period/alias peaks; this
+motivates checking robustness to isolated dips without clipping real transits.
+
+Recovered controls HATS-7 b and HATS-40 b have protected diagonal SNRs 14.66
+and 17.51, retaining 12.01 and 15.37 after every single-event omission. The
+receipt also retains all other controls and the two detected/non-selected
+references. No threshold was adjusted and no reference removed from the
+benchmark denominator. Two tests distinguish a single dominating dip from
+repeatable dips without deleting either from the diagnostic. The full
+measurement took approximately three seconds; the
+[replay supplement](discovery-known-timing-replay.tar.gz) supplies exact code
+and timing inputs.

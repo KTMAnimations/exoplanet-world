@@ -1,0 +1,3001 @@
+{
+  "scope": "Label-informed local depth diagnostic; never used for blind detection.\n\nCompare unchanged production detrending with an optimistic trend that protects\npublished windows. Diagonal errors and event scatter are diagnostics, not a\nsearch-significance calibration or an upper bound on discoverability.\n",
+  "limitations": "Uses published timing and partial companion references; no blind recovery claim. Local baselines and independent-cadence errors do not model all correlated noise. Do not compare these SNRs directly to blind-search false-alarm thresholds.",
+  "elapsed_seconds": 2.632634124951437,
+  "rows": [
+    {
+      "tic": "220029715",
+      "name": "TOI 825.01",
+      "source_name": "HATS-7 b",
+      "reference": {
+        "name": "TOI 825.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 3.185315,
+        "epoch_btjd": -471.7030299999751,
+        "duration_hours": 2.2396998,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "input_sha256": "e419618603e2c73c8255edcf6df8141dfab283d65e48cd4d04d6ae51c7b52de7",
+      "current_outcome": {
+        "matching_ranks": [
+          1.0,
+          4.0,
+          5.0,
+          8.0
+        ],
+        "selected_alert_ranks": [
+          1.0
+        ]
+      },
+      "measurements": {
+        "unprotected": {
+          "state": "measured",
+          "event_count": 5,
+          "weighted_depth_ppm": 4680.0112366891735,
+          "diagonal_error_ppm": 320.59864684732264,
+          "diagonal_snr": 14.597726106180094,
+          "unweighted_event_depth_ppm": 4690.538466389183,
+          "event_scatter_error_ppm": 479.2213600321303,
+          "median_event_depth_ppm": 4644.832913054397,
+          "leave_one_event_out_diagonal_snr_min": 11.928282607301302,
+          "leave_one_event_out_diagonal_snr_max": 13.813456047911036,
+          "events": [
+            {
+              "cycle": 1334,
+              "depth": 0.00356284647898486,
+              "variance": 4.99154607925994e-07,
+              "in_cadences": 54,
+              "out_cadences": 135
+            },
+            {
+              "cycle": 1335,
+              "depth": 0.004942845802789475,
+              "variance": 5.251356676108306e-07,
+              "in_cadences": 54,
+              "out_cadences": 135
+            },
+            {
+              "cycle": 1338,
+              "depth": 0.0063409199959496565,
+              "variance": 5.192485166621075e-07,
+              "in_cadences": 53,
+              "out_cadences": 134
+            },
+            {
+              "cycle": 1339,
+              "depth": 0.0046448329130543975,
+              "variance": 5.105208815496341e-07,
+              "in_cadences": 54,
+              "out_cadences": 135
+            },
+            {
+              "cycle": 1340,
+              "depth": 0.003961247141167523,
+              "variance": 5.162921597363538e-07,
+              "in_cadences": 54,
+              "out_cadences": 135
+            }
+          ]
+        },
+        "published_window_protected": {
+          "state": "measured",
+          "event_count": 5,
+          "weighted_depth_ppm": 4698.990166541716,
+          "diagonal_error_ppm": 320.45962646460987,
+          "diagonal_snr": 14.663282917670912,
+          "unweighted_event_depth_ppm": 4709.319073105322,
+          "event_scatter_error_ppm": 470.5018149584492,
+          "median_event_depth_ppm": 4659.150715748628,
+          "leave_one_event_out_diagonal_snr_min": 12.00876393718892,
+          "leave_one_event_out_diagonal_snr_max": 13.860388192285878,
+          "events": [
+            {
+              "cycle": 1334,
+              "depth": 0.003598496641763149,
+              "variance": 4.988377725116887e-07,
+              "in_cadences": 54,
+              "out_cadences": 135
+            },
+            {
+              "cycle": 1335,
+              "depth": 0.004964655029442988,
+              "variance": 5.246061293210832e-07,
+              "in_cadences": 54,
+              "out_cadences": 135
+            },
+            {
+              "cycle": 1338,
+              "depth": 0.006327413418200201,
+              "variance": 5.18773303680113e-07,
+              "in_cadences": 53,
+              "out_cadences": 134
+            },
+            {
+              "cycle": 1339,
+              "depth": 0.004659150715748628,
+              "variance": 5.100838415701264e-07,
+              "in_cadences": 54,
+              "out_cadences": 135
+            },
+            {
+              "cycle": 1340,
+              "depth": 0.003996879560371647,
+              "variance": 5.158111722900431e-07,
+              "in_cadences": 54,
+              "out_cadences": 135
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tic": "281408474",
+      "name": "TOI 628.01",
+      "source_name": "TOI-628 b",
+      "reference": {
+        "name": "TOI 628.01",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 3.4095675,
+        "epoch_btjd": 1629.4797200001776,
+        "duration_hours": 3.4139405,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "input_sha256": "768c8d678a2f25a30b5e8355c5aadfd9e92b4f9138dab85ca3916650d30d8fbf",
+      "current_outcome": {
+        "matching_ranks": [
+          1.0,
+          7.0,
+          10.0
+        ],
+        "selected_alert_ranks": [
+          1.0
+        ]
+      },
+      "measurements": {
+        "unprotected": {
+          "state": "measured",
+          "event_count": 6,
+          "weighted_depth_ppm": 6240.526473624104,
+          "diagonal_error_ppm": 46.20474011328824,
+          "diagonal_snr": 135.06247320779457,
+          "unweighted_event_depth_ppm": 6177.052931797249,
+          "event_scatter_error_ppm": 273.2059538143893,
+          "median_event_depth_ppm": 6431.150990856005,
+          "leave_one_event_out_diagonal_snr_min": 121.51938278640057,
+          "leave_one_event_out_diagonal_snr_max": 130.3595369042193,
+          "events": [
+            {
+              "cycle": 598,
+              "depth": 0.0064206209565012,
+              "variance": 1.2251993126393787e-08,
+              "in_cadences": 82,
+              "out_cadences": 205
+            },
+            {
+              "cycle": 599,
+              "depth": 0.0065346939681592,
+              "variance": 1.225856979081852e-08,
+              "in_cadences": 82,
+              "out_cadences": 204
+            },
+            {
+              "cycle": 600,
+              "depth": 0.006460153327094154,
+              "variance": 1.2242918645782999e-08,
+              "in_cadences": 82,
+              "out_cadences": 204
+            },
+            {
+              "cycle": 602,
+              "depth": 0.00644168102521081,
+              "variance": 1.2228327424471232e-08,
+              "in_cadences": 82,
+              "out_cadences": 204
+            },
+            {
+              "cycle": 603,
+              "depth": 0.0063905593132930205,
+              "variance": 1.2211830044820058e-08,
+              "in_cadences": 82,
+              "out_cadences": 205
+            },
+            {
+              "cycle": 604,
+              "depth": 0.004814609000525105,
+              "variance": 1.670261338265726e-08,
+              "in_cadences": 78,
+              "out_cadences": 100
+            }
+          ]
+        },
+        "published_window_protected": {
+          "state": "measured",
+          "event_count": 6,
+          "weighted_depth_ppm": 6426.10708707198,
+          "diagonal_error_ppm": 46.1519759299368,
+          "diagonal_snr": 139.23796235349567,
+          "unweighted_event_depth_ppm": 6394.801532644008,
+          "event_scatter_error_ppm": 136.66437503806935,
+          "median_event_depth_ppm": 6510.176040403381,
+          "leave_one_event_out_diagonal_snr_min": 125.8244084504622,
+          "leave_one_event_out_diagonal_snr_max": 132.12138857069556,
+          "events": [
+            {
+              "cycle": 598,
+              "depth": 0.0065152856974650675,
+              "variance": 1.222616544565988e-08,
+              "in_cadences": 82,
+              "out_cadences": 205
+            },
+            {
+              "cycle": 599,
+              "depth": 0.006598220096649787,
+              "variance": 1.2234992959254586e-08,
+              "in_cadences": 82,
+              "out_cadences": 204
+            },
+            {
+              "cycle": 600,
+              "depth": 0.006566347657028571,
+              "variance": 1.2217801187468078e-08,
+              "in_cadences": 82,
+              "out_cadences": 204
+            },
+            {
+              "cycle": 602,
+              "depth": 0.0065050663833416955,
+              "variance": 1.2204721179074527e-08,
+              "in_cadences": 82,
+              "out_cadences": 204
+            },
+            {
+              "cycle": 603,
+              "depth": 0.0064657013129645335,
+              "variance": 1.218662620814639e-08,
+              "in_cadences": 82,
+              "out_cadences": 205
+            },
+            {
+              "cycle": 604,
+              "depth": 0.0057181880484143965,
+              "variance": 1.663410297677462e-08,
+              "in_cadences": 78,
+              "out_cadences": 100
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tic": "149349867",
+      "name": "TOI 2392.03",
+      "source_name": "TOI-2392 b",
+      "reference": {
+        "name": "TOI 2392.03",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 9.169362,
+        "epoch_btjd": 2038.6340200002305,
+        "duration_hours": 4.9227951,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "input_sha256": "0a570af0ceb61914fff8c6199d67249278db625b6f2a89a1533b48b19a97acf4",
+      "current_outcome": {
+        "matching_ranks": [],
+        "selected_alert_ranks": []
+      },
+      "measurements": {
+        "unprotected": {
+          "state": "measured",
+          "event_count": 3,
+          "weighted_depth_ppm": 3.228281715503265,
+          "diagonal_error_ppm": 82.02926137024183,
+          "diagonal_snr": 0.039355245452379575,
+          "unweighted_event_depth_ppm": -19.32436252394254,
+          "event_scatter_error_ppm": 276.2907074234617,
+          "median_event_depth_ppm": 31.3131855163018,
+          "leave_one_event_out_diagonal_snr_min": -2.0342624928638626,
+          "leave_one_event_out_diagonal_snr_max": 2.200833343873013,
+          "events": [
+            {
+              "cycle": 178,
+              "depth": 3.13131855163018e-05,
+              "variance": 1.731291585651567e-08,
+              "in_cadences": 119,
+              "out_cadences": 296
+            },
+            {
+              "cycle": 179,
+              "depth": -0.0005211791205704808,
+              "variance": 2.349300561216242e-08,
+              "in_cadences": 118,
+              "out_cadences": 172
+            },
+            {
+              "cycle": 180,
+              "depth": 0.00043189284748235135,
+              "variance": 2.0708774678503117e-08,
+              "in_cadences": 99,
+              "out_cadences": 273
+            }
+          ]
+        },
+        "published_window_protected": {
+          "state": "measured",
+          "event_count": 3,
+          "weighted_depth_ppm": -5.987909359282026,
+          "diagonal_error_ppm": 82.03032686514435,
+          "diagonal_snr": -0.07299628793538744,
+          "unweighted_event_depth_ppm": -31.211444313801927,
+          "event_scatter_error_ppm": 296.67588748360566,
+          "median_event_depth_ppm": 34.5239693904098,
+          "leave_one_event_out_diagonal_snr_min": -2.242686448087002,
+          "leave_one_event_out_diagonal_snr_max": 2.2882536227882464,
+          "events": [
+            {
+              "cycle": 178,
+              "depth": 3.45239693904098e-05,
+              "variance": 1.7312461527868542e-08,
+              "in_cadences": 119,
+              "out_cadences": 296
+            },
+            {
+              "cycle": 179,
+              "depth": -0.0005747736666851244,
+              "variance": 2.3502530249845197e-08,
+              "in_cadences": 118,
+              "out_cadences": 172
+            },
+            {
+              "cycle": 180,
+              "depth": 0.00044661536435330884,
+              "variance": 2.0703683835590035e-08,
+              "in_cadences": 99,
+              "out_cadences": 273
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tic": "169556484",
+      "name": "TOI 7902.01",
+      "source_name": "Kepler-433 b",
+      "reference": {
+        "name": "TOI 7902.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 5.33408384,
+        "epoch_btjd": -2035.0184800000861,
+        "duration_hours": 7.4448687,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "input_sha256": "cbe0b3fd8b973b6ee037ad829178684496d2b879240308534248fd1f87d16b21",
+      "current_outcome": {
+        "matching_ranks": [],
+        "selected_alert_ranks": []
+      },
+      "measurements": {
+        "unprotected": {
+          "state": "measured",
+          "event_count": 5,
+          "weighted_depth_ppm": 5232.699779184405,
+          "diagonal_error_ppm": 982.1598286574548,
+          "diagonal_snr": 5.327747711222467,
+          "unweighted_event_depth_ppm": 5309.790241943358,
+          "event_scatter_error_ppm": 1489.7888328684003,
+          "median_event_depth_ppm": 5082.175051607019,
+          "leave_one_event_out_diagonal_snr_min": 3.748881754160623,
+          "leave_one_event_out_diagonal_snr_max": 5.565326943851339,
+          "events": [
+            {
+              "cycle": 901,
+              "depth": 0.005419255280902813,
+              "variance": 3.973376331778068e-06,
+              "in_cadences": 179,
+              "out_cadences": 446
+            },
+            {
+              "cycle": 902,
+              "depth": 0.0015972494921894231,
+              "variance": 5.266313754161724e-06,
+              "in_cadences": 179,
+              "out_cadences": 445
+            },
+            {
+              "cycle": 903,
+              "depth": 0.0038188496759964385,
+              "variance": 4.320546373949865e-06,
+              "in_cadences": 179,
+              "out_cadences": 446
+            },
+            {
+              "cycle": 904,
+              "depth": 0.0050821750516070185,
+              "variance": 5.590567859876576e-06,
+              "in_cadences": 179,
+              "out_cadences": 447
+            },
+            {
+              "cycle": 905,
+              "depth": 0.010631421709021094,
+              "variance": 5.412069485667283e-06,
+              "in_cadences": 179,
+              "out_cadences": 338
+            }
+          ]
+        },
+        "published_window_protected": {
+          "state": "measured",
+          "event_count": 5,
+          "weighted_depth_ppm": 5335.5617431965675,
+          "diagonal_error_ppm": 981.4317964073433,
+          "diagonal_snr": 5.436507929260163,
+          "unweighted_event_depth_ppm": 5407.662879826036,
+          "event_scatter_error_ppm": 1445.3023320546145,
+          "median_event_depth_ppm": 5258.025067668593,
+          "leave_one_event_out_diagonal_snr_min": 3.8838780691738086,
+          "leave_one_event_out_diagonal_snr_max": 5.636833119007869,
+          "events": [
+            {
+              "cycle": 901,
+              "depth": 0.005642967575676283,
+              "variance": 3.96907690583864e-06,
+              "in_cadences": 179,
+              "out_cadences": 446
+            },
+            {
+              "cycle": 902,
+              "depth": 0.0018311165572768573,
+              "variance": 5.264584889885413e-06,
+              "in_cadences": 179,
+              "out_cadences": 445
+            },
+            {
+              "cycle": 903,
+              "depth": 0.003775572908749747,
+              "variance": 4.318180939588512e-06,
+              "in_cadences": 179,
+              "out_cadences": 446
+            },
+            {
+              "cycle": 904,
+              "depth": 0.0052580250676685925,
+              "variance": 5.577822999519563e-06,
+              "in_cadences": 179,
+              "out_cadences": 447
+            },
+            {
+              "cycle": 905,
+              "depth": 0.010530632289758701,
+              "variance": 5.392571163417074e-06,
+              "in_cadences": 179,
+              "out_cadences": 338
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tic": "172598832",
+      "name": "TOI 1933.01",
+      "source_name": "HATS-40 b",
+      "reference": {
+        "name": "TOI 1933.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 3.2642736,
+        "epoch_btjd": -37.32400000002235,
+        "duration_hours": 5.2814337,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "input_sha256": "c7dce1454a77404967091b31e22d49336900dcdbdf117c12c15e6c0326cdf22e",
+      "current_outcome": {
+        "matching_ranks": [
+          1.0,
+          4.0,
+          8.0
+        ],
+        "selected_alert_ranks": [
+          1.0
+        ]
+      },
+      "measurements": {
+        "unprotected": {
+          "state": "measured",
+          "event_count": 6,
+          "weighted_depth_ppm": 4931.987587428909,
+          "diagonal_error_ppm": 291.2745329629479,
+          "diagonal_snr": 16.93243668527757,
+          "unweighted_event_depth_ppm": 4928.7269700322895,
+          "event_scatter_error_ppm": 264.4132394758728,
+          "median_event_depth_ppm": 4713.033173718961,
+          "leave_one_event_out_diagonal_snr_min": 14.72596958101944,
+          "leave_one_event_out_diagonal_snr_max": 15.973560134945895,
+          "events": [
+            {
+              "cycle": 1135,
+              "depth": 0.004542593091107938,
+              "variance": 4.824316628165969e-07,
+              "in_cadences": 127,
+              "out_cadences": 317
+            },
+            {
+              "cycle": 1136,
+              "depth": 0.004392643246976302,
+              "variance": 4.813763964534872e-07,
+              "in_cadences": 127,
+              "out_cadences": 316
+            },
+            {
+              "cycle": 1137,
+              "depth": 0.00588889053869357,
+              "variance": 4.805367035702045e-07,
+              "in_cadences": 127,
+              "out_cadences": 317
+            },
+            {
+              "cycle": 1139,
+              "depth": 0.005539405153992538,
+              "variance": 5.609814020921168e-07,
+              "in_cadences": 127,
+              "out_cadences": 250
+            },
+            {
+              "cycle": 1140,
+              "depth": 0.004325356533093405,
+              "variance": 5.792692790260103e-07,
+              "in_cadences": 127,
+              "out_cadences": 183
+            },
+            {
+              "cycle": 1141,
+              "depth": 0.004883473256329984,
+              "variance": 4.886019309741816e-07,
+              "in_cadences": 124,
+              "out_cadences": 318
+            }
+          ]
+        },
+        "published_window_protected": {
+          "state": "measured",
+          "event_count": 6,
+          "weighted_depth_ppm": 5094.051504611562,
+          "diagonal_error_ppm": 290.9625844468147,
+          "diagonal_snr": 17.507582682139354,
+          "unweighted_event_depth_ppm": 5084.810004145994,
+          "event_scatter_error_ppm": 237.42347531365562,
+          "median_event_depth_ppm": 5013.198373824191,
+          "leave_one_event_out_diagonal_snr_min": 15.367073590804118,
+          "leave_one_event_out_diagonal_snr_max": 16.589083319126157,
+          "events": [
+            {
+              "cycle": 1135,
+              "depth": 0.004890188042138033,
+              "variance": 4.811579191555129e-07,
+              "in_cadences": 127,
+              "out_cadences": 317
+            },
+            {
+              "cycle": 1136,
+              "depth": 0.0046559153408382015,
+              "variance": 4.803570790563593e-07,
+              "in_cadences": 127,
+              "out_cadences": 316
+            },
+            {
+              "cycle": 1137,
+              "depth": 0.005870198919266434,
+              "variance": 4.792996995905465e-07,
+              "in_cadences": 127,
+              "out_cadences": 317
+            },
+            {
+              "cycle": 1139,
+              "depth": 0.00562123322526531,
+              "variance": 5.59739391679833e-07,
+              "in_cadences": 127,
+              "out_cadences": 250
+            },
+            {
+              "cycle": 1140,
+              "depth": 0.0043351157918576355,
+              "variance": 5.785378215389901e-07,
+              "in_cadences": 127,
+              "out_cadences": 183
+            },
+            {
+              "cycle": 1141,
+              "depth": 0.005136208705510348,
+              "variance": 4.876766735369625e-07,
+              "in_cadences": 124,
+              "out_cadences": 318
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tic": "153976959",
+      "name": "TOI 1435.01",
+      "source_name": "TOI-1435 b",
+      "reference": {
+        "name": "TOI 1435.01",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 0.6858239,
+        "epoch_btjd": 1683.4252900001593,
+        "duration_hours": 1.3936363,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "input_sha256": "72d977c2e5a5810c4b468e8608ffdad081585ea8e8d36846f5458afa36951f60",
+      "current_outcome": {
+        "matching_ranks": [],
+        "selected_alert_ranks": []
+      },
+      "measurements": {
+        "unprotected": {
+          "state": "measured",
+          "event_count": 32,
+          "weighted_depth_ppm": 114.50285997912853,
+          "diagonal_error_ppm": 43.27041525358056,
+          "diagonal_snr": 2.6462158800210176,
+          "unweighted_event_depth_ppm": 105.39950325187328,
+          "event_scatter_error_ppm": 51.21222193242514,
+          "median_event_depth_ppm": 124.08495078508608,
+          "leave_one_event_out_diagonal_snr_min": 2.061435145124521,
+          "leave_one_event_out_diagonal_snr_max": 3.0975674139744513,
+          "events": [
+            {
+              "cycle": 2456,
+              "depth": 0.00022136669887651284,
+              "variance": 4.7964655326451215e-08,
+              "in_cadences": 34,
+              "out_cadences": 77
+            },
+            {
+              "cycle": 2457,
+              "depth": -7.183916063779883e-05,
+              "variance": 4.787915126695951e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2458,
+              "depth": 0.000190251242827566,
+              "variance": 5.918191377719322e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2459,
+              "depth": -0.00034638812624820936,
+              "variance": 7.435212323267254e-08,
+              "in_cadences": 33,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2460,
+              "depth": 0.0003107589493770435,
+              "variance": 7.979051526121145e-08,
+              "in_cadences": 34,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2465,
+              "depth": -0.00024324151616594847,
+              "variance": 9.031895597366933e-08,
+              "in_cadences": 34,
+              "out_cadences": 75
+            },
+            {
+              "cycle": 2466,
+              "depth": -9.12152543153244e-05,
+              "variance": 8.003626964487027e-08,
+              "in_cadences": 34,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2467,
+              "depth": -0.0003100806918863164,
+              "variance": 7.330925987383139e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2468,
+              "depth": -1.816764392703618e-05,
+              "variance": 7.003538487857252e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2469,
+              "depth": 0.00019632841628625108,
+              "variance": 6.503425362424435e-08,
+              "in_cadences": 33,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2470,
+              "depth": 0.0005720458396236694,
+              "variance": 5.6567439647811285e-08,
+              "in_cadences": 34,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2471,
+              "depth": -0.00047080316103842446,
+              "variance": 5.161933102267244e-08,
+              "in_cadences": 34,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2472,
+              "depth": 0.00013136110722156147,
+              "variance": 4.776967254284379e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2473,
+              "depth": 0.00010665437502410668,
+              "variance": 4.772559774933446e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2474,
+              "depth": 0.0004685719186110493,
+              "variance": 4.7858149476518464e-08,
+              "in_cadences": 33,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2475,
+              "depth": 0.00013925436095196808,
+              "variance": 4.667453444014378e-08,
+              "in_cadences": 34,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2477,
+              "depth": 0.0002919001453211001,
+              "variance": 4.770689627654668e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2478,
+              "depth": -0.0001435770835893635,
+              "variance": 4.9560648244889914e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2479,
+              "depth": 3.30568161778233e-05,
+              "variance": 5.905520924950081e-08,
+              "in_cadences": 33,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2480,
+              "depth": 0.00011680879434861069,
+              "variance": 6.498913449629072e-08,
+              "in_cadences": 34,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2481,
+              "depth": 0.00042612859683310855,
+              "variance": 7.660717779317352e-08,
+              "in_cadences": 34,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2482,
+              "depth": 0.0002850603400325058,
+              "variance": 8.816312390263947e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2483,
+              "depth": 0.0003397296413114592,
+              "variance": 9.118521790728693e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2487,
+              "depth": -0.00010417390717387676,
+              "variance": 8.681256074696264e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2488,
+              "depth": -4.714050351029009e-05,
+              "variance": 7.913837707581463e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2489,
+              "depth": 0.00030486850077016125,
+              "variance": 6.926463697986457e-08,
+              "in_cadences": 33,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2490,
+              "depth": -0.0003514735074601205,
+              "variance": 6.726082862479729e-08,
+              "in_cadences": 34,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2491,
+              "depth": 0.0008422246181037929,
+              "variance": 5.8993062453570127e-08,
+              "in_cadences": 34,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2492,
+              "depth": 6.944826404853277e-05,
+              "variance": 5.3100914735052584e-08,
+              "in_cadences": 33,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2493,
+              "depth": 0.00038072360621543844,
+              "variance": 4.7846575423421664e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2494,
+              "depth": -5.70457899603527e-05,
+              "variance": 4.769826201912319e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2495,
+              "depth": 0.00020138821801074513,
+              "variance": 4.6663390934226596e-08,
+              "in_cadences": 34,
+              "out_cadences": 84
+            }
+          ]
+        },
+        "published_window_protected": {
+          "state": "measured",
+          "event_count": 32,
+          "weighted_depth_ppm": 113.90781464872467,
+          "diagonal_error_ppm": 43.26997203577979,
+          "diagonal_snr": 2.6324910622667996,
+          "unweighted_event_depth_ppm": 105.0351714293983,
+          "event_scatter_error_ppm": 51.28894539408919,
+          "median_event_depth_ppm": 125.65343514908677,
+          "leave_one_event_out_diagonal_snr_min": 2.0419900278259187,
+          "leave_one_event_out_diagonal_snr_max": 3.0843306700877235,
+          "events": [
+            {
+              "cycle": 2456,
+              "depth": 0.00022060228127007697,
+              "variance": 4.796537776752672e-08,
+              "in_cadences": 34,
+              "out_cadences": 77
+            },
+            {
+              "cycle": 2457,
+              "depth": -7.152577864022458e-05,
+              "variance": 4.787407011211351e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2458,
+              "depth": 0.00019006371115715126,
+              "variance": 5.918783650489002e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2459,
+              "depth": -0.00033145844987669815,
+              "variance": 7.433610617203918e-08,
+              "in_cadences": 33,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2460,
+              "depth": 0.00031217516421733205,
+              "variance": 7.979376965069544e-08,
+              "in_cadences": 34,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2465,
+              "depth": -0.00024195832608153722,
+              "variance": 9.03263185688852e-08,
+              "in_cadences": 34,
+              "out_cadences": 75
+            },
+            {
+              "cycle": 2466,
+              "depth": -8.881749704237052e-05,
+              "variance": 8.003696828742836e-08,
+              "in_cadences": 34,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2467,
+              "depth": -0.0003269582617944078,
+              "variance": 7.331675903489007e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2468,
+              "depth": -1.4011443326022999e-05,
+              "variance": 7.00359450169397e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2469,
+              "depth": 0.0001990207597472038,
+              "variance": 6.503195350109048e-08,
+              "in_cadences": 33,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2470,
+              "depth": 0.0005777662251924554,
+              "variance": 5.655765995235845e-08,
+              "in_cadences": 34,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2471,
+              "depth": -0.00047174361869140036,
+              "variance": 5.162535354885321e-08,
+              "in_cadences": 34,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2472,
+              "depth": 0.00015027228663833103,
+              "variance": 4.776435647431824e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2473,
+              "depth": 9.138541586006799e-05,
+              "variance": 4.772801957472208e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2474,
+              "depth": 0.00043518117783425403,
+              "variance": 4.786010845166621e-08,
+              "in_cadences": 33,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2475,
+              "depth": 0.0001337295454991727,
+              "variance": 4.667325273936655e-08,
+              "in_cadences": 34,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2477,
+              "depth": 0.0002872602681013303,
+              "variance": 4.77038353740775e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2478,
+              "depth": -0.00014158955493326353,
+              "variance": 4.9561624235837746e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2479,
+              "depth": 3.571965177395775e-05,
+              "variance": 5.905142631794177e-08,
+              "in_cadences": 33,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2480,
+              "depth": 0.00011757732479900085,
+              "variance": 6.498853698697222e-08,
+              "in_cadences": 34,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2481,
+              "depth": 0.00044142136582170366,
+              "variance": 7.659962487780066e-08,
+              "in_cadences": 34,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2482,
+              "depth": 0.0002805347779935019,
+              "variance": 8.818917935319963e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2483,
+              "depth": 0.0003345707039555945,
+              "variance": 9.113411210234065e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2487,
+              "depth": -0.0001057323341246974,
+              "variance": 8.683034287802011e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2488,
+              "depth": -4.987275737222685e-05,
+              "variance": 7.913665044612129e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2489,
+              "depth": 0.00030304101977640663,
+              "variance": 6.926425988019817e-08,
+              "in_cadences": 33,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2490,
+              "depth": -0.00035441823711623854,
+              "variance": 6.726181067455e-08,
+              "in_cadences": 34,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2491,
+              "depth": 0.0008494945618270355,
+              "variance": 5.898481047069313e-08,
+              "in_cadences": 34,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2492,
+              "depth": 6.104828834108122e-05,
+              "variance": 5.310200446494385e-08,
+              "in_cadences": 33,
+              "out_cadences": 83
+            },
+            {
+              "cycle": 2493,
+              "depth": 0.00039255441601160346,
+              "variance": 4.784167096958065e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2494,
+              "depth": -5.607172127353177e-05,
+              "variance": 4.7705881772211386e-08,
+              "in_cadences": 33,
+              "out_cadences": 84
+            },
+            {
+              "cycle": 2495,
+              "depth": 0.00020186452019610446,
+              "variance": 4.665532132696102e-08,
+              "in_cadences": 34,
+              "out_cadences": 84
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tic": "145368316",
+      "name": "TOI 7472.01",
+      "source_name": "WASP-163 b",
+      "reference": {
+        "name": "TOI 7472.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 1.6096884,
+        "epoch_btjd": 918.4619999998249,
+        "duration_hours": 2.2918133,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "input_sha256": "d585ad7d60b2ee26e539ba8af6291300f9708d4695dbc770cabed83aaad872e4",
+      "current_outcome": {
+        "matching_ranks": [
+          1.0,
+          7.0
+        ],
+        "selected_alert_ranks": [
+          1.0
+        ]
+      },
+      "measurements": {
+        "unprotected": {
+          "state": "measured",
+          "event_count": 12,
+          "weighted_depth_ppm": 14282.676715236465,
+          "diagonal_error_ppm": 126.6232708388589,
+          "diagonal_snr": 112.7966180356582,
+          "unweighted_event_depth_ppm": 14201.771594033195,
+          "event_scatter_error_ppm": 178.48142684700463,
+          "median_event_depth_ppm": 14425.073772306729,
+          "leave_one_event_out_diagonal_snr_min": 107.18122882353165,
+          "leave_one_event_out_diagonal_snr_max": 111.65741646090146,
+          "events": [
+            {
+              "cycle": 1775,
+              "depth": 0.014541294600450505,
+              "variance": 1.8017901383701227e-07,
+              "in_cadences": 55,
+              "out_cadences": 137
+            },
+            {
+              "cycle": 1776,
+              "depth": 0.014876801696250719,
+              "variance": 1.7885405912247561e-07,
+              "in_cadences": 55,
+              "out_cadences": 138
+            },
+            {
+              "cycle": 1777,
+              "depth": 0.014764924572521654,
+              "variance": 1.7894501901432347e-07,
+              "in_cadences": 55,
+              "out_cadences": 138
+            },
+            {
+              "cycle": 1778,
+              "depth": 0.01422393572701941,
+              "variance": 1.7927563679866332e-07,
+              "in_cadences": 55,
+              "out_cadences": 138
+            },
+            {
+              "cycle": 1779,
+              "depth": 0.01472813902046688,
+              "variance": 1.9679772633689534e-07,
+              "in_cadences": 49,
+              "out_cadences": 134
+            },
+            {
+              "cycle": 1784,
+              "depth": 0.014602332201830714,
+              "variance": 1.7798780738597217e-07,
+              "in_cadences": 55,
+              "out_cadences": 137
+            },
+            {
+              "cycle": 1785,
+              "depth": 0.01365958602153472,
+              "variance": 1.7748119851441749e-07,
+              "in_cadences": 55,
+              "out_cadences": 138
+            },
+            {
+              "cycle": 1786,
+              "depth": 0.013820114306279274,
+              "variance": 1.774167446720116e-07,
+              "in_cadences": 55,
+              "out_cadences": 138
+            },
+            {
+              "cycle": 1787,
+              "depth": 0.01432901491764016,
+              "variance": 1.7715067412778422e-07,
+              "in_cadences": 55,
+              "out_cadences": 138
+            },
+            {
+              "cycle": 1788,
+              "depth": 0.013509180596155135,
+              "variance": 1.7867105923863515e-07,
+              "in_cadences": 55,
+              "out_cadences": 138
+            },
+            {
+              "cycle": 1789,
+              "depth": 0.014521132626973299,
+              "variance": 1.8940218964188725e-07,
+              "in_cadences": 55,
+              "out_cadences": 138
+            },
+            {
+              "cycle": 1790,
+              "depth": 0.01284480284127587,
+              "variance": 6.369539221013316e-07,
+              "in_cadences": 18,
+              "out_cadences": 69
+            }
+          ]
+        },
+        "published_window_protected": {
+          "state": "measured",
+          "event_count": 12,
+          "weighted_depth_ppm": 14305.982195782773,
+          "diagonal_error_ppm": 126.44674436965502,
+          "diagonal_snr": 113.13839883422064,
+          "unweighted_event_depth_ppm": 14246.223731027943,
+          "event_scatter_error_ppm": 153.85548226404796,
+          "median_event_depth_ppm": 14390.916636246588,
+          "leave_one_event_out_diagonal_snr_min": 107.54194783815929,
+          "leave_one_event_out_diagonal_snr_max": 111.92186744651526,
+          "events": [
+            {
+              "cycle": 1775,
+              "depth": 0.014451966410311878,
+              "variance": 1.7975644654487625e-07,
+              "in_cadences": 55,
+              "out_cadences": 137
+            },
+            {
+              "cycle": 1776,
+              "depth": 0.01485387114628478,
+              "variance": 1.7838297957983084e-07,
+              "in_cadences": 55,
+              "out_cadences": 138
+            },
+            {
+              "cycle": 1777,
+              "depth": 0.014749811706831317,
+              "variance": 1.784646452880201e-07,
+              "in_cadences": 55,
+              "out_cadences": 138
+            },
+            {
+              "cycle": 1778,
+              "depth": 0.01426766427432724,
+              "variance": 1.7880254034339368e-07,
+              "in_cadences": 55,
+              "out_cadences": 138
+            },
+            {
+              "cycle": 1779,
+              "depth": 0.014699546881836167,
+              "variance": 1.9587906355180887e-07,
+              "in_cadences": 49,
+              "out_cadences": 134
+            },
+            {
+              "cycle": 1784,
+              "depth": 0.014675402614164557,
+              "variance": 1.7750215192411105e-07,
+              "in_cadences": 55,
+              "out_cadences": 137
+            },
+            {
+              "cycle": 1785,
+              "depth": 0.013702807653497628,
+              "variance": 1.7702129560825538e-07,
+              "in_cadences": 55,
+              "out_cadences": 138
+            },
+            {
+              "cycle": 1786,
+              "depth": 0.013854401343912026,
+              "variance": 1.7696556090461095e-07,
+              "in_cadences": 55,
+              "out_cadences": 138
+            },
+            {
+              "cycle": 1787,
+              "depth": 0.014329866862181295,
+              "variance": 1.7670458188410097e-07,
+              "in_cadences": 55,
+              "out_cadences": 138
+            },
+            {
+              "cycle": 1788,
+              "depth": 0.01356419709153156,
+              "variance": 1.7820975645785214e-07,
+              "in_cadences": 55,
+              "out_cadences": 138
+            },
+            {
+              "cycle": 1789,
+              "depth": 0.014577905724484475,
+              "variance": 1.8890009988247132e-07,
+              "in_cadences": 55,
+              "out_cadences": 138
+            },
+            {
+              "cycle": 1790,
+              "depth": 0.013227243062972405,
+              "variance": 6.346629923798471e-07,
+              "in_cadences": 18,
+              "out_cadences": 69
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tic": "122617317",
+      "name": "TOI 4311.02",
+      "source_name": "TOI-4311 b",
+      "reference": {
+        "name": "TOI 4311.02",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 0.9902738,
+        "epoch_btjd": 1382.6408999999985,
+        "duration_hours": 1.3567356,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "input_sha256": "f778622ff6770566d3978870a019b646d1da925180bf5fc6be0257ce7f2dffaa",
+      "current_outcome": {
+        "matching_ranks": [
+          1.0
+        ],
+        "selected_alert_ranks": []
+      },
+      "measurements": {
+        "unprotected": {
+          "state": "measured",
+          "event_count": 24,
+          "weighted_depth_ppm": 297.2120451370597,
+          "diagonal_error_ppm": 63.73979466092468,
+          "diagonal_snr": 4.662896181547693,
+          "unweighted_event_depth_ppm": 297.70963561429056,
+          "event_scatter_error_ppm": 51.16513797242866,
+          "median_event_depth_ppm": 281.2820694658713,
+          "leave_one_event_out_diagonal_snr_min": 4.1957985346541795,
+          "leave_one_event_out_diagonal_snr_max": 5.006656052670965,
+          "events": [
+            {
+              "cycle": 770,
+              "depth": 0.0005345021370877223,
+              "variance": 9.773724095678721e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 771,
+              "depth": 0.00036183650059906647,
+              "variance": 9.775004929910026e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 772,
+              "depth": 0.00020871984986359227,
+              "variance": 9.773337957776161e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 773,
+              "depth": 0.0002706612500629202,
+              "variance": 9.773299963277206e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 774,
+              "depth": 0.00017175928852353195,
+              "variance": 9.768904605106156e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 775,
+              "depth": 0.0002798705477504715,
+              "variance": 9.769114417918941e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 776,
+              "depth": -0.000365612826852435,
+              "variance": 9.769176755871279e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 777,
+              "depth": 0.00039068168348554977,
+              "variance": 9.772900095916435e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 778,
+              "depth": 0.00010672983865078756,
+              "variance": 9.78165785753558e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 779,
+              "depth": 0.00019195489848877756,
+              "variance": 9.79125306980737e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 780,
+              "depth": 0.0005033118831350158,
+              "variance": 9.80873120955064e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 781,
+              "depth": 0.0005754914798903332,
+              "variance": 1.00331732970464e-07,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 784,
+              "depth": 0.00028269359118127113,
+              "variance": 9.63084417438285e-08,
+              "in_cadences": 33,
+              "out_cadences": 79
+            },
+            {
+              "cycle": 785,
+              "depth": 0.0005769121193843763,
+              "variance": 9.519642844997931e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 786,
+              "depth": 0.0005781586252597837,
+              "variance": 9.510951880311236e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 787,
+              "depth": 0.0002578043799709162,
+              "variance": 9.508615697573668e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 788,
+              "depth": -4.17700844610458e-05,
+              "variance": 9.504464579396503e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 789,
+              "depth": 0.0001689964900554175,
+              "variance": 9.498122746483837e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 790,
+              "depth": 0.0004489273520698056,
+              "variance": 9.532686200705981e-08,
+              "in_cadences": 33,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 791,
+              "depth": 0.0008322546965452426,
+              "variance": 9.512245147454152e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 792,
+              "depth": -9.153369611936135e-06,
+              "variance": 9.51234289269287e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 793,
+              "depth": 9.216717118709639e-05,
+              "variance": 9.513832163657201e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 794,
+              "depth": 0.0003753611091676934,
+              "variance": 9.51506549264755e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 795,
+              "depth": 0.00035277264330901836,
+              "variance": 1.224351827530965e-07,
+              "in_cadences": 33,
+              "out_cadences": 41
+            }
+          ]
+        },
+        "published_window_protected": {
+          "state": "measured",
+          "event_count": 24,
+          "weighted_depth_ppm": 292.6233432646066,
+          "diagonal_error_ppm": 63.739387731763856,
+          "diagonal_snr": 4.590934329273151,
+          "unweighted_event_depth_ppm": 293.202252854563,
+          "event_scatter_error_ppm": 51.71494587960037,
+          "median_event_depth_ppm": 283.71071485178146,
+          "leave_one_event_out_diagonal_snr_min": 4.123965095400674,
+          "leave_one_event_out_diagonal_snr_max": 4.949545895505086,
+          "events": [
+            {
+              "cycle": 770,
+              "depth": 0.0005336988006678922,
+              "variance": 9.773721081074639e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 771,
+              "depth": 0.0003543442674727171,
+              "variance": 9.774777126841378e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 772,
+              "depth": 0.00021189509515651128,
+              "variance": 9.772515500748399e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 773,
+              "depth": 0.0002845981445253054,
+              "variance": 9.772955966616042e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 774,
+              "depth": 0.00017568668041512137,
+              "variance": 9.768878910328087e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 775,
+              "depth": 0.00026728703237011153,
+              "variance": 9.768468311495308e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 776,
+              "depth": -0.0003902796640518069,
+              "variance": 9.770243242420715e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 777,
+              "depth": 0.00040414384315967666,
+              "variance": 9.772733381369826e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 778,
+              "depth": 0.00011106888083167732,
+              "variance": 9.781421780478686e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 779,
+              "depth": 0.00017421602872547126,
+              "variance": 9.791100238101027e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 780,
+              "depth": 0.00046479419056766336,
+              "variance": 9.808644894474612e-08,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 781,
+              "depth": 0.0005731193042690652,
+              "variance": 1.0033046452594178e-07,
+              "in_cadences": 32,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 784,
+              "depth": 0.0002828232851782575,
+              "variance": 9.631336439678315e-08,
+              "in_cadences": 33,
+              "out_cadences": 79
+            },
+            {
+              "cycle": 785,
+              "depth": 0.0005725452825321442,
+              "variance": 9.519726640528119e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 786,
+              "depth": 0.000572719939402111,
+              "variance": 9.510574867663201e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 787,
+              "depth": 0.00025409795447028927,
+              "variance": 9.507845341336014e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 788,
+              "depth": -3.954285297491644e-05,
+              "variance": 9.504532624531337e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 789,
+              "depth": 0.00016328542091759157,
+              "variance": 9.498887482012925e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 790,
+              "depth": 0.00045294877477530804,
+              "variance": 9.532613016407965e-08,
+              "in_cadences": 33,
+              "out_cadences": 81
+            },
+            {
+              "cycle": 791,
+              "depth": 0.0008297289314018741,
+              "variance": 9.511925020580436e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 792,
+              "depth": -2.988355127508946e-05,
+              "variance": 9.513332847377963e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 793,
+              "depth": 8.103947355064811e-05,
+              "variance": 9.513113312805522e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 794,
+              "depth": 0.0003737663257503687,
+              "variance": 9.514652859162313e-08,
+              "in_cadences": 33,
+              "out_cadences": 82
+            },
+            {
+              "cycle": 795,
+              "depth": 0.0003587524806715203,
+              "variance": 1.224204386626773e-07,
+              "in_cadences": 33,
+              "out_cadences": 41
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tic": "417679385",
+      "name": "TOI 7856.01",
+      "source_name": "Kepler-1520 b",
+      "reference": {
+        "name": "TOI 7856.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 0.653553572,
+        "epoch_btjd": -2034.940768999979,
+        "duration_hours": 1.1193935,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "input_sha256": "c5a749078218faf225edc11110d9e4850740d24388fdd6c6569024e3b8a5fc62",
+      "current_outcome": {
+        "matching_ranks": [],
+        "selected_alert_ranks": []
+      },
+      "measurements": {
+        "unprotected": {
+          "state": "measured",
+          "event_count": 40,
+          "weighted_depth_ppm": 4904.901895182042,
+          "diagonal_error_ppm": 1505.5922226253606,
+          "diagonal_snr": 3.2577890756032004,
+          "unweighted_event_depth_ppm": 4398.776934582779,
+          "event_scatter_error_ppm": 1583.0708493047166,
+          "median_event_depth_ppm": 6012.167061644258,
+          "leave_one_event_out_diagonal_snr_min": 2.8280567351758865,
+          "leave_one_event_out_diagonal_snr_max": 3.5409635836847055,
+          "events": [
+            {
+              "cycle": 8267,
+              "depth": 0.02292968654832306,
+              "variance": 7.281761837266718e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8268,
+              "depth": -0.010076335459599073,
+              "variance": 7.532355614698792e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8269,
+              "depth": 0.0074340132023089645,
+              "variance": 0.00011176493681171426,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8272,
+              "depth": -0.008676062789748973,
+              "variance": 0.0001684044290124461,
+              "in_cadences": 27,
+              "out_cadences": 35
+            },
+            {
+              "cycle": 8273,
+              "depth": 0.006694595082616495,
+              "variance": 0.00013255393169659088,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8274,
+              "depth": -0.007474995506535298,
+              "variance": 0.00011537559649978465,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8275,
+              "depth": 0.00304847962042476,
+              "variance": 0.000107700237495368,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8276,
+              "depth": 0.017750983988271463,
+              "variance": 9.864505721577452e-05,
+              "in_cadences": 27,
+              "out_cadences": 66
+            },
+            {
+              "cycle": 8277,
+              "depth": -0.008035171281621789,
+              "variance": 9.209452609420069e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8278,
+              "depth": 0.006131082701808066,
+              "variance": 9.019928918982415e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8279,
+              "depth": 0.007850870968056589,
+              "variance": 8.619530231297691e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8280,
+              "depth": 0.003121489140762601,
+              "variance": 8.593810568531948e-05,
+              "in_cadences": 26,
+              "out_cadences": 66
+            },
+            {
+              "cycle": 8281,
+              "depth": 0.016161881528610755,
+              "variance": 8.172673368024261e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8282,
+              "depth": 0.00045620415958391725,
+              "variance": 7.926555680470818e-05,
+              "in_cadences": 27,
+              "out_cadences": 66
+            },
+            {
+              "cycle": 8283,
+              "depth": 0.015991349612650363,
+              "variance": 7.390586423980462e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8284,
+              "depth": 0.00868739441891575,
+              "variance": 7.270568098547975e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8285,
+              "depth": -0.0021961247706683285,
+              "variance": 7.264435436922669e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8286,
+              "depth": 0.00589325142148045,
+              "variance": 7.250635507658229e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8287,
+              "depth": -0.010900235481305809,
+              "variance": 7.224039793129498e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8288,
+              "depth": 0.009945820705193342,
+              "variance": 7.163317934190066e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8289,
+              "depth": 0.01650836140147094,
+              "variance": 7.21885780718604e-05,
+              "in_cadences": 27,
+              "out_cadences": 66
+            },
+            {
+              "cycle": 8290,
+              "depth": 0.008687660959810106,
+              "variance": 8.19591840100747e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8291,
+              "depth": 0.02332161948706757,
+              "variance": 0.00011160436705877427,
+              "in_cadences": 26,
+              "out_cadences": 66
+            },
+            {
+              "cycle": 8292,
+              "depth": 0.02051740277083891,
+              "variance": 0.00011888385427395178,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8293,
+              "depth": -0.003585071948659535,
+              "variance": 0.00012771728741153084,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8294,
+              "depth": 0.009928955217644697,
+              "variance": 0.00012687068330332566,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8295,
+              "depth": -0.008832934475046406,
+              "variance": 0.00012178427292663149,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8296,
+              "depth": -0.0074921968277736894,
+              "variance": 0.0001160192572573606,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8297,
+              "depth": 0.006770483080835943,
+              "variance": 0.00010484649804443292,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8298,
+              "depth": -0.005584636251209529,
+              "variance": 9.923952566194113e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8299,
+              "depth": -0.013403702062409373,
+              "variance": 9.452778670376794e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8300,
+              "depth": 0.0033836992277387345,
+              "variance": 9.17203586741709e-05,
+              "in_cadences": 26,
+              "out_cadences": 66
+            },
+            {
+              "cycle": 8301,
+              "depth": 0.011463511512758373,
+              "variance": 8.715678216021434e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8302,
+              "depth": 0.003137959753277686,
+              "variance": 8.713760048414201e-05,
+              "in_cadences": 26,
+              "out_cadences": 66
+            },
+            {
+              "cycle": 8303,
+              "depth": 0.013597664488159689,
+              "variance": 8.002536878374704e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8304,
+              "depth": -0.00240469573793467,
+              "variance": 7.846908732178883e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8305,
+              "depth": -0.0031522566875372693,
+              "variance": 7.363809328450913e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8306,
+              "depth": 0.014761103247165841,
+              "variance": 7.329389128101876e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8307,
+              "depth": 0.008289270042235564,
+              "variance": 7.385744062819242e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8308,
+              "depth": -0.004699297624649712,
+              "variance": 0.00020307184314253673,
+              "in_cadences": 9,
+              "out_cadences": 34
+            }
+          ]
+        },
+        "published_window_protected": {
+          "state": "measured",
+          "event_count": 40,
+          "weighted_depth_ppm": 4863.334935421406,
+          "diagonal_error_ppm": 1505.4083122696998,
+          "diagonal_snr": 3.230575316864678,
+          "unweighted_event_depth_ppm": 4363.267057200979,
+          "event_scatter_error_ppm": 1588.1545937430617,
+          "median_event_depth_ppm": 5868.97769326411,
+          "leave_one_event_out_diagonal_snr_min": 2.8011721071885725,
+          "leave_one_event_out_diagonal_snr_max": 3.519590007241874,
+          "events": [
+            {
+              "cycle": 8267,
+              "depth": 0.02284175686108192,
+              "variance": 7.262854913995766e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8268,
+              "depth": -0.010171423335236796,
+              "variance": 7.568408380776174e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8269,
+              "depth": 0.007462200093405813,
+              "variance": 0.00011172741274837657,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8272,
+              "depth": -0.00853860217405844,
+              "variance": 0.0001682856379485363,
+              "in_cadences": 27,
+              "out_cadences": 35
+            },
+            {
+              "cycle": 8273,
+              "depth": 0.006694840512941225,
+              "variance": 0.00013288238568405836,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8274,
+              "depth": -0.007695734043469904,
+              "variance": 0.00011517053264314384,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8275,
+              "depth": 0.002553526783171889,
+              "variance": 0.00010773612565910859,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8276,
+              "depth": 0.017494584482919406,
+              "variance": 9.893419967665909e-05,
+              "in_cadences": 27,
+              "out_cadences": 66
+            },
+            {
+              "cycle": 8277,
+              "depth": -0.007866526172391253,
+              "variance": 9.196913653721288e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8278,
+              "depth": 0.006247246886769253,
+              "variance": 9.005448517625004e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8279,
+              "depth": 0.007527948315286026,
+              "variance": 8.630810754422101e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8280,
+              "depth": 0.0027610255632297687,
+              "variance": 8.599893126573265e-05,
+              "in_cadences": 26,
+              "out_cadences": 66
+            },
+            {
+              "cycle": 8281,
+              "depth": 0.016643679030104774,
+              "variance": 8.149919244335983e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8282,
+              "depth": 0.00018022811876350353,
+              "variance": 7.926201676141641e-05,
+              "in_cadences": 27,
+              "out_cadences": 66
+            },
+            {
+              "cycle": 8283,
+              "depth": 0.01629969441418022,
+              "variance": 7.370528488094373e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8284,
+              "depth": 0.009146141996410617,
+              "variance": 7.265693324814084e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8285,
+              "depth": -0.0026352403983207484,
+              "variance": 7.264440377151961e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8286,
+              "depth": 0.005490708499758967,
+              "variance": 7.245995500321245e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8287,
+              "depth": -0.011214323305848262,
+              "variance": 7.232165421883794e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8288,
+              "depth": 0.01010831356488262,
+              "variance": 7.172266811403876e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8289,
+              "depth": 0.016277040598821846,
+              "variance": 7.226915299669662e-05,
+              "in_cadences": 27,
+              "out_cadences": 66
+            },
+            {
+              "cycle": 8290,
+              "depth": 0.008161406004466354,
+              "variance": 8.180782925369604e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8291,
+              "depth": 0.023185732896574662,
+              "variance": 0.00011115423797140533,
+              "in_cadences": 26,
+              "out_cadences": 66
+            },
+            {
+              "cycle": 8292,
+              "depth": 0.020721169000455952,
+              "variance": 0.00011829694593471288,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8293,
+              "depth": -0.003200901425582492,
+              "variance": 0.00012758048938956814,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8294,
+              "depth": 0.010326833025259607,
+              "variance": 0.0001269114829372636,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8295,
+              "depth": -0.008689181025902326,
+              "variance": 0.00012173807997812406,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8296,
+              "depth": -0.0074359551665192924,
+              "variance": 0.00011574951482601513,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8297,
+              "depth": 0.00729565333557225,
+              "variance": 0.00010466016296731194,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8298,
+              "depth": -0.005837311850752647,
+              "variance": 9.947215815808628e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8299,
+              "depth": -0.013506065276520651,
+              "variance": 9.472450571851891e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8300,
+              "depth": 0.003081604350061218,
+              "variance": 9.192125646922829e-05,
+              "in_cadences": 26,
+              "out_cadences": 66
+            },
+            {
+              "cycle": 8301,
+              "depth": 0.011140378851662858,
+              "variance": 8.739923479802742e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8302,
+              "depth": 0.0027898926372239563,
+              "variance": 8.704516895173935e-05,
+              "in_cadences": 26,
+              "out_cadences": 66
+            },
+            {
+              "cycle": 8303,
+              "depth": 0.013728912140823724,
+              "variance": 7.993962026198805e-05,
+              "in_cadences": 27,
+              "out_cadences": 68
+            },
+            {
+              "cycle": 8304,
+              "depth": -0.0023402663179290517,
+              "variance": 7.844527118870345e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8305,
+              "depth": -0.0030480302632097667,
+              "variance": 7.362962032291388e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8306,
+              "depth": 0.014810512564837564,
+              "variance": 7.312492471900256e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8307,
+              "depth": 0.008284508301893534,
+              "variance": 7.387108903041707e-05,
+              "in_cadences": 27,
+              "out_cadences": 67
+            },
+            {
+              "cycle": 8308,
+              "depth": -0.004545295786778758,
+              "variance": 0.00020273778661378375,
+              "in_cadences": 9,
+              "out_cadences": 34
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tic": "358107516",
+      "name": "TOI 2202.01",
+      "source_name": "TOI-2202 b",
+      "reference": {
+        "name": "TOI 2202.01",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 11.9126075,
+        "epoch_btjd": 2577.973636200186,
+        "duration_hours": 3.7520869,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "input_sha256": "c5d5dd2e38ea0f0d03ec2a1bb3b3f42345ea40ca698bb9da411db0831f90231c",
+      "current_outcome": {
+        "matching_ranks": [
+          4.0,
+          8.0,
+          9.0,
+          11.0
+        ],
+        "selected_alert_ranks": [
+          4.0
+        ]
+      },
+      "measurements": {
+        "unprotected": {
+          "state": "measured",
+          "event_count": 2,
+          "weighted_depth_ppm": 13918.140222259537,
+          "diagonal_error_ppm": 319.78772560391013,
+          "diagonal_snr": 43.523059541999366,
+          "unweighted_event_depth_ppm": 13917.409429628435,
+          "event_scatter_error_ppm": 763.2669251720903,
+          "median_event_depth_ppm": 13917.409429628435,
+          "leave_one_event_out_diagonal_snr_min": 29.07218987345223,
+          "leave_one_event_out_diagonal_snr_max": 32.47708824351652,
+          "events": [
+            {
+              "cycle": 92,
+              "depth": 0.013154142504456345,
+              "variance": 2.0472439299175752e-07,
+              "in_cadences": 90,
+              "out_cadences": 225
+            },
+            {
+              "cycle": 93,
+              "depth": 0.014680676354800526,
+              "variance": 2.04332739785684e-07,
+              "in_cadences": 90,
+              "out_cadences": 224
+            }
+          ]
+        },
+        "published_window_protected": {
+          "state": "measured",
+          "event_count": 2,
+          "weighted_depth_ppm": 14142.39184215617,
+          "diagonal_error_ppm": 318.97310477582283,
+          "diagonal_snr": 44.3372548669756,
+          "unweighted_event_depth_ppm": 14141.612356462607,
+          "event_scatter_error_ppm": 770.6607326084525,
+          "median_event_depth_ppm": 14141.612356462607,
+          "leave_one_event_out_diagonal_snr_min": 29.626033462090877,
+          "leave_one_event_out_diagonal_snr_max": 33.0745776900275,
+          "events": [
+            {
+              "cycle": 92,
+              "depth": 0.013370951623854155,
+              "variance": 2.0369370937971524e-07,
+              "in_cadences": 90,
+              "out_cadences": 225
+            },
+            {
+              "cycle": 93,
+              "depth": 0.01491227308907106,
+              "variance": 2.032820732514373e-07,
+              "in_cadences": 90,
+              "out_cadences": 224
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tic": "127530399",
+      "name": "TOI 822.01",
+      "source_name": "WASP-132 b",
+      "reference": {
+        "name": "TOI 822.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 7.1335164,
+        "epoch_btjd": 2337.608080000151,
+        "duration_hours": 3.1376265,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "input_sha256": "633bf4dd23c87707898045a547460ce4c663e9b575e4991d1359c029e39a93fd",
+      "current_outcome": {
+        "matching_ranks": [
+          2.0,
+          7.0,
+          8.0
+        ],
+        "selected_alert_ranks": [
+          8.0
+        ]
+      },
+      "measurements": {
+        "unprotected": {
+          "state": "measured",
+          "event_count": 2,
+          "weighted_depth_ppm": 16193.09196864719,
+          "diagonal_error_ppm": 279.96586732413147,
+          "diagonal_snr": 57.83952209395433,
+          "unweighted_event_depth_ppm": 15641.597225749814,
+          "event_scatter_error_ppm": 1357.0693793604758,
+          "median_event_depth_ppm": 15641.597225749814,
+          "leave_one_event_out_diagonal_snr_min": 27.796983671217806,
+          "leave_one_event_out_diagonal_snr_max": 50.915161294051465,
+          "events": [
+            {
+              "cycle": 103,
+              "depth": 0.014284527846389339,
+              "variance": 2.640805623194149e-07,
+              "in_cadences": 15,
+              "out_cadences": 188
+            },
+            {
+              "cycle": 105,
+              "depth": 0.01699866660511029,
+              "variance": 1.1146421569308577e-07,
+              "in_cadences": 40,
+              "out_cadences": 183
+            }
+          ]
+        },
+        "published_window_protected": {
+          "state": "measured",
+          "event_count": 2,
+          "weighted_depth_ppm": 16277.733023004816,
+          "diagonal_error_ppm": 279.37357345568813,
+          "diagonal_snr": 58.2651137029847,
+          "unweighted_event_depth_ppm": 15734.783117896057,
+          "event_scatter_error_ppm": 1336.2471477401104,
+          "median_event_depth_ppm": 15734.783117896057,
+          "leave_one_event_out_diagonal_snr_min": 28.079708289562326,
+          "leave_one_event_out_diagonal_snr_max": 51.2391807536223,
+          "events": [
+            {
+              "cycle": 103,
+              "depth": 0.014398535970155946,
+              "variance": 2.629368694422219e-07,
+              "in_cadences": 15,
+              "out_cadences": 188
+            },
+            {
+              "cycle": 105,
+              "depth": 0.017071030265636167,
+              "variance": 1.1099798884763805e-07,
+              "in_cadences": 40,
+              "out_cadences": 183
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tic": "127530399",
+      "name": "TOI 822.02",
+      "source_name": "WASP-132 c",
+      "reference": {
+        "name": "TOI 822.02",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 1.01153624,
+        "epoch_btjd": 1597.5758400000632,
+        "duration_hours": 1.6201453,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "input_sha256": "633bf4dd23c87707898045a547460ce4c663e9b575e4991d1359c029e39a93fd",
+      "current_outcome": {
+        "matching_ranks": [],
+        "selected_alert_ranks": []
+      },
+      "measurements": {
+        "unprotected": {
+          "state": "measured",
+          "event_count": 21,
+          "weighted_depth_ppm": 1861.0761716037753,
+          "diagonal_error_ppm": 83.06911996964173,
+          "diagonal_snr": 22.403947126006873,
+          "unweighted_event_depth_ppm": 1739.485984726497,
+          "event_scatter_error_ppm": 1273.4379744298788,
+          "median_event_depth_ppm": 470.93568036060685,
+          "leave_one_event_out_diagonal_snr_min": 5.810106238069883,
+          "leave_one_event_out_diagonal_snr_max": 23.30289164167493,
+          "events": [
+            {
+              "cycle": 1455,
+              "depth": -7.965752923433378e-05,
+              "variance": 1.3205432715979567e-07,
+              "in_cadences": 39,
+              "out_cadences": 98
+            },
+            {
+              "cycle": 1456,
+              "depth": 0.0004035101803652186,
+              "variance": 1.3208846890213357e-07,
+              "in_cadences": 39,
+              "out_cadences": 97
+            },
+            {
+              "cycle": 1457,
+              "depth": 0.0013252450086908008,
+              "variance": 1.3247506453812717e-07,
+              "in_cadences": 39,
+              "out_cadences": 96
+            },
+            {
+              "cycle": 1459,
+              "depth": -0.00044877297597234467,
+              "variance": 1.3210824247076938e-07,
+              "in_cadences": 39,
+              "out_cadences": 98
+            },
+            {
+              "cycle": 1460,
+              "depth": 0.0006113968342230658,
+              "variance": 1.354082362903043e-07,
+              "in_cadences": 38,
+              "out_cadences": 96
+            },
+            {
+              "cycle": 1461,
+              "depth": 0.0009180139389328712,
+              "variance": 1.327517810845145e-07,
+              "in_cadences": 39,
+              "out_cadences": 97
+            },
+            {
+              "cycle": 1462,
+              "depth": -0.0003139315865829939,
+              "variance": 1.3568424981524302e-07,
+              "in_cadences": 39,
+              "out_cadences": 98
+            },
+            {
+              "cycle": 1463,
+              "depth": 0.00027263281260692107,
+              "variance": 1.4708892474483307e-07,
+              "in_cadences": 39,
+              "out_cadences": 97
+            },
+            {
+              "cycle": 1464,
+              "depth": 0.0005700334405227547,
+              "variance": 1.5558412471152287e-07,
+              "in_cadences": 39,
+              "out_cadences": 97
+            },
+            {
+              "cycle": 1466,
+              "depth": 0.00047093568036060685,
+              "variance": 1.5424821454456426e-07,
+              "in_cadences": 39,
+              "out_cadences": 97
+            },
+            {
+              "cycle": 1467,
+              "depth": -0.0001899229059110219,
+              "variance": 1.5083453494679711e-07,
+              "in_cadences": 39,
+              "out_cadences": 97
+            },
+            {
+              "cycle": 1468,
+              "depth": 0.00016766642187904246,
+              "variance": 1.4031291885798793e-07,
+              "in_cadences": 39,
+              "out_cadences": 98
+            },
+            {
+              "cycle": 1470,
+              "depth": 0.0005315880722062127,
+              "variance": 1.3524141281556962e-07,
+              "in_cadences": 38,
+              "out_cadences": 96
+            },
+            {
+              "cycle": 1471,
+              "depth": 0.0003300318186753026,
+              "variance": 1.317590725236935e-07,
+              "in_cadences": 39,
+              "out_cadences": 98
+            },
+            {
+              "cycle": 1473,
+              "depth": 0.0011847890639020697,
+              "variance": 1.369397680223035e-07,
+              "in_cadences": 38,
+              "out_cadences": 91
+            },
+            {
+              "cycle": 1474,
+              "depth": 0.0015177094339074992,
+              "variance": 1.313401537898042e-07,
+              "in_cadences": 39,
+              "out_cadences": 98
+            },
+            {
+              "cycle": 1475,
+              "depth": 0.027081653137635997,
+              "variance": 1.3434735283834256e-07,
+              "in_cadences": 39,
+              "out_cadences": 96
+            },
+            {
+              "cycle": 1476,
+              "depth": -0.00014949286623133773,
+              "variance": 1.3846711029608613e-07,
+              "in_cadences": 38,
+              "out_cadences": 92
+            },
+            {
+              "cycle": 1477,
+              "depth": 0.00138895433264008,
+              "variance": 1.448129266307739e-07,
+              "in_cadences": 39,
+              "out_cadences": 97
+            },
+            {
+              "cycle": 1478,
+              "depth": 0.0010163573356392064,
+              "variance": 1.5933067064531455e-07,
+              "in_cadences": 39,
+              "out_cadences": 97
+            },
+            {
+              "cycle": 1479,
+              "depth": -7.95339689991792e-05,
+              "variance": 8.65699363812138e-07,
+              "in_cadences": 6,
+              "out_cadences": 48
+            }
+          ]
+        },
+        "published_window_protected": {
+          "state": "measured",
+          "event_count": 21,
+          "weighted_depth_ppm": 1809.6163304220227,
+          "diagonal_error_ppm": 83.06536707897641,
+          "diagonal_snr": 21.785449147554914,
+          "unweighted_event_depth_ppm": 1684.1275139047027,
+          "event_scatter_error_ppm": 1270.874540261877,
+          "median_event_depth_ppm": 523.0754582045139,
+          "leave_one_event_out_diagonal_snr_min": 5.0945388211941625,
+          "leave_one_event_out_diagonal_snr_max": 22.581113973596896,
+          "events": [
+            {
+              "cycle": 1455,
+              "depth": -8.121929967841446e-05,
+              "variance": 1.3206289140339127e-07,
+              "in_cadences": 39,
+              "out_cadences": 98
+            },
+            {
+              "cycle": 1456,
+              "depth": 0.0004009390300470095,
+              "variance": 1.320785462117148e-07,
+              "in_cadences": 39,
+              "out_cadences": 97
+            },
+            {
+              "cycle": 1457,
+              "depth": 0.0007952875529045889,
+              "variance": 1.3263797199094263e-07,
+              "in_cadences": 39,
+              "out_cadences": 96
+            },
+            {
+              "cycle": 1459,
+              "depth": -0.0001587323677859631,
+              "variance": 1.3218454375123797e-07,
+              "in_cadences": 39,
+              "out_cadences": 98
+            },
+            {
+              "cycle": 1460,
+              "depth": 0.0006228324610457747,
+              "variance": 1.3539885105008992e-07,
+              "in_cadences": 38,
+              "out_cadences": 96
+            },
+            {
+              "cycle": 1461,
+              "depth": 0.0009345756081589052,
+              "variance": 1.327480798225108e-07,
+              "in_cadences": 39,
+              "out_cadences": 97
+            },
+            {
+              "cycle": 1462,
+              "depth": -0.0003495178372299179,
+              "variance": 1.3567584977230586e-07,
+              "in_cadences": 39,
+              "out_cadences": 98
+            },
+            {
+              "cycle": 1463,
+              "depth": 0.00031606925915084183,
+              "variance": 1.470698705433944e-07,
+              "in_cadences": 39,
+              "out_cadences": 97
+            },
+            {
+              "cycle": 1464,
+              "depth": 0.0007250054729728284,
+              "variance": 1.5566687067332925e-07,
+              "in_cadences": 39,
+              "out_cadences": 97
+            },
+            {
+              "cycle": 1466,
+              "depth": 0.00014918200735691833,
+              "variance": 1.5441115504387972e-07,
+              "in_cadences": 39,
+              "out_cadences": 97
+            },
+            {
+              "cycle": 1467,
+              "depth": -0.00019158711138522744,
+              "variance": 1.5083780875939887e-07,
+              "in_cadences": 39,
+              "out_cadences": 97
+            },
+            {
+              "cycle": 1468,
+              "depth": 0.00017604705466955917,
+              "variance": 1.4029078928077363e-07,
+              "in_cadences": 39,
+              "out_cadences": 98
+            },
+            {
+              "cycle": 1470,
+              "depth": 0.0005230754582045138,
+              "variance": 1.3522969580546754e-07,
+              "in_cadences": 38,
+              "out_cadences": 96
+            },
+            {
+              "cycle": 1471,
+              "depth": 0.0007152414211784031,
+              "variance": 1.3178308651710126e-07,
+              "in_cadences": 39,
+              "out_cadences": 98
+            },
+            {
+              "cycle": 1473,
+              "depth": 0.0005756220274675261,
+              "variance": 1.3711271835152593e-07,
+              "in_cadences": 38,
+              "out_cadences": 91
+            },
+            {
+              "cycle": 1474,
+              "depth": 0.0006254947699713131,
+              "variance": 1.3162777878989553e-07,
+              "in_cadences": 39,
+              "out_cadences": 98
+            },
+            {
+              "cycle": 1475,
+              "depth": 0.02702878858356994,
+              "variance": 1.3344671755919177e-07,
+              "in_cadences": 39,
+              "out_cadences": 96
+            },
+            {
+              "cycle": 1476,
+              "depth": 0.0002472669253141824,
+              "variance": 1.3831234471168474e-07,
+              "in_cadences": 38,
+              "out_cadences": 92
+            },
+            {
+              "cycle": 1477,
+              "depth": 0.0013523983128702621,
+              "variance": 1.4478247612532714e-07,
+              "in_cadences": 39,
+              "out_cadences": 97
+            },
+            {
+              "cycle": 1478,
+              "depth": 0.0010162559417994377,
+              "variance": 1.59319107547576e-07,
+              "in_cadences": 39,
+              "out_cadences": 97
+            },
+            {
+              "cycle": 1479,
+              "depth": -5.6347478603724355e-05,
+              "variance": 8.655176315396589e-07,
+              "in_cadences": 6,
+              "out_cadences": 48
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tic": "137151335",
+      "name": "TOI 5979.01",
+      "source_name": "Kepler-93 b",
+      "reference": {
+        "name": "TOI 5979.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 4.72673978,
+        "epoch_btjd": -2055.7077299999073,
+        "duration_hours": 3.014,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "input_sha256": "35c95b0fde17c3cd6c82e4e634f563974a9f0253828a26765d9821d8bc981d20",
+      "current_outcome": {
+        "matching_ranks": [
+          9.0
+        ],
+        "selected_alert_ranks": []
+      },
+      "measurements": {
+        "unprotected": {
+          "state": "measured",
+          "event_count": 6,
+          "weighted_depth_ppm": 245.76090303770465,
+          "diagonal_error_ppm": 45.74155944534526,
+          "diagonal_snr": 5.372814263828377,
+          "unweighted_event_depth_ppm": 245.10571007720543,
+          "event_scatter_error_ppm": 44.346563354356604,
+          "median_event_depth_ppm": 274.2383207344212,
+          "leave_one_event_out_diagonal_snr_min": 4.52310245154531,
+          "leave_one_event_out_diagonal_snr_max": 5.661589226864609,
+          "events": [
+            {
+              "cycle": 1021,
+              "depth": 0.000297353109893872,
+              "variance": 1.1538389473238167e-08,
+              "in_cadences": 73,
+              "out_cadences": 180
+            },
+            {
+              "cycle": 1022,
+              "depth": 5.5623304929031114e-05,
+              "variance": 1.2627804329278104e-08,
+              "in_cadences": 73,
+              "out_cadences": 180
+            },
+            {
+              "cycle": 1023,
+              "depth": 0.0003630246347197108,
+              "variance": 1.3743758681818208e-08,
+              "in_cadences": 72,
+              "out_cadences": 180
+            },
+            {
+              "cycle": 1024,
+              "depth": 0.0003080382696444284,
+              "variance": 1.1662398310600131e-08,
+              "in_cadences": 72,
+              "out_cadences": 182
+            },
+            {
+              "cycle": 1025,
+              "depth": 0.00025112353157497047,
+              "variance": 1.2542474048058144e-08,
+              "in_cadences": 72,
+              "out_cadences": 181
+            },
+            {
+              "cycle": 1026,
+              "depth": 0.00019547140970122,
+              "variance": 1.3540488913096207e-08,
+              "in_cadences": 73,
+              "out_cadences": 180
+            }
+          ]
+        },
+        "published_window_protected": {
+          "state": "measured",
+          "event_count": 6,
+          "weighted_depth_ppm": 246.86159237724368,
+          "diagonal_error_ppm": 45.73993380349894,
+          "diagonal_snr": 5.397069296990535,
+          "unweighted_event_depth_ppm": 246.3720060781882,
+          "event_scatter_error_ppm": 41.003179886964695,
+          "median_event_depth_ppm": 272.35140103665236,
+          "leave_one_event_out_diagonal_snr_min": 4.5511118851459305,
+          "leave_one_event_out_diagonal_snr_max": 5.610131392758104,
+          "events": [
+            {
+              "cycle": 1021,
+              "depth": 0.0002983400639481326,
+              "variance": 1.1537684447406883e-08,
+              "in_cadences": 73,
+              "out_cadences": 180
+            },
+            {
+              "cycle": 1022,
+              "depth": 7.529642259285207e-05,
+              "variance": 1.2626132388481197e-08,
+              "in_cadences": 73,
+              "out_cadences": 180
+            },
+            {
+              "cycle": 1023,
+              "depth": 0.0003625678475196459,
+              "variance": 1.3743725546093103e-08,
+              "in_cadences": 72,
+              "out_cadences": 180
+            },
+            {
+              "cycle": 1024,
+              "depth": 0.00029698205720729565,
+              "variance": 1.16619522455931e-08,
+              "in_cadences": 72,
+              "out_cadences": 182
+            },
+            {
+              "cycle": 1025,
+              "depth": 0.00024772074486600903,
+              "variance": 1.2541357072520935e-08,
+              "in_cadences": 72,
+              "out_cadences": 181
+            },
+            {
+              "cycle": 1026,
+              "depth": 0.000197324900335194,
+              "variance": 1.3539089119348602e-08,
+              "in_cadences": 73,
+              "out_cadences": 180
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "sha256": {
+    "plan.json": "13c8c43be275516aa1f8e887046d46f83f01278925088cfa251bcef9052fa7e9",
+    "timing-audit.json": "b6ca6d0e4a183688394dc23075d22fc9dc8cb9abb0e43858e9a533cc12272bcc"
+  },
+  "script_sha256": "6ffda5216d6bd1e4dac7b250710f968b707f90f145060016991224fc839260ec",
+  "replay_bundle_sha256": "0a50aa348736342a61680f9deabe58932e363ad5dce351b6a562cb255777876f",
+  "replay": "Combine with current-panel bundle, restore hash-verified FITS files from plan URLs, then run scripts/diagnose-discovery-known-timing.py runtime/discovery-current-panel-20261027. No blind-search rerun."
+}
