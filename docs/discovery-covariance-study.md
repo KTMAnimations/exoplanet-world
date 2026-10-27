@@ -753,3 +753,45 @@ experimental pending assessment of its extra alerts and independent evaluation;
 no production review policy changed. The committed checker verifies cache
 hashes and input/coverage agreement before replay, and two tests exercise its
 eligibility requirements and asymmetric positive/negative alias grading.
+
+### The two extra alerts align with secondary eclipses hidden by masking
+
+The [paired re-vetting receipt](discovery-secondary-rescue.json) resolves the
+two alerts' immediate failure mechanism without assigning new catalogue labels.
+TIC 186000935 is the frozen TOI 1304.01 false-positive host; TIC 75490265 is a
+frozen TESS-EBs host. Their rescued rank-2 periods match the rank-1 periods,
+but their phases are 0.464364 and 0.528883 relative to the primary. Rank 1's
+independently recorded secondary phases are 0.464028 and 0.529058, respectively.
+This is strong association evidence for secondary eclipses, not additional
+planet discoveries. Primary-only strict timing grading did not count them as
+labelled negatives, exposing a limitation in the benchmark's interpretation.
+
+Reference-lane vetting masks earlier ranks, including these primary eclipses,
+before testing the later signal. The paired experiment retains fixed rank-2
+timings and the same photon table. Its alternative leaves related-period events
+visible using the existing covariance companion policy's 1% integer-ratio
+criterion. It otherwise retains previous-companion masking. No new threshold,
+catalogue-specific veto, or search timing was introduced.
+
+| TIC | Original-mask assessment | Related events visible |
+| --- | --- | --- |
+| 186000935 | Clear | Concern: secondary, non-unique, weak/invalid transits |
+| 75490265 | Clear | Concern: secondary, non-unique, weak/invalid transits, sinusoidal, CHI |
+| 34077285 (TOI 880.02) | Clear | Clear |
+
+All three original-mask assessments reproduce stored MES, retained MES,
+secondary significance and secondary depth to absolute tolerance 1e-10.
+The receipt retains complete check lists and metrics for both arms. Two unit
+tests cover symmetric integer-period relationships and unrelated companions.
+This evidence rejects deploying the simple unmatched-native rescue alone.
+A guarded rescue must obtain a complete assessment with related events visible;
+it cannot infer a pass from the old masked assessment or from catalogue identity.
+These three selected cases are not an independent performance estimate. No
+production policy or frozen benchmark labels changed.
+
+The integer-ratio criterion is deliberately broad: WASP-132's two real periods
+also satisfy its approximate 7:1 test. A proposed test that expected otherwise
+failed and was corrected to reflect the actual policy. This does not establish
+that re-vetting would reject the real inner planet, but it makes that paired
+control mandatory before adopting the guard. Period proximity alone must not
+be treated as proof of a secondary eclipse.
