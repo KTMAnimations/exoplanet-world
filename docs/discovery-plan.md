@@ -270,8 +270,8 @@ candidate timing.
   restart's history rescan applies it.
 - Release size (27 Oct): `1439bbc` built to 104,866,538 bytes, 8,938 over the receiver's
   104,857,600-byte limit, and was refused. `docs/screenshots` (unreferenced, about 38.6 KB
-  compressed) is now `export-ignore`, leaving about 30 KB of room. Raising the limit
-  needs operator review.
+  compressed) is now `export-ignore`. `dc30cc4` built to 104,830,048 bytes, leaving 27,552
+  bytes of room. Raising the limit needs operator review.
 - Plain language (27 Oct): pages show worker findings through `src/lib/plain-findings.ts`;
   reports and exports keep the original wording. When adding a worker finding, add its
   plain form there. Each Discover tab and Investigations has a Terms list
