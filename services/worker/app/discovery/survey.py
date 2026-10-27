@@ -316,6 +316,42 @@ def summarize(job):
     return results
 
 
+TRANSIENT_RETRIES = 3
+
+
+def _retry_transient(manager, state, path):
+    """A search that failed on a temporary archive or queue problem is queued again a
+    day later, at most three times, rather than waiting for the next archive sweep.
+    One per minute, so retries never crowd out new stars."""
+    from .manager import QueueFull
+    now = time.time()
+    if state.get('next_transient_retry', 0) > now:
+        return False
+    entry_path = ledger.transient_failure(now - 86400, TRANSIENT_RETRIES)
+    state['next_transient_retry'] = now + (60 if entry_path else 3600)
+    try:
+        entry = json.loads(entry_path.read_text()) if entry_path else None
+        failed = entry and manager.read(SHARED_OWNER, entry['job_id'])
+    except (OSError, ValueError, KeyError):
+        failed = None
+    if not failed:
+        atomic_json(path, state)
+        return False
+    attempts = entry.get('transient_retries', 0) + 1
+    request = {key: failed[key] for key in ('targets', 'sectors', 'source', 'period_min', 'period_max', 'trend_days',
+                                            'mask_known', 'products', 'cohort') if key in failed}
+    try:
+        job = manager.create(SHARED_OWNER, {**request, 'survey': True, 'shared': True, 'transient_retries': attempts})
+    except (QueueFull, ArchiveError, ValueError):
+        atomic_json(path, state)
+        return False
+    atomic_json(entry_path, {**entry, 'transient_retries': attempts, 'retry_after': now + 86400})
+    state.update(active_job=state.get('active_job') or job['id'], state='running',
+                 message=f"Retrying TIC {entry['tic']} · sector {entry['sector']}")
+    atomic_json(path, state)
+    return True
+
+
 def _queue_pending(manager, state, path):
     """Consume cached targets under manager.lock; never enumerate the archive."""
     pending = state.get('pending', [])
@@ -451,6 +487,7 @@ def advance(manager):
                 row = {'tic': job['targets'][0], 'sector': job['sectors'][0], 'job_id': job['id'], 'state': job['state'],
                        'signals': signals, 'message': job['message'], 'completed_at': job.get('completed_at',time.time()), 'errors': job.get('errors',{}),
                        'request_key': job.get('request_key'), 'science_version': job.get('science_version'),
+                       **({'transient_retries': job['transient_retries']} if job.get('transient_retries') else {}),
                        'policy': 'tess-survey-2', 'scope': 'Versioned host search; combined available sectors and calibrated duration/period coverage.'}
                 atomic_json(path.parent / 'entries' / f'{key}.json',row)
                 manager.completed_stages(manager.read(owner,job['id']))
@@ -494,6 +531,8 @@ def advance(manager):
             if queued >= max(4, (manager.worker_count + remote_slots) * 2) and not refill_local:
                 atomic_json(path, state)  # Advance the fair turn even while searches wait.
                 continue
+            if _retry_transient(manager, state, path):
+                return
             if state.get("next_check", 0) > time.time():
                 if state.get('message') != 'Archive sweep complete. Checking for new sectors daily.':
                     state.update(state='waiting', message='Archive sweep complete. Checking for new sectors daily.')

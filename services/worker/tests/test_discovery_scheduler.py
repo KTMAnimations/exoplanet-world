@@ -191,6 +191,31 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(ranked[3]['tic'],'100')
         self.assertIn('cached stellar radius',ranked[0]['cohort']['reasons'][1])
 
+    def test_a_search_that_failed_on_a_temporary_archive_error_is_retried_a_day_later(self):
+        old = time.time() - 2*86400
+        busy = self.job(state='failed', tic='501', products=[{'dataURL': 'mast:TESS/product/a_lc.fits'}], errors={'501': 'mast.stsci.edu could not be reached. Retry shortly.'})
+        sparse = self.job(state='failed', tic='502', errors={'502': 'Fewer than 100 usable cadences remain after quality filtering.'})
+        fresh = self.job(state='failed', tic='503', errors={'503': 'The archive request budget is busy. Retry shortly.'})
+        for job, when in ((busy, old), (sparse, old - 60), (fresh, time.time())):
+            self.entry(job, signals=[], errors=job['errors'], completed_at=when); ledger.mark_reconciled(job['id'])
+        def advance():
+            with patch('app.discovery.remote.capacity', return_value=0), patch('app.discovery.recheck.schedule', return_value=False), \
+                    patch('app.discovery.background_followup.schedule', return_value=False), patch('app.discovery.survey._queue_pending', return_value=None):
+                survey.advance(self.manager)
+        advance()
+        retried = [row['data'] for row in ledger.jobs(shared=True, state={'queued'})]
+        self.assertEqual([job['targets'] for job in retried], [['501']], 'Only the old temporary failure is retried')
+        self.assertEqual((retried[0]['transient_retries'], retried[0]['products']), (1, busy['products']))
+        self.assertEqual(retried[0]['request_key'], busy['request_key'])
+        advance()
+        self.assertEqual(len(ledger.jobs(shared=True, state={'queued'})), 1, 'One retry per minute')
+        entry = json.loads((survey.directory(SHARED_OWNER)/'entries'/f"{survey.entry_key('501',1)}.json").read_text())
+        self.assertEqual(entry['transient_retries'], 1)
+        self.assertGreater(entry['retry_after'], time.time() + 86000)
+        self.assertIsNone(ledger.transient_failure(time.time() - 86400, 3), 'Waiting a day before the next retry')
+        atomic_json(survey.directory(SHARED_OWNER)/'entries'/f"{survey.entry_key('501',1)}.json", {**entry, 'transient_retries': 3, 'retry_after': 0})
+        self.assertIsNone(ledger.transient_failure(time.time() - 86400, 3), 'Three retries at most')
+
     def test_duplicate_page_is_consumed_once_without_scientific_reexecution(self):
         for index in range(100):
             job = self.job(state='complete',tic=str(index+1000)); self.entry(job); ledger.mark_reconciled(job['id'])

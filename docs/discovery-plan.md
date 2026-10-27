@@ -298,3 +298,17 @@ candidate timing.
   - TOI and CTOI candidates stay open questions, as the user asked.
   - The catalogs come from Dips' cached download, which is never fetched in a request or a
     Second look load.
+- Decisions only beside the evidence (27 Oct, night): list rows on Second look, Survey and
+  Dips offer Review, which opens the review screen, instead of Investigate, Dismiss or Keep.
+  Undo after Investigate withdraws the investigation if it has no report yet
+  (`investigations.withdraw`, `DELETE /investigations/{id}/request`).
+- Investigations say what each unfinished one needs (27 Oct): the report's `science_state`
+  is stored on the record and shown as "Failed a check", "Unclear which star" or "Needs
+  more data", with a next step (`nextStep`, `outcomeText` in `src/lib/investigations.ts`).
+- Storage (27 Oct): production evidence budget is 40 GiB with about 4.3 GiB used; the data
+  disk is 23% full. Retention no longer expires a search that a queued investigation is
+  waiting on, which only queued a rebuild of the same data.
+- Failed survey searches (27 Oct): 1,228 had failed, 1,161 of them on temporary archive
+  errors ("Retry shortly"), and nothing retried them before the next full sweep. The
+  survey now retries one such search a minute, a day after it failed, at most three
+  times (`survey._retry_transient`, `ledger.transient_failure`).

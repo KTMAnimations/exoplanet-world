@@ -143,7 +143,7 @@ function SignalRow({ item, open, rules, busy, onInspect, onDecide, onView }: {
       <td data-label="Depth">{secondLookDepth(item.depth_ppm)}</td>
       <td className={local.tags}>{item.tags.length ? item.tags.map(tag => rules.get(tag)?.label ?? tag).join(" · ") : "—"}{neighbor && <small>{neighbor.name} · {Math.round(neighbor.separation_arcsec)}″</small>}</td>
       <td><div className={styles.rowActions}>
-        {decision?.decision === "investigate" && decision.investigation_id ? <Link href={`/investigations/${decision.investigation_id}`}>Open <ArrowUpRight size={14} /></Link>
+        {decision?.decision === "investigate" && decision.investigation_id ? <Link href={`/investigations/${decision.investigation_id}`}>Investigation <ArrowUpRight size={14} /></Link>
           : decision?.decision === "dismiss" ? <span className={styles.caption}>Dismissed: {secondLookReasons[decision.reason ?? "other"]}</span>
           : onView && <button className="secondary-button" onClick={onView}><Play size={14} /> Review</button>}
         {decision && <button className="text-button" disabled={busy} onClick={() => onDecide("reset")}><Undo2 size={14} /> Undo</button>}

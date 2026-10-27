@@ -415,6 +415,17 @@ def entry_paths(owner=None, due=None, limit=None):
     with connection() as db: return [Path(r[0]) for r in db.execute(sql, args)]
 
 
+def transient_failure(before, limit):
+    """The oldest shared search that failed on a temporary archive or queue problem
+    ("Retry shortly") before `before`, with fewer than `limit` automatic retries."""
+    with connection() as db:
+        row = db.execute("SELECT path FROM entries WHERE shared=1 AND state='failed' AND completed<=? "
+            "AND payload LIKE '%retry shortly%' AND COALESCE(json_extract(payload,'$.transient_retries'),0)<? "
+            "AND COALESCE(json_extract(payload,'$.retry_after'),0)<=? ORDER BY completed LIMIT 1",
+            (before, limit, time.time())).fetchone()
+    return Path(row[0]) if row else None
+
+
 def entry_page(owner, page=1, view='all'):
     """SQL aggregate/filter before reading at most one page of evidence JSON."""
     # Reused legacy entries are hidden by deterministic evidence identity.
