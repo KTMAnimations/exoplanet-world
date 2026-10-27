@@ -205,3 +205,12 @@
   .workspaceHeading { align-items: flex-start; }
   .workspaceHeading button { padding: 10px; font-size: 11px; }
 }
+@media (max-width: 700px) {
+  .stacked thead { display: none; }
+  .stacked, .stacked > tbody, .stacked > tbody > tr, .stacked > tbody > tr > td { display: block; width: 100%; }
+  .stacked > tbody > tr { position: relative; padding: 14px 0; border-top: 1px solid var(--line); }
+  .stacked > tbody > tr > td { padding: 3px 0 !important; border-top: 0 !important; max-width: none !important; }
+  .stacked td[data-label] { display: inline-block; width: auto; margin-right: 18px; vertical-align: top; }
+  .stacked td[data-label]::before { content: attr(data-label) " "; color: var(--muted); font-size: 11px; }
+  .stacked > tbody > tr > td:last-child { position: absolute; top: 10px; right: 0; width: auto; }
+}

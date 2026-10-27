@@ -82,7 +82,7 @@ const tessTerms: Record<TessView, Term[]> = {
 const tessPurpose: Record<TessView, string> = {
   "second-look": "TESS pipeline signals that never became TOIs and that no catalog has categorized. Investigate the ones that look like planets; known binaries are hidden.",
   dips: "Dips left around known planets and eclipsing binaries once their catalogued transits and eclipses are removed: possible unknown planets around known stars. Keep the ones that look like transits.",
-  survey: "This site's own search of TESS stars for repeating transits. Ready to inspect holds signals no catalog has categorized; known ones are under Catalog matches.",
+  survey: "This site's own search of TESS stars for repeating transits. Ready to inspect holds signals no catalog has categorized; known ones are under Catalog matches. Tabs count signals; one search can find several.",
   followup: "Known TESS candidates, not yet confirmed or ruled out, whose transit times or periods need new observations.",
 };
 
