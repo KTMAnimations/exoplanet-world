@@ -247,3 +247,21 @@ linear baseline, while labelled negatives increased from 3/87 to 4/87. Inverted
 control alerts fell from 1/33 to 0/33; block-permuted alerts remained 0/33.
 These development results do not qualify a deployment or provide field precision.
 Only the encoding correction is part of the production fix.
+
+
+The [paired development comparison](discovery-review-interactions-paired.json)
+keeps all signals and injection realizations of each TIC together. The nonlinear
+model gains seven known signals but loses four; its conditional 95% host-resampling
+interval for recovery change is −3.64 to +9.35 percentage points. Injections gain
+nine and lose two, with interval −0.55 to +7.95 points. Labelled negatives gain
+two alerts and lose one, with interval −2.30 to +5.75 points. None establishes a
+reliable improvement. These intervals condition on the fitted out-of-fold models;
+they omit model-selection and retraining uncertainty and are not independent
+validation. Unlabelled random hosts remain a workload endpoint, not negatives.
+
+Use `scripts/compare-discovery-review-predictions.py --pool POOL --before BASELINE
+--after ALTERNATIVE --output REPORT` to reproduce the paired comparison. All inputs
+must be the complete development prediction sets; the evaluator rejects holdout
+rows and missing prediction identities. Its source hashes, random seed and 10,000
+host resamples are recorded in the report. The current alternative remains an
+offline experiment, with no production rollout justified by these results.
