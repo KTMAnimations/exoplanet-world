@@ -66,11 +66,12 @@ def status(manager, job, viewer=None):
                 if child['state'] == 'queued':
                     from .remote import capacity, status as computers
                     from .survey import shared_state
+                    # Without a computer to take it, the server runs it after the local grace period.
                     message = ('Checking locally computed details' if child.get('browser_proposal') or child.get('browser_submitted_count')
-                               else 'Details queued' if capacity() else 'Waiting for a local computer')
+                               else 'Details queued')
                     if shared_state().get('enabled') is False:
                         message = 'Discovery is paused.'
-                    elif message == 'Waiting for a local computer' and viewer and any(
+                    elif not capacity() and viewer and any(
                             device.get('enabled') and device.get('online') and device.get('update_required')
                             for device in computers(viewer)):
                         message = 'Update the local helper to prepare details.'
@@ -89,6 +90,18 @@ def touch(manager, job):
     atomic_json(manager.directory(job['owner'], job['id']) / 'job.json', job)
 
 
+def temporary_failure(manager, original, child_id):
+    """A rebuild stopped by an archive outage or rate limit ("Retry shortly"); opening the
+    page again retries it without asking."""
+    try:
+        child = manager.read(original['owner'], child_id)
+    except FileNotFoundError:
+        return False
+    errors = child.get('errors') or {}
+    text = ' '.join([str(child.get('message') or ''), *map(str, errors.values() if isinstance(errors, dict) else errors)])
+    return 'retry shortly' in text.lower()
+
+
 def request(manager, owner, job_id, retry=False):
     """An explicit detail open is idempotent across tabs and accounts."""
     job = manager.read(owner, job_id)
@@ -101,7 +114,7 @@ def request(manager, owner, job_id, retry=False):
     if current['state'] == 'rebuilt':
         touch(manager, manager.read(owner, current['job_id']))
         return original
-    if current['state'] in ACTIVE or (current['state'] == 'failed' and not retry):
+    if current['state'] in ACTIVE or (current['state'] == 'failed' and not retry and not temporary_failure(manager, original, current['job_id'])):
         return original
     pending = [row for row in ledger.jobs(state=ACTIVE) if row['data'].get('cache_rebuild_of')]
     if len(pending) >= 8:

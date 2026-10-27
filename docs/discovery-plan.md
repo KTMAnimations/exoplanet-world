@@ -312,3 +312,6 @@ candidate timing.
   errors ("Retry shortly"), and nothing retried them before the next full sweep. The
   survey now retries one such search a minute, a day after it failed, at most three
   times (`survey._retry_transient`, `ledger.transient_failure`).
+- Detail rebuilds (27 Oct): 259 of 908 had failed, 248 of them on 26 Oct archive errors. Opening
+  the page again now retries such a rebuild (`retention.temporary_failure`). A queued rebuild
+  says "Details queued"; the server runs it after 15 minutes if no computer takes it.

@@ -115,6 +115,16 @@ class RetentionTests(unittest.TestCase):
         retried=self.manager.request_details(self.viewer,job['id'],retry=True)
         self.assertNotEqual(retried['evidence']['job_id'],child['id'])
 
+    def test_a_rebuild_stopped_by_the_archive_retries_when_the_page_opens_again(self):
+        job=self.expire(self.complete())
+        child=self.manager.read(SHARED_OWNER,self.manager.request_details(self.viewer,job['id'])['evidence']['job_id'])
+        child.update(state='failed',message='Local search failed',errors={'123':'mast.stsci.edu could not be reached. Retry shortly.'})
+        archive.atomic_json(self.manager.directory(SHARED_OWNER,child['id'])/'job.json',child)
+        reopened=self.manager.request_details(self.viewer,job['id'])
+        self.assertEqual(reopened['evidence']['state'],'queued')
+        self.assertNotEqual(reopened['evidence']['job_id'],child['id'])
+        self.assertEqual(reopened['evidence']['message'],'Details queued')
+
     def test_browser_computation_still_gets_required_native_verification(self):
         job=self.expire(self.complete())
         response=self.manager.request_details(self.viewer,job['id'])
@@ -218,7 +228,7 @@ class RetentionTests(unittest.TestCase):
         job=self.expire(self.complete());base=f'/discovery/{self.viewer}/jobs/{job["id"]}'
         response=self.client.post(base,json={'action':'details'})
         self.assertEqual(response.status_code,200)
-        self.assertEqual(response.json()['evidence']['message'],'Waiting for a local computer')
+        self.assertEqual(response.json()['evidence']['message'],'Details queued')
         export=self.client.get(base+'/export')
         self.assertEqual(export.status_code,409)
         self.assertIn('rebuild',export.json()['detail'])
