@@ -276,3 +276,12 @@ candidate timing.
   reports and exports keep the original wording. When adding a worker finding, add its
   plain form there. Each Discover tab and Investigations has a Terms list
   (`src/components/terms.tsx`).
+- Investigations cleared (27 Oct, 19:03 UTC, at the user's request): all 442 shared
+  records and their 511 runs, plus the user's 8 private ones (through the Delete
+  endpoint). Other accounts' private investigations were left alone.
+  - Processing was paused during the deletion. Two maintenance passes then failed on a
+    record rewritten mid-deletion; that cleared on its own.
+  - Automatic records come back, with the same IDs, as the post-restart history rescan
+    revisits finished searches and Second look keeps selecting. They come back under
+    `catalog-class-2`, so known planets and false positives are not recreated.
+  - The user's Second look and Survey "Investigated" decisions were kept.
