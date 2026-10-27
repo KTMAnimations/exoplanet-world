@@ -1,0 +1,497 @@
+{
+  "scope": "First 12 frozen hosts; no selection by result. Reused regression data, not independent accuracy.",
+  "execution": {
+    "executions": [
+      {
+        "tic": "377064495",
+        "execution": "exited",
+        "wall_seconds": 8.031486207968555
+      },
+      {
+        "tic": "243030574",
+        "execution": "exited",
+        "wall_seconds": 7.217591624939814
+      },
+      {
+        "tic": "51830822",
+        "execution": "exited",
+        "wall_seconds": 7.678234041086398
+      },
+      {
+        "tic": "229938290",
+        "execution": "exited",
+        "wall_seconds": 21.214647084008902
+      },
+      {
+        "tic": "381360757",
+        "execution": "exited",
+        "wall_seconds": 14.800865291967057
+      },
+      {
+        "tic": "277853911",
+        "execution": "exited",
+        "wall_seconds": 7.646461791009642
+      },
+      {
+        "tic": "256418577",
+        "execution": "exited",
+        "wall_seconds": 5.028803292079829
+      },
+      {
+        "tic": "36574157",
+        "execution": "exited",
+        "wall_seconds": 6.622285875026137
+      },
+      {
+        "tic": "457337619",
+        "execution": "exited",
+        "wall_seconds": 11.10765108303167
+      },
+      {
+        "tic": "434186655",
+        "execution": "exited",
+        "wall_seconds": 12.60505870799534
+      },
+      {
+        "tic": "255560319",
+        "execution": "exited",
+        "wall_seconds": 27.42484783299733
+      },
+      {
+        "tic": "464658144",
+        "execution": "exited",
+        "wall_seconds": 12.900806791963987
+      }
+    ],
+    "wall_seconds": 48.64760291704442,
+    "temporary_bytes_removed": 28091582
+  },
+  "planned_hosts": 12,
+  "states": {
+    "complete": 12
+  },
+  "review_states": {
+    "out_of_domain": 6,
+    "complete": 6
+  },
+  "signals_by_disposition": {
+    "CP": {
+      "all_references": 4,
+      "scorable": 3,
+      "coverage_eligible": 0,
+      "covered_detections": 0,
+      "covered_alerts": 0
+    },
+    "PC": {
+      "all_references": 10,
+      "scorable": 10,
+      "coverage_eligible": 7,
+      "covered_detections": 2,
+      "covered_alerts": 0
+    },
+    "FP": {
+      "all_references": 1,
+      "scorable": 1,
+      "coverage_eligible": 1,
+      "covered_detections": 1,
+      "covered_alerts": 0
+    }
+  },
+  "hosts": [
+    {
+      "tic": "377064495",
+      "state": "complete",
+      "error": null,
+      "pipeline": [
+        "TESS-SPOC"
+      ],
+      "review_state": "out_of_domain",
+      "alert_ranks": [],
+      "scores": [
+        {
+          "toi": "561.01",
+          "disposition": "CP",
+          "scorable": true,
+          "covered_events": 1.0,
+          "observable_periodic": false,
+          "within_declared_search": true,
+          "recovered": false,
+          "matched_ranks": [],
+          "aliases": [],
+          "flux_clear": false,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": []
+        },
+        {
+          "toi": "561.02",
+          "disposition": "CP",
+          "scorable": true,
+          "covered_events": 8.0,
+          "observable_periodic": true,
+          "within_declared_search": false,
+          "recovered": false,
+          "matched_ranks": [],
+          "aliases": [],
+          "flux_clear": false,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": []
+        },
+        {
+          "toi": "561.03",
+          "disposition": "CP",
+          "scorable": true,
+          "covered_events": 0.0,
+          "observable_periodic": false,
+          "within_declared_search": false,
+          "recovered": false,
+          "matched_ranks": [],
+          "aliases": [],
+          "flux_clear": false,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": []
+        },
+        {
+          "toi": "561.04",
+          "disposition": "CP",
+          "scorable": false
+        }
+      ],
+      "result_sha256": "a441626a398755c7b173516ce30b430cf169606c39a70919b1cf493668924fe8"
+    },
+    {
+      "tic": "243030574",
+      "state": "complete",
+      "error": null,
+      "pipeline": [
+        "TESS-SPOC"
+      ],
+      "review_state": "out_of_domain",
+      "alert_ranks": [],
+      "scores": [
+        {
+          "toi": "6966.01",
+          "disposition": "PC",
+          "scorable": true,
+          "covered_events": 1.0,
+          "observable_periodic": false,
+          "within_declared_search": true,
+          "recovered": false,
+          "matched_ranks": [],
+          "aliases": [],
+          "flux_clear": false,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": []
+        }
+      ],
+      "result_sha256": "900638bcb01b79845fe16b51bedcb9c27670c317ee9b956ccb6ab4c6989b8388"
+    },
+    {
+      "tic": "51830822",
+      "state": "complete",
+      "error": null,
+      "pipeline": [
+        "QLP"
+      ],
+      "review_state": "out_of_domain",
+      "alert_ranks": [],
+      "scores": [
+        {
+          "toi": "2727.01",
+          "disposition": "PC",
+          "scorable": true,
+          "covered_events": 36.0,
+          "observable_periodic": true,
+          "within_declared_search": true,
+          "recovered": true,
+          "matched_ranks": [
+            1.0,
+            4.0
+          ],
+          "aliases": [],
+          "flux_clear": false,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": [
+            "concern",
+            "concern"
+          ]
+        }
+      ],
+      "result_sha256": "807f2ff7ebfc20b79518f076cc1de1a1d05b608ac5d13b07229331a24de919e2"
+    },
+    {
+      "tic": "229938290",
+      "state": "complete",
+      "error": null,
+      "pipeline": [
+        "SPOC"
+      ],
+      "review_state": "complete",
+      "alert_ranks": [],
+      "scores": [
+        {
+          "toi": "1783.01",
+          "disposition": "PC",
+          "scorable": true,
+          "covered_events": 14.0,
+          "observable_periodic": true,
+          "within_declared_search": true,
+          "recovered": false,
+          "matched_ranks": [],
+          "aliases": [],
+          "flux_clear": false,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": []
+        }
+      ],
+      "result_sha256": "6b16795e6754061ecdbfcc40e0ba761ae61f618d2de0457a5422275bd9385c0c"
+    },
+    {
+      "tic": "381360757",
+      "state": "complete",
+      "error": null,
+      "pipeline": [
+        "SPOC"
+      ],
+      "review_state": "complete",
+      "alert_ranks": [],
+      "scores": [
+        {
+          "toi": "5069.01",
+          "disposition": "PC",
+          "scorable": true,
+          "covered_events": 3.0,
+          "observable_periodic": true,
+          "within_declared_search": true,
+          "recovered": false,
+          "matched_ranks": [],
+          "aliases": [],
+          "flux_clear": false,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": []
+        }
+      ],
+      "result_sha256": "0bb88469d8ec62969cc3928ab68925286ff061455eacb51c48e7e619f43836fc"
+    },
+    {
+      "tic": "277853911",
+      "state": "complete",
+      "error": null,
+      "pipeline": [
+        "QLP"
+      ],
+      "review_state": "out_of_domain",
+      "alert_ranks": [],
+      "scores": [
+        {
+          "toi": "7123.01",
+          "disposition": "PC",
+          "scorable": true,
+          "covered_events": 76.0,
+          "observable_periodic": true,
+          "within_declared_search": false,
+          "recovered": false,
+          "matched_ranks": [],
+          "aliases": [
+            1.0,
+            2.0,
+            4.0,
+            5.0,
+            6.0
+          ],
+          "flux_clear": false,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": []
+        }
+      ],
+      "result_sha256": "82f4019a0be748c51535b4040c0dd5d9e80d8afbaa1de905c3331302bac82cfd"
+    },
+    {
+      "tic": "256418577",
+      "state": "complete",
+      "error": null,
+      "pipeline": [
+        "QLP"
+      ],
+      "review_state": "out_of_domain",
+      "alert_ranks": [],
+      "scores": [
+        {
+          "toi": "7127.01",
+          "disposition": "PC",
+          "scorable": true,
+          "covered_events": 4.0,
+          "observable_periodic": true,
+          "within_declared_search": true,
+          "recovered": true,
+          "matched_ranks": [
+            1.0
+          ],
+          "aliases": [],
+          "flux_clear": false,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": [
+            "not_evaluated"
+          ]
+        }
+      ],
+      "result_sha256": "f728d805a6b100a837f29ab591558ddaf9ae6047798cdac27a6425cb8208d615"
+    },
+    {
+      "tic": "36574157",
+      "state": "complete",
+      "error": null,
+      "pipeline": [
+        "QLP"
+      ],
+      "review_state": "out_of_domain",
+      "alert_ranks": [],
+      "scores": [
+        {
+          "toi": "2775.01",
+          "disposition": "FP",
+          "scorable": true,
+          "covered_events": 7.0,
+          "observable_periodic": true,
+          "within_declared_search": true,
+          "recovered": true,
+          "matched_ranks": [
+            1.0,
+            5.0
+          ],
+          "aliases": [],
+          "flux_clear": false,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": [
+            "concern",
+            "concern"
+          ]
+        }
+      ],
+      "result_sha256": "079c22d201866967e69daccc5e691da9d6b35d91dcaf8d7e7cf32725935a6bc4"
+    },
+    {
+      "tic": "457337619",
+      "state": "complete",
+      "error": null,
+      "pipeline": [
+        "SPOC"
+      ],
+      "review_state": "complete",
+      "alert_ranks": [],
+      "scores": [
+        {
+          "toi": "6541.01",
+          "disposition": "PC",
+          "scorable": true,
+          "covered_events": 2.0,
+          "observable_periodic": true,
+          "within_declared_search": true,
+          "recovered": false,
+          "matched_ranks": [],
+          "aliases": [],
+          "flux_clear": false,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": []
+        }
+      ],
+      "result_sha256": "985706920783b25f4790da8fa64a6e45ad6c6c1cfda6215e738e163e09966502"
+    },
+    {
+      "tic": "434186655",
+      "state": "complete",
+      "error": null,
+      "pipeline": [
+        "SPOC"
+      ],
+      "review_state": "complete",
+      "alert_ranks": [],
+      "scores": [
+        {
+          "toi": "6150.01",
+          "disposition": "PC",
+          "scorable": true,
+          "covered_events": 18.0,
+          "observable_periodic": true,
+          "within_declared_search": true,
+          "recovered": false,
+          "matched_ranks": [],
+          "aliases": [],
+          "flux_clear": false,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": []
+        }
+      ],
+      "result_sha256": "2295f17f96866b7ff26fcab0af97e024c6d1b62f1fa723a665a3c063cf65e6eb"
+    },
+    {
+      "tic": "255560319",
+      "state": "complete",
+      "error": null,
+      "pipeline": [
+        "SPOC"
+      ],
+      "review_state": "complete",
+      "alert_ranks": [],
+      "scores": [
+        {
+          "toi": "6703.01",
+          "disposition": "PC",
+          "scorable": true,
+          "covered_events": 2.0,
+          "observable_periodic": true,
+          "within_declared_search": false,
+          "recovered": false,
+          "matched_ranks": [],
+          "aliases": [],
+          "flux_clear": false,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": []
+        }
+      ],
+      "result_sha256": "853f5963c2a6c5c9e01733722ca50439a1415755417f515bb03ef540cf9b1dac"
+    },
+    {
+      "tic": "464658144",
+      "state": "complete",
+      "error": null,
+      "pipeline": [
+        "SPOC"
+      ],
+      "review_state": "complete",
+      "alert_ranks": [],
+      "scores": [
+        {
+          "toi": "6688.01",
+          "disposition": "PC",
+          "scorable": true,
+          "covered_events": 5.0,
+          "observable_periodic": true,
+          "within_declared_search": true,
+          "recovered": false,
+          "matched_ranks": [],
+          "aliases": [],
+          "flux_clear": false,
+          "retained_for_review": false,
+          "alias_review_ranks": [],
+          "flux_statuses": []
+        }
+      ],
+      "result_sha256": "69d601c19e5e0846038decfc1cf05b72cf222c91cc2f4bc9aa7cb4b2bbbcd7e6"
+    }
+  ],
+  "plan_sha256": "19f62d90defe7384e46d811a1e7ddb8ff16cd7f599fe4ea1112911ff6aa26e98",
+  "interpretation": "Operational smoke test, not population accuracy. CP/KP are confirmed labels; PC/APC are unconfirmed. Zero alerts cannot establish precision. Out-of-domain covariance review uses existing native checks."
+}

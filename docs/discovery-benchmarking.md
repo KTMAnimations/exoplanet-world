@@ -99,6 +99,33 @@ failed before input recording. This is input availability, not recovery accuracy
 Reused roster hosts are regression evidence, not
 a fresh independent test, even if their old partition says `sealed-test`.
 
+### Bounded current-policy operational check (October 27)
+
+`run-discovery-roster-smoke.py` ran the first 12 frozen hosts, without selecting
+on outcomes, against source `0e73bd0`. Four workers had a 300-second total cap
+and 75-second per-host cap. All 12 completed in 48.65 seconds, including download
+and process startup; per-host wall times were 5.03–27.42 seconds. All input
+hashes matched. Cleanup removed 28,091,582 temporary bytes. This small sample
+does not establish full-roster throughput or tail latency.
+
+Six SPOC hosts completed covariance review; four QLP and two TESS-SPOC hosts
+used native checks because the covariance model is outside its evaluated domain.
+Across the full frozen manifest, those extraction counts are 5,882 SPOC,
+1,504 QLP and 440 TESS-SPOC: model validation cannot be extrapolated to the
+1,944 non-SPOC hosts.
+
+The smoke batch contains 15 references: ten unconfirmed PC, four CP and one FP.
+Seven PC signals met the fixed coverage/scope criteria, two were detected and
+none retained for review. The FP was detected and not alerted. No CP reference
+was coverage-eligible, so this batch cannot estimate confirmed-planet recall.
+There were zero review alerts, which provides no precision estimate.
+TOI-7127.01 was detected but has incomplete native trapezoid uncertainty checks
+(asymmetry and odd/even); do not describe its missing review as proof of a false
+signal. Raw scores, results and logs remain in
+`discovery-roster-smoke-replay.tar.gz`; `discovery-roster-smoke.json` is the summary.
+The replay preserves the exact executed runner, whose hash matches the plan;
+the committed runner additionally provides `--summarize`.
+
 `benchmark-discovery-controls.py` selects a separate background cohort before
 looking at flux. These TOI-unreported stars are not certified nonplanets. Their
 alert counts measure review workload, not population specificity or the expected
