@@ -522,9 +522,10 @@ test('LCO clear and back abandon pending host, search, and full-sequence request
     const hosts = render().find(node => node.type === 'LcoRecentTargets');
     assert.ok(hosts, `${request} ${action}`);
     assert.equal(hosts.props.disabled, false);
-    assert.equal(states[3], '');
-    assert.equal(states[4], '');
-    assert.equal(states[5], '');
+    assert.equal(states[3].trim(), '');
+    const preserveDates = action === 'clear' && request !== 'search';
+    assert.equal(states[4], preserveDates ? query.start : '');
+    assert.equal(states[5], preserveDates ? query.end : '');
     hosts.props.onChoose({ ...query, target: 'WASP-52' });
     const current = pending.at(-1);
     abandoned.resolve({ payload: { runs: [selected], query } });

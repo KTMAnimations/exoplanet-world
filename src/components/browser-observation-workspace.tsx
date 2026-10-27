@@ -216,7 +216,15 @@ export function BrowserObservationWorkspace({ workspace, job, error, requiresSer
     const report = job.sourceName.toLowerCase().endsWith(".txt");
     await action(`/api/jobs/${job.id}/${report ? "refit" : "run"}`, report ? { settings: selection } : { selection });
   };
-  if (awaitingChoice) return <section className="single-task"><h2>Choose where to run</h2><p>Use Server for large datasets or overnight runs. Local uses this browser.</p><div className="task-controls"><button className="primary-button" onClick={onServer}>Use Server</button><button className="secondary-button" onClick={onOpenLocal}>Open locally</button></div></section>;
+  if (awaitingChoice) return <section className="single-task single-task--execution">
+    <h2>Open this observation</h2>
+    <p>Local runs in this browser. Keep this tab open while it runs.</p>
+    <div className="execution-actions">
+      <button className="primary-button" onClick={onOpenLocal}>Open locally</button>
+      <button className="secondary-button" onClick={onServer}>Use Server</button>
+    </div>
+    <p className="execution-note">Use Server for large datasets or overnight runs.</p>
+  </section>;
   if (!workspace || !job || !workspace.jobs.has(job.id)) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : "Opening observation"}</h2>{error ? <><p role="alert">{requiresServer ? "Dataset too large for Local. Use Server." : error}</p>{requiresServer && onServer
     ? <button className="secondary-button" onClick={onServer}>Use Server</button>
     : scienceRuntimeNeedsReload(error) ? <button className="secondary-button" onClick={() => window.location.reload()}>Reload page</button>
