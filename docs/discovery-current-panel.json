@@ -1,0 +1,1413 @@
+{
+  "scope": "Fixed 32-host regression sample from previously evaluated 648-host cohort. Not independent validation or field precision. No model tuning, selection by hash within strata before new outcomes.",
+  "plan_sha256": "13c8c43be275516aa1f8e887046d46f83f01278925088cfa251bcef9052fa7e9",
+  "source_commit": "80c5a91001f4db5c3ec9e611522d16f351bb9611",
+  "planned_hosts": 32,
+  "complete_hosts": 32,
+  "covariance_complete_hosts": 32,
+  "median_wall_seconds": 11.593581728986464,
+  "maximum_wall_seconds": 19.05561649997253,
+  "matched_signal_counts": {
+    "positive": {
+      "graded_signals": 13,
+      "coverage_eligible_signals": 13,
+      "detected": 7,
+      "native_alerts": 4,
+      "current_alerts": 5,
+      "gained": 1,
+      "lost": 0
+    },
+    "negative": {
+      "graded_signals": 16,
+      "coverage_eligible_signals": 16,
+      "detected": 11,
+      "native_alerts": 2,
+      "current_alerts": 1,
+      "gained": 0,
+      "lost": 1
+    }
+  },
+  "hosts": [
+    {
+      "tic": "220029715",
+      "cohort": "positive",
+      "execution": {
+        "tic": "220029715",
+        "execution_state": "child_completed",
+        "wall_seconds": 10.354612750001252
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "10924ff1ca23437264c74cbae6994ae2f181a5bfb169ede70a730869dcfe5275",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 4.189574417076074,
+        "vetting_seconds": 1.5609434579964727,
+        "review_seconds": 3.508263083989732
+      },
+      "native_alert_ranks": [
+        1.0
+      ],
+      "current_alert_ranks": [
+        1.0
+      ],
+      "signals": [
+        {
+          "identity": "TOI 825.01",
+          "label": "positive",
+          "scorable": true,
+          "covered_events": 5.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": true,
+          "current_alert": true
+        }
+      ]
+    },
+    {
+      "tic": "281408474",
+      "cohort": "positive",
+      "execution": {
+        "tic": "281408474",
+        "execution_state": "child_completed",
+        "wall_seconds": 14.890345041058026
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "108322c153806b8ad8b322753ccc0b81311f69afca02665b08465348f1b03770",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 5.353017959045246,
+        "vetting_seconds": 3.337648875080049,
+        "review_seconds": 5.091831375029869
+      },
+      "native_alert_ranks": [
+        1.0
+      ],
+      "current_alert_ranks": [
+        1.0
+      ],
+      "signals": [
+        {
+          "identity": "TOI 628.01",
+          "label": "positive",
+          "scorable": true,
+          "covered_events": 6.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": true,
+          "current_alert": true
+        }
+      ]
+    },
+    {
+      "tic": "149349867",
+      "cohort": "positive",
+      "execution": {
+        "tic": "149349867",
+        "execution_state": "child_completed",
+        "wall_seconds": 14.945417750044726
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "bfc045bec723bede418b1c949646a96f844d964e08b427daf520d26e85957472",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 4.875276542035863,
+        "vetting_seconds": 3.0989694169256836,
+        "review_seconds": 5.861304874997586
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "TOI 2392.03",
+          "label": "positive",
+          "scorable": true,
+          "covered_events": 3.0,
+          "eligible_coverage": true,
+          "detected": false,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "169556484",
+      "cohort": "positive",
+      "execution": {
+        "tic": "169556484",
+        "execution_state": "child_completed",
+        "wall_seconds": 11.487590875010937
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "25a261c34a2fd71693d2b6035640e0157311cad58d59737548e7d2fb1ee49a52",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 4.250290625030175,
+        "vetting_seconds": 1.3838548329658806,
+        "review_seconds": 4.779912625090219
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "TOI 7902.01",
+          "label": "positive",
+          "scorable": true,
+          "covered_events": 5.0,
+          "eligible_coverage": true,
+          "detected": false,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "172598832",
+      "cohort": "positive",
+      "execution": {
+        "tic": "172598832",
+        "execution_state": "child_completed",
+        "wall_seconds": 9.67910170799587
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "923abff4d02819f2b57037f3eb895ba10cb2b461786fa7284dfa99e6dd4c8562",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 2.840698749991134,
+        "vetting_seconds": 1.8019337499281392,
+        "review_seconds": 4.119936959003098
+      },
+      "native_alert_ranks": [
+        1.0
+      ],
+      "current_alert_ranks": [
+        1.0
+      ],
+      "signals": [
+        {
+          "identity": "TOI 1933.01",
+          "label": "positive",
+          "scorable": true,
+          "covered_events": 6.0,
+          "eligible_coverage": true,
+          "detected": false,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "153976959",
+      "cohort": "positive",
+      "execution": {
+        "tic": "153976959",
+        "execution_state": "child_completed",
+        "wall_seconds": 15.361094999941997
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "eba82b163d2f19d77ed4bf709bbd059259a31fe190604a2b8b4e9b5c2981c205",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.5907208749558777,
+        "vetting_seconds": 4.627119250013493,
+        "review_seconds": 6.28981804207433
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "TOI 1435.01",
+          "label": "positive",
+          "scorable": true,
+          "covered_events": 32.0,
+          "eligible_coverage": true,
+          "detected": false,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "145368316",
+      "cohort": "positive",
+      "execution": {
+        "tic": "145368316",
+        "execution_state": "child_completed",
+        "wall_seconds": 10.669113666983321
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "a50f2cf02e7eec994b93e74c42a53f373b32a568f99a1aa2e89af163bfbba008",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.3416042919270694,
+        "vetting_seconds": 2.3591124159283936,
+        "review_seconds": 4.1316029579611495
+      },
+      "native_alert_ranks": [
+        1.0
+      ],
+      "current_alert_ranks": [
+        1.0
+      ],
+      "signals": [
+        {
+          "identity": "TOI 7472.01",
+          "label": "positive",
+          "scorable": true,
+          "covered_events": 12.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": true,
+          "current_alert": true
+        }
+      ]
+    },
+    {
+      "tic": "122617317",
+      "cohort": "positive",
+      "execution": {
+        "tic": "122617317",
+        "execution_state": "child_completed",
+        "wall_seconds": 12.144853500067256
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "8925f75269098fa8b8d59303b9cf60e09d549b9b194819a3ae9ad1658946b454",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 2.9325384999392554,
+        "vetting_seconds": 1.2218645419925451,
+        "review_seconds": 7.085931041976437
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "TOI 4311.02",
+          "label": "positive",
+          "scorable": true,
+          "covered_events": 24.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "417679385",
+      "cohort": "positive",
+      "execution": {
+        "tic": "417679385",
+        "execution_state": "child_completed",
+        "wall_seconds": 11.085420666961
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "ec2f2f40e2f15c41a6568487a755126eb99003d3c61151ac836f98a1adcbd163",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 2.619077167008072,
+        "vetting_seconds": 3.3087481659604236,
+        "review_seconds": 4.287804874940775
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "TOI 7856.01",
+          "label": "positive",
+          "scorable": true,
+          "covered_events": 40.0,
+          "eligible_coverage": true,
+          "detected": false,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "358107516",
+      "cohort": "positive",
+      "execution": {
+        "tic": "358107516",
+        "execution_state": "child_completed",
+        "wall_seconds": 11.830045750015415
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "8a808d22837dcd6fff5a45dedb6ade25195e9d996d6df595f74fa67136498792",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.4224360829684883,
+        "vetting_seconds": 3.4896195840556175,
+        "review_seconds": 4.084094791091047
+      },
+      "native_alert_ranks": [
+        4.0
+      ],
+      "current_alert_ranks": [
+        4.0
+      ],
+      "signals": [
+        {
+          "identity": "TOI 2202.01",
+          "label": "positive",
+          "scorable": true,
+          "covered_events": 2.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": true,
+          "current_alert": true
+        }
+      ]
+    },
+    {
+      "tic": "127530399",
+      "cohort": "positive",
+      "execution": {
+        "tic": "127530399",
+        "execution_state": "child_completed",
+        "wall_seconds": 11.699572582961991
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "7b0555bd1a36572e8004c618fc0a2f1f35f1e3439ca6f435d6777bb74ae1bf81",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.73184591694735,
+        "vetting_seconds": 2.367658416973427,
+        "review_seconds": 4.695196499931626
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [
+        8.0
+      ],
+      "signals": [
+        {
+          "identity": "TOI 822.01",
+          "label": "positive",
+          "scorable": true,
+          "covered_events": 3.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": false,
+          "current_alert": true
+        },
+        {
+          "identity": "TOI 822.02",
+          "label": "positive",
+          "scorable": true,
+          "covered_events": 24.0,
+          "eligible_coverage": true,
+          "detected": false,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "137151335",
+      "cohort": "positive",
+      "execution": {
+        "tic": "137151335",
+        "execution_state": "child_completed",
+        "wall_seconds": 17.55671633395832
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "58873bf674d47a603524b016fae71d0ab53dff8cf87ab39f1d2e2d0a6553a489",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.5693923749495298,
+        "vetting_seconds": 4.4334476250223815,
+        "review_seconds": 8.645739166997373
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [
+        7.0
+      ],
+      "signals": [
+        {
+          "identity": "TOI 5979.01",
+          "label": "positive",
+          "scorable": true,
+          "covered_events": 6.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "267489265",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "267489265",
+        "execution_state": "child_completed",
+        "wall_seconds": 18.70337666699197
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "c45a7972c25ffa5e1c10c9c37b64458b26d9063ded24ad97debcd0eac0c74971",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.693280375096947,
+        "vetting_seconds": 4.444443166954443,
+        "review_seconds": 9.608494374901056
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "TOI 1132.01",
+          "label": "negative",
+          "scorable": true,
+          "covered_events": 16.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "294599100",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "294599100",
+        "execution_state": "child_completed",
+        "wall_seconds": 14.446391750010662
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "0d5f2d7772819609ffe60538b3335129cdbece80f15a9b61ad280acf2666c831",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.7670672920066863,
+        "vetting_seconds": 3.444991625030525,
+        "review_seconds": 6.33891158294864
+      },
+      "native_alert_ranks": [
+        1.0
+      ],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "TOI 3537.01",
+          "label": "negative",
+          "scorable": true,
+          "covered_events": 4.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": true,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "59003115",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "59003115",
+        "execution_state": "child_completed",
+        "wall_seconds": 9.702100459020585
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "e8504e80c9d23ddd9906bef7f518d7ec016162cc60d119da58f3caced111f8c8",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 2.4663846669718623,
+        "vetting_seconds": 2.216415666975081,
+        "review_seconds": 4.1868968330090865
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "TOI 556.01",
+          "label": "negative",
+          "scorable": true,
+          "covered_events": 8.0,
+          "eligible_coverage": true,
+          "detected": false,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "319735319",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "319735319",
+        "execution_state": "child_completed",
+        "wall_seconds": 12.884046582970768
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "05a495e262f6696bcdbd3f9f870ad55ff948ab7ad69c13ae5dd9a22ad1db3e5b",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.510288209072314,
+        "vetting_seconds": 3.365617417031899,
+        "review_seconds": 5.101578625035472
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "TOI 2779.01",
+          "label": "negative",
+          "scorable": true,
+          "covered_events": 7.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "41227743",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "41227743",
+        "execution_state": "child_completed",
+        "wall_seconds": 7.786416582996026
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "05a3551aa5dd7f1b038c93a728ec70c7cbe4526f58d7e0663e4f221890f1994a",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.2431794999865815,
+        "vetting_seconds": 2.368864207994193,
+        "review_seconds": 1.2573900839779526
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "TOI 804.01",
+          "label": "negative",
+          "scorable": true,
+          "covered_events": 17.0,
+          "eligible_coverage": true,
+          "detected": false,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "190271688",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "190271688",
+        "execution_state": "child_completed",
+        "wall_seconds": 11.250095583032817
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "d466a01d49433e23f8205bbb1fccc0103374a8e6a4f8b70de4ad04186e2d3392",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.7837271669413894,
+        "vetting_seconds": 2.4590694170910865,
+        "review_seconds": 4.118197374977171
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [
+        6.0
+      ],
+      "signals": [
+        {
+          "identity": "TOI 1963.01",
+          "label": "negative",
+          "scorable": true,
+          "covered_events": 2.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "267561446",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "267561446",
+        "execution_state": "child_completed",
+        "wall_seconds": 11.173430333961733
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "bb11bdd68d27694efa4b7277208288d2be341961915c2edd53939be17db77cb8",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.5288770410697907,
+        "vetting_seconds": 1.711929832934402,
+        "review_seconds": 5.075906167039648
+      },
+      "native_alert_ranks": [
+        1.0
+      ],
+      "current_alert_ranks": [
+        1.0
+      ],
+      "signals": [
+        {
+          "identity": "TOI 1284.01",
+          "label": "negative",
+          "scorable": true,
+          "covered_events": 19.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": true,
+          "current_alert": true
+        }
+      ]
+    },
+    {
+      "tic": "297153209",
+      "cohort": "false-positive",
+      "execution": {
+        "tic": "297153209",
+        "execution_state": "child_completed",
+        "wall_seconds": 19.05561649997253
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "28bc35979417bcd5aaf1b2805df5eeddd44b22ea53b46a880d0cbbcac53010d7",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.7342690409859642,
+        "vetting_seconds": 5.354155041044578,
+        "review_seconds": 9.078194667003118
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "TOI 5954.01",
+          "label": "negative",
+          "scorable": true,
+          "covered_events": 3.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "459758530",
+      "cohort": "eb",
+      "execution": {
+        "tic": "459758530",
+        "execution_state": "child_completed",
+        "wall_seconds": 13.744317375007086
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "78a72d671d1cb5e558dbd7d125dcf257a16c88fdf44413ff56b48c0de1d6bf3c",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 4.168522791936994,
+        "vetting_seconds": 3.804803374921903,
+        "review_seconds": 4.945900000049733
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "EB 459758530:1",
+          "label": "negative",
+          "scorable": true,
+          "covered_events": 3.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "229740848",
+      "cohort": "eb",
+      "execution": {
+        "tic": "229740848",
+        "execution_state": "child_completed",
+        "wall_seconds": 14.888219417072833
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "50ad8c87c16f6f9bf7676582fbe53766b0aa3003cf58f135967771cb8a9a6ad8",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.855412375065498,
+        "vetting_seconds": 3.4452462090412155,
+        "review_seconds": 6.769774249987677
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "EB 229740848:1",
+          "label": "negative",
+          "scorable": true,
+          "covered_events": 9.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "333247721",
+      "cohort": "eb",
+      "execution": {
+        "tic": "333247721",
+        "execution_state": "child_completed",
+        "wall_seconds": 15.54323025001213
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "6f47c0d7d6a900bdd9ea2099bce26f9e0ad0b49aab58354b12697331b95904d5",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.4813706249697134,
+        "vetting_seconds": 4.166923915967345,
+        "review_seconds": 7.038135583046824
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "EB 333247721:1",
+          "label": "negative",
+          "scorable": true,
+          "covered_events": 6.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "294601335",
+      "cohort": "eb",
+      "execution": {
+        "tic": "294601335",
+        "execution_state": "child_completed",
+        "wall_seconds": 8.36813112499658
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "037a0c363b4f63b4676ac9fcc55fefaf4644e7d14998f288fa50d64ba367b6dd",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 4.112080416991375,
+        "vetting_seconds": 1.218093500006944,
+        "review_seconds": 2.1308728749863803
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "EB 294601335:1",
+          "label": "negative",
+          "scorable": true,
+          "covered_events": 2.0,
+          "eligible_coverage": true,
+          "detected": false,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "307490686",
+      "cohort": "eb",
+      "execution": {
+        "tic": "307490686",
+        "execution_state": "child_completed",
+        "wall_seconds": 8.488752166042104
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "e211e36af31e8c6497e3a5172c3713dfe4d61742dce7c5ada4a8708d9e89251e",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.6615331249777228,
+        "vetting_seconds": 2.1192509580869228,
+        "review_seconds": 1.8663522920105606
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "EB 307490686:1",
+          "label": "negative",
+          "scorable": true,
+          "covered_events": 14.0,
+          "eligible_coverage": true,
+          "detected": false,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "219016721",
+      "cohort": "eb",
+      "execution": {
+        "tic": "219016721",
+        "execution_state": "child_completed",
+        "wall_seconds": 12.786350624985062
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "51d3fb9feb1b039a8f72b5a1e170aef2214b7e7187fe78664361d8e3dfd1bd4d",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.7429317920468748,
+        "vetting_seconds": 2.390946791972965,
+        "review_seconds": 5.832878625020385
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "EB 219016721:1",
+          "label": "negative",
+          "scorable": true,
+          "covered_events": 6.0,
+          "eligible_coverage": true,
+          "detected": false,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "141622065",
+      "cohort": "eb",
+      "execution": {
+        "tic": "141622065",
+        "execution_state": "child_completed",
+        "wall_seconds": 14.56601829198189
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "477df2885c651f972487b27d45f2e70c8ef4e7c23dc529adda13e28801f98eb1",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.7608862089691684,
+        "vetting_seconds": 3.208699082955718,
+        "review_seconds": 6.717761000036262
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "EB 141622065:1",
+          "label": "negative",
+          "scorable": true,
+          "covered_events": 10.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "300141210",
+      "cohort": "eb",
+      "execution": {
+        "tic": "300141210",
+        "execution_state": "child_completed",
+        "wall_seconds": 9.951910707983188
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "0f0d03868c4e7a077f0d238f81ff85e2ff90df96d3221fbd35f5676959402ff2",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.006714125047438,
+        "vetting_seconds": 2.3225150828948244,
+        "review_seconds": 3.8071650830097497
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": [
+        {
+          "identity": "EB 300141210:1",
+          "label": "negative",
+          "scorable": true,
+          "covered_events": 12.0,
+          "eligible_coverage": true,
+          "detected": true,
+          "native_alert": false,
+          "current_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "69642644",
+      "cohort": "unlabelled",
+      "execution": {
+        "tic": "69642644",
+        "execution_state": "child_completed",
+        "wall_seconds": 9.764831167063676
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "939a0f5835d4e5bc964e442f28da80a4c31a0e13b098ed4aaea1c2becef46457",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 4.107503750012256,
+        "vetting_seconds": 2.4641746670240536,
+        "review_seconds": 2.280643582926132
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": []
+    },
+    {
+      "tic": "156885822",
+      "cohort": "unlabelled",
+      "execution": {
+        "tic": "156885822",
+        "execution_state": "child_completed",
+        "wall_seconds": 10.010098417056724
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "4200fb41c8250cbe6aa1a57c4775febce80c9aea6ce653b39cc17fa7dffa4972",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 2.8291037500603124,
+        "vetting_seconds": 1.4083385829580948,
+        "review_seconds": 4.949669708032161
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": []
+    },
+    {
+      "tic": "178155959",
+      "cohort": "unlabelled",
+      "execution": {
+        "tic": "178155959",
+        "execution_state": "child_completed",
+        "wall_seconds": 8.773144916980527
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "6958829eb0717bcb254cec892a1ccaefba71c924ad74a69e29125cb015e895a9",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 3.6415196250891313,
+        "vetting_seconds": 2.558585499995388,
+        "review_seconds": 1.6317962079774588
+      },
+      "native_alert_ranks": [],
+      "current_alert_ranks": [],
+      "signals": []
+    },
+    {
+      "tic": "178954837",
+      "cohort": "unlabelled",
+      "execution": {
+        "tic": "178954837",
+        "execution_state": "child_completed",
+        "wall_seconds": 10.485094667063095
+      },
+      "result_present": true,
+      "state": "complete",
+      "error": null,
+      "result_sha256": "59ad6548d492127e2855acbc238e1e7390299622131c16aa27a7ada28072955b",
+      "covariance_state": "complete",
+      "stage_seconds": {
+        "search_seconds": 2.905116833979264,
+        "vetting_seconds": 3.4956755000166595,
+        "review_seconds": 3.275191667024046
+      },
+      "native_alert_ranks": [
+        1.0
+      ],
+      "current_alert_ranks": [],
+      "signals": []
+    }
+  ],
+  "interpretation": "Previously evaluated stratified regression panel. Native baseline uses production eligibility with covariance annotations removed and covariance-only hypotheses excluded. Negative matches include half/double aliases. Unlabelled/unmatched alerts are not false positives. Coverage-ineligible, missing and failed hosts remain explicit. No independent accuracy or field precision claim.",
+  "positive_misses": [
+    {
+      "tic": "149349867",
+      "reference": {
+        "name": "TOI 2392.03",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 9.1696498,
+        "epoch_btjd": 2038.6137549998239,
+        "duration_hours": 4.9227951,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "detected": false,
+      "nearest_period_hypotheses": [
+        {
+          "rank": 10.0,
+          "period_days": 7.306235505081575,
+          "period_relative_error": 0.2032154264951782,
+          "epoch_error_hours": 61.27535389766502,
+          "snr": 5.198132916580272,
+          "review_alert": false
+        },
+        {
+          "rank": 12.0,
+          "period_days": 11.81169920884675,
+          "period_relative_error": 0.2881298050059393,
+          "epoch_error_hours": 105.4081958564503,
+          "snr": 5.257246514124623,
+          "review_alert": false
+        },
+        {
+          "rank": 9.0,
+          "period_days": 5.911971872408593,
+          "period_relative_error": 0.3552674309973547,
+          "epoch_error_hours": 27.155451431106606,
+          "snr": 5.5307708611914865,
+          "review_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "169556484",
+      "reference": {
+        "name": "TOI 7902.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 5.3338848,
+        "epoch_btjd": 2771.0198110002093,
+        "duration_hours": 7.4448687,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "detected": false,
+      "nearest_period_hypotheses": [
+        {
+          "rank": 6.0,
+          "period_days": 5.390878228063637,
+          "period_relative_error": 0.010685162916086455,
+          "epoch_error_hours": 3.323128802316205,
+          "snr": 5.509545027845118,
+          "review_alert": false
+        },
+        {
+          "rank": 1.0,
+          "period_days": 2.6971005809429633,
+          "period_relative_error": 0.49434592570447655,
+          "epoch_error_hours": 3.5484270302149525,
+          "snr": 4.986764246462449,
+          "review_alert": false
+        },
+        {
+          "rank": 5.0,
+          "period_days": 9.463650524493056,
+          "period_relative_error": 0.7742510157874156,
+          "epoch_error_hours": 54.559129638178945,
+          "snr": 5.787213401152255,
+          "review_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "172598832",
+      "reference": {
+        "name": "TOI 1933.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 3.2633165,
+        "epoch_btjd": 2201.975798000116,
+        "duration_hours": 5.2814337,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "detected": false,
+      "nearest_period_hypotheses": [
+        {
+          "rank": 1.0,
+          "period_days": 3.2637832153915127,
+          "period_relative_error": 0.00014301873309330304,
+          "epoch_error_hours": 10.45677721201077,
+          "snr": 18.640486790700116,
+          "review_alert": true
+        },
+        {
+          "rank": 4.0,
+          "period_days": 3.265051104746446,
+          "period_relative_error": 0.0005315465865618485,
+          "epoch_error_hours": 10.309725592433956,
+          "snr": 11.278709431781465,
+          "review_alert": true
+        },
+        {
+          "rank": 8.0,
+          "period_days": 3.2650511047732,
+          "period_relative_error": 0.0005315465947601794,
+          "epoch_error_hours": 10.309725611958989,
+          "snr": 11.278709423914032,
+          "review_alert": true
+        }
+      ]
+    },
+    {
+      "tic": "153976959",
+      "reference": {
+        "name": "TOI 1435.01",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 0.6858178,
+        "epoch_btjd": 1683.4315240001306,
+        "duration_hours": 1.3936363,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "detected": false,
+      "nearest_period_hypotheses": [
+        {
+          "rank": 1.0,
+          "period_days": 0.8477533177412695,
+          "period_relative_error": 0.2361203190428558,
+          "epoch_error_hours": 2.6948208843319548,
+          "snr": 6.848021798715027,
+          "review_alert": false
+        },
+        {
+          "rank": 2.0,
+          "period_days": 1.7973693339152124,
+          "period_relative_error": 1.6207679851925865,
+          "epoch_error_hours": 0.14482087681661815,
+          "snr": 6.2530627021524285,
+          "review_alert": false
+        },
+        {
+          "rank": 8.0,
+          "period_days": 3.3418401418825243,
+          "period_relative_error": 3.872781286636952,
+          "epoch_error_hours": 5.34698362028522,
+          "snr": 5.096616763336543,
+          "review_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "122617317",
+      "reference": {
+        "name": "TOI 4311.02",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 0.9902892,
+        "epoch_btjd": 1382.6359520000406,
+        "duration_hours": 1.3567356,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "detected": true,
+      "nearest_period_hypotheses": [
+        {
+          "rank": 1.0,
+          "period_days": 0.9900063631782716,
+          "period_relative_error": 0.00028561032648677376,
+          "epoch_error_hours": 0.020003663494951862,
+          "snr": 4.632903033526075,
+          "review_alert": false
+        },
+        {
+          "rank": 7.0,
+          "period_days": 5.0508139399290854,
+          "period_relative_error": 4.100342344366762,
+          "epoch_error_hours": 1.6491834621135246,
+          "snr": 5.738979015416872,
+          "review_alert": false
+        },
+        {
+          "rank": 8.0,
+          "period_days": 12.69732798221748,
+          "period_relative_error": 11.821838289478952,
+          "epoch_error_hours": 3.013101683447258,
+          "snr": 5.3945678843637355,
+          "review_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "417679385",
+      "reference": {
+        "name": "TOI 7856.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 0.6535255,
+        "epoch_btjd": 3313.0899240002036,
+        "duration_hours": 1.1193935,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "detected": false,
+      "nearest_period_hypotheses": [
+        {
+          "rank": 1.0,
+          "period_days": 0.8934794905603178,
+          "period_relative_error": 0.36716851991286936,
+          "epoch_error_hours": 3.3963719495536813,
+          "snr": 4.580085419080809,
+          "review_alert": false
+        },
+        {
+          "rank": 6.0,
+          "period_days": 0.8948384119800397,
+          "period_relative_error": 0.36924789006708947,
+          "epoch_error_hours": 3.498688526373839,
+          "snr": 4.640365797005207,
+          "review_alert": false
+        },
+        {
+          "rank": 4.0,
+          "period_days": 0.8980563266584447,
+          "period_relative_error": 0.37417182138791016,
+          "epoch_error_hours": 5.0197681861523185,
+          "snr": 4.820370363617976,
+          "review_alert": false
+        }
+      ]
+    },
+    {
+      "tic": "127530399",
+      "reference": {
+        "name": "TOI 822.02",
+        "label": 1,
+        "disposition": "CP",
+        "period_days": 1.0115336,
+        "epoch_btjd": 1597.5756729999557,
+        "duration_hours": 1.6201453,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "detected": false,
+      "nearest_period_hypotheses": [
+        {
+          "rank": 2.0,
+          "period_days": 7.130205748405467,
+          "period_relative_error": 6.048906480620581,
+          "epoch_error_hours": 0.6498782009166746,
+          "snr": 95.85883782995278,
+          "review_alert": true
+        },
+        {
+          "rank": 8.0,
+          "period_days": 7.133229429717018,
+          "period_relative_error": 6.051895685637153,
+          "epoch_error_hours": 0.7492448962021001,
+          "snr": 19.194759466497455,
+          "review_alert": true
+        },
+        {
+          "rank": 7.0,
+          "period_days": 7.133869374734192,
+          "period_relative_error": 6.052528333941841,
+          "epoch_error_hours": 0.7673289947106525,
+          "snr": 93.51753096931442,
+          "review_alert": null
+        }
+      ]
+    },
+    {
+      "tic": "137151335",
+      "reference": {
+        "name": "TOI 5979.01",
+        "label": 1,
+        "disposition": "KP",
+        "period_days": 4.7267257,
+        "epoch_btjd": 3332.7772220000625,
+        "duration_hours": 3.014,
+        "catalog": "NASA TOI",
+        "catalog_sha256": "86533ed7f098be090c9f7699ab79bb473d467a00c32f6fdbdb2608976cd0c012"
+      },
+      "detected": true,
+      "nearest_period_hypotheses": [
+        {
+          "rank": 9.0,
+          "period_days": 4.726148466660724,
+          "period_relative_error": 0.00012212118407395334,
+          "epoch_error_hours": 0.46718560625682315,
+          "snr": 5.562661506084737,
+          "review_alert": true
+        },
+        {
+          "rank": 5.0,
+          "period_days": 4.732913266672284,
+          "period_relative_error": 0.001309059815399083,
+          "epoch_error_hours": 0.9219848736729155,
+          "snr": 6.477686198057571,
+          "review_alert": null
+        },
+        {
+          "rank": 7.0,
+          "period_days": 4.73293728394314,
+          "period_relative_error": 0.0013141409799048986,
+          "epoch_error_hours": 0.9465479338077394,
+          "snr": 6.16263929046698,
+          "review_alert": true
+        }
+      ]
+    }
+  ],
+  "replay_bundle_sha256": "dc6b86d196c43622698494fbd80c902a7eecf14b132074508fc7d515fedc340c",
+  "replay_instructions": "Use recorded source_commit, restore runner and summary scripts from bundle, download plan FITS URLs to recorded paths and verify hashes. Run runner with plan.json in a new directory without result files. Existing archived results can be summarized without rerunning science."
+}

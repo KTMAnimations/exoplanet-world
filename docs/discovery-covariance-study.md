@@ -546,3 +546,44 @@ hashes. Reproduction requires the recorded scientific revision; neither a
 timeout nor a failed download is replaced with a more favorable host. Seven
 endpoint/integration tests pass. No new population recovery or false-alert rate
 is inferred from this pair, and no application release is changed by this pilot.
+
+### Fixed 32-host current-pipeline regression panel
+
+A [larger bounded panel](discovery-current-panel.json) selects by fixed SHA256
+order within the previously examined 648-host manifest: 12 positive hosts,
+8 FP/FA hosts, 8 published EB hosts and 4 unlabelled hosts. The plan is recorded
+before new outcomes; no host is replaced. All 32 FITS hashes matched, and all
+32 search/vetting/covariance stages completed. Four single-threaded workers
+used a 90-second per-host experimental wall limit; no timeout occurred.
+Median host wall time was 11.59 seconds and maximum 19.06 seconds.
+
+| Covered reference signals | Detected (strict match) | Native eligibility | Current eligibility |
+|---|---:|---:|---:|
+| 13 positive signals on 12 hosts | 7 | 4 | 5 |
+| 16 negative signals on 16 hosts, including aliases | 11 | 2 | 1 |
+
+Current review gained one matched positive without losing a native positive
+and removed one matched negative without adding one in this panel. All four
+unlabelled hosts had no selected alerts; they are **not** certified negatives.
+Native eligibility uses the production entry rule with covariance annotations
+removed and covariance-only hypotheses excluded, rather than conflating every
+unfinished native assessment with an alert. Strict positive matches use the
+frozen period/epoch criteria; negative matching also includes half/double aliases.
+
+Eight eligible positive references were not retained under that strict endpoint:
+six lack a strictly matching detected hypothesis, two have such a hypothesis
+but no matching selected review alert. This is not proof that all six transits
+are absent: TIC172598832 has an alerted near-matching period with an epoch
+discrepancy, and TIC137151335 has a matching covariance hypothesis whose alternate
+timing is selected for review. The receipt includes nearest-period candidates
+for each miss so reference timing, event-group representation and absent
+detection can be audited separately before changing search or score thresholds.
+
+This reused, enriched regression panel does not supply independent accuracy,
+field precision or a complete-roster result. Its main finding is that the
+remaining positive misses require detection/timing analysis, not just more
+source-location filtering. The [1.6 MB replay bundle](discovery-current-panel-replay.tar.gz)
+contains all outcomes, plan, execution/download receipts and grading scripts;
+approximately 63 MB of FITS inputs remain referenced by public URLs and hashes.
+Three grading tests cover covariance/native separation, negative aliases,
+positive alias exclusion, unknown labels and incomplete observational coverage.
