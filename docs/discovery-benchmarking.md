@@ -225,6 +225,25 @@ in `discovery-trapezoid-scaling-replay.tar.gz`, summarized in
 `discovery-trapezoid-scaling.json`. Each arm retained the 90-second cap and
 removed its downloaded cache. No application thresholds or code were changed.
 
+A final 19.98-second profile diagnostic held the true epoch fixed and fitted
+the nuisance parameters from four ingress starts, then released the epoch from
+each successful fit. All other trial definitions remained fixed. At the
+exploratory delta-chi-square-one cutoff, nominal truth membership was 7/32
+unresolved and 10/32 resolved. One unresolved trial had an inconsistent negative
+profile delta (the constrained objective beat the supposedly free minimum);
+excluding it leaves **6/32** and **10/32** consistent truth memberships. Each
+regime also had one unavailable profile, retained in its denominator. Four
+unresolved constrained fits were worse than the known injected objective,
+showing that nuisance optimization remains a limitation.
+
+This specific multistart/profile implementation and cutoff are rejected for
+activation. These results are not a universal rejection of profile likelihood:
+the nonregular model, nuisance optimization and interval calibration remain
+unresolved. The test uses known truth only to evaluate interval membership,
+never to claim blind transit recovery. `discovery-trapezoid-profile.json` and
+its replay archive retain all trials and these failure counts. No application
+change was made; experimental exposure integration remains disabled.
+
 `benchmark-discovery-controls.py` selects a separate background cohort before
 looking at flux. These TOI-unreported stars are not certified nonplanets. Their
 alert counts measure review workload, not population specificity or the expected

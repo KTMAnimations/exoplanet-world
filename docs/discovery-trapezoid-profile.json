@@ -1,0 +1,55 @@
+{
+  "scope": "Conditional development simulation at one real timestamp/error pattern; no population accuracy or universal conclusion about profile likelihood.",
+  "execution": {
+    "state": "completed",
+    "wall_seconds": 19.97552600002382,
+    "wall_limit_seconds": 90
+  },
+  "plan": {
+    "scope": "Bounded synthetic uncertainty check; conditional on observed sampling/errors.\n\nThis is not real-star validation: independent Gaussian noise, model-correct\ninjections, and the already-selected target window are deliberately optimistic.\n",
+    "seed": 712701,
+    "trials_per_regime": 32,
+    "signed_residual": true,
+    "center_time": true,
+    "solver": "leastsq",
+    "profile_epoch": true,
+    "truth": {
+      "per": 3.3719242518285535,
+      "epo": 3436.4840494229884,
+      "dep": 0.0033790338524957164,
+      "qtran": 0.04554394169124171,
+      "qin": 0.00010579192018897454,
+      "zpt": 1.000358631310959
+    },
+    "exposure_days": 0.0023148148148148147,
+    "input_sha256": {
+      "mast:HLSP/qlp/s0078/0000/0002/5641/8577/hlsp_qlp_tess_ffi_s0078-0000000256418577_tess_v02_llc.fits": "2d5e56cc08efb1c53c6e6a3b5558f309c53cf38042eb31af11bcf0315a2654a4"
+    },
+    "fit_window_samples": 1208,
+    "observed_photometry_sha256": "d31fddfc155d47bc2acdcc456feb4325cbc7145700acd28676f73ffb37dceb78",
+    "runner_sha256": "12fb13ecf0cf52e318f49ac963409e2be21c910edc19a289e63539f3aa35eedc",
+    "model_sha256": "4450a4d05a94bb8ba442c2029275c1d51a34d617aebbda4ffec7314a5d3c7f32"
+  },
+  "regimes": {
+    "unresolved": {
+      "planned_trials": 32,
+      "profile_available": 31,
+      "inconsistent_negative_delta": 1,
+      "nominal_delta1_truth_membership": 7,
+      "consistent_delta1_truth_membership": 6,
+      "fixed_fit_worse_than_known_true_parameters": 4,
+      "free_objective_improved_by_more_than_one": 1
+    },
+    "resolved": {
+      "planned_trials": 32,
+      "profile_available": 31,
+      "inconsistent_negative_delta": 0,
+      "nominal_delta1_truth_membership": 10,
+      "consistent_delta1_truth_membership": 10,
+      "fixed_fit_worse_than_known_true_parameters": 0,
+      "free_objective_improved_by_more_than_one": 0
+    }
+  },
+  "trials_sha256": "74c53ede692d51603ecbd8e76ade5151faa25aeec4d7ac89e8891d9ddfb8d75d",
+  "decision": "Reject activation. The fixed multi-start nuisance fit and uncalibrated delta-chi-square-one cutoff do not supply adequate interval coverage; one negative delta also violates nested objective ordering. Do not count unavailable or inconsistent profiles as successful intervals."
+}

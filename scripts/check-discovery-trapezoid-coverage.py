@@ -51,6 +51,7 @@ def child(output):
                'signed_residual': os.environ.get('EXOPLANET_EXPERIMENT_SIGNED_RESIDUAL') == '1',
                'center_time': os.environ.get('EXOPLANET_EXPERIMENT_CENTER_TIME') == '1',
                'solver': os.environ.get('EXOPLANET_EXPERIMENT_SOLVER', 'leastsq'),
+               'profile_epoch': os.environ.get('EXOPLANET_EXPERIMENT_PROFILE_EPOCH') == '1',
                'truth': truth, 'exposure_days': exposure, 'input_sha256': host['input_sha256'],
                'fit_window_samples': int(tlc.fit_tran.sum()),
                'observed_photometry_sha256': hashlib.sha256(np.column_stack([tlc.time, tlc.flux, tlc.flux_err]).tobytes()).hexdigest(),
@@ -97,6 +98,38 @@ def child(output):
                     fit_model = TrapezoidModel(**fitted_values)
                     fitted_flux = integrated(fit_model.params, tlc.time[mask], exposure)
                     record['fitted_chisqr'] = float(np.sum(((synthetic.flux[mask] - fitted_flux) / synthetic.flux_err[mask])**2))
+                    if receipt['profile_epoch']:
+                        from lmfit import minimize
+                        # Fixed true epoch is used only to test interval coverage.
+                        # This is not a blind optimizer or an alert decision.
+                        fixed, released = [], []
+                        for ingress_start in (fitted_values['qin'], .1, .25, .4):
+                            params = TrapezoidModel(**{**fitted_values, 'epo': values['epo']-origin,
+                                                      'qin': ingress_start}).params
+                            params['per'].set(min=.9*tlc.per, max=1.1*tlc.per)
+                            params['epo'].set(vary=False)
+                            args = (synthetic.time[mask], synthetic.flux[mask], synthetic.flux_err[mask])
+                            fit = minimize(model.residual, params, args=args, method='least_squares',
+                                           x_scale='jac', max_nfev=300)
+                            if fit.success and np.isfinite(fit.chisqr):
+                                fixed.append(float(fit.chisqr))
+                                params = fit.params.copy()
+                                params['epo'].set(vary=True, min=tlc.epo-origin-.1*tlc.per,
+                                                  max=tlc.epo-origin+.1*tlc.per)
+                                free = minimize(model.residual, params, args=args, method='least_squares',
+                                                x_scale='jac', max_nfev=300)
+                                if free.success and np.isfinite(free.chisqr):
+                                    released.append(float(free.chisqr))
+                        if fixed:
+                            minimum = min([record['fitted_chisqr'], *released])
+                            delta = min(fixed) - minimum
+                            record['epoch_profile'] = {'fixed_successes': len(fixed),
+                                'released_successes': len(released), 'fixed_chisqr': min(fixed),
+                                'free_chisqr': minimum, 'delta_chisqr': delta,
+                                'truth_in_delta1_set': bool(delta <= 1),
+                                'improvement_over_original_chisqr': record['fitted_chisqr']-minimum}
+                        else:
+                            record['epoch_profile'] = {'state': 'unavailable'}
                 stream.write(json.dumps(reports.json_numbers(record), allow_nan=False) + '\n'); stream.flush()
 
 
