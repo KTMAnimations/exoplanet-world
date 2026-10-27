@@ -490,3 +490,30 @@ The comparison took 24.05 seconds including new camera calibration downloads;
 the three TPF downloads occupied approximately 143 MB, within the local budget.
 The [replay bundle](discovery-prf-positive-replay.tar.gz) includes exact script
 and input/timing manifests. Large FITS inputs remain at the recorded public URLs.
+
+### Current-survey versus historical roster benchmark endpoints
+
+The historical full-roster catalog harness ran native search and LEO vetting;
+it did not execute the deployed covariance review stage. Its historical
+non-concern count must not be presented as current-survey accuracy.
+`scripts/benchmark-discovery-catalog.py` now has explicit `--review-policy native`
+(the default, preserving historical scientific semantics) and
+`--review-policy current-survey`. New run descriptors use schema 3 and cannot
+resume under an older descriptor or a different policy with the same name.
+
+Current-survey mode invokes production covariance review after native vetting,
+with the same shared-survey qualification flags. It scores the selected timing
+hypotheses through production investigation eligibility, with catalog identities
+withheld during search and review. It retains covariance stage metadata,
+including out-of-domain/failure states, stage runtime, and fingerprints of the
+covariance Python files and frozen model JSON. This endpoint remains entry into
+investigation, not source validation or a planet-classification probability.
+Missing stellar inputs, unsuccessful searches and pre-filter coverage remain in
+the existing per-host records; no new result has been inferred from old counts.
+
+Seven targeted tests cover native compatibility, model promotions/rejections,
+incomplete checks, mode validation, qualification flags, and actual host-runner
+ordering/recording before scoring. The next bounded current-pipeline run must
+use a new experiment name. A `sealed-test` string by itself does not establish
+independence after prior reuse; historical host exposure must be audited before
+claiming a fresh independent validation cohort.

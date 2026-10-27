@@ -28,6 +28,26 @@ SEARCH = {'period_min': .5, 'period_max': 15., 'trend_days': 2., 'mask_known': F
 ROOT = Path(__file__).resolve().parent.parent
 _CAPACITY_CHECK = {}
 _RUN_NAME = 'baseline'
+_REVIEW_POLICY = 'native'
+
+
+def apply_review_policy(result, curves, options, policy):
+    if policy == 'current-survey':
+        from app.discovery.covariance.pipeline import apply
+        apply(result, curves, {**options, 'survey': True, 'shared': True})
+    elif policy != 'native':
+        raise ValueError('Unknown benchmark review policy')
+
+
+def retained_for_review(result, candidate, policy):
+    if policy == 'native':
+        return candidate.get('vetting', {}).get('status') != 'concern'
+    if policy != 'current-survey':
+        raise ValueError('Unknown benchmark review policy')
+    from app.discovery.investigations import eligible
+    from app.discovery.timing_refinement import selected_candidates
+    selected = selected_candidates(result.get('candidates', []))
+    return any(c['rank'] == candidate['rank'] for c in selected) and eligible(result, candidate)
 
 
 class BenchmarkTimeout(BaseException):
@@ -192,9 +212,10 @@ def download(root, item):
     return {'path': str(destination), 'sha256': digest(destination.read_bytes()), 'product': item}
 
 
-def initialize(source, root, name='baseline'):
-    global _RUN_NAME
+def initialize(source, root, name='baseline', review_policy='native'):
+    global _RUN_NAME, _REVIEW_POLICY
     _RUN_NAME = name
+    _REVIEW_POLICY = review_policy
     if hasattr(os, 'nice'):
         os.nice(5)
     os.environ.update(OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', MKL_NUM_THREADS='1', NUMEXPR_NUM_THREADS='1',
@@ -212,7 +233,7 @@ def run_host(host, root):
     folder.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     options = {**SEARCH, 'reference_sectors': host['selected_sectors'][-1:], 'star': host['star']}
-    record = {**host, 'search_options': options, 'state': 'unavailable', 'scores': [],
+    record = {**host, 'search_options': options, 'state': 'unavailable', 'scores': [], 'review_policy': _REVIEW_POLICY,
               'harness_sha256':digest(Path(__file__).read_bytes())}
     budget = start_budget()
     try:
@@ -251,6 +272,10 @@ def run_host(host, root):
         stage = time.monotonic()
         reports.build_reports(folder, result, render=False, data=data)
         record['vetting_seconds'] = time.monotonic() - stage
+        stage = time.monotonic()
+        apply_review_policy(result, curves, options, _REVIEW_POLICY)
+        record['review_seconds'] = time.monotonic() - stage
+        record['covariance_review'] = result.get('covariance_review')
         record.update(state='complete', candidates=result['candidates'], searched_period_days=result['searched_period_days'],
                       initial_coverage=result.get('initial_coverage'), analysis_lanes=result.get('analysis_lanes'),
                       reference_covered_sectors=result.get('reference_covered_sectors'),
@@ -270,7 +295,7 @@ def run_host(host, root):
                     aliases.append(candidate['rank'])
             score.update(recovered=bool(matches), matched_ranks=[candidate['rank'] for candidate in matches], aliases=aliases,
                 flux_clear=any(candidate.get('vetting', {}).get('status') == 'clear' for candidate in matches),
-                retained_for_review=any(candidate.get('vetting', {}).get('status') != 'concern' for candidate in matches),
+                retained_for_review=any(retained_for_review(result, candidate, _REVIEW_POLICY) for candidate in matches),
                 flux_statuses=[candidate.get('vetting', {}).get('status') for candidate in matches])
     except (Exception, BenchmarkTimeout) as error:
         record.update(state='failed', error=type(error).__name__ + ': ' + str(error))
@@ -291,16 +316,24 @@ def main():
     parser.add_argument('--workers', type=int, default=4)
     parser.add_argument('--prepare-only', action='store_true')
     parser.add_argument('--name', default='baseline', help='Separate outputs for fixed source/coverage experiments')
+    parser.add_argument('--review-policy', choices=['native', 'current-survey'], default='native',
+                        help='Preserve historical native endpoint, or include deployed covariance review and investigation eligibility. Neither mode performs pixel validation.')
     args = parser.parse_args()
     args.root.mkdir(parents=True, exist_ok=True)
-    initialize(args.source, args.root, args.name)
+    initialize(args.source, args.root, args.name, args.review_policy)
     hosts = choose(roster(args.root), args.limit, args.partition)
     hosts = prepare(args.root, hosts, args.sectors)
     if not args.name.replace('-', '').replace('_', '').isalnum():
         parser.error('Use a simple experiment name.')
     write(args.root / (args.name + '-hosts.json'), hosts)
     scientific_files = {path.name: digest(path.read_bytes()) for path in sorted((args.source / 'services/worker/app/discovery').glob('*.py'))}
-    descriptor = {'schema': 2, 'source_files': scientific_files, 'search': SEARCH,
+    if args.review_policy == 'current-survey':
+        base = args.source / 'services/worker/app/discovery'
+        for path in sorted((base / 'covariance').glob('*')):
+            if path.suffix in {'.py', '.json'}:
+                scientific_files[path.relative_to(base).as_posix()] = digest(path.read_bytes())
+    descriptor = {'schema': 3, 'source_files': scientific_files, 'search': SEARCH, 'review_policy': args.review_policy,
+                  'endpoint': 'Matched-signal investigation eligibility with catalog identities withheld; not final planet classification' if args.review_policy == 'current-survey' else 'Historical native non-concern endpoint',
                   'reference_policy': 'Latest selected sector, matching the automatic survey seed; remaining selected sectors are supplemental.',
                   'harness_sha256': digest(Path(__file__).read_bytes()),
                   'per_target_budget': {'cpu_seconds':900,'wall_seconds':1200},
@@ -322,7 +355,7 @@ def main():
     context = multiprocessing.get_context('spawn')
     remaining = [host for host in hosts if host['tic'] not in done]
     with context.Pool(processes=args.workers, initializer=initialize,
-                      initargs=(args.source, args.root, args.name), maxtasksperchild=8) as pool, output.open('a') as stream:
+                      initargs=(args.source, args.root, args.name, args.review_policy), maxtasksperchild=8) as pool, output.open('a') as stream:
         for record in pool.imap_unordered(partial(run_host, root=args.root), remaining, chunksize=1):
             stream.write(json.dumps(record, allow_nan=False) + '\n'); stream.flush()
             print(record['tic'], record['state'], round(record['seconds'], 2), flush=True)
