@@ -9,6 +9,7 @@ import { parseCurve, type CurveState } from "@/lib/review-curve";
 import type { Investigation } from "@/lib/investigations";
 import { FieldGuide, FieldGuideButton, useFieldGuide } from "./field-guide";
 import { CatalogLine, CurvePlots } from "./second-look-review";
+import { rememberReview } from "@/lib/review-url";
 import styles from "./discovery.module.css";
 import local from "./second-look.module.css";
 
@@ -86,6 +87,9 @@ export function SurveyReview({ initial, start, onExit }: { initial: SurveyRow[];
   useEffect(() => { known.current = curves; }, [curves]);
   const current = queue[index] ?? null;
   const following = queue[index + 1] ?? null;
+  const currentKey = current ? surveyKey(current) : null;
+  useEffect(() => { rememberReview(currentKey); }, [currentKey]);
+  useEffect(() => () => rememberReview(null), []);
 
   // The current curve and the next one build while the reviewer looks.
   useEffect(() => {

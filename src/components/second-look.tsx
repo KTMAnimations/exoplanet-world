@@ -7,6 +7,7 @@ import { secondLookDepth, secondLookReasons, secondLookValidation, type SecondLo
 import styles from "./discovery.module.css";
 import local from "./second-look.module.css";
 import { SecondLookReview, SpocStatistics, showResults, signalName } from "./second-look-review";
+import { reviewParam, rememberReview } from "@/lib/review-url";
 
 type Review = "open" | "investigated" | "dismissed";
 const reviews: [Review, string][] = [["open", "To review"], ["investigated", "Investigated"], ["dismissed", "Dismissed"]];
@@ -50,6 +51,16 @@ export function SecondLook() {
     const initial = window.setTimeout(() => void loadPage(), 0);
     return () => window.clearTimeout(initial);
   }, [ready, loadPage]);
+  // A reload during review reopens the same signal; the queue continues after it.
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (!ready || resumed.current) return;
+    resumed.current = true;
+    const id = reviewParam();
+    if (!id) return;
+    api<SecondLookSignal>(`second-look/signals/${id}`).then(item => { setItems([item]); setHasMore(true); setReviewing(0); })
+      .catch(() => rememberReview(null));
+  }, [ready]);
 
   const refresh = async () => {
     setBusy("refresh");

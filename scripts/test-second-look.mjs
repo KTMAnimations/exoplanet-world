@@ -1,3 +1,4 @@
+import * as reviewUrlLib from "../src/lib/review-url.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -22,7 +23,7 @@ function load(file, extra = {}) {
     "next/link": { __esModule: true, default: ({ href, children, ...props }) => React.createElement("a", { href, ...props }, children) },
     "@/lib/discovery-client": { discoveryApi: async () => { throw new Error("no network in tests"); }, discoveryErrorText: String },
     "@/lib/second-look": { secondLookDepth, secondLookFlag, secondLookFlags, secondLookValidation, variableText, secondLookReasons: { "eclipsing-binary": "Eclipsing binary", systematics: "Systematics", other: "Other" } },
-    "@/lib/review-curve": curveLib,
+    "@/lib/review-curve": curveLib, "@/lib/review-url": reviewUrlLib,
     "./discovery.module.css": { __esModule: true, default: classes }, "./second-look.module.css": { __esModule: true, default: classes },
     "./field-guide.module.css": { __esModule: true, default: classes },
     "./field-guide": { FieldGuide: () => null, FieldGuideButton: () => null, useFieldGuide: () => [false, () => {}] },

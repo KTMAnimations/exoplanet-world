@@ -37,6 +37,17 @@ class SchedulerTests(unittest.TestCase):
         self.assertTrue(repairs[0]['data']['covariance_only'])
         self.assertEqual(len(ledger.jobs(operation='search', state='queued')), 8)
 
+    def test_server_runs_details_rebuilds_no_paired_computer_claimed(self):
+        parent = self.job(state='complete')
+        waiting = self.job(local_only=True, cache_rebuild_of=parent['id'])
+        self.assertIsNone(ledger.claim('server'), 'A paired computer gets the first chance')
+        stale = self.job(local_only=True, cache_rebuild_of=parent['id'], created_at=time.time() - ledger.LOCAL_GRACE_SECONDS - 5)
+        claimed = ledger.claim('server')
+        self.assertEqual(claimed['id'], stale['id'])
+        self.assertIsNone(ledger.claim('server-2'), f"{waiting['id']} is still within its grace")
+        plain = self.job(local_only=True, created_at=time.time() - ledger.LOCAL_GRACE_SECONDS - 5)
+        self.assertIsNone(ledger.claim('server-3'), f"{plain['id']}: other local-only work stays with paired computers")
+
     def test_full_hard_queue_still_blocks_maintenance_admission(self):
         self.manager.worker_count = 1
         for i in range(12): self.job(tic=str(1000+i), local_only=True)

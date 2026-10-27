@@ -223,8 +223,10 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
     @api.get('/investigations/{investigation_id}')
     def investigation(owner: UUID, investigation_id: UUID):
         from .investigations import public_record, read
+        from .survey import enabled
         with manager.lock:
-            return execute(lambda: public_record(manager, owner, read(owner, investigation_id), detail=True))
+            # The detail view no longer fetches the list just to learn whether processing runs.
+            return execute(lambda: {**public_record(manager, owner, read(owner, investigation_id), detail=True), 'enabled': enabled()})
 
     @api.post('/investigations/{investigation_id}')
     def retry_investigation(owner: UUID, investigation_id: UUID):

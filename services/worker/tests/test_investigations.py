@@ -858,5 +858,53 @@ with tempfile.TemporaryDirectory() as tmp:
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
+
+class ViewerTests(unittest.TestCase):
+    def test_detail_keeps_only_what_the_page_draws_for_this_signal(self):
+        result = {'tic': '123', 'source_checks': {'signals': ['large'] * 1000}, 'curve': [[0, 1]] * 1000,
+                  'candidates': [{'rank': 1, 'figures': [{'file': 'fold-1.png'}], 'folded': [[0, 1]] * 500},
+                                 {'rank': 2, 'figures': [{'file': 'fold-2.png'}]}],
+                  'followup': {'joint': {'signals': [{'rank': 2, 'figure': {'file': 'joint-2.png'}, 'samples': [1] * 500}]}}}
+        self.assertEqual(inv.viewer_result(result, 2), {'tic': '123', 'candidates': [{'rank': 2, 'figures': [{'file': 'fold-2.png'}]}],
+                                                       'followup': {'joint': {'signals': [{'rank': 2, 'figure': {'file': 'joint-2.png'}}]}}})
+        self.assertEqual(inv.viewer_result(result, 1), {'tic': '123', 'candidates': [{'rank': 1, 'figures': [{'file': 'fold-1.png'}]}]})
+
+
+class CutoutTests(unittest.TestCase):
+    def cutout(self, folder, legacy):
+        """A TESScut-shaped file built from a retained sector-107 cutout's recorded values."""
+        from astropy.io import fits
+        import numpy as np
+        primary = fits.PrimaryHDU()
+        primary.header.update(SECTOR=107, CAMERA=4, CCD=4)
+        flux = fits.Column(name='FLUX', format='441E', dim='(21,21)', array=np.ones((2, 21, 21), dtype=np.float32))
+        table = fits.BinTableHDU.from_columns([fits.Column(name='TIME', format='D', array=[3500., 3500.1]), flux], name='PIXELS')
+        aperture = fits.ImageHDU(np.ones((21, 21), dtype=np.int32), name='APERTURE')
+        aperture.header.update(CRPIX1=10.993508632053, CRPIX2=11.00320167856, CRVAL1=89.46221945549, CRVAL2=-11.41966969772)
+        if legacy:
+            table.header.update({'1CRV4P': 1831, '2CRV4P': 751})
+        path = Path(folder) / ('legacy.fits.gz' if legacy else 'sector-107.fits.gz')
+        fits.HDUList([primary, table, aperture]).writeto(path)
+        return path
+
+    def test_astrocut_1_cutouts_get_the_recorded_legacy_wcs_and_corner(self):
+        from astropy.io import fits
+        from app.discovery.investigation_science import legacy_cutout
+        with tempfile.TemporaryDirectory() as folder:
+            path = self.cutout(folder, legacy=False)
+            original = path.read_bytes()
+            with legacy_cutout(str(path)) as readable:
+                self.assertNotEqual(readable, str(path))
+                with fits.open(readable) as hdus:
+                    header = hdus[1].header
+                    self.assertEqual((header['1CRV4P'], header['2CRV4P']), (1831, 751), 'The corner TESScut recorded for this cutout')
+                    self.assertAlmostEqual(header['1CRPX4'], 10.993508632053)
+                    self.assertAlmostEqual(header['2CRVL4'], -11.41966969772)
+            self.assertFalse(Path(readable).exists(), 'The working copy is temporary')
+            self.assertEqual(path.read_bytes(), original, 'The retained download is unchanged')
+            legacy = self.cutout(folder, legacy=True)
+            with legacy_cutout(str(legacy)) as readable:
+                self.assertEqual(readable, str(legacy), 'Files TESScut already describes are read as they are')
+
 if __name__ == '__main__':
     unittest.main()

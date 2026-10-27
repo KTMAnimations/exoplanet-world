@@ -1,3 +1,4 @@
+import * as reviewUrlLib from "../src/lib/review-url.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -17,7 +18,7 @@ function load() {
   const classes = new Proxy({}, { get: (_, name) => String(name) });
   const mocks = {
     react: React, "react/jsx-runtime": require("react/jsx-runtime"), "lucide-react": require("lucide-react"),
-    "@/lib/discovery-client": { discoveryApi: async () => { throw new Error("no network in tests"); }, discoveryErrorText: String },
+    "@/lib/review-url": reviewUrlLib, "@/lib/discovery-client": { discoveryApi: async () => { throw new Error("no network in tests"); }, discoveryErrorText: String },
     "@/lib/second-look": { secondLookDepth }, "@/lib/toi-followup": followup, "@/lib/hunt": hunt,
     "./second-look-review": { Fold: ({ title }) => React.createElement("figure", null, React.createElement("figcaption", null, title)), useCanvas: () => [{ current: null }, null] },
     "./discovery.module.css": { __esModule: true, default: classes }, "./second-look.module.css": { __esModule: true, default: classes },

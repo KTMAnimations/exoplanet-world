@@ -1,3 +1,4 @@
+import * as reviewUrlLib from "../src/lib/review-url.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -19,7 +20,7 @@ function load(calls = []) {
     react: React, "react/jsx-runtime": require("react/jsx-runtime"), "lucide-react": require("lucide-react"),
     "next/link": { __esModule: true, default: ({ href, children, ...props }) => React.createElement("a", { href, ...props }, children) },
     "@/lib/discovery-client": { discoveryApi: async (path, method = "GET", data) => { calls.push({ path, method, data }); return path === "investigations" ? { id: "inv-1" } : {}; }, discoveryErrorText: String },
-    "@/lib/discovery": discoveryLib, "@/lib/second-look": secondLookLib, "@/lib/review-curve": curveLib, "@/lib/investigations": {},
+    "@/lib/discovery": discoveryLib, "@/lib/second-look": secondLookLib, "@/lib/review-curve": curveLib, "@/lib/review-url": reviewUrlLib, "@/lib/investigations": {},
     "./field-guide": { FieldGuide: () => null, FieldGuideButton: () => null, useFieldGuide: () => [false, () => {}] },
     "./second-look-review": { CurvePlots: () => React.createElement("div", null, "panels"), CatalogLine: () => React.createElement("p", null, "catalogued") },
     "./discovery.module.css": { __esModule: true, default: classes }, "./second-look.module.css": { __esModule: true, default: classes },

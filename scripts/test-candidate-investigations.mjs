@@ -132,8 +132,8 @@ test('confirmed removal updates only its state count and is idempotent', async (
   const body = source.slice(source.indexOf('  const load = useCallback'), source.indexOf('  useEffect(() => {', source.indexOf('  const load = useCallback')));
   let calls = 0, resolve, applied = 0;
   const pending = new Promise(done => { resolve = done; });
-  const context = { mutating: { current: true }, requestId: { current: 0 }, page: 1, group: 'all', scope: 'mine', id: undefined,
-    useCallback: fn => fn, URLSearchParams, discoveryApi: async () => { calls++; return pending; },
+  const context = { mutating: { current: true }, requestId: { current: 0 }, shown: { current: '' }, selected: null, page: 1, group: 'all', scope: 'mine', id: undefined,
+    useCallback: fn => fn, useRef: current => ({ current }), URLSearchParams, JSON, discoveryApi: async () => { calls++; return pending; },
     setData: () => { applied++; }, setSelected() {}, setError() {}, discoveryErrorText: error => error.message };
   vm.createContext(context);
   vm.runInContext(ts.transpileModule(body + '\nglobalThis.load = load;', {}).outputText, context);
@@ -143,4 +143,8 @@ test('confirmed removal updates only its state count and is idempotent', async (
   context.mutating.current = true; context.requestId.current++;
   resolve({ items: [{ id: observation }] }); await old;
   assert.equal(applied, 0, 'A pre-delete response cannot restore the row');
+  context.mutating.current = false;
+  context.discoveryApi = async () => ({ items: [{ id: observation }] });
+  await context.load(); await context.load();
+  assert.equal(applied, 1, 'An unchanged response is not rendered again');
 });

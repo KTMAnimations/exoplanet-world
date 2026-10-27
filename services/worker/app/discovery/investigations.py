@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import copy
 import json
 import logging
 import math
@@ -156,17 +155,19 @@ def public_record(manager, owner, record, detail=False):
         ):
             record['wait_reason'] = 'worker'
     if detail and job:
-        # The investigation viewer needs figures and summaries, not the full
-        # cadence/periodogram arrays on every status poll. Exports retain them.
-        job = copy.deepcopy({key: job[key] for key in ('id', 'investigation', 'results') if key in job})
-        for result in job.get('results', []):
-            for key in ('curve', 'periodogram'):
-                result.pop(key, None)
-            for candidate in result.get('candidates', []):
-                for key in ('folded', 'events'):
-                    candidate.pop(key, None)
-        record['job'] = job
+        # The viewer shows this signal's figures and the investigation report.
+        # Source checks, other candidates and arrays stay in the export.
+        record['job'] = {key: job[key] for key in ('id', 'investigation') if key in job}
+        record['job']['results'] = [viewer_result(result, record['rank']) for result in job.get('results', []) if str(result.get('tic')) == str(record['tic'])]
     return record
+
+
+def viewer_result(result, rank):
+    """One result reduced to what the investigation page draws for one signal."""
+    candidates = [{'rank': c['rank'], 'figures': c.get('figures', [])} for c in result.get('candidates', []) if c.get('rank') == rank]
+    signals = [{'rank': s['rank'], 'figure': s.get('figure')} for s in ((result.get('followup') or {}).get('joint') or {}).get('signals', [])
+               if s.get('rank') == rank]
+    return {'tic': result.get('tic'), 'candidates': candidates, **({'followup': {'joint': {'signals': signals}}} if signals else {})}
 
 
 GROUPS = {'ready': {'ready'}, 'followup': {'needs_followup'}, 'active': ACTIVE, 'known': {'reported'}}

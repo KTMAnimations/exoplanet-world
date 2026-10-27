@@ -298,6 +298,29 @@ TESS timing corrections, nonfinite centroids or unavailable inputs cannot pass.
 A passing offset test does not rule out unresolved blends. There is no
 survey-calibrated source probability or completeness claim.
 
+TESScut cutouts from astrocut 1.x put the cutout WCS only on the APERTURE extension
+and omit the CCD corner that transit-diffImage reads from `1CRPX4`, `1CRVL4` and
+`1CRV4P`. Without them every source check failed with "Keyword '1CRPX4' not found"
+(111 retained inputs). `legacy_cutout` reads from a temporary copy with those
+keywords restored; the retained download is unchanged.
+- The corner is tess-point's CCD position of the WCS reference, rounded. This
+  recovered the recorded corner in all 218 retained astrocut 0.11 cutouts (largest
+  error 0.39 px).
+- Legacy and new cutouts of the same target and sector have identical pixel arrays.
+- On sector 96, TOI-191.01, a known planet, passes with a 1.1″ offset.
+
+`INVESTIGATION_VERSION` 10 reassesses earlier reports once with the corrected check.
+
+Details rebuilds (`cache_rebuild_of`, `local_only`) prefer paired computers. If none
+claims one within `LOCAL_GRACE_SECONDS` (15 min), the server runs it. Without this,
+eight rebuilds queued on 26 Oct never ran, which stalled the survey and 523 automatic
+investigations waiting on `DetailsPending`.
+
+The supervisor runs investigation maintenance every 5 s, not every second. The detail
+endpoint returns only the signal's figures and the report (`viewer_result`) plus the
+processing switch. The page polls a detail view only while it is active, and the list
+every 10 s; an unchanged response is not re-rendered.
+
 Plots come from LEO-Vetter `plot_diffimages`; its unused second subplot row is
 removed for a single sector. Export includes the original photometry, package
 plots, source/check reports, cutouts and PRF input hashes, image arrays and star

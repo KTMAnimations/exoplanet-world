@@ -26,6 +26,8 @@ export type Investigation = {
   state: InvestigationState; message: string; progress: number; catalog_class: string; updated_at: number; retry_at?: number; pause_reason?: string;
   wait_reason?: "retry" | "observations" | "worker" | "storage";
   history: { job_id: string; at: number }[]; job?: DiscoveryJob & { investigation?: InvestigationReport };
+  /** Detail responses say whether processing runs, so the detail view needs no list request. */
+  enabled?: boolean;
 };
 export type InvestigationCandidate = { name: string; tic: string; disposition: string; period_days: number | null; duration_hours: number | null; missing: string[] };
 export type InvestigationGroup = "ready" | "followup" | "active" | "known";

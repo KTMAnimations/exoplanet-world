@@ -6,6 +6,7 @@ import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/disc
 import { secondLookDepth, secondLookFlag, secondLookFlags, secondLookReasons, variableText, type SecondLookSignal } from "@/lib/second-look";
 import { foldPlot, foldRange, parseCurve, sectorList, sigma, timelinePlot, type CurveBin, type CurveState, type Frame, type ReviewCurve, type TimelineCurve } from "@/lib/review-curve";
 import { FieldGuide, FieldGuideButton, useFieldGuide } from "./field-guide";
+import { rememberReview } from "@/lib/review-url";
 import styles from "./discovery.module.css";
 import local from "./second-look.module.css";
 
@@ -53,6 +54,8 @@ export function SecondLookReview({ initial, start, hasMore, tag, hidden, rules, 
   useEffect(() => { known.current = curves; }, [curves]);
   const current = queue[index] ?? null;
   const following = queue[index + 1] ?? null;
+  useEffect(() => { rememberReview(current?.id ?? null); }, [current?.id]);
+  useEffect(() => () => rememberReview(null), []);
 
   useEffect(() => {
     if (!more || fetching.current || !queue.length || index < queue.length - 3) return;

@@ -1,6 +1,6 @@
 "use client";
 import { DiscoveryComputers } from "./discovery-computers";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Download, LockKeyhole, Play, Pause, LoaderCircle, Bookmark } from "lucide-react";
@@ -17,6 +17,7 @@ import { SecondLook } from "./second-look";
 import { ToiFollowup } from "./toi-followup";
 import { Hunt } from "./hunt-review";
 import { decideSurvey, StartReview, SurveyReview, SurveyTable, surveyKey, type SurveyRow } from "./survey-review";
+import { reviewParam, rememberReview } from "@/lib/review-url";
 import { showResults } from "./second-look-review";
 import local from "./second-look.module.css";
 
@@ -36,7 +37,7 @@ export function DiscoveryWorkspace({ userId, accountLoading, onSignIn }: { userI
   }, 0); return () => window.clearTimeout(timer); }, []);
   const remember = (key: string, value: string) => { const url = new URL(window.location.href); url.searchParams.set(key, value); window.history.replaceState(null, "", url); };
   const changeSource = (next: "tess" | "rubin") => { setSource(next); remember("source", next); };
-  const changeTessView = (next: TessView) => { setTessView(next); remember("tess", next); };
+  const changeTessView = (next: TessView) => { setTessView(next); remember("tess", next); rememberReview(null); rememberReview(null, "group"); };
   return <div className={`product-page ${styles.page}`}>
     <header className={`page-head ${styles.pageHead}`}><div><h1>Discover</h1></div></header>
     {!discoveryId && <div className="record-tabs" aria-label="Discovery data source"><button className={source === "tess" ? "active" : ""} aria-pressed={source === "tess"} onClick={() => changeSource("tess")}>TESS</button><button className={source === "rubin" ? "active" : ""} aria-pressed={source === "rubin"} onClick={() => changeSource("rubin")}>Rubin</button></div>}
@@ -77,7 +78,10 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(1);
-  const [view, setView] = useState<DiscoveryGroup | "history">("shortlist");
+  const [view, setView] = useState<DiscoveryGroup | "history">(() => {
+    const saved = reviewParam("group");
+    return saved === "incomplete" || saved === "screened" || saved === "reported" || saved === "history" ? saved : "shortlist";
+  });
   const [loaded, setLoaded] = useState("");
   const latestLoad = useRef(0);
   const load = useCallback(async () => {
@@ -97,13 +101,22 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
   const [overrides, setOverrides] = useState<Record<string, SurveyRow>>({});
   const [decisionBusy, setDecisionBusy] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState<number | null>(null);
-  const rows: SurveyRow[] = ready ? survey?.entries.flatMap(entry => entry.signals.filter(signal => discoveryGroup(signal) === view)
-    .map(signal => overrides[`${entry.job_id}:${signal.rank}`] ?? { entry, signal })) ?? [] : [];
+  const rows: SurveyRow[] = useMemo(() => ready ? survey?.entries.flatMap(entry => entry.signals.filter(signal => discoveryGroup(signal) === view)
+    .map(signal => overrides[`${entry.job_id}:${signal.rank}`] ?? { entry, signal })) ?? [] : [], [ready, survey, view, overrides]);
   const decide = async (row: SurveyRow, action: "investigate" | "dismiss" | "reset", reason?: string) => {
     setDecisionBusy(surveyKey(row));
     try { const updated = await decideSurvey(row, action, reason); setOverrides(all => ({ ...all, [surveyKey(updated)]: updated })); setError(""); }
     catch (error) { setError(errorText(error)); } finally { setDecisionBusy(null); }
   };
+  // A reload during review reopens the same signal from its group's page.
+  const resumeKey = useRef(reviewParam());
+  useEffect(() => {
+    if (!resumeKey.current || !ready) return;
+    const index = rows.findIndex(row => surveyKey(row) === resumeKey.current);
+    resumeKey.current = null;
+    if (index >= 0) setReviewing(index); else rememberReview(null);
+  }, [ready, rows]);
+  useEffect(() => { rememberReview(reviewing != null && view !== "shortlist" ? view : null, "group"); }, [reviewing, view]);
   if (reviewing != null && rows.length) return <SurveyReview initial={rows} start={reviewing} onExit={() => { setReviewing(null); setOverrides({}); void load(); }} />;
   const groups = [
     ["shortlist", "Ready to inspect", survey?.counts?.shortlist], ["incomplete", "Awaiting evidence", survey?.counts?.incomplete], ["screened", "Flagged", survey?.counts?.screened], ["reported", "Catalog matches", survey?.counts?.reported], ["history", "All searches", survey?.total],

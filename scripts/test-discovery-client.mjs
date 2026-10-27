@@ -89,3 +89,17 @@ test("the computers proxy keeps the worker's Retry-After during a restart", asyn
   assert.equal(thrown.status, 503);
   assert.equal(thrown.headers.get("Retry-After"), "5");
 });
+
+test("the reviewed signal stays in the address and leaves with the review", async () => {
+  const { reviewParam, rememberReview } = await import("../src/lib/review-url.ts");
+  const history = { state: { tree: 1 }, replaced: [], replaceState(state, _, url) { this.replaced.push(String(url)); globalThis.window.location.href = String(url); } };
+  globalThis.window = { location: { href: "https://exoplanet.world/discover?tess=second-look" }, history };
+  rememberReview("abc");
+  assert.equal(reviewParam(), "abc");
+  assert.equal(history.replaced.at(-1), "https://exoplanet.world/discover?tess=second-look&review=abc");
+  rememberReview("abc");
+  assert.equal(history.replaced.length, 1, "An unchanged address is not rewritten");
+  rememberReview(null);
+  assert.equal(reviewParam(), null);
+  assert.equal(window.location.href, "https://exoplanet.world/discover?tess=second-look");
+});

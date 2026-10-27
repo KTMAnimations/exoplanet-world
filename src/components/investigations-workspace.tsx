@@ -62,23 +62,38 @@ function Library({ id }: { id?: string }) {
   const [deleting, setDeleting] = useState<Investigation | null>(null);
   const requestId = useRef(0);
   const mutating = useRef(false);
+  const shown = useRef("");
   const invalidate = useCallback(() => { requestId.current++; }, []);
+  // A detail view loads only its investigation; the list only its page. A response
+  // identical to the one on screen is not re-rendered.
   const load = useCallback(async () => {
     if (mutating.current) return;
     const current = ++requestId.current;
     const query = new URLSearchParams({ page: String(page), scope, ...(group !== "all" ? { group } : {}) });
     try {
-      const [list, detail] = await Promise.all([discoveryApi<Investigations>(`investigations?${query}`), id ? discoveryApi<Investigation>(`investigations/${id}`) : Promise.resolve(null)]);
-      if (current === requestId.current) { setData(list); setSelected(detail); setError(""); }
+      const response = id ? await discoveryApi<Investigation>(`investigations/${id}`) : await discoveryApi<Investigations>(`investigations?${query}`);
+      if (current !== requestId.current) return;
+      const text = JSON.stringify(response);
+      if (text !== shown.current) {
+        shown.current = text;
+        if (id) setSelected(response as Investigation); else setData(response as Investigations);
+      }
+      setError("");
     } catch (error) { if (current === requestId.current) setError(discoveryErrorText(error)); }
   }, [id, page, group, scope]);
+  const active = id ? !!selected && ["queued", "running", "paused"].includes(selected.state) : true;
+  const polling = useRef(active);
+  useEffect(() => { polling.current = active; }, [active]);
   useEffect(() => {
     let pending = false;
+    shown.current = "";
     const poll = async () => { if (pending) return; pending = true; await load(); pending = false; };
     const initial = window.setTimeout(() => void poll(), 0);
-    const timer = window.setInterval(() => { if (!document.hidden) void poll(); }, 5000);
+    // Finished investigations do not change; only work in progress is polled.
+    const timer = window.setInterval(() => { if (!document.hidden && polling.current) void poll(); }, id ? 5000 : 10000);
     return () => { invalidate(); window.clearTimeout(initial); window.clearInterval(timer); };
-  }, [load, invalidate]);
+  }, [load, invalidate, id]);
+  const enabled = id ? selected?.enabled !== false : data?.enabled !== false;
   const action = async (path: string, body?: unknown) => {
     if (mutating.current) return;
     let succeeded = false;
@@ -121,11 +136,12 @@ function Library({ id }: { id?: string }) {
   const count = (value: InvestigationGroup | "all") => value === "all" ? data?.total : data?.counts?.[value];
   return <>
     {!id && <CandidateInvestigationStart />}
-    {data && !data.enabled && <p className={styles.note}>Processing is paused. <button className="text-button" disabled={busy} onClick={() => void action("survey", { action: "start" })}>Resume</button></p>}
+    {(id ? selected : data) && !enabled && <p className={styles.note}>Processing is paused. <button className="text-button" disabled={busy} onClick={() => void action("survey", { action: "start" })}>Resume</button></p>}
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button> <Link href="/contact">Contact support</Link></p>}
     {removed && !id && <p className={styles.caption} role="status">Removed. <button className="text-button" disabled={busy} onClick={() => void remove(removed, true)}>Undo</button></p>}
-    {!data ? <p className={styles.empty}>{error ? "Investigations unavailable." : <><LoaderCircle size={18} className="spin" /> Loading…</>}</p>
-      : id ? selected ? <Detail item={selected} enabled={data.enabled} busy={busy} onRetry={() => void action(`investigations/${id}`)} onRemove={() => void remove(selected.id, selected.removed)} onDelete={() => { setError(""); setDeleting(selected); }} /> : <p className={styles.empty}>Investigation unavailable.</p>
+    {id ? selected ? <Detail item={selected} enabled={enabled} busy={busy} onRetry={() => void action(`investigations/${id}`)} onRemove={() => void remove(selected.id, selected.removed)} onDelete={() => { setError(""); setDeleting(selected); }} />
+        : <p className={styles.empty}>{error ? "Investigation unavailable." : <><LoaderCircle size={18} className="spin" /> Loading…</>}</p>
+      : !data ? <p className={styles.empty}>{error ? "Investigations unavailable." : <><LoaderCircle size={18} className="spin" /> Loading…</>}</p>
       : <>
         <div className="record-tabs" aria-label="Who started them">{scopes.map(([value, label]) => <button key={value} className={scope === value ? "active" : ""} aria-pressed={scope === value} disabled={busy} onClick={() => { setScope(value); setGroup("all"); setPage(1); try { localStorage.setItem(SCOPE_KEY, value); } catch { /* this visit only */ } }}>{label}<span className={styles.count}>{data.scopes?.[value] ?? "—"}</span></button>)}</div>
         <p className={styles.caption}>{scopes.find(([value]) => value === scope)?.[2]}</p>

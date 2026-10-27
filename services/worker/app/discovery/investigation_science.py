@@ -11,7 +11,9 @@ import math
 import os
 from pathlib import Path
 import shutil
+import tempfile
 import time
+from contextlib import contextmanager
 from unittest.mock import patch
 import zipfile
 
@@ -19,7 +21,7 @@ from .archive import ArchiveError, atomic_json, request_bytes, root
 from .catalog_policy import catalog_class
 
 PIXEL_REVISION = '2b13199132ce67f437b8cd9bb4eb128bd78e0d81'
-INVESTIGATION_VERSION = 9
+INVESTIGATION_VERSION = 10  # 10: source checks read astrocut 1.x TESScut files
 SOURCE_VERSION = 'flux-supported-source-2-complete-prf-grid'
 
 
@@ -249,6 +251,44 @@ def source_identity(result, candidate):
     return hashlib.sha256(json.dumps(payload, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
+@contextmanager
+def legacy_cutout(path):
+    """A TESScut file transit-diffImage can read; the retained download is not changed.
+
+    transit-diffImage reads the cutout WCS from TESScut's former per-column keywords
+    (1CRPX4, 1CRVL4, 1CRV4P). astrocut 1.x keeps that WCS only on the APERTURE
+    extension and drops the cutout's CCD corner, so every source check failed with
+    "Keyword '1CRPX4' not found". A temporary copy restores them. The corner is
+    tess-point's CCD position of the WCS reference, rounded: on all 218 retained
+    astrocut 0.11 cutouts this recovered the recorded corner (largest error 0.39 px).
+    """
+    from astropy.io import fits
+    import tess_stars2px
+    with fits.open(path, memmap=False) as hdus:
+        table = hdus[1].header
+        if '1CRV4P' in table or 'APERTURE' not in hdus:
+            yield path
+            return
+        wcs, primary = hdus['APERTURE'].header, hdus[0].header
+        sector, camera, ccd = primary['SECTOR'], primary['CAMERA'], primary['CCD']
+        _, _, _, sectors, cameras, ccds, cols, rows, _ = tess_stars2px.tess_stars2px_function_entry(
+            0, wcs['CRVAL1'], wcs['CRVAL2'], aberrate=True, trySector=sector)
+        on = (sectors == sector) & (cameras == camera) & (ccds == ccd)
+        if not on.any():
+            yield path
+            return
+        table['1CRPX4'], table['2CRPX4'] = wcs['CRPIX1'], wcs['CRPIX2']
+        table['1CRVL4'], table['2CRVL4'] = wcs['CRVAL1'], wcs['CRVAL2']
+        table['1CRV4P'] = int(round(cols[on][0] - wcs['CRPIX1'] + 1))
+        table['2CRV4P'] = int(round(rows[on][0] - wcs['CRPIX2'] + 1))
+        buffer = io.BytesIO()
+        hdus.writeto(buffer)
+    with tempfile.TemporaryDirectory(prefix='cutout-') as folder:
+        copy = Path(folder) / Path(path).name
+        copy.write_bytes(gzip.compress(buffer.getvalue(), compresslevel=1))
+        yield str(copy)
+
+
 def source_check(directory, result, candidate, progress):
     plan = source_plan(result, candidate)
     identity = {'method_version': SOURCE_VERSION, 'input_sha256': source_identity(result, candidate), 'selection': plan}
@@ -327,7 +367,8 @@ def source_check(directory, result, candidate, progress):
             failures.append({'sector': int(tdi.ticData['sector']), 'reason': str(exc)})
             raise
     def checked_cadences(tdi, filename):
-        payload = cadence_data(tdi, filename)
+        with legacy_cutout(filename) as readable:
+            payload = cadence_data(tdi, readable)
         # The bundled TESS ephemeris does not cover every new sector. Its missing
         # corrections must never silently enter a source-location assessment.
         valid = np.asarray(payload['validBarycentricCorrection'], dtype=bool)
@@ -336,7 +377,8 @@ def source_check(directory, result, candidate, progress):
             from .tess_timing import load_current_kernels
             progress(45, 'Checking image timing', 'pixels')
             load_current_kernels(retained, payload['rawTime'] - payload['ffiBarycentricCorrection'] + 2457000, downloads)
-            payload = cadence_data(tdi, filename)
+            with legacy_cutout(filename) as readable:
+                payload = cadence_data(tdi, readable)
             valid = np.asarray(payload['validBarycentricCorrection'], dtype=bool)
             if not valid[finite_times].all():
                 raise ArchiveError('TESS timing correction is unavailable for this sector.')

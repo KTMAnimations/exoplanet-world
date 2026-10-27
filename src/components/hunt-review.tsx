@@ -7,6 +7,7 @@ import { days, durationFit, utcTime } from "@/lib/toi-followup";
 import { bins, dipName, dipRange, huntFlags, huntKind, huntReasons, maskedText, sectorPlot,
   type HuntCampaign, type HuntDetail, type HuntDip, type HuntGroup, type HuntStatus } from "@/lib/hunt";
 import { FieldGuide, FieldGuideButton, useFieldGuide } from "./field-guide";
+import { reviewParam, rememberReview } from "@/lib/review-url";
 import { Fold, showResults, useCanvas } from "./second-look-review";
 import styles from "./discovery.module.css";
 import local from "./second-look.module.css";
@@ -44,6 +45,13 @@ export function Hunt() {
   }, [campaign, review, page, hidden]);
   useEffect(() => { const timer = window.setTimeout(() => { void loadStatus(); }, 0); return () => window.clearTimeout(timer); }, [loadStatus]);
   useEffect(() => { const timer = window.setTimeout(() => { void loadPage(); }, 0); return () => window.clearTimeout(timer); }, [loadPage]);
+  // A reload during review reopens the same dip; the queue continues after it.
+  useEffect(() => {
+    const id = reviewParam();
+    if (!id) return;
+    api<HuntDip>(`hunt/dips/${id}`).then(dip => { setCampaign(dip.campaign); setItems([dip]); setHasMore(true); setReviewing(0); })
+      .catch(() => rememberReview(null));
+  }, []);
   const decide = async (dip: HuntDip, action: Action, reason?: string) => {
     setBusy(dip.id);
     try {
@@ -116,6 +124,8 @@ export function HuntReview({ initial, start, hasMore, campaign, hidden, onExit }
   useEffect(() => { known.current = details; }, [details]);
   const current = queue[index] ?? null;
   const following = queue[index + 1] ?? null;
+  useEffect(() => { rememberReview(current?.id ?? null); }, [current?.id]);
+  useEffect(() => () => rememberReview(null), []);
   useEffect(() => {
     if (!more || fetching.current || !queue.length || index < queue.length - 3) return;
     fetching.current = true;
