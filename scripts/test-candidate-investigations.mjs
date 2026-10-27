@@ -132,7 +132,7 @@ test('confirmed removal updates only its state count and is idempotent', async (
   const body = source.slice(source.indexOf('  const load = useCallback'), source.indexOf('  useEffect(() => {', source.indexOf('  const load = useCallback')));
   let calls = 0, resolve, applied = 0;
   const pending = new Promise(done => { resolve = done; });
-  const context = { mutating: { current: true }, requestId: { current: 0 }, page: 1, group: 'all', id: undefined,
+  const context = { mutating: { current: true }, requestId: { current: 0 }, page: 1, group: 'all', scope: 'mine', id: undefined,
     useCallback: fn => fn, URLSearchParams, discoveryApi: async () => { calls++; return pending; },
     setData: () => { applied++; }, setSelected() {}, setError() {}, discoveryErrorText: error => error.message };
   vm.createContext(context);

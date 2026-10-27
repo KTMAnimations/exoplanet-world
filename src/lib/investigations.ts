@@ -29,7 +29,12 @@ export type Investigation = {
 };
 export type InvestigationCandidate = { name: string; tic: string; disposition: string; period_days: number | null; duration_hours: number | null; missing: string[] };
 export type InvestigationGroup = "ready" | "followup" | "active" | "known";
-export type Investigations = { items: Investigation[]; page: number; has_more: boolean; enabled: boolean; total?: number; counts?: Record<InvestigationGroup, number> };
+/** "mine": started by this account; "automatic": picked by the server or other accounts from shared work. */
+export type InvestigationScope = "mine" | "automatic";
+export type Investigations = {
+  items: Investigation[]; page: number; has_more: boolean; enabled: boolean; total?: number; counts?: Record<InvestigationGroup, number>;
+  scopes?: Record<InvestigationScope, number>;
+};
 export type Result = "pass" | "concern" | "followup" | "known" | "open";
 /** The word shown for a check's status, and its color class. */
 export function checkResult(status: string): [string, Result] {

@@ -90,7 +90,11 @@ def delete_catalog(manager, owner, investigation_id):
                 raise ValueError('This evidence is referenced elsewhere and cannot be deleted.')
         for job in attempts:
             if (manager.directory(owner, job['id']) / 'job.json').exists():
-                manager.cancel(owner, job['id'])  # Joins the numerical process before removing its files.
+                # Completed attempts have nothing to stop. cancel() returns a
+                # detailed status, which reads every report we are about to erase.
+                # Read current metadata rather than trusting a stale ledger row.
+                if manager.read(owner, job['id'])['state'] in ACTIVE:
+                    manager.cancel(owner, job['id'])  # Join active numerical work before removing files.
         # Suppress retries before removing files. If filesystem cleanup fails,
         # repeating Delete can finish without starting another investigation.
         record.update(deleting=True, deletion_jobs=sorted(attempt_ids), state='needs_followup', job_id=None, history=[],
@@ -169,10 +173,22 @@ GROUPS = {'ready': {'ready'}, 'followup': {'needs_followup'}, 'active': ACTIVE, 
 ORDER = {'ready': 0, 'needs_followup': 1, 'running': 2, 'paused': 3, 'queued': 4, 'reported': 5}
 
 
-def listing(manager, owner, page=1, group=None):
+def requested(owner, record):
+    """This account started it: a private investigation, or a shared one it asked for."""
+    if not record.get('shared'):
+        return True
+    return (root() / 'surveys' / identifier(owner) / 'investigation-contributions' / f'{record["id"]}.json').exists()
+
+
+def listing(manager, owner, page=1, group=None, scope=None):
+    """One page of investigations; ``scope`` 'mine' or 'automatic' splits this account's requests from the rest."""
     from .survey import enabled
     with manager.lock:
         rows = [r for r in visible(owner) if not removal_path(owner, r['id']).exists()]
+        mine = {r['id'] for r in rows if requested(owner, r)}
+        scopes = {'mine': len(mine), 'automatic': len(rows) - len(mine)}
+        if scope:
+            rows = [r for r in rows if (r['id'] in mine) == (scope == 'mine')]
         counts = {name: sum(1 for r in rows if r['state'] in states) for name, states in GROUPS.items()}
         total = len(rows)
         if group:
@@ -181,7 +197,8 @@ def listing(manager, owner, page=1, group=None):
         rows.sort(key=lambda r: (ORDER.get(r['state'], 6), -r['updated_at']))
         start = (page - 1) * 20
         return {'items': [public_record(manager, owner, row) for row in rows[start:start + 20]],
-                'page': page, 'has_more': start + 20 < len(rows), 'enabled': enabled(), 'counts': counts, 'total': total}
+                'page': page, 'has_more': start + 20 < len(rows), 'enabled': enabled(), 'counts': counts, 'total': total,
+                'scopes': scopes}
 
 
 def source_result(manager, owner, job_id, tic):

@@ -102,6 +102,26 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(len(inv.listing(self.manager, self.b)['items']), 1)
         self.assertEqual(len(self.manager.all_jobs()), 1)
 
+    def test_each_account_sees_its_own_requests_apart_from_the_rest(self):
+        result = copy.deepcopy(self.result)
+        result['candidates'].append({**self.candidate, 'rank': 2, 'period_days': 5.})
+        shared = self.seed(result=result)
+        inv.create(self.manager, self.b, shared['id'], '123', 1)       # another reviewer's request
+        inv.create(self.manager, self.a, shared['id'], '123', 2)       # this account's request on shared work
+        private = self.seed(shared=False)
+        inv.create(self.manager, self.a, private['id'], '123', 1)      # this account's private search
+        mine = inv.listing(self.manager, self.a, scope='mine')
+        self.assertEqual(sorted((i['shared'], i['rank']) for i in mine['items']), [(False, 1), (True, 2)])
+        self.assertEqual((mine['scopes'], mine['total']), ({'mine': 2, 'automatic': 1}, 2))
+        rest = inv.listing(self.manager, self.a, scope='automatic')
+        self.assertEqual([i['rank'] for i in rest['items']], [1])
+        self.assertEqual(rest['counts']['active'], 1, 'State counts follow the chosen scope')
+        self.assertEqual(inv.listing(self.manager, self.b, scope='mine')['scopes'], {'mine': 1, 'automatic': 1},
+                         "Another account never sees this account's private search")
+        self.assertEqual(len(inv.listing(self.manager, self.a)['items']), 3, 'No scope lists everything')
+        self.assertEqual(self.client.get(self.url(suffix='?scope=mine')).json()['total'], 2)
+        self.assertEqual(self.client.get(self.url(suffix='?scope=everyone')).status_code, 422)
+
     def test_private_sources_do_not_leak_through_listing_detail_or_creation(self):
         job = self.seed(shared=False)
         record = inv.create(self.manager, self.a, job['id'], '123', 1)

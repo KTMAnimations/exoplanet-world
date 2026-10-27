@@ -198,9 +198,10 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
 
     @api.get('/investigations')
     def investigations(owner: UUID, page: int = Query(default=1, ge=1, le=100000),
-                       group: Literal['ready', 'followup', 'active', 'known'] | None = None):
+                       group: Literal['ready', 'followup', 'active', 'known'] | None = None,
+                       scope: Literal['mine', 'automatic'] | None = None):
         from .investigations import listing
-        return execute(lambda: listing(manager, owner, page, group))
+        return execute(lambda: listing(manager, owner, page, group, scope))
 
     @api.post('/investigations')
     def investigate(owner: UUID, request: InvestigationRequest):

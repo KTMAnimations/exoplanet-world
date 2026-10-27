@@ -137,6 +137,22 @@ class CatalogCandidateTests(unittest.TestCase):
         self.assertTrue(inv.path_for(self.other, other['id']).exists())
         self.assertEqual(inv.create_catalog(self.manager, self.owner, 'TOI-7094.01')['history'], [])
 
+    def test_finished_deletion_does_not_load_reports_or_cancel_completed_work(self):
+        record = self.create()
+        survey.control(self.manager, self.owner, 'start'); inv.maintain(self.manager)
+        job_id = inv.read(self.owner, record['id'])['job_id']
+        directory = self.manager.directory(self.owner, job_id)
+        job = self.manager.read(self.owner, job_id)
+        job['state'] = 'complete'
+        atomic_json(directory / 'job.json', job)
+        # Deletion must not need to parse an old or damaged scientific report.
+        (directory / 'result-123.json').write_text('incomplete JSON')
+        with patch.object(self.manager, 'status', side_effect=AssertionError('Detailed status loaded')), \
+             patch.object(self.manager, 'cancel', side_effect=AssertionError('Finished work cancelled')):
+            self.assertTrue(inv.delete_catalog(self.manager, self.owner, record['id'])['deleted'])
+        self.assertFalse(directory.exists())
+        self.assertFalse(inv.path_for(self.owner, record['id']).exists())
+
     def test_shared_evidence_is_not_permanently_deleted(self):
         from app.discovery.manager import SHARED_OWNER
         record = self.create()

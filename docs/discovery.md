@@ -313,6 +313,11 @@ Investigation retries display their cause and local retry time; an explicit retr
 can release the one-hour backoff without duplicating an active job. Waiting for
 observations, another search or storage is shown separately. Private investigation
 jobs retain their identity across worker restarts.
+The list opens on Yours: private investigations and shared ones this account
+requested (`investigation-contributions/`). Automatic holds the rest of the shared
+work, mostly signals the server selects; on 27 October 2026 that was 546 records
+against 12 for the main account. Each side has its own state counts (`scope` on
+`GET investigations`); the choice is remembered in the browser.
 Remove hides an investigation only for that account, including queued or running
 items; shared jobs and evidence remain intact. Undo, Restore on its direct link,
 or Investigate from Discovery restores it without duplicating work. Automatic
