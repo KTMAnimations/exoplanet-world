@@ -318,17 +318,37 @@ def main():
     parser.add_argument('--sectors', type=int, default=1)
     parser.add_argument('--workers', type=int, default=4)
     parser.add_argument('--prepare-only', action='store_true')
+    parser.add_argument('--hosts-manifest', type=Path,
+                        help='Reuse a prepared host manifest verbatim without refreshing archive products or stellar metadata; requires the frozen toi-roster.json in --root.')
     parser.add_argument('--name', default='baseline', help='Separate outputs for fixed source/coverage experiments')
     parser.add_argument('--review-policy', choices=['native', 'current-survey'], default='native',
                         help='Preserve historical native endpoint, or include deployed covariance review and investigation eligibility. Neither mode performs pixel validation.')
     args = parser.parse_args()
     args.root.mkdir(parents=True, exist_ok=True)
     initialize(args.source, args.root, args.name, args.review_policy)
-    hosts = choose(roster(args.root), args.limit, args.partition)
-    hosts = prepare(args.root, hosts, args.sectors)
+    if args.hosts_manifest:
+        hosts = json.loads(args.hosts_manifest.read_text())
+        if not isinstance(hosts, list) or not hosts:
+            raise ValueError('Frozen host manifest must be a nonempty list.')
+        ids = [host['tic'] for host in hosts]
+        if len(set(ids)) != len(ids):
+            raise ValueError('Frozen host manifest contains duplicate TICs.')
+        if args.partition != 'all' and any(host['partition'] != args.partition for host in hosts):
+            raise ValueError('Frozen host manifest does not match the requested partition.')
+        if any(len(host['selected_sectors']) > args.sectors for host in hosts):
+            raise ValueError('Frozen host manifest exceeds the requested sector limit.')
+        # Verify the complete evaluation labels against the frozen roster.
+        # Never silently drop a second signal on a selected host.
+        grouped = defaultdict(list)
+        for row in json.loads((args.root / 'toi-roster.json').read_text()):
+            grouped[str(int(row['tid']))].append(row)
+        if any(host['references'] != grouped.get(host['tic']) for host in hosts):
+            raise ValueError('Frozen host references differ from the frozen TOI roster.')
+    else:
+        hosts = choose(roster(args.root), args.limit, args.partition)
+        hosts = prepare(args.root, hosts, args.sectors)
     if not args.name.replace('-', '').replace('_', '').isalnum():
         parser.error('Use a simple experiment name.')
-    write(args.root / (args.name + '-hosts.json'), hosts)
     scientific_files = {path.name: digest(path.read_bytes()) for path in sorted((args.source / 'services/worker/app/discovery').glob('*.py'))}
     if args.review_policy == 'current-survey':
         base = args.source / 'services/worker/app/discovery'
@@ -346,6 +366,7 @@ def main():
     settings = args.root / (args.name + '-settings.json')
     if settings.exists() and json.loads(settings.read_text()) != descriptor:
         raise ValueError('This experiment name already has different inputs, source or settings. Choose another name.')
+    write(args.root / (args.name + '-hosts.json'), hosts)
     write(settings, descriptor)
     print(f'Prepared {len(hosts)} hosts; {sum(bool(host["products"]) for host in hosts)} have supported products.', flush=True)
     if args.prepare_only:

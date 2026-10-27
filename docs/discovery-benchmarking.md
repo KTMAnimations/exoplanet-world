@@ -71,6 +71,19 @@ out-of-range periods and missing coverage remain in the all-roster denominator.
 The conditional coverage denominator requires two predicted events with at least
 two usable cadences each; it does not guarantee sufficient transit depth.
 
+For a current-policy rerun, copy the original `toi-roster.json` into a new
+experiment root and pass `--hosts-manifest` pointing to the original prepared
+`*-hosts.json`, together with `--partition all --sectors 1 --review-policy
+current-survey`. This reuses every listed host, product selection, stellar value
+and reference without refreshing archive metadata; `--limit` does not subset a
+frozen manifest. Use `--prepare-only` first. The harness rejects duplicate hosts,
+missing reference signals, incompatible partitions/sector limits, and changed
+resume settings before overwriting the experiment's saved host manifest.
+This freezes product identities, not the bytes served later by the archive:
+compare recorded input SHA-256 values against the original outcomes before
+claiming a paired comparison. Reused roster hosts are regression evidence, not
+a fresh independent test, even if their old partition says `sealed-test`.
+
 `benchmark-discovery-controls.py` selects a separate background cohort before
 looking at flux. These TOI-unreported stars are not certified nonplanets. Their
 alert counts measure review workload, not population specificity or the expected
