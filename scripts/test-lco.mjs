@@ -451,3 +451,35 @@ test('compact archive history checks only owned import metadata and never scans 
   assert.equal(result.get(archiveDatasetKey({...run,dataset_scope:'124'}))[0].datasetKey,archiveDatasetKey(dataset),'Overlapping workspace imports must retain their original scope');
   assert.deepEqual(calls,[{owner:'owner',id:'owned'},{owner:'owner',id:'not-an-import'}]);
 });
+
+test('editing the LCO target preserves dates and sends them with the next search', async () => {
+  const states = [], requests = []; let cursor = 0;
+  const jsx = (type, props) => ({ type, props }), exports = {};
+  const mocks = { react: {
+    useState(initial) { const i = cursor++; if (!(i in states)) states[i] = initial;
+      return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
+    useEffect() {}, useMemo: fn => fn(), useRef: value => ({ current: value }),
+  }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': {},
+    '@/lib/api-response': { readApiResponse: async response => response.json() },
+    '@/components/archive-import-confirmation': {}, '@/components/lco-recent-targets': {}, '@/components/candidate-investigation-link': {} };
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports, require: name => mocks[name], AbortController, URLSearchParams,
+    fetch: async url => { requests.push(url); return Response.json({ runs: [] }); } });
+  const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
+  const render = () => { cursor = 0; return nodes(exports.MicroObservatoryBrowser({ provider: 'lco', onImported() {} })); };
+  const input = label => render().find(n => n.props['aria-label'] === label);
+  const target = () => render().find(n => n.props.type === 'search');
+  input('LCO first observing night').props.onChange({ target: { value: '2026-10-12' } });
+  input('LCO last observing night').props.onChange({ target: { value: '2026-10-15' } });
+  target().props.onChange({ target: { value: 'WASP-33' } });
+  target().props.onChange({ target: { value: '' } });
+  assert.equal(input('LCO first observing night').props.value, '2026-10-12');
+  assert.equal(input('LCO last observing night').props.value, '2026-10-15');
+  target().props.onChange({ target: { value: 'HAT-P-32' } });
+  render().find(n => n.type === 'form').props.onSubmit({ preventDefault() {} });
+  const query = new URL(requests[0], 'https://example.test').searchParams;
+  assert.equal(query.get('target'), 'HAT-P-32');
+  assert.equal(query.get('start'), '2026-10-12');
+  assert.equal(query.get('end'), '2026-10-15');
+});
