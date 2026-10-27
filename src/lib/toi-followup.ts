@@ -28,6 +28,7 @@ export function utcTime(iso: string | null, now = new Date()) {
 
 export function hours(value: number | null | undefined) {
   if (value == null || !Number.isFinite(value)) return "—";
+  if (value < 1) return value < 1 / 60 ? "<1 min" : `${Math.round(value * 60)} min`;
   return value < 10 ? `${value.toFixed(1)} h` : value < 48 ? `${Math.round(value)} h` : `${(value / 24).toFixed(1)} d`;
 }
 

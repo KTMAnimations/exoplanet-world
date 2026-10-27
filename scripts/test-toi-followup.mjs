@@ -41,7 +41,9 @@ test("formatting: UTC times, hours and duration fit", () => {
   assert.equal(followup.utcTime("2026-10-27T00:12Z", now), "27 Oct 00:12 UTC");
   assert.equal(followup.utcTime("2028-03-01T14:57Z", now), "1 Mar 2028 14:57 UTC");
   assert.equal(followup.utcTime(null, now), "—");
-  assert.equal(followup.hours(.33), "0.3 h");
+  assert.equal(followup.hours(.33), "20 min");
+  assert.equal(followup.hours(.004), "<1 min", "Two well-timed transits predict to minutes, not 0.0 h");
+  assert.equal(followup.hours(1.25), "1.3 h");
   assert.equal(followup.hours(30), "30 h");
   assert.equal(followup.hours(80), "3.3 d");
   assert.equal(followup.days(.91512), "0.9151 d");
@@ -61,7 +63,7 @@ test("lost timing rows give the next transit, its uncertainty and the time to co
   assert.match(html, /TIC 312862941 · T 12\.1/);
   assert.match(html, /4,305 ppm/);
   assert.match(html, /BJD 2461340\.5135/);
-  assert.match(html, /±0\.3 h<small>Cover 1\.4 h/);
+  assert.match(html, /±20 min<small>Cover 1\.4 h/);
   assert.match(html, /href="\/investigations\?candidate=TOI-1638\.01"/);
   assert.match(html, /ground light curves are counted from ExoFOP, not used for timing/);
   assert.match(html, /No ground light curves<\/label>/);
