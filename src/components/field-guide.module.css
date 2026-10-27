@@ -1,10 +1,11 @@
-.guide { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); }
+.guide { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); }
 .examples { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .example { display: grid; align-content: start; gap: 6px; font-size: 12px; line-height: 1.5; }
 .example p { margin: 0; color: var(--muted); }
 .example p strong { color: var(--ink); }
 .example figure { min-height: 0; }
 .examples .example figure > div { flex: none; height: 140px; min-height: 0; }
+.cases { max-width: 100%; width: fit-content; margin-bottom: 0; flex-wrap: wrap; }
 .look { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0; font-size: 12px; line-height: 1.5; }
 .look dt { color: var(--ink); font-weight: 600; }
 .look dd { margin: 0; color: var(--muted); }

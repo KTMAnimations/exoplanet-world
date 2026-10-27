@@ -66,7 +66,7 @@ export function SecondLookGuide({ rules, initial }: { rules: Rules; initial?: Gu
   }, [initial, attempt]);
   const current = guideCases.find(item => item.id === chosen) ?? guideCases[0];
   return <section className={guide.guide} aria-label="What to look for">
-    <div className="record-tabs" aria-label="Decision">{guideCases.map(item =>
+    <div className={`record-tabs ${guide.cases}`} aria-label="Decision">{guideCases.map(item =>
       <button key={item.id} className={item.id === chosen ? "active" : ""} aria-pressed={item.id === chosen} onClick={() => setChosen(item.id)}>{item.name}</button>)}</div>
     <p className={guide.note}><strong>{current.name}</strong> · {current.decision}{current.note && `. ${current.note}`}</p>
     <dl className={guide.look}>{GUIDE_PANELS.map((panel, index) => <div key={panel}><dt>{panel}</dt><dd>{current.panels[index]}</dd></div>)}</dl>
