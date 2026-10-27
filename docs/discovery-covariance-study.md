@@ -587,3 +587,34 @@ contains all outcomes, plan, execution/download receipts and grading scripts;
 approximately 63 MB of FITS inputs remain referenced by public URLs and hashes.
 Three grading tests cover covariance/native separation, negative aliases,
 positive alias exclusion, unknown labels and incomplete observational coverage.
+
+### Published timing sensitivity for every panel positive
+
+The [timing audit](discovery-panel-timing-audit.json) queries NASA PS default
+solutions for all 12 positive hosts, not just the misses. Unique TIC plus period
+within 1% establishes identity without consulting recovered timing; all 13
+reference signals have a unique default solution and a usable epoch. Original
+durations and frozen coverage are preserved. The frozen panel scores are not
+rewritten. NASA documents the default parameter set and reference fields in its
+[PS column definitions](https://exoplanetarchive.ipac.caltech.edu/docs/API_PS_columns.html).
+
+Exactly one outcome changes: TOI-1933.01 / HATS-40 b already has a selected alert
+consistent with the PS default ephemeris from Bento et al. (2018), but not the
+frozen TOI epoch/period. The fixed-reference count remains 7/13 detected and
+5/13 retained; published-timing sensitivity yields 8/13 detected and 6/13
+retained. This is reference sensitivity, not a detection improvement. Five
+references still lack a strict matching hypothesis under published timing:
+TOI-2392 b, Kepler-433 b, TOI-1435 b, Kepler-1520 b and WASP-132 c.
+
+TOI-4311 b has a matching hypothesis without a selected alert. Kepler-93 b has
+a matching, alerted covariance hypothesis, but its event group is represented
+by another alerted timing just outside the strict matching tolerance; that
+distinction remains explicit rather than silently changing the scoring rule.
+These cases motivate separate investigation of weak/absent detections and
+timing representation, not simply lowering review thresholds.
+
+The [small replay supplement](discovery-panel-timing-replay.tar.gz) supplies
+the exact PS rows, query/hash receipt and auditor; combined with the panel bundle
+it needs no photons or search rerun. Three tests verify that sensitivity leaves
+frozen values intact, ambiguous identities cannot be chosen by fit agreement,
+and duplicate/non-default source rows are rejected.
