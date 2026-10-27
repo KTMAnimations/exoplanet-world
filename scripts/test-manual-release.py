@@ -54,6 +54,8 @@ class ManualReleaseTests(unittest.TestCase):
         report = repo/'docs/reports/discovery-fixture/evidence.json'
         report.parent.mkdir(parents=True)
         report.write_text('{"public_research_fixture":true}')
+        for name in ('discovery-fixture-replay.tar.gz', 'discovery-fixture-result.json'):
+            (repo/'docs'/name).write_text('Research evidence stays in Git.')
         guide = repo/'docs/automatic-deployment.md'
         guide.write_text('Keep deployment instructions in the release.')
         for name in ('services/worker/tests/test_fixture.py', 'services/submission/tests/test_fixture.py',
@@ -71,6 +73,8 @@ class ManualReleaseTests(unittest.TestCase):
             self.assertEqual(bundle.extractfile('source.txt').read(), b'committed')
             self.assertNotIn('.env', bundle.getnames())
             self.assertNotIn('docs/reports/discovery-fixture/evidence.json', bundle.getnames())
+            self.assertNotIn('docs/discovery-fixture-replay.tar.gz', bundle.getnames())
+            self.assertNotIn('docs/discovery-fixture-result.json', bundle.getnames())
             self.assertIn('docs/automatic-deployment.md', bundle.getnames())
             self.assertNotIn('services/worker/tests/test_fixture.py', bundle.getnames())
             self.assertNotIn('services/submission/tests/test_fixture.py', bundle.getnames())
