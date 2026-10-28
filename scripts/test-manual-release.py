@@ -75,7 +75,7 @@ class ManualReleaseTests(unittest.TestCase):
             self.assertNotIn('docs/reports/discovery-fixture/evidence.json', bundle.getnames())
             self.assertNotIn('docs/discovery-fixture-replay.tar.gz', bundle.getnames())
             self.assertNotIn('docs/discovery-fixture-result.json', bundle.getnames())
-            self.assertIn('docs/automatic-deployment.md', bundle.getnames())
+            self.assertNotIn('docs/automatic-deployment.md', bundle.getnames())
             self.assertNotIn('services/worker/tests/test_fixture.py', bundle.getnames())
             self.assertNotIn('services/submission/tests/test_fixture.py', bundle.getnames())
             self.assertNotIn('scripts/test-fixture.mjs', bundle.getnames())
@@ -84,6 +84,23 @@ class ManualReleaseTests(unittest.TestCase):
             self.assertIn('services/worker/tests/fixtures/lco-equipment-inventory.json', bundle.getnames())
         self.assertEqual(subprocess.check_output(['git','show',sha+':docs/reports/discovery-fixture/evidence.json'], cwd=repo),
                          b'{"public_research_fixture":true}')
+
+    def test_public_assets_ship_once_and_only_after_exact_verification(self):
+        root = self.root/'release'; frontend = root/'.native/web'
+        source = root/'public/asteroids/guide.gif'
+        target = frontend/'public/asteroids/guide.gif'
+        source.parent.mkdir(parents=True); source.write_bytes(b'original-public-pixels')
+        with self.assertRaisesRegex(ValueError, 'missing or changed'):
+            release.omit_duplicate_public_assets(root, frontend)
+        self.assertTrue(source.exists())
+        target.parent.mkdir(parents=True); target.write_bytes(b'different')
+        with self.assertRaisesRegex(ValueError, 'missing or changed'):
+            release.omit_duplicate_public_assets(root, frontend)
+        self.assertTrue(source.exists())
+        target.write_bytes(source.read_bytes())
+        release.omit_duplicate_public_assets(root, frontend)
+        self.assertFalse((root/'public').exists())
+        self.assertEqual(target.read_bytes(), b'original-public-pixels')
 
     def test_stale_main_never_reaches_ssh(self):
         args = argparse.Namespace(archive=str(self.archive()), command='deploy', host='ubuntu@host', identity=str(self.key))

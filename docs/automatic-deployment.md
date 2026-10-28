@@ -101,7 +101,10 @@ their verified compiled code is already included in the frontend's Python bundle
 The wheels remain in Git and in the isolated build workspace. Packaging
 keeps Sharp's native glibc build for the build/production architecture, removes its
 unused optional musl/WASM fallbacks, and checks a PNG conversion using the
-packaged dependency. This keeps releases within the existing receiver limits.
+packaged dependency. The source tree’s duplicate `public/` assets are omitted from the temporary
+release only after every file matches the copy in `.native/web/public/` by
+SHA-256. The web server serves that verified frontend copy.
+This keeps releases within the existing receiver limits.
 Historical Discovery reports and benchmark evidence remain in the pinned tag
 linked from [the research archive index](reports/README.md). The index is excluded
 from source/release archives by `.gitattributes`. Deployment instructions and runtime source

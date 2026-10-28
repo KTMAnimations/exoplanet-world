@@ -302,8 +302,11 @@ does not imply that all searches have the same storage size or candidate yield.
 The open SSP Astro GCSU course's MPC template uses MPC1992 80-column observation
 records and `COD`, `CON`, `OBS`, `MEA`, `TEL`, `NET`, `BND`, `NUM` and `ACK` headers.
 Its observatory code 719 is specific to that teaching setup; it must not replace
-DECam's W84. No course contact details or student files are copied into this
-repository.
+DECam's W84. The course cookbook and publication notes were also read: their fixed-width
+MPC1992 examples are useful, but their 2020 submission instructions should not
+replace current MPC requirements. The notes distinguish publication of vetted
+observations in MPC/MPS from a refereed journal manuscript. No course contact
+details or student files are copied into this repository.
 
 The local `SSP-Gauss-Pipeline/code/odlib_vaid_final.py` was inspected and its final
 Gauss functions evaluated on the two supplied reference cases, without changing
@@ -319,7 +322,13 @@ but does not establish orbit accuracy. The final function does not apply
 light-time correction despite defining the speed of light, and reaching its
 iteration cap does not report failure. The group `odlib/odlib.py` version rotates
 both state vectors, but its iterative loop is unbounded and also needs auditing.
-The 100,000-run Monte Carlo driver was not executed or installed in production.
+The group OD5 driver initially failed at a hard-coded `os.chdir("...")`.
+An isolated test override of file loading (no algorithm changes) let the supplied
+11-day 2009 KD5 example run: semimajor-axis error 0.0166%, eccentricity error
+0.0907%, inclination error 0.1076% against its supplied references. These are
+training-fixture comparisons, not withheld-night predictions. The group version
+is the more promising starting point. The 100,000-run Monte Carlo driver was
+not executed or installed in production.
 
 This is useful starting material for a bounded, tested multi-night initial
 orbit solver. Our current same-night sequence does not provide the multi-night

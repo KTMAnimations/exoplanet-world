@@ -138,6 +138,23 @@ def require_build_space(cache):
         raise ValueError("Native builds need at least 3 GiB free; production data will not be removed")
 
 
+def omit_duplicate_public_assets(release, frontend):
+    """Web assets are served from the native frontend's public directory.
+
+    Verify every source asset made it into that directory before omitting the
+    redundant source copy. This only touches the temporary release package.
+    """
+    original = release/'public'
+    if not original.exists():
+        return
+    for source in original.rglob('*'):
+        if source.is_file():
+            target = frontend/'public'/source.relative_to(original)
+            if not target.is_file() or digest(source) != digest(target):
+                raise ValueError('A source public asset is missing or changed in the native frontend')
+    shutil.rmtree(original)
+
+
 def native_build(sha, source_archive):
     if not HEX.fullmatch(sha):
         raise ValueError("Invalid source revision")
@@ -186,6 +203,7 @@ def native_build(sha, source_archive):
         for directory in (release, frontend):
             for wheel in (directory/'services/browser_runner/wheels').glob('*.whl'):
                 wheel.unlink()
+        omit_duplicate_public_assets(release, frontend)
         archive = work/'release.tar.gz'
         with tarfile.open(archive, 'w:gz', dereference=True) as bundle:
             bundle.add(release, arcname='.')
