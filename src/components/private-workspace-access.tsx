@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight, LoaderCircle, LockKeyhole } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
@@ -56,6 +56,24 @@ export function usePrivateWorkspaceAccess() {
     finally { setBusy(false); }
   }, []);
   return { unlocked, signedIn, checking, busy, error, unlock, lock };
+}
+
+export function PrivateWorkspace({ title, userId, onSignIn, children }: {
+  title: string;
+  userId?: string;
+  onSignIn: () => void;
+  children: ReactNode;
+}) {
+  const access = usePrivateWorkspaceAccess();
+  if (access.checking || !userId || !access.unlocked) return <div className="product-page page-enter">
+    <header className="page-head"><h1>{title}</h1></header>
+    <PrivateWorkspacePrompt access={access} title={title} onSignIn={onSignIn} />
+  </div>;
+  return <>
+    <div className={styles.toolbar}><button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock</button></div>
+    {access.error && <p className={styles.error} role="alert">{access.error}</p>}
+    {children}
+  </>;
 }
 
 export function PrivateWorkspacePrompt({ access, title, onSignIn }: {
