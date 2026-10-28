@@ -177,8 +177,31 @@ globalThis.onmessage=event=>{
               return false;
             }''', {'id': fixtures.JOB, 'user': fixtures.USER})
             if not resuming:
-                assert requests == {0: 1, 1: 1, 2: 1}, requests
+                assert requests.get(2) == 1, requests
                 print('PASS: completed, hash-verified original files survive an interrupted download', flush=True)
+            preserved = await page.evaluate('''async ({id,user})=>{
+              const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('exoplanet-browser-workspace',3);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+              try{return await new Promise((resolve,reject)=>{const tx=db.transaction('observation-state');const r=tx.objectStore('observation-state').get(`download:${user}:${id}`);
+                r.onsuccess=()=>resolve((r.result?.files??[]).flatMap((file,index)=>file?[index]:[]));r.onerror=()=>reject(r.error);});}finally{db.close();}
+            }''', {'id': fixtures.JOB, 'user': fixtures.USER})
+            before_resume = dict(requests)
+            if args.transfer_only:
+                hashes = await page.evaluate('''async id=>{
+                  const job=await workspace.importObservation(id),directory=workspace.directories.get(id);
+                  const root=await navigator.storage.getDirectory();const local=await root.getDirectoryHandle('exoplanet-local-v1');
+                  const observation=await local.getDirectoryHandle(directory.key),sources=await observation.getDirectoryHandle('sources');
+                  const hashes=[];
+                  for(const source of directory.files){const file=await(await sources.getFileHandle(source.file)).getFile();
+                    const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
+                    hashes.push(Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join(''));}
+                  workspace.dispose();return hashes;
+                }''', fixtures.JOB)
+                assert hashes == [frame['sha256'] for frame in descriptor['files']], 'Transferred original bytes changed'
+                assert all(requests.get(index, 0) == before_resume.get(index, 0) for index in preserved), 'Resume downloaded saved originals again'
+                print('PASS: concurrent real-client downloads, OPFS hashes, interrupted transfer and resume', flush=True)
+                await context.close()
+                succeeded = True
+                return
             importing = asyncio.create_task(page.evaluate('''async id=>{
               const job=await workspace.importObservation(id);
               if(['failed','cancelled'].includes(job.state))await workspace.fetch('/api/jobs/'+id+'/retry',{method:'POST'});
@@ -195,7 +218,8 @@ globalThis.onmessage=event=>{
             result = await importing
             assert result == dict(frames=len(descriptor['files']), bytes=descriptor['source_size'], checksum=descriptor['source_sha256']), result
             if not resuming:
-                assert requests == {index: 2 if index == 2 else 1 for index in range(len(descriptor['files']))}, requests
+                assert set(requests) == set(range(len(descriptor['files']))), requests
+                assert all(requests.get(index, 0) == before_resume.get(index, 0) for index in preserved), requests
             else:
                 assert not requests, 'Reopened originals must not be downloaded again'
             print('PASS: complete original sequence streamed, SHA256 verified and inspected:', result, flush=True)
@@ -316,6 +340,7 @@ if __name__ == '__main__':
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--browser', choices=('chromium', 'webkit'), default='chromium')
     parser.add_argument('--keep-profile', action='store_true')
+    parser.add_argument('--transfer-only', action='store_true', help='Check concurrent transfer, original hashes and resume without running science')
     parser.add_argument('--handoff', action='store_true', help='Exercise restored-source metadata rebinding and changed-frame rejection')
     parser.add_argument('--selection', type=Path, help='Optionally compare real selected-star PSF and aperture measurements')
     args = parser.parse_args()

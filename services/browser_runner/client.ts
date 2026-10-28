@@ -5,6 +5,7 @@ import { seedReviewSession } from "@/lib/observation-review-draft";
 import { checkBrowserArchive, browserArchiveSize } from "@/lib/browser-archive-limit";
 import { browserDiskAvailable, browserStorageBudget, localStorageKey, readLocalSource, writeLocalSource, removeLocalSource, removeLocalObservation,
   removeLocalSources, type LocalSource, type LocalDirectory, type LocalDirectoryDescriptor } from "@/lib/browser-disk-storage";
+import { downloadDirectoryFrames } from "@/lib/browser-directory-transfer";
 import { receiptUrl } from "@/lib/aavso-receipt";
 import type { ObservationReview } from "@/lib/reduction-selection";
 
@@ -755,23 +756,17 @@ export class BrowserWorkspace {
       const saveTransfer = () => { transfer.updatedAt = Date.now(); return stored("readwrite", store => store.put(transfer), "observation-state"); };
       await saveTransfer();
       {
-        for (const [index, frame] of descriptor.files.entries()) {
-          signal.throwIfAborted();
-          if (frame.index !== index || !/^science\/[A-Za-z0-9-]+-e91\.fits\.fz$/i.test(frame.path)
-            || !Number.isSafeInteger(frame.bytes) || frame.bytes <= 0 || !/^[a-f0-9]{64}$/.test(frame.sha256)) throw new Error("Invalid original frame manifest");
-          const cached = transfer.files[index];
-          if (cached?.key === key && cached.size === frame.bytes && cached.sha256 === frame.sha256 && cached.name === frame.path.slice(8)) {
-            try { await readLocalSource(cached); continue; } catch { /* Redownload a missing or evicted original. */ }
-          }
-          this.message = `Downloading original frame ${index + 1} of ${descriptor.files.length}…`; this.onChange();
-          const original = await this.network(`/api/jobs/${id}/browser-source?disk=true&frame=${index}&source=${descriptor.source_sha256}`, { cache: "no-store", signal });
-          if (!original.ok) { await readApiResponse(original, "Could not download this original frame"); throw new Error("Original frame unavailable"); }
-          const file = await writeLocalSource(key, frame.path.slice(8), original.body!, frame.bytes, signal, frame.sha256);
-          transfer.files[index] = file;
-          try { await saveTransfer(); }
-          catch (error) { await removeLocalSource(file).catch(() => {}); throw error; }
-          if (cached) await removeLocalSource(cached).catch(() => {});
-        }
+        await downloadDirectoryFrames({ descriptor, key, files: transfer.files, signal,
+          readCached: readLocalSource, remove: removeLocalSource, checkpoint: saveTransfer,
+          onProgress: (completed, total) => {
+            this.message = `Downloaded ${completed} of ${total} original frames…`; this.onChange();
+          },
+          download: async (frame, transferSignal) => {
+            const original = await this.network(`/api/jobs/${id}/browser-source?disk=true&frame=${frame.index}&source=${descriptor.source_sha256}`, { cache: "no-store", signal: transferSignal });
+            if (!original.ok) { await readApiResponse(original, "Could not download this original frame"); throw new Error("Original frame unavailable"); }
+            return writeLocalSource(key, frame.path.slice(8), original.body!, frame.bytes, transferSignal, frame.sha256);
+          },
+        });
         const files = transfer.files.filter((file): file is LocalSource => !!file);
         if (files.length !== descriptor.files.length) throw new Error("The original sequence transfer was incomplete");
         if (files.reduce((sum, file) => sum + file.size, 0) !== descriptor.source_size) throw new Error("The original sequence transfer was incomplete");
