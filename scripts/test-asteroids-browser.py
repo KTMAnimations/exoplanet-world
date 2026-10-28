@@ -100,6 +100,12 @@ async def main():
             if await page.locator('.site-nav').is_visible():
                 bounds=await page.locator('.site-header').evaluate("e=>[...e.children].filter(c=>getComputedStyle(c).display!=='none').map(c=>{const r=c.getBoundingClientRect();return {left:r.left,right:r.right}})")
                 assert all(a['right']<=b['left'] for a,b in zip(bounds,bounds[1:])),(width,bounds)
+        # Real subsequent objects previously failed because SIA omitted their detector.
+        for object_index in (2,3):
+            await page.get_by_role('button',name='Next object',exact=True).click()
+            await page.get_by_role('heading',name='Moving object?',exact=True).wait_for(timeout=180000)
+            await page.get_by_role('button',name='Pause frames',exact=True).wait_for()
+            assert await page.locator('img[alt^="DECam exposure"]').count()>=4
         await page.reload(wait_until='domcontentloaded')
         await page.get_by_role('button',name='Keep',exact=True).wait_for(timeout=30000)
         assert await page.get_by_role('button',name='Keep',exact=True).get_attribute('aria-pressed')=='true'
@@ -147,7 +153,7 @@ async def main():
         assert not errors,errors
         report={'real_archive_sequence':record['dataset'],'tracks':len(record['result']['tracks']),
                 'real_exposure_images':True,'complete_sequence_before_playback_and_review':True,'automatic_playback':True,'pause_and_step':True,
-                'saved_review_survives_reload':True,'private_evidence_export':True,
+                'next_two_real_objects_load_and_play':True,'saved_review_survives_reload':True,'private_evidence_export':True,
                 'standalone_navigation_and_legacy_redirect':True,'reduced_motion':True,
                 'missing_images_no_plot_or_review':True,'private_lock':True,
                 'mobile_no_overflow':True,'desktop_no_overlap':True,'page_errors':errors}

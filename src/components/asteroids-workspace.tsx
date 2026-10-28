@@ -123,6 +123,16 @@ function Review({ job, onRefresh }: { job: AsteroidJob; onRefresh: () => Promise
   const [group, setGroup] = useState("all");
   const tracks = job.result!.tracks.filter(t => group === "all" || (group === "known" ? t.catalog_status === "catalog_match" : t.catalog_status !== "catalog_match"));
   const current = tracks[Math.min(index, Math.max(0, tracks.length - 1))];
+  const next = tracks[Math.min(index, Math.max(0, tracks.length - 1)) + 1];
+  const prefetched = useRef(new Set<string>());
+  useEffect(() => {
+    if (current?.images.state !== "ready" || !next || next.images.state !== "not_loaded" || prefetched.current.has(next.id)) return;
+    prefetched.current.add(next.id);
+    void api(`jobs/${job.id}/tracks/${next.id}/images`, "POST").then(onRefresh).catch(() => {
+      // A failed warm-up must not prevent the selected object's normal retry.
+      prefetched.current.delete(next.id);
+    });
+  }, [current?.images.state, next, job.id, onRefresh]);
   return <section aria-label="Asteroid review">
     <div className={styles.reviewHeading}><select aria-label="Track group" value={group} onChange={e => { setGroup(e.target.value); setIndex(0); }}><option value="all">All objects</option><option value="unidentified">No consistent catalog ID</option><option value="known">Catalog matches</option></select>
       <div className={styles.navigation}><button className="secondary-button" aria-label="Previous object" disabled={!index} onClick={() => setIndex(i => i - 1)}><ArrowLeft size={16} /></button><span>{tracks.length ? Math.min(index + 1, tracks.length) : 0} / {tracks.length}</span><button className="secondary-button" aria-label="Next object" disabled={index >= tracks.length - 1} onClick={() => setIndex(i => i + 1)}><ArrowRight size={16} /></button></div>

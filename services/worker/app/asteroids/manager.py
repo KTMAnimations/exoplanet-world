@@ -10,8 +10,9 @@ import shutil
 import threading
 from uuid import UUID, uuid4
 
-from .archive import ArchiveError, SOURCE_URL, field_query, normalize, prepare_images, query
+from .archive import ArchiveError, SOURCE_URL, field_query, normalize, query
 from .linker import associate
+from .images import IMAGE_VERSION, prepare_images
 from ..rubin.storage import atomic_json, digest, file_hash, now, read_json
 
 DATA = Path(__file__).parent / "data"
@@ -52,8 +53,15 @@ class AsteroidManager:
         reviews = read_json(path / "reviews.json", {})
         if result:
             result = {**result, "tracks": [{**t, "review": reviews.get(t["id"]),
-                "images": read_json(path / t["id"] / "images.json", {"state": "not_loaded"})} for t in result["tracks"]]}
+                "images": self._image_state(path / t["id"])} for t in result["tracks"]]}
         return {**record, "result": result}
+
+    @staticmethod
+    def _image_state(path):
+        state = read_json(path / "images.json", {"state": "not_loaded"})
+        if state.get("state") == "unavailable" and state.get("version", 1) < IMAGE_VERSION:
+            return {"state": "not_loaded"}
+        return state
 
     def create(self, owner, dataset):
         with self.lock:
@@ -111,8 +119,6 @@ class AsteroidManager:
             existing = read_json(path / track / "images.json", {})
             if existing.get("state") in {"ready", "queued", "loading"}:
                 return existing
-            if len(list(path.glob("*/images.json"))) >= 20 and not existing:
-                raise ArchiveError("This sequence has reached its twenty-image-set limit; export it for further image analysis")
             state = {"state": "queued", "message": "Waiting to retrieve original exposures"}
             atomic_json(path / track / "images.json", state)
             return state
@@ -162,7 +168,7 @@ class AsteroidManager:
             if read_json(path / "job.json")["state"] == "cancelled":
                 raise Cancelled()
         size = sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
-        if size > 256 * 1024**2 or shutil.disk_usage(self.root).free < 512 * 1024**2:
+        if size > 2 * 1024**3 or shutil.disk_usage(self.root).free < 512 * 1024**2:
             raise ArchiveError("Image retrieval paused at the storage limit; existing evidence is retained")
 
     def _loop(self):
@@ -247,9 +253,9 @@ class AsteroidManager:
             track = next(t for t in read_json(path / "result.json")["tracks"] if t["id"] == track_id)
             prepare_images(track["observations"], state_path.parent, lambda: self.checkpoint(path))
         except Cancelled:
-            atomic_json(state_path, {"state": "queued" if self.stopping.is_set() else "unavailable", "message": "Image retrieval interrupted"})
+            atomic_json(state_path, {"state": "queued" if self.stopping.is_set() else "unavailable", "version": IMAGE_VERSION, "message": "Image retrieval interrupted"})
         except Exception as exc:
-            atomic_json(state_path, {"state": "unavailable", "message": str(exc) if isinstance(exc, ArchiveError) else "Images could not be verified; retry or inspect measured positions"})
+            atomic_json(state_path, {"state": "unavailable", "version": IMAGE_VERSION, "message": str(exc) if isinstance(exc, ArchiveError) else "Images could not be verified; retry image retrieval"})
 
 
 def TimeUTC(mjd):
