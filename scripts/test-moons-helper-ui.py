@@ -27,20 +27,20 @@ async def main():
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         await page.goto(BASE)
-        await page.get_by_role('heading', name='Moons', exact=True).wait_for()
-        await page.get_by_text('Moons resource settings', exact=True).click()
-        await page.get_by_role('combobox', name='Moons CPU workers').select_option('2')
+        await page.get_by_role('heading', name='Exomoons', exact=True).wait_for()
+        await page.get_by_text('Resource settings', exact=True).click()
+        await page.get_by_role('combobox', name='Exomoons CPU workers').select_option('2')
         await wait_state(page, lambda state: state['workers'] == 2)
         await page.request.post(BASE + '/__test/foreground/true')
-        await page.get_by_role('button', name='Start Moons', exact=True).click()
+        await page.get_by_role('button', name='Start Exomoons', exact=True).click()
         await page.get_by_text('Waiting for the observation reduction.', exact=True).wait_for()
         state = await page.evaluate("fetch('/api/local/moons').then(r=>r.json())")
         assert state['running_count'] == 0
         await page.request.post(BASE + '/__test/foreground/false')
         await wait_state(page, lambda state: state['submitted'] > 0)
-        await page.get_by_role('button', name='Pause Moons', exact=True).click()
+        await page.get_by_role('button', name='Pause Exomoons', exact=True).click()
         await wait_state(page, lambda state: not state['enabled'] and state['running_count'] == 0, 40)
-        await page.get_by_role('button', name='Start Moons', exact=True).wait_for()
+        await page.get_by_role('button', name='Start Exomoons', exact=True).wait_for()
         state = await page.evaluate("fetch('/api/local/moons').then(r=>r.json())")
         assert state['submitted'] > 0 and state['cache']['stored_bytes'] <= state['cache']['limit_bytes']
         assert not state['error'], state

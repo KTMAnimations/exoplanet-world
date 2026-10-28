@@ -88,7 +88,7 @@ async def main():
         second_tab.on('pageerror', lambda error: errors.append(str(error)))
         await second_tab.goto(BASE + '/moons')
         await second_tab.get_by_role('button', name='Start contributing', exact=True).click()
-        await second_tab.get_by_text('Another tab is contributing. Waiting for a free worker.', exact=True).wait_for()
+        await second_tab.get_by_text('Waiting for another tab…', exact=True).wait_for()
         # Assignment response order can vary; identify the first context from
         # its signed status rather than assuming the faster tab came first.
         state = await pages[0].evaluate("fetch('/api/moons/contribute/status').then(r=>r.json())")
@@ -113,10 +113,25 @@ async def main():
             await page.get_by_role('button', name='Pause contribution', exact=True).click()
             await page.get_by_role('button', name='Resume contribution', exact=True).wait_for(timeout=40000)
 
+        # The owner sees accepted work after a reload; a run opens its own plot.
+        await second_tab.reload()
+        await second_tab.get_by_role('button', name='View completed tasks', exact=True).last.click()
+        completed=second_tab.get_by_role('region', name='Completed tasks')
+        await completed.get_by_role('link').first.wait_for()
+        await completed.get_by_role('link').first.click()
+        await second_tab.locator('#light-curves svg').wait_for()
+        assert await second_tab.get_by_text('Transit fit', exact=True).count()
+        assert not await second_tab.get_by_label('Planet + fitted exomoon', exact=True).count()
+        await second_tab.goto(BASE + '/moons')
+        await second_tab.get_by_role('button', name='Completed runs', exact=True).click()
+        await second_tab.get_by_role('link', name='View results', exact=True).first.click()
+        await second_tab.locator('#light-curves svg').wait_for()
+        await second_tab.screenshot(path=str(output / 'completed-measurement.png'), full_page=True)
+
         # Real catalogue controls, target evidence and mobile layout.
         page = pages[0]
         await page.get_by_role('searchbox', name='Search planets by name').fill('does-not-exist')
-        await page.get_by_text('No planets match this search. Try another name or show all planets.', exact=True).wait_for()
+        await page.get_by_text('No matching planets.', exact=True).wait_for()
         await page.get_by_role('searchbox', name='Search planets by name').fill('Synthetic validation 0')
         await page.get_by_role('link', name='Synthetic validation 0 b', exact=True).wait_for()
         await page.screenshot(path=str(output / 'desktop-search.png'), full_page=True)

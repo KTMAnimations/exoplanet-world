@@ -151,7 +151,7 @@ def fit_planet(groups,planet,*,degree=1,emit=lambda value:None):
     def residual(values):
         nonlocal calls
         calls+=1
-        if calls%32==0:emit({'stage':'planet-fit','message':'Fitting the shared planetary orbit','evaluations':calls})
+        if calls%32==0:emit({'stage':'planet-fit','progress':None,'message':'Fitting planet orbit','evaluations':calls})
         try:return evaluate(groups,decode_planet(values,base),degree=degree,residuals=True)
         except ValueError:return np.full(size,1e6)
     fitted=least_squares(residual,initial,bounds=(lower,upper),x_scale='jac',max_nfev=180)
@@ -278,6 +278,7 @@ def search(groups,measurements,*,budget=4096,seed=0,checkpoint=None,baseline_deg
     if checkpoint:
         baseline=checkpoint['baseline']
     else:
+        emit({'stage':'planet-fit','progress':None,'message':'Fitting planet orbit'})
         baseline=fit_planet(training,seed_planet,degree=baseline_degree,emit=emit)
     lower=np.asarray(baseline['lower']);upper=np.asarray(baseline['upper']);base=baseline['base']
     def decode(unit):
@@ -290,13 +291,17 @@ def search(groups,measurements,*,budget=4096,seed=0,checkpoint=None,baseline_deg
         except (ValueError,FloatingPointError,OverflowError):return 1e100
     def report(value):
         emit({'stage':'moon-fit','progress':100*value['evaluations']/budget,
-              'message':f'Tested {value["evaluations"]:,} of {budget:,} joint moon configurations',
+              'message':'Testing exomoon orbits','completed':value['evaluations'],'total':budget,'unit':'configurations',
               'checkpoint':{'version':VERSION,'run_key':run_key,'baseline':baseline,'search':value['checkpoint']}})
     initial=np.r_[(np.asarray(baseline['parameter_values'])-lower)/(upper-lower),
                   [.7,.12,.5,.5,.5,.0,.0,.0]]
+    completed=checkpoint['search']['evaluations'] if checkpoint else 0
+    emit({'stage':'moon-fit','progress':100*completed/budget,'message':'Testing exomoon orbits',
+          'completed':completed,'total':budget,'unit':'configurations'})
     optimized=differential_search(objective,7+MOON_DIMENSIONS,budget=budget,seed=seed,
         checkpoint=checkpoint.get('search') if checkpoint else None,initial=initial,
         initial_spread=np.clip(2*np.sqrt(np.maximum(0,np.diag(baseline['covariance'])))/(upper-lower),.001,.1),emit=report)
+    emit({'stage':'validation','progress':None,'message':'Checking predictions'})
     common={'version':VERSION,'run_key':run_key,'moon_confirmed':False,'seed':seed,'budget':budget,
             'evaluations':optimized['evaluations'],'baseline':baseline,'baseline_degree':baseline_degree,
             'training_cycles':[c for c in cycles if c not in holdout],'held_out_cycles':sorted(holdout),
@@ -323,6 +328,7 @@ def search(groups,measurements,*,budget=4096,seed=0,checkpoint=None,baseline_deg
                            'scope':'Shared orbital parameters predicted held-out events; local flux baselines fitted to each event.'}
     alternatives=[]
     if baseline_degree==1:
+        emit({'stage':'alternatives','progress':None,'message':'Testing alternative models'})
         flexible=fit_planet(training,baseline['planet'],degree=2)
         alternatives.append({'model':'planet with quadratic local trends','chi2':flexible['chi2'],
             'delta_bic_vs_moon':flexible['chi2']-optimized['chi2']+(len(training)-MOON_DIMENSIONS)*np.log(n),

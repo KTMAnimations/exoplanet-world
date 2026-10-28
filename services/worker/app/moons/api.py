@@ -135,6 +135,10 @@ def router(manager,authorize):
     @api.get('/targets/{target}')
     def detail(target:str):return call(lambda:manager.detail(key(target)))
 
+    @api.get('/runs')
+    def runs(search:str='',offset:int=0,limit:int=30):
+        return call(lambda:manager.store.completed_runs(search=search,offset=offset,limit=limit))
+
     @api.post('/targets/{target}/prioritize')
     def prioritize(target:str):
         call(lambda:manager.request_target(key(target)))
@@ -143,6 +147,7 @@ def router(manager,authorize):
     @api.get('/contribute/{peer}')
     def status(peer:UUID):
         return {'peer':manager.store.peer_summary(str(peer)),'science':manager.science,
+                'recent':manager.store.recent_results(str(peer)),
                 'assignments':[{name:item[name] for name in ('id','attempt','expires','progress')}
                     for item in manager.store.assignments(str(peer),manager.store.peer_summary(str(peer)).get('instance') or str(peer))],
                 'poll_seconds':10}
@@ -169,7 +174,8 @@ def router(manager,authorize):
         if body.action=='start' and assignment is None:
             owned=manager.store.assignments(peer,instance)
             assignment=owned[0] if owned else None
-        return {'peer':manager.store.peer_summary(peer),'assignment':assignment,'science':manager.science,'poll_seconds':10}
+        return {'peer':manager.store.peer_summary(peer),'assignment':assignment,'science':manager.science,
+                'recent':manager.store.recent_results(peer),'poll_seconds':10}
 
     @api.get('/contribute/{peer}/tasks/{task}/context/{parent}')
     def context(peer:UUID,task:str,parent:str,instance:UUID,attempt:UUID):

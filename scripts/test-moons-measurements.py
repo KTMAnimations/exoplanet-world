@@ -65,6 +65,7 @@ class MoonsMeasurements(unittest.TestCase):
         curve,_=synthetic(events=6)
         saved=[]
         def interrupt(value):
+            if 'checkpoint' not in value:return
             saved.append(copy.deepcopy(value['checkpoint']))
             if len(saved)==3:raise InterruptedError('tab closed')
         with self.assertRaises(InterruptedError):
@@ -74,7 +75,7 @@ class MoonsMeasurements(unittest.TestCase):
         reference=measure_curve(curve,TARGET)
         # Three remaining initial fits, a shared-shape refinement checkpoint,
         # then six intentional final fits. No completed initial fit is repeated.
-        self.assertEqual(len(continued),10)
+        self.assertEqual(len([value for value in continued if 'checkpoint' in value]),10)
         self.assertEqual(result,reference)
         changed={**curve,'flux':curve['flux']+.0001}
         with self.assertRaisesRegex(ValueError,'different inputs'):

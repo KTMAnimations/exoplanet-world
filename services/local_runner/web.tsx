@@ -20,7 +20,7 @@ type Account = { server: string; user: { id: string; observerCode: string } | nu
   verificationUrl: string | null; revoked: boolean; error: string;
   moons?: { enabled: boolean; workers: number; max_workers: number; memory_mib: number; max_memory_mib: number;
     running_count: number; message: string; error: string; submitted: number;
-    cache: { stored_bytes: number; limit_bytes: number }; tasks: { id: string; target: string; name: string; progress: number; message: string }[] };
+    cache: { stored_bytes: number; limit_bytes: number }; tasks: { id: string; target: string; name: string; progress: number | null; count: { completed: number; total: number; unit: string } | null; message: string }[]; recent: { id: string; target: string; name: string; stage: string }[] };
   discovery?: { enabled: boolean; running: boolean; message: string; error: string;
     worker_count?: number; running_count?: number; synced_count?: number } };
 const requestedJob = () => new URLSearchParams(location.hash.slice(1)).get("job");
@@ -99,33 +99,33 @@ function Workspace() {
         {account.revoked && <p>This computer’s connection expired or was revoked. Reconnect to sync results.</p>}</section>}
       {error && <p className="star-error local-alert" role="alert">{error}</p>}
       {account?.error && <p className="local-alert" role="status">{account.error}</p>}
-      {account?.user && !account.revoked && account.moons && <section className="local-card" id="moons"><h2>Moons</h2>
-        <p>Search archival transits for evidence of an orbiting moon. This computer downloads assigned light curves, fits them locally and shares the results.</p>
+      {account?.user && !account.revoked && account.moons && <section className="local-card" id="moons"><h2>Exomoons</h2>
         <p role="status">{account.moons.message}</p>
         <div className="local-actions">
-          <button className="primary-button" disabled={busy} onClick={() => void action('/api/local/moons', { enabled: !account.moons!.enabled }).catch(() => {})}>{account.moons.enabled ? 'Pause Moons' : 'Start Moons'}</button>
+          <button className="primary-button" disabled={busy} onClick={() => void action('/api/local/moons', { enabled: !account.moons!.enabled }).catch(() => {})}>{account.moons.enabled ? 'Pause Exomoons' : 'Start Exomoons'}</button>
           <a className="secondary-button" href={`${account.server}/moons`} target="_blank" rel="noreferrer">View the survey ↗</a>
         </div>
         <p>{account.moons.running_count} of {account.moons.workers} workers active · {account.moons.submitted} contributions accepted</p>
         {account.moons.tasks.map(task => <div className="local-moons-task" key={task.id}>
           <a href={`${account.server}/moons/${task.target}`} target="_blank" rel="noreferrer">{task.name} ↗</a>
-          <span>{task.message}</span><progress max={100} value={task.progress} aria-label={`${task.name} task progress`} />
+          <span>{task.message}</span><progress max={100} value={task.progress ?? undefined} aria-label={`${task.name}: ${task.message}`} />
+          {task.count && <small>{task.count.unit === "bytes" ? `${(task.count.completed / 1024 ** 2).toFixed(1)} / ${(task.count.total / 1024 ** 2).toFixed(1)} MiB` : `${task.count.completed.toLocaleString()} / ${task.count.total.toLocaleString()} ${task.count.unit}`} · {Math.floor(task.progress ?? 0)}%</small>}
         </div>)}
         {account.moons.error && <p className="star-error" role="alert">{account.moons.error}</p>}
-        <details><summary>Moons resource settings</summary>
+        <details><summary>Resource settings</summary>
           <div className="local-moons-settings">
-            <label>CPU workers<select aria-label="Moons CPU workers" disabled={busy || account.moons.enabled}
+            <label>CPU workers<select aria-label="Exomoons CPU workers" disabled={busy || account.moons.enabled}
               value={account.moons.workers} onChange={event => void action('/api/local/moons', { enabled: false, workers: Number(event.target.value) }).catch(() => {})}>
               {Array.from({ length: account.moons.max_workers }, (_, i) => i + 1).map(n => <option key={n} value={n} disabled={n * account.moons!.memory_mib > account.moons!.max_memory_mib}>{n}</option>)}
             </select></label>
-            <label>RAM per worker<select aria-label="Moons RAM per worker" disabled={busy || account.moons.enabled}
+            <label>RAM per worker<select aria-label="Exomoons RAM per worker" disabled={busy || account.moons.enabled}
               value={account.moons.memory_mib} onChange={event => void action('/api/local/moons', { enabled: false, memory_mib: Number(event.target.value) }).catch(() => {})}>
               {[256,512,1024,2048,4096,8192,16384,32768].filter(n => n <= account.moons!.max_memory_mib).map(n => <option key={n} value={n} disabled={n * account.moons!.workers > account.moons!.max_memory_mib}>{n < 1024 ? `${n} MiB` : `${n/1024} GiB`}</option>)}
             </select></label>
           </div>
-          <p>Pause to change settings. Moons reserves these workers from Discovery; observation reductions take priority. Its shared input cache is limited to 1 GiB, with unused files expiring after one hour. Saved scientific results remain on the website.</p>
+          <p>Pause to change settings. Observations take priority.</p>
         </details>
-        <p>Keep the helper running and the computer awake. You can close the website; saved tasks resume after interruptions.</p>
+        {!!account.moons.recent?.length && <details><summary>Completed tasks</summary>{account.moons.recent.map(run => <p key={run.id}><a href={run.stage.includes('control') ? `${account.server}/moons/${run.target}#sensitivity` : `${account.server}/moons/${run.target}/runs/${run.id}#light-curves`} target="_blank" rel="noreferrer">{run.name} · View results ↗</a></p>)}</details>}
       </section>}
       {account?.user && !account.revoked && <section className="local-card"><h2>Shared discovery survey</h2>
         <p role="status">{account.discovery?.message || "Connecting to discovery…"}</p>

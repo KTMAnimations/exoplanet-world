@@ -22,7 +22,7 @@ export async function GET(request: Request) {
           const status = await response.json();
           return { ...device, moons: { submitted: status.peer.submitted,
             active: status.peer.active && Date.now() / 1000 - status.peer.seen < 45,
-            tasks: status.assignments.length } };
+            tasks: status.assignments.length, recent: status.recent ?? [] } };
         } catch { return { ...device, moons: null }; }
       })));
     }

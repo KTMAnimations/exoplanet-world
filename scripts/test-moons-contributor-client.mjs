@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { MoonsContributor } from '../src/lib/moons-contributor.ts';
+
+test('progress tracks the current measured stage, clears unknown totals and retains accepted result links', async t => {
+  const old = new Map();
+  const replace = (name, value) => { old.set(name, Object.getOwnPropertyDescriptor(globalThis, name)); Object.defineProperty(globalThis, name, { value, configurable: true, writable: true }); };
+  const timers = new Map(), instances = []; let serial = 0, worker;
+  const completed = { id: 'a'.repeat(64), target: 'b'.repeat(64), name: 'Test b', stage: 'measure', completed_at: 1, sector: 1, outcome: 'measurements' };
+  const assignment = { id: completed.id, attempt: crypto.randomUUID(), input_bytes: 1024, checkpoint: null,
+    specification: { target: completed.target, stage: 'measure', configuration: { target: { name: completed.name } } } };
+  let accepted = false;
+  replace('window', { addEventListener() {} }); replace('localStorage', { getItem() { return null; } });
+  replace('BroadcastChannel', undefined); replace('setInterval', () => 1);
+  replace('setTimeout', (callback, delay) => { const id = ++serial; timers.set(id, { callback, delay }); return id; });
+  replace('clearTimeout', id => timers.delete(id));
+  replace('Worker', class {
+    constructor() { instances.push(this); }
+    postMessage() {}
+    terminate() {}
+    emit(data) { this.onmessage({ data }); }
+  });
+  replace('fetch', async (url, options = {}) => {
+    let value;
+    if (url.includes('bootstrap')) value = { worker: `/browser/moons-worker-${'a'.repeat(16)}.js` };
+    else if (url.endsWith('/results')) { accepted = true; value = { accepted: true }; }
+    else value = { peer: { submitted: Number(accepted) }, recent: accepted ? [completed] : [], assignment: !accepted && JSON.parse(options.body ?? '{}').action !== 'pause' ? assignment : null };
+    return Response.json(value);
+  });
+  const client = new MoonsContributor();
+  t.after(async () => { await client.pause(); for (const [name, descriptor] of old) { if (descriptor) Object.defineProperty(globalThis, name, descriptor); else delete globalThis[name]; } });
+  const tick = async () => { const [id, timer] = timers.entries().next().value; timers.delete(id); timer.callback(); await new Promise(resolve => setImmediate(resolve)); };
+  await client.start(); worker = instances[0]; worker.emit({ event: 'ready', science: 'c'.repeat(64) }); await tick();
+  worker.emit({ event: 'download', file: 1, files: 2, received: 25, total: 100 });
+  assert.equal(client.snapshot().progress, 25);
+  assert.equal(client.snapshot().message, 'Downloading light curve 1/2');
+  worker.emit({ event: 'progress', stage: 'measure-1', message: 'Measuring transits · pass 1/2', progress: 100, completed: 8, total: 8, unit: 'transits' });
+  assert.equal(client.snapshot().count.completed, 8);
+  worker.emit({ event: 'progress', stage: 'shape', message: 'Refining transit shape', progress: null });
+  assert.equal(client.snapshot().progress, null); assert.equal(client.snapshot().count, null);
+  worker.emit({ event: 'progress', stage: 'measure-2', message: 'Refining transits · pass 2/2', progress: 25, completed: 2, total: 8, unit: 'transits' });
+  assert.equal(client.snapshot().progress, 25);
+  worker.emit({ event: 'result', result: { state: 'complete' } });
+  assert.equal(client.snapshot().phase, 'publishing'); assert.equal(client.snapshot().progress, null); assert.equal(client.snapshot().count, null);
+  await tick();
+  assert.equal(client.snapshot().submitted, 1); assert.deepEqual(client.snapshot().recent, [completed]);
+  assert.equal(client.snapshot().progress, null); assert.equal(client.snapshot().targetId, null);
+});

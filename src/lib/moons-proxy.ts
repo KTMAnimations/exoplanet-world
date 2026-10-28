@@ -5,7 +5,7 @@ export const moonsHeaders = { "Cache-Control": "private, no-store, no-transform"
 export function moonsEndpoint(parts: string[], method: string, peer?: string) {
   const joined = parts.join("/");
   if (!peer) {
-    if (method === "GET" && (joined === "summary" || joined === "targets")) return `/moons/${joined}`;
+    if (method === "GET" && ["summary", "targets", "runs"].includes(joined)) return `/moons/${joined}`;
     if (parts[0] === "targets" && MOONS_KEY.test(parts[1] ?? "")) {
       if (parts.length === 2 && method === "GET") return `/moons/targets/${parts[1]}`;
       if (parts.length === 3 && parts[2] === "prioritize" && method === "POST") return `/moons/targets/${parts[1]}/prioritize`;
@@ -19,7 +19,7 @@ export function moonsEndpoint(parts: string[], method: string, peer?: string) {
       if (method === "POST" && parts.length === 3 && ["checkpoint", "results", "release"].includes(parts[2])) return `${base}/${joined}`;
     }
   }
-  throw new Response("Moons endpoint not found.", { status: 404 });
+  throw new Response("Endpoint not found.", { status: 404 });
 }
 
 export async function moonsBody(request: Request, parts: string[]) {
@@ -31,7 +31,7 @@ export async function moonsBody(request: Request, parts: string[]) {
   for (;;) {
     const item = await reader.read(); if (item.done) break;
     bytes += item.value.length;
-    if (bytes > limit) { await reader.cancel(); throw new Response("This Moons record exceeds its size allowance.", { status: 413 }); }
+    if (bytes > limit) { await reader.cancel(); throw new Response("Result exceeds its size limit.", { status: 413 }); }
     chunks.push(item.value);
   }
   try {
@@ -50,7 +50,7 @@ export async function forwardMoons(request: Request, parts: string[], peer?: str
     if (!MOONS_UUID.test(value)) throw new Response("Invalid assignment.", { status: 422 });
     url.searchParams.set(name, value);
   }
-  if (parts.length === 1 && parts[0] === "targets") for (const name of ["search", "offset", "limit", "view"]) {
+  if (parts.length === 1 && ["targets", "runs"].includes(parts[0])) for (const name of ["search", "offset", "limit", "view"]) {
     const value = incoming.searchParams.get(name); if (value !== null) url.searchParams.set(name, value.slice(0, 100));
   }
   const headers = new Headers({ Authorization: `Bearer ${process.env.EXOPLANET_WORLD_WORKER_TOKEN ?? process.env.EXORELAY_WORKER_TOKEN ?? ""}` });
@@ -68,7 +68,7 @@ export async function forwardMoons(request: Request, parts: string[], peer?: str
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
     outgoing.delete("Content-Length"); outgoing.set("Content-Type", "application/json");
-    return new Response(JSON.stringify({ error: typeof payload?.detail === "string" ? payload.detail : "Moons is temporarily unavailable. Retry shortly." }), { status: response.status, headers: outgoing });
+    return new Response(JSON.stringify({ error: typeof payload?.detail === "string" ? payload.detail : "Exomoons is unavailable. Retry shortly." }), { status: response.status, headers: outgoing });
   }
   return new Response(response.body, { status: response.status, headers: outgoing });
 }
@@ -79,5 +79,5 @@ export function moonsError(error: unknown) {
     if (error.headers.has("Retry-After")) headers.set("Retry-After", error.headers.get("Retry-After")!);
     return Response.json({ error: message }, { status: error.status, headers });
   });
-  return Response.json({ error: "Moons is temporarily unavailable. Your saved progress is retained." }, { status: 503, headers: moonsHeaders });
+  return Response.json({ error: "Exomoons is unavailable. Retry shortly." }, { status: 503, headers: moonsHeaders });
 }

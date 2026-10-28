@@ -1,6 +1,6 @@
 /* Public survey data only. Account observations never enter this worker. */
 let python, initialized, running = false;
-let lastProgress = 0, lastCheckpoint = 0;
+let lastProgress = 0, lastCheckpoint = 0, lastStage = null;
 const send = message => globalThis.postMessage(message);
 const hash = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), value => value.toString(16).padStart(2, "0")).join("");
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -8,7 +8,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function response(url, options = {}) {
   let result;
   try { result = await fetch(url, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(90_000), ...options }); }
-  catch { throw Object.assign(new Error("The download was interrupted. Your saved progress is retained."), { retryable: true }); }
+  catch { throw Object.assign(new Error("Download interrupted."), { retryable: true }); }
   if (!result.ok) {
     const detail = result.headers.get("content-type")?.includes("json") ? await result.json().catch(() => ({})) : {};
     throw Object.assign(new Error(detail.error || detail.detail || "This input is temporarily unavailable."), {
@@ -19,7 +19,7 @@ async function response(url, options = {}) {
 }
 
 async function initialize() {
-  send({ event: "loading", stage: "tools", message: "Loading the local analysis tools…" });
+  send({ event: "loading", stage: "tools", message: "Loading tools…" });
   const manifest = await (await response(globalThis.moonsRuntimeManifestURL)).json();
   const base = new URL(manifest.indexURL, self.location.origin).href;
   globalThis.importScripts(`${base}pyodide.js`);
@@ -43,7 +43,7 @@ async function initialize() {
   python.globals.set("_moons_emit", encoded => {
     const value = JSON.parse(encoded), now = performance.now();
     const checkpoint = value.checkpoint; delete value.checkpoint;
-    if (now - lastProgress > 250 || value.progress === 100) { lastProgress = now; send({ event: "progress", ...value }); }
+    if (value.stage !== lastStage || now - lastProgress > 250 || value.progress === 100) { lastStage = value.stage; lastProgress = now; send({ event: "progress", ...value }); }
     if (checkpoint && now - lastCheckpoint > 2000) { lastCheckpoint = now; send({ event: "checkpoint", checkpoint }); }
   });
   python.runPython(`
@@ -58,7 +58,7 @@ def _moons_run(specification, paths, context, checkpoint):
   send({ event: "ready", science: protocol });
 }
 
-async function download(url, path, allowance) {
+async function download(url, path, allowance, fileIndex, fileCount) {
   let received = 0, etag = null, checksum = null, total = null;
   let file = python.FS.open(path, "w+");
   try {
@@ -78,14 +78,14 @@ async function download(url, path, allowance) {
           const part = await reader.read(); if (part.done) break;
           if (received + part.value.length > total) throw new Error("The input exceeded its recorded size.");
           python.FS.write(file, part.value, 0, part.value.length, received); received += part.value.length;
-          send({ event: "download", received, total });
+          send({ event: "download", received, total, file: fileIndex, files: fileCount });
         }
         if (received !== total) throw Object.assign(new Error("The input transfer ended early."), { retryable: true });
         break;
       } catch (error) {
         await reader?.cancel().catch(() => {});
         if (error.status === 409 || error.status === 422 || retry === 4 || !(error.retryable || error instanceof TypeError)) throw error;
-        send({ event: "loading", stage: "download", message: "Resuming the light-curve download…" });
+        send({ event: "loading", stage: "download", message: "Resuming download…" });
         await sleep(Math.min(10_000, 1000 * 2 ** retry));
       }
     }
@@ -115,11 +115,11 @@ self.onmessage = async ({ data: message }) => {
     for (const identifier of assignment.specification.inputs) {
       if (!/^[a-f0-9]{64}$/.test(identifier)) throw new Error("Invalid input identity.");
       const path = `/moons-inputs/${identifier}.npz`; files.push(path);
-      send({ event: "loading", stage: "download", message: `Downloading batch ${files.length} of ${assignment.specification.inputs.length}` });
-      used += await download(`${base}/inputs/${identifier}${query}`, path, assignment.input_bytes - used); paths[identifier] = path;
+      send({ event: "loading", stage: "download", message: `Downloading light curve ${files.length}/${assignment.specification.inputs.length}` });
+      used += await download(`${base}/inputs/${identifier}${query}`, path, assignment.input_bytes - used, files.length, assignment.specification.inputs.length); paths[identifier] = path;
     }
-    send({ event: "loading", stage: "compute", message: "Analysing on this computer…" });
-    lastProgress = lastCheckpoint = 0;
+    send({ event: "loading", stage: "compute", message: "Preparing analysis…" });
+    lastProgress = lastCheckpoint = 0; lastStage = null;
     const execute = python.globals.get("_moons_run");
     try {
       const result = JSON.parse(execute(JSON.stringify(assignment.specification), JSON.stringify(paths), JSON.stringify(context), JSON.stringify(assignment.checkpoint?.data ?? null)));

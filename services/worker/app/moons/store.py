@@ -106,6 +106,7 @@ class Store:
                   task TEXT PRIMARY KEY REFERENCES tasks(id),
                   peer TEXT NOT NULL, instance TEXT NOT NULL, attempt TEXT UNIQUE NOT NULL,
                   digest TEXT NOT NULL, payload TEXT NOT NULL, created REAL NOT NULL);
+                CREATE INDEX IF NOT EXISTS results_peer_created ON results(peer,created DESC);
                 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, payload TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS cache (
                   key TEXT PRIMARY KEY, state TEXT NOT NULL, size INTEGER NOT NULL,
@@ -431,6 +432,28 @@ class Store:
         with self.connection() as db:
             row = db.execute('SELECT payload FROM results WHERE task=?', (key(task),)).fetchone()
         return json.loads(row['payload']) if row else None
+
+    def recent_results(self, peer, limit=10):
+        with self.connection() as db:
+            rows = db.execute('''SELECT r.task AS id,t.target,p.name,t.stage,r.created AS completed_at,
+                json_extract(r.payload,'$.measurement.sector') AS sector,
+                COALESCE(json_extract(r.payload,'$.measurement.state'),json_extract(r.payload,'$.fit.state')) AS outcome
+                FROM results r JOIN tasks t ON t.id=r.task JOIN targets p ON p.id=t.target
+                WHERE r.peer=? ORDER BY r.created DESC,r.task LIMIT ?''', (uuid(peer),max(1,min(20,limit)))).fetchall()
+        return [dict(row) for row in rows]
+
+    def completed_runs(self, *, search='', offset=0, limit=30):
+        if offset < 0 or not 1 <= limit <= 100:
+            raise ValueError('Invalid results page.')
+        pattern='%'+search[:100].replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
+        source="FROM results r JOIN tasks t ON t.id=r.task JOIN targets p ON p.id=t.target WHERE t.stage IN ('measure','joint','independent') AND p.name LIKE ? ESCAPE '\\'"
+        with self.connection() as db:
+            total=db.execute('SELECT COUNT(*) '+source,(pattern,)).fetchone()[0]
+            rows=db.execute('''SELECT r.task AS id,t.target,p.name,t.stage,r.created AS completed_at,
+                json_extract(r.payload,'$.measurement.sector') AS sector,
+                COALESCE(json_extract(r.payload,'$.measurement.state'),json_extract(r.payload,'$.fit.state')) AS outcome '''+
+                source+' ORDER BY r.created DESC,r.task LIMIT ? OFFSET ?',(pattern,limit,offset)).fetchall()
+        return {'total':total,'runs':[dict(row) for row in rows]}
 
     def summary(self):
         with self.connection() as db:

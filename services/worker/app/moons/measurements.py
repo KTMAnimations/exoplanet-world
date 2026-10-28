@@ -249,6 +249,36 @@ def template_fit(curve,planet,duration,*,companions=(),target_id=None,alignment=
                   'initialisation_bin_days':width,'scope':'shared sector shape estimate; nuisance parameters refit in joint inference'}
 
 
+def measurement_curves(curve,measurement,*,companions=(),maximum_events=24,maximum_points=160):
+    """Display the actual saved event fits; never fit an exomoon for this plot."""
+    planet=measurement.get('planet')
+    measured={event['cycle']:event for event in measurement.get('events',[]) if event.get('midpoint_btjd') is not None}
+    if not planet or not measured:
+        return {'events':[],'available_events':0,'scope':'No fitted transits.'}
+    selected=set(np.asarray(sorted(measured))[np.unique(np.linspace(0,len(measured)-1,min(maximum_events,len(measured)),dtype=int))])
+    output=[]
+    for window in windows(curve,planet,transit_duration(planet),companions=companions,target_id=measurement['target']):
+        if window['cycle'] not in selected:continue
+        event=measured[window['cycle']];keep=~window['overlap']
+        time,flux,error=(window[name][keep] for name in ('time','flux','error'))
+        shape=planet_flux((time-event['midpoint_btjd'])/event['stretch'],
+            {**planet,'epoch':0.,'radius_ratio':event['radius_ratio']},
+            window['exposure_seconds']/event['stretch'],subsamples=event['integration_samples'])
+        model=shape*np.polynomial.polynomial.polyval((time-event['baseline_center_btjd'])/event['baseline_half_days'],event['baseline'])
+        labels=np.minimum(maximum_points-1,((time-time[0])/max(1e-12,np.ptp(time))*maximum_points).astype(int))
+        normal=float(np.median(flux));points=[]
+        for label in np.unique(labels):
+            mask=labels==label;weight=1/error[mask]**2;weight/=np.sum(weight)
+            fitted=round(float(np.sum(model[mask]*weight)/normal),9)
+            points.append([round(float(np.sum(time[mask]*weight)),8),round(float(np.sum(flux[mask]*weight)/normal),9),
+                fitted,fitted,round(float(np.sqrt(np.sum((error[mask]*weight)**2))/normal),9),int(np.sum(mask))])
+        output.append({'cycle':window['cycle'],'sector':window['sector'],'held_out':False,'has_moon':False,
+            'center_btjd':event['midpoint_btjd'],'columns':['time_btjd','observed_flux','transit_fit','transit_fit','error','cadences'],
+            'points':points,'original_points':len(time)})
+    return {'events':output,'available_events':len(measured),'sampled_events':len(output)<len(measured),
+            'scope':'Binned for display; measurements use the original cadences.'}
+
+
 def residual_beta(time,residual):
     """Measured time-averaging inflation at 5–30 minute scales, never below one."""
     if len(time)<20:
@@ -369,24 +399,31 @@ def measure_curve(curve,target,*,companions=(),checkpoint=None,emit=lambda value
         planet=checkpoint['planet'];location=checkpoint['location'];shape=checkpoint['shape'];events=list(checkpoint['events'])
         fit_pass=checkpoint['fit_pass']
     else:
+        emit({'stage':'locate','progress':None,'message':'Locating transits'})
         located,location=locate(curve,target,seed)
+        emit({'stage':'shape','progress':None,'message':'Fitting transit shape'})
         planet,shape=template_fit(curve,located,location['duration_days'],companions=companions,target_id=target['id'])
         events=[];fit_pass=1
     while fit_pass<=2:
         duration=transit_duration(planet)
         planned=list(windows(curve,planet,duration,companions=companions,target_id=target['id']))
+        def report():
+            return {'stage':f'measure-{fit_pass}','progress':100*len(events)/len(planned) if planned else None,
+                    'completed':len(events),'total':len(planned),'unit':'transits',
+                    'message':f'{"Measuring" if fit_pass==1 else "Refining"} transits · pass {fit_pass}/2'}
+        emit(report())
         for offset in range(len(events),len(planned)):
             event=measure_event(planned[offset],planet,duration,baseline_degree=baseline_degree)
             events.append(event)
-            emit({'stage':'measure','progress':50*(fit_pass-1+len(events)/max(1,len(planned))),
-                  'message':f'{"Measured" if fit_pass==1 else "Refined"} {len(events)} of {len(planned)} transits',
+            emit({**report(),
                   'checkpoint':{'version':VERSION,'run_key':run_key,'fit_pass':fit_pass,
                                 'planet':planet,'location':location,'shape':shape,'events':events.copy()}})
         if fit_pass==2 or not events:break
+        emit({'stage':'shape','progress':None,'message':'Refining transit shape'})
         refined,refinement=template_fit(curve,planet,duration,companions=companions,target_id=target['id'],alignment=events)
         planet=refined;shape={**refinement,'initial_fit':shape,'alignment':'individual midpoint, duration and depth estimates'}
         events=[];fit_pass=2
-        emit({'stage':'measure','progress':50.,'message':'Refining the shared transit shape',
+        emit({'stage':'shape','progress':None,'message':'Transit shape refined',
               'checkpoint':{'version':VERSION,'run_key':run_key,'fit_pass':fit_pass,
                             'planet':planet,'location':location,'shape':shape,'events':[]}})
     return {'version':VERSION,'run_key':run_key,'state':'measurements' if events else 'no-observed-transits',

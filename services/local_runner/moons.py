@@ -38,8 +38,9 @@ class Task:
         self.stop = Event()
         self.done = Event()
         self.process = None
-        self.progress = 0.
-        self.message = 'Downloading assigned light curves'
+        self.progress = None
+        self.count = None
+        self.message = 'Loading light curves'
         self.path = owner.scratch / assignment['id']
         self.path.mkdir(parents=True, exist_ok=True)
         self.thread = Thread(target=self.run, name='moons-' + assignment['id'][:8], daemon=True)
@@ -95,10 +96,13 @@ class Task:
                     if offset and (response.status_code != 206 or
                             not response.headers.get('content-range', '').startswith(f'bytes {offset}-')):
                         raise ValueError('The server could not resume this exact input.')
+                    total=offset+int(response.headers.get('content-length',0))
                     for chunk in response.iter_bytes(128 * 1024):
                         self.alive()
                         self.renew_inputs()
                         offset += len(chunk)
+                        self.progress = 100*offset/total if total else None
+                        self.count = {'completed': offset, 'total': total, 'unit': 'bytes'} if total else None
                         yield chunk
                     return
             except CloudError as error:
@@ -109,7 +113,10 @@ class Task:
 
     def inputs(self, stack):
         paths, used = {}, 0
-        for identifier in self.assignment['specification']['inputs']:
+        inputs=self.assignment['specification']['inputs']
+        for index,identifier in enumerate(inputs):
+            self.message=f'Loading light curve {index+1}/{len(inputs)}'
+            self.progress,self.count=None,None
             while True:
                 self.alive()
                 self.renew_inputs()
@@ -181,16 +188,19 @@ class Task:
                     with (self.path / 'worker.log').open('w') as output:
                         self.process = subprocess.Popen([sys.executable, '-m', 'local_runner.moons_worker', str(self.path / 'job.json')],
                             env=env, stdout=output, stderr=output)
-                    self.message = 'Fitting transits and moon orbits'
+                    self.message = 'Preparing analysis'
+                    self.progress,self.count=None,None
                     last_save = 0.
                     while self.process.poll() is None:
                         self.alive()
                         update = read_json(self.path / 'progress.json', {})
-                        self.progress = max(0., min(99., float(update.get('progress', 0))))
+                        value=update.get('progress')
+                        self.progress=max(0.,min(100.,float(value))) if isinstance(value,(int,float)) else None
+                        self.count={key:update[key] for key in ('completed','total','unit')} if update.get('total',0)>0 else None
                         self.message = str(update.get('message') or self.message)[:200]
                         rss = resources.process_rss_bytes(self.process.pid)
                         if rss and rss > self.owner.memory_per_worker:
-                            raise ValueError('This fit reached the configured RAM limit. Increase the Moons allowance to resume.')
+                            raise ValueError('This fit reached the configured RAM limit. Increase the Exomoons allowance to resume.')
                         if time.monotonic() - last_save >= 3:
                             try:
                                 self.send_checkpoint()
@@ -202,9 +212,9 @@ class Task:
                         self.stop.wait(.25)
                     result = read_json(self.path / 'result.json')
                     if not result:
-                        raise ValueError(read_json(self.path / 'failure.json', {}).get('error', 'The fitting process stopped. Its saved checkpoint will be retried.'))
+                        raise ValueError(read_json(self.path / 'failure.json', {}).get('error', 'Analysis stopped. Retrying…'))
                 self.alive()
-                self.message, self.progress = 'Saving the completed contribution', 100.
+                self.message, self.progress, self.count = 'Uploading result', None, None
                 # Save the final cursor before publishing so a lost result
                 # response does not require repeating a completed fit.
                 self.send_checkpoint()
@@ -275,7 +285,8 @@ class MoonsPool:
         self.lock, self.stop_event, self.wake = RLock(), Event(), Event()
         self.thread, self.file = None, None
         self.registered, self.last_success = False, 0.
-        self.error, self.message, self.submitted = '', 'Ready when you are.', 0
+        self.error, self.message, self.submitted = '', 'Ready', 0
+        self.recent = []
 
     def configure(self, *, enabled, workers=None, memory_mib=None):
         if enabled and sys.platform not in ('darwin','linux'):
@@ -302,14 +313,14 @@ class MoonsPool:
         return {'enabled': self.enabled, 'running_count': sum(not task.done.is_set() for task in tasks),
             'workers': self.workers, 'max_workers': self.max_workers, 'memory_mib': self.memory_per_worker // MIB,
             'max_memory_mib': self.max_memory // MIB, 'message': self.message, 'error': self.error,
-            'submitted': self.submitted, 'cache': self.cache.summary(), 'tasks': [
+            'submitted': self.submitted, 'recent': self.recent, 'cache': self.cache.summary(), 'tasks': [
                 {'id': task.assignment['id'], 'target': task.assignment['specification']['target'],
                  'name': task.assignment['specification']['configuration']['target']['name'],
-                 'progress': task.progress, 'message': task.message} for task in tasks if not task.done.is_set()]}
+                 'progress': task.progress, 'count': task.count, 'message': task.message} for task in tasks if not task.done.is_set()]}
 
     def start(self):
         if sys.platform not in ('darwin', 'linux'):
-            self.error = 'Moons currently supports macOS and Linux.'
+            self.error = 'Exomoons supports macOS and Linux.'
             return False
         import fcntl
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -329,13 +340,14 @@ class MoonsPool:
         payload = {'instance': self.instance, 'sequence': self.sequence, 'action': action, 'ready': ready, 'science': self.science,
             'capacity': {'memory_bytes': self.memory_per_worker * self.workers, 'input_bytes': GIB,
                          'slots': self.workers, 'joint_fits': True, 'task_memory_bytes': self.memory_per_worker},
-            'work': [{'id': task.assignment['id'], 'attempt': task.assignment['attempt'], 'progress': task.progress}
+            'work': [{'id': task.assignment['id'], 'attempt': task.assignment['attempt'], 'progress': task.progress or 0}
                      for task in self.tasks.values() if not task.done.is_set()]}
         if action == 'start':
             payload.update(takeover=True)
         result = self.cloud.request('POST', BASE + '/poll', json=payload)
         self.last_success = time.monotonic()
         self.submitted = result['peer']['submitted']
+        self.recent = result.get('recent', self.recent)
         return result
 
     def stop_tasks(self):
@@ -387,7 +399,7 @@ class MoonsPool:
                 interrupted = not self.enabled or not available or self.busy()
                 if interrupted:
                     self.stop_tasks()
-                    self.message = ('Paused; saved tasks can resume.' if not self.enabled else
+                    self.message = ('Paused' if not self.enabled else
                                     'Connect this computer to contribute.' if not available else 'Waiting for the observation reduction.')
                     if self.registered and not self.tasks:
                         try:
@@ -418,8 +430,8 @@ class MoonsPool:
                                 with self.lock:
                                     self.tasks[assignment['id']] = task
                                 task.thread.start()
-                        self.message = (f'{len(self.tasks)} of {self.workers} Moons workers active.' if self.tasks else
-                            'Waiting for available RAM.' if not admission else 'Waiting for a task that fits this computer. Independent checks go to another contributor.')
+                        self.message = (f'{len(self.tasks)} of {self.workers} workers active.' if self.tasks else
+                            'Waiting for available RAM.' if not admission else 'Waiting for available work.')
                         next_poll = now + (1 if assignment else 5)
                     except CloudError as error:
                         self.error = str(error)
@@ -429,13 +441,13 @@ class MoonsPool:
                             self.registered = False
                             if 'version' in str(error).lower() or 'runner' in str(error).lower():
                                 self.configure(enabled=False)
-                                self.error = 'Download the updated local helper to use the current Moons science version.'
-                        self.message = 'Waiting to reconnect; saved progress is retained.'
+                                self.error = 'Download the updated helper to continue.'
+                        self.message = 'Reconnecting…'
                         next_poll = now + 5
                 self.wake.wait(.25); self.wake.clear()
         except Exception:
             logging.exception('Moons coordinator stopped')
-            self.error = 'The Moons coordinator stopped. Restart the helper to resume saved work.'
+            self.error = 'Exomoons stopped. Restart the helper.'
         finally:
             self.stop_tasks()
             for task in list(self.tasks.values()):

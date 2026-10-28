@@ -1,16 +1,17 @@
-import { claimBackgroundComputation, watchForegroundComputation } from "@/lib/local-compute-budget";
+import { claimBackgroundComputation, watchForegroundComputation } from "./local-compute-budget.ts";
 
 export type MoonsCapacity = { memory_bytes: number; input_bytes: number; slots: number; joint_fits: boolean };
 export type MoonsAssignment = { id: string; attempt: string; expires: number; memory_bytes: number; input_bytes: number;
   specification: { target: string; science: string; stage: string; inputs: string[]; dependencies: string[]; configuration: { target: { name: string }; budget?: number } };
   checkpoint: { revision: number; data: Record<string, unknown> } | null };
+export type MoonsCompleted = { id: string; target: string; name: string; stage: string; completed_at: number; sector: number | null; outcome: string | null };
 type Phase = "idle" | "loading" | "waiting" | "downloading" | "working" | "publishing" | "pausing" | "reconnecting" | "another-tab" | "error" | "update-required";
 export type MoonsContribution = { phase: Phase; wanted: boolean; submitted: number; message: string; progress: number | null;
-  target: string | null; stage: string | null; download: { received: number; total: number } | null; capacity: MoonsCapacity };
-type Reply = { peer: { submitted: number; active: boolean }; assignment?: MoonsAssignment | null; science?: string;
+  target: string | null; targetId: string | null; stage: string | null; count: { completed: number; total: number; unit: string } | null; recent: MoonsCompleted[]; download: { received: number; total: number } | null; capacity: MoonsCapacity };
+type Reply = { recent?: MoonsCompleted[]; peer: { submitted: number; active: boolean }; assignment?: MoonsAssignment | null; science?: string;
   assignments?: { id: string; attempt: string }[] };
 export const initialMoonsContribution: MoonsContribution = { phase: "idle", wanted: false, submitted: 0,
-  message: "Ready when you are.", progress: null, target: null, stage: null, download: null,
+  message: "Ready", progress: null, target: null, targetId: null, stage: null, count: null, recent: [], download: null,
   capacity: { memory_bytes: 512 * 1024 ** 2, input_bytes: 64 * 1024 ** 2, slots: 1, joint_fits: false } };
 
 export class MoonsContributor {
@@ -57,7 +58,7 @@ export class MoonsContributor {
   }
   snapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
-  private update(value: Partial<MoonsContribution>) { this.state = { ...this.state, ...value, wanted: this.wanted }; this.listeners.forEach(listener => listener()); }
+  private update(value: Partial<MoonsContribution>) { this.state = { ...this.state, ...(value.phase && value.phase !== this.state.phase ? { progress: null, count: null, download: null } : {}), ...value, wanted: this.wanted }; this.listeners.forEach(listener => listener()); }
   configure(capacity: MoonsCapacity) {
     if (this.wanted || this.state.phase === "pausing") return;
     this.update({ capacity: { ...capacity, slots: 1 } });
@@ -73,7 +74,7 @@ export class MoonsContributor {
     return value;
   }
   async status() {
-    try { const value = await this.request("status"); this.update({ submitted: Math.max(this.state.submitted, value.peer.submitted) }); } catch {}
+    try { const value = await this.request("status"); this.update({ submitted: Math.max(this.state.submitted, value.peer.submitted), recent: value.recent ?? this.state.recent }); } catch {}
   }
   private release() { this.releaseBudget?.(); this.releaseBudget = null; }
   private stopWorker() { this.worker?.terminate(); this.worker = null; this.science = null; this.busy = false; }
@@ -84,37 +85,37 @@ export class MoonsContributor {
   async start(takeover = false) {
     if (this.wanted || this.state.phase === "pausing") return;
     this.wanted = true; this.takeover = takeover; this.started = false; ++this.generation;
-    this.update({ phase: "loading", message: "Preparing this browser…", progress: null });
+    this.update({ phase: "loading", message: "Preparing…", progress: null });
     await this.tick();
   }
   private async initialize() {
     if (this.worker || !this.wanted) return;
     const generation = this.generation;
     const result = await fetch("/browser/moons-bootstrap.json", { cache: "no-store", signal: AbortSignal.timeout(20_000) });
-    if (!result.ok) throw new Error("The local analysis tools are unavailable.");
+    if (!result.ok) throw new Error("Analysis tools unavailable.");
     const bootstrap = await result.json();
-    if (!/^\/browser\/moons-worker-[a-f0-9]{16}\.js$/.test(bootstrap.worker)) throw new Error("Invalid analysis tools. Reload to retry.");
+    if (!/^\/browser\/moons-worker-[a-f0-9]{16}\.js$/.test(bootstrap.worker)) throw new Error("Reload the analysis tools.");
     if (!this.wanted || generation !== this.generation) return;
     const worker = new Worker(bootstrap.worker); this.worker = worker;
     worker.onmessage = ({ data: message }) => {
       if (worker !== this.worker || generation !== this.generation || !this.wanted) return;
       if (message.event === "ready") { this.science = message.science; this.schedule(0); }
-      else if (message.event === "loading") this.update({ phase: message.stage === "download" ? "downloading" : message.stage === "compute" ? "working" : "loading", message: message.message, download: null });
-      else if (message.event === "download") this.update({ phase: "downloading", download: { received: message.received, total: message.total } });
-      else if (message.event === "progress") this.update({ phase: "working", message: message.message || "Analysing this batch…", progress: Number.isFinite(message.progress) ? message.progress : null, download: null });
+      else if (message.event === "loading") this.update({ phase: message.stage === "download" ? "downloading" : message.stage === "compute" ? "working" : "loading", message: message.message, progress: null, count: null, download: null });
+      else if (message.event === "download") this.update({ phase: "downloading", message: `Downloading light curve ${message.file ?? 1}/${message.files ?? 1}`, progress: message.total > 0 ? 100 * message.received / message.total : null, count: null, download: { received: message.received, total: message.total } });
+      else if (message.event === "progress") this.update({ phase: "working", message: message.message || "Analysing…", stage: message.stage, progress: Number.isFinite(message.progress) ? Math.max(0, Math.min(100, message.progress)) : null, count: Number.isFinite(message.completed) && message.total > 0 ? { completed: message.completed, total: message.total, unit: message.unit } : null, download: null });
       else if (message.event === "checkpoint" && this.assignment) { this.latestCheckpoint = message.checkpoint; void this.flushCheckpoint(); }
       else if (message.event === "result" && this.assignment) {
         this.completed = message.result; this.busy = false;
         if (message.result.continuation) this.latestCheckpoint = { version: message.result.version, task: this.assignment.id, science: message.result.continuation };
-        this.update({ phase: "publishing", message: "Saving this contribution…", progress: null }); this.schedule(0);
+        this.update({ phase: "publishing", message: "Uploading result…", progress: null }); this.schedule(0);
       } else if (message.event === "error") {
         this.busy = false;
         if (message.status === 409) void this.recover();
         else if (message.retryable) void this.retryAssignment(message.message);
-        else void this.fail(message.message || "This browser could not finish the batch. Your checkpoint is saved.");
+        else void this.fail(message.message || "Analysis stopped. Retry to continue.");
       }
     };
-    worker.onerror = () => { if (worker === this.worker) void this.fail("The browser worker stopped. Resume to continue from its saved checkpoint."); };
+    worker.onerror = () => { if (worker === this.worker) void this.fail("Analysis stopped. Retry to continue."); };
     worker.postMessage({ action: "initialize" });
   }
   private async flushCheckpoint(): Promise<void> {
@@ -131,26 +132,26 @@ export class MoonsContributor {
   private async recover() {
     this.stopWorker(); this.assignment = null; this.completed = null; this.latestCheckpoint = null; this.started = false;
     await this.status();
-    this.update({ phase: "reconnecting", message: "Checking the saved work and requesting an available batch…", progress: null }); this.schedule(2000);
+    this.update({ phase: "reconnecting", message: "Reconnecting…", progress: null }); this.schedule(2000);
   }
   private async retryAssignment(message: string) {
     const task = this.assignment;
     this.stopWorker(); await this.flushCheckpoint();
     if (task) await this.request(`tasks/${task.id}/release`, { instance: this.instance, attempt: task.attempt, error: message, retry_after: 10 }).catch(() => {});
     this.assignment = null; this.latestCheckpoint = null; this.completed = null;
-    this.update({ phase: "reconnecting", message: "Waiting for the connection. Saved progress will be reused." }); this.schedule(5000);
+    this.update({ phase: "reconnecting", message: "Reconnecting…" }); this.schedule(5000);
   }
   private async tick() {
     if (!this.wanted || this.state.phase === "pausing" || this.suspending) return;
     if (this.pending) { this.urgent = true; return; }
     this.pending = true; const generation = this.generation;
     try {
-      if (this.foreground) { this.update({ phase: "waiting", message: "Waiting while this browser processes your observation." }); return; }
+      if (this.foreground) { this.update({ phase: "waiting", message: "Waiting for your observation…" }); return; }
       if (!this.releaseBudget) {
         this.releaseBudget = await claimBackgroundComputation();
-        if (!this.releaseBudget) { this.update({ phase: "waiting", message: "Another tab is contributing. Waiting for a free worker." }); return; }
+        if (!this.releaseBudget) { this.update({ phase: "waiting", message: "Waiting for another tab…" }); return; }
       }
-      if (!this.worker) { this.update({ phase: "loading", message: "Loading the analysis tools…" }); await this.initialize(); return; }
+      if (!this.worker) { this.update({ phase: "loading", message: "Loading tools…" }); await this.initialize(); return; }
       if (!this.science) return;
       if (this.completed && this.assignment) {
         await this.flushCheckpoint();
@@ -163,13 +164,13 @@ export class MoonsContributor {
         takeover: this.takeover, work: this.assignment ? [{ id: this.assignment.id, attempt: this.assignment.attempt, progress: this.state.progress ?? 0 }] : [] });
       if (!this.wanted || generation !== this.generation) return;
       this.started = true; this.takeover = false;
-      this.update({ submitted: Math.max(this.state.submitted, value.peer.submitted) });
+      this.update({ submitted: Math.max(this.state.submitted, value.peer.submitted), recent: value.recent ?? this.state.recent });
       if (value.assignment && !this.assignment) {
         this.assignment = value.assignment; this.checkpointRevision = value.assignment.checkpoint?.revision ?? 0;
-        this.update({ target: value.assignment.specification.configuration.target.name, stage: value.assignment.specification.stage,
-          phase: "downloading", message: "Loading the assigned light curves…", progress: null, download: null });
+        this.update({ target: value.assignment.specification.configuration.target.name, targetId: value.assignment.specification.target, stage: value.assignment.specification.stage,
+          phase: "downloading", message: "Loading light curves…", progress: null, download: null });
         this.busy = true; this.worker.postMessage({ action: "run", assignment: value.assignment, instance: this.instance });
-      } else if (!this.assignment) this.update({ phase: "waiting", target: null, stage: null, message: "Waiting for the next batch that fits your resource settings.", progress: null, download: null });
+      } else if (!this.assignment) this.update({ phase: "waiting", target: null, targetId: null, stage: null, message: "Waiting for available work…", progress: null, download: null });
       if (this.latestCheckpoint) void this.flushCheckpoint();
     } catch (error) {
       const status = (error as { status?: number }).status, message = error instanceof Error ? error.message : "Connection unavailable.";
@@ -178,11 +179,11 @@ export class MoonsContributor {
         if (!this.started && /another tab/i.test(message)) { await this.pause(); this.update({ phase: "another-tab", message }); }
         else if (/version|reload|current Moons/i.test(message)) { await this.pause(); this.update({ phase: "update-required", message }); }
         else await this.recover();
-      } else if (status === 401) await this.fail("This contribution session expired. Resume to reconnect; accepted results and saved checkpoints are retained.");
+      } else if (status === 401) await this.fail("Session expired. Retry to reconnect.");
       else if (status && status < 500 && status !== 429) await this.fail(message);
       else {
         if (this.busy && performance.now() - this.lastContact > 30_000) await this.retryAssignment(message);
-        this.update({ phase: "reconnecting", message: this.completed ? "Contribution finished. Keep this tab open while it reconnects to save the result." : "Reconnecting. Your saved progress is retained." });
+        this.update({ phase: "reconnecting", message: this.completed ? "Upload pending. Keep this tab open." : "Reconnecting…" });
       }
     } finally {
       this.pending = false; const urgent = this.urgent; this.urgent = false;
@@ -196,17 +197,17 @@ export class MoonsContributor {
     if (this.started) await this.request("poll", { action: "pause", instance: this.instance, sequence: ++this.sequence }).catch(() => {});
     this.assignment = null; this.completed = null; this.latestCheckpoint = null; this.started = false; this.release();
     this.suspending = false;
-    this.update({ phase: "waiting", message: "Waiting while this browser processes your observation.", progress: null }); this.schedule();
+    this.update({ phase: "waiting", message: "Waiting for your observation…", progress: null }); this.schedule();
   }
   async pause() {
     if (this.state.phase === "pausing") return;
     this.wanted = false; ++this.generation;
     if (this.timer) clearTimeout(this.timer); this.timer = null;
-    this.update({ phase: "pausing", message: "Saving progress and pausing…" }); this.stopWorker();
+    this.update({ phase: "pausing", message: "Pausing…" }); this.stopWorker();
     await this.flushCheckpoint();
     if (this.started) await this.request("poll", { action: "pause", instance: this.instance, sequence: ++this.sequence }).catch(() => {});
     this.assignment = null; this.completed = null; this.latestCheckpoint = null; this.started = false; this.release();
-    this.update({ phase: "idle", message: "Paused. Resume whenever you’re ready.", target: null, stage: null, progress: null, download: null });
+    this.update({ phase: "idle", message: "Paused", target: null, targetId: null, stage: null, progress: null, download: null });
   }
   private async fail(message: string) { await this.pause(); this.update({ phase: "error", message }); }
 }

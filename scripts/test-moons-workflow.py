@@ -109,6 +109,30 @@ class Workflow(unittest.TestCase):
             self.manager.publish(assignment['id'],peer,instance,assignment['attempt'],result)
         self.assertEqual(self.store.summary()['completed_contributions'],1)
 
+    def test_progress_reports_real_stage_totals_and_measurement_plots(self):
+        peer,instance=self.peers[0];assignment=self.manager.claim(peer,instance);updates=[]
+        result=run(assignment['specification'],{self.input:self.cache.path(self.input)},{},emit=updates.append)
+        stages=[item['stage'] for item in updates]
+        for expected in ('locate','shape','measure-1','measure-2','shadows','summary'):
+            self.assertIn(expected,stages)
+        for item in updates:
+            if item.get('progress') is not None:
+                self.assertAlmostEqual(item['progress'],100*item['completed']/item['total'])
+        self.assertIsNone(updates[-1]['progress'])
+        self.assertEqual(len(result['review_curves']['events']),8)
+        self.assertTrue(all(curve['has_moon'] is False for curve in result['review_curves']['events']))
+        for curve in result['review_curves']['events']:
+            points=np.asarray(curve['points'])
+            self.assertEqual(int(points[:,5].sum()),curve['original_points'])
+            self.assertTrue(np.isfinite(points).all())
+            self.assertTrue(np.all(points[:,4]>0))
+        self.manager.publish(assignment['id'],peer,instance,assignment['attempt'],result)
+        following=self.manager.claim(peer,instance);updates=[]
+        run(following['specification'],{self.input:self.cache.path(self.input)},{assignment['id']:result},emit=updates.append)
+        complete=next(i for i,value in enumerate(updates) if value.get('stage')=='moon-fit' and value.get('progress')==100)
+        self.assertTrue(any(value['stage']=='validation' and value.get('progress') is None for value in updates[complete+1:]))
+        self.assertIsNone(updates[-1]['progress'])
+
     def test_catalogue_refresh_does_not_repeat_identical_science(self):
         before=[row['id'] for row in self.store.target_tasks(self.target['id'])]
         target=self.store.target(self.target['id']);target['catalogue']['checked_at']=200;target['catalogue']['sha256']='new'

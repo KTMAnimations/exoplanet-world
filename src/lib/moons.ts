@@ -18,8 +18,8 @@ export type MoonFit = { state: string; reason?: string; delta_chi2?: number; del
   convergence?: { converged: boolean; convergence_scope: string }; held_out_cycles?: number[];
   held_out?: { state: string; delta_chi2?: number; scope?: string };
   alternatives?: { model: string; chi2: number; delta_bic_vs_moon?: number; scope: string }[] };
-export type MoonReviewCurve = { cycle: number; sector: number; held_out: boolean; center_btjd: number; points: number[][]; original_points: number };
-export type MoonResult = { id: string; stage: string; result: { measurement?: { events: MoonEvent[]; assumptions: string[]; reason?: string };
+export type MoonReviewCurve = { cycle: number; sector: number; held_out: boolean; has_moon?: boolean; center_btjd: number; points: number[][]; original_points: number };
+export type MoonResult = { id: string; stage: string; result: { measurement?: { events: MoonEvent[]; assumptions: string[]; reason?: string; planet?: { epoch: number; period: number } };
   fit?: MoonFit; indicators?: { events: MoonEvent[]; usable_event_count: number; excluded_event_count: number;
     timing?: MoonIndicatorScan; duration?: MoonIndicatorScan; radius?: MoonIndicatorScan;
     alternative_timing_checks?: { model: string; delta_chi2: number; interpretation: string }[] };
@@ -32,11 +32,11 @@ export type MoonsSummary = { targets: number; tasks: Record<string, number>; con
   catalogue: { checked_at: number } | null; error?: { message: string } | null };
 
 export function moonStatus(state: string) {
-  return ({ "not-searched": "Awaiting coverage", measuring: "Measuring transits", "joint-search": "Searching moon orbits",
-    "limited-search": "Search budget tested", "awaiting-independent-check": "Awaiting independent check", "signal-under-review": "Signal under review",
+  return ({ "not-searched": "Awaiting coverage", measuring: "Measuring transits", "joint-search": "Searching exomoon orbits",
+    "limited-search": "Search incomplete", "awaiting-independent-check": "Awaiting independent check", "signal-under-review": "Signal under review",
     "data-needed": "More data needed", "data-unusable": "Data could not be fitted", "physical-priors-needed": "Planet constraints needed",
     "insufficient-transits": "Too few transits", "larger-allocation-needed": "Larger computer needed",
     "no-admissible-model-sampled": "Orbital search incomplete" } as Record<string, string>)[state] ?? state.replaceAll("-", " ");
 }
 export function moonNumber(value: unknown, digits = 2) { return typeof value === "number" && Number.isFinite(value) ? value.toLocaleString(undefined, { maximumFractionDigits: digits }) : "—"; }
-export function moonBytes(value: number) { return value >= 1024 ** 3 ? `${moonNumber(value / 1024 ** 3, 2)} GiB` : `${moonNumber(value / 1024 ** 2, 1)} MiB`; }
+export function moonBytes(value: number) { return value >= 1024 ** 3 ? `${moonNumber(value / 1024 ** 3, 2)} GiB` : value >= 1024 ** 2 ? `${moonNumber(value / 1024 ** 2, 1)} MiB` : value >= 1024 ? `${moonNumber(value / 1024, 1)} KiB` : `${value} B`; }

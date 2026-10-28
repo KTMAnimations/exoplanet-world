@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import time
 
-from .measurements import load_curve,measure_curve,seed_planet
+from .measurements import load_curve,measure_curve,seed_planet,measurement_curves
 from .indicators import combine_measurements,shadow_scan
 from .inference import joint_groups,search,review_curves
 from .calibration import control_curve,selection_score
@@ -51,6 +51,7 @@ def run(specification,paths,context,*,checkpoint=None,emit=lambda value:None):
     config=specification['configuration'];stage=specification['stage']
     target=config['target'];companions=config.get('companions',[])
     products=config['products']
+    emit({'stage':'prepare','progress':None,'message':'Preparing light curves'})
     curves=[load_curve(paths[product['input']]) for product in products]
     for curve,product in zip(curves,products):
         recorded=curve['metadata'].get('product',{})
@@ -59,6 +60,7 @@ def run(specification,paths,context,*,checkpoint=None,emit=lambda value:None):
             raise ValueError('A light curve does not match the assigned public product.')
     control=config.get('control')
     if control:
+        emit({'stage':'control','progress':None,'message':'Preparing control trial'})
         baseline=[context[parent]['measurement'] for parent in config['original_measurements']]
         by_sector={item['sector']:item for item in baseline}
         curves=[control_curve(curve,by_sector[int(curve['metadata']['sector'])],
@@ -83,6 +85,7 @@ def run(specification,paths,context,*,checkpoint=None,emit=lambda value:None):
         if len(curves)!=1:raise ValueError('A measurement assignment must contain one sector.')
         try:
             measurement=measure_curve(curves[0],target,companions=companions,checkpoint=inner,emit=progress)
+            emit({'stage':'shadows','progress':None,'message':'Checking extra dips'})
             shadows=shadow_scan(curves[0],measurement,companions=companions)
         except ValueError as error:
             if inner is not None:raise
@@ -93,8 +96,11 @@ def run(specification,paths,context,*,checkpoint=None,emit=lambda value:None):
                 'input':curves[0]['metadata'],'reason':str(error)[:500],'assumptions':assumptions,
                 'run_key':fingerprint({'task':task_id,'stage':'not-measurable'})}
             shadows={'state':'data-needed','reason':'Transit geometry could not be constrained for residual shadows.','peaks':[]}
-        result={**common,'state':'complete','measurement':measurement,
-                'shadows':shadows}
+        emit({'stage':'summary','progress':None,'message':'Preparing results'})
+        result={**common,'state':'complete','measurement':measurement,'shadows':shadows}
+        if stage=='measure':
+            result['review_curves']=measurement_curves(curves[0],measurement,companions=companions)
+            result['indicators']=combine_measurements([measurement])
     elif stage in ('joint','independent','control-joint'):
         measurements=[context[parent]['measurement'] for parent in config['measurements']]
         by_sector={item['sector']:item for item in measurements}
@@ -103,12 +109,14 @@ def run(specification,paths,context,*,checkpoint=None,emit=lambda value:None):
         try:
             if any(value.get('planet') is None for value in measurements):
                 raise ValueError('The known planet needs an orbital period and valid transit geometry.')
+            emit({'stage':'prepare','progress':None,'message':'Combining sectors'})
             groups,coverage=joint_groups(curves,measurements,companions=companions)
             fitted=search(groups,measurements,budget=config['budget'],seed=config['seed'],checkpoint=inner,emit=progress)
         except ValueError as error:
             if inner is not None:raise
             coverage={'sectors':[int(curve['metadata']['sector']) for curve in curves]}
             fitted={'state':'data-unusable','reason':str(error)[:500],'moon_confirmed':False}
+        emit({'stage':'summary','progress':None,'message':'Preparing results'})
         result={**common,'state':'complete','fit':fitted,'coverage':coverage,
                 'indicators':combine_measurements(measurements),'score':selection_score(fitted),
                 'continuation':last_scientific,

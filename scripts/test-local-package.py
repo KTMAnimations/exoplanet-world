@@ -33,5 +33,5 @@ with zipfile.ZipFile(root / "public/downloads/exoplanet-world-local.zip") as arc
     assert "celerite2==0.3.2" in archive.read(prefix + "constraints.txt").decode()
     assert "Choose your stars" in javascript and "Start EXOTIC" in javascript
     assert "Connect this computer" in javascript and "Delete local files" in javascript
-    assert 'Start Moons' in javascript and 'Pause Moons' in javascript
+    assert 'Start Exomoons' in javascript and 'Pause Exomoons' in javascript
 print("Local helper package includes the current worker, shared star-selection UI and license notices; no runtime/environment files.")

@@ -16,14 +16,16 @@ def main(path):
     job = json.loads(path.read_text())
     checkpoint = job.get('checkpoint')
     last = 0.
+    stage = None
     latest = {}
 
     def emit(value):
-        nonlocal checkpoint, last, latest
+        nonlocal checkpoint, last, latest, stage
         latest = {k: v for k, v in value.items() if k != 'checkpoint'}
         checkpoint = value.get('checkpoint', checkpoint)
         now = time.monotonic()
-        if now - last >= 2:
+        if now - last >= .5 or stage != value.get('stage'):
+            stage = value.get('stage')
             write_json(path.parent / 'progress.json', latest)
             if checkpoint:
                 canonical(checkpoint, CHECKPOINT_BYTES)

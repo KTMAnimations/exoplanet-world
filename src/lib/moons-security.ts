@@ -10,7 +10,7 @@ function signature(body: string, secret: string) {
 }
 
 export function moonsToken(secret: string, id: string = randomUUID(), now = Date.now()) {
-  if (secret.length < 32 || !MOONS_UUID.test(id)) throw new Error("Moons contribution is unavailable.");
+  if (secret.length < 32 || !MOONS_UUID.test(id)) throw new Error("Exomoons is unavailable.");
   const body = Buffer.from(JSON.stringify({ id, expires: Math.floor(now / 1000) + MOONS_SESSION_SECONDS })).toString("base64url");
   return `${body}.${signature(body, secret)}`;
 }

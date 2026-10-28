@@ -89,6 +89,22 @@ class MoonsAPI(unittest.TestCase):
         self.assertEqual(self.client.post(endpoint,headers=self.headers,json={**fence,'revision':2,'data':corrupted}).status_code,422)
         self.assertEqual(self.fixture.store.assignments(self.peer,self.instance)[0]['checkpoint']['revision'],1)
 
+    def test_completed_runs_link_to_evidence_without_exposing_contributors(self):
+        task=self.assignment();result,_=self.fixture.execute(task,self.peer,self.instance)
+        self.manager.publish(task['id'],self.peer,self.instance,task['attempt'],result)
+        status=self.client.get(self.base,headers=self.headers).json()
+        self.assertEqual(status['peer']['submitted'],1)
+        self.assertEqual(len(status['recent']),1)
+        other=self.client.get('/moons/contribute/'+self.fixture.peers[1][0],headers=self.headers).json()
+        self.assertEqual(other['recent'],[])
+        page=self.client.get('/moons/runs',headers=self.headers).json()
+        self.assertEqual(page['total'],1)
+        self.assertEqual(page['runs'][0]['id'],task['id'])
+        self.assertEqual(page['runs'][0]['target'],self.fixture.target['id'])
+        self.assertNotIn('peer',page['runs'][0])
+        self.assertNotIn('payload',page['runs'][0])
+        self.assertEqual(self.client.get('/moons/runs?search=missing',headers=self.headers).json()['total'],0)
+
 
 if __name__=='__main__':
     unittest.main(verbosity=2)

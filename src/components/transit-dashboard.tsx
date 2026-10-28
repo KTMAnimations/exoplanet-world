@@ -958,7 +958,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           <NavItem active={view === "gallery"} href="/gallery">Gallery</NavItem>
           <NavItem active={view === "discover"} href="/discover">Discover</NavItem>
           <NavItem active={view === "asteroids"} href="/asteroids">Asteroids</NavItem>
-          <NavItem active={view === "moons"} href="/moons">Moons<MoonsActivity /></NavItem>
+          <NavItem active={view === "moons"} href="/moons">Exomoons<MoonsActivity /></NavItem>
           <NavItem active={view === "settings"} href="/settings">Settings</NavItem>
         </nav>
         <div className="header-actions">
@@ -978,7 +978,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             <Link href="/gallery" onNavigate={() => setMobileNav(false)}>Gallery <span>03</span></Link>
             <Link href="/discover" onNavigate={() => setMobileNav(false)}>Discover <span>04</span></Link>
             <Link href="/asteroids" onNavigate={() => setMobileNav(false)}>Asteroids <span>05</span></Link>
-            <Link href="/moons" onNavigate={() => setMobileNav(false)}>Moons <span>06</span></Link>
+            <Link href="/moons" onNavigate={() => setMobileNav(false)}>Exomoons <span>06</span></Link>
             <Link href="/settings" onNavigate={() => setMobileNav(false)}>Settings <span>07</span></Link>
           </nav>
           {user ? <Link className="mobile-account" href="/settings" onNavigate={() => setMobileNav(false)}><UserRound />Account</Link>
