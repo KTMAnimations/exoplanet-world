@@ -447,9 +447,19 @@ def recent_products(products, limit):
     return sorted(selected, key=lambda product: int(product['sequence_number']))
 
 
-def expand_products(requested, available, limit=8):
+def expand_products(requested, available, limit=8, *, extended=False):
     """Share the same expansion between native and browser computations."""
     chosen = {int(p['sequence_number']): p for p in recent_products(available, limit)}
+    primary = set(chosen) | {int(p['sequence_number']) for p in requested}
+    if extended:
+        if len(available) <= 12:
+            chosen.update({int(p['sequence_number']): p for p in available})
+        else:
+            # Same selection as the frozen qualification: preserve recent data
+            # and four early observations; requested inputs remain mandatory.
+            older = [p for p in available if int(p['sequence_number']) not in chosen]
+            older.sort(key=lambda p: (observation_time(p) is None, observation_time(p) or 0., int(p['sequence_number'])))
+            chosen.update({int(p['sequence_number']): p for p in older[:4]})
     chosen.update({int(p['sequence_number']): p for p in requested})
     return [chosen[sector] for sector in sorted(chosen)], {
         'expanded': True,
@@ -457,6 +467,8 @@ def expand_products(requested, available, limit=8):
         'omitted_sectors': [int(p['sequence_number']) for p in available if int(p['sequence_number']) not in chosen],
         'selection_order': 'Observation end time (t_max, falling back to t_min); dated observations first; sector number breaks ties',
         'undated_sectors': [int(p['sequence_number']) for p in available if observation_time(p) is None],
+        **({'extended_search': True, 'standard_sectors': sorted(primary),
+            'policy': 'Recent eight plus earliest four additional sectors, or all when at most twelve; requested sectors retained.'} if extended else {}),
     }
 
 

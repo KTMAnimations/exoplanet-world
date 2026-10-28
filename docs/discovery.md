@@ -24,7 +24,31 @@ The automated search preserves an independent reference search on the requested 
 
 Promising results receive a separately scheduled source stage: retained TESScut pixels, local difference images, event-bootstrap centroid covariance, shifted-phase controls, Gaia DR3 neighbors with proper motion, nearby published ephemerides, and sector-consistency diagnostics. A DR2 identifier is not equated with a DR3 identifier. Results remain unresolved when localization or source completeness is inadequate; these heuristics are not population-calibrated probabilities. Exposure-integrated `batman` physical fits retain their assumptions and conditional covariance. The optional pinned TRICERATOPS adapter requires target-specific reviewed background/contrast inputs and source completeness, runs repeated seeded Monte Carlo calculations, and retains all scenario tables. Missing prerequisites are recorded rather than filled with invented priors. There is no automatic planet-confirmed state. Survey-calibrated reliability and a publishable validation analysis still require scientific evidence and review.
 
+## Optional longer-period search
+
+A completed target result offers **Search longer orbits**. This creates a
+separate private search over 0.5–60 days using the recent eight plus four earliest
+additional sectors, or all available sectors when there are at most twelve.
+Requested reference sectors remain selected. It uses the existing enhanced BLS,
+trend and flux checks, up to two million trial periods and one million retained
+cadences. It fails explicitly on excessive coverage rather than silently
+reducing selected history. The actual searched range and unavailable products
+remain in the result. Existing results and the automatic survey settings remain
+attributable to their original methods; browser contributions serve the standard
+survey.
+
+The [October 28 qualification](discovery-yield-results.md) recovered five of 23
+coverage-eligible 16–60 day injections, including two of eleven on disjoint test
+hosts, at about 2.76 times the standard arm's CPU cost. Those periods are outside
+the standard search range. This limited new capability does not establish a
+field false-positive rate or a probability of planetary discovery.
+
 ## Recovery of incomplete checks
+
+LEO publication access uses the journal's original timing and disposition tables
+before the CDS transport, with raw hashes and strict 172-identity joins. Known
+planet/false-positive labels and unspecified time standards are preserved. If
+both transports fail, coverage remains unavailable.
 
 ExoFOP TOI/CTOI downloads share a six-hour successful cache and a one-hour outage backoff across processes. When ExoFOP is unavailable, TOIs fall back to NASA Exoplanet Archive’s official `toi` table, whose upstream refresh is approximately weekly. This mirror does not supply complete CTOI coverage. Retained stale/previous positive matches remain evidence of prior reports; stale or unavailable checks never establish absence and never qualify a signal for the automatic shortlist. Schema errors and empty/HTML responses remain failures. Provider, scope and check times are recorded.
 

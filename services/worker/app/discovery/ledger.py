@@ -118,6 +118,8 @@ def request_key(request):
               'source_stage_version', 'source_config_sha256', 'source_retry_day',
               'investigation_id', 'source_hash', 'rank', 'investigation_version', 'cache_rebuild_of', 'local_only')
     payload = {k: request[k] for k in fields if k in request}
+    if request.get('extended_search'):
+        payload['extended_search'] = True
     payload['operation'] = request.get('operation', 'search')
     payload['science_version'] = request.get('science_version', SCIENCE_VERSION)
     payload['products'] = sorted(product_identity(p) for p in request.get('products', []))
@@ -699,6 +701,8 @@ def _cached_after(db,path,before):
 def science_configuration(request):
     keys=('source','period_min','period_max','trend_days','mask_known','search_mode','combined_search','max_signals')
     config={key:request.get(key) for key in keys}
+    if request.get('extended_search'):
+        config['extended_search']=True
     config['science_version']=request.get('science_version',SCIENCE_VERSION)
     return hashlib.sha256(json.dumps(config,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 

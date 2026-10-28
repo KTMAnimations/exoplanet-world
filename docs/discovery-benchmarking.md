@@ -42,6 +42,16 @@ Normally iterate on `--partition development`, freeze the algorithm and scoring 
 
 `--vet-matched` runs numerical reports for recovered injections and all non-injection cases. Supply frozen stellar metadata in each manifest input's `star` field. Missing stellar properties remain explicit; do not fill them with arbitrary values to force a physical fit. The runner persists separate baseline/enhanced cadence evidence for the guarded search and uses each candidate's declared lane during vetting. Legacy source snapshots use their original report implementation.
 
+Use `--vet-all` when evaluating a detector or timing-refinement change: it runs
+complete numerical vetting for every realization, so the injected truth cannot
+determine which cases receive review. `--whole-review` also applies the frozen
+covariance review and complete protected flux checks for its proposed timings.
+`review_retained` records the review decision; `retained` additionally requires
+clear flux tests in this mode. Neither endpoint establishes the transit source,
+novelty or planetary validation. All fitted timing hypotheses are graded after
+review. The driver saves its exact scorer and hashes Python and frozen JSON
+review code before and after each run.
+
 To restore the exact public inputs on another computer, use the saved manifest:
 
 ```sh
@@ -50,6 +60,40 @@ python scripts/benchmark-discovery-paired.py fetch \
 ```
 
 Every download must match the pinned SHA-256. A reprocessed or unavailable archive product is an error rather than an automatic replacement. A custom manifest may include QLP or TESS-SPOC products supported by `science.load_curve`; report those cohorts separately and include real files rather than describing a SPOC-only test as mixed-pipeline validation.
+
+## October 28 yield experiments
+
+The [results and adoption decisions](discovery-yield-results.md) include a small
+fresh mixed-pipeline study, existing-corpus regression, optional GP feasibility,
+target-ordering and extraction diagnostics, and an investigation-handoff replay.
+No single recovery percentage estimates new-planet probability.
+
+Restore the public, byte-pinned history inputs without refreshing target choice,
+stellar properties or missing cases, then run the two declared arms:
+
+```sh
+python scripts/benchmark-discovery-yield.py fetch \
+  --manifest docs/discovery-yield-inputs.json --output /tmp/discovery-yield-inputs
+python scripts/benchmark-discovery-yield.py run \
+  --manifest /tmp/discovery-yield-inputs/manifest.json \
+  --output /tmp/discovery-yield-development --partition development --workers 2
+```
+
+For a new experiment, freeze code after development before opening `test`.
+The committed study's test hosts have already been inspected; future changes
+must not call them a newly sealed sample. The receipt records the exact original
+executed prototype sources. Current scripts include later isolation and replay
+guards, so a rerun has its own source/scorer identity. Native-vetting retention
+in this small study is not a calibrated final review or source decision.
+
+`scripts/benchmark-discovery-nuance.py` needs a separate optional environment;
+it does not add dependencies to production. `benchmark-discovery-priority.py`
+measures forced-timing scheduling proxies, not blind recovery.
+`build-discovery-dossiers.py` assembles retained reports into a new output
+directory without editing the originals. `rescore-discovery-paired.py` replays
+scoring over immutable numerical reports, verifies saved input/source/timestamp
+hashes, and only recovers the specific historical normalized-reference adapter
+error. Never use a scoring replay to hide a scientific execution failure.
 
 ## Reading a comparison
 

@@ -13,3 +13,5 @@ docs/discovery-*.json export-ignore
 services/*/tests/test_* export-ignore
 scripts/test-* export-ignore
 scripts/fixtures export-ignore
+# Preserve the journal fixtures byte for byte, including publisher whitespace.
+services/worker/tests/fixtures/leo-publication/*.txt -whitespace

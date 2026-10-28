@@ -126,6 +126,8 @@ def request(manager, owner, job_id, retry=False):
     products = [product for result in results for product in result.get('selected_products', [])]
     options = {key: original[key] for key in
                ('targets', 'sectors', 'source', 'period_min', 'period_max', 'trend_days', 'mask_known')}
+    if original.get('extended_search'):
+        options['extended_search'] = True
     if products or original.get('products'):
         options['products'] = products or original['products']
     child = manager.create(original['owner'], {**options, 'operation': 'search', 'shared': True,

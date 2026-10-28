@@ -663,7 +663,7 @@ def reuse_legacy(manager):
     """
     for source in (root() / "jobs").glob("*/*/job.json"):
         old = json.loads(source.read_text())
-        if not old.get("survey") or old["state"] != "complete" or len(old["targets"]) != 1 or len(old["sectors"]) != 1:
+        if old.get('extended_search') or not old.get("survey") or old["state"] != "complete" or len(old["targets"]) != 1 or len(old["sectors"]) != 1:
             continue
         expected = {"source": "auto", "period_min": .5, "period_max": 15, "trend_days": 2, "mask_known": False}
         if any(old.get(k) != v for k, v in expected.items()):

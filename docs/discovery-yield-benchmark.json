@@ -1,0 +1,4241 @@
+{
+  "schema": 1,
+  "date": "2026-10-28",
+  "baseline_commit": "2c4e8a57fddbd03e60db484fb92d006c87fe6660",
+  "interpretation": "Measured offline recovery, regression and evidence assembly. No new-planet probability or field false-positive rate inferred.",
+  "evidence_sha256": {
+    "history-development/results.json": "23201059d85eeafabda28975a543f6b5dc022d863cae0d64a5d752ddea30bc8e",
+    "history-test/results.json": "10b85d76cc1381fe71c74dba44308cf00c54f687edcbd7cd8f7af2b9c7e49f32",
+    "fresh2/manifest.json": "0a75b3e647001eb190bff730558a09e892cc6496986519ffd4e23844917abbb3",
+    "fresh2/selection.json": "335779fe067588b9fd9bbd7cd9bd1073681842cc13cefe588a044f5c24700e28",
+    "native-regression-release.json": "1daeff169e65359b6298890cc5bce6ec25b99c665aa617a28a2335864adaa269",
+    "baseline-regression/report.json": "1a6ff2f54549e7bf41555ac7fb55a5c2bf4d30a0fcd78a2bc75dd731d44f2e85",
+    "baseline-release-score/report.json": "3927f4c32f2dbea1b6ad8cb6123d4e111610fce12a23b1a73cc24a262190b328",
+    "final-native-regression/report.json": "2af83f2483e023d581ed23ca1e0e7e3c010fcdf9ccc438393f9edb9b2925814a",
+    "final-whole-review/report.json": "b9ab026958a5d6c0e41e9c2359bed162f16360353625e9bc3939ab7830aa8b85",
+    "leo-live/receipt.json": "36cf96c5909be774d167f438519234309e4cdce69509639d6edd6acb2a39e495",
+    "handoffs-packaged/receipt.json": "2dfccfba1d568372db32f7605fdd041eed807b0c1fc86ced6f5de5fe07ca3e8b",
+    "priority-development.json": "fae47ed131f826c0c825ae3593268dffac14170a709cd1ccac1d5b6b47537768",
+    "photometry-development-v2/report.json": "a9b03df5df8c8c37524ff3b52bbcfce7c89d3e9d048f0d5b2ac74d6b5aa08f1b",
+    "nuance-development-complete/comparison.json": "d66fb112ffff961599935c8fc36d045aa220d1b5e583400713d3309e30ecf6e5",
+    "extended-dispatch-identity/receipt.json": "50488eceeb5cc58f3e13bfa4e0ca08c1d659da543a20074144d3a199307f840a",
+    "metric-replay-adjudication.json": "0925e5f17d4a236064aa71a949b316753d58df712559168d73f48f10e748c404",
+    "native-metric-deltas.json": "e8969cb64217091382c990acc02608244443c4ec91c440cfeb5aca1932a0e81e",
+    "reference-retention-regression.json": "9bfebbe56010f0b6ec72e2887d8aea7c93b8c9fb44bcaa8680c7a2cd641e7a52"
+  },
+  "history": {
+    "hosts": 12,
+    "pipelines": {
+      "SPOC": 4,
+      "TESS-SPOC": 4,
+      "QLP": 4
+    },
+    "host_disjoint_from_prior_manifests": 1028,
+    "scope": "Hash order in first 500 archive records per pipeline; not a sky-random population.",
+    "arms": {
+      "baseline": {
+        "development": {
+          "hosts": 6,
+          "planned_cases": 36,
+          "states": {
+            "complete": 33,
+            "failed": 3
+          },
+          "unavailable_injection_constructions": [
+            {
+              "tic": "219788334",
+              "kind": "injection0",
+              "error": "Measured stellar geometry unavailable; do not substitute a synthetic star."
+            },
+            {
+              "tic": "219788334",
+              "kind": "injection1",
+              "error": "Measured stellar geometry unavailable; do not substitute a synthetic star."
+            },
+            {
+              "tic": "219788334",
+              "kind": "injection2",
+              "error": "Measured stellar geometry unavailable; do not substitute a synthetic star."
+            }
+          ],
+          "eligible_long_period_injections": 12,
+          "detected": 0,
+          "flux_retained": 0,
+          "structured_control_curves": 12,
+          "control_flux_clear_candidates": 0.0,
+          "cpu_seconds": 988.3548979999999,
+          "by_pipeline": {
+            "SPOC": {
+              "eligible": 3,
+              "detected": 0,
+              "flux_retained": 0
+            },
+            "TESS-SPOC": {
+              "eligible": 6,
+              "detected": 0,
+              "flux_retained": 0
+            },
+            "QLP": {
+              "eligible": 3,
+              "detected": 0,
+              "flux_retained": 0
+            }
+          }
+        },
+        "test": {
+          "hosts": 6,
+          "planned_cases": 36,
+          "states": {
+            "complete": 36
+          },
+          "unavailable_injection_constructions": [],
+          "eligible_long_period_injections": 11,
+          "detected": 0,
+          "flux_retained": 0,
+          "structured_control_curves": 12,
+          "control_flux_clear_candidates": 0.0,
+          "cpu_seconds": 1103.4825040000005,
+          "by_pipeline": {
+            "SPOC": {
+              "eligible": 5,
+              "detected": 0,
+              "flux_retained": 0
+            },
+            "TESS-SPOC": {
+              "eligible": 3,
+              "detected": 0,
+              "flux_retained": 0
+            },
+            "QLP": {
+              "eligible": 3,
+              "detected": 0,
+              "flux_retained": 0
+            }
+          }
+        },
+        "total_cpu_seconds": 2091.8374020000006
+      },
+      "history": {
+        "development": {
+          "hosts": 6,
+          "planned_cases": 36,
+          "states": {
+            "complete": 33,
+            "failed": 3
+          },
+          "unavailable_injection_constructions": [
+            {
+              "tic": "219788334",
+              "kind": "injection0",
+              "error": "Measured stellar geometry unavailable; do not substitute a synthetic star."
+            },
+            {
+              "tic": "219788334",
+              "kind": "injection1",
+              "error": "Measured stellar geometry unavailable; do not substitute a synthetic star."
+            },
+            {
+              "tic": "219788334",
+              "kind": "injection2",
+              "error": "Measured stellar geometry unavailable; do not substitute a synthetic star."
+            }
+          ],
+          "eligible_long_period_injections": 12,
+          "detected": 3,
+          "flux_retained": 3,
+          "structured_control_curves": 12,
+          "control_flux_clear_candidates": 0.0,
+          "cpu_seconds": 2746.824368999999,
+          "by_pipeline": {
+            "SPOC": {
+              "eligible": 3,
+              "detected": 2,
+              "flux_retained": 2
+            },
+            "TESS-SPOC": {
+              "eligible": 6,
+              "detected": 1,
+              "flux_retained": 1
+            },
+            "QLP": {
+              "eligible": 3,
+              "detected": 0,
+              "flux_retained": 0
+            }
+          }
+        },
+        "test": {
+          "hosts": 6,
+          "planned_cases": 36,
+          "states": {
+            "complete": 36
+          },
+          "unavailable_injection_constructions": [],
+          "eligible_long_period_injections": 11,
+          "detected": 2,
+          "flux_retained": 2,
+          "structured_control_curves": 12,
+          "control_flux_clear_candidates": 0.0,
+          "cpu_seconds": 3022.1112270000012,
+          "by_pipeline": {
+            "SPOC": {
+              "eligible": 5,
+              "detected": 1,
+              "flux_retained": 1
+            },
+            "TESS-SPOC": {
+              "eligible": 3,
+              "detected": 1,
+              "flux_retained": 1
+            },
+            "QLP": {
+              "eligible": 3,
+              "detected": 0,
+              "flux_retained": 0
+            }
+          }
+        },
+        "total_cpu_seconds": 5768.935596
+      }
+    },
+    "gained_flux_retained": [
+      {
+        "tic": "10185301",
+        "pipeline": "TESS-SPOC",
+        "partition": "development",
+        "kind": "injection2",
+        "truth": {
+          "period_days": 19.131605582733407,
+          "epoch_btjd": 1907.0704332031128,
+          "duration_hours": 4.353733907145598,
+          "nominal_depth_ppm": 3000.0,
+          "eligible": true,
+          "covered_events": 3.0
+        }
+      },
+      {
+        "tic": "28159618",
+        "pipeline": "SPOC",
+        "partition": "development",
+        "kind": "injection1",
+        "truth": {
+          "period_days": 30.844346128371164,
+          "epoch_btjd": 2434.6788507857755,
+          "duration_hours": 11.046944584959508,
+          "nominal_depth_ppm": 1000.0,
+          "eligible": true,
+          "covered_events": 8.0
+        }
+      },
+      {
+        "tic": "28159618",
+        "pipeline": "SPOC",
+        "partition": "development",
+        "kind": "injection2",
+        "truth": {
+          "period_days": 32.106571937864636,
+          "epoch_btjd": 2426.8682114536023,
+          "duration_hours": 11.677403470727523,
+          "nominal_depth_ppm": 3000.0,
+          "eligible": true,
+          "covered_events": 7.0
+        }
+      },
+      {
+        "tic": "387884024",
+        "pipeline": "SPOC",
+        "partition": "test",
+        "kind": "injection2",
+        "truth": {
+          "period_days": 17.481552919729527,
+          "epoch_btjd": 2827.8250406334937,
+          "duration_hours": 3.4520472015199113,
+          "nominal_depth_ppm": 3000.0,
+          "eligible": true,
+          "covered_events": 15.0
+        }
+      },
+      {
+        "tic": "9455301",
+        "pipeline": "TESS-SPOC",
+        "partition": "test",
+        "kind": "injection1",
+        "truth": {
+          "period_days": 16.323672791500233,
+          "epoch_btjd": 1909.0060189198114,
+          "duration_hours": 6.131861623079635,
+          "nominal_depth_ppm": 1000.0,
+          "eligible": true,
+          "covered_events": 6.0
+        }
+      }
+    ],
+    "executed_source_hashes": {
+      "development": {
+        "scripts/benchmark-discovery-yield.py": "25c2b9f92ed6a4569985077d20dfd19680b7d1e15ac996dc649dc79b2313870f",
+        "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "services/worker/app/discovery/api.py": "44ea1d82970f47eed02a1089894ed8a392faff60e4a3b31a40ea6b689face275",
+        "services/worker/app/discovery/archive.py": "2e196c98651502ddd7bf6a7f1a66d617a25f8a54a27607337079cb84e9757f81",
+        "services/worker/app/discovery/archive_checks.py": "1ed9685246285dcdd78ab0f45ff2355391af06dbef0e23352690cea075e795b6",
+        "services/worker/app/discovery/background_followup.py": "6671eaeed077ef444f493dcaa6b86d152e5c94088c0669591ddf6e1ad4bb359e",
+        "services/worker/app/discovery/bls.py": "df63e8469bbb8727a6039ac5457f239d8ac18648c7467f3e32e508ca66000937",
+        "services/worker/app/discovery/bls_metal.py": "d88809b9861e8bb97f0d2c9e2c41e0ea11d5dd74bea62cd85881e05a22fd3b82",
+        "services/worker/app/discovery/bls_metal_float64.py": "0d15ac33e5915e87400ee1a39544b14092b0eaa97325ff5608d7ee11364f507e",
+        "services/worker/app/discovery/cadence.py": "5a03684cbfb6d6e258ff27ad5e5f2fc3edde6034d0d98eccc270736236784449",
+        "services/worker/app/discovery/catalog_candidates.py": "35569de79b5b4ee6737436382e2e306f7e82ccafb88380b735b496a8d6a3f9e5",
+        "services/worker/app/discovery/catalog_policy.py": "c7e61ce42cf1aa1cdbbaff618c025eeabb8d1399fe9e1f453ffef4b373af0cda",
+        "services/worker/app/discovery/compression.py": "ce761a071fc6c5c066994ce26484cf2e31d9fa2939ba4cae7ab776e9e0a204bc",
+        "services/worker/app/discovery/contribution.py": "ad8aed1ee6751fd4368be7eae8d818b8cbd7ca34bf333004a083b2d3efb4c092",
+        "services/worker/app/discovery/contribution_api.py": "a4e0e33bcc53323f321422c6b856dcbc9ebf3942cddcf12dd2b89b794223d303",
+        "services/worker/app/discovery/contribution_science.py": "8550e134ad481cadd15a87919647e6708d1f54a0d16005df4d442fdf870ec88d",
+        "services/worker/app/discovery/covariance/__init__.py": "0d14a919de2ccd9b9d6875d1d0a906aa971230fd0a26f680484085bd33d8e5c5",
+        "services/worker/app/discovery/covariance/folding.py": "0c2bf0155cc0cb401fc555548df1a6e745a3fef906a522ec954c6599eb3a4ef6",
+        "services/worker/app/discovery/covariance/noise.py": "019adfd12d209e4f91bce3e9b90ffc95d514b72365a75dbbd41b19fa055641af",
+        "services/worker/app/discovery/covariance/pipeline.py": "f0518664a26d8bcacb3b1977e6beecef838ff4347ccb695d3b6167e48ac5b02f",
+        "services/worker/app/discovery/covariance/policy.py": "41a80e9951cd2d87c2aece65b8aebb83e1b3684427f82097b7f5649967989216",
+        "services/worker/app/discovery/covariance/precision.py": "1aa423c5aafb8361891f3d740b714369c3482ef60b681a75934560205f3fe04c",
+        "services/worker/app/discovery/covariance/review.py": "b864bd68ad4b5a1a12e21e447d973272f886b685bbe434af5991c4cbfa072834",
+        "services/worker/app/discovery/covariance/search.py": "f6c74d7141e395a97bba345cfd4f4a0453df98951f4b5509e233788a8397a5a8",
+        "services/worker/app/discovery/covariance/vetting.py": "22808ef2e19be3261eb9cf41516c33f0649cd4a0b1b946526b4d6603883902b9",
+        "services/worker/app/discovery/decision.py": "02a96344cf0aea38d279c9b97a216a33737a92bed40212aa4e892f6eb99d76eb",
+        "services/worker/app/discovery/evidence.py": "6c2b7978f65670798a2648397aa5cd8d9b41659e4245257a3b964b9dcc5e7dc3",
+        "services/worker/app/discovery/execution.py": "7f613bd7cc810a678fcb7add3826b50c0731a61976cda89dbed960953c04fe75",
+        "services/worker/app/discovery/followup.py": "0b2094351d3df81d2877e415ecb7343ae42114d041baac6c7a8c203949b4f580",
+        "services/worker/app/discovery/history.py": "19899cf3e074c89f7081e14f4e849cf3418fa23c928a04c6e3c7b775f25b15e1",
+        "services/worker/app/discovery/hunt.py": "92ece6ec52794114911a68ba300e9bae04ca3e60d79bc43034cfcf196a7bb87e",
+        "services/worker/app/discovery/hunt_catalog.py": "894defe470c0be3f40375fcceda91da09b68701cd7fb99da8b040fc4d918c49e",
+        "services/worker/app/discovery/inputs.py": "f5b23ff3fc8d84e36e4b8e9a79f755ca370db0365ce4aea329643d2e66948cd8",
+        "services/worker/app/discovery/investigation_science.py": "8886b7088953d09dfc41dd0993ba0c989033ac9c685873662d440957c82a5c1e",
+        "services/worker/app/discovery/investigations.py": "7d842fe00237acff90903c2f432b841141e984b5e178c5edf4f713bdb19c0074",
+        "services/worker/app/discovery/joint.py": "4e565373b94363939104587c907d535f23ea7af34006b29a137443e49fadb635",
+        "services/worker/app/discovery/ledger.py": "c76830c91aaf972a2271134f35365cb1680ec0f17cfc8f9876e53b317b4e3183",
+        "services/worker/app/discovery/legacy_search.py": "870bbb726d0b7d61759eb5ada7a192c9d85ea3bb5a71bb78ee77224d3df3af3b",
+        "services/worker/app/discovery/leo_native.py": "84a9dc47a2298a5099ab0529c01d6b695ba6ffef79e64d98c372b01788154e25",
+        "services/worker/app/discovery/leo_ses.py": "9daaa7515a45918adbf45645a9a79942792207470a2f7401edf456e8aca5c537",
+        "services/worker/app/discovery/limits.py": "5de515287a63c7dd6ab908aebb88f9728453766f01c412937f02d93a3709abf9",
+        "services/worker/app/discovery/manager.py": "6746b7b689f6c94e56dea6702dc993006553c7fe579710d05d24b680bf633a35",
+        "services/worker/app/discovery/network.py": "b53273a3c676b9d61a8acee19d07265add22c26fa13dc35afb88075ecc54b986",
+        "services/worker/app/discovery/novelty.py": "22a0aaa81f47525a15138db53289e6e215fb0c4c40ab16a96e520772d9e06cf5",
+        "services/worker/app/discovery/pixels.py": "e3956961ca731ebb5c9ca0685f41bf7e029f95468173a96303c5b2ab24f76c25",
+        "services/worker/app/discovery/process.py": "36ffb2e1b8ba84073df41dc2ba07e66aad14606ccf54e685664c6bb5f0722700",
+        "services/worker/app/discovery/recheck.py": "d92cd6b425553ce2c2be0228ced7168ef7da192b4cac56cf96c19188a7b42b47",
+        "services/worker/app/discovery/remote.py": "e136623455188073f3552f03d8c202d4e032c7d5cd13b2edcbdada4bcd3262b8",
+        "services/worker/app/discovery/remote_api.py": "abb930a422e26bd7ede6f45bd1a30a4ec10a19d2a66aa8e11656fc4d3dbde68b",
+        "services/worker/app/discovery/remote_bundle.py": "5f939233e38c5a6f007523e647cd541fe45ca9199cc7409fa14d495a42072c3b",
+        "services/worker/app/discovery/remote_metadata.py": "09e8347b501fc0abda877acf1ab48066f6acc161a15195a16467c2054661d3b3",
+        "services/worker/app/discovery/reports.py": "1f9fef468f43fd7569b1eb5fcfefb0fc13436018adb6f05731d3e7f02a32cd6e",
+        "services/worker/app/discovery/retention.py": "210f439353671efee70b73661fd0c8b2b35ad6b8737fda654de081ad7571d9f6",
+        "services/worker/app/discovery/review_curve.py": "0f284ee337ce0a9cc59fd3bd3ea71d10e0d6de69e3957df5ba4c73ae5012bc1f",
+        "services/worker/app/discovery/runtime.py": "479bf71405953b3b1254bfc4b7882be78f4715f0dbeabe5b6da1a7cdcfca185b",
+        "services/worker/app/discovery/science.py": "98d819c6b02b7add46767c432fa8119ddc3cc95eeea5eb1adad010c11d39df6e",
+        "services/worker/app/discovery/search_cache.py": "64309169812b5d4f710e6f17c67cb0b209be7c15ee419a8852e7878dc2abbfd9",
+        "services/worker/app/discovery/second_look.py": "d8e71167ae95fd4018db0a9c8906fcfb330f4a197674858adbd542b7ebcb3e6b",
+        "services/worker/app/discovery/source_attribution.py": "bdc3a5ef7e5b47bd89b5884d0f409ca43e095b9bb7ba4058387cf6ef0b4a62b5",
+        "services/worker/app/discovery/source_models.py": "e43a8b1b17477e0029c21fcdccfe4722e5e4b97226311b9b44570cbf109f73c5",
+        "services/worker/app/discovery/stage_policy.py": "29b840335d4f2fc59aac2690d717f1d27008815fe699f0a966b538aed481bb3b",
+        "services/worker/app/discovery/survey.py": "f1fb3ed917f976094a370538c250138c94d60bfb91132387fd10ce1198d71ce1",
+        "services/worker/app/discovery/telemetry.py": "05fbdcedaf3afd62e299bc589e49898252fdb1683a78819d94bbc29b653144fa",
+        "services/worker/app/discovery/tess_prf.py": "36be3ad12c601ed9c48d636798638e4a1982cdc8d255ddac109b331337090a6e",
+        "services/worker/app/discovery/tess_timing.py": "84a13077ec9fb46a8d0bce528fe25dac9e63bad8daad89eb99e5dfb60870e4c6",
+        "services/worker/app/discovery/timing_refinement.py": "95904c0954e2873473fa424a10e5ad8c267446a6780d1f5a95a5611645858f02",
+        "services/worker/app/discovery/toi_followup.py": "c7859a8632dd2290815918fe0d39c67bb8983dc9fa134dde53c5b977d87b6810",
+        "services/worker/app/discovery/validation.py": "eca65cc71fb8e4b0a27092749c9c87bdf429fe18bc28e0bc3e74799eccdf99f2",
+        "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+      },
+      "test": {
+        "scripts/benchmark-discovery-yield.py": "25c2b9f92ed6a4569985077d20dfd19680b7d1e15ac996dc649dc79b2313870f",
+        "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "services/worker/app/discovery/api.py": "44ea1d82970f47eed02a1089894ed8a392faff60e4a3b31a40ea6b689face275",
+        "services/worker/app/discovery/archive.py": "2e196c98651502ddd7bf6a7f1a66d617a25f8a54a27607337079cb84e9757f81",
+        "services/worker/app/discovery/archive_checks.py": "1ed9685246285dcdd78ab0f45ff2355391af06dbef0e23352690cea075e795b6",
+        "services/worker/app/discovery/background_followup.py": "6671eaeed077ef444f493dcaa6b86d152e5c94088c0669591ddf6e1ad4bb359e",
+        "services/worker/app/discovery/bls.py": "df63e8469bbb8727a6039ac5457f239d8ac18648c7467f3e32e508ca66000937",
+        "services/worker/app/discovery/bls_metal.py": "d88809b9861e8bb97f0d2c9e2c41e0ea11d5dd74bea62cd85881e05a22fd3b82",
+        "services/worker/app/discovery/bls_metal_float64.py": "0d15ac33e5915e87400ee1a39544b14092b0eaa97325ff5608d7ee11364f507e",
+        "services/worker/app/discovery/cadence.py": "5a03684cbfb6d6e258ff27ad5e5f2fc3edde6034d0d98eccc270736236784449",
+        "services/worker/app/discovery/catalog_candidates.py": "35569de79b5b4ee6737436382e2e306f7e82ccafb88380b735b496a8d6a3f9e5",
+        "services/worker/app/discovery/catalog_policy.py": "c7e61ce42cf1aa1cdbbaff618c025eeabb8d1399fe9e1f453ffef4b373af0cda",
+        "services/worker/app/discovery/compression.py": "ce761a071fc6c5c066994ce26484cf2e31d9fa2939ba4cae7ab776e9e0a204bc",
+        "services/worker/app/discovery/contribution.py": "ad8aed1ee6751fd4368be7eae8d818b8cbd7ca34bf333004a083b2d3efb4c092",
+        "services/worker/app/discovery/contribution_api.py": "a4e0e33bcc53323f321422c6b856dcbc9ebf3942cddcf12dd2b89b794223d303",
+        "services/worker/app/discovery/contribution_science.py": "8550e134ad481cadd15a87919647e6708d1f54a0d16005df4d442fdf870ec88d",
+        "services/worker/app/discovery/covariance/__init__.py": "0d14a919de2ccd9b9d6875d1d0a906aa971230fd0a26f680484085bd33d8e5c5",
+        "services/worker/app/discovery/covariance/folding.py": "0c2bf0155cc0cb401fc555548df1a6e745a3fef906a522ec954c6599eb3a4ef6",
+        "services/worker/app/discovery/covariance/noise.py": "019adfd12d209e4f91bce3e9b90ffc95d514b72365a75dbbd41b19fa055641af",
+        "services/worker/app/discovery/covariance/pipeline.py": "f0518664a26d8bcacb3b1977e6beecef838ff4347ccb695d3b6167e48ac5b02f",
+        "services/worker/app/discovery/covariance/policy.py": "41a80e9951cd2d87c2aece65b8aebb83e1b3684427f82097b7f5649967989216",
+        "services/worker/app/discovery/covariance/precision.py": "1aa423c5aafb8361891f3d740b714369c3482ef60b681a75934560205f3fe04c",
+        "services/worker/app/discovery/covariance/review.py": "b864bd68ad4b5a1a12e21e447d973272f886b685bbe434af5991c4cbfa072834",
+        "services/worker/app/discovery/covariance/search.py": "f6c74d7141e395a97bba345cfd4f4a0453df98951f4b5509e233788a8397a5a8",
+        "services/worker/app/discovery/covariance/vetting.py": "22808ef2e19be3261eb9cf41516c33f0649cd4a0b1b946526b4d6603883902b9",
+        "services/worker/app/discovery/decision.py": "02a96344cf0aea38d279c9b97a216a33737a92bed40212aa4e892f6eb99d76eb",
+        "services/worker/app/discovery/evidence.py": "6c2b7978f65670798a2648397aa5cd8d9b41659e4245257a3b964b9dcc5e7dc3",
+        "services/worker/app/discovery/execution.py": "7f613bd7cc810a678fcb7add3826b50c0731a61976cda89dbed960953c04fe75",
+        "services/worker/app/discovery/followup.py": "0b2094351d3df81d2877e415ecb7343ae42114d041baac6c7a8c203949b4f580",
+        "services/worker/app/discovery/history.py": "19899cf3e074c89f7081e14f4e849cf3418fa23c928a04c6e3c7b775f25b15e1",
+        "services/worker/app/discovery/hunt.py": "92ece6ec52794114911a68ba300e9bae04ca3e60d79bc43034cfcf196a7bb87e",
+        "services/worker/app/discovery/hunt_catalog.py": "894defe470c0be3f40375fcceda91da09b68701cd7fb99da8b040fc4d918c49e",
+        "services/worker/app/discovery/inputs.py": "f5b23ff3fc8d84e36e4b8e9a79f755ca370db0365ce4aea329643d2e66948cd8",
+        "services/worker/app/discovery/investigation_science.py": "8886b7088953d09dfc41dd0993ba0c989033ac9c685873662d440957c82a5c1e",
+        "services/worker/app/discovery/investigations.py": "7d842fe00237acff90903c2f432b841141e984b5e178c5edf4f713bdb19c0074",
+        "services/worker/app/discovery/joint.py": "4e565373b94363939104587c907d535f23ea7af34006b29a137443e49fadb635",
+        "services/worker/app/discovery/ledger.py": "c76830c91aaf972a2271134f35365cb1680ec0f17cfc8f9876e53b317b4e3183",
+        "services/worker/app/discovery/legacy_search.py": "870bbb726d0b7d61759eb5ada7a192c9d85ea3bb5a71bb78ee77224d3df3af3b",
+        "services/worker/app/discovery/leo_native.py": "84a9dc47a2298a5099ab0529c01d6b695ba6ffef79e64d98c372b01788154e25",
+        "services/worker/app/discovery/leo_ses.py": "9daaa7515a45918adbf45645a9a79942792207470a2f7401edf456e8aca5c537",
+        "services/worker/app/discovery/limits.py": "5de515287a63c7dd6ab908aebb88f9728453766f01c412937f02d93a3709abf9",
+        "services/worker/app/discovery/manager.py": "6746b7b689f6c94e56dea6702dc993006553c7fe579710d05d24b680bf633a35",
+        "services/worker/app/discovery/network.py": "b53273a3c676b9d61a8acee19d07265add22c26fa13dc35afb88075ecc54b986",
+        "services/worker/app/discovery/novelty.py": "22a0aaa81f47525a15138db53289e6e215fb0c4c40ab16a96e520772d9e06cf5",
+        "services/worker/app/discovery/pixels.py": "e3956961ca731ebb5c9ca0685f41bf7e029f95468173a96303c5b2ab24f76c25",
+        "services/worker/app/discovery/process.py": "36ffb2e1b8ba84073df41dc2ba07e66aad14606ccf54e685664c6bb5f0722700",
+        "services/worker/app/discovery/recheck.py": "d92cd6b425553ce2c2be0228ced7168ef7da192b4cac56cf96c19188a7b42b47",
+        "services/worker/app/discovery/remote.py": "e136623455188073f3552f03d8c202d4e032c7d5cd13b2edcbdada4bcd3262b8",
+        "services/worker/app/discovery/remote_api.py": "abb930a422e26bd7ede6f45bd1a30a4ec10a19d2a66aa8e11656fc4d3dbde68b",
+        "services/worker/app/discovery/remote_bundle.py": "5f939233e38c5a6f007523e647cd541fe45ca9199cc7409fa14d495a42072c3b",
+        "services/worker/app/discovery/remote_metadata.py": "09e8347b501fc0abda877acf1ab48066f6acc161a15195a16467c2054661d3b3",
+        "services/worker/app/discovery/reports.py": "1f9fef468f43fd7569b1eb5fcfefb0fc13436018adb6f05731d3e7f02a32cd6e",
+        "services/worker/app/discovery/retention.py": "210f439353671efee70b73661fd0c8b2b35ad6b8737fda654de081ad7571d9f6",
+        "services/worker/app/discovery/review_curve.py": "0f284ee337ce0a9cc59fd3bd3ea71d10e0d6de69e3957df5ba4c73ae5012bc1f",
+        "services/worker/app/discovery/runtime.py": "479bf71405953b3b1254bfc4b7882be78f4715f0dbeabe5b6da1a7cdcfca185b",
+        "services/worker/app/discovery/science.py": "98d819c6b02b7add46767c432fa8119ddc3cc95eeea5eb1adad010c11d39df6e",
+        "services/worker/app/discovery/search_cache.py": "64309169812b5d4f710e6f17c67cb0b209be7c15ee419a8852e7878dc2abbfd9",
+        "services/worker/app/discovery/second_look.py": "d8e71167ae95fd4018db0a9c8906fcfb330f4a197674858adbd542b7ebcb3e6b",
+        "services/worker/app/discovery/source_attribution.py": "bdc3a5ef7e5b47bd89b5884d0f409ca43e095b9bb7ba4058387cf6ef0b4a62b5",
+        "services/worker/app/discovery/source_models.py": "e43a8b1b17477e0029c21fcdccfe4722e5e4b97226311b9b44570cbf109f73c5",
+        "services/worker/app/discovery/stage_policy.py": "29b840335d4f2fc59aac2690d717f1d27008815fe699f0a966b538aed481bb3b",
+        "services/worker/app/discovery/survey.py": "f1fb3ed917f976094a370538c250138c94d60bfb91132387fd10ce1198d71ce1",
+        "services/worker/app/discovery/telemetry.py": "05fbdcedaf3afd62e299bc589e49898252fdb1683a78819d94bbc29b653144fa",
+        "services/worker/app/discovery/tess_prf.py": "36be3ad12c601ed9c48d636798638e4a1982cdc8d255ddac109b331337090a6e",
+        "services/worker/app/discovery/tess_timing.py": "84a13077ec9fb46a8d0bce528fe25dac9e63bad8daad89eb99e5dfb60870e4c6",
+        "services/worker/app/discovery/timing_refinement.py": "95904c0954e2873473fa424a10e5ad8c267446a6780d1f5a95a5611645858f02",
+        "services/worker/app/discovery/toi_followup.py": "c7859a8632dd2290815918fe0d39c67bb8983dc9fa134dde53c5b977d87b6810",
+        "services/worker/app/discovery/validation.py": "eca65cc71fb8e4b0a27092749c9c87bdf429fe18bc28e0bc3e74799eccdf99f2",
+        "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+      }
+    },
+    "cpu_ratio": 2.7578317466187072
+  },
+  "leo_publication": {
+    "file_sha256": {
+      "ajae070at2_mrt.txt": "0a2f356211a7ffe57fe895096de2e004fe53ca0972dd042f7dd5796651afa552",
+      "ajae070at4_mrt.txt": "790cf8f1176f5b6eb755ca2fd72c4090323871b037d7f0c61b2bb1953d72d429"
+    },
+    "url": "https://content.cld.iop.org/journals/1538-3881/170/5/280/revision1/",
+    "scope": "172 uniformly vetted M-dwarf candidates, sectors 1\u201370; publication dispositions retained",
+    "reference": "https://doi.org/10.3847/1538-3881/ae070a",
+    "version": "publisher-revision1",
+    "elapsed_seconds": 0.6260947080008918,
+    "identities": 172,
+    "dispositions": {
+      "---": 24,
+      "APC": 4,
+      "PC": 66,
+      "CP": 46,
+      "Best Candidate": 21,
+      "KP": 9,
+      "FP": 2
+    }
+  },
+  "dossiers": {
+    "current_reports": 10,
+    "prior_attempts": 28,
+    "available_prior_report_copies": 28,
+    "classifications_and_checks_preserved": true,
+    "elapsed_seconds": 0.5299959169933572
+  },
+  "nuance_feasibility": {
+    "records": [
+      {
+        "engine": "bls",
+        "tic": "10183895",
+        "kind": "native",
+        "state": "complete",
+        "elapsed_seconds": 4.2748504579940345,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "10183895",
+          "kind": "native",
+          "wall_seconds": 3.4410098749940516,
+          "candidates": [
+            {
+              "period_days": 0.7852760736196319,
+              "epoch_relative_days": 0.027083333333333334,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.903633365339297
+            },
+            {
+              "period_days": 3.00587084148728,
+              "epoch_relative_days": 1.2458333333333333,
+              "duration_days": 0.08333333333333333,
+              "search_statistic": 5.7769640486975815
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "10183895",
+        "kind": "native",
+        "state": "complete",
+        "elapsed_seconds": 4.716683083999669,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "10183895",
+          "kind": "native",
+          "wall_seconds": 3.9303657910058973,
+          "candidates": [
+            {
+              "period_days": 1.7985948477751754,
+              "epoch_relative_days": 0.02697892271662763,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.9655101952448963
+            },
+            {
+              "period_days": 0.588957055214724,
+              "epoch_relative_days": 0.21496932515337425,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.6506089586525583
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "10183895",
+        "kind": "inverted",
+        "state": "complete",
+        "elapsed_seconds": 2.224802250013454,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "10183895",
+          "kind": "inverted",
+          "wall_seconds": 1.5267922920029378,
+          "candidates": [
+            {
+              "period_days": 1.0607734806629836,
+              "epoch_relative_days": 1.0020833333333332,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 4.294786001827493
+            },
+            {
+              "period_days": 3.755501222493887,
+              "epoch_relative_days": 0.18125,
+              "duration_days": 0.25,
+              "search_statistic": 5.6122714735907655
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "10183895",
+        "kind": "block-permuted",
+        "state": "complete",
+        "elapsed_seconds": 2.6373415419948287,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "10183895",
+          "kind": "block-permuted",
+          "wall_seconds": 1.9649105419957777,
+          "candidates": [
+            {
+              "period_days": 1.6,
+              "epoch_relative_days": 0.3145833333333333,
+              "duration_days": 0.08333333333333333,
+              "search_statistic": 7.572942606199412
+            },
+            {
+              "period_days": 0.7177570093457945,
+              "epoch_relative_days": 0.32916666666666666,
+              "duration_days": 0.125,
+              "search_statistic": 5.240924725883762
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 1
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "10183895",
+        "kind": "inverted",
+        "state": "complete",
+        "elapsed_seconds": 4.633036875005928,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "10183895",
+          "kind": "inverted",
+          "wall_seconds": 4.120923499998753,
+          "candidates": [
+            {
+              "period_days": 1.1566265060240966,
+              "epoch_relative_days": 0.6419277108433736,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 4.276951871015619
+            },
+            {
+              "period_days": 1.0617283950617284,
+              "epoch_relative_days": 0.9820987654320988,
+              "duration_days": 0.08333333333333333,
+              "search_statistic": 3.8035714551935955
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "10183895",
+        "kind": "injection0",
+        "state": "complete",
+        "elapsed_seconds": 2.086188500004937,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "10183895",
+          "kind": "injection0",
+          "wall_seconds": 1.3027142500068294,
+          "candidates": [
+            {
+              "period_days": 0.7852760736196319,
+              "epoch_relative_days": 0.027083333333333334,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.8669348054243806
+            },
+            {
+              "period_days": 1.50293542074364,
+              "epoch_relative_days": 1.2458333333333333,
+              "duration_days": 0.08333333333333333,
+              "search_statistic": 5.765543950540826
+            }
+          ],
+          "truth": [
+            {
+              "period": 3.0688755241907737,
+              "epoch": 0.12124341047820053,
+              "duration": 0.09798162857440737,
+              "depth_ppm": 300.0,
+              "eligible": false,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "10183895",
+        "kind": "block-permuted",
+        "state": "complete",
+        "elapsed_seconds": 3.4633188340085326,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "10183895",
+          "kind": "block-permuted",
+          "wall_seconds": 2.9081231669988483,
+          "candidates": [
+            {
+              "period_days": 1.6033402922755742,
+              "epoch_relative_days": 0.312651356993737,
+              "duration_days": 0.08333333333333333,
+              "search_statistic": 6.974315587701418
+            },
+            {
+              "period_days": 0.550932568149211,
+              "epoch_relative_days": 0.1404878048780488,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.885170070399936
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "10183895",
+        "kind": "injection1",
+        "state": "complete",
+        "elapsed_seconds": 2.0680397920077667,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "10183895",
+          "kind": "injection1",
+          "wall_seconds": 1.4931067500001518,
+          "candidates": [
+            {
+              "period_days": 0.7852760736196319,
+              "epoch_relative_days": 0.027083333333333334,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.903633365339297
+            },
+            {
+              "period_days": 3.00587084148728,
+              "epoch_relative_days": 1.2458333333333333,
+              "duration_days": 0.08333333333333333,
+              "search_statistic": 5.7769640486975815
+            }
+          ],
+          "truth": [
+            {
+              "period": 3.92202379612094,
+              "epoch": 2.640628784677574,
+              "duration": 0.10790496060143082,
+              "depth_ppm": 1000.0,
+              "eligible": false,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "10183895",
+        "kind": "injection0",
+        "state": "complete",
+        "elapsed_seconds": 3.8081420000089565,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "10183895",
+          "kind": "injection0",
+          "wall_seconds": 3.2906565829907777,
+          "candidates": [
+            {
+              "period_days": 1.7985948477751754,
+              "epoch_relative_days": 0.02697892271662763,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.9269148366751803
+            },
+            {
+              "period_days": 0.588957055214724,
+              "epoch_relative_days": 0.21496932515337425,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.6289907918671576
+            }
+          ],
+          "truth": [
+            {
+              "period": 3.0688755241907737,
+              "epoch": 0.12124341047820053,
+              "duration": 0.09798162857440737,
+              "depth_ppm": 300.0,
+              "eligible": false,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "10183895",
+        "kind": "multi",
+        "state": "complete",
+        "elapsed_seconds": 1.8465068340010475,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "10183895",
+          "kind": "multi",
+          "wall_seconds": 1.3973353750043316,
+          "candidates": [
+            {
+              "period_days": 1.234726688102894,
+              "epoch_relative_days": 0.37083333333333335,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 5.571278844946891
+            },
+            {
+              "period_days": 0.8590604026845637,
+              "epoch_relative_days": 0.3854166666666667,
+              "duration_days": 0.08333333333333333,
+              "search_statistic": 5.737275189799592
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.2345,
+              "epoch": 0.37621360711182206,
+              "duration": 0.07566661029863195,
+              "depth_ppm": 3000.0,
+              "eligible": true,
+              "detected": true,
+              "snr7_detected": false
+            },
+            {
+              "period": 2.8713,
+              "epoch": 0.32546234016399467,
+              "duration": 0.0963732766550911,
+              "depth_ppm": 500.0,
+              "eligible": false,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "10183895",
+        "kind": "injection1",
+        "state": "complete",
+        "elapsed_seconds": 2.962513582999236,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "10183895",
+          "kind": "injection1",
+          "wall_seconds": 2.4991470419918187,
+          "candidates": [
+            {
+              "period_days": 1.7985948477751754,
+              "epoch_relative_days": 0.02697892271662763,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.9655101952448963
+            },
+            {
+              "period_days": 0.588957055214724,
+              "epoch_relative_days": 0.21496932515337425,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.6506089586525583
+            }
+          ],
+          "truth": [
+            {
+              "period": 3.92202379612094,
+              "epoch": 2.640628784677574,
+              "duration": 0.10790496060143082,
+              "depth_ppm": 1000.0,
+              "eligible": false,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "10185301",
+        "kind": "native",
+        "state": "complete",
+        "elapsed_seconds": 1.862649667004007,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "10185301",
+          "kind": "native",
+          "wall_seconds": 1.4011356249975506,
+          "candidates": [
+            {
+              "period_days": 0.6784452296819788,
+              "epoch_relative_days": 0.45625,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.8045310314391423
+            },
+            {
+              "period_days": 0.920863309352518,
+              "epoch_relative_days": 0.3520833333333333,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.5367026683605194
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "10183895",
+        "kind": "multi",
+        "state": "complete",
+        "elapsed_seconds": 3.0220454590016743,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "10183895",
+          "kind": "multi",
+          "wall_seconds": 2.5599840829963796,
+          "candidates": [
+            {
+              "period_days": 1.234726688102894,
+              "epoch_relative_days": 0.3704180064308682,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 4.360544357261056
+            },
+            {
+              "period_days": 1.7985948477751754,
+              "epoch_relative_days": 0.02697892271662763,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.765836028488168
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.2345,
+              "epoch": 0.37621360711182206,
+              "duration": 0.07566661029863195,
+              "depth_ppm": 3000.0,
+              "eligible": true,
+              "detected": true,
+              "snr7_detected": false
+            },
+            {
+              "period": 2.8713,
+              "epoch": 0.32546234016399467,
+              "duration": 0.0963732766550911,
+              "depth_ppm": 500.0,
+              "eligible": false,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "10185301",
+        "kind": "inverted",
+        "state": "complete",
+        "elapsed_seconds": 1.79447049999726,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "10185301",
+          "kind": "inverted",
+          "wall_seconds": 1.3468464170000516,
+          "candidates": [
+            {
+              "period_days": 0.7370441458733206,
+              "epoch_relative_days": 0.0375,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 3.5621689605499465
+            },
+            {
+              "period_days": 1.0726256983240223,
+              "epoch_relative_days": 0.9104166666666667,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 3.814388049019265
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "10185301",
+        "kind": "native",
+        "state": "complete",
+        "elapsed_seconds": 3.189116584006115,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "10185301",
+          "kind": "native",
+          "wall_seconds": 2.7521084170002723,
+          "candidates": [
+            {
+              "period_days": 0.8214285714285714,
+              "epoch_relative_days": 0.4517857142857143,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.603579723436755
+            },
+            {
+              "period_days": 2.1772151898734178,
+              "epoch_relative_days": 0.98,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 3.405530910433763
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "10185301",
+        "kind": "block-permuted",
+        "state": "complete",
+        "elapsed_seconds": 1.74204616699717,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "10185301",
+          "kind": "block-permuted",
+          "wall_seconds": 1.2565077080071205,
+          "candidates": [
+            {
+              "period_days": 1.2864321608040201,
+              "epoch_relative_days": 0.20625,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 3.9085657074095455
+            },
+            {
+              "period_days": 0.7218045112781956,
+              "epoch_relative_days": 0.07708333333333334,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.809408346752079
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "10185301",
+        "kind": "inverted",
+        "state": "complete",
+        "elapsed_seconds": 2.966781290990184,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "10185301",
+          "kind": "inverted",
+          "wall_seconds": 2.563564124997356,
+          "candidates": [
+            {
+              "period_days": 1.0832157968970382,
+              "epoch_relative_days": 0.909901269393512,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 3.5525203570630506
+            },
+            {
+              "period_days": 0.7314285714285714,
+              "epoch_relative_days": 0.0256,
+              "duration_days": 0.08333333333333333,
+              "search_statistic": 3.518038833709826
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "10185301",
+        "kind": "injection0",
+        "state": "complete",
+        "elapsed_seconds": 1.9049487919983221,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "10185301",
+          "kind": "injection0",
+          "wall_seconds": 1.405873416995746,
+          "candidates": [
+            {
+              "period_days": 0.6784452296819788,
+              "epoch_relative_days": 0.45625,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.93616924383597
+            },
+            {
+              "period_days": 0.920863309352518,
+              "epoch_relative_days": 0.3520833333333333,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.4959951968941967
+            }
+          ],
+          "truth": [
+            {
+              "period": 3.6728612794251836,
+              "epoch": 0.4727102233414371,
+              "duration": 0.10600029066964224,
+              "depth_ppm": 300.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "10185301",
+        "kind": "block-permuted",
+        "state": "complete",
+        "elapsed_seconds": 3.345333249992109,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "10185301",
+          "kind": "block-permuted",
+          "wall_seconds": 2.9655838750040857,
+          "candidates": [
+            {
+              "period_days": 1.2864321608040201,
+              "epoch_relative_days": 0.20582914572864322,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 3.6818356868406537
+            },
+            {
+              "period_days": 0.8311688311688312,
+              "epoch_relative_days": 0.8020779220779221,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.2978393291843013
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "10185301",
+        "kind": "injection1",
+        "state": "complete",
+        "elapsed_seconds": 1.8990797500009649,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "10185301",
+          "kind": "injection1",
+          "wall_seconds": 1.4085804159985855,
+          "candidates": [
+            {
+              "period_days": 0.6784452296819788,
+              "epoch_relative_days": 0.45625,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.8045310314391423
+            },
+            {
+              "period_days": 0.920863309352518,
+              "epoch_relative_days": 0.3520833333333333,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.5367026683605194
+            }
+          ],
+          "truth": [
+            {
+              "period": 3.8953878127895742,
+              "epoch": 3.2058320043074673,
+              "duration": 0.1097522871438252,
+              "depth_ppm": 1000.0,
+              "eligible": false,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "10185301",
+        "kind": "injection0",
+        "state": "complete",
+        "elapsed_seconds": 3.3346404579933733,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "10185301",
+          "kind": "injection0",
+          "wall_seconds": 2.83529245799582,
+          "candidates": [
+            {
+              "period_days": 0.8214285714285714,
+              "epoch_relative_days": 0.4517857142857143,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.8175335839510254
+            },
+            {
+              "period_days": 1.6305732484076434,
+              "epoch_relative_days": 0.9864968152866243,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 3.3077665518901553
+            }
+          ],
+          "truth": [
+            {
+              "period": 3.6728612794251836,
+              "epoch": 0.4727102233414371,
+              "duration": 0.10600029066964224,
+              "depth_ppm": 300.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "10185301",
+        "kind": "multi",
+        "state": "complete",
+        "elapsed_seconds": 1.9843701659992803,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "10185301",
+          "kind": "multi",
+          "wall_seconds": 1.3156134169985307,
+          "candidates": [
+            {
+              "period_days": 1.2327447833065812,
+              "epoch_relative_days": 0.16041666666666665,
+              "duration_days": 0.08333333333333333,
+              "search_statistic": 8.2635654974739
+            },
+            {
+              "period_days": 0.8187633262260128,
+              "epoch_relative_days": 0.45416666666666666,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.6973359009073365
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.2345,
+              "epoch": 0.15932504551437887,
+              "duration": 0.07715491118361158,
+              "depth_ppm": 3000.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            },
+            {
+              "period": 2.8713,
+              "epoch": 2.7793304599772455,
+              "duration": 0.0982476495390018,
+              "depth_ppm": 500.0,
+              "eligible": false,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 1
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "10185301",
+        "kind": "injection1",
+        "state": "complete",
+        "elapsed_seconds": 3.558579499993357,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "10185301",
+          "kind": "injection1",
+          "wall_seconds": 3.1106562089989893,
+          "candidates": [
+            {
+              "period_days": 0.8214285714285714,
+              "epoch_relative_days": 0.4517857142857143,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.603579723436755
+            },
+            {
+              "period_days": 2.1772151898734178,
+              "epoch_relative_days": 0.98,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 3.405530910433763
+            }
+          ],
+          "truth": [
+            {
+              "period": 3.8953878127895742,
+              "epoch": 3.2058320043074673,
+              "duration": 0.1097522871438252,
+              "depth_ppm": 1000.0,
+              "eligible": false,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "28159618",
+        "kind": "native",
+        "state": "complete",
+        "elapsed_seconds": 1.9311705000000075,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "28159618",
+          "kind": "native",
+          "wall_seconds": 1.3679705410031602,
+          "candidates": [
+            {
+              "period_days": 3.127272727272727,
+              "epoch_relative_days": 1.7520833333333332,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 4.642206086027852
+            },
+            {
+              "period_days": 0.6678260869565218,
+              "epoch_relative_days": 0.15416666666666667,
+              "duration_days": 0.25,
+              "search_statistic": 4.291197912203659
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "10185301",
+        "kind": "multi",
+        "state": "complete",
+        "elapsed_seconds": 3.870511917004478,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "10185301",
+          "kind": "multi",
+          "wall_seconds": 3.2534610830043675,
+          "candidates": [
+            {
+              "period_days": 1.2327447833065812,
+              "epoch_relative_days": 0.16025682182985557,
+              "duration_days": 0.08333333333333333,
+              "search_statistic": 7.150767343393437
+            },
+            {
+              "period_days": 0.8240343347639485,
+              "epoch_relative_days": 0.4532188841201717,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.1952914083300414
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.2345,
+              "epoch": 0.15932504551437887,
+              "duration": 0.07715491118361158,
+              "depth_ppm": 3000.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            },
+            {
+              "period": 2.8713,
+              "epoch": 2.7793304599772455,
+              "duration": 0.0982476495390018,
+              "depth_ppm": 500.0,
+              "eligible": false,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 1
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "28159618",
+        "kind": "inverted",
+        "state": "complete",
+        "elapsed_seconds": 1.5896445410035085,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "28159618",
+          "kind": "inverted",
+          "wall_seconds": 1.1767700829950627,
+          "candidates": [
+            {
+              "period_days": 2.3414634146341466,
+              "epoch_relative_days": 0.9833333333333333,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 4.5273882785777335
+            },
+            {
+              "period_days": 0.6844919786096256,
+              "epoch_relative_days": 0.46458333333333335,
+              "duration_days": 0.125,
+              "search_statistic": 4.313154858358031
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "28159618",
+        "kind": "native",
+        "state": "complete",
+        "elapsed_seconds": 4.234250292007346,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "28159618",
+          "kind": "native",
+          "wall_seconds": 3.777876332998858,
+          "candidates": [
+            {
+              "period_days": 0.6701570680628273,
+              "epoch_relative_days": 0.15413612565445028,
+              "duration_days": 0.25,
+              "search_statistic": 4.270781323931283
+            },
+            {
+              "period_days": 3.3725490196078436,
+              "epoch_relative_days": 1.75,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 4.397354584185923
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "28159618",
+        "kind": "block-permuted",
+        "state": "complete",
+        "elapsed_seconds": 2.7691421670024283,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "28159618",
+          "kind": "block-permuted",
+          "wall_seconds": 2.0123516250023386,
+          "candidates": [
+            {
+              "period_days": 2.777576853526221,
+              "epoch_relative_days": 0.16041666666666665,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 5.061915345972187
+            },
+            {
+              "period_days": 2.239067055393586,
+              "epoch_relative_days": 0.5145833333333333,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 4.3539627071536415
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "28159618",
+        "kind": "inverted",
+        "state": "complete",
+        "elapsed_seconds": 6.158126250011264,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "28159618",
+          "kind": "inverted",
+          "wall_seconds": 5.604981708995183,
+          "candidates": [
+            {
+              "period_days": 0.6421404682274248,
+              "epoch_relative_days": 0.5169230769230769,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 4.080331789879275
+            },
+            {
+              "period_days": 0.6519524617996605,
+              "epoch_relative_days": 0.6389134125636673,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 4.2395195009837225
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "28159618",
+        "kind": "injection0",
+        "state": "complete",
+        "elapsed_seconds": 2.7480033750034636,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "28159618",
+          "kind": "injection0",
+          "wall_seconds": 2.1105413750046864,
+          "candidates": [
+            {
+              "period_days": 3.3725490196078436,
+              "epoch_relative_days": 1.7520833333333332,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 4.577470992037746
+            },
+            {
+              "period_days": 0.6678260869565218,
+              "epoch_relative_days": 0.15416666666666667,
+              "duration_days": 0.25,
+              "search_statistic": 4.408396968114283
+            }
+          ],
+          "truth": [
+            {
+              "period": 3.2647530861151473,
+              "epoch": 1.9264657468970654,
+              "duration": 0.2398879781395385,
+              "depth_ppm": 300.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "28159618",
+        "kind": "block-permuted",
+        "state": "complete",
+        "elapsed_seconds": 7.197519790992374,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "28159618",
+          "kind": "block-permuted",
+          "wall_seconds": 6.801749666992691,
+          "candidates": [
+            {
+              "period_days": 2.777576853526221,
+              "epoch_relative_days": 0.16,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 5.062377225699141
+            },
+            {
+              "period_days": 0.500651890482399,
+              "epoch_relative_days": 0.21778357235984355,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.972648862457677
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "28159618",
+        "kind": "injection1",
+        "state": "complete",
+        "elapsed_seconds": 3.0882180420012446,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "28159618",
+          "kind": "injection1",
+          "wall_seconds": 2.308227125002304,
+          "candidates": [
+            {
+              "period_days": 0.8787185354691076,
+              "epoch_relative_days": 0.7770833333333333,
+              "duration_days": 0.125,
+              "search_statistic": 7.788588987392403
+            },
+            {
+              "period_days": 1.6375266524520256,
+              "epoch_relative_days": 1.0708333333333333,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 4.52635727850187
+            }
+          ],
+          "truth": [
+            {
+              "period": 0.8738554937811976,
+              "epoch": 0.7954783246605075,
+              "duration": 0.16740614673755014,
+              "depth_ppm": 1000.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 1
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "28159618",
+        "kind": "injection0",
+        "state": "complete",
+        "elapsed_seconds": 6.88806383300107,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "28159618",
+          "kind": "injection0",
+          "wall_seconds": 6.405960542004323,
+          "candidates": [
+            {
+              "period_days": 3.3725490196078436,
+              "epoch_relative_days": 1.75,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 4.275831299133065
+            },
+            {
+              "period_days": 0.6796460176991151,
+              "epoch_relative_days": 0.07815929203539825,
+              "duration_days": 0.1875,
+              "search_statistic": 4.431993055127547
+            }
+          ],
+          "truth": [
+            {
+              "period": 3.2647530861151473,
+              "epoch": 1.9264657468970654,
+              "duration": 0.2398879781395385,
+              "depth_ppm": 300.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "28159618",
+        "kind": "multi",
+        "state": "complete",
+        "elapsed_seconds": 2.610819833993446,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "28159618",
+          "kind": "multi",
+          "wall_seconds": 2.00236933400447,
+          "candidates": [
+            {
+              "period_days": 1.2367149758454106,
+              "epoch_relative_days": 0.22916666666666666,
+              "duration_days": 0.1875,
+              "search_statistic": 16.627865935531634
+            },
+            {
+              "period_days": 0.6689895470383276,
+              "epoch_relative_days": 0.175,
+              "duration_days": 0.25,
+              "search_statistic": 5.1230656931363425
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.2345,
+              "epoch": 0.23642910706212206,
+              "duration": 0.18703215191338854,
+              "depth_ppm": 3000.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            },
+            {
+              "period": 2.8713,
+              "epoch": 0.697430957457982,
+              "duration": 0.2316137686594348,
+              "depth_ppm": 500.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 1
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "28159618",
+        "kind": "injection1",
+        "state": "complete",
+        "elapsed_seconds": 7.59152758300479,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "28159618",
+          "kind": "injection1",
+          "wall_seconds": 6.9609232079965295,
+          "candidates": [
+            {
+              "period_days": 0.8767123287671232,
+              "epoch_relative_days": 0.7846575342465754,
+              "duration_days": 0.125,
+              "search_statistic": 6.300476880764323
+            },
+            {
+              "period_days": 3.128309572301426,
+              "epoch_relative_days": 1.75,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 4.443544986423734
+            }
+          ],
+          "truth": [
+            {
+              "period": 0.8738554937811976,
+              "epoch": 0.7954783246605075,
+              "duration": 0.16740614673755014,
+              "depth_ppm": 1000.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "5081583",
+        "kind": "native",
+        "state": "complete",
+        "elapsed_seconds": 3.2764054580038646,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "5081583",
+          "kind": "native",
+          "wall_seconds": 2.538291875011055,
+          "candidates": [
+            {
+              "period_days": 1.4014598540145986,
+              "epoch_relative_days": 0.9979166666666667,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 6.019687620405525
+            },
+            {
+              "period_days": 2.662045060658579,
+              "epoch_relative_days": 2.1145833333333335,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 4.939837523964978
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "28159618",
+        "kind": "multi",
+        "state": "complete",
+        "elapsed_seconds": 7.495010875005391,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "28159618",
+          "kind": "multi",
+          "wall_seconds": 7.097422958002426,
+          "candidates": [
+            {
+              "period_days": 1.2407108239095317,
+              "epoch_relative_days": 0.2109208400646204,
+              "duration_days": 0.125,
+              "search_statistic": 8.446140667483586
+            },
+            {
+              "period_days": 1.238709677419355,
+              "epoch_relative_days": 0.22296774193548388,
+              "duration_days": 0.1875,
+              "search_statistic": 4.764796562413853
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.2345,
+              "epoch": 0.23642910706212206,
+              "duration": 0.18703215191338854,
+              "depth_ppm": 3000.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            },
+            {
+              "period": 2.8713,
+              "epoch": 0.697430957457982,
+              "duration": 0.2316137686594348,
+              "depth_ppm": 500.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 1
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "5081583",
+        "kind": "inverted",
+        "state": "complete",
+        "elapsed_seconds": 4.822755375003908,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "5081583",
+          "kind": "inverted",
+          "wall_seconds": 3.7776936250011204,
+          "candidates": [
+            {
+              "period_days": 2.5388429752066117,
+              "epoch_relative_days": 2.2041666666666666,
+              "duration_days": 0.125,
+              "search_statistic": 5.2016446568683055
+            },
+            {
+              "period_days": 2.045272969374168,
+              "epoch_relative_days": 1.7479166666666666,
+              "duration_days": 0.125,
+              "search_statistic": 4.245819922803307
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "5081583",
+        "kind": "native",
+        "state": "complete",
+        "elapsed_seconds": 9.332967000009376,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "5081583",
+          "kind": "native",
+          "wall_seconds": 8.668314000009559,
+          "candidates": [
+            {
+              "period_days": 2.513911620294599,
+              "epoch_relative_days": 2.4099999999999997,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 5.927096118545677
+            },
+            {
+              "period_days": 1.3963636363636365,
+              "epoch_relative_days": 0.9984000000000001,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 4.201553058399014
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "5081583",
+        "kind": "block-permuted",
+        "state": "complete",
+        "elapsed_seconds": 4.533589290993405,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "5081583",
+          "kind": "block-permuted",
+          "wall_seconds": 3.7719184169982327,
+          "candidates": [
+            {
+              "period_days": 2.2337662337662336,
+              "epoch_relative_days": 0.7645833333333333,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 7.013163556681608
+            },
+            {
+              "period_days": 1.0158730158730158,
+              "epoch_relative_days": 0.6645833333333333,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 5.73787646514633
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 1
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "5081583",
+        "kind": "inverted",
+        "state": "complete",
+        "elapsed_seconds": 9.101221708988305,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "5081583",
+          "kind": "inverted",
+          "wall_seconds": 8.27373895799974,
+          "candidates": [
+            {
+              "period_days": 0.5079365079365079,
+              "epoch_relative_days": 0.18285714285714283,
+              "duration_days": 0.125,
+              "search_statistic": 4.3441608422428075
+            },
+            {
+              "period_days": 1.1082251082251082,
+              "epoch_relative_days": 1.0583549783549784,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.815820368386883
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "5081583",
+        "kind": "injection0",
+        "state": "complete",
+        "elapsed_seconds": 3.097316083003534,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "5081583",
+          "kind": "injection0",
+          "wall_seconds": 2.3038349999987986,
+          "candidates": [
+            {
+              "period_days": 1.4014598540145986,
+              "epoch_relative_days": 0.9979166666666667,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 6.0024302562056375
+            },
+            {
+              "period_days": 2.662045060658579,
+              "epoch_relative_days": 2.1145833333333335,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 4.913327680999788
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.5555267998066613,
+              "epoch": 0.40229355166457026,
+              "duration": 0.07964532137270627,
+              "depth_ppm": 300.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "5081583",
+        "kind": "block-permuted",
+        "state": "complete",
+        "elapsed_seconds": 7.231810583994957,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "5081583",
+          "kind": "block-permuted",
+          "wall_seconds": 6.062506999995094,
+          "candidates": [
+            {
+              "period_days": 1.7551020408163265,
+              "epoch_relative_days": 0.763469387755102,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 6.315021578114978
+            },
+            {
+              "period_days": 0.9648241206030151,
+              "epoch_relative_days": 0.7139698492462312,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 4.970904595687988
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "5081583",
+        "kind": "injection0",
+        "state": "complete",
+        "elapsed_seconds": 8.815086500006146,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "5081583",
+          "kind": "injection0",
+          "wall_seconds": 7.488486832997296,
+          "candidates": [
+            {
+              "period_days": 2.513911620294599,
+              "epoch_relative_days": 2.4099999999999997,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 5.905278333268864
+            },
+            {
+              "period_days": 1.3963636363636365,
+              "epoch_relative_days": 0.9984000000000001,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 4.186038204229875
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.5555267998066613,
+              "epoch": 0.40229355166457026,
+              "duration": 0.07964532137270627,
+              "depth_ppm": 300.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "5081583",
+        "kind": "injection1",
+        "state": "complete",
+        "elapsed_seconds": 5.740491374992416,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "5081583",
+          "kind": "injection1",
+          "wall_seconds": 4.204961042007199,
+          "candidates": [
+            {
+              "period_days": 1.4014598540145986,
+              "epoch_relative_days": 0.9979166666666667,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 5.873686556861048
+            },
+            {
+              "period_days": 0.9922480620155039,
+              "epoch_relative_days": 0.49374999999999997,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 4.959905034136234
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.4652696228495967,
+              "epoch": 0.4599354768838566,
+              "duration": 0.07932390191994569,
+              "depth_ppm": 1000.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "5081583",
+        "kind": "multi",
+        "state": "complete",
+        "elapsed_seconds": 3.749983792004059,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "5081583",
+          "kind": "multi",
+          "wall_seconds": 2.8391440420091385,
+          "candidates": [
+            {
+              "period_days": 1.2268370607028753,
+              "epoch_relative_days": 0.6479166666666667,
+              "duration_days": 0.08333333333333333,
+              "search_statistic": 5.978598342726664
+            },
+            {
+              "period_days": 2.518032786885246,
+              "epoch_relative_days": 2.402083333333333,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 6.169603605035816
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.2345,
+              "epoch": 0.6290797305441629,
+              "duration": 0.07690059343320638,
+              "depth_ppm": 3000.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            },
+            {
+              "period": 2.8713,
+              "epoch": 1.7970982493670817,
+              "duration": 0.09792744770253232,
+              "depth_ppm": 500.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "5081583",
+        "kind": "injection1",
+        "state": "complete",
+        "elapsed_seconds": 6.1522892089997185,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "5081583",
+          "kind": "injection1",
+          "wall_seconds": 5.405872500006808,
+          "candidates": [
+            {
+              "period_days": 2.513911620294599,
+              "epoch_relative_days": 2.4099999999999997,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 5.815760693462444
+            },
+            {
+              "period_days": 1.3963636363636365,
+              "epoch_relative_days": 0.9984000000000001,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 4.121938358262345
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.4652696228495967,
+              "epoch": 0.4599354768838566,
+              "duration": 0.07932390191994569,
+              "depth_ppm": 1000.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "9454267",
+        "kind": "native",
+        "state": "complete",
+        "elapsed_seconds": 3.695180334005272,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "9454267",
+          "kind": "native",
+          "wall_seconds": 2.8997284170036437,
+          "candidates": [
+            {
+              "period_days": 1.0862800565770863,
+              "epoch_relative_days": 0.12916666666666668,
+              "duration_days": 0.25,
+              "search_statistic": 6.393231221662141
+            },
+            {
+              "period_days": 0.6571428571428571,
+              "epoch_relative_days": 0.6402791662762563,
+              "duration_days": 0.125,
+              "search_statistic": 5.540905433715021
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "5081583",
+        "kind": "multi",
+        "state": "complete",
+        "elapsed_seconds": 6.230644958995981,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "5081583",
+          "kind": "multi",
+          "wall_seconds": 5.6132713749975665,
+          "candidates": [
+            {
+              "period_days": 1.4065934065934067,
+              "epoch_relative_days": 0.9986813186813187,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 4.917898410101083
+            },
+            {
+              "period_days": 1.8640776699029125,
+              "epoch_relative_days": 1.8454368932038834,
+              "duration_days": 0.041666666666666664,
+              "search_statistic": 4.632638966266611
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.2345,
+              "epoch": 0.6290797305441629,
+              "duration": 0.07690059343320638,
+              "depth_ppm": 3000.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            },
+            {
+              "period": 2.8713,
+              "epoch": 1.7970982493670817,
+              "duration": 0.09792744770253232,
+              "depth_ppm": 500.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "9454267",
+        "kind": "inverted",
+        "state": "complete",
+        "elapsed_seconds": 3.423700582992751,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "9454267",
+          "kind": "inverted",
+          "wall_seconds": 2.6710096669994527,
+          "candidates": [
+            {
+              "period_days": 0.5925925925925926,
+              "epoch_relative_days": 0.31875,
+              "duration_days": 0.125,
+              "search_statistic": 5.264207470334576
+            },
+            {
+              "period_days": 2.9825242718446603,
+              "epoch_relative_days": 1.7270833333333333,
+              "duration_days": 0.25,
+              "search_statistic": 6.5934253188201115
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "9454267",
+        "kind": "native",
+        "state": "complete",
+        "elapsed_seconds": 5.901912417000858,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "9454267",
+          "kind": "native",
+          "wall_seconds": 5.403623083009734,
+          "candidates": [
+            {
+              "period_days": 1.9345088161209067,
+              "epoch_relative_days": 1.363828715365239,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.8300944091077804
+            },
+            {
+              "period_days": 0.6134185303514377,
+              "epoch_relative_days": 0.46926517571884985,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.8057323405571855
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "9454267",
+        "kind": "block-permuted",
+        "state": "complete",
+        "elapsed_seconds": 3.918149083998287,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "9454267",
+          "kind": "block-permuted",
+          "wall_seconds": 2.639897250002832,
+          "candidates": [
+            {
+              "period_days": 0.588957055214724,
+              "epoch_relative_days": 0.3645833333333333,
+              "duration_days": 0.125,
+              "search_statistic": 6.693109185402894
+            },
+            {
+              "period_days": 0.7796610169491526,
+              "epoch_relative_days": 0.3,
+              "duration_days": 0.1875,
+              "search_statistic": 4.992860829550687
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "9454267",
+        "kind": "inverted",
+        "state": "complete",
+        "elapsed_seconds": 7.045391040999675,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "9454267",
+          "kind": "inverted",
+          "wall_seconds": 5.863293458998669,
+          "candidates": [
+            {
+              "period_days": 1.1344165435745939,
+              "epoch_relative_days": 0.9529098966026588,
+              "duration_days": 0.125,
+              "search_statistic": 4.151155266314008
+            },
+            {
+              "period_days": 1.8823529411764706,
+              "epoch_relative_days": 1.7976470588235296,
+              "duration_days": 0.1875,
+              "search_statistic": 3.608002448424014
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "9454267",
+        "kind": "injection0",
+        "state": "complete",
+        "elapsed_seconds": 5.522712333986419,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "9454267",
+          "kind": "injection0",
+          "wall_seconds": 4.1943168330035405,
+          "candidates": [
+            {
+              "period_days": 1.0862800565770863,
+              "epoch_relative_days": 0.12916666666666668,
+              "duration_days": 0.25,
+              "search_statistic": 6.310018933702878
+            },
+            {
+              "period_days": 0.6571428571428571,
+              "epoch_relative_days": 0.6402791662762563,
+              "duration_days": 0.125,
+              "search_statistic": 5.475159592336298
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.9665044522372073,
+              "epoch": 1.6320455638701787,
+              "duration": 0.1617819742662961,
+              "depth_ppm": 300.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "9454267",
+        "kind": "block-permuted",
+        "state": "complete",
+        "elapsed_seconds": 7.826516458007973,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "9454267",
+          "kind": "block-permuted",
+          "wall_seconds": 7.268031957995845,
+          "candidates": [
+            {
+              "period_days": 2.4188976377952756,
+              "epoch_relative_days": 0.26,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 4.958801037820332
+            },
+            {
+              "period_days": 0.5897435897435898,
+              "epoch_relative_days": 0.36564102564102563,
+              "duration_days": 0.125,
+              "search_statistic": 4.795013549497216
+            }
+          ],
+          "truth": [],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "9454267",
+        "kind": "injection1",
+        "state": "complete",
+        "elapsed_seconds": 1.8131486250058515,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "9454267",
+          "kind": "injection1",
+          "wall_seconds": 1.2745246669946937,
+          "candidates": [
+            {
+              "period_days": 1.0862800565770863,
+              "epoch_relative_days": 0.12916666666666668,
+              "duration_days": 0.25,
+              "search_statistic": 6.669050003987731
+            },
+            {
+              "period_days": 0.6571428571428571,
+              "epoch_relative_days": 0.6402791662762563,
+              "duration_days": 0.125,
+              "search_statistic": 5.526463205287619
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.1708688862310024,
+              "epoch": 1.0654190165682849,
+              "duration": 0.14038577143317815,
+              "depth_ppm": 1000.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "9454267",
+        "kind": "injection0",
+        "state": "complete",
+        "elapsed_seconds": 3.398233583997353,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "9454267",
+          "kind": "injection0",
+          "wall_seconds": 2.92074433300877,
+          "candidates": [
+            {
+              "period_days": 1.9345088161209067,
+              "epoch_relative_days": 1.363828715365239,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.8341038084352714
+            },
+            {
+              "period_days": 0.6134185303514377,
+              "epoch_relative_days": 0.46926517571884985,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.825668489280682
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.9665044522372073,
+              "epoch": 1.6320455638701787,
+              "duration": 0.1617819742662961,
+              "depth_ppm": 300.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "bls",
+        "tic": "9454267",
+        "kind": "multi",
+        "state": "complete",
+        "elapsed_seconds": 2.0365503750072094,
+        "result": {
+          "stage": "complete",
+          "engine": "bls",
+          "tic": "9454267",
+          "kind": "multi",
+          "wall_seconds": 1.4839649579953402,
+          "candidates": [
+            {
+              "period_days": 0.6000000000000001,
+              "epoch_relative_days": 0.07916666666666666,
+              "duration_days": 0.125,
+              "search_statistic": 5.90508464789048
+            },
+            {
+              "period_days": 1.1944012441679628,
+              "epoch_relative_days": 1.1118063534144311,
+              "duration_days": 0.1875,
+              "search_statistic": 6.16860208767097
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.2345,
+              "epoch": 0.65320419840873,
+              "duration": 0.14623744432690314,
+              "depth_ppm": 3000.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            },
+            {
+              "period": 2.8713,
+              "epoch": 0.0400812549969487,
+              "duration": 0.18349113563261638,
+              "depth_ppm": 500.0,
+              "eligible": false,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "9454267",
+        "kind": "injection1",
+        "state": "complete",
+        "elapsed_seconds": 3.723907457999303,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "9454267",
+          "kind": "injection1",
+          "wall_seconds": 3.221617041999707,
+          "candidates": [
+            {
+              "period_days": 1.9345088161209067,
+              "epoch_relative_days": 1.363828715365239,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.799148750851791
+            },
+            {
+              "period_days": 0.6134185303514377,
+              "epoch_relative_days": 0.46926517571884985,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.8243546821413004
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.1708688862310024,
+              "epoch": 1.0654190165682849,
+              "duration": 0.14038577143317815,
+              "depth_ppm": 1000.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      },
+      {
+        "engine": "nuance",
+        "tic": "9454267",
+        "kind": "multi",
+        "state": "complete",
+        "elapsed_seconds": 3.85605287499493,
+        "result": {
+          "stage": "complete",
+          "engine": "nuance",
+          "tic": "9454267",
+          "kind": "multi",
+          "wall_seconds": 3.3593068339978345,
+          "candidates": [
+            {
+              "period_days": 1.2427184466019416,
+              "epoch_relative_days": 0.6648543689320389,
+              "duration_days": 0.08333333333333333,
+              "search_statistic": 4.221011367060771
+            },
+            {
+              "period_days": 1.5835051546391754,
+              "epoch_relative_days": 1.3618144329896908,
+              "duration_days": 0.020833333333333332,
+              "search_statistic": 3.7463088088332825
+            }
+          ],
+          "truth": [
+            {
+              "period": 1.2345,
+              "epoch": 0.65320419840873,
+              "duration": 0.14623744432690314,
+              "depth_ppm": 3000.0,
+              "eligible": true,
+              "detected": false,
+              "snr7_detected": false
+            },
+            {
+              "period": 2.8713,
+              "epoch": 0.0400812549969487,
+              "duration": 0.18349113563261638,
+              "depth_ppm": 500.0,
+              "eligible": false,
+              "detected": false,
+              "snr7_detected": false
+            }
+          ],
+          "snr7_triggers": 0
+        }
+      }
+    ],
+    "scope": "Five development hosts, first eight days of latest sector, common 0.5\u20134 day grid, two hypotheses; search-only."
+  },
+  "priority_proxy": {
+    "script_sha256": "6af98a9927a9ae9d8fb07138d9ff0c74f2997b727804906a3728163cf5682505",
+    "manifest_sha256": "0a75b3e647001eb190bff730558a09e892cc6496986519ffd4e23844917abbb3",
+    "budget_curve": [
+      {
+        "stars": 1,
+        "baseline_recoverable": 0,
+        "proposed_recoverable": 0
+      },
+      {
+        "stars": 2,
+        "baseline_recoverable": 0,
+        "proposed_recoverable": 0
+      },
+      {
+        "stars": 3,
+        "baseline_recoverable": 1,
+        "proposed_recoverable": 1
+      },
+      {
+        "stars": 4,
+        "baseline_recoverable": 1,
+        "proposed_recoverable": 1
+      },
+      {
+        "stars": 5,
+        "baseline_recoverable": 1,
+        "proposed_recoverable": 1
+      },
+      {
+        "stars": 6,
+        "baseline_recoverable": 1,
+        "proposed_recoverable": 1
+      }
+    ],
+    "baseline_order": [
+      "28159618",
+      "10183895",
+      "10185301",
+      "219788334",
+      "5081583",
+      "9454267"
+    ],
+    "proposed_order": [
+      "28159618",
+      "10183895",
+      "10185301",
+      "219788334",
+      "5081583",
+      "9454267"
+    ],
+    "interpretation": "Priority replay on real photons with fixed planet radii, not a sky yield model.\n\nForced-timing recoverability is a scheduling proxy. It cannot qualify a detector\nor establish a field false-positive rate. Every fourth FIFO slot is preserved.\n"
+  },
+  "alternative_extraction": {
+    "states": {
+      "complete": 14,
+      "failed": 1
+    },
+    "planned_cases": 15,
+    "strict_matches": [
+      {
+        "id": "142748283-20-SPOC-catalog",
+        "pipeline": "SPOC",
+        "references": [
+          {
+            "name": "TOI 2096.02",
+            "retained": false
+          }
+        ]
+      },
+      {
+        "id": "142748283-20-TESS-SPOC-catalog",
+        "pipeline": "TESS-SPOC",
+        "references": [
+          {
+            "name": "TOI 2096.02",
+            "retained": false
+          }
+        ]
+      },
+      {
+        "id": "377780790-54-TESS-SPOC-catalog",
+        "pipeline": "TESS-SPOC",
+        "references": [
+          {
+            "name": "TOI 5988.01",
+            "retained": false
+          }
+        ]
+      }
+    ],
+    "unavailable_cases": [
+      {
+        "id": "120692092-54-QLP-catalog",
+        "reason": "QLP public product unavailable"
+      }
+    ]
+  },
+  "whole_review_smoke": {
+    "states": {
+      "complete": 12
+    },
+    "cases": 12,
+    "candidates": 101,
+    "covariance_origin_hypotheses": 54,
+    "source_sha256": {
+      "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+      "services/worker/app/discovery/api.py": "fc1b49e85c0b3381f22f5e802c35de2dc6f22631d7d59ff262e2ffcb902420aa",
+      "services/worker/app/discovery/archive.py": "2326c7271789a8ff2cc360cf9e926681a574bd32471391d339d68849e8e04108",
+      "services/worker/app/discovery/archive_checks.py": "1ed9685246285dcdd78ab0f45ff2355391af06dbef0e23352690cea075e795b6",
+      "services/worker/app/discovery/background_followup.py": "6671eaeed077ef444f493dcaa6b86d152e5c94088c0669591ddf6e1ad4bb359e",
+      "services/worker/app/discovery/bls.py": "df63e8469bbb8727a6039ac5457f239d8ac18648c7467f3e32e508ca66000937",
+      "services/worker/app/discovery/bls_metal.py": "d88809b9861e8bb97f0d2c9e2c41e0ea11d5dd74bea62cd85881e05a22fd3b82",
+      "services/worker/app/discovery/bls_metal_float64.py": "0d15ac33e5915e87400ee1a39544b14092b0eaa97325ff5608d7ee11364f507e",
+      "services/worker/app/discovery/cadence.py": "5a03684cbfb6d6e258ff27ad5e5f2fc3edde6034d0d98eccc270736236784449",
+      "services/worker/app/discovery/catalog_candidates.py": "35569de79b5b4ee6737436382e2e306f7e82ccafb88380b735b496a8d6a3f9e5",
+      "services/worker/app/discovery/catalog_policy.py": "c7e61ce42cf1aa1cdbbaff618c025eeabb8d1399fe9e1f453ffef4b373af0cda",
+      "services/worker/app/discovery/compression.py": "ce761a071fc6c5c066994ce26484cf2e31d9fa2939ba4cae7ab776e9e0a204bc",
+      "services/worker/app/discovery/contribution.py": "ad8aed1ee6751fd4368be7eae8d818b8cbd7ca34bf333004a083b2d3efb4c092",
+      "services/worker/app/discovery/contribution_api.py": "a4e0e33bcc53323f321422c6b856dcbc9ebf3942cddcf12dd2b89b794223d303",
+      "services/worker/app/discovery/contribution_science.py": "36752c0ee8123bf33320f691c74aba36820f4913e9af546dc3f4c6664dc9bbe5",
+      "services/worker/app/discovery/covariance/__init__.py": "0d14a919de2ccd9b9d6875d1d0a906aa971230fd0a26f680484085bd33d8e5c5",
+      "services/worker/app/discovery/covariance/folding.py": "0c2bf0155cc0cb401fc555548df1a6e745a3fef906a522ec954c6599eb3a4ef6",
+      "services/worker/app/discovery/covariance/frozen_policy.json": "796feb80e20ffa2bd6557d747aa475fc5b1b3218006d9959cead440a0c389be6",
+      "services/worker/app/discovery/covariance/noise.py": "019adfd12d209e4f91bce3e9b90ffc95d514b72365a75dbbd41b19fa055641af",
+      "services/worker/app/discovery/covariance/pipeline.py": "f0518664a26d8bcacb3b1977e6beecef838ff4347ccb695d3b6167e48ac5b02f",
+      "services/worker/app/discovery/covariance/policy.py": "41a80e9951cd2d87c2aece65b8aebb83e1b3684427f82097b7f5649967989216",
+      "services/worker/app/discovery/covariance/precision.py": "1aa423c5aafb8361891f3d740b714369c3482ef60b681a75934560205f3fe04c",
+      "services/worker/app/discovery/covariance/review.py": "b864bd68ad4b5a1a12e21e447d973272f886b685bbe434af5991c4cbfa072834",
+      "services/worker/app/discovery/covariance/search.py": "f6c74d7141e395a97bba345cfd4f4a0453df98951f4b5509e233788a8397a5a8",
+      "services/worker/app/discovery/covariance/vetting.py": "22808ef2e19be3261eb9cf41516c33f0649cd4a0b1b946526b4d6603883902b9",
+      "services/worker/app/discovery/decision.py": "02a96344cf0aea38d279c9b97a216a33737a92bed40212aa4e892f6eb99d76eb",
+      "services/worker/app/discovery/dossier.py": "9e387dfc05f7dda7fe71c732716e2b697a0ac2dcf56e14fcf6ab0aa55bf3d47a",
+      "services/worker/app/discovery/evidence.py": "6c2b7978f65670798a2648397aa5cd8d9b41659e4245257a3b964b9dcc5e7dc3",
+      "services/worker/app/discovery/execution.py": "7f613bd7cc810a678fcb7add3826b50c0731a61976cda89dbed960953c04fe75",
+      "services/worker/app/discovery/followup.py": "0b2094351d3df81d2877e415ecb7343ae42114d041baac6c7a8c203949b4f580",
+      "services/worker/app/discovery/history.py": "ff218ce33444a67bf212098ea3cc5d8940b484b7a80c72e7a9b9409363896f91",
+      "services/worker/app/discovery/hunt.py": "92ece6ec52794114911a68ba300e9bae04ca3e60d79bc43034cfcf196a7bb87e",
+      "services/worker/app/discovery/hunt_catalog.py": "894defe470c0be3f40375fcceda91da09b68701cd7fb99da8b040fc4d918c49e",
+      "services/worker/app/discovery/inputs.py": "f5b23ff3fc8d84e36e4b8e9a79f755ca370db0365ce4aea329643d2e66948cd8",
+      "services/worker/app/discovery/investigation_science.py": "78cb621f7ccd4f3c4848a0a6e37323ed67d454aabf8086dd48de635ba1dab944",
+      "services/worker/app/discovery/investigations.py": "7d842fe00237acff90903c2f432b841141e984b5e178c5edf4f713bdb19c0074",
+      "services/worker/app/discovery/joint.py": "4e565373b94363939104587c907d535f23ea7af34006b29a137443e49fadb635",
+      "services/worker/app/discovery/ledger.py": "68ddf59eca59f89b74e256d6f5ab3dc0b384a783abdd250df323fc3c69fd8f96",
+      "services/worker/app/discovery/legacy_search.py": "870bbb726d0b7d61759eb5ada7a192c9d85ea3bb5a71bb78ee77224d3df3af3b",
+      "services/worker/app/discovery/leo_native.py": "84a9dc47a2298a5099ab0529c01d6b695ba6ffef79e64d98c372b01788154e25",
+      "services/worker/app/discovery/leo_ses.py": "9daaa7515a45918adbf45645a9a79942792207470a2f7401edf456e8aca5c537",
+      "services/worker/app/discovery/limits.py": "5de515287a63c7dd6ab908aebb88f9728453766f01c412937f02d93a3709abf9",
+      "services/worker/app/discovery/manager.py": "72df6be328e74f8cc30626cb11c00dc59baf04f367546a00fac98069e9c97dff",
+      "services/worker/app/discovery/network.py": "b53273a3c676b9d61a8acee19d07265add22c26fa13dc35afb88075ecc54b986",
+      "services/worker/app/discovery/novelty.py": "22a0aaa81f47525a15138db53289e6e215fb0c4c40ab16a96e520772d9e06cf5",
+      "services/worker/app/discovery/pixels.py": "e3956961ca731ebb5c9ca0685f41bf7e029f95468173a96303c5b2ab24f76c25",
+      "services/worker/app/discovery/process.py": "e4bddf12c4ddbbdb1af7005e9f6a461a695ef30a2cf60d8d01acafe8a542057d",
+      "services/worker/app/discovery/recheck.py": "d92cd6b425553ce2c2be0228ced7168ef7da192b4cac56cf96c19188a7b42b47",
+      "services/worker/app/discovery/remote.py": "e136623455188073f3552f03d8c202d4e032c7d5cd13b2edcbdada4bcd3262b8",
+      "services/worker/app/discovery/remote_api.py": "abb930a422e26bd7ede6f45bd1a30a4ec10a19d2a66aa8e11656fc4d3dbde68b",
+      "services/worker/app/discovery/remote_bundle.py": "5f939233e38c5a6f007523e647cd541fe45ca9199cc7409fa14d495a42072c3b",
+      "services/worker/app/discovery/remote_metadata.py": "09e8347b501fc0abda877acf1ab48066f6acc161a15195a16467c2054661d3b3",
+      "services/worker/app/discovery/reports.py": "1f9fef468f43fd7569b1eb5fcfefb0fc13436018adb6f05731d3e7f02a32cd6e",
+      "services/worker/app/discovery/retention.py": "535887374973d5ecbb28a4b18efc5243a6a7caceb71d6b313760695ecfd9b355",
+      "services/worker/app/discovery/review_curve.py": "0f284ee337ce0a9cc59fd3bd3ea71d10e0d6de69e3957df5ba4c73ae5012bc1f",
+      "services/worker/app/discovery/runtime.py": "479bf71405953b3b1254bfc4b7882be78f4715f0dbeabe5b6da1a7cdcfca185b",
+      "services/worker/app/discovery/science.py": "c40ebd1d6d57f0709f4af7f3be2525afcbe79c18d7e3309ceb538d3e3ed061aa",
+      "services/worker/app/discovery/search_cache.py": "64309169812b5d4f710e6f17c67cb0b209be7c15ee419a8852e7878dc2abbfd9",
+      "services/worker/app/discovery/second_look.py": "d8e71167ae95fd4018db0a9c8906fcfb330f4a197674858adbd542b7ebcb3e6b",
+      "services/worker/app/discovery/source_attribution.py": "bdc3a5ef7e5b47bd89b5884d0f409ca43e095b9bb7ba4058387cf6ef0b4a62b5",
+      "services/worker/app/discovery/source_models.py": "e43a8b1b17477e0029c21fcdccfe4722e5e4b97226311b9b44570cbf109f73c5",
+      "services/worker/app/discovery/stage_policy.py": "29b840335d4f2fc59aac2690d717f1d27008815fe699f0a966b538aed481bb3b",
+      "services/worker/app/discovery/survey.py": "3acf9cccbfe4c6cf8c812ad9e9826e819647beac47c7f713dac5f79f9b263b2d",
+      "services/worker/app/discovery/telemetry.py": "05fbdcedaf3afd62e299bc589e49898252fdb1683a78819d94bbc29b653144fa",
+      "services/worker/app/discovery/tess_prf.py": "36be3ad12c601ed9c48d636798638e4a1982cdc8d255ddac109b331337090a6e",
+      "services/worker/app/discovery/tess_timing.py": "84a13077ec9fb46a8d0bce528fe25dac9e63bad8daad89eb99e5dfb60870e4c6",
+      "services/worker/app/discovery/timing_refinement.py": "95904c0954e2873473fa424a10e5ad8c267446a6780d1f5a95a5611645858f02",
+      "services/worker/app/discovery/toi_followup.py": "c7859a8632dd2290815918fe0d39c67bb8983dc9fa134dde53c5b977d87b6810",
+      "services/worker/app/discovery/validation.py": "eca65cc71fb8e4b0a27092749c9c87bdf429fe18bc28e0bc3e74799eccdf99f2",
+      "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+    },
+    "scorer_sha256": "106474462c0fdcf11992791ed904268e1377def7fcc72a133fb51516d6047435",
+    "numerical_scope": "Search, timing fits, frozen covariance review and complete proposal flux checks"
+  },
+  "extended_dispatch_identity": {
+    "tic": "9455301",
+    "kind": "injection1",
+    "engineering_identity_only": true,
+    "candidate_measurements_exact": true,
+    "vetting_status_exact": true,
+    "candidates": 3,
+    "source_hashes": {
+      "scripts/benchmark-discovery-yield.py": "9389c90fb5359ed58e4a7695d291a1bfb61d67dce428f5b88b5570ee29460c0b",
+      "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+      "services/worker/app/discovery/api.py": "fc1b49e85c0b3381f22f5e802c35de2dc6f22631d7d59ff262e2ffcb902420aa",
+      "services/worker/app/discovery/archive.py": "2326c7271789a8ff2cc360cf9e926681a574bd32471391d339d68849e8e04108",
+      "services/worker/app/discovery/archive_checks.py": "1ed9685246285dcdd78ab0f45ff2355391af06dbef0e23352690cea075e795b6",
+      "services/worker/app/discovery/background_followup.py": "6671eaeed077ef444f493dcaa6b86d152e5c94088c0669591ddf6e1ad4bb359e",
+      "services/worker/app/discovery/bls.py": "df63e8469bbb8727a6039ac5457f239d8ac18648c7467f3e32e508ca66000937",
+      "services/worker/app/discovery/bls_metal.py": "d88809b9861e8bb97f0d2c9e2c41e0ea11d5dd74bea62cd85881e05a22fd3b82",
+      "services/worker/app/discovery/bls_metal_float64.py": "0d15ac33e5915e87400ee1a39544b14092b0eaa97325ff5608d7ee11364f507e",
+      "services/worker/app/discovery/cadence.py": "5a03684cbfb6d6e258ff27ad5e5f2fc3edde6034d0d98eccc270736236784449",
+      "services/worker/app/discovery/catalog_candidates.py": "35569de79b5b4ee6737436382e2e306f7e82ccafb88380b735b496a8d6a3f9e5",
+      "services/worker/app/discovery/catalog_policy.py": "c7e61ce42cf1aa1cdbbaff618c025eeabb8d1399fe9e1f453ffef4b373af0cda",
+      "services/worker/app/discovery/compression.py": "ce761a071fc6c5c066994ce26484cf2e31d9fa2939ba4cae7ab776e9e0a204bc",
+      "services/worker/app/discovery/contribution.py": "ad8aed1ee6751fd4368be7eae8d818b8cbd7ca34bf333004a083b2d3efb4c092",
+      "services/worker/app/discovery/contribution_api.py": "a4e0e33bcc53323f321422c6b856dcbc9ebf3942cddcf12dd2b89b794223d303",
+      "services/worker/app/discovery/contribution_science.py": "36752c0ee8123bf33320f691c74aba36820f4913e9af546dc3f4c6664dc9bbe5",
+      "services/worker/app/discovery/covariance/__init__.py": "0d14a919de2ccd9b9d6875d1d0a906aa971230fd0a26f680484085bd33d8e5c5",
+      "services/worker/app/discovery/covariance/folding.py": "0c2bf0155cc0cb401fc555548df1a6e745a3fef906a522ec954c6599eb3a4ef6",
+      "services/worker/app/discovery/covariance/frozen_policy.json": "796feb80e20ffa2bd6557d747aa475fc5b1b3218006d9959cead440a0c389be6",
+      "services/worker/app/discovery/covariance/noise.py": "019adfd12d209e4f91bce3e9b90ffc95d514b72365a75dbbd41b19fa055641af",
+      "services/worker/app/discovery/covariance/pipeline.py": "f0518664a26d8bcacb3b1977e6beecef838ff4347ccb695d3b6167e48ac5b02f",
+      "services/worker/app/discovery/covariance/policy.py": "41a80e9951cd2d87c2aece65b8aebb83e1b3684427f82097b7f5649967989216",
+      "services/worker/app/discovery/covariance/precision.py": "1aa423c5aafb8361891f3d740b714369c3482ef60b681a75934560205f3fe04c",
+      "services/worker/app/discovery/covariance/review.py": "b864bd68ad4b5a1a12e21e447d973272f886b685bbe434af5991c4cbfa072834",
+      "services/worker/app/discovery/covariance/search.py": "f6c74d7141e395a97bba345cfd4f4a0453df98951f4b5509e233788a8397a5a8",
+      "services/worker/app/discovery/covariance/vetting.py": "22808ef2e19be3261eb9cf41516c33f0649cd4a0b1b946526b4d6603883902b9",
+      "services/worker/app/discovery/decision.py": "02a96344cf0aea38d279c9b97a216a33737a92bed40212aa4e892f6eb99d76eb",
+      "services/worker/app/discovery/dossier.py": "9e387dfc05f7dda7fe71c732716e2b697a0ac2dcf56e14fcf6ab0aa55bf3d47a",
+      "services/worker/app/discovery/evidence.py": "6c2b7978f65670798a2648397aa5cd8d9b41659e4245257a3b964b9dcc5e7dc3",
+      "services/worker/app/discovery/execution.py": "7f613bd7cc810a678fcb7add3826b50c0731a61976cda89dbed960953c04fe75",
+      "services/worker/app/discovery/followup.py": "0b2094351d3df81d2877e415ecb7343ae42114d041baac6c7a8c203949b4f580",
+      "services/worker/app/discovery/history.py": "ff218ce33444a67bf212098ea3cc5d8940b484b7a80c72e7a9b9409363896f91",
+      "services/worker/app/discovery/hunt.py": "92ece6ec52794114911a68ba300e9bae04ca3e60d79bc43034cfcf196a7bb87e",
+      "services/worker/app/discovery/hunt_catalog.py": "894defe470c0be3f40375fcceda91da09b68701cd7fb99da8b040fc4d918c49e",
+      "services/worker/app/discovery/inputs.py": "f5b23ff3fc8d84e36e4b8e9a79f755ca370db0365ce4aea329643d2e66948cd8",
+      "services/worker/app/discovery/investigation_science.py": "78cb621f7ccd4f3c4848a0a6e37323ed67d454aabf8086dd48de635ba1dab944",
+      "services/worker/app/discovery/investigations.py": "7d842fe00237acff90903c2f432b841141e984b5e178c5edf4f713bdb19c0074",
+      "services/worker/app/discovery/joint.py": "4e565373b94363939104587c907d535f23ea7af34006b29a137443e49fadb635",
+      "services/worker/app/discovery/ledger.py": "68ddf59eca59f89b74e256d6f5ab3dc0b384a783abdd250df323fc3c69fd8f96",
+      "services/worker/app/discovery/legacy_search.py": "870bbb726d0b7d61759eb5ada7a192c9d85ea3bb5a71bb78ee77224d3df3af3b",
+      "services/worker/app/discovery/leo_native.py": "84a9dc47a2298a5099ab0529c01d6b695ba6ffef79e64d98c372b01788154e25",
+      "services/worker/app/discovery/leo_ses.py": "9daaa7515a45918adbf45645a9a79942792207470a2f7401edf456e8aca5c537",
+      "services/worker/app/discovery/limits.py": "5de515287a63c7dd6ab908aebb88f9728453766f01c412937f02d93a3709abf9",
+      "services/worker/app/discovery/manager.py": "72df6be328e74f8cc30626cb11c00dc59baf04f367546a00fac98069e9c97dff",
+      "services/worker/app/discovery/network.py": "b53273a3c676b9d61a8acee19d07265add22c26fa13dc35afb88075ecc54b986",
+      "services/worker/app/discovery/novelty.py": "22a0aaa81f47525a15138db53289e6e215fb0c4c40ab16a96e520772d9e06cf5",
+      "services/worker/app/discovery/pixels.py": "e3956961ca731ebb5c9ca0685f41bf7e029f95468173a96303c5b2ab24f76c25",
+      "services/worker/app/discovery/process.py": "e4bddf12c4ddbbdb1af7005e9f6a461a695ef30a2cf60d8d01acafe8a542057d",
+      "services/worker/app/discovery/recheck.py": "d92cd6b425553ce2c2be0228ced7168ef7da192b4cac56cf96c19188a7b42b47",
+      "services/worker/app/discovery/remote.py": "e136623455188073f3552f03d8c202d4e032c7d5cd13b2edcbdada4bcd3262b8",
+      "services/worker/app/discovery/remote_api.py": "abb930a422e26bd7ede6f45bd1a30a4ec10a19d2a66aa8e11656fc4d3dbde68b",
+      "services/worker/app/discovery/remote_bundle.py": "5f939233e38c5a6f007523e647cd541fe45ca9199cc7409fa14d495a42072c3b",
+      "services/worker/app/discovery/remote_metadata.py": "09e8347b501fc0abda877acf1ab48066f6acc161a15195a16467c2054661d3b3",
+      "services/worker/app/discovery/reports.py": "1f9fef468f43fd7569b1eb5fcfefb0fc13436018adb6f05731d3e7f02a32cd6e",
+      "services/worker/app/discovery/retention.py": "535887374973d5ecbb28a4b18efc5243a6a7caceb71d6b313760695ecfd9b355",
+      "services/worker/app/discovery/review_curve.py": "0f284ee337ce0a9cc59fd3bd3ea71d10e0d6de69e3957df5ba4c73ae5012bc1f",
+      "services/worker/app/discovery/runtime.py": "479bf71405953b3b1254bfc4b7882be78f4715f0dbeabe5b6da1a7cdcfca185b",
+      "services/worker/app/discovery/science.py": "c40ebd1d6d57f0709f4af7f3be2525afcbe79c18d7e3309ceb538d3e3ed061aa",
+      "services/worker/app/discovery/search_cache.py": "64309169812b5d4f710e6f17c67cb0b209be7c15ee419a8852e7878dc2abbfd9",
+      "services/worker/app/discovery/second_look.py": "d8e71167ae95fd4018db0a9c8906fcfb330f4a197674858adbd542b7ebcb3e6b",
+      "services/worker/app/discovery/source_attribution.py": "bdc3a5ef7e5b47bd89b5884d0f409ca43e095b9bb7ba4058387cf6ef0b4a62b5",
+      "services/worker/app/discovery/source_models.py": "e43a8b1b17477e0029c21fcdccfe4722e5e4b97226311b9b44570cbf109f73c5",
+      "services/worker/app/discovery/stage_policy.py": "29b840335d4f2fc59aac2690d717f1d27008815fe699f0a966b538aed481bb3b",
+      "services/worker/app/discovery/survey.py": "3acf9cccbfe4c6cf8c812ad9e9826e819647beac47c7f713dac5f79f9b263b2d",
+      "services/worker/app/discovery/telemetry.py": "05fbdcedaf3afd62e299bc589e49898252fdb1683a78819d94bbc29b653144fa",
+      "services/worker/app/discovery/tess_prf.py": "36be3ad12c601ed9c48d636798638e4a1982cdc8d255ddac109b331337090a6e",
+      "services/worker/app/discovery/tess_timing.py": "84a13077ec9fb46a8d0bce528fe25dac9e63bad8daad89eb99e5dfb60870e4c6",
+      "services/worker/app/discovery/timing_refinement.py": "95904c0954e2873473fa424a10e5ad8c267446a6780d1f5a95a5611645858f02",
+      "services/worker/app/discovery/toi_followup.py": "c7859a8632dd2290815918fe0d39c67bb8983dc9fa134dde53c5b977d87b6810",
+      "services/worker/app/discovery/validation.py": "eca65cc71fb8e4b0a27092749c9c87bdf429fe18bc28e0bc3e74799eccdf99f2",
+      "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+    },
+    "original_report_sha256": "10b85d76cc1381fe71c74dba44308cf00c54f687edcbd7cd8f7af2b9c7e49f32",
+    "algorithm": "full-history-research-1"
+  },
+  "native_regression": {
+    "baseline_source_sha256": {
+      "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+      "services/worker/app/discovery/api.py": "44ea1d82970f47eed02a1089894ed8a392faff60e4a3b31a40ea6b689face275",
+      "services/worker/app/discovery/archive.py": "2e196c98651502ddd7bf6a7f1a66d617a25f8a54a27607337079cb84e9757f81",
+      "services/worker/app/discovery/archive_checks.py": "1ed9685246285dcdd78ab0f45ff2355391af06dbef0e23352690cea075e795b6",
+      "services/worker/app/discovery/background_followup.py": "6671eaeed077ef444f493dcaa6b86d152e5c94088c0669591ddf6e1ad4bb359e",
+      "services/worker/app/discovery/bls.py": "df63e8469bbb8727a6039ac5457f239d8ac18648c7467f3e32e508ca66000937",
+      "services/worker/app/discovery/bls_metal.py": "d88809b9861e8bb97f0d2c9e2c41e0ea11d5dd74bea62cd85881e05a22fd3b82",
+      "services/worker/app/discovery/bls_metal_float64.py": "0d15ac33e5915e87400ee1a39544b14092b0eaa97325ff5608d7ee11364f507e",
+      "services/worker/app/discovery/cadence.py": "5a03684cbfb6d6e258ff27ad5e5f2fc3edde6034d0d98eccc270736236784449",
+      "services/worker/app/discovery/catalog_candidates.py": "35569de79b5b4ee6737436382e2e306f7e82ccafb88380b735b496a8d6a3f9e5",
+      "services/worker/app/discovery/catalog_policy.py": "c7e61ce42cf1aa1cdbbaff618c025eeabb8d1399fe9e1f453ffef4b373af0cda",
+      "services/worker/app/discovery/compression.py": "ce761a071fc6c5c066994ce26484cf2e31d9fa2939ba4cae7ab776e9e0a204bc",
+      "services/worker/app/discovery/contribution.py": "ad8aed1ee6751fd4368be7eae8d818b8cbd7ca34bf333004a083b2d3efb4c092",
+      "services/worker/app/discovery/contribution_api.py": "a4e0e33bcc53323f321422c6b856dcbc9ebf3942cddcf12dd2b89b794223d303",
+      "services/worker/app/discovery/contribution_science.py": "8550e134ad481cadd15a87919647e6708d1f54a0d16005df4d442fdf870ec88d",
+      "services/worker/app/discovery/decision.py": "02a96344cf0aea38d279c9b97a216a33737a92bed40212aa4e892f6eb99d76eb",
+      "services/worker/app/discovery/evidence.py": "6c2b7978f65670798a2648397aa5cd8d9b41659e4245257a3b964b9dcc5e7dc3",
+      "services/worker/app/discovery/execution.py": "7f613bd7cc810a678fcb7add3826b50c0731a61976cda89dbed960953c04fe75",
+      "services/worker/app/discovery/followup.py": "0b2094351d3df81d2877e415ecb7343ae42114d041baac6c7a8c203949b4f580",
+      "services/worker/app/discovery/hunt.py": "92ece6ec52794114911a68ba300e9bae04ca3e60d79bc43034cfcf196a7bb87e",
+      "services/worker/app/discovery/hunt_catalog.py": "894defe470c0be3f40375fcceda91da09b68701cd7fb99da8b040fc4d918c49e",
+      "services/worker/app/discovery/inputs.py": "f5b23ff3fc8d84e36e4b8e9a79f755ca370db0365ce4aea329643d2e66948cd8",
+      "services/worker/app/discovery/investigation_science.py": "8886b7088953d09dfc41dd0993ba0c989033ac9c685873662d440957c82a5c1e",
+      "services/worker/app/discovery/investigations.py": "7d842fe00237acff90903c2f432b841141e984b5e178c5edf4f713bdb19c0074",
+      "services/worker/app/discovery/joint.py": "4e565373b94363939104587c907d535f23ea7af34006b29a137443e49fadb635",
+      "services/worker/app/discovery/ledger.py": "c76830c91aaf972a2271134f35365cb1680ec0f17cfc8f9876e53b317b4e3183",
+      "services/worker/app/discovery/legacy_search.py": "870bbb726d0b7d61759eb5ada7a192c9d85ea3bb5a71bb78ee77224d3df3af3b",
+      "services/worker/app/discovery/leo_native.py": "84a9dc47a2298a5099ab0529c01d6b695ba6ffef79e64d98c372b01788154e25",
+      "services/worker/app/discovery/leo_ses.py": "9daaa7515a45918adbf45645a9a79942792207470a2f7401edf456e8aca5c537",
+      "services/worker/app/discovery/limits.py": "5de515287a63c7dd6ab908aebb88f9728453766f01c412937f02d93a3709abf9",
+      "services/worker/app/discovery/manager.py": "6746b7b689f6c94e56dea6702dc993006553c7fe579710d05d24b680bf633a35",
+      "services/worker/app/discovery/network.py": "b53273a3c676b9d61a8acee19d07265add22c26fa13dc35afb88075ecc54b986",
+      "services/worker/app/discovery/novelty.py": "bb312eac032d4cedf6e634f1d2482d35e6cc3e4938aa1c5b3b9dd2752d18cc56",
+      "services/worker/app/discovery/pixels.py": "e3956961ca731ebb5c9ca0685f41bf7e029f95468173a96303c5b2ab24f76c25",
+      "services/worker/app/discovery/process.py": "36ffb2e1b8ba84073df41dc2ba07e66aad14606ccf54e685664c6bb5f0722700",
+      "services/worker/app/discovery/recheck.py": "d92cd6b425553ce2c2be0228ced7168ef7da192b4cac56cf96c19188a7b42b47",
+      "services/worker/app/discovery/remote.py": "e136623455188073f3552f03d8c202d4e032c7d5cd13b2edcbdada4bcd3262b8",
+      "services/worker/app/discovery/remote_api.py": "abb930a422e26bd7ede6f45bd1a30a4ec10a19d2a66aa8e11656fc4d3dbde68b",
+      "services/worker/app/discovery/remote_bundle.py": "5f939233e38c5a6f007523e647cd541fe45ca9199cc7409fa14d495a42072c3b",
+      "services/worker/app/discovery/remote_metadata.py": "09e8347b501fc0abda877acf1ab48066f6acc161a15195a16467c2054661d3b3",
+      "services/worker/app/discovery/reports.py": "1f9fef468f43fd7569b1eb5fcfefb0fc13436018adb6f05731d3e7f02a32cd6e",
+      "services/worker/app/discovery/retention.py": "210f439353671efee70b73661fd0c8b2b35ad6b8737fda654de081ad7571d9f6",
+      "services/worker/app/discovery/review_curve.py": "0f284ee337ce0a9cc59fd3bd3ea71d10e0d6de69e3957df5ba4c73ae5012bc1f",
+      "services/worker/app/discovery/runtime.py": "479bf71405953b3b1254bfc4b7882be78f4715f0dbeabe5b6da1a7cdcfca185b",
+      "services/worker/app/discovery/science.py": "fdcdbb3289061a81ef8bd8e35525aece84fabd929316825e513810809920d366",
+      "services/worker/app/discovery/search_cache.py": "64309169812b5d4f710e6f17c67cb0b209be7c15ee419a8852e7878dc2abbfd9",
+      "services/worker/app/discovery/second_look.py": "d8e71167ae95fd4018db0a9c8906fcfb330f4a197674858adbd542b7ebcb3e6b",
+      "services/worker/app/discovery/source_attribution.py": "bdc3a5ef7e5b47bd89b5884d0f409ca43e095b9bb7ba4058387cf6ef0b4a62b5",
+      "services/worker/app/discovery/source_models.py": "e43a8b1b17477e0029c21fcdccfe4722e5e4b97226311b9b44570cbf109f73c5",
+      "services/worker/app/discovery/stage_policy.py": "29b840335d4f2fc59aac2690d717f1d27008815fe699f0a966b538aed481bb3b",
+      "services/worker/app/discovery/survey.py": "f1fb3ed917f976094a370538c250138c94d60bfb91132387fd10ce1198d71ce1",
+      "services/worker/app/discovery/telemetry.py": "05fbdcedaf3afd62e299bc589e49898252fdb1683a78819d94bbc29b653144fa",
+      "services/worker/app/discovery/tess_prf.py": "36be3ad12c601ed9c48d636798638e4a1982cdc8d255ddac109b331337090a6e",
+      "services/worker/app/discovery/tess_timing.py": "84a13077ec9fb46a8d0bce528fe25dac9e63bad8daad89eb99e5dfb60870e4c6",
+      "services/worker/app/discovery/timing_refinement.py": "95904c0954e2873473fa424a10e5ad8c267446a6780d1f5a95a5611645858f02",
+      "services/worker/app/discovery/toi_followup.py": "c7859a8632dd2290815918fe0d39c67bb8983dc9fa134dde53c5b977d87b6810",
+      "services/worker/app/discovery/validation.py": "eca65cc71fb8e4b0a27092749c9c87bdf429fe18bc28e0bc3e74799eccdf99f2",
+      "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+    },
+    "experiment_source_sha256": {
+      "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+      "services/worker/app/discovery/api.py": "fc1b49e85c0b3381f22f5e802c35de2dc6f22631d7d59ff262e2ffcb902420aa",
+      "services/worker/app/discovery/archive.py": "2326c7271789a8ff2cc360cf9e926681a574bd32471391d339d68849e8e04108",
+      "services/worker/app/discovery/archive_checks.py": "1ed9685246285dcdd78ab0f45ff2355391af06dbef0e23352690cea075e795b6",
+      "services/worker/app/discovery/background_followup.py": "6671eaeed077ef444f493dcaa6b86d152e5c94088c0669591ddf6e1ad4bb359e",
+      "services/worker/app/discovery/bls.py": "df63e8469bbb8727a6039ac5457f239d8ac18648c7467f3e32e508ca66000937",
+      "services/worker/app/discovery/bls_metal.py": "d88809b9861e8bb97f0d2c9e2c41e0ea11d5dd74bea62cd85881e05a22fd3b82",
+      "services/worker/app/discovery/bls_metal_float64.py": "0d15ac33e5915e87400ee1a39544b14092b0eaa97325ff5608d7ee11364f507e",
+      "services/worker/app/discovery/cadence.py": "5a03684cbfb6d6e258ff27ad5e5f2fc3edde6034d0d98eccc270736236784449",
+      "services/worker/app/discovery/catalog_candidates.py": "35569de79b5b4ee6737436382e2e306f7e82ccafb88380b735b496a8d6a3f9e5",
+      "services/worker/app/discovery/catalog_policy.py": "c7e61ce42cf1aa1cdbbaff618c025eeabb8d1399fe9e1f453ffef4b373af0cda",
+      "services/worker/app/discovery/compression.py": "ce761a071fc6c5c066994ce26484cf2e31d9fa2939ba4cae7ab776e9e0a204bc",
+      "services/worker/app/discovery/contribution.py": "ad8aed1ee6751fd4368be7eae8d818b8cbd7ca34bf333004a083b2d3efb4c092",
+      "services/worker/app/discovery/contribution_api.py": "a4e0e33bcc53323f321422c6b856dcbc9ebf3942cddcf12dd2b89b794223d303",
+      "services/worker/app/discovery/contribution_science.py": "36752c0ee8123bf33320f691c74aba36820f4913e9af546dc3f4c6664dc9bbe5",
+      "services/worker/app/discovery/covariance/__init__.py": "0d14a919de2ccd9b9d6875d1d0a906aa971230fd0a26f680484085bd33d8e5c5",
+      "services/worker/app/discovery/covariance/folding.py": "0c2bf0155cc0cb401fc555548df1a6e745a3fef906a522ec954c6599eb3a4ef6",
+      "services/worker/app/discovery/covariance/frozen_policy.json": "796feb80e20ffa2bd6557d747aa475fc5b1b3218006d9959cead440a0c389be6",
+      "services/worker/app/discovery/covariance/noise.py": "019adfd12d209e4f91bce3e9b90ffc95d514b72365a75dbbd41b19fa055641af",
+      "services/worker/app/discovery/covariance/pipeline.py": "f0518664a26d8bcacb3b1977e6beecef838ff4347ccb695d3b6167e48ac5b02f",
+      "services/worker/app/discovery/covariance/policy.py": "41a80e9951cd2d87c2aece65b8aebb83e1b3684427f82097b7f5649967989216",
+      "services/worker/app/discovery/covariance/precision.py": "1aa423c5aafb8361891f3d740b714369c3482ef60b681a75934560205f3fe04c",
+      "services/worker/app/discovery/covariance/review.py": "b864bd68ad4b5a1a12e21e447d973272f886b685bbe434af5991c4cbfa072834",
+      "services/worker/app/discovery/covariance/search.py": "f6c74d7141e395a97bba345cfd4f4a0453df98951f4b5509e233788a8397a5a8",
+      "services/worker/app/discovery/covariance/vetting.py": "22808ef2e19be3261eb9cf41516c33f0649cd4a0b1b946526b4d6603883902b9",
+      "services/worker/app/discovery/decision.py": "02a96344cf0aea38d279c9b97a216a33737a92bed40212aa4e892f6eb99d76eb",
+      "services/worker/app/discovery/dossier.py": "9e387dfc05f7dda7fe71c732716e2b697a0ac2dcf56e14fcf6ab0aa55bf3d47a",
+      "services/worker/app/discovery/evidence.py": "6c2b7978f65670798a2648397aa5cd8d9b41659e4245257a3b964b9dcc5e7dc3",
+      "services/worker/app/discovery/execution.py": "7f613bd7cc810a678fcb7add3826b50c0731a61976cda89dbed960953c04fe75",
+      "services/worker/app/discovery/followup.py": "0b2094351d3df81d2877e415ecb7343ae42114d041baac6c7a8c203949b4f580",
+      "services/worker/app/discovery/history.py": "ff218ce33444a67bf212098ea3cc5d8940b484b7a80c72e7a9b9409363896f91",
+      "services/worker/app/discovery/hunt.py": "92ece6ec52794114911a68ba300e9bae04ca3e60d79bc43034cfcf196a7bb87e",
+      "services/worker/app/discovery/hunt_catalog.py": "894defe470c0be3f40375fcceda91da09b68701cd7fb99da8b040fc4d918c49e",
+      "services/worker/app/discovery/inputs.py": "f5b23ff3fc8d84e36e4b8e9a79f755ca370db0365ce4aea329643d2e66948cd8",
+      "services/worker/app/discovery/investigation_science.py": "78cb621f7ccd4f3c4848a0a6e37323ed67d454aabf8086dd48de635ba1dab944",
+      "services/worker/app/discovery/investigations.py": "7d842fe00237acff90903c2f432b841141e984b5e178c5edf4f713bdb19c0074",
+      "services/worker/app/discovery/joint.py": "4e565373b94363939104587c907d535f23ea7af34006b29a137443e49fadb635",
+      "services/worker/app/discovery/ledger.py": "68ddf59eca59f89b74e256d6f5ab3dc0b384a783abdd250df323fc3c69fd8f96",
+      "services/worker/app/discovery/legacy_search.py": "870bbb726d0b7d61759eb5ada7a192c9d85ea3bb5a71bb78ee77224d3df3af3b",
+      "services/worker/app/discovery/leo_native.py": "84a9dc47a2298a5099ab0529c01d6b695ba6ffef79e64d98c372b01788154e25",
+      "services/worker/app/discovery/leo_ses.py": "9daaa7515a45918adbf45645a9a79942792207470a2f7401edf456e8aca5c537",
+      "services/worker/app/discovery/limits.py": "5de515287a63c7dd6ab908aebb88f9728453766f01c412937f02d93a3709abf9",
+      "services/worker/app/discovery/manager.py": "72df6be328e74f8cc30626cb11c00dc59baf04f367546a00fac98069e9c97dff",
+      "services/worker/app/discovery/network.py": "b53273a3c676b9d61a8acee19d07265add22c26fa13dc35afb88075ecc54b986",
+      "services/worker/app/discovery/novelty.py": "22a0aaa81f47525a15138db53289e6e215fb0c4c40ab16a96e520772d9e06cf5",
+      "services/worker/app/discovery/pixels.py": "e3956961ca731ebb5c9ca0685f41bf7e029f95468173a96303c5b2ab24f76c25",
+      "services/worker/app/discovery/process.py": "e4bddf12c4ddbbdb1af7005e9f6a461a695ef30a2cf60d8d01acafe8a542057d",
+      "services/worker/app/discovery/recheck.py": "d92cd6b425553ce2c2be0228ced7168ef7da192b4cac56cf96c19188a7b42b47",
+      "services/worker/app/discovery/remote.py": "e136623455188073f3552f03d8c202d4e032c7d5cd13b2edcbdada4bcd3262b8",
+      "services/worker/app/discovery/remote_api.py": "abb930a422e26bd7ede6f45bd1a30a4ec10a19d2a66aa8e11656fc4d3dbde68b",
+      "services/worker/app/discovery/remote_bundle.py": "5f939233e38c5a6f007523e647cd541fe45ca9199cc7409fa14d495a42072c3b",
+      "services/worker/app/discovery/remote_metadata.py": "09e8347b501fc0abda877acf1ab48066f6acc161a15195a16467c2054661d3b3",
+      "services/worker/app/discovery/reports.py": "1f9fef468f43fd7569b1eb5fcfefb0fc13436018adb6f05731d3e7f02a32cd6e",
+      "services/worker/app/discovery/retention.py": "535887374973d5ecbb28a4b18efc5243a6a7caceb71d6b313760695ecfd9b355",
+      "services/worker/app/discovery/review_curve.py": "0f284ee337ce0a9cc59fd3bd3ea71d10e0d6de69e3957df5ba4c73ae5012bc1f",
+      "services/worker/app/discovery/runtime.py": "479bf71405953b3b1254bfc4b7882be78f4715f0dbeabe5b6da1a7cdcfca185b",
+      "services/worker/app/discovery/science.py": "c40ebd1d6d57f0709f4af7f3be2525afcbe79c18d7e3309ceb538d3e3ed061aa",
+      "services/worker/app/discovery/search_cache.py": "64309169812b5d4f710e6f17c67cb0b209be7c15ee419a8852e7878dc2abbfd9",
+      "services/worker/app/discovery/second_look.py": "d8e71167ae95fd4018db0a9c8906fcfb330f4a197674858adbd542b7ebcb3e6b",
+      "services/worker/app/discovery/source_attribution.py": "bdc3a5ef7e5b47bd89b5884d0f409ca43e095b9bb7ba4058387cf6ef0b4a62b5",
+      "services/worker/app/discovery/source_models.py": "e43a8b1b17477e0029c21fcdccfe4722e5e4b97226311b9b44570cbf109f73c5",
+      "services/worker/app/discovery/stage_policy.py": "29b840335d4f2fc59aac2690d717f1d27008815fe699f0a966b538aed481bb3b",
+      "services/worker/app/discovery/survey.py": "3acf9cccbfe4c6cf8c812ad9e9826e819647beac47c7f713dac5f79f9b263b2d",
+      "services/worker/app/discovery/telemetry.py": "05fbdcedaf3afd62e299bc589e49898252fdb1683a78819d94bbc29b653144fa",
+      "services/worker/app/discovery/tess_prf.py": "36be3ad12c601ed9c48d636798638e4a1982cdc8d255ddac109b331337090a6e",
+      "services/worker/app/discovery/tess_timing.py": "84a13077ec9fb46a8d0bce528fe25dac9e63bad8daad89eb99e5dfb60870e4c6",
+      "services/worker/app/discovery/timing_refinement.py": "95904c0954e2873473fa424a10e5ad8c267446a6780d1f5a95a5611645858f02",
+      "services/worker/app/discovery/toi_followup.py": "c7859a8632dd2290815918fe0d39c67bb8983dc9fa134dde53c5b977d87b6810",
+      "services/worker/app/discovery/validation.py": "eca65cc71fb8e4b0a27092749c9c87bdf429fe18bc28e0bc3e74799eccdf99f2",
+      "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+    },
+    "manifest_sha256": "ea05f1c88e378748c219414e318155a76a1cbaaf8de8f63e872538c941003c6b",
+    "scorer_sha256": "106474462c0fdcf11992791ed904268e1377def7fcc72a133fb51516d6047435",
+    "cases": 1128,
+    "analysis_sha256": "106474462c0fdcf11992791ed904268e1377def7fcc72a133fb51516d6047435",
+    "input_or_coverage_mismatches": [],
+    "counts": {
+      "baseline": {
+        "unseen-validation": {
+          "eligible": 369,
+          "detected": 167,
+          "retained": 51
+        }
+      },
+      "experiment": {
+        "unseen-validation": {
+          "eligible": 369,
+          "detected": 167,
+          "retained": 51
+        }
+      }
+    },
+    "gains": [],
+    "losses": [],
+    "eligibility_mismatches": [],
+    "all_cases_completed": true,
+    "wall_speedup": 0.7572152854835824,
+    "cpu_speedup": 0.9172926397935857,
+    "same_worker_count": true,
+    "workers": [
+      4,
+      4
+    ],
+    "host_cluster_bootstrap_95pct_recovery_delta": [
+      0.0,
+      0.0
+    ],
+    "recovery_by_partition": {
+      "unseen-validation": {
+        "hosts": 48,
+        "eligible": 369,
+        "recovery_delta": 0.0,
+        "host_cluster_bootstrap_95pct": [
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "structured_controls": {
+      "baseline": {
+        "native": {
+          "curves": 48,
+          "curves_with_snr7_two_event_trigger": 27,
+          "snr7_two_event_candidates": 116,
+          "all_candidates": 193,
+          "by_partition": {
+            "unseen-validation": {
+              "curves": 48,
+              "curves_with_snr7_two_event_trigger": 27,
+              "snr7_two_event_candidates": 116,
+              "all_candidates": 193
+            }
+          },
+          "interpretation": "Unknown real signals; not negative labels"
+        },
+        "inverted": {
+          "curves": 48,
+          "curves_with_snr7_two_event_trigger": 27,
+          "snr7_two_event_candidates": 121,
+          "all_candidates": 205,
+          "by_partition": {
+            "unseen-validation": {
+              "curves": 48,
+              "curves_with_snr7_two_event_trigger": 27,
+              "snr7_two_event_candidates": 121,
+              "all_candidates": 205
+            }
+          },
+          "interpretation": "Structured control; not field false-positive probability"
+        },
+        "block-permuted": {
+          "curves": 48,
+          "curves_with_snr7_two_event_trigger": 28,
+          "snr7_two_event_candidates": 128,
+          "all_candidates": 199,
+          "by_partition": {
+            "unseen-validation": {
+              "curves": 48,
+              "curves_with_snr7_two_event_trigger": 28,
+              "snr7_two_event_candidates": 128,
+              "all_candidates": 199
+            }
+          },
+          "interpretation": "Structured control; not field false-positive probability"
+        }
+      },
+      "experiment": {
+        "native": {
+          "curves": 48,
+          "curves_with_snr7_two_event_trigger": 27,
+          "snr7_two_event_candidates": 116,
+          "all_candidates": 193,
+          "by_partition": {
+            "unseen-validation": {
+              "curves": 48,
+              "curves_with_snr7_two_event_trigger": 27,
+              "snr7_two_event_candidates": 116,
+              "all_candidates": 193
+            }
+          },
+          "interpretation": "Unknown real signals; not negative labels"
+        },
+        "inverted": {
+          "curves": 48,
+          "curves_with_snr7_two_event_trigger": 27,
+          "snr7_two_event_candidates": 121,
+          "all_candidates": 205,
+          "by_partition": {
+            "unseen-validation": {
+              "curves": 48,
+              "curves_with_snr7_two_event_trigger": 27,
+              "snr7_two_event_candidates": 121,
+              "all_candidates": 205
+            }
+          },
+          "interpretation": "Structured control; not field false-positive probability"
+        },
+        "block-permuted": {
+          "curves": 48,
+          "curves_with_snr7_two_event_trigger": 28,
+          "snr7_two_event_candidates": 128,
+          "all_candidates": 199,
+          "by_partition": {
+            "unseen-validation": {
+              "curves": 48,
+              "curves_with_snr7_two_event_trigger": 28,
+              "snr7_two_event_candidates": 128,
+              "all_candidates": 199
+            }
+          },
+          "interpretation": "Structured control; not field false-positive probability"
+        }
+      }
+    },
+    "paired_control_deltas": {
+      "native": {
+        "all": {
+          "curves": 48,
+          "hosts": 48,
+          "trigger_rate_delta": 0.0,
+          "trigger_rate_delta_host_cluster_95pct": [
+            0.0,
+            0.0
+          ],
+          "trigger_candidates_per_curve_delta": 0.0,
+          "trigger_candidates_per_curve_delta_host_cluster_95pct": [
+            0.0,
+            0.0
+          ]
+        },
+        "unseen-validation": {
+          "curves": 48,
+          "hosts": 48,
+          "trigger_rate_delta": 0.0,
+          "trigger_rate_delta_host_cluster_95pct": [
+            0.0,
+            0.0
+          ],
+          "trigger_candidates_per_curve_delta": 0.0,
+          "trigger_candidates_per_curve_delta_host_cluster_95pct": [
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "inverted": {
+        "all": {
+          "curves": 48,
+          "hosts": 48,
+          "trigger_rate_delta": 0.0,
+          "trigger_rate_delta_host_cluster_95pct": [
+            0.0,
+            0.0
+          ],
+          "trigger_candidates_per_curve_delta": 0.0,
+          "trigger_candidates_per_curve_delta_host_cluster_95pct": [
+            0.0,
+            0.0
+          ]
+        },
+        "unseen-validation": {
+          "curves": 48,
+          "hosts": 48,
+          "trigger_rate_delta": 0.0,
+          "trigger_rate_delta_host_cluster_95pct": [
+            0.0,
+            0.0
+          ],
+          "trigger_candidates_per_curve_delta": 0.0,
+          "trigger_candidates_per_curve_delta_host_cluster_95pct": [
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "block-permuted": {
+        "all": {
+          "curves": 48,
+          "hosts": 48,
+          "trigger_rate_delta": 0.0,
+          "trigger_rate_delta_host_cluster_95pct": [
+            0.0,
+            0.0
+          ],
+          "trigger_candidates_per_curve_delta": 0.0,
+          "trigger_candidates_per_curve_delta_host_cluster_95pct": [
+            0.0,
+            0.0
+          ]
+        },
+        "unseen-validation": {
+          "curves": 48,
+          "hosts": 48,
+          "trigger_rate_delta": 0.0,
+          "trigger_rate_delta_host_cluster_95pct": [
+            0.0,
+            0.0
+          ],
+          "trigger_candidates_per_curve_delta": 0.0,
+          "trigger_candidates_per_curve_delta_host_cluster_95pct": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    "strata": {
+      "all": {
+        "period_days": {
+          "2\u20138": {
+            "eligible": 165,
+            "baseline_detected": 69,
+            "experiment_detected": 69,
+            "gains": 0,
+            "losses": 0
+          },
+          "8\u201315": {
+            "eligible": 62,
+            "baseline_detected": 21,
+            "experiment_detected": 21,
+            "gains": 0,
+            "losses": 0
+          },
+          "<2": {
+            "eligible": 142,
+            "baseline_detected": 77,
+            "experiment_detected": 77,
+            "gains": 0,
+            "losses": 0
+          }
+        },
+        "duration_hours": {
+          "3\u20137": {
+            "eligible": 78,
+            "baseline_detected": 34,
+            "experiment_detected": 34,
+            "gains": 0,
+            "losses": 0
+          },
+          "1\u20133": {
+            "eligible": 169,
+            "baseline_detected": 82,
+            "experiment_detected": 82,
+            "gains": 0,
+            "losses": 0
+          },
+          "<1": {
+            "eligible": 122,
+            "baseline_detected": 51,
+            "experiment_detected": 51,
+            "gains": 0,
+            "losses": 0
+          }
+        },
+        "nominal_depth_ppm": {
+          "<400": {
+            "eligible": 127,
+            "baseline_detected": 16,
+            "experiment_detected": 16,
+            "gains": 0,
+            "losses": 0
+          },
+          "400\u20131600": {
+            "eligible": 86,
+            "baseline_detected": 37,
+            "experiment_detected": 37,
+            "gains": 0,
+            "losses": 0
+          },
+          ">=1600": {
+            "eligible": 156,
+            "baseline_detected": 114,
+            "experiment_detected": 114,
+            "gains": 0,
+            "losses": 0
+          }
+        },
+        "covered_events": {
+          "3+": {
+            "eligible": 305,
+            "baseline_detected": 149,
+            "experiment_detected": 149,
+            "gains": 0,
+            "losses": 0
+          },
+          "2": {
+            "eligible": 64,
+            "baseline_detected": 18,
+            "experiment_detected": 18,
+            "gains": 0,
+            "losses": 0
+          }
+        },
+        "pipeline": {
+          "SPOC": {
+            "eligible": 369,
+            "baseline_detected": 167,
+            "experiment_detected": 167,
+            "gains": 0,
+            "losses": 0
+          }
+        },
+        "sector": {
+          "91": {
+            "eligible": 39,
+            "baseline_detected": 15,
+            "experiment_detected": 15,
+            "gains": 0,
+            "losses": 0
+          },
+          "54": {
+            "eligible": 38,
+            "baseline_detected": 15,
+            "experiment_detected": 15,
+            "gains": 0,
+            "losses": 0
+          },
+          "15": {
+            "eligible": 39,
+            "baseline_detected": 21,
+            "experiment_detected": 21,
+            "gains": 0,
+            "losses": 0
+          },
+          "42": {
+            "eligible": 38,
+            "baseline_detected": 20,
+            "experiment_detected": 20,
+            "gains": 0,
+            "losses": 0
+          },
+          "87": {
+            "eligible": 36,
+            "baseline_detected": 16,
+            "experiment_detected": 16,
+            "gains": 0,
+            "losses": 0
+          },
+          "31": {
+            "eligible": 39,
+            "baseline_detected": 22,
+            "experiment_detected": 22,
+            "gains": 0,
+            "losses": 0
+          },
+          "20": {
+            "eligible": 38,
+            "baseline_detected": 22,
+            "experiment_detected": 22,
+            "gains": 0,
+            "losses": 0
+          },
+          "76": {
+            "eligible": 38,
+            "baseline_detected": 10,
+            "experiment_detected": 10,
+            "gains": 0,
+            "losses": 0
+          },
+          "65": {
+            "eligible": 40,
+            "baseline_detected": 21,
+            "experiment_detected": 21,
+            "gains": 0,
+            "losses": 0
+          },
+          "101": {
+            "eligible": 24,
+            "baseline_detected": 5,
+            "experiment_detected": 5,
+            "gains": 0,
+            "losses": 0
+          }
+        },
+        "partition": {
+          "unseen-validation": {
+            "eligible": 369,
+            "baseline_detected": 167,
+            "experiment_detected": 167,
+            "gains": 0,
+            "losses": 0
+          }
+        }
+      },
+      "unseen-validation": {
+        "period_days": {
+          "2\u20138": {
+            "eligible": 165,
+            "baseline_detected": 69,
+            "experiment_detected": 69,
+            "gains": 0,
+            "losses": 0
+          },
+          "8\u201315": {
+            "eligible": 62,
+            "baseline_detected": 21,
+            "experiment_detected": 21,
+            "gains": 0,
+            "losses": 0
+          },
+          "<2": {
+            "eligible": 142,
+            "baseline_detected": 77,
+            "experiment_detected": 77,
+            "gains": 0,
+            "losses": 0
+          }
+        },
+        "duration_hours": {
+          "3\u20137": {
+            "eligible": 78,
+            "baseline_detected": 34,
+            "experiment_detected": 34,
+            "gains": 0,
+            "losses": 0
+          },
+          "1\u20133": {
+            "eligible": 169,
+            "baseline_detected": 82,
+            "experiment_detected": 82,
+            "gains": 0,
+            "losses": 0
+          },
+          "<1": {
+            "eligible": 122,
+            "baseline_detected": 51,
+            "experiment_detected": 51,
+            "gains": 0,
+            "losses": 0
+          }
+        },
+        "nominal_depth_ppm": {
+          "<400": {
+            "eligible": 127,
+            "baseline_detected": 16,
+            "experiment_detected": 16,
+            "gains": 0,
+            "losses": 0
+          },
+          "400\u20131600": {
+            "eligible": 86,
+            "baseline_detected": 37,
+            "experiment_detected": 37,
+            "gains": 0,
+            "losses": 0
+          },
+          ">=1600": {
+            "eligible": 156,
+            "baseline_detected": 114,
+            "experiment_detected": 114,
+            "gains": 0,
+            "losses": 0
+          }
+        },
+        "covered_events": {
+          "3+": {
+            "eligible": 305,
+            "baseline_detected": 149,
+            "experiment_detected": 149,
+            "gains": 0,
+            "losses": 0
+          },
+          "2": {
+            "eligible": 64,
+            "baseline_detected": 18,
+            "experiment_detected": 18,
+            "gains": 0,
+            "losses": 0
+          }
+        },
+        "pipeline": {
+          "SPOC": {
+            "eligible": 369,
+            "baseline_detected": 167,
+            "experiment_detected": 167,
+            "gains": 0,
+            "losses": 0
+          }
+        },
+        "sector": {
+          "91": {
+            "eligible": 39,
+            "baseline_detected": 15,
+            "experiment_detected": 15,
+            "gains": 0,
+            "losses": 0
+          },
+          "54": {
+            "eligible": 38,
+            "baseline_detected": 15,
+            "experiment_detected": 15,
+            "gains": 0,
+            "losses": 0
+          },
+          "15": {
+            "eligible": 39,
+            "baseline_detected": 21,
+            "experiment_detected": 21,
+            "gains": 0,
+            "losses": 0
+          },
+          "42": {
+            "eligible": 38,
+            "baseline_detected": 20,
+            "experiment_detected": 20,
+            "gains": 0,
+            "losses": 0
+          },
+          "87": {
+            "eligible": 36,
+            "baseline_detected": 16,
+            "experiment_detected": 16,
+            "gains": 0,
+            "losses": 0
+          },
+          "31": {
+            "eligible": 39,
+            "baseline_detected": 22,
+            "experiment_detected": 22,
+            "gains": 0,
+            "losses": 0
+          },
+          "20": {
+            "eligible": 38,
+            "baseline_detected": 22,
+            "experiment_detected": 22,
+            "gains": 0,
+            "losses": 0
+          },
+          "76": {
+            "eligible": 38,
+            "baseline_detected": 10,
+            "experiment_detected": 10,
+            "gains": 0,
+            "losses": 0
+          },
+          "65": {
+            "eligible": 40,
+            "baseline_detected": 21,
+            "experiment_detected": 21,
+            "gains": 0,
+            "losses": 0
+          },
+          "101": {
+            "eligible": 24,
+            "baseline_detected": 5,
+            "experiment_detected": 5,
+            "gains": 0,
+            "losses": 0
+          }
+        },
+        "partition": {
+          "unseen-validation": {
+            "eligible": 369,
+            "baseline_detected": 167,
+            "experiment_detected": 167,
+            "gains": 0,
+            "losses": 0
+          }
+        }
+      }
+    },
+    "baseline_candidate_numeric_equivalence": {
+      "baseline_candidates": 4874,
+      "identical_search_measurements": 4874,
+      "baseline_vetted_candidates": 4106,
+      "identical_vetting_metrics": 4065,
+      "identical_vetting_status": 4106,
+      "mismatches": []
+    },
+    "interpretation": "Measured offline scope only. Every loss requires adjudication; no field planet probability inferred."
+  },
+  "named_reference_regression": {
+    "references_compared": 619,
+    "mismatches": []
+  },
+  "fit_metric_stability": {
+    "comparisons": {
+      "baseline-release-score__baseline-metric-replay": {
+        "matched_cases": 41,
+        "candidate_measurement_differences": 0,
+        "vetting_metric_differences": 26,
+        "vetting_status_differences": 0,
+        "retention_differences": 0
+      },
+      "final-native-regression__final-metric-replay": {
+        "matched_cases": 41,
+        "candidate_measurement_differences": 0,
+        "vetting_metric_differences": 24,
+        "vetting_status_differences": 0,
+        "retention_differences": 0
+      },
+      "baseline-metric-replay__final-metric-replay": {
+        "matched_cases": 41,
+        "candidate_measurement_differences": 0,
+        "vetting_metric_differences": 18,
+        "vetting_status_differences": 0,
+        "retention_differences": 0
+      }
+    },
+    "evidence_sha256": {
+      "baseline-release-score/report.json": "3927f4c32f2dbea1b6ad8cb6123d4e111610fce12a23b1a73cc24a262190b328",
+      "final-native-regression/report.json": "2af83f2483e023d581ed23ca1e0e7e3c010fcdf9ccc438393f9edb9b2925814a",
+      "baseline-metric-replay/report.json": "bb0a6a58f51b6ba5acf854d812e77fd54426f35c592fcab27105fe6da6e902ee",
+      "final-metric-replay/report.json": "ab37e5f28b8ae11f75aa14ee84c74651a5eb9b4f951a0c9e7c7d7ba52a5dac1d"
+    },
+    "initial_deltas": {
+      "changed_vetting_metric_records": 41,
+      "numeric_deltas": {
+        "trap_aic": {
+          "count": 19,
+          "max_absolute": 4.462893218206631,
+          "max_relative": 0.03668218360956431
+        },
+        "trap_dur": {
+          "count": 17,
+          "max_absolute": 0.03817694339371225,
+          "max_relative": 0.02666800183539912
+        },
+        "trap_qtran_right": {
+          "count": 19,
+          "max_absolute": 0.003647215804698012,
+          "max_relative": 0.036205510391154536
+        },
+        "trap_qtran": {
+          "count": 18,
+          "max_absolute": 0.003023927424921913,
+          "max_relative": 0.029091626856178533
+        },
+        "trap_zpt_err": {
+          "count": 34,
+          "max_absolute": 0.00024111491305367982,
+          "max_relative": 0.2980169463112728
+        },
+        "trap_per_err": {
+          "count": 35,
+          "max_absolute": 1.9259873857358868e+16,
+          "max_relative": 0.9956135158729783
+        },
+        "trap_qtran_err_left": {
+          "count": 16,
+          "max_absolute": 56560939751982.33,
+          "max_relative": 0.9554556408439588
+        },
+        "trap_qtran_err_right": {
+          "count": 16,
+          "max_absolute": 99366914188591.55,
+          "max_relative": 0.807999729196816
+        },
+        "trap_qin": {
+          "count": 22,
+          "max_absolute": 0.044094548094785996,
+          "max_relative": 0.9942876490491938
+        },
+        "trap_epo_err": {
+          "count": 33,
+          "max_absolute": 154000700310741.66,
+          "max_relative": 0.9869986390765457
+        },
+        "trap_dep_err": {
+          "count": 32,
+          "max_absolute": 815062.831726498,
+          "max_relative": 0.9999996488596761
+        },
+        "trap_odd_dep": {
+          "count": 13,
+          "max_absolute": 0.00033310521091040046,
+          "max_relative": 0.0626936882005789
+        },
+        "trap_odd_dep_err": {
+          "count": 9,
+          "max_absolute": 1.3913150582079304e-06,
+          "max_relative": 0.009645112521158246
+        },
+        "trap_qtran_err": {
+          "count": 35,
+          "max_absolute": 46598093954716.7,
+          "max_relative": 0.9919958283999868
+        },
+        "trap_zpt": {
+          "count": 17,
+          "max_absolute": 0.0003474113272234902,
+          "max_relative": 0.0003474084999504486
+        },
+        "trap_epo": {
+          "count": 16,
+          "max_absolute": 0.028232526372448774,
+          "max_relative": 9.158411451850834e-06
+        },
+        "trap_dur_err": {
+          "count": 31,
+          "max_absolute": 283660017843846.06,
+          "max_relative": 0.9371050123141499
+        },
+        "trap_odd_epo_err": {
+          "count": 9,
+          "max_absolute": 0.002119794077921946,
+          "max_relative": 0.2048847451648661
+        },
+        "trap_qtran_left": {
+          "count": 19,
+          "max_absolute": 0.003023927424921913,
+          "max_relative": 0.21922240809534416
+        },
+        "trap_qin_err": {
+          "count": 36,
+          "max_absolute": 1.0408432424751012e+16,
+          "max_relative": 0.9999996465770217
+        },
+        "trap_dep": {
+          "count": 17,
+          "max_absolute": 0.000580872560257184,
+          "max_relative": 0.06262786862182325
+        },
+        "trap_per": {
+          "count": 19,
+          "max_absolute": 0.26639296013616587,
+          "max_relative": 0.01615665519136276
+        },
+        "trap_chisqr": {
+          "count": 19,
+          "max_absolute": 0.005829380755888014,
+          "max_relative": 0.004855017141781127
+        },
+        "trap_odd_epo": {
+          "count": 13,
+          "max_absolute": 0.028245057206277124,
+          "max_relative": 9.162476319408625e-06
+        },
+        "trap_even_epo": {
+          "count": 10,
+          "max_absolute": 0.015539584212547197,
+          "max_relative": 4.101523524307065e-06
+        },
+        "trap_even_dep_err": {
+          "count": 7,
+          "max_absolute": 2.5557605966005943e-05,
+          "max_relative": 0.011360017773784167
+        },
+        "trap_even_epo_err": {
+          "count": 7,
+          "max_absolute": 0.0001963338999040472,
+          "max_relative": 0.46624694870532246
+        },
+        "trap_even_dep": {
+          "count": 10,
+          "max_absolute": 0.000580898377930128,
+          "max_relative": 0.011359689753455898
+        },
+        "transit_odd_epo_err": {
+          "count": 1,
+          "max_absolute": 0.007844258467670218,
+          "max_relative": 0.5610001759844638
+        },
+        "transit_epo": {
+          "count": 1,
+          "max_absolute": 4.747870434584911e-05,
+          "max_relative": 1.7064958821203462e-08
+        },
+        "transit_per": {
+          "count": 1,
+          "max_absolute": 2.9859239278509637,
+          "max_relative": 0.18101166289321263
+        },
+        "transit_b_err": {
+          "count": 2,
+          "max_absolute": 9.265176969031858e+16,
+          "max_relative": 0.8139059613786684
+        },
+        "transit_per_err": {
+          "count": 2,
+          "max_absolute": 5.561538229871221e+18,
+          "max_relative": 0.8344918218162468
+        },
+        "transit_odd_RpRs_err": {
+          "count": 1,
+          "max_absolute": 0.04437009283710651,
+          "max_relative": 0.6295264433839038
+        },
+        "q": {
+          "count": 1,
+          "max_absolute": 0.0015787283719947212,
+          "max_relative": 0.12469710422983693
+        },
+        "Rp": {
+          "count": 1,
+          "max_absolute": 0.05324249776997725,
+          "max_relative": 0.010890907067970966
+        },
+        "transit_RpRs": {
+          "count": 1,
+          "max_absolute": 0.0005197127988523231,
+          "max_relative": 0.010890907067970856
+        },
+        "transit_RpRs_err": {
+          "count": 2,
+          "max_absolute": 6447723720468.5,
+          "max_relative": 0.005221183866286512
+        },
+        "Seff": {
+          "count": 1,
+          "max_absolute": 13.995113019971924,
+          "max_relative": 0.23375034924495122
+        },
+        "aRs": {
+          "count": 1,
+          "max_absolute": 3.579122115017853,
+          "max_relative": 0.12464312948657978
+        },
+        "transit_aic": {
+          "count": 1,
+          "max_absolute": 1.94012415022371e-08,
+          "max_relative": 1.0156192720493486e-09
+        },
+        "transit_chisqr": {
+          "count": 1,
+          "max_absolute": 1.1328538107591157e-10,
+          "max_relative": 1.0544140304027919e-10
+        },
+        "a": {
+          "count": 1,
+          "max_absolute": 0.01561519949120968,
+          "max_relative": 0.12464312948657985
+        },
+        "transit_aRs_err": {
+          "count": 2,
+          "max_absolute": 4.955378828507939e+18,
+          "max_relative": 0.009177760634882518
+        },
+        "transit_dur": {
+          "count": 1,
+          "max_absolute": 0.0006282175226787175,
+          "max_relative": 0.17994356936046269
+        },
+        "albedo": {
+          "count": 1,
+          "max_absolute": 118.46602968635221,
+          "max_relative": 0.2503497704256083
+        },
+        "Teq": {
+          "count": 1,
+          "max_absolute": 45.66570656053227,
+          "max_relative": 0.06439491743929684
+        },
+        "transit_dur_err": {
+          "count": 2,
+          "max_absolute": 842374517788640.2,
+          "max_relative": 0.4265507035061607
+        },
+        "transit_odd_epo": {
+          "count": 1,
+          "max_absolute": 4.7786978484509746e-05,
+          "max_relative": 1.717575976984699e-08
+        },
+        "transit_aRs": {
+          "count": 1,
+          "max_absolute": 0.914061003136112,
+          "max_relative": 0.0006605111659158177
+        },
+        "transit_zpt_err": {
+          "count": 2,
+          "max_absolute": 5.827842596266793e-05,
+          "max_relative": 0.305291973363933
+        },
+        "transit_epo_err": {
+          "count": 2,
+          "max_absolute": 100950838408293.16,
+          "max_relative": 0.6156015814060486
+        },
+        "transit_odd_RpRs": {
+          "count": 1,
+          "max_absolute": 0.0005179808289705323,
+          "max_relative": 0.010854612554792111
+        },
+        "trap_sig_dep": {
+          "count": 1,
+          "max_absolute": 1.3942346699380437e-07,
+          "max_relative": 1.2242452896245142e-07
+        },
+        "trap_sig_epo": {
+          "count": 1,
+          "max_absolute": 2.906285296588873e-06,
+          "max_relative": 8.318360092292095e-06
+        }
+      },
+      "other_deltas": [
+        {
+          "case": "198616607-54-catalog",
+          "rank": 2,
+          "metric": "trap_qtran_err_left",
+          "old": 0.0016524098986272992,
+          "new": null
+        },
+        {
+          "case": "198616607-54-catalog",
+          "rank": 2,
+          "metric": "trap_qtran_err_right",
+          "old": 1720989714592.4397,
+          "new": null
+        },
+        {
+          "case": "27916356-54-catalog",
+          "rank": 2,
+          "metric": "trap_even_dep_err",
+          "old": null,
+          "new": 0.0018021669289197757
+        },
+        {
+          "case": "27916356-54-catalog",
+          "rank": 2,
+          "metric": "trap_even_epo_err",
+          "old": null,
+          "new": 0.0014804492572330669
+        },
+        {
+          "case": "282498590-87-catalog",
+          "rank": 4,
+          "metric": "trap_zpt_err",
+          "old": 0.0001021196543526712,
+          "new": null
+        },
+        {
+          "case": "282498590-87-catalog",
+          "rank": 4,
+          "metric": "trap_per_err",
+          "old": 211017873291.32678,
+          "new": null
+        },
+        {
+          "case": "282498590-87-catalog",
+          "rank": 4,
+          "metric": "trap_qtran_err_left",
+          "old": 51626297165.02661,
+          "new": null
+        },
+        {
+          "case": "282498590-87-catalog",
+          "rank": 4,
+          "metric": "trap_epo_err",
+          "old": 611782958850.0358,
+          "new": null
+        },
+        {
+          "case": "282498590-87-catalog",
+          "rank": 4,
+          "metric": "trap_dep_err",
+          "old": 0.00020512472934188723,
+          "new": null
+        },
+        {
+          "case": "282498590-87-catalog",
+          "rank": 4,
+          "metric": "trap_odd_dep_err",
+          "old": 0.00025085709769868606,
+          "new": null
+        },
+        {
+          "case": "282498590-87-catalog",
+          "rank": 4,
+          "metric": "trap_qtran_err",
+          "old": 765772046347.1635,
+          "new": null
+        },
+        {
+          "case": "282498590-87-catalog",
+          "rank": 4,
+          "metric": "trap_dur_err",
+          "old": 1929981015332.6633,
+          "new": null
+        },
+        {
+          "case": "282498590-87-catalog",
+          "rank": 4,
+          "metric": "trap_odd_epo_err",
+          "old": 0.000122654336082657,
+          "new": null
+        },
+        {
+          "case": "282498590-87-catalog",
+          "rank": 4,
+          "metric": "trap_qin_err",
+          "old": 8135934662532.013,
+          "new": null
+        },
+        {
+          "case": "294315741-87-catalog",
+          "rank": 2,
+          "metric": "trap_odd_dep_err",
+          "old": 0.00431026777754234,
+          "new": null
+        },
+        {
+          "case": "294315741-87-catalog",
+          "rank": 2,
+          "metric": "trap_odd_epo_err",
+          "old": 0.00046775669398132347,
+          "new": null
+        },
+        {
+          "case": "72123144-101-native",
+          "rank": 2,
+          "metric": "trap_qtran_err_right",
+          "old": null,
+          "new": 791627039986.2592
+        }
+      ],
+      "changed_records": [
+        {
+          "case": "1129033-31-catalog",
+          "rank": 2
+        },
+        {
+          "case": "12036590-87-catalog",
+          "rank": 4
+        },
+        {
+          "case": "121731834-54-catalog",
+          "rank": 1
+        },
+        {
+          "case": "136848581-76-catalog",
+          "rank": 4
+        },
+        {
+          "case": "150151262-65-catalog",
+          "rank": 4
+        },
+        {
+          "case": "151056397-42-inverted",
+          "rank": 6
+        },
+        {
+          "case": "16288184-91-catalog",
+          "rank": 3
+        },
+        {
+          "case": "167891342-87-catalog",
+          "rank": 4
+        },
+        {
+          "case": "178954837-91-native",
+          "rank": 2
+        },
+        {
+          "case": "190271688-101-catalog",
+          "rank": 1
+        },
+        {
+          "case": "198153540-76-catalog",
+          "rank": 5
+        },
+        {
+          "case": "198616607-54-catalog",
+          "rank": 2
+        },
+        {
+          "case": "219860288-76-catalog",
+          "rank": 2
+        },
+        {
+          "case": "237190720-54-injection-4",
+          "rank": 4
+        },
+        {
+          "case": "237920046-65-catalog",
+          "rank": 5
+        },
+        {
+          "case": "260304296-65-catalog",
+          "rank": 4
+        },
+        {
+          "case": "263930790-54-catalog",
+          "rank": 3
+        },
+        {
+          "case": "271354351-54-catalog",
+          "rank": 2
+        },
+        {
+          "case": "271893367-87-catalog",
+          "rank": 2
+        },
+        {
+          "case": "27916356-54-catalog",
+          "rank": 2
+        },
+        {
+          "case": "282498590-87-catalog",
+          "rank": 4
+        },
+        {
+          "case": "294315741-87-catalog",
+          "rank": 2
+        },
+        {
+          "case": "294601335-76-catalog",
+          "rank": 4
+        },
+        {
+          "case": "299158887-54-catalog",
+          "rank": 4
+        },
+        {
+          "case": "29960109-31-catalog",
+          "rank": 3
+        },
+        {
+          "case": "301258470-42-catalog",
+          "rank": 1
+        },
+        {
+          "case": "301289516-42-catalog",
+          "rank": 2
+        },
+        {
+          "case": "331034236-76-catalog",
+          "rank": 3
+        },
+        {
+          "case": "352165018-76-catalog",
+          "rank": 3
+        },
+        {
+          "case": "356473034-20-catalog",
+          "rank": 5
+        },
+        {
+          "case": "358107516-87-catalog",
+          "rank": 3
+        },
+        {
+          "case": "369327947-101-catalog",
+          "rank": 4
+        },
+        {
+          "case": "37441870-87-injection-5",
+          "rank": 3
+        },
+        {
+          "case": "37606218-87-catalog",
+          "rank": 4
+        },
+        {
+          "case": "422038373-101-catalog",
+          "rank": 4
+        },
+        {
+          "case": "422620174-42-injection-6",
+          "rank": 4
+        },
+        {
+          "case": "454069765-101-catalog",
+          "rank": 3
+        },
+        {
+          "case": "4999813-87-catalog",
+          "rank": 4
+        },
+        {
+          "case": "72123144-101-native",
+          "rank": 2
+        },
+        {
+          "case": "90869850-54-injection-5",
+          "rank": 2
+        },
+        {
+          "case": "90869850-54-native",
+          "rank": 1
+        }
+      ]
+    }
+  }
+}

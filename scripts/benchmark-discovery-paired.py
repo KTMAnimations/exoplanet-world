@@ -54,7 +54,8 @@ def write(path, value):
 
 def source_hashes(source):
     return {str(p.relative_to(source)): sha(p.read_bytes())
-            for p in sorted((source / 'services/worker/app/discovery').glob('*.py'))}
+            for p in sorted((source / 'services/worker/app/discovery').rglob('*'))
+            if p.is_file() and p.suffix in {'.py', '.json'}}
 
 
 def host_partition(tic):
@@ -201,10 +202,13 @@ def fetch(args):
 _WORKER = {}
 
 
-def initialize_worker(source, output, manifest, vet):
+def initialize_worker(source, output, manifest, vet, review_mode='matched'):
+    work_root = str(Path(output) / 'work')
     os.environ.update(OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', MKL_NUM_THREADS='1',
-        NUMEXPR_NUM_THREADS='1', MPLBACKEND='Agg', EXORELAY_WORK_ROOT=str(Path(output) / 'work'))
+        NUMEXPR_NUM_THREADS='1', MPLBACKEND='Agg', EXORELAY_WORK_ROOT=work_root,
+        EXOPLANET_WORLD_WORK_ROOT=work_root)
     sys.path.insert(0, str(Path(source) / 'services/worker'))
+    _WORKER['review_mode'] = review_mode
     from app.discovery import science
     legacy = None
     if (Path(source) / 'services/worker/app/discovery/legacy_search.py').exists():
@@ -270,6 +274,34 @@ def reference_label(reference, references):
     return reference['label']
 
 
+def reference_truth(reference):
+    """Accept both archived normalized references and NASA table rows explicitly."""
+    if all(key in reference for key in ('period_days', 'epoch_btjd', 'duration_hours')):
+        truth = {key: reference[key] for key in ('period_days', 'epoch_btjd', 'duration_hours')}
+    else:
+        truth = {'period_days': reference['pl_orbper'], 'epoch_btjd': reference['pl_tranmid'] - 2457000,
+                 'duration_hours': reference['pl_trandur']}
+    if any(not isinstance(v, (int, float)) or not math.isfinite(v) for v in truth.values()):
+        raise ValueError('Reference timing must be finite and explicitly normalized.')
+    if not 0 < truth['duration_hours'] / 24 < truth['period_days']:
+        raise ValueError('Reference has invalid period or transit duration.')
+    return truth
+
+
+def review_alert(candidate):
+    decision = (candidate.get('covariance_review') or {}).get('alert')
+    return decision if isinstance(decision, bool) else (candidate.get('vetting') or {}).get('status') == 'clear'
+
+
+def retained_status(candidates, require_review=False):
+    """Incomplete numerical vetting never counts as successful retention."""
+    selected = [c for c in candidates if not require_review or review_alert(c)]
+    statuses = [(c.get('vetting') or {}).get('status') for c in selected]
+    if 'clear' in statuses:
+        return True
+    return None if any(s != 'concern' for s in statuses) else False
+
+
 def run_case(case):
     import resource
     from contextlib import ExitStack
@@ -289,6 +321,8 @@ def run_case(case):
         return invoke
     record = {k: case[k] for k in ('id', 'tic', 'input_id', 'partition', 'kind', 'seed')}
     try:
+        if item.get('state', 'ready') != 'ready':
+            raise ValueError('Frozen archive input unavailable: ' + item.get('error', item.get('reason', 'unknown')))
         if sha(Path(item['path']).read_bytes()) != item['sha256']:
             raise ValueError('Frozen input hash mismatch')
         curve = timed('load', science.load_curve)(Path(item['path']), item['product'], case['tic'])
@@ -326,7 +360,8 @@ def run_case(case):
         candidates = result['candidates']
         grades = [grade_signal(c, truth, coverage) for c in candidates] if truth else []
         matched = [c['rank'] for c,g in zip(candidates,grades) if g['strict_detection']]
-        if _WORKER['vet'] and (matched or case['kind'] != 'injection'):
+        record['initial_strict_detection'] = bool(matched)
+        if _WORKER['vet'] and (_WORKER.get('review_mode') in {'all', 'whole'} or matched or case['kind'] != 'injection'):
             import csv
             from app.discovery import reports
             folder = _WORKER['output'] / 'evidence' / case['id']
@@ -344,10 +379,22 @@ def run_case(case):
             import inspect
             kwargs = {'render': False, 'data': np.rec.fromarrays(data.T, names=result['columns'])} if 'render' in inspect.signature(reports.build_reports).parameters else {}
             timed('vetting', reports.build_reports)(folder, result, **kwargs)
+            if _WORKER.get('review_mode') == 'whole':
+                from app.discovery.covariance.pipeline import apply as apply_review
+                timed('covariance_review', apply_review)(result, [curve], {**_WORKER['search'], 'survey': True, 'shared': True})
+                for candidate in result['candidates']:
+                    if candidate.get('covariance_review', {}).get('origin') == 'covariance':
+                        timed('proposal_vetting', reports.vet_covariance_hypothesis)(folder, result, candidate)
+            candidates = result['candidates']
+        # Complete numerical vetting can append fitted timing hypotheses. Grade
+        # those independently rather than reusing pre-fit rank matches.
+        grades = [grade_signal(c, truth, coverage) for c in candidates] if truth else []
+        matched = [c['rank'] for c,g in zip(candidates,grades) if g['strict_detection']]
         record.update(state='complete', truth=truth, searched_period_days=result['searched_period_days'],
-            candidates=[{k:c.get(k) for k in ('rank','period_days','epoch_btjd','duration_hours','snr','transits','depth_ppm','vetting','analysis_lane')} for c in candidates],
+            candidates=[{k:c.get(k) for k in ('rank','period_days','epoch_btjd','duration_hours','snr','transits','depth_ppm','vetting','analysis_lane','timing_refinement','covariance_review')} for c in candidates],
             grades=grades, strict_detection=bool(matched),
-            retained=any(c.get('vetting',{}).get('status') in {'clear','not_evaluated'} for c in candidates if c['rank'] in matched) if _WORKER['vet'] else None,
+            retained=retained_status([c for c in candidates if c['rank'] in matched], _WORKER.get('review_mode')=='whole') if _WORKER['vet'] else None,
+            review_retained=any(review_alert(c) for c in candidates if c['rank'] in matched) if _WORKER['vet'] else None,
             source_attribution='not_evaluated', novelty='not_evaluated_catalog_blinded', planet_validation='not_evaluated')
         if truth:
             # Coverage is computable even when no candidate was returned.
@@ -356,13 +403,14 @@ def run_case(case):
         if case.get('references'):
             reference_scores = []
             for reference in case['references']:
-                expected = {'period_days': reference['pl_orbper'], 'epoch_btjd': reference['pl_tranmid'] - 2457000,
-                            'duration_hours': reference['pl_trandur']}
+                expected = reference_truth(reference)
                 reference_grades = [grade_signal(c, expected, coverage) for c in candidates]
                 probe = grade_signal({'period_days': expected['period_days'], 'epoch_btjd': expected['epoch_btjd']}, expected, coverage)
-                reference_scores.append({'name': reference['pl_name'], 'label': reference_label(reference, case['references']),
+                reference_scores.append({'name': reference.get('pl_name', reference.get('name')), 'label': reference_label(reference, case['references']),
                     'truth': expected, 'eligible': probe['common_search_scope'], 'covered_events': probe['covered_events'],
                     'strict_detection': any(g['strict_detection'] for g in reference_grades),
+                    'retained': retained_status([c for c,g in zip(candidates, reference_grades) if g['strict_detection']], _WORKER.get('review_mode')=='whole') if _WORKER['vet'] else None,
+                    'review_retained': any(review_alert(c) for c,g in zip(candidates, reference_grades) if g['strict_detection']) if _WORKER['vet'] else None,
                     'grades': reference_grades})
             record['references'] = reference_scores
     except Exception as error:
@@ -382,19 +430,24 @@ def run(args):
     if args.limit: cases=cases[:args.limit]
     if args.output.exists(): raise ValueError('Choose a new run directory')
     args.output.mkdir(parents=True)
+    review_mode = ('whole' if getattr(args, 'whole_review', False) else
+                   'all' if getattr(args, 'vet_all', False) else 'matched')
+    vet = args.vet_matched or review_mode in {'all', 'whole'}
     hashes=source_hashes(args.source)
     info={'version':VERSION,'manifest_sha256':sha(args.manifest.read_bytes()),'scorer_sha256':sha(Path(__file__).read_bytes()),
-        'source_sha256':hashes,'source':str(args.source.resolve()),'workers':args.workers,'vet_matched':args.vet_matched,
+        'source_sha256':hashes,'source':str(args.source.resolve()),'workers':args.workers,'vet_matched':vet,
+        'review_mode':review_mode, 'numerical_scope':'Search, timing fits, frozen covariance review and complete proposal flux checks' if review_mode=='whole' else 'Native numerical search/vetting only',
         'platform':platform.platform(),'python':sys.version,'cases_planned':len(cases),'limitations':LIMITATIONS,
         'worker_mode': 'fresh_process_per_case' if args.cold_workers else 'persistent_process_pool',
         'load_average_start': os.getloadavg(),
         'versions':{p:importlib.metadata.version(p) for p in ('numpy','scipy','astropy','lightkurve','leo-vetter','batman-package')}}
     write(args.output/'plan.json',{**info,'cases':cases})
+    (args.output/'scorer.py').write_bytes(Path(__file__).read_bytes())
     started=time.perf_counter();records=[]
     before_children=resource.getrusage(resource.RUSAGE_CHILDREN)
     context=multiprocessing.get_context('spawn')
     with ProcessPoolExecutor(max_workers=args.workers,mp_context=context,initializer=initialize_worker,
-        initargs=(str(args.source.resolve()),str(args.output.resolve()),manifest,args.vet_matched),
+        initargs=(str(args.source.resolve()),str(args.output.resolve()),manifest,vet,review_mode),
         **({'max_tasks_per_child': 1} if args.cold_workers else {})) as pool:
         futures={pool.submit(run_case,case):case for case in cases}
         for future in as_completed(futures):
@@ -403,6 +456,8 @@ def run(args):
             if len(records)%25==0 or len(records)==len(cases):
                 print(len(records),'/',len(cases),dict(Counter(r['state'] for r in records)),round(time.perf_counter()-started,1),'s',flush=True)
     if source_hashes(args.source)!=hashes: raise ValueError('Source changed during experiment; do not compare')
+    if sha(Path(__file__).read_bytes())!=info['scorer_sha256']:
+        raise ValueError('Scorer changed during experiment; do not compare')
     elapsed=time.perf_counter()-started
     children=resource.getrusage(resource.RUSAGE_CHILDREN)
     info.update(elapsed_seconds=elapsed,cases_per_hour=len(records)/elapsed*3600 if elapsed else None,
@@ -438,6 +493,8 @@ def compare(args):
     a,b=[json.loads((p/'report.json').read_text()) for p in (args.baseline,args.experiment)]
     for key in ('manifest_sha256','scorer_sha256','vet_matched'):
         if a[key]!=b[key]:raise ValueError('Paired comparison mismatch: '+key)
+    if a.get('review_mode','matched')!=b.get('review_mode','matched'):
+        raise ValueError('Paired comparison mismatch: review_mode')
     left,right=[{r['id']:r for r in arm['cases']} for arm in (a,b)]
     if left.keys()!=right.keys():raise ValueError('Paired case IDs differ')
     gains=[];losses=[];mismatches=[];eligibility_mismatches=[]
@@ -569,6 +626,8 @@ def main():
     p.add_argument('--partition',choices=('all','development','tuning','sealed-test'),default='development')
     p.add_argument('--kind',choices=('all','injection','native','inverted','block-permuted'),default='all')
     p.add_argument('--limit',type=int);p.add_argument('--vet-matched',action='store_true')
+    p.add_argument('--vet-all',action='store_true',help='Run complete numerical vetting on every realization, without truth-gated shortcuts')
+    p.add_argument('--whole-review',action='store_true',help='Also execute frozen covariance review and full flux checks of its proposals; source identity/novelty/FPP remain separate')
     p.add_argument('--cold-workers',action='store_true',help='Fresh process for each case, including scientific imports, to model legacy one-target jobs')
     p=sub.add_parser('compare');p.add_argument('--baseline',type=Path,required=True);p.add_argument('--experiment',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
     args=parser.parse_args()
