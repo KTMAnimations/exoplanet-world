@@ -18,12 +18,14 @@ export type MoonFit = { state: string; reason?: string; delta_chi2?: number; del
   convergence?: { converged: boolean; convergence_scope: string }; held_out_cycles?: number[];
   held_out?: { state: string; delta_chi2?: number; scope?: string };
   alternatives?: { model: string; chi2: number; delta_bic_vs_moon?: number; scope: string }[] };
-export type MoonReviewCurve = { cycle: number; sector: number; held_out: boolean; has_moon?: boolean; center_btjd: number; points: number[][]; original_points: number };
+export type MoonReviewCurve = { cycle: number; sector: number; held_out: boolean; has_moon?: boolean; has_fit?: boolean; reason?: string; quality?: string; flags?: string[]; center_btjd: number; points: [number, number, number | null, number | null, number, number][]; original_points: number };
+export type MoonCurveReview = { events: MoonReviewCurve[]; available_events: number; scope: string; sampled_events?: boolean };
+export type MoonCurveResponse = { state: "preparing" | "ready"; review_curves?: MoonCurveReview; source_sha256?: string; display_version?: string };
 export type MoonResult = { id: string; stage: string; result: { measurement?: { events: MoonEvent[]; assumptions: string[]; reason?: string; planet?: { epoch: number; period: number } };
   fit?: MoonFit; indicators?: { events: MoonEvent[]; usable_event_count: number; excluded_event_count: number;
     timing?: MoonIndicatorScan; duration?: MoonIndicatorScan; radius?: MoonIndicatorScan;
     alternative_timing_checks?: { model: string; delta_chi2: number; interpretation: string }[] };
-  review_curves?: { events: MoonReviewCurve[]; available_events: number; scope: string; sampled_events: boolean };
+  review_curves?: MoonCurveReview;
   shadows?: { peaks: { cycle: number; sector: number; depth_ppm: number; offset_hours: number; duration_hours: number; formal_snr: number }[]; calibration: string };
   science: string; inputs: string[]; execution?: { elapsed_seconds: number; resumed: boolean } } };
 export type MoonDetail = { target: MoonTarget; tasks: { id: string; stage: string; state: string; error?: string; attempts: number }[]; results: MoonResult[]; interpretation: string };

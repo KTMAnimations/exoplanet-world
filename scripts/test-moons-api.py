@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from fastapi import FastAPI,Header,HTTPException
 from fastapi.testclient import TestClient
@@ -30,6 +31,18 @@ class MoonsAPI(unittest.TestCase):
             'capacity':{'memory_bytes':1024**3,'input_bytes':64*1024**2}})
         self.assertEqual(response.status_code,200,response.text)
         return response.json()['assignment']
+
+    def test_display_recovery_is_read_only_authenticated_and_reports_preparation(self):
+        endpoint='/moons/runs/'+'a'*64+'/curves'
+        self.assertEqual(self.client.get(endpoint).status_code,401)
+        with patch.object(self.manager.plots,'request',return_value={'state':'preparing','retry_after':2}) as request:
+            response=self.client.get(endpoint,headers=self.headers)
+            self.assertEqual(response.status_code,202)
+            self.assertEqual(response.headers['retry-after'],'2')
+            self.assertIn('no-store',response.headers['cache-control'])
+            request.assert_called_once_with('a'*64)
+        self.assertEqual(self.client.post(endpoint,headers=self.headers).status_code,405)
+        self.assertEqual(self.client.get('/moons/runs/invalid/curves',headers=self.headers).status_code,422)
 
     def test_input_stream_can_resume_with_verified_identity(self):
         assigned=self.assignment();task=assigned['id'];attempt=assigned['attempt']

@@ -6,6 +6,7 @@ export function moonsEndpoint(parts: string[], method: string, peer?: string) {
   const joined = parts.join("/");
   if (!peer) {
     if (method === "GET" && ["summary", "targets", "runs"].includes(joined)) return `/moons/${joined}`;
+    if (method === "GET" && parts.length === 3 && parts[0] === "runs" && MOONS_KEY.test(parts[1]) && parts[2] === "curves") return `/moons/${joined}`;
     if (parts[0] === "targets" && MOONS_KEY.test(parts[1] ?? "")) {
       if (parts.length === 2 && method === "GET") return `/moons/targets/${parts[1]}`;
       if (parts.length === 3 && parts[2] === "prioritize" && method === "POST") return `/moons/targets/${parts[1]}/prioritize`;

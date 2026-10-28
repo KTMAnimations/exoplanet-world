@@ -10,6 +10,7 @@ from .cache import Cache
 from . import archive
 from .engine import science_identity,CAPABILITY,JOINT_CAPABILITY,VERSION
 from .calibration import selection_score,summarize,SELECTION
+from .plots import Plots
 
 DEFAULT_BUDGET=8192
 FOLLOWUP_BUDGET=131072
@@ -45,6 +46,7 @@ class Manager:
         self.store=store or Store();self.cache=cache or Cache(self.store)
         self.science=science_identity();self.budget=budget;self.followup_budget=followup_budget
         self.lock=threading.Lock();self.wake=threading.Event();self.stopped=threading.Event();self.thread=None
+        self.plots=Plots(self.store,self.cache)
 
     def start(self):
         if self.thread and self.thread.is_alive():return
@@ -52,6 +54,7 @@ class Manager:
 
     def stop(self):
         self.stopped.set();self.wake.set()
+        self.plots.close()
 
     def _loop(self):
         while not self.stopped.is_set():

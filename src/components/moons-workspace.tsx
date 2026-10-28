@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronLeft, ChevronRight, Download, LoaderCircle, Pause, Play, Search } from "lucide-react";
 import { initialMoonsContribution, moonsContributor, type MoonsCompleted } from "@/lib/moons-contributor";
-import { moonBytes, moonNumber, moonStatus, type MoonDetail, type MoonsSummary, type MoonTarget } from "@/lib/moons";
+import { moonBytes, moonNumber, moonStatus, type MoonDetail, type MoonsSummary, type MoonTarget, type MoonCurveResponse } from "@/lib/moons";
 import styles from "./moons.module.css";
 import { CurvePlot, TimingPlot } from "./moons-plots";
 
@@ -31,6 +31,32 @@ function useData<T>(path: string | null, interval = 15000) {
     return () => { closed = true; abort.abort(); clearInterval(timer); };
   }, [path, revision, interval]);
   return { data: record.path === path ? record.data : null, error: record.path === path ? record.error : "", refresh: () => setRevision(value => value + 1) };
+}
+
+function useRecoveredCurves(run: string | null) {
+  const [attempt, setAttempt] = useState(0);
+  const [record, setRecord] = useState<{ run: string; data?: MoonCurveResponse; error?: string }>();
+  useEffect(() => {
+    if (!run) return;
+    const abort = new AbortController(); let timer: ReturnType<typeof setTimeout>;
+    const deadline = Date.now() + 180_000;
+    async function load() {
+      try {
+        const response = await fetch(`/api/moons/runs/${run}/curves`, { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(20_000)]) });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not load TESS data.");
+        if (abort.signal.aborted) return;
+        if (data.state === "preparing" && Date.now() > deadline) throw new Error("TESS data is taking longer to load. Retry shortly.");
+        setRecord({ run: run!, data });
+        if (data.state === "preparing") timer = setTimeout(load, 2000);
+      } catch (error) {
+        if (!abort.signal.aborted) setRecord({ run: run!, error: error instanceof Error ? error.message : "Could not load TESS data." });
+      }
+    }
+    void load();
+    return () => { abort.abort(); clearTimeout(timer); };
+  }, [run, attempt]);
+  return { ...(record?.run === run ? record : {}), retry: () => { setRecord(undefined); setAttempt(value => value + 1); } };
 }
 
 const subscribeContribution = (listener: () => void) => moonsContributor().subscribe(listener);
@@ -167,7 +193,9 @@ function TargetDetail({ id, run }: { id: string; run?: string }) {
   const measuredEvents = (selected ? [selected] : detail.data?.results.filter(item => item.stage === "measure"))?.flatMap(item => item.result.measurement?.events ?? []) ?? [];
   const events = measuredEvents.length ? measuredEvents : timingEvents;
   const shadows = ((selected ? [selected] : detail.data?.results.filter(item => item.stage === "measure"))?.flatMap(item => item.result.shadows?.peaks ?? []) ?? []).sort((a, b) => b.formal_snr - a.formal_snr).slice(0, 8);
-  const curves = displayed?.result.review_curves?.events ?? [];
+  const recovered = useRecoveredCurves(displayed && !displayed.result.review_curves?.events.length ? displayed.id : null);
+  const review = displayed?.result.review_curves?.events.length ? displayed.result.review_curves : recovered.data?.review_curves;
+  const curves = review?.events ?? [];
   const curve = curves[Math.min(eventIndex, curves.length - 1)];
   const displayedId = displayed?.id;
   useEffect(() => {
@@ -185,7 +213,7 @@ function TargetDetail({ id, run }: { id: string; run?: string }) {
     finally { setRequesting(false); }
   }
   function download() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(detail.data, null, 2)], { type: "application/json" }));
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ ...detail.data, ...(recovered.data ? { recovered_display: { run: displayedId, ...recovered.data } } : {}) }, null, 2)], { type: "application/json" }));
     const anchor = document.createElement("a"); anchor.href = url; anchor.download = `exomoons-${target!.name.replace(/[^a-z0-9-]/gi, "-")}.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   return <section className={styles.detail}>
@@ -205,8 +233,8 @@ function TargetDetail({ id, run }: { id: string; run?: string }) {
         <div><span>Reserved transits</span><strong>{fit.held_out?.state === "evaluated" ? (fit.held_out.delta_chi2 ?? 0) > 0 ? "Improved" : "Not improved" : "Too few events"}</strong><small>{moonNumber(fit.held_out_cycles?.length, 0)} events reserved from orbital fitting</small></div>
         <div><span>Independent search ΔBIC</span><strong>{moonNumber(target.assessment.independent_score, 1)}</strong><small>{target.assessment.independent_score === undefined || target.assessment.independent_score === null ? "Prediction check pending or not passed" : "Prediction check passed; aliases may remain"}</small></div>
       </div><p className={styles.small}>{fit.convergence?.converged ? "Optimiser converged; other orbital aliases may remain." : "Search incomplete; exomoons remain possible."}</p></section>}
-      {curve && <section id="light-curves" className={styles.evidenceSection}><div className={styles.sectionHead}><div><h3>Light curves</h3><p>{curve.held_out ? "Reserved prediction test." : "Used for fitting."}</p></div><label className={styles.filter}>Transit<select aria-label="Transit" value={Math.min(eventIndex, curves.length - 1)} onChange={event => setEventIndex(Number(event.target.value))}>{curves.map((item, index) => <option key={`${item.sector}-${item.cycle}`} value={index}>Sector {item.sector} · orbit {item.cycle}{item.held_out ? " · reserved" : ""}</option>)}</select></label></div><CurvePlot curve={curve} /><p className={styles.small}>{displayed?.result.review_curves?.scope} {displayed?.result.review_curves?.sampled_events ? `${curves.length} of ${displayed.result.review_curves.available_events} events are plotted here.` : ""}</p></section>}
-      {!curve && selected && <p id="light-curves" className={styles.empty}>Light curve unavailable. Timing measurements are below.</p>}
+      {curve && <section id="light-curves" className={styles.evidenceSection}><div className={styles.sectionHead}><div><h3>Light curves</h3><p>{curve.has_fit === false ? curve.reason : curve.held_out ? "Reserved prediction test." : "Observed flux and transit fit."}</p></div><label className={styles.filter}>Transit<select aria-label="Transit" value={Math.min(eventIndex, curves.length - 1)} onChange={event => setEventIndex(Number(event.target.value))}>{curves.map((item, index) => <option key={`${item.sector}-${item.cycle}`} value={index}>Sector {item.sector} · orbit {item.cycle}{item.held_out ? " · reserved" : ""}{item.quality === "flagged" ? " · flagged" : ""}</option>)}</select></label></div><CurvePlot curve={curve} />{curve.flags?.length ? <p className={styles.small}>Flagged: {curve.flags.join(" ")}</p> : null}<p className={styles.small}>{review?.scope} {review?.sampled_events ? `${curves.length} of ${review.available_events} events are plotted here.` : ""}</p></section>}
+      {!curve && displayed && <div id="light-curves" className={styles.evidenceSection}><h3>Light curves</h3>{recovered.error ? <ErrorNote error={recovered.error} retry={recovered.retry} /> : recovered.data?.state === "ready" ? <p>{review?.scope}</p> : <p role="status"><LoaderCircle className="spin" size={16} /> Loading TESS light curve…</p>}</div>}
       <section id="transits" className={styles.evidenceSection}><h3>Individual transits</h3><p className={styles.small}>Timing and duration changes alone cannot establish an exomoon.</p>
         {events.length ? <><TimingPlot events={timingEvents.length ? timingEvents : events} reference={!indicators && sectorPlanet ? "sector planet ephemeris" : "best linear ephemeris"} />{indicators && <p className={styles.small}>{indicators.usable_event_count} transits compared · {indicators.excluded_event_count} flagged or duplicate measurements excluded.</p>}<div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Orbit / sector</th><th>Midpoint, BTJD</th><th>Timing uncertainty</th><th>Duration</th><th>Depth</th><th>Quality</th></tr></thead><tbody>{events.slice(0, eventLimit).map((event, index) => <tr key={`${event.sector}-${event.cycle}-${index}`}><td>{event.cycle} / {event.sector}</td><td>{moonNumber(event.midpoint_btjd, 7)}</td><td>± {moonNumber(event.midpoint_error_seconds, 2)} s</td><td>{moonNumber(event.duration_hours, 3)} h<small>± {moonNumber(event.duration_error_hours, 4)} h</small></td><td>{moonNumber(event.depth_ppm, 0)} ppm<small>± {moonNumber(event.depth_error_ppm, 0)} ppm</small></td><td><span>{event.state === "measured" ? "Measured" : "Needs review"}</span>{event.flags?.length ? <small>{event.flags.join(" ")}</small> : event.reason ? <small>{event.reason}</small> : null}</td></tr>)}</tbody></table></div>{events.length > eventLimit && <button className="text-button" onClick={() => setEventLimit(value => value + 50)}>Show more transits ({events.length - eventLimit} remaining)</button>}</> : <div className={styles.empty}>No transit measurements yet.</div>}
       </section>

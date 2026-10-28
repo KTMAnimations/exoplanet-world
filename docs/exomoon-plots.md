@@ -22,8 +22,44 @@ No additional smoothing, filtering, detrending or fitting occurs in the viewer.
 Stored display bins are labelled as such; original cadence fits remain unchanged.
 Timing plots preserve the recorded offsets and uncertainties and identify the
 reference ephemeris, including the sector-ephemeris fallback for older results.
+Flagged measurements are excluded from the default timing plot, with an explicit
+checkbox to include them. Their complete uncertainties and quality reasons stay
+in the measurement table. The axis always includes every displayed uncertainty;
+it never clips a poor fit to make the plot look more precise.
 
 Plots support pan, box/wheel zoom, hover, reset, PNG export and CSV export with
 explicit units. Polling unchanged results preserves zoom; changing transit
 disposes the old Bokeh document. Existing measurement tables and evidence export
 remain available alongside the canvas plots.
+
+Older measurement results may predate saved plot arrays. Opening one requests
+`GET /api/moons/runs/{run}/curves`; a 202 response displays loading and is polled
+until ready. Archive errors offer an explicit retry. Recovery uses the original
+task's product and companion catalogue, verifies the original FITS checksum and
+decoder, evaluates the saved transit/baseline parameters, and checks that each
+window has exactly the saved cadence count. No optimizer or survey task runs.
+Accepted results and contribution credits remain unchanged. Recovered displays
+are identified separately in the evidence export, with source checksum/version.
+Unfitted windows show observed flux and the recorded failure reason, without a
+model or residual panel.
+
+Derived JSON artifacts share the existing bounded input cache and its TTL,
+eviction, file integrity, reservation and transfer-pin rules. Two recoveries may
+run concurrently; there is no unbounded queue. Cache reservations prevent repeat
+work across concurrent viewers. Evicted plots can be regenerated from MAST;
+observations and accepted results are never deleted by this path.
+
+Regression checks:
+
+```sh
+runtime/discovery-science-venv/bin/python scripts/test-moons-plot-recovery.py
+runtime/discovery-science-venv/bin/python scripts/test-moons-api.py
+node --experimental-strip-types --test scripts/test-moons-plots.mjs
+runtime/discovery-science-venv/bin/python scripts/test-moons-plots-ui.py
+MOONS_UI_URL=https://exoplanet.world runtime/discovery-science-venv/bin/python scripts/test-moons-legacy-ui.py
+```
+
+The last check reads the actual five legacy HD 219134 c runs in Chrome, including
+6925558e (sector 84), switches all four transits, checks quality filtering and
+PNG/CSV exports, and checks the 390-pixel phone layout. It does not contribute
+compute or publish results. Browser output lives in `output/playwright/moons-recovery`.

@@ -95,10 +95,39 @@ async def main():
             response=await page.request.get(BASE+'/api/plots/bokeh/3.4.1/'+name)
             assert response.ok and hashlib.sha256(await response.body()).hexdigest()==checksum
         assert (await page.request.get(BASE+'/api/plots/bokeh/3.4.1/not-allowed.js')).status==404
+        # Legacy loading must be retryable, then stop polling once recovered.
+        recovered=data['results'][0]['result'].pop('review_curves')
+        calls=[]
+        async def recovery(route):
+            calls.append(1)
+            if len(calls)==1:await route.fulfill(status=503,json={'error':'Archive temporarily unavailable.'})
+            elif len(calls)==2:await route.fulfill(status=202,json={'state':'preparing','retry_after':2})
+            else:await route.fulfill(json={'state':'ready','review_curves':recovered})
+        await page.route('**/api/moons/runs/'+RUN+'/curves',recovery)
+        await page.reload()
+        await page.get_by_text('Archive temporarily unavailable.',exact=True).wait_for()
+        await page.locator('#light-curves').get_by_role('button',name='Retry',exact=True).click()
+        await page.get_by_text('Loading TESS light curve…',exact=True).wait_for()
+        await page.locator('#light-curves [data-plot-ready=true]').wait_for()
+        assert len(calls)==3
+        # No-fit data must produce an observed-flux plot, no invented residuals.
+        nofit=recovered['events'][0].copy()
+        nofit.update(has_fit=False,has_moon=False,reason='Too few uncontaminated cadences.')
+        nofit['points']=[[r[0],r[1],None,None,r[4],r[5]] for r in nofit['points']]
+        recovered['events']=[nofit]
+        await page.reload();await page.locator('#light-curves [data-plot-ready=true]').wait_for()
+        assert len(await page.evaluate(read))==1
+        assert await page.get_by_text('Too few uncontaminated cadences.',exact=True).count()==1
+        async with page.expect_download() as download:
+            await page.locator('#light-curves').get_by_role('button',name='CSV',exact=True).click()
+        await (await download.value).save_as(output/'observations.csv')
+        csv=(output/'observations.csv').read_text()
+        assert 'model' not in csv and 'residual' not in csv and 'NaN' not in csv
         assert not errors,errors
         assert not any('/contribute/poll' in url for url in requests)
         report={'bokeh':'3.4.1','linked_zoom':True,'poll_preserves_zoom':True,'model_and_residual_toggle':True,
-            'png_csv_exports':True,'transit_switch_disposes_plot':True,'mobile_overflow':False,'browser_errors':errors}
+            'png_csv_exports':True,'transit_switch_disposes_plot':True,'mobile_overflow':False,'browser_errors':errors,
+            'legacy_retry_and_loading':True,'unfitted_observations':True}
         (output/'validation.json').write_text(json.dumps(report,indent=2));print(json.dumps(report),flush=True)
         await browser.close()
 

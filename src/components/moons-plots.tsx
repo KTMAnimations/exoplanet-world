@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, Move, RotateCcw, ZoomIn } from "lucide-react";
 import { loadBokeh, disposeBokeh, type BokehFigure, type BokehLibrary, type BokehModel, type BokehView } from "@/lib/bokeh-client";
-import { timingPlotCsv, timingPlotData, transitPlotCsv, transitPlotData } from "@/lib/moons-plot-data";
+import { timingPlotCsv, timingPlotData, timingQuality, transitPlotCsv, transitPlotData } from "@/lib/moons-plot-data";
 import type { MoonEvent, MoonReviewCurve } from "@/lib/moons";
 import styles from "./moons-plots.module.css";
 
@@ -42,15 +42,17 @@ async function draw(B: BokehLibrary, host: HTMLElement, spec: Spec): Promise<Con
   const range = new B.Range1d({ start: Math.min(...data.hours), end: Math.max(...data.hours) });
   const main = figure(B, 340, `Sector ${curve.sector} · orbit ${curve.cycle}${curve.held_out ? " · held out" : ""}`, "Normalized flux", range);
   main.yaxis.formatter = new B.NumeralTickFormatter({ format: "0.0000" });
-  main.xaxis.visible = false;
+  main.xaxis.visible = curve.has_fit === false;
+  main.xaxis.axis_label = "Hours from predicted transit centre";
   main.segment({ field: "hours" }, { field: "lower" }, { field: "hours" }, { field: "upper" }, { source, line_color: observation, line_alpha: .22, line_width: 1 });
   const points = main.scatter({ field: "hours" }, { field: "flux" }, { source, marker: "circle", size: 4.5, fill_color: observation, fill_alpha: .65, line_color: null, legend_label: "TESS" });
-  main.line({ field: "hours" }, { field: "planet" }, { source, line_color: planetColor, line_width: 2.2, legend_label: curve.has_moon === false ? "Transit fit" : "Planet" });
+  if (curve.has_fit !== false) main.line({ field: "hours" }, { field: "planet" }, { source, line_color: planetColor, line_width: 2.2, legend_label: curve.has_moon === false ? "Transit fit" : "Planet" });
   const moon = curve.has_moon === false ? undefined : main.line({ field: "hours" }, { field: "moon" }, { source, line_color: moonColor, line_width: 2.2, legend_label: "Planet + exomoon" });
   Object.assign(main.legend, { location: "center", orientation: "horizontal", label_text_font_size: "11px", border_line_alpha: 0,
     glyph_width: 16, label_standoff: 4, spacing: 8, padding: 4, margin: 0 });
   const legend = main.legend; main.remove_layout(legend); main.add_layout(legend, "above");
   main.add_tools(new B.HoverTool({ renderers: [points], tooltips: [["BTJD", "@time{0.0000000}"], ["From transit", "@hours{0.000} h"], ["Normalized flux", "@flux{0.000000}"], ["1σ uncertainty", "@error{0.000000}"], ["Cadences in bin", "@cadences"]] }));
+  if (curve.has_fit === false) return { view: await B.Plotting.show(main, host), plots: [main] };
   const residual = figure(B, 190, "", "Residual (ppm)", range);
   residual.xaxis.axis_label = "Hours from transit centre";
   residual.add_layout(new B.Span({ location: 0, dimension: "width", line_color: "#84919d", line_dash: "dashed", line_width: 1 }));
@@ -134,6 +136,11 @@ export function CurvePlot({ curve }: { curve: MoonReviewCurve }) {
 }
 
 export function TimingPlot({ events, reference = "best linear ephemeris" }: { events: MoonEvent[]; reference?: string }) {
-  if (timingPlotData(events).cycle.length < 3) return <p className={styles.empty}>Requires three usable transits.</p>;
-  return <ScientificPlot spec={{ kind: "timing", events, reference }} label={`Transit timing offsets from the ${reference}, with one-sigma uncertainties`} filename="exomoon-transit-timing" />;
+  const [showFlagged, setShowFlagged] = useState(false);
+  const flagged = events.filter(event => event.state !== "measured" && Number.isFinite(event.timing_residual_seconds)).length;
+  const plotted = timingQuality(events, showFlagged);
+  return <div>
+    {flagged > 0 && <label className={styles.quality}><input type="checkbox" checked={showFlagged} onChange={event => setShowFlagged(event.target.checked)} />Show flagged measurements ({flagged})</label>}
+    {timingPlotData(plotted).cycle.length > 0 ? <ScientificPlot spec={{ kind: "timing", events: plotted, reference }} label={`Transit timing offsets from the ${reference}, with one-sigma uncertainties`} filename="exomoon-transit-timing" /> : <p className={styles.empty}>No unflagged timing measurements.</p>}
+  </div>;
 }

@@ -139,6 +139,14 @@ def router(manager,authorize):
     def runs(search:str='',offset:int=0,limit:int=30):
         return call(lambda:manager.store.completed_runs(search=search,offset=offset,limit=limit))
 
+    @api.get('/runs/{run}/curves')
+    def curves(run:str,response:Response):
+        result=call(lambda:manager.plots.request(key(run)))
+        if result['state']=='preparing':
+            response.status_code=202
+            response.headers['Retry-After']='2'
+        return result
+
     @api.post('/targets/{target}/prioritize')
     def prioritize(target:str):
         call(lambda:manager.request_target(key(target)))
