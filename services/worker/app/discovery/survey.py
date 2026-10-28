@@ -513,6 +513,8 @@ def advance(manager):
             queued = ledger.job_count(active=True)
             if queued >= max(12, (manager.worker_count + remote_slots) * 4):
                 continue
+            # The places manager.create keeps for new stars when no computer is connected.
+            reserve = not remote_slots and ledger.fresh_search_count() < manager.worker_count
             try:
                 check_capacity()
             except CapacityError as exc:
@@ -528,7 +530,7 @@ def advance(manager):
             # Waiting local-only detail rebuilds must not veto the bounded
             # server review/follow-up slots. The hard queue/storage limits above
             # still apply; the smaller backlog limit throttles fresh searches.
-            if queued >= max(4, (manager.worker_count + remote_slots) * 2) and not refill_local:
+            if queued >= max(4, (manager.worker_count + remote_slots) * 2) and not refill_local and not reserve:
                 atomic_json(path, state)  # Advance the fair turn even while searches wait.
                 continue
             if _retry_transient(manager, state, path):

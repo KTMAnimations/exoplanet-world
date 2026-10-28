@@ -236,8 +236,12 @@ class DiscoveryManager:
             queue_limit = max(12, (self.worker_count + remote_slots) * 4)
             # Keep a bounded ready supply for computers while server-only stages
             # wait on foreground reductions. Existing initial jobs use the reserve.
-            if remote_slots and not local_search(request):
-                queue_limit -= max(0, remote_slots * 2 - local_search_count())
+            # Without a computer, new stars keep one place per server worker inside
+            # the cap: a follow-up backlog that took every place stopped the survey
+            # for over a day.
+            if not local_search(request):
+                queue_limit -= (max(0, remote_slots * 2 - local_search_count()) if remote_slots
+                                else max(0, self.worker_count - ledger.fresh_search_count()))
             # Investigations are admitted one at a time by their own scheduler.
             if ledger.job_count(active=True) >= queue_limit and not request.get('cache_rebuild_of') and request.get('operation') != 'investigate':
                 raise QueueFull("The discovery queue is full. Try again shortly.")

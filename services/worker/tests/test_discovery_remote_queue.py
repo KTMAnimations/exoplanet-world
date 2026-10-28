@@ -55,12 +55,14 @@ class RemoteQueueTests(unittest.TestCase):
         state.update(pending=[{'tic': str(target), 'sector': 1} for target in range(2000, 2008)], schedule_turn=1)
         atomic_json(survey.directory(SHARED_OWNER) / 'survey.json', state)
 
-    def test_no_helper_retains_original_total_queue_limit(self):
-        jobs = [self.create() for _ in range(12)]
-        for initial in (True, False):
-            with self.assertRaises(QueueFull): self.create(initial)
+    def test_no_helper_keeps_a_place_per_worker_for_new_stars_inside_the_total_queue_limit(self):
+        stages = [self.create() for _ in range(10)]
+        with self.assertRaises(QueueFull): self.create()
+        initial = [self.create(True) for _ in range(2)]
+        for kind in (True, False):
+            with self.assertRaises(QueueFull): self.create(kind)
         self.assertEqual(ledger.job_count(active=True), 12)
-        self.assertEqual({row['id'] for row in ledger.jobs()}, {job['id'] for job in jobs})
+        self.assertEqual({row['id'] for row in ledger.jobs()}, {job['id'] for job in stages + initial})
 
     def test_initial_headroom_stays_inside_hard_cap_and_cannot_be_borrowed_by_other_work(self):
         self.helper()
@@ -141,14 +143,16 @@ class RemoteQueueTests(unittest.TestCase):
         remote.control(self.owner, self.device, False)
         self.complete(stages[0])
         self.complete(stages[1])
+        self.complete(stages[2])  # without a computer, a second worker's new-star place stays free
         self.manager.drain_stages()
         self.manager.drain_stages()
         self.assertEqual(ledger.pending_stages(), [])
         self.assertEqual(len(ledger.jobs(parent=parent['id'], operation='followup')), 1)
-        self.assertEqual(ledger.job_count(active=True), 12)
+        self.assertEqual(ledger.job_count(active=True), 11, 'The second worker keeps its new-star place')
 
     def test_preexisting_full_queue_waits_without_exceeding_bound_or_storage_backoff(self):
-        stages = [self.create() for _ in range(12)]
+        with patch('app.discovery.ledger.fresh_search_count', return_value=2):  # filled before new stars kept places
+            stages = [self.create() for _ in range(12)]
         self.helper(slots=1)  # Existing hard cap remains twelve.
         self.pending_targets()
         survey.advance(self.manager)

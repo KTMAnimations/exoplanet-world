@@ -318,6 +318,11 @@ were all screened out expire first, then the least recently used. Until 27 Oct t
 was a fixed 2 GiB for 24 hours: follow-up stages then rebuilt 275 searches 427 times in
 12 hours, which filled the queue and kept the survey from starting new stars.
 
+With no computer connected, follow-up stages may fill the queue's 12 places only up to
+one place per server worker; those stay for new stars (`manager.create`,
+`ledger.fresh_search_count`). Until 27 Oct, 450 waiting follow-up requests kept all 12
+places full and the survey started no new star for 25 hours.
+
 Details rebuilds (`cache_rebuild_of`, `local_only`) prefer paired computers. If none
 claims one within `LOCAL_GRACE_SECONDS` (15 min), the server runs it. Without this,
 eight rebuilds queued on 26 Oct never ran, which stalled the survey and 523 automatic

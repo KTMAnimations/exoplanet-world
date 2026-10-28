@@ -12,7 +12,7 @@ from uuid import uuid4
 from app.discovery import ledger, survey, limits
 from app.discovery.archive import atomic_json, root
 from app.discovery.execution import WorkerPool
-from app.discovery.manager import DiscoveryManager, SHARED_OWNER
+from app.discovery.manager import DiscoveryManager, QueueFull, SHARED_OWNER
 
 
 class SchedulerTests(unittest.TestCase):
@@ -57,6 +57,26 @@ class SchedulerTests(unittest.TestCase):
                 patch('app.discovery.background_followup.schedule') as follow:
             survey.advance(self.manager)
         review.assert_not_called(); follow.assert_not_called()
+
+    def test_new_stars_keep_a_place_while_follow_up_work_fills_the_queue(self):
+        self.manager.worker_count = 1
+        parent = self.job(state='complete')
+        stages = [self.job(operation='source', tic=str(2000+i), parent_job=parent['id']) for i in range(11)]
+        state = survey.shared_state(); state.update(pending=[{'tic': '456', 'sector': 1}, {'tic': '457', 'sector': 1}])
+        atomic_json(survey.directory(SHARED_OWNER) / 'survey.json', state)
+        def advance():
+            with patch('app.discovery.remote.capacity', return_value=0), patch('app.discovery.survey.observations') as network, \
+                    patch('app.discovery.recheck.schedule', return_value=False), patch('app.discovery.background_followup.schedule', return_value=False):
+                survey.advance(self.manager)
+            network.assert_not_called()
+        advance()
+        self.assertEqual([row['data']['targets'] for row in ledger.jobs(operation='search', state='queued')], [['456']],
+                         'Follow-up work holds 11 of 12 places; the last is kept for a new star')
+        advance()
+        self.assertEqual(len(ledger.jobs(operation='search', state='queued')), 1, 'One place per worker, inside the cap of 12')
+        self.assertEqual(ledger.job_count(active=True), 12)
+        with self.assertRaises(QueueFull):
+            self.manager.create(SHARED_OWNER, {**stages[0], 'id': None, 'targets': ['3000'], 'state': None})
 
     def test_search_backpressure_preserves_the_next_maintenance_turn(self):
         self.manager.worker_count = 1

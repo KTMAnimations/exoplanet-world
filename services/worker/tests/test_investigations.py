@@ -698,7 +698,7 @@ class InvestigationTests(unittest.TestCase):
         os.utime(inv.path_for(self.a, automatic['id']), (1, 1))  # Older, so first by age alone.
         requested = inv.create(self.manager, self.a, self.seed(shared=False)['id'], '123', 1)
         for target in range(max(12, self.manager.worker_count * 4)):
-            self.manager.create(SHARED_OWNER, {'targets': [str(1000 + target)], 'shared': True})
+            self.manager.create(SHARED_OWNER, {'targets': [str(1000 + target)], 'shared': True, 'survey': True})
         survey.control(self.manager, self.a, 'start')
         self.assertTrue(inv.maintain(self.manager))
         self.assertEqual(inv.read(self.a, requested['id'])['attempts'], 1)

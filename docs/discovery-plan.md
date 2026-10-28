@@ -319,3 +319,8 @@ candidate timing.
   the same searches again and again (427 rebuilds of 275 searches in 12 hours), so no new
   star was searched for 12 hours. It now keeps details 7 days within a quarter of the
   evidence budget (10 GiB in production) and expires screened-out searches first.
+- New stars keep queue places (27 Oct, late): with 450 follow-up requests waiting, follow-up
+  work held all 12 queue places and no new star was searched for 25 hours. Without a
+  connected computer, follow-up work now fills 12 minus one place per server worker; the
+  cap stays 12. Guide example plots stay at least 260px wide (one a row beside the review),
+  and tab bars wrap instead of running off phone screens.

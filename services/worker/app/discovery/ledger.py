@@ -363,6 +363,14 @@ def job_count(owner=None, active=False, manual=False, since=None):
         return db.execute('SELECT COUNT(*) FROM jobs' + (' WHERE ' + ' AND '.join(clauses) if clauses else ''), args).fetchone()[0]
 
 
+def fresh_search_count():
+    """Active shared survey searches of new stars: not follow-up stages or detail rebuilds."""
+    with connection() as db:
+        return db.execute("SELECT COUNT(*) FROM jobs WHERE shared=1 AND operation='search' AND parent IS NULL "
+            "AND state IN ('queued','running','paused') AND json_extract(payload,'$.survey')=1 "
+            "AND json_extract(payload,'$.cache_rebuild_of') IS NULL").fetchone()[0]
+
+
 def descendant_jobs(parent, limit=100):
     """Bounded indexed traversal keeps root views aware of later pipeline stages."""
     with connection() as db:
