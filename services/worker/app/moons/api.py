@@ -7,7 +7,7 @@ import time
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter,Depends,HTTPException,Request,Response
+from fastapi import APIRouter,Depends,HTTPException,Request,Response,Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel,ConfigDict,Field
 
@@ -140,8 +140,8 @@ def router(manager,authorize):
         return call(lambda:manager.store.completed_runs(search=search,offset=offset,limit=limit))
 
     @api.get('/runs/{run}/curves')
-    def curves(run:str,response:Response):
-        result=call(lambda:manager.plots.request(key(run)))
+    def curves(run:str,response:Response,cycle:int|None=Query(default=None,ge=-10_000_000,le=10_000_000)):
+        result=call(lambda:manager.plots.request(key(run),cycle))
         if result['state']=='preparing':
             response.status_code=202
             response.headers['Retry-After']='2'

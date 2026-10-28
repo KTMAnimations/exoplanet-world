@@ -49,3 +49,36 @@ test("unfitted observations remain visible without invented models or residuals"
   assert.ok(!csv.includes("model")); assert.ok(!csv.includes("residual")); assert.ok(!csv.includes("NaN"));
   assert.ok(csv.includes("0.99"));
 });
+
+test("all-sector timing aligns independent run orbit numbers to one ephemeris", async () => {
+  const { moonTimeline } = await import("../src/lib/moons-plot-data.ts");
+  const result = (id, sector, epoch) => ({ id, stage: "measure", result: { measurement: {
+    planet: { epoch, period: 10 }, events: [0, 1, 2].map((cycle, i) => ({ cycle, sector, state: "measured",
+      midpoint_btjd: epoch + cycle * 10 + [0, 40, -40][i] / 86400, midpoint_error_seconds: 5 })) } } });
+  const rows = [result("a", 1, 100), result("b", 2, 200)];
+  const saved = structuredClone(rows);
+  const timeline = moonTimeline(rows, 10);
+  assert.equal(timeline.events.length, 6); assert.equal(timeline.sectors, 2);
+  assert.deepEqual(timeline.events.map(e => e.epoch_number), [0, 1, 2, 10, 11, 12]);
+  assert.equal(timeline.ephemeris.fitted_transits, 6);
+  assert.ok(Math.abs(timeline.events.reduce((s, e) => s + e.timing_residual_seconds, 0)) < 1e-6);
+  assert.ok(Math.abs(timeline.events.reduce((s, e) => s + e.timing_residual_seconds * (e.epoch_number - timeline.ephemeris.pivot_epoch), 0)) < 1e-5);
+  assert.ok(Math.max(...timeline.events.map(e => Math.abs(e.timing_residual_seconds))) > 30);
+  assert.deepEqual(rows, saved);
+  const repeated = result("c", 3, 100);
+  repeated.result.measurement.events.forEach(e => { e.state = "flagged"; e.midpoint_error_seconds = .01; });
+  const merged = moonTimeline([...rows, repeated], 10);
+  assert.equal(merged.duplicates, 3); assert.equal(merged.events.length, 6);
+  assert.ok(merged.events.every(e => e.run !== "c"));
+  assert.deepEqual(merged.ephemeris, timeline.ephemeris);
+});
+
+test("unfitted transits remain browsable and do not invent timing offsets", async () => {
+  const { moonTimeline } = await import("../src/lib/moons-plot-data.ts");
+  const result = { id: "a", stage: "measure", result: { measurement: { planet: { epoch: 100, period: 10 },
+    events: [{ cycle: 0, sector: 1, state: "insufficient-data" }, { cycle: 1, sector: 1, state: "measured", midpoint_btjd: 110, midpoint_error_seconds: 5 }] } } };
+  const timeline = moonTimeline([result], 10);
+  assert.equal(timeline.events.length, 2); assert.equal(timeline.events[0].time_btjd, 100);
+  assert.equal(timeline.ephemeris, undefined);
+  assert.ok(timeline.events.every(e => e.timing_residual_seconds === undefined));
+});

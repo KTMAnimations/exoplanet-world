@@ -1,6 +1,7 @@
 type Properties = Record<string, unknown>;
 export type BokehModel = { id: string; type: string; document?: { clear(): void }; visible: boolean };
-export type BokehSource = BokehModel & { data: Record<string, number[]> };
+export type BokehSource = BokehModel & { data: Record<string, number[] | string[]>;
+  selected: { indices: number[]; properties: { indices: { change: { connect(callback: () => void): void } } } } };
 export type BokehFigure = BokehModel & {
   x_range: BokehModel; toolbar: Properties; xaxis: Properties; yaxis: Properties; grid: Properties; legend: BokehModel & Properties;
   title: { text: string }; reset: { emit(): void };
@@ -14,7 +15,7 @@ type Constructor<T = BokehModel> = new (properties: Properties) => T;
 export type BokehLibrary = {
   version: string; documents: { clear(): void }[];
   ColumnDataSource: Constructor<BokehSource>; Range1d: Constructor; Span: Constructor;
-  HoverTool: Constructor; NumeralTickFormatter: Constructor; BasicTicker: Constructor;
+  HoverTool: Constructor; TapTool: Constructor; NumeralTickFormatter: Constructor; BasicTicker: Constructor;
   Plotting: { figure(options: Properties): BokehFigure; gridplot(figures: BokehFigure[][], options: Properties): BokehModel;
     show(model: BokehModel, element: HTMLElement): Promise<BokehView> };
 };

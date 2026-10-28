@@ -40,7 +40,12 @@ class MoonsAPI(unittest.TestCase):
             self.assertEqual(response.status_code,202)
             self.assertEqual(response.headers['retry-after'],'2')
             self.assertIn('no-store',response.headers['cache-control'])
-            request.assert_called_once_with('a'*64)
+            request.assert_called_once_with('a'*64,None)
+        with patch.object(self.manager.plots,'request',return_value={'state':'ready','review_curves':{'events':[]}}) as request:
+            self.assertEqual(self.client.get(endpoint+'?cycle=460',headers=self.headers).status_code,200)
+            request.assert_called_once_with('a'*64,460)
+        self.assertEqual(self.client.get(endpoint+'?cycle=invalid',headers=self.headers).status_code,422)
+        self.assertEqual(self.client.get(endpoint+'?cycle=10000001',headers=self.headers).status_code,422)
         self.assertEqual(self.client.post(endpoint,headers=self.headers).status_code,405)
         self.assertEqual(self.client.get('/moons/runs/invalid/curves',headers=self.headers).status_code,422)
 

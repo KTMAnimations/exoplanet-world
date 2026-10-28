@@ -20,8 +20,9 @@ stored model predictions. The lower panel shares its time axis and shows
 Selecting the exomoon model updates both the curve and the residual reference.
 No additional smoothing, filtering, detrending or fitting occurs in the viewer.
 Stored display bins are labelled as such; original cadence fits remain unchanged.
-Timing plots preserve the recorded offsets and uncertainties and identify the
-reference ephemeris, including the sector-ephemeris fallback for older results.
+Timing plots use the recorded midpoints and uncertainties and identify their
+reference ephemeris. Measurement histories use the shared ephemeris below;
+standalone orbital results retain their saved timing reference.
 Flagged measurements are excluded from the default timing plot, with an explicit
 checkbox to include them. Their complete uncertainties and quality reasons stay
 in the measurement table. The axis always includes every displayed uncertainty;
@@ -49,6 +50,33 @@ run concurrently; there is no unbounded queue. Cache reservations prevent repeat
 work across concurrent viewers. Evicted plots can be regenerated from MAST;
 observations and accepted results are never deleted by this path.
 
+## Browsing a planet's full transit history
+
+The light-curve selector and previous/next buttons span all completed measurement
+runs for the planet. The selector counts observed transits (for example, 13 of
+16); the orbit number in the plot is the original run's ephemeris index, not a
+count of recorded observations. Selecting a timing point opens its light curve;
+changing the displayed transit highlights its timing point without discarding
+the timeline's zoom. Curves load only for the selected run/transit. Small sectors
+share one cached artifact; `?cycle=` can recover an event omitted from a larger
+run's 24-event saved preview.
+
+The lower plot shows observed minus calculated midpoint (seconds) against the
+absolute observed midpoint (BTJD), with the full gaps between sectors. A single
+linear ephemeris is fitted by inverse-variance weighting to at least three
+unflagged midpoints across the planet's completed sectors. Epoch indices are
+aligned from absolute time using the catalogue period, so independent run-local
+orbit numbers cannot collide. Duplicate measurements of one transit contribute
+once, preferring an unflagged midpoint and then the smaller reported uncertainty.
+The evidence export includes this derived timing view separately from accepted
+results. This is a display of timing residuals, not a periodicity significance or
+an exomoon detection; no sinusoid is invented or interpolated through data gaps.
+
+The observed-minus-calculated approach follows standard
+[transit timing analysis](https://arxiv.org/abs/0909.1564). On the 15 unflagged
+HD 219134 c transits, the viewer's fit and the existing scientific pipeline's
+shared ephemeris agree in residuals to better than 0.00001 seconds.
+
 Regression checks:
 
 ```sh
@@ -60,6 +88,7 @@ MOONS_UI_URL=https://exoplanet.world runtime/discovery-science-venv/bin/python s
 ```
 
 The last check reads the actual five legacy HD 219134 c runs in Chrome, including
-6925558e (sector 84), switches all four transits, checks quality filtering and
-PNG/CSV exports, and checks the 390-pixel phone layout. It does not contribute
+6925558e (sector 84), browses all 16 transits, clicks a timing point to open its
+light curve, checks previous/next, quality filtering and PNG/CSV exports, and
+checks the 390-pixel phone layout. It does not contribute
 compute or publish results. Browser output lives in `output/playwright/moons-recovery`.

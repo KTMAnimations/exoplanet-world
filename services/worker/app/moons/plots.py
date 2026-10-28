@@ -9,11 +9,15 @@ from .store import identity, canonical, RESULT_BYTES
 VERSION = 'moons-display-1'
 
 
-def recover(cache, specification, result):
+def recover(cache, specification, result, cycle=None):
     import numpy as np
     from .measurements import load_curve, measurement_curves, windows, transit_duration
 
     measurement = result['measurement']
+    if cycle is not None:
+        measurement = {**measurement, 'events': [event for event in measurement['events'] if event['cycle'] == cycle]}
+        if not measurement['events']:
+            raise KeyError(cycle)
     products = specification['configuration']['products']
     item = next(item for item in products if item['input'] in result['inputs'])
     saved = measurement['input']
@@ -41,6 +45,8 @@ def recover(cache, specification, result):
     planet = measurement.get('planet')
     if not review['events'] and planet:
         for window in windows(curve, planet, transit_duration(planet), companions=companions, target_id=measurement['target']):
+            if cycle is not None and window['cycle'] != cycle:
+                continue
             if len(review['events']) >= 24:
                 break
             keep = ~window['overlap']
@@ -79,17 +85,28 @@ class Plots:
     def close(self):
         self.executor.shutdown(wait=False, cancel_futures=True)
 
-    def request(self, run):
+    def request(self, run, cycle=None):
         task = self.store.task(run)
         result = self.store.result(run)
         if task['state'] != 'complete' or not result:
             raise KeyError(run)
-        if result.get('review_curves', {}).get('events'):
-            return {'state': 'ready', 'review_curves': result['review_curves']}
+        saved = result.get('review_curves', {})
+        available = [event for event in saved.get('events', []) if cycle is None or event['cycle'] == cycle]
+        if available:
+            return {'state': 'ready', 'review_curves': {**saved, 'events': available}}
         if task['stage'] != 'measure' or not result.get('measurement', {}).get('input'):
             return {'state': 'ready', 'review_curves': {'events': [], 'available_events': 0,
                     'scope': result.get('fit', {}).get('reason', 'This run did not produce a light-curve fit.')}}
-        identifier = identity({'display': VERSION, 'run': run, 'result': identity(result)})
+        if cycle is not None and not any(event['cycle'] == cycle for event in result['measurement']['events']):
+            raise KeyError(cycle)
+        # Small sectors fit in one bounded artifact, so next/previous reuses it.
+        # Larger runs can recover any event beyond the saved 24-event preview.
+        events = result['measurement']['events']
+        selected = next((event for event in events if event['cycle'] == cycle), None)
+        needs_observations = selected is not None and selected.get('midpoint_btjd') is None and any(event.get('midpoint_btjd') is not None for event in events)
+        if len(events) <= 24 and not needs_observations:
+            cycle = None
+        identifier = identity({'display': VERSION, 'run': run, 'result': identity(result), **({'cycle': cycle} if cycle is not None else {})})
         waiting = {'state': 'preparing', 'retry_after': 2}
         with self.lock:
             job = self.jobs.get(identifier)
@@ -111,12 +128,12 @@ class Plots:
             reservation = self.cache.reserve(identifier, RESULT_BYTES)
             if reservation['state'] != 'download':
                 return waiting
-            self.jobs[identifier] = self.executor.submit(self._build, reservation, task['specification'], result)
+            self.jobs[identifier] = self.executor.submit(self._build, reservation, task['specification'], result, cycle)
             return waiting
 
-    def _build(self, reservation, specification, result):
+    def _build(self, reservation, specification, result, cycle=None):
         try:
-            artifact = recover(self.cache, specification, result)
+            artifact = recover(self.cache, specification, result, cycle)
             if artifact is None:
                 self.cache.abandon(reservation)
                 return

@@ -8,7 +8,7 @@ import type { MoonEvent, MoonReviewCurve } from "@/lib/moons";
 import styles from "./moons-plots.module.css";
 
 const observation = "#424b57", planetColor = "#0072b2", moonColor = "#d55e00";
-type Controller = { view: BokehView; plots: BokehFigure[]; moon?: (visible: boolean) => void };
+type Controller = { view: BokehView; plots: BokehFigure[]; moon?: (visible: boolean) => void; select?: (key: string) => void };
 type Spec = { kind: "transit"; curve: MoonReviewCurve } | { kind: "timing"; events: MoonEvent[]; reference: string };
 
 function figure(B: BokehLibrary, height: number, title: string, yLabel: string, xRange?: BokehFigure["x_range"]) {
@@ -26,16 +26,27 @@ function figure(B: BokehLibrary, height: number, title: string, yLabel: string, 
   return p;
 }
 
-async function draw(B: BokehLibrary, host: HTMLElement, spec: Spec): Promise<Controller> {
+async function draw(B: BokehLibrary, host: HTMLElement, spec: Spec, onSelect?: (key: string) => void): Promise<Controller> {
   if (spec.kind === "timing") {
     const data = timingPlotData(spec.events), source = new B.ColumnDataSource({ data });
     const p = figure(B, 310, `Reference: ${spec.reference}`, "O − C (seconds)");
-    p.xaxis.axis_label = "Planet orbit number";
+    p.xaxis.axis_label = "Transit midpoint (BTJD)";
     p.add_layout(new B.Span({ location: 0, dimension: "width", line_color: "#84919d", line_dash: "dashed", line_width: 1 }));
-    p.segment({ field: "cycle" }, { field: "lower" }, { field: "cycle" }, { field: "upper" }, { source, line_color: observation, line_alpha: .45 });
-    const points = p.scatter({ field: "cycle" }, { field: "offset" }, { source, marker: "circle", size: 7, fill_color: planetColor, line_color: "white", line_width: 1 });
-    p.add_tools(new B.HoverTool({ renderers: [points], tooltips: [["Orbit", "@cycle"], ["Sector", "@sector"], ["O − C", "@offset{0.00} s"], ["1σ uncertainty", "@error{0.00} s"]] }));
-    return { view: await B.Plotting.show(p, host), plots: [p] };
+    p.segment({ field: "time" }, { field: "lower" }, { field: "time" }, { field: "upper" }, { source, line_color: observation, line_alpha: .45 });
+    const points = p.scatter({ field: "time" }, { field: "offset" }, { source, marker: "circle", size: 8, fill_color: planetColor, line_color: "white", line_width: 1,
+      selection_fill_color: moonColor, selection_line_color: "#8c3500", nonselection_fill_alpha: .7, nonselection_line_alpha: .7 });
+    p.add_tools(new B.HoverTool({ renderers: [points], tooltips: [["Midpoint", "@time{0.0000000} BTJD"], ["Orbit", "@cycle"], ["Sector", "@sector"], ["O − C", "@offset{0.00} s"], ["1σ uncertainty", "@error{0.00} s"], ["Quality", "@quality"]] }));
+    let selecting = false;
+    if (onSelect) {
+      const tap = new B.TapTool({ renderers: [points] }); p.add_tools(tap); p.toolbar.active_tap = tap;
+      source.selected.properties.indices.change.connect(() => {
+        const key = data.key[source.selected.indices[0]];
+        if (!selecting && key) onSelect(key);
+      });
+    }
+    return { view: await B.Plotting.show(p, host), plots: [p], select: key => {
+      selecting = true; const index = data.key.indexOf(key); source.selected.indices = index < 0 ? [] : [index]; selecting = false;
+    } };
   }
   const { curve } = spec, data = transitPlotData(curve);
   const source = new B.ColumnDataSource({ data });
@@ -85,8 +96,10 @@ function selectInteraction(plots: BokehFigure[], mode: "pan" | "zoom") {
   }
 }
 
-function ScientificPlot({ spec, label, filename }: { spec: Spec; label: string; filename: string }) {
+function ScientificPlot({ spec, label, filename, selection, onSelect }: { spec: Spec; label: string; filename: string; selection?: string; onSelect?: (key: string) => void }) {
   const host = useRef<HTMLDivElement>(null), chart = useRef<Controller | null>(null);
+  const selectionRef = useRef(selection), callbackRef = useRef(onSelect);
+  useEffect(() => { callbackRef.current = onSelect; selectionRef.current = selection; chart.current?.select?.(selection ?? ""); }, [selection, onSelect]);
   const [error, setError] = useState(""), [ready, setReady] = useState(false), [attempt, setAttempt] = useState(0);
   const [moonVisible, setMoonVisible] = useState(true);
   const [drag, setDrag] = useState("pan");
@@ -97,12 +110,12 @@ function ScientificPlot({ spec, label, filename }: { spec: Spec; label: string; 
     void (async () => {
       try {
         const B = await loadBokeh(); if (cancelled) return;
-        const controller = await draw(B, container, JSON.parse(encoded));
+        const controller = await draw(B, container, JSON.parse(encoded), key => callbackRef.current?.(key));
         cleanup = () => disposeBokeh(B, controller.view);
         if (cancelled) { cleanup(); return; }
         await controller.view.ready;
         if (cancelled) return;
-        chart.current = controller; setMoonVisible(true); setDrag("pan"); setReady(true); setError("");
+        chart.current = controller; controller.select?.(selectionRef.current ?? ""); setMoonVisible(true); setDrag("pan"); setReady(true); setError("");
       } catch (error) { if (!cancelled) { console.error("Bokeh plot failed", error); setError("Could not load the plot."); } }
     })();
     return () => { cancelled = true; cleanup?.(); chart.current = null; container.replaceChildren(); };
@@ -135,12 +148,12 @@ export function CurvePlot({ curve }: { curve: MoonReviewCurve }) {
   return <ScientificPlot key={`${curve.sector}:${curve.cycle}`} spec={{ kind: "transit", curve }} label={`Transit and residual plots, sector ${curve.sector}, orbit ${curve.cycle}`} filename={`exomoon-sector-${curve.sector}-orbit-${curve.cycle}`} />;
 }
 
-export function TimingPlot({ events, reference = "best linear ephemeris" }: { events: MoonEvent[]; reference?: string }) {
+export function TimingPlot({ events, reference = "best linear ephemeris", selection, onSelect }: { events: MoonEvent[]; reference?: string; selection?: string; onSelect?: (key: string) => void }) {
   const [showFlagged, setShowFlagged] = useState(false);
   const flagged = events.filter(event => event.state !== "measured" && Number.isFinite(event.timing_residual_seconds)).length;
   const plotted = timingQuality(events, showFlagged);
   return <div>
     {flagged > 0 && <label className={styles.quality}><input type="checkbox" checked={showFlagged} onChange={event => setShowFlagged(event.target.checked)} />Show flagged measurements ({flagged})</label>}
-    {timingPlotData(plotted).cycle.length > 0 ? <ScientificPlot spec={{ kind: "timing", events: plotted, reference }} label={`Transit timing offsets from the ${reference}, with one-sigma uncertainties`} filename="exomoon-transit-timing" /> : <p className={styles.empty}>No unflagged timing measurements.</p>}
+    {timingPlotData(plotted).cycle.length > 0 ? <ScientificPlot spec={{ kind: "timing", events: plotted, reference }} selection={selection} onSelect={onSelect} label={`Transit timing offsets from the ${reference}, with one-sigma uncertainties`} filename="exomoon-transit-timing" /> : <p className={styles.empty}>At least three unflagged midpoints are needed to fit a shared period.</p>}
   </div>;
 }

@@ -1,6 +1,7 @@
 export type MoonEvent = { cycle: number; sector: number; state: string; flags?: string[]; reason?: string; midpoint_btjd?: number;
   midpoint_error_seconds?: number; duration_hours?: number; duration_error_hours?: number; depth_ppm?: number;
-  timing_residual_seconds?: number; radius_ratio?: number; radius_error?: number; depth_error_ppm?: number };
+  timing_residual_seconds?: number; radius_ratio?: number; radius_error?: number; depth_error_ppm?: number;
+  transit_key?: string; run?: string; time_btjd?: number; epoch_number?: number };
 export type MoonIndicatorScan = { state: string; frequencies_tested?: number; frequency_grid_capped?: boolean;
   peaks?: { period_in_planet_orbits: number; delta_chi2: number }[] };
 export type MoonCalibration = { reference_score: number | null; threshold: number; null: { state: string; trials: number;

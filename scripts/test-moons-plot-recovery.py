@@ -69,6 +69,32 @@ class Recovery(unittest.TestCase):
             self.assertFalse(plot['has_fit'])
             self.assertTrue(all(row[2] is None and row[3] is None for row in plot['points']))
 
+    def test_requested_transit_is_recovered_independently_of_display_sampling(self):
+        cycle=self.measurement['events'][-1]['cycle']
+        artifact=recover(self.cache,self.specification,self.result,cycle)
+        self.assertEqual([plot['cycle'] for plot in artifact['review_curves']['events']],[cycle])
+        self.assertEqual(len(self.result['measurement']['events']),3)
+        with self.assertRaises(KeyError):recover(self.cache,self.specification,self.result,100000)
+
+    def test_unfitted_transit_in_mixed_sector_does_not_reuse_fitted_only_preview(self):
+        event=self.result['measurement']['events'][0]
+        cycle=event['cycle']
+        self.result['measurement']['events'][0]={'cycle':cycle,'sector':1,'state':'insufficient-data','reason':'Too few uncontaminated cadences.'}
+        owner=self
+        class Records:
+            def task(self,run):return {'state':'complete','stage':'measure','specification':owner.specification}
+            def result(self,run):return owner.result
+        plots=Plots(Records(),self.cache);self.addCleanup(plots.close)
+        run=identity('mixed')
+        plots.request(run)
+        for job in list(plots.jobs.values()):job.result(timeout=10)
+        self.assertEqual(len(plots.request(run)['review_curves']['events']),2)
+        plots.request(run,cycle)
+        for job in list(plots.jobs.values()):job.result(timeout=10)
+        recovered=plots.request(run,cycle)['review_curves']['events']
+        self.assertEqual(len(recovered),1);self.assertEqual(recovered[0]['cycle'],cycle)
+        self.assertFalse(recovered[0]['has_fit'])
+
     def test_single_flight_bounded_jobs_cached_reopen_and_eviction(self):
         owner=self
         class Records:

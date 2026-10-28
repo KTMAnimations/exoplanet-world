@@ -4,6 +4,7 @@ Run a local Next server at MOONS_UI_URL (default http://localhost:3111).
 No contribution is started, and no scientific result is published.
 """
 import asyncio
+import copy
 import hashlib
 import json
 import math
@@ -37,6 +38,7 @@ def fixture():
 async def main():
     output=ROOT/'output/moons-plots';output.mkdir(parents=True,exist_ok=True)
     data=fixture();errors=[];requests=[]
+    original_curves=copy.deepcopy(data['results'][0]['result']['review_curves'])
     async with async_playwright() as p:
         browser=await p.chromium.launch(channel='chrome',headless=True)
         page=await browser.new_page(viewport={'width':1440,'height':1050})
@@ -123,6 +125,14 @@ async def main():
         await (await download.value).save_as(output/'observations.csv')
         csv=(output/'observations.csv').read_text()
         assert 'model' not in csv and 'residual' not in csv and 'NaN' not in csv
+        # A joint result retains its exomoon overlays when sector measurements
+        # also exist; selecting the global timeline must not discard the model.
+        data['results'][0]['result']['review_curves']=original_curves
+        data['results'].append({'id':'c'*64,'stage':'measure','result':{'science':'test','inputs':[],
+            'measurement':{'planet':{'epoch':100,'period':10},'events':data['results'][0]['result']['indicators']['events'][:2]}}})
+        await page.reload();await page.locator('#light-curves [data-plot-ready=true]').wait_for()
+        assert await page.get_by_label('Planet + fitted exomoon',exact=True).count()==1
+        assert await page.get_by_label('Transit',exact=True).locator('option').count()==2
         assert not errors,errors
         assert not any('/contribute/poll' in url for url in requests)
         report={'bokeh':'3.4.1','linked_zoom':True,'poll_preserves_zoom':True,'model_and_residual_toggle':True,
