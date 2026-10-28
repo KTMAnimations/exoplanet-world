@@ -1,8 +1,13 @@
 import type { NextConfig } from "next";
+import { realpathSync } from "node:fs";
+
+const projectRoot = realpathSync(__dirname);
 
 const nextConfig: NextConfig = {
   distDir: process.env.EXOPLANET_WORLD_NEXT_DIST_DIR ?? ".next",
   output: "standalone",
+  outputFileTracingRoot: projectRoot,
+  turbopack: { root: projectRoot },
   poweredByHeader: false,
   outputFileTracingExcludes: {
     "/*": ["./runtime/**/*", "./output/**/*", "./.local-build/**/*", "./.browser-build/**/*",
