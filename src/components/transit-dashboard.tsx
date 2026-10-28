@@ -1277,7 +1277,6 @@ function Settings({ user, onConnect, onSignIn, onSignOut }: { user: User | null;
         <h2 id="support-heading">Get in touch.</h2>
         <p>For help with your data, a call, or bringing Exoplanet World to your club or school, contact Roy.</p>
         <a className="settings-email" href="mailto:royvaid@ucsb.edu">royvaid@ucsb.edu <ArrowUpRight size={18} /></a>
-        <a className="settings-website" href="https://royvaid.com" target="_blank" rel="noreferrer">royvaid.com <ArrowUpRight size={16} /></a>
       </aside>
     </div>
   </div>;

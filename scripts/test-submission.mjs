@@ -793,7 +793,6 @@ test('settings shows the observer code and direct contact links without service 
   const emails = settings.filter(node => node.type === 'a' && node.props.href.startsWith('mailto:'));
   assert.equal(emails.length, 1);
   assert.equal(emails[0].props.href, 'mailto:royvaid@ucsb.edu');
-  assert.ok(settings.some(node => node.type === 'a' && node.props.href === 'https://royvaid.com'));
   assert.ok(settings.some(node => node.type === 'a' && node.props.href.includes('obscode=REAL')));
 });
 

@@ -19,7 +19,6 @@ export default function ContactPage() {
         <section className={styles.contactDetails} aria-labelledby="email-heading">
           <h2 id="email-heading">Email</h2>
           <a className={styles.contactEmail} href={`mailto:${SUPPORT_EMAIL}?subject=Exoplanet%20World`}>{SUPPORT_EMAIL}</a>
-          <a className={styles.contactWebsite} href="https://royvaid.com/" target="_blank" rel="noreferrer">royvaid.com <ArrowUpRight size={16} aria-hidden="true" /></a>
         </section>
         <section className={styles.contactMeeting} id="educators" aria-labelledby="educators-heading">
           <h2 id="educators-heading">For schools and clubs</h2>
