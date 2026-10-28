@@ -56,7 +56,7 @@ export async function unlockPrivateWorkspace(owner: string, session: string, pas
   const { hash, secret } = config();
   if (!validDiscoveryConfig(hash, secret)) throw new Response("Private access is not configured. Contact support.", { status: 503 });
   await consumeAttempt(owner);
-  if (!await checkDiscoveryPassword(password, hash)) throw new Response("Incorrect password.", { status: 403 });
+  if (!await checkDiscoveryPassword(password, hash)) throw new Response("Incorrect access code.", { status: 403 });
   return discoveryToken(owner, session, hash, secret);
 }
 export function discoveryCookie(response: NextResponse, token: string) {

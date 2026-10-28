@@ -66,13 +66,13 @@ export function PrivateWorkspacePrompt({ access, title, onSignIn }: {
   const [password, setPassword] = useState("");
   const id = useId();
   if (access.checking) return <div className={styles.loading} role="status"><LoaderCircle className="spin" size={18} /> Loading…</div>;
-  return <section className={styles.gate} aria-label={`Unlock ${title}`}>
-    <LockKeyhole size={26} aria-hidden="true" /><h2>Unlock {title}</h2>
+  return <section className={styles.gate} aria-label={`${title}: coming soon`}>
+    <LockKeyhole size={26} aria-hidden="true" /><h2>Coming soon</h2>
     {!access.signedIn ? onSignIn
       ? <button className="primary-button" onClick={onSignIn}>Sign in with AAVSO <ArrowRight size={15} /></button>
       : <Link className="primary-button" href="/settings">Sign in with AAVSO <ArrowRight size={15} /></Link>
       : <form onSubmit={async event => { event.preventDefault(); if (await access.unlock(password)) setPassword(""); }}>
-        <label htmlFor={id}>Password</label>
+        <label htmlFor={id}>Access code</label>
         <div className={styles.inline}><input id={id} type="password" autoComplete="current-password" value={password} maxLength={256} onChange={event => setPassword(event.target.value)} required /><button className="primary-button" disabled={access.busy}>{access.busy ? "Unlocking…" : "Unlock"}<ArrowRight size={15} /></button></div>
       </form>}
     {access.error && <p className={styles.error} role="alert">{access.error} <Link href="/contact">Contact support</Link></p>}

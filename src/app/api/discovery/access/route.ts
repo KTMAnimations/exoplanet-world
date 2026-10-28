@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     assertSameOrigin(request);
     const user = await requireUser();
     const body = await discoveryBody(request);
-    if (typeof body?.password !== "string") return NextResponse.json({ error: "Enter the password." }, { status: 400, headers });
+    if (typeof body?.password !== "string") return NextResponse.json({ error: "Enter the access code." }, { status: 400, headers });
     const token = await unlockDiscovery(user, body.password);
     const response = NextResponse.json({ unlocked: true }, { headers });
     discoveryCookie(response, token);
