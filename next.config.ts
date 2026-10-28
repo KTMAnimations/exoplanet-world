@@ -11,6 +11,12 @@ const nextConfig: NextConfig = {
   redirects() {
     return [
       {
+        source: "/discover",
+        has: [{ type: "query", key: "source", value: "asteroids" }],
+        destination: "/asteroids",
+        permanent: true,
+      },
+      {
         source: "/investigations/:path*",
         destination: "/discover/investigations/:path*",
         permanent: true,

@@ -1,20 +1,35 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
-import { ArrowLeft, ArrowRight, Check, Download, LoaderCircle, Pause, Play, RefreshCw, X, HelpCircle } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Download, LoaderCircle, Pause, Play, RefreshCw, X, HelpCircle, LockKeyhole } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
-import { asteroidPlot, type AsteroidBenchmark, type AsteroidCatalog, type AsteroidDecision, type AsteroidJob, type AsteroidTrack } from "@/lib/asteroids";
+import { type AsteroidCatalog, type AsteroidDecision, type AsteroidJob, type AsteroidTrack } from "@/lib/asteroids";
+import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
 import styles from "./asteroids.module.css";
 
 async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   return readApiResponse<T>(await fetch(`/api/asteroids/${path}`, { method, cache: "no-store", signal: AbortSignal.timeout(35_000),
     ...(method !== "GET" ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) } : {}) }), "Could not load asteroid evidence");
 }
-const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 const timestamp = (value: string) => `${value.slice(0, 10)} · ${value.slice(11, 19)} UTC`;
 
-export function AsteroidsWorkspace() {
+export function AsteroidsPage(props: { userId?: string; accountLoading: boolean; onSignIn: () => void }) {
+  return <PrivateAsteroids key={props.userId ?? "signed-out"} {...props} />;
+}
+
+function PrivateAsteroids({ userId, accountLoading, onSignIn }: { userId?: string; accountLoading: boolean; onSignIn: () => void }) {
+  const access = usePrivateWorkspaceAccess();
+  return <div className={`product-page ${styles.page}`}>
+    <header className={`page-head ${styles.pageHead}`}><div><h1>Asteroids</h1><p className={styles.source}><a href="https://datalab.noirlab.edu/data/decam-asteroid-database" target="_blank" rel="noreferrer">DECam / NOIRLab ↗</a><span>Archival · previously detected</span></p></div>
+      {userId && access.unlocked && <button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock</button>}
+    </header>
+    {access.unlocked && access.error && <p className={styles.error} role="alert">{access.error}</p>}
+    {accountLoading ? <p role="status">Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="asteroids" onSignIn={onSignIn} /> : <AsteroidsWorkspace />}
+  </div>;
+}
+
+function AsteroidsWorkspace() {
   const [catalog, setCatalog] = useState<AsteroidCatalog | null>(null);
   const [jobs, setJobs] = useState<AsteroidJob[]>([]);
   const [selected, setSelected] = useState("");
@@ -77,32 +92,29 @@ export function AsteroidsWorkspace() {
   const current = catalog?.items.find(item => item.id === dataset);
   const readyJob = job?.id === selected ? job : null;
   return <div className={styles.workspace}>
-    <header className={styles.heading}><p>Blink through a night of DECam images. Keep the tracks that deserve a closer look.</p>
-      {jobs.length > 0 && <label className={styles.saved}>Saved sequence<select aria-label="Saved sequence" value={selected} onChange={event => { setSelected(event.target.value); setJob(null); }}>{jobs.map(item => <option key={item.id} value={item.id}>{catalog?.items.find(c => c.id === item.dataset)?.date ?? item.dataset} · {item.dataset.split("-").at(-1)}</option>)}</select></label>}
-    </header>
+
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button></p>}
-    {!catalog && !error && <p role="status"><LoaderCircle size={16} className="spin" /> Loading archive…</p>}
-    {catalog && <details className={styles.sequence} open={!selected || undefined}><summary>{selected ? "Load another sequence" : "Choose a sequence"}</summary>
-      <div className={styles.choose}><label>Find a date or field<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="e.g. 2016-05-04" /></label>
-        <label>Archive sequence<select value={dataset} onChange={event => setDataset(event.target.value)}>
+    {!catalog && !error && <p role="status"><LoaderCircle size={16} className="spin" /> Loading…</p>}
+    {catalog && <details className={styles.sequence} open={!selected || undefined}><summary>{readyJob ? `${catalog.items.find(item => item.id === readyJob.dataset)?.date ?? readyJob.dataset} · ${readyJob.dataset.split("-").at(-1)}` : "Load sequence"}</summary>
+    {jobs.length > 0 && <label className={styles.saved}>Sequence<select aria-label="Saved sequence" value={selected} onChange={event => { setSelected(event.target.value); setJob(null); }}>{jobs.map(item => <option key={item.id} value={item.id}>{catalog?.items.find(c => c.id === item.dataset)?.date ?? item.dataset} · {item.dataset.split("-").at(-1)}</option>)}</select></label>}
+      <div className={styles.choose}><label>Find date or field<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="2016-05-04" /></label>
+        <label>Sequence<select value={dataset} onChange={event => setDataset(event.target.value)}>
           {current && !choices.some(item => item.id === dataset) && <option value={dataset}>{current.date} · {current.id.split("-").at(-1)} · {current.exposures} exposures</option>}
           {choices.map(item => <option key={item.id} value={item.id}>{item.date} · {item.id.split("-").at(-1)} · {item.exposures} exposures</option>)}
         </select></label><button className="primary-button" disabled={busy || !dataset} onClick={() => void create()}>{busy ? <LoaderCircle size={16} className="spin" /> : <ArrowRight size={16} />} Load sequence</button></div>
-      {search && !choices.length && <p>No matching sequences. Try another date.</p>}
-      <p className={styles.muted}>Public archival detections from NOIRLab. Each sequence is checked again here; an unidentified track is not a new discovery.</p>
+      {search && !choices.length && <p>No matching sequences.</p>}
+      {readyJob && <button className={`text-button ${styles.remove}`} disabled={busy || ["queued", "running"].includes(readyJob.state)} onClick={() => void remove()}>Remove saved sequence</button>}
     </details>}
-    {selected && !readyJob && <p className={styles.wait} role="status"><LoaderCircle className="spin" size={18} /> Loading saved evidence…</p>}
+    {selected && !readyJob && <p className={styles.wait} role="status"><LoaderCircle className="spin" size={18} /> Loading…</p>}
     {readyJob && readyJob.state !== "ready" && <div className={styles.wait} role="status">
       {["queued", "running"].includes(readyJob.state) && <LoaderCircle className="spin" size={22} />}<p>{readyJob.message}</p>
-      {["failed", "cancelled"].includes(readyJob.state) ? <button className="secondary-button" disabled={busy} onClick={() => void action("retry")}><RefreshCw size={15} /> Retry sequence</button> : <button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>}
+      {["failed", "cancelled"].includes(readyJob.state) ? <button className="secondary-button" disabled={busy} onClick={() => void action("retry")}><RefreshCw size={15} /> Retry</button> : <button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>}
     </div>}
     {readyJob?.state === "ready" && readyJob.result && <Review key={readyJob.id} job={readyJob} onRefresh={refresh} />}
-    {readyJob && <details className={styles.details}><summary>Sequence and evidence</summary><p className={styles.identifier}>{readyJob.dataset}</p>
-      <p>These are associations of detections already selected by the DECam archive. Catalog labels are attached after matching. A short track does not determine an orbit.</p>
-      <div className={styles.links}><a href={`/api/asteroids/jobs/${readyJob.id}/export`} download><Download size={14} /> Export evidence and reviews</a><a href="https://datalab.noirlab.edu/data/decam-asteroid-database" target="_blank" rel="noreferrer">DECam data and methods ↗</a><button className="text-button" disabled={busy || ["queued", "running"].includes(readyJob.state)} onClick={() => void remove()}>Remove saved sequence</button></div>
-      <p className={styles.muted}>Export includes measured positions, UTC times, source checksums, matching settings, image provenance and your decisions. Nothing is submitted to the Minor Planet Center.</p>
-    </details>}
-    {catalog && <Accuracy benchmark={catalog.benchmark} />}
+    <footer className={styles.links}>
+      {readyJob && <a href={`/api/asteroids/jobs/${readyJob.id}/export`} download><Download size={14} /> Export</a>}
+      <a href="https://github.com/KTMAnimations/exoplanet-world/blob/main/docs/asteroids-benchmark.md" target="_blank" rel="noreferrer">Accuracy benchmark ↗</a>
+    </footer>
   </div>;
 }
 
@@ -111,25 +123,36 @@ function Review({ job, onRefresh }: { job: AsteroidJob; onRefresh: () => Promise
   const [group, setGroup] = useState("all");
   const tracks = job.result!.tracks.filter(t => group === "all" || (group === "known" ? t.catalog_status === "catalog_match" : t.catalog_status !== "catalog_match"));
   const current = tracks[Math.min(index, Math.max(0, tracks.length - 1))];
-  const reviewed = tracks.filter(t => t.review && t.review.decision !== "unreviewed").length;
   return <section aria-label="Asteroid review">
-    <div className={styles.reviewHeading}><label>Tracks<select aria-label="Track group" value={group} onChange={e => { setGroup(e.target.value); setIndex(0); }}><option value="all">All tracks ({job.result!.tracks.length})</option><option value="unidentified">Unidentified in archive</option><option value="known">Catalog matches</option></select></label>
-      <span className={styles.muted}>{reviewed} of {tracks.length} reviewed</span><div className={styles.navigation}><button className="secondary-button" aria-label="Previous track" disabled={!index} onClick={() => setIndex(i => i - 1)}><ArrowLeft size={16} /></button><span>{tracks.length ? Math.min(index + 1, tracks.length) : 0} / {tracks.length}</span><button className="secondary-button" aria-label="Next track" disabled={index >= tracks.length - 1} onClick={() => setIndex(i => i + 1)}><ArrowRight size={16} /></button></div>
+    <div className={styles.reviewHeading}><select aria-label="Track group" value={group} onChange={e => { setGroup(e.target.value); setIndex(0); }}><option value="all">All objects</option><option value="unidentified">No consistent catalog ID</option><option value="known">Catalog matches</option></select>
+      <div className={styles.navigation}><button className="secondary-button" aria-label="Previous object" disabled={!index} onClick={() => setIndex(i => i - 1)}><ArrowLeft size={16} /></button><span>{tracks.length ? Math.min(index + 1, tracks.length) : 0} / {tracks.length}</span><button className="secondary-button" aria-label="Next object" disabled={index >= tracks.length - 1} onClick={() => setIndex(i => i + 1)}><ArrowRight size={16} /></button></div>
     </div>
-    {current ? <Track key={current.id} track={current} jobId={job.id} onRefresh={onRefresh} /> : <p className={styles.wait}>No tracks in this group passed the current checks. This does not rule out faint or ambiguous objects in the images.</p>}
-    {job.result!.ambiguous_tracks > 0 && <p className={styles.muted}>{job.result!.ambiguous_tracks} competing associations were withheld. They are included in the accuracy accounting.</p>}
+    {current ? <Track key={current.id} track={current} jobId={job.id} onRefresh={onRefresh} /> : <p className={styles.wait}>No objects in this group.</p>}
   </section>;
 }
 
+const motionQuery = "(prefers-reduced-motion: reduce)";
+const subscribeMotion = (update: () => void) => {
+  const media = window.matchMedia(motionQuery);
+  media.addEventListener("change", update);
+  return () => media.removeEventListener("change", update);
+};
+const reducedMotion = () => window.matchMedia(motionQuery).matches;
+
 function Track({ track, jobId, onRefresh }: { track: AsteroidTrack; jobId: string; onRefresh: () => Promise<void> }) {
-  const [frame, setFrame] = useState(0), [playing, setPlaying] = useState(false), [inverted, setInverted] = useState(false), [marker, setMarker] = useState(true);
+  const [frame, setFrame] = useState(0), [playback, setPlayback] = useState<"auto" | "play" | "pause">("auto");
+  const [inverted, setInverted] = useState(false), [marker, setMarker] = useState(true);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [requested, setRequested] = useState(false);
-  const [imageError, setImageError] = useState(false);
+  const [imageError, setImageError] = useState(false), [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Set<number>>(() => new Set());
+  const reduceMotion = useSyncExternalStore(subscribeMotion, reducedMotion, () => true);
   const count = track.observations.length;
   const prefix = `jobs/${jobId}/tracks/${track.id}`;
+  const imagesReady = track.images.state === "ready" && count > 1 && track.images.frames?.length === count;
+  const canPlay = imagesReady && !imageError && loaded.size === count;
+  const playing = canPlay && (playback === "play" || (playback === "auto" && !reduceMotion));
   const loadImages = useCallback(async () => {
-    setRequested(true); setError(""); setImageError(false);
+    setRequested(true); setError(""); setImageError(false); setLoaded(new Set()); setAttempt(a => a + 1);
     try { await api(`${prefix}/images`, "POST"); await onRefresh(); }
     catch (error) { setError(apiErrorMessage(error, "Could not retrieve the images")); setRequested(false); }
   }, [prefix, onRefresh]);
@@ -141,60 +164,41 @@ function Track({ track, jobId, onRefresh }: { track: AsteroidTrack; jobId: strin
     return () => window.clearInterval(timer);
   }, [playing, count]);
   const decide = async (decision: AsteroidDecision) => {
+    if (!canPlay) return;
     setBusy(true); setError("");
     try { await api(`${prefix}/review`, "POST", { decision }); await onRefresh(); }
     catch (error) { setError(apiErrorMessage(error, "Your decision was not saved. Retry.")); }
     finally { setBusy(false); }
   };
-  const points = useMemo(() => asteroidPlot(track.observations), [track.observations]);
-  const imagesReady = track.images.state === "ready" && !!track.images.frames?.length;
   const shown = track.images.frames?.[frame];
-  const step = (change: number) => { setPlaying(false); setFrame(f => (f + count + change) % count); };
-  return <div className={styles.review}>
-    <div className={styles.viewer}>
-      <div className={styles.image} tabIndex={0} role="group" aria-label="Exposure viewer. Space to play or pause; left and right arrows change frames." onKeyDown={event => { if (event.target !== event.currentTarget) return; if (event.key === " ") { event.preventDefault(); setPlaying(p => !p); } if (event.key === "ArrowLeft") { event.preventDefault(); step(-1); } if (event.key === "ArrowRight") { event.preventDefault(); step(1); } }}>
-        {imagesReady && !imageError ? <>
-          {/* All frames mount together so a first blink cannot flash unloaded images. */}
-          {track.images.frames!.map((item, i) => <Image unoptimized loading="eager" key={i} src={`/api/asteroids/${prefix}/frames/${i}`} alt={`DECam exposure ${i + 1}, ${timestamp(track.observations[i].date_utc)}`} width={320} height={320} className={`${styles.frame} ${inverted ? styles.inverted : ""}`} style={{ visibility: frame === i ? "visible" : "hidden" }} onLoad={() => setLoaded(previous => new Set([...previous, i]))} onError={() => { setImageError(true); setPlaying(false); }} />)}
-          {marker && shown && <span className={styles.marker} aria-hidden="true" style={{ left: `${shown.marker[0] / shown.width * 100}%`, top: `${shown.marker[1] / shown.width * 100}%` }} />}
-          <span className={styles.orientation}>N ↑ &nbsp; E ←</span>
-        </> : <div className={styles.plot}>
-          <span>Measured sky positions</span><svg viewBox="0 0 320 320" role="img" aria-label="Measured positions across the sequence. This plot is not a telescope image."><polyline points={points.map(p => `${p.x},${p.y}`).join(" ")} fill="none" stroke="currentColor" strokeWidth="1" opacity=".4" />{points.map((p, i) => <g key={i}><circle cx={p.x} cy={p.y} r={i === frame ? 6 : 3} fill="currentColor" opacity={i === frame ? 1 : .4} /><text x={p.x + 10} y={p.y - 9}>{i + 1}</text></g>)}</svg><span>{imageError ? "An image could not be displayed." : track.images.state === "unavailable" ? "Images unavailable" : "Retrieving original exposures…"}</span>
-        </div>}
+  const step = (change: number) => { setPlayback("pause"); setFrame(f => (f + count + change) % count); };
+  const toggle = () => setPlayback(playing ? "pause" : "play");
+  const unavailable = imageError || track.images.state === "unavailable" || (track.images.state === "ready" && !imagesReady);
+  return <>
+    {imagesReady && !imageError ? <div className={styles.review}>
+      <div className={styles.viewer}>
+        <div className={styles.image} tabIndex={0} role="group" aria-label="Exposure viewer. Space to play or pause; left and right arrows change frames." onKeyDown={event => { if (!canPlay || event.target !== event.currentTarget) return; if (event.key === " ") { event.preventDefault(); toggle(); } if (event.key === "ArrowLeft") { event.preventDefault(); step(-1); } if (event.key === "ArrowRight") { event.preventDefault(); step(1); } }}>
+          {/* Preload the complete sequence before blinking or allowing a review. */}
+          {track.images.frames!.map((item, i) => <Image unoptimized loading="eager" key={`${attempt}-${i}`} src={`/api/asteroids/${prefix}/frames/${i}`} alt={`DECam exposure ${i + 1}, ${timestamp(track.observations[i].date_utc)}`} width={item.width} height={item.width} className={`${styles.frame} ${inverted ? styles.inverted : ""}`} style={{ visibility: canPlay && frame === i ? "visible" : "hidden" }} onLoad={() => setLoaded(previous => new Set([...previous, i]))} onError={() => setImageError(true)} />)}
+          {!canPlay && <span className={styles.imageLoading} role="status"><LoaderCircle className="spin" size={18} /> Loading images…</span>}
+          {canPlay && marker && shown && <span className={styles.marker} aria-hidden="true" style={{ left: `${shown.marker[0] / shown.width * 100}%`, top: `${shown.marker[1] / shown.width * 100}%` }} />}
+          {canPlay && <span className={styles.orientation}>N ↑ &nbsp; E ←</span>}
+        </div>
+        <div className={styles.playback}><button className="secondary-button" disabled={!canPlay} aria-label={playing ? "Pause frames" : "Play frames"} onClick={toggle}>{playing ? <Pause size={17} /> : <Play size={17} />}</button><button className="text-button" disabled={!canPlay} aria-label="Previous frame" onClick={() => step(-1)}><ArrowLeft size={16} /></button><label className={styles.scrub}><span>{frame + 1} / {count}</span><input type="range" disabled={!canPlay} aria-label="Exposure frame" min={0} max={count - 1} value={frame} onChange={e => { setPlayback("pause"); setFrame(Number(e.target.value)); }} /></label><button className="text-button" disabled={!canPlay} aria-label="Next frame" onClick={() => step(1)}><ArrowRight size={16} /></button></div>
+        <p className={styles.frameTime}>{timestamp(track.observations[frame].date_utc)}</p>
+        <div className={styles.displayOptions}><label><input type="checkbox" checked={inverted} onChange={e => setInverted(e.target.checked)} /> Invert</label><label><input type="checkbox" checked={marker} onChange={e => setMarker(e.target.checked)} /> Position</label><span>{shown ? (shown.scale_arcsec_pixel * shown.width).toFixed(0) : "—"}″ across</span></div>
       </div>
-      <div className={styles.playback}><button className="secondary-button" disabled={imagesReady && loaded.size < count} aria-label={playing ? "Pause frames" : "Play frames"} onClick={() => setPlaying(p => !p)}>{playing ? <Pause size={17} /> : <Play size={17} />}</button><button className="text-button" aria-label="Previous frame" onClick={() => step(-1)}><ArrowLeft size={16} /></button><label className={styles.scrub}><span>Frame {frame + 1} of {count}</span><input type="range" aria-label="Exposure frame" min={0} max={count - 1} value={frame} onChange={e => { setPlaying(false); setFrame(Number(e.target.value)); }} /></label><button className="text-button" aria-label="Next frame" onClick={() => step(1)}><ArrowRight size={16} /></button></div>
-      <p className={styles.frameTime}>{timestamp(track.observations[frame].date_utc)} · midpoint</p>
-      {imagesReady && <div className={styles.displayOptions}><label><input type="checkbox" checked={inverted} onChange={e => setInverted(e.target.checked)} /> Invert</label><label><input type="checkbox" checked={marker} onChange={e => setMarker(e.target.checked)} /> Show position</label><span>{shown ? (shown.scale_arcsec_pixel * shown.width).toFixed(0) : "—"}″ across</span></div>}
-      {(track.images.state === "unavailable" || imageError || (!requested && error)) && <p className={styles.imageMessage}>{track.images.message ?? "Image retrieval did not finish."} <button className="text-button" onClick={() => void loadImages()}>Retry images</button></p>}
-    </div>
-    <aside className={styles.assessment}>
-      <span className={styles.eyebrow}>{track.catalog_status === "catalog_match" ? "Catalog match" : track.catalog_status === "conflicting_labels" ? "Conflicting catalog labels" : "Unidentified in archive"}</span>
-      <h3>Does the object move consistently?</h3>
-      <p>Look for the same source moving smoothly between exposures. Watch for a star crossing its path or a bright streak.</p>
-      <div className={styles.decisions}>{([
-        ["keep", "Keep for follow-up", Check], ["artifact", "Looks like an artifact", X], ["unsure", "Unsure", HelpCircle],
-      ] as const).map(([decision, label, Icon]) => <button key={decision} disabled={busy} aria-pressed={track.review?.decision === decision} onClick={() => void decide(decision)}><Icon size={17} />{label}</button>)}</div>
-      <p className={styles.savedDecision} role="status">{busy ? "Saving…" : track.review && track.review.decision !== "unreviewed" ? <>Decision saved. <button className="text-button" onClick={() => void decide("unreviewed")}>Undo</button></> : "Your review is private."}</p>
-      {error && <p className={styles.error} role="alert">{error}</p>}
-      <dl className={styles.facts}><div><dt>Observations</dt><dd>{count} over {track.span_minutes.toFixed(1)} min</dd></div><div><dt>Motion</dt><dd>{track.rate_arcsec_hour.toFixed(1)}″ / hour</dd></div><div><dt>Last-position error</dt><dd>{track.prediction_error_arcsec.toFixed(2)}″</dd></div>{track.catalog_id && <div><dt>MPC catalog ID</dt><dd>{track.catalog_id}</dd></div>}</dl>
-      <p className={styles.muted}>The last position is predicted from earlier sightings. This checks short-term motion; it is not an orbit fit or a probability that the object is real.</p>
-      <details className={styles.details}><summary>Measured positions</summary><div className={styles.tableScroll}><table><thead><tr><th>Frame</th><th>RA (°)</th><th>Dec (°)</th></tr></thead><tbody>{track.observations.map((o, i) => <tr key={o.id}><td>{i + 1}</td><td>{o.ra.toFixed(6)}</td><td>{o.dec.toFixed(6)}</td></tr>)}</tbody></table></div></details>
-    </aside>
-  </div>;
-}
-
-function Accuracy({ benchmark: b }: { benchmark: AsteroidBenchmark }) {
-  return <details className={styles.accuracy}><summary>How accurate is this?</summary>
-    <p>The first benchmark tests whether we connect existing DECam detections correctly. Known catalog identities are hidden until after matching. Whole nights are held out.</p>
-    {b.totals && b.precision_resolved && b.recall ? <>
-      <dl className={styles.metrics}><div><dt>Precision on labeled tracks</dt><dd>{percent(b.precision_resolved.value)}</dd><small>95% interval {percent(b.precision_resolved.lower)}–{percent(b.precision_resolved.upper)}</small></div><div><dt>Known tracks recovered</dt><dd>{b.totals.recovered_objects} / {b.totals.known_objects}</dd><small>{percent(b.recall.value)} recall · {b.totals.missed_objects} missed</small></div><div><dt>Wrong labeled associations</dt><dd>{b.totals.false_associations}</dd><small>{b.fields?.length ?? 0} held-out fields</small></div></dl>
-      {b.unique_eligible_catalog_identities && <p className={styles.muted}>These known tracks represent {b.unique_eligible_catalog_identities} distinct asteroids. Repeated appearances are counted separately by field; they are not independent objects.</p>}
-      <p><strong>{b.totals.unresolved_associations} associations lack sufficient catalog labels.</strong> They are not included in the labeled precision score. Counting all of them as failures gives {b.precision_conservative ? percent(b.precision_conservative.value) : "an unmeasured"} conservative precision.</p>
-      <p className={styles.muted}>{b.control_false_tracks ?? 0} accepted tracks in scrambled-position controls across {b.control_fields_completed ?? 0} fields. {b.prediction_error_arcsec && <>The 95th-percentile last-position error was {b.prediction_error_arcsec.p95.toFixed(2)}″. </>}These sample intervals can be optimistic because objects share fields.</p>
-      {!!b.fields?.some(field => field.failure) && <p className={styles.muted}>{b.fields.filter(field => field.failure).length} field could not be analyzed within the declared limits. It remains in the benchmark accounting.</p>}
-    </> : <p>The real-data benchmark has not been completed. Accuracy is not yet established.</p>}
-    <p><strong>Still unvalidated:</strong> finding objects directly in pixels, multi-night orbits and novel discoveries. Faint objects absent from the source catalog cannot count toward this recovery rate.</p>
-    <p className={styles.muted}>The initial targets are 99% precision and 90% recovery on the declared labeled sample. {b.totals ? b.targets_met_on_resolved_sample ? "This sample meets those point-estimate targets; it does not establish survey-wide accuracy." : "This sample does not meet both targets." : "Results must be measured before claiming these targets."} Keep, artifact and unsure decisions are review notes, not scientific confirmations.</p>
-    <a href="https://github.com/KTMAnimations/exoplanet-world/blob/main/docs/asteroids-benchmark.md" target="_blank" rel="noreferrer">Benchmark protocol and reproducible commands ↗</a>
-  </details>;
+      {canPlay && <aside className={styles.assessment}>
+        <span className={styles.catalog}>{track.catalog_status === "catalog_match" ? `Catalog match${track.catalog_id ? ` · ${track.catalog_id}` : ""}` : track.catalog_status === "conflicting_labels" ? "Conflicting catalog IDs" : "No catalog ID"}</span>
+        <h2>Moving object?</h2>
+        <div className={styles.decisions}>{([
+          ["keep", "Keep", Check], ["artifact", "Artifact", X], ["unsure", "Unsure", HelpCircle],
+        ] as const).map(([decision, label, Icon]) => <button key={decision} disabled={busy} aria-pressed={track.review?.decision === decision} onClick={() => void decide(decision)}><Icon size={17} />{label}</button>)}</div>
+        <p className={styles.savedDecision} role="status">{busy ? "Saving…" : track.review && track.review.decision !== "unreviewed" ? <>Saved privately. <button className="text-button" onClick={() => void decide("unreviewed")}>Undo</button></> : null}</p>
+      </aside>}
+    </div> : <div className={styles.wait} role="status">
+      {unavailable ? <><p>Images unavailable.</p><button className="secondary-button" onClick={() => void loadImages()}><RefreshCw size={15} /> Retry images</button></> : <><LoaderCircle className="spin" size={20} /><p>Loading images…</p></>}
+    </div>}
+    {error && <p className={styles.error} role="alert">{error} {!requested && !unavailable && <button className="text-button" onClick={() => void loadImages()}>Retry images</button>}</p>}
+  </>;
 }

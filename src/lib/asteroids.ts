@@ -26,15 +26,3 @@ export type AsteroidBenchmark = {
   targets_met_on_resolved_sample?: boolean;
 };
 export type AsteroidCatalog = { items: { id: string; date: string; exposures: number; tracklets: number; filter: string }[]; default: string; snapshot_date: string; benchmark: AsteroidBenchmark };
-
-/** A plot of measurements is deliberately distinct from an astronomical image. */
-export function asteroidPlot(observations: AsteroidObservation[]) {
-  if (!observations.length) return [];
-  const first = observations[0];
-  const cos = Math.cos(first.dec * Math.PI / 180);
-  const points = observations.map(o => ({ x: -(((o.ra - first.ra + 540) % 360) - 180) * cos * 3600, y: -(o.dec - first.dec) * 3600 }));
-  const xs = points.map(p => p.x), ys = points.map(p => p.y);
-  const span = Math.max(5, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
-  const cx = (Math.max(...xs) + Math.min(...xs)) / 2, cy = (Math.max(...ys) + Math.min(...ys)) / 2;
-  return points.map(p => ({ x: 160 + (p.x - cx) / span * 220, y: 160 + (p.y - cy) / span * 220 }));
-}

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify the real Asteroids UI against the isolated real-science fixture.
 
-Only the account boundary is replaced. Nothing writes to a production database.
+The account boundary and one explicit missing-image case are replaced. Nothing writes to a production database.
 """
 import argparse
 import asyncio
@@ -25,17 +25,34 @@ OWNER='e212b671-8112-4112-8112-000000000001'
 async def main():
     async with async_playwright() as p:
         browser=await p.chromium.launch(executable_path='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless=True)
-        context=await browser.new_context(viewport={'width':1360,'height':1050},reduced_motion='reduce')
+        context=await browser.new_context(viewport={'width':1440,'height':1050},reduced_motion='no-preference')
         errors=[]
+        image_state={"unavailable":False}
+        access={"unlocked":True}
+        release_frame=asyncio.Event()
+        inflight=set()
         async def routes(route):
+            task=asyncio.current_task()
+            inflight.add(task)
+            try:await handle_route(route)
+            finally:inflight.discard(task)
+        async def handle_route(route):
             path=urlparse(route.request.url).path
             if path=='/api/auth/session':
                 return await route.fulfill(json={'user':{'id':OWNER,'email':'fixture@example.invalid','observerCode':'TEST','aavsoProfile':None}})
             if path=='/api/jobs':return await route.fulfill(json={'jobs':[]})
-            if path=='/api/discovery/access':return await route.fulfill(json={'signed_in':True,'unlocked':True})
+            if path=='/api/discovery/access':
+                if route.request.method=='DELETE':access['unlocked']=False
+                return await route.fulfill(json={'signed_in':True,**access})
             if path.startswith('/api/asteroids/'):
+                if path.endswith('/frames/4'):await release_frame.wait()
                 url=args.worker_url+'/asteroids/'+OWNER+'/'+path.removeprefix('/api/asteroids/')
                 response=await context.request.fetch(url,method=route.request.method,headers={'Authorization':'Bearer asteroid-fixture-only','Content-Type':'application/json'},data=route.request.post_data,timeout=90000)
+                if image_state['unavailable'] and route.request.method=='GET' and '/jobs/' in path and not path.endswith('/export') and '/tracks/' not in path:
+                    record=await response.json()
+                    for track in record.get('result',{}).get('tracks',[]):
+                        track['images']={'state':'unavailable','message':'Fixture: missing exposures'}
+                    return await route.fulfill(json=record)
                 return await route.fulfill(response=response)
             # Other dashboard panels are not part of this fixture.
             if path.startswith('/api/'):
@@ -46,53 +63,99 @@ async def main():
         page.on('pageerror',lambda e:errors.append(str(e)))
         await page.goto(args.base_url+'/discover?source=asteroids',wait_until='domcontentloaded')
         await page.get_by_role('heading',name='Asteroids',exact=True).wait_for(timeout=60000)
-        await page.get_by_text('How accurate is this?',exact=True).wait_for(timeout=30000)
+        assert urlparse(page.url).path=='/asteroids',page.url
+        assert await page.locator('.site-nav a[href="/asteroids"].nav-item--active').count()==1
+        assert await page.get_by_text('Archival · previously detected',exact=True).is_visible()
         if await page.get_by_role('button',name='Load sequence',exact=True).is_visible():
             await page.get_by_role('button',name='Load sequence',exact=True).click()
-        await page.get_by_role('heading',name='Does the object move consistently?',exact=True).wait_for(timeout=180000)
-        await page.locator('img[alt^="DECam exposure"]').first.wait_for(timeout=180000)
+        await page.locator('img[alt^="DECam exposure"]').first.wait_for(state='attached',timeout=180000)
+        await page.wait_for_timeout(900)
+        assert await page.get_by_role('button',name='Play frames',exact=True).is_disabled()
+        assert await page.get_by_role('button',name='Keep',exact=True).count()==0
+        assert await page.get_by_role('slider',name='Exposure frame').input_value()=='0'
+        release_frame.set()
+        await page.get_by_role('heading',name='Moving object?',exact=True).wait_for(timeout=30000)
+        images=page.locator('img[alt^="DECam exposure"]')
+        assert await images.count()>=4
         await page.wait_for_function("Array.from(document.querySelectorAll('img[alt^=\"DECam exposure\"]')).every(i=>i.complete&&i.naturalWidth>0)")
-        await page.get_by_role('button',name='Play frames',exact=True).click()
         await page.get_by_role('button',name='Pause frames',exact=True).wait_for()
-        await page.wait_for_timeout(1400)
+        slider=page.get_by_role('slider',name='Exposure frame')
+        initial=await slider.input_value()
+        await page.wait_for_function('(initial)=>document.querySelector(\'input[aria-label="Exposure frame"]\').value!==initial',arg=initial)
         await page.get_by_role('button',name='Pause frames',exact=True).click()
+        paused=await slider.input_value()
+        await page.wait_for_timeout(1400)
+        assert await slider.input_value()==paused,'Pause did not stop playback'
+        await page.get_by_role('button',name='Next frame',exact=True).click()
+        assert await slider.input_value()!=paused
         await page.get_by_role('checkbox',name='Invert',exact=True).check()
         await page.get_by_role('checkbox',name='Invert',exact=True).uncheck()
-        await page.get_by_role('button',name='Keep for follow-up',exact=True).click()
-        await page.get_by_text('Decision saved.',exact=False).wait_for()
+        await page.get_by_role('button',name='Keep',exact=True).click()
+        await page.get_by_text('Saved privately.',exact=False).wait_for()
+        await page.evaluate('window.scrollTo(0,0)')
         await page.screenshot(path=str(args.output/'desktop.png'),full_page=True)
+        for width in [1440,1280,1210]:
+            await page.set_viewport_size({'width':width,'height':1050})
+            assert await page.evaluate('document.documentElement.scrollWidth<=window.innerWidth'),f'Overflow at {width}'
+            if await page.locator('.site-nav').is_visible():
+                bounds=await page.locator('.site-header').evaluate("e=>[...e.children].filter(c=>getComputedStyle(c).display!=='none').map(c=>{const r=c.getBoundingClientRect();return {left:r.left,right:r.right}})")
+                assert all(a['right']<=b['left'] for a,b in zip(bounds,bounds[1:])),(width,bounds)
         await page.reload(wait_until='domcontentloaded')
-        await page.get_by_role('button',name='Keep for follow-up',exact=True).wait_for(timeout=30000)
-        await page.wait_for_function("document.querySelector('button[aria-pressed=\"true\"]') && Array.from(document.querySelectorAll('button')).some(b=>b.textContent.includes('Keep for follow-up')&&b.getAttribute('aria-pressed')==='true')")
-        await page.get_by_text('How accurate is this?',exact=True).click()
-        assert '1521 associations' in await page.locator('body').inner_text()
-        assert '954 / 954' in await page.locator('body').inner_text()
-        assert 'Still unvalidated:' in await page.locator('body').inner_text()
-        await page.screenshot(path=str(args.output/'accuracy.png'),full_page=True)
-        await page.get_by_text('Sequence and evidence',exact=True).click()
-        export=page.get_by_role('link',name='Export evidence and reviews',exact=True)
+        await page.get_by_role('button',name='Keep',exact=True).wait_for(timeout=30000)
+        assert await page.get_by_role('button',name='Keep',exact=True).get_attribute('aria-pressed')=='true'
+        export=page.get_by_role('link',name='Export',exact=True)
         href=await export.get_attribute('href')
-        # Fetch through the worker counterpart; the browser's API fetch route is
-        # independently covered above and the Next proxy has its own tests.
         evidence=await context.request.get(args.worker_url+'/asteroids/'+OWNER+'/'+href.removeprefix('/api/asteroids/'),headers={'Authorization':'Bearer asteroid-fixture-only'})
         assert evidence.ok
         record=await evidence.json()
         assert any(t.get('review',{}).get('decision')=='keep' for t in record['result']['tracks'] if t.get('review'))
         assert record['result']['source']['sha256']
-        await page.get_by_text('How accurate is this?',exact=True).click()
         await page.set_viewport_size({'width':390,'height':844})
         await page.screenshot(path=str(args.output/'mobile.png'),full_page=True)
         assert await page.evaluate('document.documentElement.scrollWidth<=window.innerWidth'),'Mobile overflow'
-        await page.get_by_role('button',name='Next track',exact=True).click()
-        await page.get_by_role('heading',name='Does the object move consistently?',exact=True).wait_for()
-        await page.get_by_role('button',name='Unsure',exact=True).click()
-        await page.get_by_text('Decision saved.',exact=False).wait_for()
+        await page.get_by_role('button',name='Open navigation',exact=True).click()
+        await page.locator('.mobile-drawer a[href="/asteroids"]').click()
+        await page.get_by_role('button',name='Keep',exact=True).wait_for()
+        # Reduced-motion users get the same real frames with explicit playback.
+        await page.emulate_media(reduced_motion='reduce')
+        await page.reload(wait_until='domcontentloaded')
+        await page.get_by_role('button',name='Keep',exact=True).wait_for()
+        await page.get_by_role('button',name='Play frames',exact=True).wait_for()
+        initial=await slider.input_value()
+        await page.wait_for_timeout(1400)
+        assert await slider.input_value()==initial
+        await page.get_by_role('button',name='Play frames',exact=True).click()
+        await page.wait_for_function('(initial)=>document.querySelector(\'input[aria-label="Exposure frame"]\').value!==initial',arg=initial)
+        # Simulate a failed image service response without modifying fixture evidence.
+        image_state['unavailable']=True
+        await page.reload(wait_until='domcontentloaded')
+        await page.get_by_text('Images unavailable.',exact=True).wait_for()
+        assert await images.count()==0
+        assert await page.get_by_role('button',name='Keep',exact=True).count()==0
+        assert await page.get_by_role('button',name='Play frames',exact=True).count()==0
+        assert 'Measured sky positions' not in await page.locator('body').inner_text()
+        assert await page.get_by_role('button',name='Next object',exact=True).is_enabled()
+        await page.screenshot(path=str(args.output/'unavailable.png'),full_page=True)
+        image_state['unavailable']=False
+        await page.goto(args.base_url+'/discover',wait_until='domcontentloaded')
+        await page.locator('[aria-label="Discovery data source"]').wait_for()
+        assert await page.locator('[aria-label="Discovery data source"]').get_by_text('Asteroids').count()==0
+        await page.goto(args.base_url+'/asteroids',wait_until='domcontentloaded')
+        await page.get_by_role('button',name='Lock',exact=True).click()
+        await page.get_by_role('heading',name='Unlock asteroids',exact=True).wait_for()
+        assert await images.count()==0
         assert not errors,errors
         report={'real_archive_sequence':record['dataset'],'tracks':len(record['result']['tracks']),
-                'real_exposure_images':True,'blink_controls':True,'saved_review_survives_reload':True,
-                'unresolved_accuracy_visible':True,'private_evidence_export':True,'mobile_no_overflow':True,'page_errors':errors}
+                'real_exposure_images':True,'complete_sequence_before_playback_and_review':True,'automatic_playback':True,'pause_and_step':True,
+                'saved_review_survives_reload':True,'private_evidence_export':True,
+                'standalone_navigation_and_legacy_redirect':True,'reduced_motion':True,
+                'missing_images_no_plot_or_review':True,'private_lock':True,
+                'mobile_no_overflow':True,'desktop_no_overlap':True,'page_errors':errors}
         (args.output/'report.json').write_text(json.dumps(report,indent=2)+'\n')
         print(json.dumps(report,indent=2))
+        await page.goto('about:blank')
+        await context.unroute('**/api/**',routes)
+        if inflight:await asyncio.wait_for(asyncio.gather(*inflight),30)
         await context.close();await browser.close()
 
 asyncio.run(main())

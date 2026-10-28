@@ -22,7 +22,7 @@ error was 0.262 arcseconds.
 There are **1,521 unresolved associations** without sufficient catalog labels.
 They do not support a true-positive claim. Counting them all as failures gives
 38.55% conservative precision across all 2,475 returned tracks. This is why the
-interface says “unidentified in archive,” never “discovery.” The resolved
+interface says “No catalog ID,” never “discovery.” The resolved
 sample meets the initial point-estimate targets, but overall research accuracy
 is not established by this benchmark.
 
@@ -56,8 +56,10 @@ results. A revised algorithm needs a newly declared untouched split.
 The image viewer verifies each individual exposure's UTC date, exposure length
 and coverage, then resamples to one fixed north-up sky grid. Raw FITS checksums
 and URLs are preserved. Images from stacks, other nights or unverified
-timestamps cannot fill missing frames. A measured-position plot is explicitly
-labeled as a plot when the original images are unavailable. IASC's practice
+timestamps cannot fill missing frames. The standalone `/asteroids` tab plays
+complete image sequences automatically, respecting reduced-motion preferences.
+Missing images show an unavailable state, without a substitute plot or review
+buttons. The former `/discover?source=asteroids` address redirects to this tab. IASC's practice
 images were inspected as a design reference; they are not redistributed.
 
 Validation also checked the reference object's five timestamps against DAD's
