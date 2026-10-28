@@ -298,6 +298,23 @@ TESS timing corrections, nonfinite centroids or unavailable inputs cannot pass.
 A passing offset test does not rule out unresolved blends. There is no
 survey-calibrated source probability or completeness claim.
 
+Like LEO-Vetter, an investigation whose transit checks failed skips the image and
+archive checks ("Skipped after a failed transit check."): it cannot become ready.
+Until 27 Oct 8 of 13 reports had failed transit checks and still spent their time on
+TESS images and catalogs.
+
+The source position also rules out nearby stars (`source_offset`,
+`archive_checks.ruled_out`), as Kepler and TESS do (Bryson et al. 2013; Guerrero et
+al. 2021). Each difference-image fit with quality ≥ 0.3 (LEO-Vetter: below that, do not
+trust it) gives the source's offset from the target. Its σ propagates the image's
+pixel errors through transit-diffImage's unweighted PRF fit and adds 0.2 pixel, LEO's
+stated accuracy at high SNR, in quadrature; SPOC's floor is 7.5″ at 3σ. A star that
+could cause the dip is cleared when every such sector puts the source over 3σ from
+it, after moving both stars by their Gaia proper motions to that sector. The
+propagated σ matches the scatter of repeated noisy fits (test). Until 27 Oct, only ZTF
+or Rubin photometry could clear a neighbour, and none of 13 reports cleared every one.
+On TIC 153046031 the centroid clears 7 of its 14; the 3 within one TESS pixel stay open.
+
 TESScut cutouts from astrocut 1.x put the cutout WCS only on the APERTURE extension
 and omit the CCD corner that transit-diffImage reads from `1CRPX4`, `1CRVL4` and
 `1CRV4P`. Without them every source check failed with "Keyword '1CRPX4' not found"
@@ -309,7 +326,8 @@ keywords restored; the retained download is unchanged.
 - Legacy and new cutouts of the same target and sector have identical pixel arrays.
 - On sector 96, TOI-191.01, a known planet, passes with a 1.1″ offset.
 
-`INVESTIGATION_VERSION` 10 reassesses earlier reports once with the corrected check.
+`INVESTIGATION_VERSION` 10 reassesses earlier reports once with the corrected check;
+11 does so with the two changes above.
 
 A shared search keeps its full details (light curves, pixels, figures) for 7 days
 within a cache of a quarter of the evidence budget, at least 2 GiB
@@ -335,7 +353,7 @@ every 10 s; an unchanged response is not re-rendered.
 
 Plots come from LEO-Vetter `plot_diffimages`; its unused second subplot row is
 removed for a single sector. Export includes the original photometry, package
-plots, source/check reports, cutouts and PRF input hashes, image arrays and star
+plots, source/check reports, cutout queries and hashes, PRF inputs, image arrays and star
 catalogue used by the package, software versions, wrapper source, and account-only
 request attribution. `replot_source.py` regenerates the source plot offline.
 
@@ -372,13 +390,16 @@ items; shared jobs and evidence remain intact. Undo, Restore on its direct link,
 or Investigate from Discovery restores it without duplicating work. Automatic
 promotion and worker restarts do not restore removed items.
 
-Recent-sector cutouts allow 192 MiB transport and 48 MiB losslessly compressed
-FITS per sector, within the existing 128 MiB job evidence budget and the
-subprocess's 64 MiB single-file limit. Temporary
+Cutouts are downloaded up to 384 MiB, written gzip-compressed (under the subprocess's
+128 MiB single-file limit), measured and deleted; the difference images, catalogue,
+query and SHA-256 stay. The 55-day 200-second sectors 97 and 98 are 195 MiB and
+exceeded the former 192 MiB limit ("Image cutouts too large to check."); on the
+server one now completes in 70 s with 802 MiB peak memory. Investigations keep
+about 11 MiB of pixel evidence instead of 30–90 MiB. Temporary
 package pickles retain the images and catalogue used by LEO without duplicating
 the raw cadence cube. When the package's bundled orbit kernel lacks coverage,
 the wrapper loads [TESS definitive orbit kernels](https://archive.stsci.edu/missions/tess/models/)
-(up to 12 MiB). Every cadence must have valid coverage and pass the package's
+(up to 32 MiB of new downloads; they are shared between investigations). Every cadence must have valid coverage and pass the package's
 unchanged timing correction; predicted kernels and extrapolation are excluded.
 Exports retain kernel URLs, hashes and coverage with the inputs. An integration
 check of TIC 140284353, sector 107, completed in 45 seconds with 51.2 MiB retained

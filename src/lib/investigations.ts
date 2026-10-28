@@ -9,7 +9,7 @@ export type InvestigationReport = { state: InvestigationState; catalog_class: st
   followup_plan?: { status: string; reason?: string; required_precision_on_depth_ppm?: number | null; limitations?: string;
     windows: { mid_bjd_tdb: number; start_bjd_tdb: number; end_bjd_tdb: number; timing_sigma_minutes: number; timing_resolved: boolean }[] };
 };
-export type ArchiveStar = { source_id: string; separation_arcsec: number; rp: number | null; g: number | null; band?: string; required_depth?: number | null; photometry?: "eclipse" | "cleared" | "inconclusive" | null };
+export type ArchiveStar = { source_id: string; separation_arcsec: number; rp: number | null; g: number | null; band?: string; required_depth?: number | null; photometry?: "eclipse" | "cleared" | "inconclusive" | null; centroid?: "excluded" | null };
 export type ArchiveVariable = { catalog: string; name: string; type: string; period_days: number | null; separation_arcsec: number; period_ratio: number | null; binary: boolean; exoplanet: boolean; url: string };
 export type LcoNight = { night: string; site: string; telescope: string; instrument: string; filter: string; object: string; frames: number; in_transit: number;
   before: number; after: number; timing_reliable: boolean; predicted_mid_bjd_tdb: number; timing_sigma_minutes: number | null; first: string; last: string };

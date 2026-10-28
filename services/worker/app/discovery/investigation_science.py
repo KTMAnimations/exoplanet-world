@@ -21,8 +21,12 @@ from .archive import ArchiveError, atomic_json, request_bytes, root
 from .catalog_policy import consensus
 
 PIXEL_REVISION = '2b13199132ce67f437b8cd9bb4eb128bd78e0d81'
-INVESTIGATION_VERSION = 10  # 10: source checks read astrocut 1.x TESScut files
-SOURCE_VERSION = 'flux-supported-source-2-complete-prf-grid'
+INVESTIGATION_VERSION = 11  # 11: centroids rule out nearby stars; failed transit checks skip image checks
+SOURCE_VERSION = 'flux-supported-source-3-source-offsets'
+FIT_QUALITY_MIN = .3  # LEO-Vetter: below this the PRF fit should not be trusted
+SYSTEMATIC_PIXELS = .2  # LEO-Vetter's stated accuracy of this fit at high SNR
+CUTOUT_BYTES = 384 * 1024**2  # 55-day 200-second sectors (97, 98) are 195 MiB
+SKIPPED = 'Skipped after a failed transit check.'
 
 
 def raven_applicability(candidate, products):
@@ -288,12 +292,62 @@ def legacy_cutout(path):
         table['1CRVL4'], table['2CRVL4'] = wcs['CRVAL1'], wcs['CRVAL2']
         table['1CRV4P'] = int(round(cols[on][0] - wcs['CRPIX1'] + 1))
         table['2CRV4P'] = int(round(rows[on][0] - wcs['CRPIX2'] + 1))
-        buffer = io.BytesIO()
-        hdus.writeto(buffer)
-    with tempfile.TemporaryDirectory(prefix='cutout-') as folder:
+        folder = tempfile.mkdtemp(prefix='cutout-')
         copy = Path(folder) / Path(path).name
-        copy.write_bytes(gzip.compress(buffer.getvalue(), compresslevel=1))
+        # Streamed: a 55-day sector would otherwise hold three in-memory copies.
+        with gzip.open(copy, 'wb', compresslevel=1) as stream:
+            hdus.writeto(stream)
+    try:
         yield str(copy)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def source_offset(prf, fit, centroid, images, catalogue, epoch_btjd):
+    """Where the difference image puts the transit source, relative to the target, and its 1σ radius.
+
+    The difference image's pixel errors are propagated through transit-diffImage's
+    unweighted PRF fit (sandwich covariance), then a 0.2-pixel systematic term,
+    LEO-Vetter's stated accuracy at high SNR, is added in quadrature. This is more
+    conservative than SPOC, whose offsets under 7.5″ are not significant at 3σ.
+    """
+    import numpy as np
+    from transitDiffImage import transitCentroids
+    from transitDiffImage.tessDiffImage import pix_to_ra_dec
+    image = np.asarray(images['diffImage'], dtype=float)
+    sigma = np.asarray(images['diffImageSigma'], dtype=float)
+    fit = np.asarray(fit, dtype=float)
+    if not (np.isfinite(image).all() and np.isfinite(sigma).all() and np.isfinite(fit).all()):
+        return None
+    columns = []
+    for axis in (0, 1):
+        step = np.zeros(4)
+        step[axis] = 1e-3
+        columns.append((transitCentroids.render_prf(prf, fit + step, catalogue)
+                        - transitCentroids.render_prf(prf, fit - step, catalogue)).ravel() / 2e-3)
+    columns.append(np.asarray(prf.evaluate(fit[0] - catalogue['dCol'] + .5, fit[1] - catalogue['dRow'] + .5), dtype=float).ravel())
+    columns.append(np.ones(image.size))
+    jacobian = np.column_stack(columns)
+    try:
+        bread = np.linalg.inv(jacobian.T @ jacobian)
+    except np.linalg.LinAlgError:
+        return None
+    covariance = (bread @ (jacobian.T * sigma.ravel() ** 2) @ jacobian @ bread)[:2, :2]
+    sector, camera, ccd = (int(centroid[k]) for k in ('sector', 'cam', 'ccd'))
+    ra0, dec0 = float(catalogue['correctedRa'][0]), float(catalogue['correctedDec'][0])
+
+    def sky(column, row):
+        ra, dec = pix_to_ra_dec(sector, camera, ccd, column, row)
+        return np.array([((ra - ra0 + 180) % 360 - 180) * math.cos(math.radians(dec0)) * 3600, (dec - dec0) * 3600])
+    position = sky(fit[0], fit[1])
+    scale = np.column_stack([(sky(fit[0] + .5, fit[1]) - sky(fit[0] - .5, fit[1])),
+                             (sky(fit[0], fit[1] + .5) - sky(fit[0], fit[1] - .5))])
+    propagated = math.sqrt(max(0., float(np.linalg.eigvalsh(scale @ covariance @ scale.T).max())))
+    total = math.hypot(propagated, SYSTEMATIC_PIXELS * math.sqrt(abs(np.linalg.det(scale))))
+    if not math.isfinite(total):
+        return None
+    return {'sector': sector, 'quality': float(centroid['quality']), 'east_arcsec': float(position[0]), 'north_arcsec': float(position[1]),
+            'propagated_arcsec': propagated, 'sigma_arcsec': total, 'epoch_btjd': epoch_btjd}
 
 
 def source_check(directory, result, candidate, progress):
@@ -323,30 +377,33 @@ def source_check(directory, result, candidate, progress):
     retained.mkdir(exist_ok=True)
     manifest = retained / 'downloads.json'
     downloads = json.loads(manifest.read_text()) if manifest.exists() else []
+    written = []
 
     def bounded_cutout(tdi, fitsNum=0):
         (Path(tdi.outputDir) / tdi.ticName).mkdir(parents=True, exist_ok=True)
         params = {'ra': star['ra'], 'dec': star['dec'], 'sector': int(tdi.ticData['sector']), 'x': 21, 'y': 21, 'units': 'px'}
-        # Recent 200-second FFIs have more cadences than the early sectors.
-        # Bound the transport separately from the compressed evidence budget.
         progress(35, f'Downloading sector {params["sector"]} images', 'pixels')
-        content = request_bytes('https://mast.stsci.edu/tesscut/api/v0.1/astrocut', params=params, max_bytes=192 * 1024**2, timeout=90)
+        content = request_bytes('https://mast.stsci.edu/tesscut/api/v0.1/astrocut', params=params, max_bytes=CUTOUT_BYTES, timeout=180)
+        # Only the difference images and their catalogue are kept; the cutout is
+        # removed once measured and can be fetched again with this query and hash.
+        filename = retained / f'sector-{params["sector"]}.fits.gz'
+        digest = hashlib.sha256()
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
             members = [m for m in archive.infolist() if m.filename.lower().endswith('.fits')]
-            if len(members) != 1 or members[0].file_size > 192 * 1024**2:
+            if len(members) != 1 or members[0].file_size > CUTOUT_BYTES:
                 raise ArchiveError('Pixel cutout exceeds the investigation budget.')
-            data = archive.read(members[0])
-        filename = retained / f'sector-{params["sector"]}.fits.gz'
-        with fits.open(io.BytesIO(data), memmap=False) as hdus:
-            if hdus[0].header.get('SECTOR') != params['sector'] or hdus[1].data['FLUX'].shape[1:] != (21, 21):
+            written.append(filename)
+            with archive.open(members[0]) as source, gzip.open(filename, 'wb', compresslevel=1) as target:
+                for chunk in iter(lambda: source.read(1 << 22), b''):
+                    digest.update(chunk)
+                    target.write(chunk)
+        del content
+        with fits.open(filename) as hdus:
+            if hdus[0].header.get('SECTOR') != params['sector'] or (hdus[1].columns['FLUX'].dim or '').replace(' ', '') != '(21,21)':
                 raise ArchiveError('Pixel cutout identity could not be verified.')
             if hdus[1].header.get('TIMESYS', hdus[0].header.get('TIMESYS')) != 'TDB':
                 raise ArchiveError('Pixel cutout uses an unsupported time system.')
-        compressed = gzip.compress(data, mtime=0)
-        if len(compressed) > 48 * 1024**2:
-            raise ArchiveError('Pixel cutout exceeds the investigation storage budget.')
-        filename.write_bytes(compressed)
-        downloads.append({'file': str(filename.relative_to(directory)), 'sha256': hashlib.sha256(compressed).hexdigest(), 'fits_sha256': hashlib.sha256(data).hexdigest(), 'query': params,
+        downloads.append({'fits_sha256': digest.hexdigest(), 'bytes': members[0].file_size, 'retained': False, 'query': params,
                           'url': 'https://mast.stsci.edu/tesscut/api/v0.1/astrocut'})
         atomic_json(manifest, downloads)
         return [str(filename)]
@@ -373,6 +430,7 @@ def source_check(directory, result, candidate, progress):
             # an archive outage can retry automatically.
             failures.append({'sector': int(tdi.ticData['sector']), 'reason': str(exc)})
             raise
+    epochs = {}
     def checked_cadences(tdi, filename):
         with legacy_cutout(filename) as readable:
             payload = cadence_data(tdi, readable)
@@ -389,7 +447,15 @@ def source_check(directory, result, candidate, progress):
             valid = np.asarray(payload['validBarycentricCorrection'], dtype=bool)
             if not valid[finite_times].all():
                 raise ArchiveError('TESS timing correction is unavailable for this sector.')
+        # transit-diffImage moves catalogue stars to this mean time.
+        epochs[int(tdi.ticData['sector'])] = float(np.nanmean(payload['time']))
         return payload
+    centroid_fit = pixel.transitCentroids.tess_PRF_centroid
+    fits_used = []
+    def recorded_fit(prf, *args, **kwargs):
+        fitted = centroid_fit(prf, *args, **kwargs)
+        fits_used.append((prf, fitted[0]))
+        return fitted
     def secure_fits(path, *args, **kwargs):
         if isinstance(path, str) and path.startswith('http://archive.stsci.edu/'):
             path = path.replace('http://', 'https://', 1)
@@ -404,14 +470,19 @@ def source_check(directory, result, candidate, progress):
         return fits_open(path, *args, **kwargs)
 
     progress(35, 'Locating the transit source', 'pixels')
-    with patch.object(pixel.tessprfmodel, 'SimpleTessPRF', CompleteGridTessPRF), patch.object(Catalogs._portal_api_connection, 'TIMEOUT', 45), patch.object(pixel.tessDiffImage.tessDiffImage, 'get_tess_cut', bounded_cutout), patch.object(pixel.tessDiffImage.tessDiffImage, 'get_cadence_data', checked_cadences), patch.object(pixel.tessDiffImage.tessDiffImage, 'make_ffi_difference_image', checked_image), patch.object(pixel.tessDiffImage.pickle, 'dump', compact_intermediate), patch.object(fits, 'open', secure_fits):
-        tdi, good_sectors, data, centroids = pixel.multisector_images(star_data, sectors, save_dir=str(retained), max_sectors=2, nPixOnSide=21, cleanFiles=False)
+    with patch.object(pixel.tessprfmodel, 'SimpleTessPRF', CompleteGridTessPRF), patch.object(Catalogs._portal_api_connection, 'TIMEOUT', 45), patch.object(pixel.tessDiffImage.tessDiffImage, 'get_tess_cut', bounded_cutout), patch.object(pixel.tessDiffImage.tessDiffImage, 'get_cadence_data', checked_cadences), patch.object(pixel.tessDiffImage.tessDiffImage, 'make_ffi_difference_image', checked_image), patch.object(pixel.tessDiffImage.pickle, 'dump', compact_intermediate), patch.object(fits, 'open', secure_fits), patch.object(pixel.transitCentroids, 'tess_PRF_centroid', recorded_fit):
+        try:
+            tdi, good_sectors, data, centroids = pixel.multisector_images(star_data, sectors, save_dir=str(retained), max_sectors=2, nPixOnSide=21, cleanFiles=False)
+        finally:
+            for filename in written:
+                filename.unlink(missing_ok=True)
     atomic_json(retained / 'downloads.json', downloads)
     versions = {name: version(name) for name in ('leo-vetter', 'transit-diffimage', 'tess-point', 'spiceypy', 'astropy', 'numpy')}
     common = {**identity, 'software': versions, 'source_revision': PIXEL_REVISION, 'prf_grid_version': GRID_VERSION, 'sectors_requested': sectors, 'sectors_measured': good_sectors,
               'centroids': json_numbers(centroids), 'downloads': downloads, 'input_failures': failures,
               'method': 'LEO-Vetter multisector_images / transit-diffImage PRF centroid with complete 25-tile calibration grid; unchanged LEO offset threshold',
-              'limitations': ['At most two sectors and 21 × 21 pixel cutouts.', 'A passing centroid test does not rule out unresolved blends.', 'No survey-specific completeness calibration.']}
+              'limitations': ['At most two sectors and 21 × 21 pixel cutouts.', 'A passing centroid test does not rule out unresolved blends.', 'No survey-specific completeness calibration.',
+                              'Cutouts are not kept; each query and SHA-256 is recorded.']}
     if not centroids:
         # An oversized cutout fails identically on every retry.
         oversized = bool(failures) and all('budget' in failure['reason'] for failure in failures)
@@ -428,11 +499,25 @@ def source_check(directory, result, candidate, progress):
     best = max(valid, key=lambda c: c['quality'])
     metrics = {'offset_qual': best['offset_arc']}
     failed, _ = thresholds.offset(metrics, thresholds._default_thresholds)
+    offsets = []
+    for (prf, fitted), sector, payload, centroid in zip(fits_used, good_sectors, data, centroids):
+        if not np.isfinite(centroid['quality']) or centroid['quality'] < FIT_QUALITY_MIN:
+            continue
+        try:
+            offset = source_offset(prf, fitted, centroid, payload[0], payload[1], epochs.get(sector))
+        except Exception:
+            logging.exception('Source position uncertainty failed for sector %s', sector)
+            offset = None
+        if offset:
+            offsets.append(offset)
     figure = draw_source(directory, result['tic'], candidate['rank'], tdi, good_sectors, data)
     plt.close('all')
     return {**common, 'status': 'concern' if failed else 'clear',
             'finding': 'Signal may come from a nearby star.' if failed else 'Centroid test passed',
             'metrics': json_numbers(metrics), 'threshold_arcsec': thresholds._default_thresholds['offset'],
+            'source_offsets': json_numbers(offsets),
+            'source_exclusion': f'A nearby star is ruled out when every sector with fit quality ≥ {FIT_QUALITY_MIN} places the source over 3σ from it; '
+                                f'σ adds {SYSTEMATIC_PIXELS} pixel in quadrature to the propagated pixel errors.',
             'figure': figure}
 
 
@@ -469,6 +554,44 @@ def replot_source(directory):
         payload = json.loads((directory / 'pixel-evidence' / f'images-{sector}.json').read_text())
         data.append([{k: np.asarray(v) if isinstance(v, list) else v for k, v in payload[key].items()} for key in ('images', 'catalogue')])
     return draw_source(directory, report['tic'], report['rank'], tdi, sectors, data)
+
+
+def pixel_checks(directory, previous, result, candidate, progress):
+    """Signal location from TESS images; an unchanged earlier measurement is reused."""
+    tic = result['tic']
+    pixel_path = directory / 'source-check.json'
+    expected_source = source_identity(result, candidate)
+    if previous and not pixel_path.exists():
+        previous_check = previous / 'source-check.json'
+        saved_check = json.loads(previous_check.read_text()) if previous_check.exists() else {}
+        if (saved_check.get('status') in {'clear', 'concern'} and saved_check.get('method_version') == SOURCE_VERSION
+                and saved_check.get('input_sha256') == expected_source):
+            for pattern in ('source-check.json', 'pixel-evidence/**/*', f'figure-{tic}-source-{candidate["rank"]}.png'):
+                for item in previous.glob(pattern):
+                    if item.is_file():
+                        dest = directory / item.relative_to(previous)
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        if not dest.exists():
+                            os.link(item, dest)
+    saved_check = json.loads(pixel_path.read_text()) if pixel_path.exists() else {}
+    if saved_check.get('method_version') == SOURCE_VERSION and saved_check.get('input_sha256') == expected_source:
+        pixels = saved_check
+    elif result.get('candidate_input_issue'):
+        pixels = {'status': 'not_evaluated', 'finding': 'Transit measurements are needed before checking the signal location.'}
+        atomic_json(pixel_path, pixels)
+    else:
+        if saved_check:
+            atomic_json(directory / ('source-check-previous-' + hashlib.sha256(pixel_path.read_bytes()).hexdigest()[:12] + '.json'), saved_check)
+        try:
+            pixels = source_check(directory, result, candidate, progress)
+        except Exception:
+            logging.exception('Investigation source checks failed')
+            pixels = {'status': 'unavailable', 'finding': 'Source checks unavailable.'}
+        atomic_json(pixel_path, pixels)
+    # Local intermediate pickles are not necessary for the export or subsequent checks.
+    for item in (directory / 'pixel-evidence').rglob('*.pickle'):
+        item.unlink()
+    return pixels
 
 
 def run(directory, request, progress):
@@ -558,39 +681,14 @@ def run(directory, request, progress):
         retain_identity(result, candidate)
     draw_transit(directory, result, candidate, progress)
     atomic_json(directory / f'result-{tic}.json', result)
-    pixel_path = directory / 'source-check.json'
-    expected_source = source_identity(result, candidate)
-    if previous and not pixel_path.exists():
-        previous_check = previous / 'source-check.json'
-        saved_check = json.loads(previous_check.read_text()) if previous_check.exists() else {}
-        if (saved_check.get('status') in {'clear', 'concern'} and saved_check.get('method_version') == SOURCE_VERSION
-                and saved_check.get('input_sha256') == expected_source):
-            for pattern in ('source-check.json', 'pixel-evidence/**/*', f'figure-{tic}-source-{candidate["rank"]}.png'):
-                for item in previous.glob(pattern):
-                    if item.is_file():
-                        dest = directory / item.relative_to(previous)
-                        dest.parent.mkdir(parents=True, exist_ok=True)
-                        if not dest.exists():
-                            os.link(item, dest)
-    saved_check = json.loads(pixel_path.read_text()) if pixel_path.exists() else {}
-    if saved_check.get('method_version') == SOURCE_VERSION and saved_check.get('input_sha256') == expected_source:
-        pixels = saved_check
-    elif result.get('candidate_input_issue'):
-        pixels = {'status': 'not_evaluated', 'finding': 'Transit measurements are needed before checking the signal location.'}
-        atomic_json(pixel_path, pixels)
+    if candidate.get('vetting', {}).get('status') == 'concern':
+        # LEO-Vetter runs its pixel test only on signals passing every light-curve
+        # test. A failed one cannot become ready, so images and archives wait.
+        pixels = {'status': 'not_evaluated', 'finding': SKIPPED}
+        archive = {'rows': [], 'skipped': SKIPPED}
     else:
-        if saved_check:
-            atomic_json(directory / ('source-check-previous-' + hashlib.sha256(pixel_path.read_bytes()).hexdigest()[:12] + '.json'), saved_check)
-        try:
-            pixels = source_check(directory, result, candidate, progress)
-        except Exception:
-            logging.exception('Investigation source checks failed')
-            pixels = {'status': 'unavailable', 'finding': 'Source checks unavailable.'}
-        atomic_json(pixel_path, pixels)
-    # Local intermediate pickles are not necessary for the export or subsequent checks.
-    for item in (directory / 'pixel-evidence').rglob('*.pickle'):
-        item.unlink()
-    archive = archive_checks(directory, previous, result, candidate, progress)
+        pixels = pixel_checks(directory, previous, result, candidate, progress)
+        archive = archive_checks(directory, previous, result, candidate, progress, pixels)
     progress(85, 'Preparing the report', 'reporting')
     validation = raven_applicability(candidate, result['products'])
     validation.update(tool='RAVEN', source='https://github.com/ahadjigeorghiou/RAVEN-Pipeline')
@@ -619,7 +717,7 @@ def run(directory, request, progress):
     atomic_json(directory / 'outcome.json', {'state': 'complete', 'message': 'Investigation complete'})
 
 
-def archive_checks(directory, previous, result, candidate, progress):
+def archive_checks(directory, previous, result, candidate, progress, pixels=None):
     """Nearby-star, variable-star, ZTF/Rubin and LCO checks; completed parts of a retry are reused."""
     path = directory / 'archive-checks.json'
     if path.exists():
@@ -638,7 +736,7 @@ def archive_checks(directory, previous, result, candidate, progress):
                 os.link(item, destination)
     from .archive_checks import run as run_archive_checks
     try:
-        archive = run_archive_checks(directory, result, candidate, progress, earlier)
+        archive = run_archive_checks(directory, result, candidate, progress, earlier, (pixels or {}).get('source_offsets', []))
     except Exception:
         logging.exception('Investigation archive checks failed')
         archive = {'rows': [{'key': 'nearby', 'label': 'Archive checks', 'status': 'unavailable', 'finding': 'Archive checks could not finish.'}]}

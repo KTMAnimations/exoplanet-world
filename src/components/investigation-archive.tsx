@@ -20,8 +20,8 @@ export function InvestigationArchiveEvidence({ archive }: { archive: Investigati
     <p className={styles.caption}>Stars within {((archive.radius_arcsec ?? 150) / 60).toFixed(1)}′ · transit times {timing[archive.ephemeris_source ?? ""] ?? archive.ephemeris_source}{archive.target?.ruwe != null && ` · target's Gaia RUWE ${archive.target.ruwe.toFixed(2)}`}</p>
     {!!archive.blended?.length && <p className={styles.caption}>Blended with the target: {archive.blended.map(star => `${star.source_id} (${brightness(star)})`).join(", ")}</p>}
     <h4>Nearby stars bright enough to cause the dip</h4>
-    {stars.length ? <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Gaia DR3 star</th><th>Distance</th><th>Brightness</th><th>Its dip if the source</th><th>Its own light curve</th></tr></thead><tbody>
-      {stars.map(star => <tr key={star.source_id}><td>{star.source_id}</td><td>{star.separation_arcsec.toFixed(1)}″</td><td>{brightness(star)}</td><td>{depth(star.required_depth)}</td><td>{star.photometry ? photometry[star.photometry] : "—"}</td></tr>)}
+    {stars.length ? <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Gaia DR3 star</th><th>Distance</th><th>Brightness</th><th>Its dip if the source</th><th>Its own light curve</th><th>TESS images</th></tr></thead><tbody>
+      {stars.map(star => <tr key={star.source_id}><td>{star.source_id}</td><td>{star.separation_arcsec.toFixed(1)}″</td><td>{brightness(star)}</td><td>{depth(star.required_depth)}</td><td>{star.photometry ? photometry[star.photometry] : "—"}</td><td>{star.centroid === "excluded" ? "Ruled out" : "—"}</td></tr>)}
     </tbody></table></div> : <p className={styles.caption}>None.</p>}
     {(archive.stars_total ?? 0) > stars.length && <p className={styles.caption}>{stars.length} of {archive.stars_total} shown.</p>}
     <p className={styles.caption}>ZTF: {plainFinding(archive.ztf?.finding) || "—"} · Rubin: {plainFinding(archive.rubin?.finding) || "—"}</p>

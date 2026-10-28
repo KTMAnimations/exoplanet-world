@@ -79,7 +79,8 @@ def load_current_kernels(retained, spacecraft_jd, downloads):
     for name in reversed(selected):
         destination, fresh = shared_kernel(name, retained)
         total += fresh
-        if total > 12 * 1024**2:
+        # Fresh transfer only; a 55-day sector spans up to 26 MiB of daily kernels.
+        if total > 32 * 1024**2:
             raise ArchiveError('TESS timing files exceed the investigation budget.')
         digest = hashlib.sha256(destination.read_bytes()).hexdigest()
         # Reject a wrong/corrupt kernel before loading; no predicted orbit or

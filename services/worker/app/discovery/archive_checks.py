@@ -22,9 +22,10 @@ import numpy as np
 
 from .archive import ArchiveError, cached_json, request_bytes
 
-VERSION = 'archive-checks-3'
+VERSION = 'archive-checks-4'
 RADIUS_ARCSEC = 150  # TFOP SG1's 2.5′ nearby-eclipsing-binary search radius
 TESS_PIXEL_ARCSEC = 21
+GAIA_EPOCH_BTJD = 389.  # J2016.0, Gaia DR3's reference epoch
 PERIOD_RATIOS = (1 / 3, 1 / 2, 1, 2, 3)
 POLICY = {
     'version': VERSION, 'radius_arcsec': RADIUS_ARCSEC,
@@ -35,6 +36,8 @@ POLICY = {
     'depth_error': 'Equal-night depth means; measured scatter with a propagated reported-error floor for both the transit means and median baseline. Zero or missing precision cannot clear a source.',
     'eclipse': 'Depth ≥ 5σ and at least a quarter of the depth the star would need.',
     'cleared': 'Depth + 3σ below half the depth the star would need, allowing for colour differences between surveys.',
+    'centroid': 'A star is also cleared when every trusted TESS difference-image fit places the source over 3σ from it, '
+                'after moving both stars by their proper motions to that sector (Bryson et al. 2013).',
     'period_match': 'Catalog period within 0.2% of 1/3, 1/2, 1, 2 or 3 times the signal period.',
 }
 GAIA_TAP = 'https://gea.esac.esa.int/tap-server/tap/sync'
@@ -218,6 +221,7 @@ def nearby_stars(star, depth, evidence):
             target = close[0]
             method = 'Only Gaia DR3 source within 2″ of the TIC position with G_RP within 1 mag of Tmag'
     ra0, dec0 = (target['ra'], target['dec']) if target else propagate(star, 16)
+    motion = target if target else star
     target_mag = target['phot_rp_mean_mag'] if target and target.get('phot_rp_mean_mag') is not None else star.get('tmag')
     # Without a unique counterpart, every source this close may be the TIC star;
     # Gaia resolving two of them means TESS sees a blend of both.
@@ -253,7 +257,8 @@ def nearby_stars(star, depth, evidence):
             target_info['quality_error'] = str(exc)
     return {'status': 'checked' if gaia['status'] == 'checked' else 'truncated', 'target': target_info, 'target_mag': target_mag,
             'target_band': 'RP' if target and target.get('phot_rp_mean_mag') is not None else 'Tmag', 'depth': depth,
-            'center': {'ra': ra0, 'dec': dec0, 'epoch': 2016.0}, 'stars': stars, 'release': gaia['release'],
+            'center': {'ra': ra0, 'dec': dec0, 'epoch': 2016.0, 'pmra': motion.get('pmra'), 'pmdec': motion.get('pmdec')},
+            'stars': stars, 'release': gaia['release'],
             'blended': [{'source_id': r['source_id'], 'rp': r.get('phot_rp_mean_mag'), 'g': r.get('phot_g_mean_mag'),
                          'separation_arcsec': separation(r['ra'], r['dec'], ra0, dec0)} for r in blended] if len(blended) > 1 else [],
             'identity': method if target else (identity.get('reason') or 'No unique Gaia DR3 counterpart')}
@@ -506,11 +511,23 @@ def verdict(objects, source_id):
     return 'eclipse' if 'eclipse' in found else 'cleared' if 'cleared' in found else 'inconclusive' if found else None
 
 
+def ruled_out(star, center, offsets):
+    """True when every measured source position lies over 3σ from this star at that sector's epoch."""
+    if not offsets or any(o.get('epoch_btjd') is None for o in offsets):
+        return False
+    for offset in offsets:
+        years = (offset['epoch_btjd'] - GAIA_EPOCH_BTJD) / 365.25
+        east, north = offset_arcsec(*propagate(star, years), *propagate(center, years))
+        if math.hypot(east - offset['east_arcsec'], north - offset['north_arcsec']) <= 3 * offset['sigma_arcsec']:
+            return False
+    return True
+
+
 def plural(count, word):
     return f'{int(count)} {word}{"" if count == 1 else "s"}'
 
 
-def rows(report):
+def rows(report, source_offsets=()):
     output = []
     nearby, ztf, rubin = report.get('nearby', {}), report.get('ztf', {}), report.get('rubin', {})
     if nearby.get('status') == 'unavailable':
@@ -522,8 +539,9 @@ def rows(report):
         causes = [s for s in nearby['stars'] if s['could_cause']]
         for star in causes:
             star['photometry'] = verdict(photometry, star['source_id'])
+            star['centroid'] = 'excluded' if ruled_out(star, nearby['center'], source_offsets) else None
         eclipsing = [s for s in causes if s['photometry'] == 'eclipse']
-        cleared = [s for s in causes if s['photometry'] == 'cleared']
+        cleared = [s for s in causes if s['photometry'] == 'cleared' or s['centroid']]
         if eclipsing:
             star = eclipsing[0]
             survey = 'ZTF' if verdict(ztf.get('objects', []), star['source_id']) == 'eclipse' else 'Rubin'
@@ -535,7 +553,7 @@ def rows(report):
         else:
             status = 'not_evaluated'
             finding = f'{plural(len(causes), "possible source")}, {len(cleared)} cleared.'
-            inside = [s for s in causes if s['separation_arcsec'] < TESS_PIXEL_ARCSEC and s['photometry'] != 'cleared']
+            inside = [s for s in causes if s['separation_arcsec'] < TESS_PIXEL_ARCSEC and s not in cleared]
             if inside:
                 finding += f' {len(inside)} within 1 TESS pixel.'
             if ztf.get('finding') and ztf.get('status') == 'checked':
@@ -590,7 +608,7 @@ def rows(report):
     return output
 
 
-def run(directory, result, candidate, progress, previous=None):
+def run(directory, result, candidate, progress, previous=None, source_offsets=()):
     """All archive checks; a completed part of an earlier attempt is reused."""
     from .reports import json_numbers
     evidence = Evidence(directory)
@@ -609,7 +627,7 @@ def run(directory, result, candidate, progress, previous=None):
         evidence.files = [f for f in previous.get('evidence', []) if (directory / f['file']).exists()]
     if any(star.get(k) is None for k in ('ra', 'dec')):
         report.update({name: {'status': 'unavailable', 'finding': 'No coordinates.'} for name in ('nearby', 'variables', 'lco')})
-        report['rows'] = rows(report)
+        report['rows'] = rows(report, source_offsets)
         return report
 
     def attempt(name, label, operation):
@@ -624,7 +642,7 @@ def run(directory, result, candidate, progress, previous=None):
             inputs['ephemeris'] = eph
             neighbors = report.get('nearby') if name != 'lco' else None
             if neighbors:
-                neighbors = {**neighbors, 'stars': [{k: v for k, v in star.items() if k != 'photometry'}
+                neighbors = {**neighbors, 'stars': [{k: v for k, v in star.items() if k not in ('photometry', 'centroid')}
                                                     for star in neighbors.get('stars', [])]}
             inputs['neighbors'] = neighbors
         if name == 'rubin':
@@ -669,7 +687,7 @@ def run(directory, result, candidate, progress, previous=None):
     progress(81, 'Searching the LCO archive', 'archives')
     attempt('lco', 'LCO archive', lambda: lco_frames(center, eph, evidence))
     report['evidence'] = evidence.files
-    report['rows'] = rows(report)
+    report['rows'] = rows(report, source_offsets)
     from .archive import atomic_json
     atomic_json(checkpoint, report)
     try:
@@ -732,7 +750,7 @@ def compact(report, limit=20):
             'radius_arcsec': RADIUS_ARCSEC, 'ephemeris_source': report['ephemeris']['source'], 'depth_ppm': report.get('depth_ppm'),
             'target': nearby.get('target'), 'blended': nearby.get('blended', []), 'stars_total': len(stars),
             'stars': [{k: s.get(k) for k in ('source_id', 'separation_arcsec', 'rp', 'g', 'band', 'required_depth')}
-                      | {'photometry': verdict(photometry, s['source_id'])} for s in stars[:limit]],
+                      | {'photometry': verdict(photometry, s['source_id']), 'centroid': s.get('centroid')} for s in stars[:limit]],
             'variables_total': len(variables),
             'variables': [{k: v.get(k) for k in ('catalog', 'name', 'type', 'period_days', 'separation_arcsec', 'period_ratio', 'binary', 'exoplanet', 'url')}
                           for v in variables[:limit]],

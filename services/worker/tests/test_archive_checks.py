@@ -185,6 +185,26 @@ class NearbyTests(Fixture):
         self.assertTrue(row['finding'].startswith('Blend of 2 Gaia stars within 2″.'))
         self.assertEqual(row['status'], 'not_evaluated')
 
+    def test_the_measured_source_position_rules_out_distant_neighbours(self):
+        found = self.nearby()  # star 2 lies 30″ north and could cause the dip
+        now = ac.GAIA_EPOCH_BTJD
+        on_target = {'east_arcsec': 1., 'north_arcsec': -1., 'sigma_arcsec': 5., 'epoch_btjd': now}
+        row = ac.rows({'nearby': found}, [on_target])[0]
+        self.assertEqual((row['status'], row['finding']), ('clear', '1 possible source, all cleared. RUWE 2.1.'))
+        report = {'version': ac.VERSION, 'nearby': found, 'ephemeris': EPH, 'rows': [row]}
+        self.assertEqual(ac.compact(report)['stars'][0]['centroid'], 'excluded')
+        for offsets, reason in (([{**on_target, 'sigma_arcsec': 11.}], 'Within 3σ'),
+                                ([on_target, {**on_target, 'north_arcsec': 25.}], 'Every measured sector must exclude it'),
+                                ([{**on_target, 'epoch_btjd': None}], 'Positions cannot be compared without an epoch'),
+                                ([], 'No measured position')):
+            row = ac.rows({'nearby': found}, offsets)[0]
+            self.assertEqual((row['status'], row['finding']), ('not_evaluated', '1 possible source, 0 cleared. RUWE 2.1.'), reason)
+        # A target moving 1″/yr north closes on star 2 to 10″ after 20 years.
+        found['center']['pmdec'] = 1000.
+        later = {**on_target, 'epoch_btjd': now + 20 * 365.25}
+        self.assertEqual(ac.rows({'nearby': found}, [later])[0]['status'], 'not_evaluated')
+        self.assertEqual(ac.rows({'nearby': found}, [on_target])[0]['status'], 'clear')
+
 
 class VariableTests(Fixture):
     def test_period_matches_types_and_known_planets(self):

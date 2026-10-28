@@ -45,6 +45,7 @@ const rules: [RegExp, string | ((...groups: string[]) => string)][] = [
   [/^No sector has a sufficiently measured transit for source localisation; more photometry is needed\.$/, "The dip is too weak in each sector to tell which star dims."],
   [/^Transit measurements are needed before checking the signal location\.$/, "Needs transit measurements first."],
   [/^Source checks unavailable\.$/, "Could not check which star dims."],
+  [/^Skipped after a failed transit check\.$/, "Not checked: the dip failed a light-curve check."],
   [/^Stellar coordinates unavailable\.$/, "The star's position is unknown."],
   // Nearby stars
   [/^No nearby star bright enough\.$/, "No nearby star is bright enough to cause the dip."],

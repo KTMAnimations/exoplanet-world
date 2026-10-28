@@ -324,3 +324,9 @@ candidate timing.
   connected computer, follow-up work now fills 12 minus one place per server worker; the
   cap stays 12. Guide example plots stay at least 260px wide (one a row beside the review),
   and tab bars wrap instead of running off phone screens.
+- Investigations can reach Ready (27 Oct, night): none of 13 reports cleared every nearby star,
+  because only ZTF or Rubin photometry could. The TESS difference-image position now
+  clears stars over 3σ from it (σ: propagated pixel errors plus 0.2 pixel; fit quality
+  ≥ 0.3; proper motions applied). Failed transit checks skip image and archive checks, as
+  LEO-Vetter does. Cutouts are measured and deleted, which fits the 195 MiB 55-day sectors
+  97 and 98. `INVESTIGATION_VERSION` 11 reassesses the 19 finished reports once.

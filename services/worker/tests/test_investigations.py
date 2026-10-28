@@ -1,5 +1,7 @@
 import copy
+import hashlib
 import io
+import math
 import json
 from pathlib import Path
 import tempfile
@@ -15,7 +17,7 @@ from fastapi.testclient import TestClient
 from app.discovery import investigations as inv, survey
 from app.discovery.api import router
 from app.discovery.archive import ArchiveError, atomic_json
-from app.discovery.investigation_science import INVESTIGATION_VERSION, SOURCE_VERSION, raven_applicability, refresh_catalogs, repair_flux, run, source_check, source_plan, source_identity, summarize
+from app.discovery.investigation_science import INVESTIGATION_VERSION, SKIPPED, SOURCE_VERSION, SYSTEMATIC_PIXELS, pixel_checks, raven_applicability, refresh_catalogs, repair_flux, run, source_check, source_offset, source_plan, source_identity, summarize
 from app.discovery.manager import DiscoveryManager, SHARED_OWNER
 from app.discovery.limits import CapacityError
 
@@ -430,6 +432,81 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(requested, [([98, 97, 70], 2)], 'Later sectors stand in for failed ones')
         self.assertEqual((checked['status'], checked['finding']), ('not_evaluated', 'Image cutouts too large to check.'))
         self.assertFalse(summarize(self.result, self.candidate, checked, {'status': 'not_evaluated'})['retryable'])
+
+    def test_measured_cutouts_are_not_kept_and_their_hashes_are_recorded(self):
+        from astropy.io import fits
+        import numpy as np
+        from leo_vetter import pixel
+        from types import SimpleNamespace
+        primary = fits.PrimaryHDU()
+        primary.header['SECTOR'] = 97
+        table = fits.BinTableHDU.from_columns([fits.Column(name='FLUX', format='441E', dim='(21,21)', array=np.zeros((2, 21, 21), dtype='f4'))])
+        table.header['TIMESYS'] = 'TDB'
+        cutout = io.BytesIO()
+        fits.HDUList([primary, table]).writeto(cutout)
+        bundle = io.BytesIO()
+        with zipfile.ZipFile(bundle, 'w') as archive:
+            archive.writestr('tess-s0097.fits', cutout.getvalue())
+        folder = Path(self.tmp.name) / 'job'
+        folder.mkdir()
+        measured = []
+        def upstream(star, sectors, save_dir, **kwargs):
+            image = SimpleNamespace(outputDir=save_dir, ticName='tic123', ticData={'sector': 97})
+            measured.extend(pixel.tessDiffImage.tessDiffImage.get_tess_cut(image))
+            self.assertTrue(Path(measured[0]).exists(), 'Measured from a local copy')
+            return None, [], [], []
+        result = {**self.result, 'star': {'ra': 12., 'dec': 10.}, 'products': [{'sector': 97, 'pipeline': 'SPOC', 'sha256': 'x'}]}
+        with patch('app.discovery.investigation_science.request_bytes', return_value=bundle.getvalue()), \
+                patch.object(pixel, 'multisector_images', side_effect=upstream):
+            checked = pixel_checks(folder, None, result, self.candidate, lambda *a: None)
+        self.assertFalse(Path(measured[0]).exists())
+        [download] = checked['downloads']
+        self.assertEqual((download['retained'], download['bytes'], download['fits_sha256'], download['query']['sector']),
+                         (False, len(cutout.getvalue()), hashlib.sha256(cutout.getvalue()).hexdigest(), 97))
+
+    def test_source_position_uncertainty_matches_repeated_noisy_fits(self):
+        import numpy as np
+        from transitDiffImage import transitCentroids
+        class GaussianPRF:
+            def evaluate(self, x, y):
+                columns, rows = np.meshgrid(np.arange(21) + .5, np.arange(21) + .5)
+                return np.exp(-((columns - x) ** 2 + (rows - y) ** 2) / 2.88) / (2.88 * math.pi)
+        prf = GaussianPRF()
+        catalogue = {'dCol': 0, 'dRow': 0, 'ticColPix': [10.], 'ticRowPix': [10.], 'correctedRa': [100.], 'correctedDec': [0.]}
+        truth = transitCentroids.render_prf(prf, [10.3, 9.6, 2000., 0.], catalogue)
+        noise = np.full(truth.shape, 20.)
+        rng = np.random.default_rng(7)
+        fitted = np.array([transitCentroids.tess_PRF_centroid(prf, [0, 21, 0, 21], truth + rng.normal(0, noise), catalogue)[0][:2]
+                           for _ in range(120)])
+        def sky(sector, camera, ccd, column, row):  # 21″ pixels on the equator
+            return 100 + (column - 10.) * 21 / 3600, (row - 10.) * 21 / 3600
+        with patch('transitDiffImage.tessDiffImage.pix_to_ra_dec', side_effect=sky):
+            fit = transitCentroids.tess_PRF_centroid(prf, [0, 21, 0, 21], truth, catalogue)[0]
+            offset = source_offset(prf, fit, {'sector': 1, 'cam': 1, 'ccd': 1, 'quality': .9},
+                                   {'diffImage': truth, 'diffImageSigma': noise}, catalogue, 1500.)
+        self.assertAlmostEqual(offset['east_arcsec'], .3 * 21, delta=.2)
+        self.assertAlmostEqual(offset['north_arcsec'], -.4 * 21, delta=.2)
+        scatter = 21 * math.sqrt(np.linalg.eigvalsh(np.cov(fitted.T)).max())
+        self.assertAlmostEqual(offset['propagated_arcsec'], scatter, delta=.2 * scatter)
+        self.assertAlmostEqual(offset['sigma_arcsec'], math.hypot(offset['propagated_arcsec'], SYSTEMATIC_PIXELS * 21), places=6)
+
+    def test_a_failed_transit_check_skips_the_image_and_archive_checks(self):
+        result = copy.deepcopy(self.result)
+        result['candidates'][0]['vetting'] = {'status': 'concern', 'checks': [{'test': 'weak', 'status': 'concern', 'description': 'signal too weak'}]}
+        parent = self.seed(result=result)
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        survey.control(self.manager, self.a, 'start'); inv.maintain(self.manager)
+        job = self.manager.read(self.a, inv.read(self.a, record['id'])['job_id'])
+        folder = self.manager.directory(self.a, job['id'])
+        with patch('app.discovery.investigation_science.source_check') as source, \
+                patch('app.discovery.investigation_science.archive_checks') as archive, \
+                patch('app.discovery.investigation_science.refresh_catalogs'):
+            run(folder, job, lambda *a: None)
+        source.assert_not_called()
+        archive.assert_not_called()
+        report = json.loads((folder / 'investigation.json').read_text())
+        self.assertEqual(next(c for c in report['checks'] if c['key'] == 'pixels')['finding'], SKIPPED)
+        self.assertEqual((report['science_state'], report['retryable']), ('flagged', False))
 
     def test_retry_wait_and_worker_wait_are_distinct_without_mutating_record(self):
         import time

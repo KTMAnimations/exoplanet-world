@@ -209,6 +209,7 @@ test("worker findings read in plain words, and unknown ones pass through", () =>
   assert.equal(plainFinding("dominated by single event; signal too weak"), "One transit makes most of the signal; the dip is too weak to trust");
   assert.equal(plainFinding("No usable timing errors; too few transits to fit."), "No transit-time uncertainties published, and too few transits to measure them.");
   assert.equal(plainFinding("Centroid test passed"), "The dip is centred on the target star");
+  assert.equal(plainFinding("Skipped after a failed transit check."), "Not checked: the dip failed a light-curve check.");
   assert.equal(plainFinding("Known planet TOI-261.01"), "Known planet TOI-261.01");
   assert.equal(plainFinding("Something new."), "Something new.");
   assert.equal(plainFinding(null), "");
