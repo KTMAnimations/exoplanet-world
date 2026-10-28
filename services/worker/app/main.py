@@ -50,6 +50,8 @@ from .discovery.api import router as discovery_router
 from .discovery.contribution_api import router as contribution_router
 from .rubin.manager import RubinManager
 from .rubin.api import router as rubin_router
+from .asteroids.manager import AsteroidManager
+from .asteroids.api import router as asteroid_router
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -87,6 +89,7 @@ async def lifespan(_app):
     if os.environ.get('EXOPLANET_WORLD_LOCAL_HELPER') != '1':
         startup = asyncio.create_task(start_discovery())
         await asyncio.to_thread(rubin.start)
+        await asyncio.to_thread(asteroids.start)
     else:
         discovery_ready.set()
     task = asyncio.create_task(maintain())
@@ -99,6 +102,7 @@ async def lifespan(_app):
             await startup
         discovery_ready.clear()
         await asyncio.to_thread(rubin.stop)
+        await asyncio.to_thread(asteroids.stop)
         await asyncio.to_thread(discovery.stop)
         task.cancel()
         with suppress(asyncio.CancelledError):
@@ -231,6 +235,8 @@ app.include_router(discovery_router(discovery, authorize, ready=discovery_ready.
 app.include_router(contribution_router(discovery, authorize, ready=discovery_ready.is_set))
 rubin = RubinManager(lambda: bool(executions.count(executor=executor)))
 app.include_router(rubin_router(rubin, authorize))
+asteroids = AsteroidManager(lambda: bool(executions.count(executor=executor)))
+app.include_router(asteroid_router(asteroids, authorize))
 
 
 @app.get("/storage/expired-inputs")

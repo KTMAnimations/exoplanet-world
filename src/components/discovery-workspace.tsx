@@ -13,6 +13,7 @@ import { DiscoveryFigureViewer as Figure } from "./discovery-figure";
 import { InvestigateButton, InvestigationLibrary } from "./investigations-workspace";
 import { DiscoveryContribute } from "./discovery-contribute";
 import { RubinWorkspace } from "./rubin-workspace";
+import { AsteroidsWorkspace } from "./asteroids-workspace";
 import { ToiFollowup } from "./toi-followup";
 import { Hunt } from "./hunt-review";
 import { decideSurvey, StartReview, SurveyReview, SurveyTable, surveyKey, type SurveyRow } from "./survey-review";
@@ -35,7 +36,7 @@ function Workspace({ userId, accountLoading, onSignIn }: WorkspaceProps) {
   const query = useSearchParams();
   const router = useRouter();
   const investigating = pathname.startsWith("/discover/investigations");
-  const source = !investigating && query.get("source") === "rubin" ? "rubin" : "tess";
+  const source = !investigating && query.get("source") === "asteroids" ? "asteroids" : !investigating && query.get("source") === "rubin" ? "rubin" : "tess";
   const requestedView = query.get("tess");
   const tessView: TessView = investigating ? "investigations" : requestedView === "survey" || requestedView === "followup" || requestedView === "dips" ? requestedView : "dips";
   useEffect(() => {
@@ -45,7 +46,7 @@ function Workspace({ userId, accountLoading, onSignIn }: WorkspaceProps) {
     url.searchParams.delete("review"); url.searchParams.delete("group");
     window.history.replaceState(window.history.state, "", url);
   }, [requestedView]);
-  const changeSource = (next: "tess" | "rubin") => {
+  const changeSource = (next: "tess" | "rubin" | "asteroids") => {
     if (investigating) { router.push(`/discover?source=${next}`, { scroll: false }); return; }
     const url = new URL(window.location.href);
     url.searchParams.set("source", next);
@@ -60,19 +61,19 @@ function Workspace({ userId, accountLoading, onSignIn }: WorkspaceProps) {
     window.history.pushState(null, "", url);
   };
   return <div className={`product-page ${styles.page}`}>
-    <header className={`page-head ${styles.pageHead}`}><div><h1>Discover</h1>{!discoveryId && <p className={styles.caption}>Find transit signals, review the evidence, and investigate promising candidates in one place.</p>}</div></header>
-    {!discoveryId && <div className="record-tabs" aria-label="Discovery data source"><button className={source === "tess" ? "active" : ""} aria-pressed={source === "tess"} onClick={() => changeSource("tess")}>TESS</button><button className={source === "rubin" ? "active" : ""} aria-pressed={source === "rubin"} onClick={() => changeSource("rubin")}>Rubin</button></div>}
+    <header className={`page-head ${styles.pageHead}`}><div><h1>Discover</h1>{!discoveryId && <p className={styles.caption}>{source === "asteroids" ? "Follow moving objects through real observations and review the evidence." : "Find transit signals, review the evidence, and investigate promising candidates in one place."}</p>}</div></header>
+    {!discoveryId && <div className="record-tabs" aria-label="Discovery data source"><button className={source === "tess" ? "active" : ""} aria-pressed={source === "tess"} onClick={() => changeSource("tess")}>TESS</button><button className={source === "rubin" ? "active" : ""} aria-pressed={source === "rubin"} onClick={() => changeSource("rubin")}>Rubin</button><button className={source === "asteroids" ? "active" : ""} aria-pressed={source === "asteroids"} onClick={() => changeSource("asteroids")}>Asteroids</button></div>}
     {!discoveryId && !investigationId && source === "tess" && <DiscoveryContribute />}
     <DiscoveryContent key={userId ?? "signed-out"} source={source} tessView={tessView} onTessView={changeTessView} discoveryId={discoveryId} investigationId={investigationId} userId={userId} accountLoading={accountLoading} onSignIn={onSignIn} />
   </div>;
 }
-function DiscoveryContent({ userId, accountLoading, onSignIn, discoveryId, investigationId, source, tessView, onTessView }: { userId?: string; accountLoading: boolean; onSignIn: () => void; discoveryId?: string; investigationId?: string; source: "tess" | "rubin"; tessView: TessView; onTessView: (view: TessView) => void }) {
+function DiscoveryContent({ userId, accountLoading, onSignIn, discoveryId, investigationId, source, tessView, onTessView }: { userId?: string; accountLoading: boolean; onSignIn: () => void; discoveryId?: string; investigationId?: string; source: "tess" | "rubin" | "asteroids"; tessView: TessView; onTessView: (view: TessView) => void }) {
   const access = usePrivateWorkspaceAccess();
   const controlSurvey = async (action: "start" | "pause") => { await api("survey", "POST", { action }); };
   return <section className={styles.resultsWorkspace} aria-label="Results workspace">
-      {!discoveryId && <header className={styles.workspaceHeading}><div><h2>Results</h2></div>{access.unlocked && userId && <button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock</button>}</header>}
+      {!discoveryId && <header className={styles.workspaceHeading}><div><h2>{source === "asteroids" ? "Asteroids" : "Results"}</h2></div>{access.unlocked && userId && <button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock</button>}</header>}
       <DiscoveryRestartNotice />
-      {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="results" onSignIn={onSignIn} /> : discoveryId ? <><SearchDetail key={discoveryId} id={discoveryId} /><Terms terms={["TIC", "TOI", "CTOI", "TCE", "SPOC", "Sector", "BTJD", "ppm", "SNR · MES · σ", "Odd · Even", "Centroid", "ExoFOP", "ADS"]} /></> : source === "rubin" ? <RubinWorkspace /> : <>
+      {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="results" onSignIn={onSignIn} /> : discoveryId ? <><SearchDetail key={discoveryId} id={discoveryId} /><Terms terms={["TIC", "TOI", "CTOI", "TCE", "SPOC", "Sector", "BTJD", "ppm", "SNR · MES · σ", "Odd · Even", "Centroid", "ExoFOP", "ADS"]} /></> : source === "asteroids" ? <AsteroidsWorkspace /> : source === "rubin" ? <RubinWorkspace /> : <>
         <div className="record-tabs" aria-label="TESS workspace"><button className={tessView === "dips" ? "active" : ""} aria-pressed={tessView === "dips"} onClick={() => onTessView("dips")}>Dips</button><button className={tessView === "survey" ? "active" : ""} aria-pressed={tessView === "survey"} onClick={() => onTessView("survey")}>Survey</button><button className={tessView === "followup" ? "active" : ""} aria-pressed={tessView === "followup"} onClick={() => onTessView("followup")}>Follow-up</button><button className={tessView === "investigations" ? "active" : ""} aria-pressed={tessView === "investigations"} onClick={() => onTessView("investigations")}>Investigations</button></div>
         {!investigationId && <p className={styles.caption}>{tessPurpose[tessView]}</p>}
         {tessView === "investigations" ? <InvestigationLibrary key={investigationId ?? "library"} id={investigationId} /> : <>
