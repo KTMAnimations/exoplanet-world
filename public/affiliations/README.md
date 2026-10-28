@@ -8,5 +8,12 @@
   LCO by [Universe Awareness](https://www.unawe.org/resources/images/LCO_logo_Color_Horizontal/).
   [Screensize image](https://www.unawe.org/static/archives/images/screen/LCO_logo_Color_Horizontal.jpg).
 
+- `caltech.png`: the official orange Caltech wordmark from the
+  [Caltech Identity Toolkit](https://identity.caltech.edu/officiallogomarks).
+  [Original PNG](https://identity.caltech.edu/static/core/img/caltech-new-logo.png).
+- `ucsb.svg`: the UC Santa Barbara wordmark artwork from the
+  [university homepage](https://www.ucsb.edu/), with its original navy CSS color
+  (`#003660`) embedded so the standalone SVG renders identically.
+
 The files retain the original artwork, colors, and proportions. The logo banner
 follows Jane's description of the project's relationships.

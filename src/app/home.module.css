@@ -40,12 +40,14 @@
 .heroFigure figcaption { position: absolute; right: 24px; bottom: 14px; max-width: calc(100% - 48px); color: white; font-size: 10px; line-height: 1.6; text-align: right; text-shadow: 0 1px 3px #000; }
 .heroFigure figcaption svg { vertical-align: middle; }
 .affiliations { padding: 35px 24px 40px; background: var(--white); }
-.affiliationLogos { display: grid; grid-template-columns: repeat(3, 1fr); align-items: center; gap: 48px; max-width: 850px; margin: 0 auto; }
-.affiliationLogos a { display: block; min-width: 0; justify-self: center; }
+.affiliationLogos { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 40px 48px; max-width: 1180px; margin: 0 auto; }
+.affiliationLogos a { display: flex; justify-content: center; align-items: center; min-width: 0; }
 .affiliationLogos img { display: block; max-width: 100%; height: auto; }
 .nasa { width: 110px; }
 .aavso { width: 215px; }
 .lco { width: 230px; }
+.caltech { width: 160px; }
+.ucsb { width: 240px; }
 .mission { display: grid; grid-template-columns: 240px 1fr; gap: 70px; padding: 64px max(48px, calc((100% - 1280px) / 2)); color: white; background: var(--home-green); }
 .mission h2, .sectionHead h2, .support h2 { margin: 0; font-size: 36px; font-weight: 800; line-height: 1.15; letter-spacing: -.035em; text-transform: uppercase; }
 .mission h2 { max-width: 220px; }
@@ -104,7 +106,7 @@
   .workGrid { gap: 35px; }
   .involvementRows > a { grid-template-columns: 160px 1fr 25px; gap: 28px; }
   .support { gap: 40px; padding-inline: 32px; }
-  .affiliationLogos { grid-template-columns: repeat(3, 1fr); gap: 28px 40px; max-width: 850px; }
+  .affiliationLogos { gap: 28px 40px; max-width: 760px; }
   .footer nav { column-gap: 16px; }
   .contactPage { width: calc(100% - 64px); }
   .contactGrid { column-gap: 40px; }
@@ -124,8 +126,9 @@
   .heroImage::after { background: #000000b8; }
   .heroMore { margin-left: 9px; padding-inline: 16px; }
   .heroFigure figcaption { right: 20px; bottom: 12px; max-width: calc(100% - 40px); font-size: 9px; }
-  .affiliationLogos { grid-template-columns: repeat(2, 1fr); gap: 24px; }
-  .affiliationLogos a:first-child { grid-column: 1 / -1; }
+  .affiliationLogos { gap: 28px 24px; max-width: 520px; }
+  .affiliationLogos a { flex: 0 1 calc((100% - 24px) / 2); }
+  .affiliationLogos a:first-child { flex-basis: 100%; }
   .aavso { width: 130px; }
   .lco { width: 220px; }
   .mission { grid-template-columns: 1fr; gap: 24px; padding: 40px 20px; }
