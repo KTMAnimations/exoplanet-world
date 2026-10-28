@@ -23,9 +23,10 @@ export async function GET(request: Request) {
       browseRecentLco(new URL(request.url).searchParams.get("refresh") === "true"), badArchiveDatasets(user.id),
     ]);
     if (checks) {
+      // Datasets the index dropped since the page loaded are left out, not a failed batch:
+      // the page records them as checked and its next index load removes them.
       const requested = new Set(ids);
       const selected = (listing.runs ?? []).filter(run => requested.has(run.id));
-      if (selected.length !== requested.size) throw new Response("The LCO list changed. Refresh it and try again.", { status: 409 });
       const [history, submissions] = await Promise.all([archiveImportHistory(user.id),
         aavsoObservations(user.observerCode).then(records => ({ records, error: null as string | null }))
           .catch(() => ({ records: [], error: "Could not check your AAVSO submissions. Import will check again." }))]);

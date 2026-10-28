@@ -321,6 +321,7 @@ test("the minimum-frame filter uses complete dataset counts, includes its bounda
   const mocks = { react: {
     useState(initial) { const i = cursor++; if (!(i in states)) states[i] = i === 0 ? listing : initial;
       return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
+    useRef(initial) { const i = cursor++; if (!(i in states)) states[i] = { current: initial }; return states[i]; },
     useEffect() {}, useMemo: fn => fn(),
   }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, '@/lib/api-response': {}, '@/components/candidate-investigation-link': { CandidateInvestigationLink: 'a' } };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/lco-recent-targets.tsx', import.meta.url), 'utf8'), {
@@ -374,6 +375,13 @@ test('recent LCO status checks match owned import receipts and confirmed AAVSO r
   assert.ok(r.calls.some(c=>c.observer==='REAL'));
 });
 
+test('a status check answers for the datasets still listed when the index dropped one', async () => {
+  const r=routes({runs:[run]});
+  const checked=await r.recent(false,[run.id,'f'.repeat(64)]);
+  assert.equal(checked.status,200,'Show more during an index refresh must not fail the whole batch');
+  assert.deepEqual(Array.from(checked.body.runs,item=>item.id),[run.id]);
+});
+
 test('recent LCO status checks preserve night request membership and isolate other cameras', async () => {
   const night={...run,dataset_scope:'night',request_ids:['123','124']};
   const r=routes({runs:[night],history:[{id:'owned-request',dataset:{...run,dataset_scope:'124'}},{id:'different-camera',dataset:{...run,camera:'other'}}]});
@@ -395,6 +403,7 @@ test('recent LCO rows stay importable while loading personal labels, then link t
   const pending=new Promise(resolve=>{finish=resolve;});
   const jsx=(type,props)=>({type,props}),exports={};
   const react={useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;dirty=true;}];},
+    useRef(initial){const i=cursor++;if(!(i in states))states[i]={current:initial};return states[i];},
     useMemo:fn=>fn(),useEffect(fn,deps){const i=effectCursor++;if(!dependencies[i]||deps.some((value,j)=>value!==dependencies[i][j])){dependencies[i]=deps;effects.push(()=>{cleanups[i]?.();cleanups[i]=fn();});}}};
   const mocks={react,'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{default:'a'},
     '@/lib/api-response':{apiErrorMessage:e=>e.message,readApiResponse:async response=>{const data=await response.json();if(!response.ok)throw Error(data.error);return data;}}};
@@ -422,6 +431,40 @@ test('recent LCO rows stay importable while loading personal labels, then link t
   cleanups.forEach(cleanup=>cleanup?.());
 });
 
+
+test('Show more while a history check runs keeps that check and asks only about the new rows', async () => {
+  const rows=Array.from({length:14},(_,i)=>({...run,id:String(i).padStart(64,'0'),query:search,start:`2020-11-${String(28-i).padStart(2,'0')}`,end:'2020-11-29'}));
+  const states=[],effects=[],dependencies=[],cleanups=[],checks=[];
+  let cursor=0,effectCursor=0,dirty=true;
+  const jsx=(type,props)=>({type,props}),exports={};
+  const react={useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;dirty=true;}];},
+    useRef(initial){const i=cursor++;if(!(i in states))states[i]={current:initial};return states[i];},
+    useMemo:fn=>fn(),useEffect(fn,deps){const i=effectCursor++;if(!dependencies[i]||deps.some((value,j)=>value!==dependencies[i][j])){dependencies[i]=deps;effects.push(()=>{cleanups[i]?.();cleanups[i]=fn();});}}};
+  const mocks={react,'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{default:'a'},'@/components/candidate-investigation-link':{CandidateInvestigationLink:'a'},
+    '@/lib/api-response':{apiErrorMessage:e=>e.message,readApiResponse:async response=>{const data=await response.json();if(!response.ok)throw Error(data.error);return data;}}};
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/lco-recent-targets.tsx',import.meta.url),'utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX},
+  }).outputText,{exports,require:name=>mocks[name],AbortController,URLSearchParams,window:{dispatchEvent(){}},
+    setTimeout:()=>0,clearTimeout(){},fetch:async (url,options)=>{if(!url.includes('checks=1'))return Response.json({targets:[],runs:rows});
+      let answer;const reply=new Promise(resolve=>{answer=resolve;});checks.push({ids:new URL(url,'https://x').searchParams.get('ids').split(','),answer,signal:options?.signal});return reply;}});
+  const props={onChoose(){},onImport(){},onFlag(){},disabled:false};
+  const nodes=tree=>Array.isArray(tree)?tree.flatMap(nodes):tree&&typeof tree==='object'?[tree,...nodes(tree.props?.children)]:[];
+  async function settle(){let tree;for(let i=0;i<20;i++){dirty=false;cursor=effectCursor=0;tree=exports.LcoRecentTargets(props);while(effects.length)effects.shift()();await new Promise(setImmediate);if(!dirty&&!effects.length)return tree;}throw Error('UI did not settle');}
+  const first=await settle();
+  assert.equal(checks.length,1);assert.equal(checks[0].ids.length,12);
+  nodes(first).find(n=>n.type==='button'&&JSON.stringify(n.props.children).includes('Show more datasets')).props.onClick();
+  await settle();
+  assert.equal(checks.length,2,'Show more asks only about the rows it added');
+  assert.deepEqual(checks[1].ids,rows.slice(12).map(row=>row.id));
+  assert.notEqual(checks[0].signal?.aborted,true,'The running check is not cancelled');
+  checks[0].answer(Response.json({runs:checks[0].ids.map(id=>({id,history:[],submissions:id===rows[0].id?[{id:'receipt',url:'https://apps.aavso.org/exosite/g/1/',observedAt:'2020-11-14'}]:[]}))}));
+  checks[1].answer(Response.json({runs:[{id:rows[13].id,history:[],submissions:[{id:'later',url:'https://apps.aavso.org/exosite/g/2/',observedAt:'2020-11-15'}]}]}));
+  const done=await settle();
+  assert.equal(JSON.stringify(done).match(/Submitted by you/g)?.length,2);
+  assert.doesNotMatch(JSON.stringify(done),/Checking your previous observations/);
+  assert.equal(checks.length,2,'A dataset the server left out counts as checked, not asked again');
+  cleanups.forEach(cleanup=>cleanup?.());
+});
 
 test('LCO workspace history remains available when AAVSO cannot confirm submissions', async () => {
   const r=routes({submissionError:true,history:[{id:'owned',dataset:run}]});

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Download, Flag, LoaderCircle, RefreshCw, Search } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { ArchiveRun } from "@/lib/microobservatory";
@@ -25,7 +25,10 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
   const [minimumFrames, setMinimumFrames] = useState("5");
   const [view, setView] = useState("datasets");
   const [history, setHistory] = useState<Record<string, Pick<ArchiveRun, "history" | "submissions">>>({});
-  const [historyFailure, setHistoryFailure] = useState<{ ids: string; message: string } | null>(null);
+  const [historyFailure, setHistoryFailure] = useState<{ ids: string[]; message: string } | null>(null);
+  const [submissionError, setSubmissionError] = useState("");
+  const checking = useRef(new Set<string>());
+  const generation = useRef(0);
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -36,6 +39,7 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
         const payload = await readApiResponse<LcoRecentListing>(response, "Could not load LCO hosts");
         if (controller.signal.aborted) return;
         setListing(payload);
+        setHistoryFailure(null);  // a failed history check is tried again with each new index
         setError("");
         timer = setTimeout(() => void load(), payload.refreshing ? 5000 : 300000);
       } catch (error) {
@@ -65,35 +69,42 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
       .sort((a, b) => (sort === "newest" ? b.start.localeCompare(a.start) : 0)
         || (a.host ?? a.target).localeCompare(b.host ?? b.target, undefined, { numeric: true }) || b.start.localeCompare(a.start));
   }, [listing, filter, sort, status, frameThreshold]);
-  const uncheckedIds = view === "datasets" ? datasets.slice(0, count).filter(run => !history[run.id]).map(run => run.id).join(",") : "";
-  const historyError = historyFailure?.ids === uncheckedIds ? historyFailure.message : "";
-  const checkingHistory = Boolean(uncheckedIds && !historyError);
+  const unchecked = view === "datasets" ? datasets.slice(0, count).filter(run => !history[run.id]).map(run => run.id) : [];
+  const uncheckedIds = unchecked.join(",");
+  const historyError = (historyFailure && unchecked.some(id => historyFailure.ids.includes(id)) ? historyFailure.message : "") || (!unchecked.length ? submissionError : "");
+  const checkingHistory = unchecked.length > 0 && !historyError;
   useEffect(() => {
-    if (!uncheckedIds) return;
-    const controller = new AbortController();
-    const ids = uncheckedIds.split(",");
-    const requests = [];
+    // While LCO is being checked the index reloads every few seconds and new datasets shift the
+    // visible ones. A check already under way is kept, not restarted: restarting it on each reload
+    // meant a slow check after Show more never finished, so "Submitted by you" never appeared.
+    const failed = new Set(historyFailure?.ids);
+    const ids = uncheckedIds ? uncheckedIds.split(",").filter(id => !checking.current.has(id) && !failed.has(id)) : [];
+    if (!ids.length) return;
+    const current = generation.current;
     for (let offset = 0; offset < ids.length; offset += 48) {
-      const params = new URLSearchParams({ checks: "1", ids: ids.slice(offset, offset + 48).join(",") });
-      requests.push(fetch(`/api/lco/recent?${params}`, { cache: "no-store", signal: controller.signal })
-        .then(response => readApiResponse<{ runs: (Pick<ArchiveRun, "id" | "history" | "submissions">)[]; submissionCheckError?: string }>(response, "Could not check previous observations")));
+      const batch = ids.slice(offset, offset + 48);
+      batch.forEach(id => checking.current.add(id));
+      void fetch(`/api/lco/recent?${new URLSearchParams({ checks: "1", ids: batch.join(",") })}`, { cache: "no-store" })
+        .then(response => readApiResponse<{ runs: (Pick<ArchiveRun, "id" | "history" | "submissions">)[]; submissionCheckError?: string }>(response, "Could not check previous observations"))
+        .then(result => {
+          if (current !== generation.current) return;
+          // A dataset the server's index no longer lists counts as checked, so it is not asked again.
+          const found = new Map(result.runs.map(run => [run.id, run]));
+          setHistory(saved => ({ ...saved, ...Object.fromEntries(batch.map(id => [id, found.get(id) ?? { history: [], submissions: [] }])) }));
+          setSubmissionError(result.submissionCheckError ?? "");
+        })
+        .catch(() => {
+          if (current === generation.current) setHistoryFailure(saved => ({ ids: [...(saved?.ids ?? []), ...batch], message: "Could not check previous observations. Import will check again." }));
+        })
+        .finally(() => batch.forEach(id => checking.current.delete(id)));
     }
-    void Promise.all(requests).then(results => {
-      if (controller.signal.aborted) return;
-      setHistory(current => ({ ...current, ...Object.fromEntries(results.flatMap(result => result.runs.map(run => [run.id, run]))) }));
-      const message = results.find(result => result.submissionCheckError)?.submissionCheckError;
-      setHistoryFailure(message ? { ids: "", message } : null);
-    }).catch(() => {
-      if (!controller.signal.aborted) setHistoryFailure({ ids: uncheckedIds, message: "Could not check previous observations. Import will check again." });
-    });
-    return () => controller.abort();
-  }, [uncheckedIds, attempt]);
+  }, [uncheckedIds, historyFailure]);
   const flagDataset = async (run: ArchiveRun) => {
     const bad = await onFlag(run);
     if (typeof bad === "boolean") setListing(current => current && ({ ...current,
       runs: current.runs?.map(item => item.id === run.id ? { ...item, badData: bad } : item) }));
   };
-  const reload = () => { setHistory({}); setHistoryFailure(null); setLoading(true); setError(""); setAttempt(value => value + 1); };
+  const reload = () => { generation.current += 1; checking.current.clear(); setHistory({}); setHistoryFailure(null); setSubmissionError(""); setLoading(true); setError(""); setAttempt(value => value + 1); };
   return <div aria-label="LCO exoplanet hosts" aria-busy={loading}>
     <div className="archive-browser__caption"><span>Importable LCO observations</span><button type="button" className="archive-refresh" aria-label="Refresh LCO host index" disabled={loading || disabled} onClick={reload}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button></div>
     {loading && !listing && <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading the LCO host index…</p></div>}
