@@ -258,6 +258,7 @@ function Result({ result, job, busy, onAction }: { result: DiscoveryResult; job:
   const candidate = result.candidates.find(c => c.rank === rank) ?? result.candidates[0];
   return <article className={styles.result}><header className={styles.resultHead}><div><h2>TIC {result.tic}</h2><p>{job.parent_job && "Original search · "}{result.cadences.toLocaleString()} measurements · {result.products.map(p => `sector ${p.sector}`).join(", ")}</p></div><a {...external} href={result.known.exofop_url}>ExoFOP <ArrowUpRight size={14} /></a></header>
     <InputCoverage result={result} />
+    <ExtendedSearch result={result} job={job} disabled={busy} />
     {job.parent_job && job.operation === "followup" && <p className={styles.caption}>Original search and follow-up measurements are shown separately.</p>}
     {result.report_error && <p className={styles.error}>{errorText(new Error(result.report_error))} <Support id={job.id} /></p>}
     {result.figures?.filter(f => !f.file.includes("periodogram")).map(figure => <Figure key={figure.file} figure={figure} id={job.id} />)}
@@ -267,6 +268,33 @@ function Result({ result, job, busy, onAction }: { result: DiscoveryResult; job:
     <details className={styles.methods}><summary>Data & reproducibility</summary>{result.figures?.filter(f => f.file.includes("periodogram")).map(figure => <Figure key={figure.file} figure={figure} id={job.id} />)}<p>{result.algorithm} · {result.time_system} · {result.quality_rejected} quality-rejected measurements</p><p>{Object.entries(result.software ?? {}).map(([name, version]) => `${name} ${version}`).join(" · ")}</p>{result.products.map(p => <p key={p.uri}><strong>Sector {p.sector} · {p.pipeline} · {p.flux_column}</strong><br /><code>{p.uri}</code><br /><code>SHA-256 {p.sha256}</code></p>)}<MethodLinks /></details>
   </article>;
 }
+function ExtendedSearch({ result, job, disabled }: { result: DiscoveryResult; job: DiscoveryJob; disabled: boolean }) {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const requested = job.sectors.filter(sector => sector >= 1 && sector <= 999);
+  const sectors = (requested.length ? requested : result.products.map(product => product.sector)
+    .filter(sector => sector >= 1 && sector <= 999)).slice(0, 4);
+  const start = async () => {
+    if (pending || !sectors.length) return;
+    setPending(true); setError("");
+    try {
+      const created = await api<DiscoveryJob>("jobs", "POST", { targets: [result.tic], sectors, source: job.source,
+        period_min: .5, period_max: 60, trend_days: 2, mask_known: false, extended_search: true });
+      router.push(`/discover/${encodeURIComponent(created.id)}`);
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setPending(false); }
+  };
+  if (job.extended_search) return <p className={styles.caption}>Extended search · orbital periods up to {job.period_max} days</p>;
+  return <details className={styles.methods}><summary>Search longer orbits</summary>
+    <p>Use more of this star’s observations and look for orbital periods up to 60 days. This can take several minutes.</p>
+    <button className="secondary-button" disabled={disabled || pending || !sectors.length} onClick={() => void start()}>
+      {pending ? "Starting extended search…" : "Run extended search"}
+    </button>
+    {error && <p className={styles.error} role="alert">{error}</p>}
+  </details>;
+}
+
 function InputCoverage({ result }: { result: DiscoveryResult }) {
   const unavailable = result.initial_coverage?.archive_selection?.unavailable_products;
   if (!unavailable?.length) return null;

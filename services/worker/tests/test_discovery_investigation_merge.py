@@ -45,6 +45,12 @@ class InvestigationMergeTests(unittest.TestCase):
         for name in ('investigation.json', 'source-check.json', 'validation-input.json'):
             atomic_json(self.directory / name, {'retained': True})
         (self.directory / 'report.txt').write_text('Unresolved source evidence')
+        atomic_json(self.directory / 'dossier.json', {'schema': 1, 'planet_validated': False})
+        (self.directory / 'dossier.md').write_text('# Unresolved scientific questions')
+        prior_name = f'prior-attempts/{uuid4()}/investigation.json'
+        (self.directory / prior_name).parent.mkdir(parents=True)
+        prior_report = b'{"science_state":"awaiting_data"}'
+        (self.directory / prior_name).write_bytes(prior_report)
         pixels = self.directory / 'pixel-evidence'
         pixels.mkdir()
         (pixels / 'retained-kernel.bsp').write_bytes(b'kernel evidence')
@@ -72,12 +78,13 @@ class InvestigationMergeTests(unittest.TestCase):
             names = archive.namelist()
             self.assertEqual(len(names), len(set(names)))
             for name in ('curve-123.npz', 'curve-123.meta.json', 'TIC-123.csv', 'investigation.json',
-                         'source-check.json', 'validation-input.json', 'report.txt',
+                         'source-check.json', 'validation-input.json', 'report.txt', 'dossier.json', 'dossier.md',
                          'pixel-evidence/retained-kernel.bsp', 'your-contribution.json',
                          'investigation-source/app/discovery/investigation_science.py',
                          'replot_source.py', 'replot_investigation_source.py'):
                 self.assertIn(name, names)
             self.assertEqual(archive.read('pixel-evidence/retained-kernel.bsp'), b'kernel evidence')
+            self.assertEqual(archive.read(prior_name), prior_report)
             self.assertIn(b'investigation_science', archive.read('replot_investigation_source.py'))
             self.assertIn(b'pixel_review', archive.read('replot_source.py'))
             for replay in ('replot.py', 'replot_combined.py', 'replot_source.py', 'replot_investigation_source.py'):

@@ -1,6 +1,6 @@
 """Versioned published-candidate snapshots; missing coverage is never novelty.
 
-RAVEN's author-deposited tables, T16 publisher tables and the LEO CDS
+RAVEN's author-deposited tables, T16 publisher tables and the LEO publisher/CDS
 catalog are acquired automatically. Additional published CSV releases can be registered in a local operator manifest
 with explicit column/epoch units and an expected SHA-256. No paper abstract is
 mistaken for a complete candidate table.
@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-VERSION = 'published-catalogs-1'
+VERSION = 'published-catalogs-2-leo-publisher'
 RAVEN = 'https://zenodo.org/records/19661443'
 PAPERS = {'T16': 'https://arxiv.org/abs/2604.18579', 'LEO': 'https://arxiv.org/abs/2509.10619'}
 ALLOWED_HOSTS = {'zenodo.org', 'cdsarc.cds.unistra.fr', 'cdsarc.u-strasbg.fr', 'archive.stsci.edu', 'content.cld.iop.org'}
@@ -284,6 +284,63 @@ def parse_leo(transits, dispositions, readme):
     return rows
 
 
+def parse_leo_publisher(transits, dispositions):
+    """Join the journal's original MRT tables 2 and 4, preserving dispositions.
+
+    The publisher and CDS use different table numbers. Neither a missing label
+    nor a truncated table is evidence for an unreported candidate. The paper
+    labels T0 as BJD-2457000 without a time standard: retain that uncertainty.
+    """
+    from astropy.io import ascii
+    from .archive import ArchiveError, tic_id
+    tables = [ascii.read(content.decode('utf-8').splitlines(), format='cds')
+              for content in (transits, dispositions)]
+    timing, labels = tables
+    required = {'TIC', 'Per', 'e_Per', 'E_Per', 'T0', 'e_T0', 'E_T0'}
+    if (not required.issubset(timing.colnames) or not {'TIC', 'Comment'}.issubset(labels.colnames)
+            or any(len(table) != 172 or len(set(table['TIC'])) != 172 for table in tables)
+            or set(timing['TIC']) != set(labels['TIC'])):
+        raise ArchiveError('LEO publisher table schema, size or candidate identities changed.')
+    by_tic = {tic_id(row['TIC']): str(row['Comment']).strip() for row in labels}
+    rows = []
+    for row in timing:
+        values = {key: number(row[key]) for key in required - {'TIC'}}
+        if (any(v is None for v in values.values()) or values['Per'] <= 0
+                or any(values[key] < 0 for key in ('e_Per', 'E_Per', 'e_T0', 'E_T0'))):
+            raise ArchiveError('LEO publisher table has invalid transit timing or uncertainty.')
+        tic = tic_id(row['TIC'])
+        rows.append({'source': 'LEO', 'tic': tic, 'name': f'LEO TIC {tic}',
+                     'period': values['Per'], 'period_error_days': max(values['e_Per'], values['E_Per']),
+                     'epoch': values['T0'] + 2457000,
+                     'epoch_error_days': max(values['e_T0'], values['E_T0']),
+                     'disposition': by_tic[tic], 'time_reference': 'BJD_unspecified',
+                     'reference': 'https://doi.org/10.3847/1538-3881/ae070a'})
+    return rows
+
+
+def load_leo_publication(retain):
+    """Use the journal release first; retain the independent CDS transport."""
+    from .archive import ArchiveError, request_bytes
+    base = 'https://content.cld.iop.org/journals/1538-3881/170/5/280/revision1/'
+    try:
+        files = {name: request_bytes(base + name, max_bytes=2 * 1024**2, timeout=20)
+                 for name in ('ajae070at2_mrt.txt', 'ajae070at4_mrt.txt')}
+        rows = parse_leo_publisher(*files.values())
+        return {'rows': rows, 'file_sha256': {name: retain(content) for name, content in files.items()},
+                'url': base, 'scope': '172 uniformly vetted M-dwarf candidates, sectors 1–70; publication dispositions retained',
+                'reference': 'https://doi.org/10.3847/1538-3881/ae070a', 'version': 'publisher-revision1'}
+    except (ArchiveError, UnicodeError, ValueError, KeyError, TypeError) as exc:
+        publisher_error = str(exc)
+    base = 'https://cdsarc.cds.unistra.fr/ftp/J/AJ/170/280/'
+    files = {name: request_bytes(base + name, max_bytes=2 * 1024**2, timeout=20)
+             for name in ('ReadMe', 'table3.dat', 'table4.dat')}
+    return {'rows': parse_leo(files['table3.dat'], files['table4.dat'], files['ReadMe']),
+            'file_sha256': {name: retain(content) for name, content in files.items()}, 'url': base,
+            'scope': '172 uniformly vetted M-dwarf candidates, sectors 1–70; publication dispositions retained',
+            'reference': 'https://doi.org/10.3847/1538-3881/ae070a', 'version': 'CDS-2026-08-07',
+            'publisher_error': publisher_error}
+
+
 def _additional_published_catalogs():
     from .archive import catalog_snapshot, request_bytes, root
     def retain(content):
@@ -306,15 +363,7 @@ def _additional_published_catalogs():
         data = catalog_snapshot('published-t16-v1-' + filename, load)
         signals.extend(data.get('rows', []))
         checks.append({'source': 'T16', 'table': filename, **{k:v for k,v in data.items() if k != 'rows'}})
-    base = 'https://cdsarc.cds.unistra.fr/ftp/J/AJ/170/280/'
-    def load_leo():
-        files = {name: request_bytes(base + name, max_bytes=2 * 1024**2, timeout=45)
-                 for name in ('ReadMe', 'table3.dat', 'table4.dat')}
-        return {'rows': parse_leo(files['table3.dat'], files['table4.dat'], files['ReadMe']),
-                'file_sha256': {name: retain(content) for name, content in files.items()}, 'url': base,
-                'scope': '172 uniformly vetted M-dwarf candidates, sectors 1–70; publication dispositions retained',
-                'reference': 'https://doi.org/10.3847/1538-3881/ae070a', 'version': 'CDS-2026-08-07'}
-    data = catalog_snapshot('published-leo-v1', load_leo)
+    data = catalog_snapshot('published-leo-v2', lambda: load_leo_publication(retain))
     signals.extend(data.get('rows', []))
     checks.append({'source': 'LEO', **{k:v for k,v in data.items() if k != 'rows'}})
     return signals, checks

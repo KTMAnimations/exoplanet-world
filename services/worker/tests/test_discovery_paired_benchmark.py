@@ -18,6 +18,42 @@ spec.loader.exec_module(benchmark)
 
 
 class PairedBenchmarkTests(unittest.TestCase):
+    def test_archived_normalized_and_nasa_reference_timing_agree(self):
+        normalized = {'period_days': 3., 'epoch_btjd': 100., 'duration_hours': 2.4}
+        nasa = {'pl_orbper': 3., 'pl_tranmid': 2457100., 'pl_trandur': 2.4}
+        self.assertEqual(benchmark.reference_truth(nasa), normalized)
+        self.assertEqual(benchmark.reference_truth(normalized), normalized)
+        for invalid in ({**normalized, 'period_days': float('nan')},
+                        {**normalized, 'duration_hours': 100.}):
+            with self.assertRaises(ValueError):
+                benchmark.reference_truth(invalid)
+
+    def test_incomplete_vetting_cannot_be_counted_as_retained(self):
+        clear = {'vetting': {'status': 'clear'}}
+        concern = {'vetting': {'status': 'concern'}}
+        pending = {'vetting': {'status': 'not_evaluated'}}
+        self.assertIsNone(benchmark.retained_status([pending]))
+        self.assertIsNone(benchmark.retained_status([concern, {}]))
+        self.assertFalse(benchmark.retained_status([concern]))
+        self.assertFalse(benchmark.retained_status([]))
+        self.assertTrue(benchmark.retained_status([pending, clear]))
+        vetoed = {**clear, 'covariance_review': {'alert': False}}
+        self.assertTrue(benchmark.retained_status([vetoed]))
+        self.assertFalse(benchmark.retained_status([vetoed], require_review=True))
+        rescued = {**concern, 'covariance_review': {'alert': True}}
+        self.assertTrue(benchmark.review_alert(rescued))
+        self.assertFalse(benchmark.retained_status([rescued], require_review=True))
+
+    def test_source_hashes_include_nested_review_models(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); folder = root/'services/worker/app/discovery/covariance'
+            folder.mkdir(parents=True)
+            model = folder/'frozen_policy.json'; model.write_text('{"threshold":1.5}')
+            before = benchmark.source_hashes(root)
+            model.write_text('{"threshold":1.6}')
+            self.assertNotEqual(before, benchmark.source_hashes(root))
+            self.assertIn('services/worker/app/discovery/covariance/frozen_policy.json', before)
+
     def test_host_split_keeps_every_realization_and_sector_together(self):
         inputs = [dict(id=f'123-{sector}', tic='123', sector=sector, state='ready',
                        partition=benchmark.host_partition('123')) for sector in (1, 37)]

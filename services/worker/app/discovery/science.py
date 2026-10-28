@@ -252,7 +252,7 @@ def search_grid(pmin, pmax, span, cadence, *, max_trials=600000, materialize=Tru
             count = max(32, int(np.ceil((1 / low - 1 / high) / df)) + 1)
             trials += count
             if trials > max_trials:
-                raise ArchiveError('The phase-drift search exceeds 600,000 periods. Select a shorter coverage baseline or narrower period range.')
+                raise ArchiveError(f'The phase-drift search exceeds {max_trials:,} periods. Select a shorter coverage baseline or narrower period range.')
             periods = 1 / np.linspace(1 / high, 1 / low, count) if materialize else range(count)
             bands.append({'low': low, 'high': high, 'df': df, 'periods': periods, 'durations': group})
         low = high
@@ -361,7 +361,7 @@ def enhanced_search(curves, known, options, progress):
     if pmax <= pmin:
         raise ArchiveError('Not enough time coverage for this period range. Choose a shorter minimum period.')
     cadence = float(np.median(np.diff(time)[np.diff(time) > 0]))
-    bands = search_grid(pmin, pmax, span, cadence)
+    bands = search_grid(pmin, pmax, span, cadence, max_trials=options.get('max_trial_periods', 600000))
     known_mask = np.zeros(len(time), dtype=bool)
     if options.get('mask_known'):
         for signal in known.get('signals', []):
@@ -439,6 +439,9 @@ def search(curves, known, options, progress):
     Both lanes retain their numerical arrays and declared measurement policy.
     Survey expansion never changes which photons the reference search sees.
     """
+    if options.get('extended_search'):
+        from .history import search as extended_search
+        return extended_search(curves, known, options, progress)
     from .legacy_search import search as reference_search
     from .search_cache import cached_enhanced_search
     baseline, unavailable = None, None

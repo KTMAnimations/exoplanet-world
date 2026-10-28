@@ -72,7 +72,7 @@ export type DiscoveryJob = {
   shared?: boolean;
   stage?: "finding" | "downloading" | "catalogs" | "searching" | "vetting" | "followup" | "render" | "source" | "gathering" | "pixels" | "reporting";
   id: string; state: "queued" | "running" | "paused" | "complete" | "failed" | "cancelled"; progress: number; message: string; targets: string[]; sectors: number[];
-  source: string; period_min: number; period_max: number; trend_days: number; mask_known: boolean; created_at: number;
+  source: string; period_min: number; period_max: number; trend_days: number; mask_known: boolean; extended_search?: boolean; created_at: number;
   saved: Record<string, DiscoveryReview>; results?: DiscoveryResult[]; pixels?: DiscoveryPixel[]; errors?: Record<string, string>; pixel_error?: string;
 };
 export const discoveryActive = (job: DiscoveryJob) => ["queued", "running", "paused"].includes(job.state);

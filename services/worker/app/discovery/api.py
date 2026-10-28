@@ -35,9 +35,10 @@ class SearchRequest(BaseModel):
     sectors: list[int] = Field(min_length=1, max_length=4)
     source: Literal["auto", "SPOC", "QLP", "TESS-SPOC"] = "auto"
     period_min: float = Field(default=.5, ge=.3, le=29, allow_inf_nan=False)
-    period_max: float = Field(default=15, ge=.5, le=30, allow_inf_nan=False)
+    period_max: float = Field(default=15, ge=.5, le=60, allow_inf_nan=False)
     trend_days: float = Field(default=2, ge=1.5, le=5, allow_inf_nan=False)
     mask_known: bool = False
+    extended_search: bool = False
 
     @field_validator("targets")
     @classmethod
@@ -55,6 +56,8 @@ class SearchRequest(BaseModel):
     def period_range(self):
         if self.period_min >= self.period_max:
             raise ValueError("Maximum period must exceed minimum period.")
+        if self.period_max > 30 and not self.extended_search:
+            raise ValueError('Periods above 30 days require extended search.')
         return self
 
 
@@ -320,6 +323,8 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
             raise HTTPException(409, "This search has no completed targets to export yet.")
         content = tempfile.TemporaryFile(mode="w+b")
         directory = manager.directory(owner, job_id)
+        from .dossier import ensure as ensure_dossier
+        ensure_dossier(directory)
         try:
             with zipfile.ZipFile(content, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                 archive.writestr("search.json", json.dumps(job, indent=2, allow_nan=False))
@@ -344,7 +349,7 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
                 for evidence in directory.glob('heldout-*.csv'):
                     if not evidence.with_suffix('.npz').exists():
                         archive.write(evidence, evidence.name)
-                for name in ('investigation.json', 'source-check.json', 'archive-checks.json', 'validation-input.json', 'report.txt'):
+                for name in ('investigation.json', 'source-check.json', 'archive-checks.json', 'validation-input.json', 'report.txt', 'dossier.json', 'dossier.md'):
                     if (directory / name).is_file() and name not in included:
                         archive.write(directory / name, name)
                         included.add(name)
@@ -354,6 +359,8 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
                 for evidence in (directory / 'archive-evidence').rglob('*'):
                     if evidence.is_file() and evidence.suffix in {'.gz', '.json', '.ecsv'}:
                         archive.write(evidence, str(evidence.relative_to(directory)))
+                for evidence in (directory / 'prior-attempts').glob('*/investigation.json'):
+                    archive.write(evidence, str(evidence.relative_to(directory)))
                 if job.get('investigation_id'):
                     contribution = manager.reviews(owner, job_id).parent.parent / 'investigation-contributions' / f"{job['investigation_id']}.json"
                     if contribution.is_file():

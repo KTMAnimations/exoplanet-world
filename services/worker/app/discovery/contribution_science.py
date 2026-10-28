@@ -45,7 +45,8 @@ def prepare_inputs(directory, request):
     try:
         if not request.get('cache_rebuild_of'):
             available = archive.host_products(target, request['source'])
-            products, expansion = archive.expand_products(products, available)
+            products, expansion = (archive.expand_products(products, available, extended=True)
+                                   if request.get('extended_search') else archive.expand_products(products, available))
             coverage.update(expansion)
     except ArchiveError as error:
         coverage['expansion_error'] = str(error)
@@ -63,6 +64,8 @@ def prepare_inputs(directory, request):
     known = archive.known_signals(target)
     options = {key: request[key] for key in ('period_min', 'period_max', 'trend_days', 'mask_known', 'source', 'sectors')}
     options.update(reference_sectors=request['sectors'], star=star)
+    if request.get('extended_search'):
+        options['extended_search'] = True
     if 'max_signals' in request:
         options['max_signals'] = request['max_signals']
     metadata = {'schema': 1, 'target': target, 'options': options, 'star': star, 'known': known,

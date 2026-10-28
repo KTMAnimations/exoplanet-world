@@ -34,6 +34,14 @@ properties and external service outages each have an explicit reason. Partial
 downloads remain incomplete and retryable. The exported report works even if no
 photometry could be measured.
 
+Completed investigation exports also include `dossier.md`, `dossier.json` and
+available prior reports with SHA-256 identities. These preserve the current
+checks, source inputs, event measurements, joint period alternatives, observing
+opportunities and independent unresolved questions. Prior attempts are scoped
+to the same source/TIC/rank, and an earlier pass never resolves a current gap.
+Older completed reports gain these handoffs on export without repeating their
+scientific measurements. This is evidence assembly, not planetary validation.
+
 These are measurements of a published candidate, not independent detections or
 planet confirmation. Matching the period of a different planet cannot change the
 selected TOI's identity. RAVEN inference remains disabled; its existing

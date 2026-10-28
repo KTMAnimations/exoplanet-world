@@ -25,7 +25,8 @@ def inherit_evidence(directory, request):
                 'pixels-*.json', 'pixels-*.fits', 'source-*.json', 'gaia-*.csv', 'validation-*', 'figure-*.png',
                 'source/**/*.py', 'search-source/**/*.py', 'followup-source/**/*.py', 'recheck-source/**/*.py',
                 'render-source/**/*.py', 'attribution-source/**/*.py', 'investigation-source/**/*.py',
-                'investigation.json', 'original-result.json', 'report.txt', 'pixel-evidence/**/*')
+                'investigation.json', 'original-result.json', 'report.txt', 'dossier.json', 'dossier.md',
+                'prior-attempts/**/*.json', 'pixel-evidence/**/*')
     for pattern in patterns:
         for source in parent.glob(pattern):
             if not source.is_file():
@@ -168,7 +169,7 @@ def main(directory: Path):
                 products = (select_manifest_products(request['products'], target, selection_sectors, request['source'])
                             if request.get('products') else select_products(target, request["sectors"], request["source"]))
                 coverage = {'requested_sectors': request['sectors'], 'expanded': False}
-                if (request.get('survey') or request.get('combined_search')) and not request.get('cache_rebuild_of'):
+                if (request.get('survey') or request.get('combined_search') or request.get('extended_search')) and not request.get('cache_rebuild_of'):
                     try:
                         metadata = request.get('archive_metadata')
                         snapshot = metadata.get(target) if isinstance(metadata, dict) else None
@@ -177,7 +178,8 @@ def main(directory: Path):
                             available = host_products(target, request['source'])
                         else:
                             coverage['server_snapshot'] = snapshot
-                        products, expansion = expand_products(products, available)
+                        products, expansion = (expand_products(products, available, extended=True)
+                                               if request.get('extended_search') else expand_products(products, available))
                         coverage.update(expansion)
                     except ArchiveError as exc:
                         coverage['expansion_error'] = str(exc)
@@ -207,6 +209,8 @@ def main(directory: Path):
                     saved = write_table(directory / f'curve-{target}-{lane}.npz', values['columns'], values['rows'], {'analysis_lane': lane})
                     result.setdefault('analysis_lanes', {}).setdefault(lane, {})['cadence_evidence'] = saved
             result.update(tic=target, star=star, known=known, products=[c["metadata"] for c in curves], created_at=time.time(), options={k: request[k] for k in ("period_min", "period_max", "trend_days", "mask_known", "source", "sectors")})
+            if request.get('extended_search'):
+                result['options']['extended_search'] = True
             result['initial_coverage'] = {'archive_selection': coverage, **(result.get('initial_coverage') or {})}
             result['selected_products'] = products
             update(90, "Running LEO-Vetter flux tests", "vetting")

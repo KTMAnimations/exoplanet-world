@@ -609,6 +609,8 @@ def run(directory, request, progress):
     tic = request['targets'][0]
     report_path = directory / 'investigation.json'
     if report_path.exists():
+        from .dossier import ensure as ensure_dossier
+        ensure_dossier(directory)
         atomic_json(directory / 'outcome.json', {'state': 'complete', 'message': 'Investigation complete'})
         return
     if catalog_seed:
@@ -704,6 +706,8 @@ def run(directory, request, progress):
         'period_days': candidate['period_days'], 'epoch_btjd': candidate['epoch_btjd'], 'duration_hours': candidate['duration_hours'],
         'depth_ppm': candidate.get('depth_ppm'), 'products': result['products'], 'applicability': validation})
     atomic_json(report_path, report)
+    from .dossier import write as write_dossier
+    write_dossier(directory, request, result, candidate, report, previous)
     lines = [f'TIC {tic} — signal {candidate["rank"]}', '', report['issue'], '']
     lines += [f'{c["label"]}: {c["finding"]}' for c in report['checks']]
     lines += ['', 'No new-discovery or planet-validation claim is made.',

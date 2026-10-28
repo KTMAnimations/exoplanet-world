@@ -416,7 +416,7 @@ class DiscoveryManager:
             parent = self.read(owner, parent_job)
             if parent.get('state') != 'complete' and not (operation=='source' and parent.get('state')=='failed' and any(self.directory(owner,parent_job).glob('result-*.json'))):
                 raise ValueError('Wait for this search to finish before requesting another evidence stage.')
-            request = {k: parent[k] for k in ('targets', 'sectors', 'source', 'period_min', 'period_max', 'trend_days', 'mask_known') if k in parent}
+            request = {k: parent[k] for k in ('targets', 'sectors', 'source', 'period_min', 'period_max', 'trend_days', 'mask_known', 'extended_search') if k in parent}
             request.update(parent_job=parent_job, operation=operation, shared=bool(parent.get('shared')), survey=bool(parent.get('survey')), **extra)
             if operation == 'source':
                 from .stage_policy import source_identity
