@@ -259,6 +259,43 @@ interrupted publication, corrupt packages, concurrent per-device claims and
 shared-survey follow-up. Each worker slot has its own attempt and lease, so an
 expired or interrupted search cannot overwrite a sibling worker's result.
 
+## Contributing to Moons
+
+The website's **Moons** tab is separate from Discover. Open the local workspace,
+connect your account, then choose **Start Moons**. Merely opening either workspace
+does not start a Moons worker. The helper can continue while the website is closed;
+keep the helper running and your computer awake. **Pause Moons** stops numerical
+work and saves its latest available checkpoint for another contribution.
+
+Moons defaults to one CPU worker and a 2 GiB RAM allowance. Pause before changing
+the worker count or RAM per worker. Available choices respect this computer's CPU
+and physical memory. Each Moons worker reserves one of the helper's Discovery
+slots; observation reductions take priority over both surveys. The website's
+browser worker also shares a single background-computation allowance across
+Moons, Discover and other tabs. Browser orbital fits are optional because native
+fits are substantially faster for this workload.
+
+Only assigned light-curve batches are downloaded. Native workers share a 1 GiB
+input cache, reserve transfer space before downloading and leave at least 1 GiB
+free on disk. Unused cached inputs expire after one hour; active inputs remain
+pinned. The cache is separate from observations and discovery evidence. Temporary
+task contexts are removed after acceptance; an unacknowledged completed result is
+kept for an exact retry for up to 24 hours within a 32 MiB allowance. Active task
+prerequisites have a separate 64 MiB allowance per worker. Checkpoints and accepted scientific
+summaries live in the website's durable Moons ledger. A disconnected helper stops
+fitting after it can no longer renew its assignment, preventing continued stale
+computation. Interrupted transfers resume with byte ranges and checksum checks.
+
+Contributor credit counts accepted tasks. Independent orbital fits deliberately
+go to another contributor and are separate work. A fitted moon remains a hypothesis:
+inspect convergence, reserved-transit predictions, alternatives and conditional
+injection/null controls on the planet's evidence page. Neither an unfinished fit
+nor a quiet light curve establishes that the planet has no moon.
+
+After a Moons science update, replace the extracted helper with the current
+download and restart it. Existing runtime data and the private Python environment
+can remain; unchanged dependencies do not need reinstalling.
+
 ## Operator activation
 
 The feature is opt-in and does not apply a database migration at startup.

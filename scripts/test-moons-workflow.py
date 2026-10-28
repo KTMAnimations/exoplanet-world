@@ -1,0 +1,127 @@
+"""Run the actual queue, NPZ batches, science, publication and control graph."""
+import copy
+import importlib.util
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import numpy as np
+
+spec=importlib.util.spec_from_file_location('moon_fixture',Path(__file__).with_name('test-moons-inference.py'))
+fixture=importlib.util.module_from_spec(spec);spec.loader.exec_module(fixture)
+from app.moons.store import Store,identity,Conflict
+from app.moons.cache import Cache
+from app.moons.manager import Manager
+from app.moons.archive import normalised_key
+from app.moons.engine import run,CAPABILITY,JOINT_CAPABILITY
+
+
+class Workflow(unittest.TestCase):
+    def setUp(self):
+        self.directory=tempfile.TemporaryDirectory(prefix='moons-workflow-');self.addCleanup(self.directory.cleanup)
+        self.store=Store(Path(self.directory.name)/'moons')
+        self.cache=Cache(self.store,budget_bytes=64*1024**2,free_bytes=0)
+        self.manager=Manager(self.store,self.cache,budget=180,followup_budget=360)
+        self.target={**copy.deepcopy(fixture.TARGET),'id':identity('fixture-target'),'host':'Fixture',
+            'tic':'123','catalogue':{'provider':'test','checked_at':1,'sha256':'old'},
+            'parameter_sha256':identity(fixture.TARGET['parameters']),
+            'coverage':{'state':'pending','products':[]},'assessment':{'state':'not-searched'}}
+        self.product={'target_name':'123','sequence_number':1,'provenance_name':'SPOC','t_exptime':300,
+                      'obsid':1,'t_min':99,'t_max':206,'dataURL':'mast:TESS/product/fixture_lc.fits'}
+        self.product['product_key']=identity({k:self.product.get(k) for k in
+            ('dataURL','obsid','sequence_number','provenance_name','t_exptime')})
+        self.input=normalised_key(self.product)
+        curve=fixture.physical_fixture(moon=False)
+        curve['metadata']['product']=self.product
+        output=io.BytesIO();np.savez_compressed(output,**{k:v for k,v in curve.items() if k!='metadata'},metadata=np.asarray(json.dumps(curve['metadata'])))
+        self.cache.install(self.cache.reserve(self.input,1024**2),[output.getvalue()])
+        self.store.upsert_targets([self.target])
+        self.coverage={'state':'available','products':[self.product]}
+        with patch('app.moons.manager.archive.coverage',return_value=self.coverage):
+            self.manager.inventory(self.target['id'])
+        self.peers=[(str(uuid4()),str(uuid4())) for _ in range(2)]
+        for peer,instance in self.peers:
+            self.store.register(peer,instance,sequence=0,capabilities=[CAPABILITY,JOINT_CAPABILITY],memory_bytes=1024**3,input_bytes=64*1024**2)
+
+    def execute(self,assignment,peer,instance,*,interrupt=False):
+        task=assignment['id'];attempt=assignment['attempt'];specification=assignment['specification']
+        context={parent:self.manager.context(task,peer,instance,attempt,parent) for parent in specification['dependencies']}
+        paths={identifier:self.cache.path(self.manager.input(task,peer,instance,attempt,identifier)['key'])
+               for identifier in specification['inputs']}
+        revision=assignment['checkpoint']['revision'] if assignment['checkpoint'] else 0
+        def progress(value):
+            nonlocal revision
+            if 'checkpoint' in value:
+                revision+=1
+                self.store.checkpoint(task,peer,instance,attempt,revision=revision,data=value['checkpoint'])
+                if interrupt:raise InterruptedError('application closed')
+        result=run(specification,paths,context,
+            checkpoint=assignment['checkpoint']['data'] if assignment['checkpoint'] else None,emit=progress)
+        return result,self.manager.publish(task,peer,instance,attempt,result)
+
+    def test_complete_actual_science_graph_with_two_contributors(self):
+        executed=[]
+        for _ in range(40):
+            accepted=False
+            for peer,instance in self.peers:
+                assignment=self.manager.claim(peer,instance)
+                if assignment:
+                    output,receipt=self.execute(assignment,peer,instance)
+                    self.assertTrue(receipt['accepted']);executed.append(output);accepted=True
+            if not accepted:break
+        states=self.store.summary()['tasks']
+        self.assertNotIn('queued',states)
+        self.assertNotIn('leased',states)
+        self.assertEqual(len(executed),19) # one measurement, two orbital fits, eight two-stage controls
+        self.assertEqual(self.store.summary()['completed_contributions'],19)
+        joint=next(value for value in executed if value['stage']=='joint')
+        self.assertEqual(len(joint['review_curves']['events']),8)
+        self.assertTrue(joint['review_curves']['events'][-1]['held_out'])
+        self.assertTrue(joint['continuation'])
+        assessment=self.store.target(self.target['id'])['assessment']
+        self.assertEqual(assessment['controls_completed'],8)
+        self.assertEqual(len(assessment['calibration']['sensitivity']),4)
+        self.assertFalse(assessment['moon_confirmed'])
+        self.assertEqual(assessment['calibration']['null']['trials'],4)
+        rows=self.store.target_tasks(self.target['id'])
+        ordinary=next(row for row in rows if row['stage']=='joint')
+        independent=next(row for row in rows if row['stage']=='independent')
+        self.assertNotEqual(ordinary['peer'],independent['peer'])
+        self.assertLess(self.cache.summary()['stored_bytes'],1024**2)
+        json.dumps(self.manager.detail(self.target['id']),allow_nan=False)
+
+    def test_restarted_runner_resumes_and_receipt_is_idempotent(self):
+        peer,instance=self.peers[0]
+        assignment=self.manager.claim(peer,instance)
+        with self.assertRaises(InterruptedError):self.execute(assignment,peer,instance,interrupt=True)
+        self.store.release(assignment['id'],peer,instance,assignment['attempt'])
+        restarted=self.manager.claim(*self.peers[1])
+        self.assertIsNotNone(restarted['checkpoint'])
+        result,receipt=self.execute(restarted,*self.peers[1])
+        replay=self.manager.publish(restarted['id'],*self.peers[1],restarted['attempt'],result)
+        self.assertTrue(replay['duplicate'])
+        with self.assertRaises(Conflict):
+            self.manager.publish(assignment['id'],peer,instance,assignment['attempt'],result)
+        self.assertEqual(self.store.summary()['completed_contributions'],1)
+
+    def test_catalogue_refresh_does_not_repeat_identical_science(self):
+        before=[row['id'] for row in self.store.target_tasks(self.target['id'])]
+        target=self.store.target(self.target['id']);target['catalogue']['checked_at']=200;target['catalogue']['sha256']='new'
+        self.store.upsert_targets([target])
+        with patch('app.moons.manager.archive.coverage',return_value=self.coverage):self.manager.inventory(target['id'])
+        self.assertEqual(before,[row['id'] for row in self.store.target_tasks(target['id'])])
+
+    def test_unassigned_inputs_and_mismatched_results_are_rejected(self):
+        peer,instance=self.peers[0];assignment=self.manager.claim(peer,instance)
+        with self.assertRaises(ValueError):self.manager.input(assignment['id'],peer,instance,assignment['attempt'],identity('other'))
+        with self.assertRaises(ValueError):self.manager.publish(assignment['id'],peer,instance,assignment['attempt'],{'moon_confirmed':True})
+        self.assertEqual(self.store.summary()['completed_contributions'],0)
+
+
+if __name__=='__main__':
+    unittest.main(verbosity=2)

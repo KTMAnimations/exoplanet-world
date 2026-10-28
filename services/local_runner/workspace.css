@@ -17,3 +17,8 @@
 .local-log { max-height: 380px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; line-height: 1.5; }
 .local-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0; }
 @media (max-width: 640px) { .local-header { flex-wrap: wrap; padding: 14px 20px; } .local-card { padding: 16px; } }
+.local-moons-task { display: grid; gap: 8px; margin: 18px 0; font-size: 12px; }
+.local-moons-task progress { width: 100%; }
+.local-moons-settings { display: flex; flex-wrap: wrap; gap: 18px; margin: 16px 0; }
+.local-moons-settings label { display: grid; gap: 7px; font-size: 12px; }
+.local-moons-settings select { padding: 9px; border: 1px solid var(--line); border-radius: 5px; font: inherit; }

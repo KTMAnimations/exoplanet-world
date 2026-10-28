@@ -503,6 +503,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     'next/link': { default: 'a' },
     'next/navigation': { useRouter: () => router, usePathname: () => pathname, useParams: () => ({ id: pathname.startsWith('/observations/') && pathname !== '/observations/new' ? pathname.split('/')[2] : undefined }) },
     '@/lib/api-response': api,
+    '@/lib/local-compute-budget': { setForegroundComputation: windowMocks.setForegroundComputation ?? (() => {}) },
     '@/lib/jobs': {},
     '@/lib/observation-inputs': { inputExpiryLabel },
     '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },

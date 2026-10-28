@@ -1,0 +1,182 @@
+"""Real native children + HTTP coordinator: interruption, ranges and receipts."""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from uuid import uuid4
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / 'services'), str(ROOT / 'services/worker')]
+from local_runner.cloud import CloudConnection, CloudError
+from local_runner.moons import MoonsPool, MIB
+from app.moons.store import Store
+
+
+def until(test, timeout=100):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        result = test()
+        if result:
+            return result
+        time.sleep(.1)
+    raise AssertionError('Timed out waiting for native Moons: ' + str(test))
+
+
+class FixtureCloud(CloudConnection):
+    def __init__(self, root, server, peer=None):
+        super().__init__(root, server, 0)
+        self.peer = peer or str(uuid4())
+        self.connection = {'id': self.peer, 'token': 'moons-local-test', 'user': {'id': 'native-test'}}
+        self.lose_receipt = False
+        self.interrupt_transfer = False
+        self.resumes = 0
+        self.replayed = 0
+        self.downloads = []
+
+    def translate(self, path):
+        return '/moons/contribute/' + self.peer + path.removeprefix('/api/local/moons')
+
+    def request(self, method, path, **options):
+        result = super().request(method, self.translate(path), **options)
+        if path.endswith('/results'):
+            self.replayed += bool(result.get('duplicate'))
+            if self.lose_receipt:
+                self.lose_receipt = False
+                raise CloudError('Simulated lost acceptance response')
+        return result
+
+    @contextmanager
+    def stream(self, path, **options):
+        with super().stream(self.translate(path), **options) as response:
+            range_header = (options.get('headers') or {}).get('Range', '')
+            self.resumes += bool(range_header and range_header != 'bytes=0-0')
+            if not range_header:
+                self.downloads.append(path.rsplit('/', 1)[-1])
+            if self.interrupt_transfer and not range_header:
+                self.interrupt_transfer = False
+                class InterruptedResponse:
+                    headers, status_code = response.headers, response.status_code
+                    def iter_bytes(self, _size):
+                        yield next(response.iter_bytes(1024))
+                        raise CloudError('Simulated dropped input connection')
+                yield InterruptedResponse()
+            else:
+                yield response
+
+
+class Native(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temporary = tempfile.TemporaryDirectory(prefix='moons-native-')
+        cls.root = Path(cls.temporary.name)
+        cls.backend = cls.root / 'moons-backend'
+        with socket.socket() as available:
+            available.bind(('127.0.0.1', 0)); port = available.getsockname()[1]
+        cls.url = f'http://127.0.0.1:{port}'
+        cls.log = (cls.root / 'server.log').open('w')
+        cls.server = subprocess.Popen([sys.executable, '-m', 'uvicorn', 'moons-api:app', '--app-dir',
+            str(ROOT / 'scripts/fixtures'), '--host', '127.0.0.1', '--port', str(port)], cwd=ROOT,
+            env={**os.environ, 'MOONS_TEST_ROOT': str(cls.backend), 'MOONS_TEST_BUDGET': '8192',
+                 'MOONS_TEST_DEEP_BUDGET': '16384'}, stdout=cls.log, stderr=cls.log)
+        def ready():
+            try:
+                return httpx.get(cls.url + '/__test/state', timeout=1).status_code == 200
+            except httpx.HTTPError:
+                return False
+        until(ready, 30)
+        cls.store = Store(cls.backend)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.terminate(); cls.server.wait(timeout=10)
+        cls.log.close(); cls.temporary.cleanup()
+
+    def test_real_children_resume_stream_checkpoint_and_idempotent_receipt(self):
+        local = self.root / 'computer-a'
+        cloud = FixtureCloud(local / 'private', self.url)
+        cloud.interrupt_transfer = cloud.lose_receipt = True
+        reservation = []
+        pool = MoonsPool(cloud, local, reserve=reservation.append)
+        pool.configure(enabled=True, workers=2, memory_mib=1024)
+        self.assertTrue(pool.start())
+        pools = [pool]
+        try:
+            until(lambda: self.store.peer_summary(cloud.peer)['submitted'] >= 4, 100)
+            self.assertGreaterEqual(cloud.resumes, 1)
+            self.assertEqual(cloud.replayed, 1)
+            self.assertEqual(len(cloud.downloads), len(set(cloud.downloads)))
+            def checkpoint():
+                with self.store.connection() as db:
+                    row = db.execute("SELECT c.task,c.payload FROM checkpoints c JOIN tasks t ON t.id=c.task JOIN leases l ON l.task=c.task WHERE t.stage='joint' AND l.peer=?", (cloud.peer,)).fetchone()
+                return dict(row) if row else None
+            saved = until(checkpoint)
+            task_id = saved['task']
+            pool.configure(enabled=False)
+            until(lambda: not pool.tasks, 30)
+            self.assertEqual(self.store.assignments(cloud.peer, pool.instance), [])
+            until(lambda: reservation[-1] == 0, 10)
+            pool.stop()
+            self.assertFalse(pool.thread.is_alive())
+            self.assertIsNone(self.store.result(task_id))
+            with self.store.connection() as db:
+                prior = json.loads(db.execute('SELECT payload FROM checkpoints WHERE task=?', (task_id,)).fetchone()[0])
+            self.assertGreater(prior['science']['search']['evaluations'], 0)
+
+            # Restart the helper with the same connected computer identity.
+            restored = MoonsPool(cloud, local, reserve=reservation.append)
+            pools.append(restored)
+            restored.configure(enabled=True, workers=2, memory_mib=1024)
+            restored.start()
+            until(lambda: self.store.result(task_id), 100)
+            self.assertGreaterEqual(self.store.task(task_id)['attempts'], 2)
+            result = self.store.result(task_id)
+            self.assertEqual(result['fit']['evaluations'], 8192)
+            restored.configure(enabled=False)
+            until(lambda: not restored.tasks, 30)
+            with self.store.connection() as db:
+                count = db.execute('SELECT COUNT(*) FROM results WHERE peer=?', (cloud.peer,)).fetchone()[0]
+                pins = db.execute('SELECT COUNT(*) FROM cache_pins').fetchone()[0]
+            self.assertEqual(self.store.peer_summary(cloud.peer)['submitted'], count)
+            self.assertEqual(pins, 0)
+            self.assertLessEqual(restored.cache.summary()['stored_bytes'], 1024*MIB)
+            self.assertTrue(all(not task.process or task.process.poll() is not None for task in restored.tasks.values()))
+            print(json.dumps({'native_results': count, 'resumed_evaluations': prior['science']['search']['evaluations'],
+                'range_resumes': cloud.resumes, 'idempotent_receipts': cloud.replayed,
+                'local_cache': restored.cache.summary()}), flush=True)
+        finally:
+            for item in pools:
+                item.configure(enabled=False); item.stop()
+            cloud.close()
+
+    def test_exclusive_helper_lock_and_configuration(self):
+        root = self.root / 'computer-b'
+        cloud = FixtureCloud(root / 'private', self.url)
+        first = MoonsPool(cloud, root)
+        second = MoonsPool(cloud, root)
+        try:
+            self.assertTrue(first.start())
+            self.assertFalse(second.start())
+            self.assertIn('Another helper', second.error)
+            with self.assertRaises(ValueError):
+                first.configure(enabled=True, workers=9)
+            self.assertEqual(self.store.peer_summary(cloud.peer)['submitted'], 0)
+            orphan = first.scratch / ('a'*64); orphan.mkdir()
+            (orphan/'checkpoint.json').write_text('{}')
+            (orphan/'user-note.txt').write_text('keep this unknown file')
+            first.trim()
+            self.assertFalse((orphan/'checkpoint.json').exists())
+            self.assertEqual((orphan/'user-note.txt').read_text(), 'keep this unknown file')
+        finally:
+            first.stop(); second.stop(); cloud.close()
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

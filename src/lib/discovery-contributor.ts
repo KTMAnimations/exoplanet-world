@@ -1,3 +1,5 @@
+import { claimBackgroundComputation, watchForegroundComputation } from "./local-compute-budget.ts";
+
 export type ContributionPhase = "idle" | "loading" | "waiting" | "preparing" | "working" | "reconnecting" | "survey-paused" | "another-tab" | "update-required" | "error";
 export type ContributionState = { phase: ContributionPhase; submitted: number; message: string; progress: number | null; checks: [number, number] | null };
 type Assignment = { id: string; attempt: string; input_sha256: string; input_bytes: number; protocol: string };
@@ -18,9 +20,22 @@ export class BrowserContributor {
   private disconnected = false;
   private assignment: Assignment | null = null;
   private completed: { assignment: Assignment; trace: Peak[] } | null = null;
+  private releaseBudget: (() => void) | null = null;
+  private foregroundBusy = false;
+  private needsStart = false;
+  private unwatch: () => void;
   private state: ContributionState = { phase: "idle", submitted: 0, message: "", progress: null, checks: null };
   private publish: (state: ContributionState) => void;
-  constructor(publish: (state: ContributionState) => void) { this.publish = publish; }
+  constructor(publish: (state: ContributionState) => void) {
+    this.publish = publish;
+    this.unwatch = watchForegroundComputation(busy => {
+      this.foregroundBusy = busy;
+      if (busy && this.wanted && !this.needsStart) {
+        this.pause(); this.wanted = true; this.needsStart = true;
+        this.update({ phase: "waiting", message: "Waiting for the observation reduction…" }); this.schedule(1000);
+      } else if (!busy && this.wanted && this.needsStart) this.schedule(0);
+    });
+  }
 
   private update(value: Partial<ContributionState>) { this.state = { ...this.state, ...value }; this.publish(this.state); }
   private async request(path: string, data?: unknown) {
@@ -42,10 +57,11 @@ export class BrowserContributor {
     if (this.timer) clearTimeout(this.timer);
     if (this.wanted) this.timer = setTimeout(() => void this.tick(), milliseconds);
   }
-  private stopWorker() { this.worker?.terminate(); this.worker = null; this.ready = false; this.protocol = null; this.assignment = null; }
+  private stopWorker() { this.worker?.terminate(); this.worker = null; this.ready = false; this.protocol = null; this.assignment = null; this.releaseBudget?.(); this.releaseBudget = null; }
   async start(takeover = false) {
     if (this.wanted) return;
     this.wanted = true;
+    if (this.foregroundBusy) { this.needsStart = true; this.update({ phase: "waiting", message: "Waiting for the observation reduction…" }); this.schedule(); return; }
     const generation = ++this.generation;
     this.update({ phase: "loading", message: "Preparing your browser…", progress: null, checks: null });
     try {
@@ -62,6 +78,12 @@ export class BrowserContributor {
   }
   private async initialize(generation: number) {
     if (!this.wanted || this.worker) return;
+    if (!this.releaseBudget) {
+      const release = await claimBackgroundComputation();
+      if (!this.wanted || generation !== this.generation) { release?.(); return; }
+      if (!release) { this.update({ phase: "waiting", message: "Waiting for this browser’s other local search to pause…", progress: null, checks: null }); return; }
+      this.releaseBudget = release;
+    }
     const response = await fetch("/browser/discovery-bootstrap.json", { cache: "no-store", signal: AbortSignal.timeout(20_000) });
     if (!response.ok) throw new Error("Analysis tools are unavailable.");
     const data = await response.json();
@@ -111,6 +133,13 @@ export class BrowserContributor {
     let interval = 10_000;
     let uploadFailed = false;
     try {
+      if (this.foregroundBusy) return;
+      if (this.needsStart) {
+        const started = await this.request("poll", this.payload("start")) as Status;
+        if (!this.wanted || generation !== this.generation) return;
+        this.needsStart = false;
+        if (started.state === "another-tab") { this.pause(); this.update({ phase: "another-tab", message: "A contribution was started in another tab. Move it here to continue." }); return; }
+      }
       if (this.completed) {
         const value = this.completed;
         try { await this.request(`results/${value.assignment.id}`, { instance: this.instance, attempt: value.assignment.attempt, trace: value.trace }); }
@@ -176,7 +205,7 @@ export class BrowserContributor {
     }
   }
   pause() {
-    this.wanted = false; ++this.generation;
+    this.wanted = false; this.needsStart = false; ++this.generation;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     const data = this.payload("pause");
@@ -184,5 +213,5 @@ export class BrowserContributor {
     this.update({ phase: "idle", message: "", progress: null, checks: null });
     void fetch("/api/discovery/contribute/poll", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data), keepalive: true }).catch(() => {});
   }
-  dispose() { if (this.wanted || this.assignment) this.pause(); else { ++this.generation; this.stopWorker(); } }
+  dispose() { this.unwatch(); if (this.wanted || this.assignment) this.pause(); else { ++this.generation; this.stopWorker(); } }
 }

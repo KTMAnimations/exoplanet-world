@@ -1,0 +1,333 @@
+# Moons survey implementation and completion evidence
+
+The requested deliverable is a complete, deployed `/moons` workspace, separate
+from Discover, powered by local contributions. This document tracks the whole
+deliverable; an implemented foundation or passing unit test is not completion.
+
+## Product and scientific contract
+
+- Enrol every confirmed transiting planet, including targets with absent or
+  inadequate TESS coverage. Refresh public catalogues and all available sectors.
+- Measure individual transit midpoints, duration, depth and uncertainties with
+  exposure integration, time-reference and quality checks. Retain crowding and
+  pipeline provenance; identify independent dilution/pixel vetting as follow-up.
+- Search timing, duration and shape variations and direct moon transits in
+  parallel. A timing–duration ellipse is an indicator, never a required gate.
+- Fit physical planet–moon configurations within explicitly recorded orbital
+  assumptions. Explore aliases, test competing planet/activity/instrumental
+  explanations, retain convergence diagnostics and predict held-out observations.
+- Run upstream signal injections and null controls. Publish detection sensitivity
+  only for the tested parameter region and calibrated search procedure. A budget
+  limit, missing data, or poor sensitivity never means that a planet has no moon.
+- Preserve complete candidate provenance, scientific source versions, parameters,
+  inputs/checksums, independent checks, useful negative results and contributor
+  credit. Anonymous execution agreement is not proof of a moon or unique people.
+
+## User experience
+
+Use the site's existing restrained typography and colours. The defining layout
+connects a compact local-contribution control to the evidence it produces, with
+the target catalogue and candidate review as the main workspace. Avoid a separate
+operator dashboard masquerading as the public flow.
+
+Top-level desktop/mobile navigation and direct links use **Moons** and `/moons`.
+Start is explicit; merely viewing the page must never start a scientific worker.
+Explain resource use before first contribution. Show start/pause/resume, actual
+download/compute/publication stages, credit and actionable errors. Resource
+preferences belong beside the local-run control. A planet's detail view exposes
+coverage, individual events, model comparisons, validation and sensitivity.
+Use real results or honest empty states; no demonstration candidates in production.
+
+## Execution and storage
+
+Reuse the established signed-contributor, source-pinning, web-worker, native-helper
+and streaming patterns. Give Moons its own queue and directory under the runtime
+work root. No production PostgreSQL migration or receiver change is assumed.
+
+Work identities include input revisions, scientific source/configuration and
+stage/shard. Only one live fenced lease may own an ordinary task. Heartbeats,
+atomic claims, durable checkpoints and idempotent publication handle multiple
+runners, retries, browser refresh, sleep and worker restarts. Independent
+verification is a distinct, labelled task and excludes the original contributor
+where possible. A stopped worker's stale upload cannot replace a newer attempt.
+
+Fetch and normalize public light curves only when needed, one bounded product at
+a time. Deduplicate by product identity across planets sharing a host. Stream
+bounded inputs with backpressure, integrity checks and restart/range handling.
+Limit both on-disk bytes and outstanding download reservations. Protect active
+tasks, open transfers and promising evidence; evict old reproducible cache data
+first, preferring completed unpromising inputs. Keep durable measurements,
+constraints and provenance. Never sweep observations, Discover results, private
+uploads or arbitrary files. Pause admission when protected data consumes the
+budget, rather than deleting it or exceeding the limit.
+
+All sectors remain in the scientific record. Small tasks can prepare/measure
+sector batches, but joint moon inference must retain coherent orbital phase across
+the full time baseline. An expensive fit is not split into independent sector
+fits and then misrepresented as a joint result. Large targets use explicit staged
+input/checkpoint handling, with omissions reported rather than silently truncated.
+
+Browser execution requires a tested portable scientific implementation. Native
+Numba cannot simply be imported into Pyodide. Validate any adapter against native
+reference output; native acceleration must not change scientific semantics.
+Prioritize active observations over background Moons work and coordinate the
+device's contribution capacity across tabs and survey types.
+
+## Completion checklist
+
+- [x] Atomic Moons task allocation, fenced publication, checkpoint/retry recovery.
+- [x] Bounded cache, concurrent reservations, active-transfer protection and safe
+      regular eviction tested with crashes, pressure and mixed retention classes.
+- [x] Dynamic confirmed-planet and complete TESS coverage ingestion, provenance,
+      public-input validation, bounded preparation and streamed downloads.
+- [x] Real transit measurements and all complementary search lanes.
+- [x] Physical joint moon fits, alias exploration, convergence diagnostics, alternatives and
+      held-out predictions.
+- [x] Independent verification and upstream injection/null calibration.
+- [x] Shared native/browser science sources, tested supported local execution,
+      honest resource admission, pause/resume and attribution.
+- [x] Standalone responsive Moons navigation, contribution flow, catalogue,
+      candidate/constraint review and accessible error/empty/loading states.
+- [x] Tests on this computer with real public TESS data and injected moons;
+      multiple actual local/browser runners, interrupted transfers, expired
+      leases, late uploads, restart/resume, cache pressure and scientific parity.
+- [x] Measured end-to-end time, memory, bandwidth, storage and recovery scope.
+- [x] Relevant repository tests, lint and complete production build.
+
+Release gate: commit and push the intended changes to main, run native
+build/verify/deploy against current origin/main, and verify the deployed
+SHA, service health and live Moons contribution flow. Record that evidence
+against the released revision; source tests alone do not satisfy this gate.
+
+## Evidence collected before implementation
+
+The read-only inventory under `runtime/exomoon-assessment` found 4,815 transiting
+planets, 4,582 with matching public SPOC/TESS-SPOC/QLP light curves and 23,346
+primary host-sector products on 28 October 2026. Metadata coverage does not prove
+usable transits. Fifteen sampled file sizes imply approximately 74 GB if every
+primary FITS file were kept, which this design explicitly avoids.
+
+The synthetic Pandora benchmark there is a forward-model throughput measurement
+on one M1 Pro CPU core, not a converged survey or detection-accuracy measurement.
+It must not be used as completion evidence for the above scientific checks.
+
+## Implementation evidence, 28 October 2026
+
+The implementation includes public routes, a responsive workspace and native
+and browser contributors. `app/moons/store.py` owns atomic task claims, dependency/capability and
+memory admission, expiring fenced leases, ordered tab controls, checkpoints and
+transactional result receipts/credit. `app/moons/cache.py` accounts for both
+stored inputs and outstanding reservations, pins live transfers and leased
+inputs, preserves protected evidence and expires reproducible cache files only.
+Its default cache ceiling is 2 GiB; tests also exercise much smaller ceilings.
+This is Moons-local SQLite, not a production PostgreSQL schema change.
+
+`app/moons/archive.py` refreshes the confirmed-transiting catalogue, inventories
+every matching sector, chooses one primary pipeline/cadence per sector, retains
+alternatives, streams FITS into the bounded cache and creates individual NPZ
+batches. Catalogue refresh preserves existing assessments. Missing identities,
+partial metadata responses and data-quality failures remain explicit.
+
+A real local run ingested 4,815 catalogue entries and WASP-18 b's ten matching
+sectors. It downloaded only sector 106 for the decoding check: 79,088 good
+20-second cadences produced a 1,814,093-byte NPZ. Raw plus prepared cache use was
+14,134,733 bytes under a 128 MiB test ceiling. Metadata ingestion did not download
+the remaining light curves. Detailed evidence is in the ignored
+`runtime/moons-validation/archive/real-input-check.json`.
+
+The physical forward model uses exact projected Keplerian orbits with Pandora's
+analytic occultation and mutual-eclipse code, exposure integration and explicit
+collision/fluid-Roche/instantaneous-Hill admissibility. These bounds are not a
+long-term stability proof. The straight transit-chord approximation was tested
+against batman and replaced because close-in planets can leave residuals of
+order 100 ppm. The complete planet-only model now agrees with independent batman
+cases within 0.2 ppm, including eccentric and close-in cases, before fitting.
+
+Pandora 1.3 is pinned, attributed and reproducibly adapted with its GPL licence.
+Regression checks also cover historical negative transit epochs and eccentric
+satellite coordinates against an independent Kepler solve. Its native and
+portable NumPy paths agree within 0.0002 ppm over the tested model fixtures.
+Browser/WebAssembly continuation and conditional recovery tests are recorded below.
+
+Checks run successfully on this computer:
+
+```
+runtime/discovery-science-venv/bin/python scripts/test-moons-storage.py  # 16 checks
+runtime/discovery-science-venv/bin/python scripts/test-moons-archive.py  # 7 checks
+runtime/discovery-science-venv/bin/python scripts/test-moons-model.py    # 7 checks
+```
+
+## Measurement, inference and distributed workflow evidence
+
+The scientific stages now measure individual midpoints, durations and radii,
+refine the shared shape after aligning those measurements, scan complementary
+timing/duration/radius and direct-shadow indicators, and fit a joint physical
+moon model to the original retained cadences across all supplied sectors.
+Reserved transits test orbital predictions. Local polynomial trends and freely
+varying transit shapes provide alternatives, with their limitations recorded.
+The bounded optimiser reports its budget and convergence; it is not presented
+as a Bayesian sampler or proof that all period aliases have been exhausted.
+
+Injection tests initially found timing-smearing bias in the shared shape and
+noise inflation absorbing a possible moon shadow. A second shape-refinement
+pass and a noise estimate outside the protected transit region fixed the tested
+recoveries. Controls enter before location, detrending and measurement. They
+retain sampling, slow trends and correlated residuals under explicitly recorded
+resampling assumptions. Calibration compares only matching procedures and
+reports binomial intervals and finite-trial resolution. The initial scheduling
+wave contains four null trials and four conditional injection cells; this is
+coarse sensitivity evidence, never a strong discovery significance.
+
+The coordinator now builds the measurement, all-sector joint, independent and
+control task graph. It performs no scientific fitting on the server. Source
+versions, numerical identities, prerequisites, capacities and active attempts
+bind each task. Stable numerical JSON encoding prevents JavaScript's conversion
+of `15.0` to `15` from changing scientific identities. Daily catalogue metadata
+refreshes do not repeat unchanged planetary computations. Stronger searches
+continue the earlier population and random-generator state. The HTTP boundary
+supports authenticated streaming, checksums, ETags and byte-range resumption.
+Cache maintenance also reclaims owned crash leftovers without sweeping unknown
+files or another survey. All simultaneous slots share the advertised memory
+and input allowance.
+
+An actual isolated workflow on this computer completed 19 tasks through two
+contributors: one sector measurement, two independent orbital searches and
+eight two-stage calibration experiments. Tests also exercise restart from a
+saved scientific checkpoint, immutable receipts, late-upload rejection,
+resource fencing, range downloads and unchanged-catalogue deduplication.
+
+A native eight-transit injected-moon experiment took 151.8 seconds for 131,072
+model evaluations. It improved the reserved-transit prediction while retaining
+ambiguous orbital parameters and incomplete optimiser convergence. This is one
+fixture's measured time, not a survey-wide runtime estimate or a confirmed moon.
+The evidence is in `runtime/moons-validation/injected-joint-long-fit.json`.
+
+An actual Chromium/Pyodide test loaded the pinned 60,228-byte Moons source bundle,
+matched the native physical model to about 3.3e-10 ppm in the tested geometry,
+and resumed native measurement and joint-search checkpoints. The eight-event
+measurement task took 2.5 seconds, with maximum native/browser midpoint difference
+about 0.000012 seconds. The 180-evaluation joint task took 24.1 seconds and matched
+the native chi-square in this deterministic continuation. Both results were
+accepted by the coordinator, with no page errors. This performance supports
+default browser measurement batches; long orbital fits require an explicit
+browser resource option or the faster native helper. The detailed report is
+`runtime/moons-validation/browser-science.json`. The complete continued population
+and exact random state also matched, including through a real Node JSON boundary.
+
+Additional checks implemented and run successfully:
+
+```
+runtime/discovery-science-venv/bin/python scripts/test-moons-measurements.py
+runtime/discovery-science-venv/bin/python scripts/test-moons-inference.py
+runtime/discovery-science-venv/bin/python scripts/test-moons-calibration.py
+runtime/discovery-science-venv/bin/python scripts/test-moons-workflow.py
+runtime/discovery-science-venv/bin/python scripts/test-moons-api.py
+runtime/discovery-science-venv/bin/python scripts/test-moons-browser.py
+node scripts/build-browser-runner.mjs
+```
+
+The standalone `/moons` page and desktop/mobile navigation are implemented.
+The catalogue supports name search, status filtering and pagination. Planet
+pages show individual measurements and uncertainties (including flagged events),
+timing residuals, complementary search indicators and extra dips, binned review
+plots of the actual fitted curves, independent fits, alternatives and conditional
+calibration. The original native-cadence fits are unchanged by plot binning.
+Exports retain full results and provenance. All validation targets remain in
+explicitly synthetic, isolated fixtures; production displays real data or empty
+states. Connected native computers expose their own contribution counts instead
+of showing the browser's count in helper mode.
+
+`scripts/test-moons-ui.py` exercised actual Chromium workers through the Next
+proxy against the loopback fixture. Viewing did not allocate compute. Two browser
+profiles received distinct assignments; a second tab in one profile waited for
+the shared worker. Pausing released its lease, and the waiting tab acquired a
+new attempt for the saved task. The old attempt's checkpoint was rejected with
+409. A deliberately lost acceptance response was retried with an idempotent
+receipt. Search, an empty result, target navigation and JSON export passed.
+Desktop (1440px) and mobile (390px) layouts had no page overflow or browser errors.
+Screenshots and receipts are under ignored `output/moons-ui/`.
+
+The native helper now exposes Start/Pause Moons, CPU count and RAM-per-worker
+controls. Numerical children are separate single-CPU processes; a coordinator
+heartbeats them independently of downloads and fits. They share a 1 GiB cache
+with one-hour expiry and stream/checksum/range recovery. Per-worker and aggregate
+RAM admission are separate. After measurements establish normalized input sizes,
+durable small input-size bounds allow many-sector tasks to fit realistic input
+allowances instead of reserving 16 MiB for every small file forever. Native tasks
+reserve Discovery worker slots and yield to foreground observation reductions.
+
+`scripts/test-moons-helper-ui.py` exercised the built helper's React UI against
+actual native children. It selected two workers, started Moons while a simulated
+foreground execution was active, verified zero background tasks, released that
+foreground reservation, observed two accepted contributions and paused until no
+workers remained. Desktop and mobile layouts had no page errors or overflow.
+At that point the native cache held 120,107 bytes. Private crash leftovers are
+cleaned even when the helper is paused; unknown files are preserved.
+
+`scripts/test-moons-native.py` ran actual children and an HTTP coordinator on this
+computer. Two slots completed seven tasks, resumed a deliberately interrupted
+download by range, and retried a lost receipt without duplicate credit. A helper
+restart resumed a joint search from 1,920 saved evaluations and finished its
+8,192-evaluation budget. Its shared cache used 160,275 bytes under the 1 GiB
+ceiling. The helper's file lock rejected a second process for the same data
+folder. The successful run took 38.7 seconds including fixture/server startup,
+multiple child starts, the intentional interruptions and cleanup.
+
+The current `moons-measurements-3` code was rerun against the real WASP-18 b
+sector 106 input: 22 measured events, 21 usable in the timing comparison and a
+median midpoint uncertainty of 14.1 seconds. Measurement took 0.70 seconds in a
+warm native environment; the process peak RSS was 197,754,880 bytes. This is a
+single-sector check. Its evidence is
+`runtime/moons-validation/archive/wasp18-measurements-v3.json`.
+
+Checkpoint review found that PCG64's 128-bit integers could be rounded by a web
+JSON boundary. `moons-joint-search-4` serializes that random state as exact decimal
+strings. A real Node JSON round-trip now preserves the uninterrupted optimiser
+trajectory, and the Chromium continuation test compares the whole population and
+random state, not merely the best chi-square. The API also checks scientific
+checkpoint identities, versions and cursor structure before retaining them.
+Structural validation is not proof that an untrusted contributor performed a fit.
+
+For local UI validation, run `scripts/fixtures/moons-api.py` with a unique
+`MOONS_TEST_ROOT` through uvicorn on 127.0.0.1:8811. Point an isolated Next server
+at that worker, set the fixture worker token to `moons-local-test`, a test-only
+session secret, `NEXT_PUBLIC_APP_URL=http://localhost:3111` and
+`EXOPLANET_WORLD_NEXT_DIST_DIR=runtime/moons-next`. Run
+`scripts/test-moons-ui.py` with that exact app origin. The native helper fixture
+is `scripts/fixtures/moons-helper.py` on 127.0.0.1:8872, using the built helper's
+static assets and the same synthetic coordinator. It never starts Discovery or
+observations. Neither fixture is part of a production runtime.
+
+## Complete real-data run and final checks
+
+`scripts/validate-moons-real.py --controls` then exercised the complete HTTP/native
+workflow against all ten available WASP-18 b sectors: 2, 3, 29, 30, 69, 96, 103,
+104, 105 and 106. Two separate local contributors completed 100 tasks, including
+the ten sector measurements, two orbital searches and all eight initially
+scheduled controls. The fit retained 367,449 cadences across 238 transit windows.
+This validation used a deliberately bounded 512-evaluation orbital budget, not
+the production 8,192-evaluation initial budget or 131,072-evaluation follow-up.
+
+The run took 603.0 seconds. Peak observed child RSS was 568,524,800 bytes. Server
+cache plus reservations peaked at 66,393,713 bytes under a 67,108,864-byte (64 MiB)
+ceiling; final cache was 19,439,262 bytes with no reservations. Inputs streamed to
+the two contributors totalled 34,869,584 bytes. Temporary cache pressure deferred
+work and recovered without dropping durable measurements. The report is
+`runtime/moons-validation/real-compute/report.json`.
+
+Neither bounded orbital fit improved the reserved observations; the UI reports
+`limited-search`. The four null controls and four single-trial injection cells
+remain explicitly coarse and conditional. This outcome is not a moon exclusion,
+validated population occurrence rate or discovery. Broader calibration, pixel
+localisation, dilution verification and follow-up observations are scientific
+next steps for a promising target, not claims made by this initial survey.
+
+The full existing JavaScript suite passed 796 tests, lint passed, the production
+build passed, and 87 existing native-helper integration tests passed. All 51
+Moons Python checks passed on the final source, and the downloadable helper was
+checked against every packaged native and Moons scientific source file. The
+final Chromium interruption test resumed at byte 20,007 and preserved exact
+native continuation state; its 180-evaluation joint fit took 23.8 seconds. Final
+current-source Moons and interface regressions are retained under
+`runtime/moons-validation/` and `output/moons-ui/`. Release verification is recorded
+separately against the deployed revision after its live flow is checked.

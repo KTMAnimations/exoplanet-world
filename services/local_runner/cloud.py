@@ -120,6 +120,22 @@ class CloudConnection:
             raise CloudError(str(payload.get("error", "Could not synchronize local results."))[:2000], response.status_code)
         return payload
 
+    @contextmanager
+    def stream(self, path: str, *, headers=None, params=None):
+        """Stream an authenticated input without buffering it in the helper."""
+        token = self.connection.get('token')
+        if not token:
+            raise CloudError('Connect this computer to your account first.', 428)
+        try:
+            with self._client() as client, client.stream('GET', self.server + path,
+                    headers={**(headers or {}), 'Authorization': f'Bearer {token}'}, params=params,
+                    timeout=httpx.Timeout(90, connect=10)) as response:
+                if response.status_code >= 400:
+                    raise CloudError('The assigned input is temporarily unavailable.', response.status_code)
+                yield response
+        except httpx.HTTPError:
+            raise CloudError('The input transfer was interrupted; it will resume.') from None
+
     def begin_pairing(self):
         with self.lock:
             result = self.request("POST", "/api/local/pair", authenticated=False,

@@ -1,0 +1,52 @@
+{
+  "name": "pandoramoon",
+  "version": "1.3",
+  "url": "https://files.pythonhosted.org/packages/d4/f9/7411850ee1113be8af48e37f7da4da8e941ee931299597ee1c5f152e98c2/pandoramoon-1.3-py3-none-any.whl",
+  "sha256": "48f50c5583c0ddc15b4950b5ba8509259a1b8f00697e49a93507df764b7ade24",
+  "license": "GPL-3.0",
+  "files": {
+    "__init__.py": {
+      "upstream_sha256": "aae4abd3dabcb1ed4c3c093b2ed741cc804aad29a0e5ada8b60b634b8cb2ecef",
+      "adapted_sha256": "9d0891e33dad14a77ddd8a08a836566d51ce91f7ecf81094571b2292fb8e6e1e"
+    },
+    "eclipse.py": {
+      "upstream_sha256": "61a651b8627ee85ed41831b6d9533d75543bdd0b4aab3020e0d99d38009d92e2",
+      "adapted_sha256": "d27ceafe09ef0fac9aa82427672db28c9d4c8b2fc568c9f6d3d07826648f7f4a"
+    },
+    "ellipse.py": {
+      "upstream_sha256": "c3f20f1b0acd6b36f078c207143f0abe307c0762cd586e2f68a60f83aea90b89",
+      "adapted_sha256": "a99682936ae879c77167e4642ffb7cfb6e33aebb0d2d194afd91678fd91b8565"
+    },
+    "grids.py": {
+      "upstream_sha256": "689abd2b14c34c6ee5822fa9eab052fce9f8374b2cf83388c847e63a0679a34a",
+      "adapted_sha256": "6f61d72b7e22ecb57a7ee1f952c49ee2a89ac61cc094f5c4d0df3e411f83afb8"
+    },
+    "helpers.py": {
+      "upstream_sha256": "50076be12b6918fe568f0b0fe2e448eae6d8131da64458e23a0a9a77aff08cdb",
+      "adapted_sha256": "fe4b9f461af1db43831d2b7f5afba7c2ce806d3b8997a73d14e2e98fd8f76550"
+    },
+    "occult.py": {
+      "upstream_sha256": "deed19a963fe04fa9b468307fd357ac0d06adeb341094ab2069bc43c8bf455ad",
+      "adapted_sha256": "0d54936f274746999ebc746491c3070277af668b1509ad65ab22850b7fcab704"
+    },
+    "pandora.py": {
+      "upstream_sha256": "116d7c27037e3e2da27a3a9b8b374e34da2234ba9b5fb2ac626239b7338e81bb",
+      "adapted_sha256": "54e16a31e3c85634ae82384ce22d3e8a3390aa1d2a6329a0725cfca6026bb26f"
+    },
+    "star_colors.csv": {
+      "upstream_sha256": "0deb32f36ae967480a266eefe93e724e2ca73138f3bde8db1cfb23d587a95c03",
+      "adapted_sha256": "0deb32f36ae967480a266eefe93e724e2ca73138f3bde8db1cfb23d587a95c03"
+    },
+    "version.py": {
+      "upstream_sha256": "10cc7081ad61340e743647f2ace43e37725d092fb691960b28cb64a5c6cdaf81",
+      "adapted_sha256": "10cc7081ad61340e743647f2ace43e37725d092fb691960b28cb64a5c6cdaf81"
+    }
+  },
+  "changes": [
+    "Local package import paths.",
+    "JIT dispatch through app.moons.acceleration.",
+    "__init__.py: avoid eager imports of plotting and animation dependencies.",
+    "grids.py: floor rather than integer truncation for negative transit epochs.",
+    "ellipse.py: bounded Newton solve of Kepler equation in eccentric moon orbit."
+  ]
+}

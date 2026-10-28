@@ -8,6 +8,7 @@ from urllib.request import urlopen
 import zipfile
 
 import browser_discovery_sources
+import browser_moons_sources
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "services/browser_runner"
@@ -89,6 +90,9 @@ for path in sorted([*(ROOT / "services/worker/app").glob("*.py"), *(ROOT / "serv
 discovery_sources = browser_discovery_sources.discovery_sources(ROOT / "services/worker/app/discovery")
 for name, content in discovery_sources.items():
     files[f"app/discovery/{name}"] = content
+moons_sources, moons_sha256 = browser_moons_sources.sources(ROOT / "services/worker/app/moons")
+for name, content in moons_sources.items():
+    files[f"app/moons/{name}"] = content
 for name in ("lco-instruments.json", "lco-filters.json", "planet-parameter-fields.json"):
     files[f"app/{name}"] = (ROOT / "services/worker/app" / name).read_bytes()
 wheel_lock = json.loads((SOURCE / "wheels/manifest.json").read_text())
@@ -153,6 +157,11 @@ discovery_files = {name: data for name, data in files.items()
                    or name in {"app/__init__.py", "discovery_engine.py"}}
 discovery_destination = destination.with_name("discovery-python.zip")
 write_bundle(discovery_destination, discovery_files)
+moons_files = {name: data for name,data in files.items() if name.startswith("app/moons/") or name == "app/__init__.py"}
+for name in ("licenses/exoplanet-world/LICENSE", "licenses/exoplanet-world/THIRD_PARTY_NOTICES.md"):
+    moons_files[name] = files[name]
+moons_destination = destination.with_name("moons-python.zip")
+write_bundle(moons_destination, moons_files)
 (destination.parent / "runtime.json").write_text(json.dumps({
     "version": 1, "pyodide": "0.26.4", "exotic": "4.3.1", "sampler": "ultranest 3.6.5",
     "workerSha256": worker_digest.hexdigest(),
@@ -161,6 +170,9 @@ write_bundle(discovery_destination, discovery_files)
     "dependencies": json.loads((SOURCE / "dependencies.lock.json").read_text()),
     "compiledDependencies": wheel_lock,
     "discoverySourceSha256": browser_discovery_sources.source_sha256(discovery_sources),
+    "moonsPythonSha256": hashlib.sha256(moons_destination.read_bytes()).hexdigest(),
+    "moonsSourceSha256": moons_sha256,
 }, indent=2) + "\n")
 print(f"Browser Python bundle: {destination.stat().st_size:,} bytes")
 print(f"Discovery Python bundle: {discovery_destination.stat().st_size:,} bytes")
+print(f"Moons Python bundle: {moons_destination.stat().st_size:,} bytes")

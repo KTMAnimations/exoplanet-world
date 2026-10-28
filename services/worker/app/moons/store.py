@@ -1,0 +1,441 @@
+"""Transactional work allocation for Moons, isolated from observation storage.
+
+SQLite WAL is the durable task/result ledger (not a disposable cache). Every
+publication, receipt and contributor credit is one transaction. Network and
+scientific computation must happen outside these transactions.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import sqlite3
+import time
+from uuid import UUID, uuid4
+from .encoding import canonical as scientific_json
+
+LEASE_SECONDS = 180
+CHECKPOINT_BYTES = 512 * 1024
+RESULT_BYTES = 2 * 1024**2
+_KEY = re.compile(r'^[a-f0-9]{64}$')
+
+
+class Conflict(ValueError):
+    """An expired/obsolete executor cannot mutate the current task."""
+
+
+class CapacityError(ValueError):
+    """A bounded resource is full; retry without discarding durable work."""
+
+
+def canonical(value, limit=None):
+    encoded = scientific_json(value)
+    if limit is not None and len(encoded.encode()) > limit:
+        raise ValueError('This record exceeds its storage limit.')
+    return encoded
+
+
+def identity(value):
+    return hashlib.sha256(canonical(value).encode()).hexdigest()
+
+
+def key(value):
+    if not isinstance(value, str) or not _KEY.fullmatch(value):
+        raise ValueError('Invalid content identity.')
+    return value
+
+
+def uuid(value):
+    return str(UUID(str(value)))
+
+
+def root():
+    return Path(os.environ.get('EXOPLANET_WORLD_WORK_ROOT',
+                os.environ.get('EXORELAY_WORK_ROOT', '/work'))) / 'moons'
+
+
+class Store:
+    def __init__(self, directory=None, *, clock=time.time):
+        self.root = Path(directory) if directory is not None else root()
+        self.root.mkdir(parents=True, exist_ok=True)
+        if self.root.is_symlink():
+            raise ValueError('Moons storage must be a real directory.')
+        self.path = self.root / 'survey.sqlite3'
+        self.clock = clock
+        with self.connection() as db:
+            db.execute('PRAGMA journal_mode=WAL')
+            db.executescript('''
+                CREATE TABLE IF NOT EXISTS targets (
+                  id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT NOT NULL,
+                  payload TEXT NOT NULL, updated REAL NOT NULL);
+                CREATE INDEX IF NOT EXISTS targets_name ON targets(name COLLATE NOCASE);
+                CREATE INDEX IF NOT EXISTS targets_host ON targets(host);
+                CREATE TABLE IF NOT EXISTS tasks (
+                  id TEXT PRIMARY KEY, target TEXT NOT NULL, stage TEXT NOT NULL,
+                  specification TEXT NOT NULL, capability TEXT NOT NULL,
+                  memory_bytes INTEGER NOT NULL, input_bytes INTEGER NOT NULL,
+                  priority REAL NOT NULL, state TEXT NOT NULL DEFAULT 'queued',
+                  created REAL NOT NULL, updated REAL NOT NULL,
+                  not_before REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
+                  exclude_peer TEXT, error TEXT);
+                CREATE INDEX IF NOT EXISTS tasks_queue ON tasks(state,capability,not_before,priority,created);
+                CREATE INDEX IF NOT EXISTS tasks_target ON tasks(target,created);
+                CREATE TABLE IF NOT EXISTS dependencies (
+                  task TEXT NOT NULL REFERENCES tasks(id),
+                  parent TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(task,parent));
+                CREATE TABLE IF NOT EXISTS peers (
+                  id TEXT PRIMARY KEY, instance TEXT NOT NULL, sequence INTEGER NOT NULL,
+                  active INTEGER NOT NULL, seen REAL NOT NULL,
+                  capabilities TEXT NOT NULL, memory_bytes INTEGER NOT NULL,
+                  input_bytes INTEGER NOT NULL, slots INTEGER NOT NULL,
+                  submitted INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS leases (
+                  task TEXT PRIMARY KEY REFERENCES tasks(id),
+                  peer TEXT NOT NULL REFERENCES peers(id), instance TEXT NOT NULL,
+                  attempt TEXT UNIQUE NOT NULL, expires REAL NOT NULL,
+                  progress REAL NOT NULL DEFAULT 0);
+                CREATE INDEX IF NOT EXISTS leases_peer ON leases(peer,instance);
+                CREATE TABLE IF NOT EXISTS checkpoints (
+                  task TEXT PRIMARY KEY REFERENCES tasks(id),
+                  revision INTEGER NOT NULL, payload TEXT NOT NULL, updated REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS results (
+                  task TEXT PRIMARY KEY REFERENCES tasks(id),
+                  peer TEXT NOT NULL, instance TEXT NOT NULL, attempt TEXT UNIQUE NOT NULL,
+                  digest TEXT NOT NULL, payload TEXT NOT NULL, created REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, payload TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS cache (
+                  key TEXT PRIMARY KEY, state TEXT NOT NULL, size INTEGER NOT NULL,
+                  sha256 TEXT, owner TEXT, expires REAL NOT NULL DEFAULT 0,
+                  accessed REAL NOT NULL, protected INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS cache_pins (
+                  key TEXT NOT NULL REFERENCES cache(key), token TEXT NOT NULL,
+                  expires REAL NOT NULL, PRIMARY KEY(key,token));
+                CREATE INDEX IF NOT EXISTS cache_pin_expiry ON cache_pins(expires);
+                CREATE TABLE IF NOT EXISTS task_inputs (
+                  task TEXT NOT NULL REFERENCES tasks(id),
+                  key TEXT NOT NULL, PRIMARY KEY(task,key));
+            ''')
+
+    @contextmanager
+    def connection(self, *, write=False):
+        db = sqlite3.connect(self.path, isolation_level=None, timeout=15)
+        db.row_factory = sqlite3.Row
+        db.execute('PRAGMA foreign_keys=ON')
+        db.execute('PRAGMA busy_timeout=15000')
+        try:
+            if write:
+                db.execute('BEGIN IMMEDIATE')
+            yield db
+            if write:
+                db.execute('COMMIT')
+        except BaseException:
+            if db.in_transaction:
+                db.execute('ROLLBACK')
+            raise
+        finally:
+            db.close()
+
+    def set_meta(self, name, value):
+        with self.connection(write=True) as db:
+            db.execute('INSERT OR REPLACE INTO meta VALUES(?,?)', (name, canonical(value, RESULT_BYTES)))
+
+    def get_meta(self, name, default=None):
+        with self.connection() as db:
+            row = db.execute('SELECT payload FROM meta WHERE key=?', (name,)).fetchone()
+        return json.loads(row['payload']) if row else default
+
+    def upsert_targets(self, targets):
+        values = [(key(t['id']), str(t['name']), str(t['host']), canonical(t, 256*1024), self.clock())
+                  for t in targets]
+        with self.connection(write=True) as db:
+            db.executemany('INSERT OR REPLACE INTO targets VALUES(?,?,?,?,?)', values)
+
+    def targets(self, *, search='', offset=0, limit=50, view='all'):
+        if not 0 <= offset or not 1 <= limit <= 100:
+            raise ValueError('Invalid catalogue page.')
+        pattern = '%' + search[:100].replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+        filters={'all':'1=1','signals':"json_extract(payload,'$.assessment.score')>=10",
+                 'searched':"json_extract(payload,'$.assessment.current_result_task') IS NOT NULL",
+                 'pending':"COALESCE(json_extract(payload,'$.assessment.state'),'not-searched') IN ('not-searched','measuring','joint-search')",
+                 'needs-data':"json_extract(payload,'$.assessment.state') IN ('data-needed','data-unusable','physical-priors-needed','insufficient-transits','larger-allocation-needed')"}
+        if view not in filters:raise ValueError('Unknown catalogue view.')
+        where="name LIKE ? ESCAPE '\\' AND ("+filters[view]+')'
+        with self.connection() as db:
+            total = db.execute('SELECT COUNT(*) FROM targets WHERE '+where, (pattern,)).fetchone()[0]
+            rows = db.execute('SELECT payload FROM targets WHERE '+where+' ORDER BY name COLLATE NOCASE LIMIT ? OFFSET ?',
+                              (pattern, limit, offset)).fetchall()
+        return {'total': total, 'targets': [json.loads(row['payload']) for row in rows]}
+
+    def target(self, identifier):
+        with self.connection() as db:
+            row = db.execute('SELECT payload FROM targets WHERE id=?', (key(identifier),)).fetchone()
+        if not row:
+            raise KeyError(identifier)
+        return json.loads(row['payload'])
+
+    def patch_target(self, identifier, **fields):
+        if any(name not in ('coverage','assessment') for name in fields):
+            raise ValueError('Only survey coverage and assessment may be patched.')
+        with self.connection(write=True) as db:
+            row=db.execute('SELECT payload FROM targets WHERE id=?',(key(identifier),)).fetchone()
+            if not row:raise KeyError(identifier)
+            value={**json.loads(row['payload']),**fields}
+            db.execute('UPDATE targets SET payload=?,updated=? WHERE id=?',
+                       (canonical(value,256*1024),self.clock(),identifier))
+        return value
+
+    def task(self, identifier):
+        with self.connection() as db:
+            row=db.execute('SELECT * FROM tasks WHERE id=?',(key(identifier),)).fetchone()
+        if not row:raise KeyError(identifier)
+        return {**dict(row),'specification':json.loads(row['specification'])}
+
+    def target_tasks(self, identifier):
+        with self.connection() as db:
+            rows=db.execute('''SELECT t.id,t.stage,t.state,t.specification,t.attempts,t.error,t.updated,
+                r.peer,r.digest FROM tasks t LEFT JOIN results r ON t.id=r.task
+                WHERE t.target=? ORDER BY t.created,t.id''',(key(identifier),)).fetchall()
+        return [{**dict(row),'specification':json.loads(row['specification'])} for row in rows]
+
+    def companions(self, identifier):
+        target=self.target(identifier)
+        with self.connection() as db:
+            rows=db.execute('SELECT payload FROM targets WHERE host=?',(target['host'],)).fetchall()
+        return [json.loads(row['payload']) for row in rows]
+
+    def authorize(self, task,peer,instance,attempt):
+        with self.connection() as db:
+            self._owns(db,task,peer,instance,attempt)
+
+    def peer_summary(self,peer):
+        with self.connection() as db:
+            row=db.execute('SELECT submitted,active,seen,instance FROM peers WHERE id=?',(uuid(peer),)).fetchone()
+        return dict(row) if row else {'submitted':0,'active':False,'seen':None,'instance':None}
+
+    def enqueue(self, *, target, stage, science, configuration, inputs=(), depends=(),
+                shard=0, capability='moons-screen-v1', memory_bytes=256*1024**2,
+                input_bytes=32*1024**2, priority=0, exclude_peer=None):
+        """Retries share an identity; independent scientific checks use a new shard."""
+        if not 0 <= memory_bytes <= 64*1024**3 or not 0 <= input_bytes <= 1024**3:
+            raise ValueError('Invalid resource requirements.')
+        if not math.isfinite(priority) or not re.fullmatch(r'[a-z][a-z0-9-]{0,63}', stage):
+            raise ValueError('Invalid task priority or stage.')
+        if not re.fullmatch(r'[a-z][a-z0-9-]{0,63}', capability):
+            raise ValueError('Invalid science capability.')
+        dependencies = sorted({key(p) for p in depends})
+        specification = {'target': key(target), 'stage': stage, 'science': key(science),
+                         'configuration': configuration, 'inputs': sorted({key(p) for p in inputs}),
+                         'dependencies': dependencies, 'shard': shard, 'capability': capability}
+        encoded = canonical(specification, 256*1024)
+        identifier = identity(specification)
+        now = self.clock()
+        with self.connection(write=True) as db:
+            db.execute('''INSERT OR IGNORE INTO tasks
+                (id,target,stage,specification,capability,memory_bytes,input_bytes,priority,created,updated,exclude_peer)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
+                (identifier, target, stage, encoded, capability, memory_bytes, input_bytes, priority,
+                 now, now, uuid(exclude_peer) if exclude_peer else None))
+            db.executemany('INSERT OR IGNORE INTO dependencies VALUES(?,?)', [(identifier,p) for p in dependencies])
+            db.executemany('INSERT OR IGNORE INTO task_inputs VALUES(?,?)', [(identifier,p) for p in specification['inputs']])
+        return identifier
+
+    def _expire(self, db):
+        now = self.clock()
+        db.execute("UPDATE tasks SET state='queued',updated=? WHERE id IN (SELECT task FROM leases WHERE expires<=?)", (now, now))
+        db.execute('DELETE FROM leases WHERE expires<=?', (now,))
+        db.execute('DELETE FROM cache_pins WHERE expires<=?', (now,))
+
+    def expire(self):
+        with self.connection(write=True) as db:
+            self._expire(db)
+
+    def retire_science(self,science):
+        """Retain historical evidence while removing obsolete unstarted work."""
+        with self.connection(write=True) as db:
+            self._expire(db)
+            db.execute("UPDATE tasks SET state='superseded',updated=? WHERE state='queued' AND json_extract(specification,'$.science')!=?",
+                       (self.clock(),key(science)))
+
+    def register(self, peer, instance, *, sequence, capabilities, memory_bytes,
+                 input_bytes, slots=1, takeover=False):
+        peer, instance = uuid(peer), uuid(instance)
+        if not isinstance(sequence, int) or not 0 <= sequence < 2**53:
+            raise ValueError('Invalid message sequence.')
+        if not 1 <= slots <= 8 or not 1 <= memory_bytes <= 64*1024**3 or not 1 <= input_bytes <= 1024**3:
+            raise ValueError('Invalid computer capacity.')
+        if not isinstance(capabilities, list) or len(capabilities) > 8 or any(
+                not isinstance(c, str) or not re.fullmatch(r'[a-z][a-z0-9-]{0,63}', c) for c in capabilities):
+            raise ValueError('Invalid computer capabilities.')
+        now = self.clock()
+        with self.connection(write=True) as db:
+            self._expire(db)
+            old = db.execute('SELECT * FROM peers WHERE id=?', (peer,)).fetchone()
+            if old and old['instance'] != instance and old['active'] and old['seen'] > now-LEASE_SECONDS and not takeover:
+                raise Conflict('Contribution is active in another tab. Move it here explicitly.')
+            if old and old['instance'] == instance and sequence <= old['sequence']:
+                raise Conflict('This control message was superseded.')
+            if old and old['instance'] != instance:
+                self._release_peer(db, peer)
+            db.execute('''INSERT INTO peers(id,instance,sequence,active,seen,capabilities,memory_bytes,input_bytes,slots)
+                VALUES(?,?,?,1,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET instance=excluded.instance,
+                sequence=excluded.sequence,active=1,seen=excluded.seen,capabilities=excluded.capabilities,
+                memory_bytes=excluded.memory_bytes,input_bytes=excluded.input_bytes,slots=excluded.slots''',
+                (peer, instance, sequence, now, canonical(sorted(set(capabilities))), memory_bytes, input_bytes, slots))
+
+    @staticmethod
+    def _release_peer(db, peer):
+        db.execute("UPDATE tasks SET state='queued' WHERE id IN (SELECT task FROM leases WHERE peer=?)", (peer,))
+        db.execute('DELETE FROM leases WHERE peer=?', (peer,))
+
+    def pause(self, peer, instance, *, sequence):
+        peer, instance = uuid(peer), uuid(instance)
+        with self.connection(write=True) as db:
+            old = db.execute('SELECT * FROM peers WHERE id=?', (peer,)).fetchone()
+            if not old or old['instance'] != instance or sequence <= old['sequence']:
+                raise Conflict('This control message was superseded.')
+            db.execute('UPDATE peers SET active=0,sequence=?,seen=? WHERE id=?', (sequence,self.clock(),peer))
+            self._release_peer(db, peer)
+
+    def claim(self, peer, instance, *, science=None, maximum_task_memory=None):
+        peer, instance = uuid(peer), uuid(instance)
+        now = self.clock()
+        with self.connection(write=True) as db:
+            self._expire(db)
+            runner = db.execute('SELECT * FROM peers WHERE id=? AND instance=? AND active=1', (peer, instance)).fetchone()
+            if not runner or runner['seen'] <= now-LEASE_SECONDS:
+                raise Conflict('Start or resume contribution to request work.')
+            used = db.execute('''SELECT COUNT(*),COALESCE(SUM(t.memory_bytes),0),COALESCE(SUM(t.input_bytes),0) FROM leases l
+                JOIN tasks t ON l.task=t.id WHERE l.peer=?''', (peer,)).fetchone()
+            if used[0] >= runner['slots']:
+                return None
+            capabilities = json.loads(runner['capabilities'])
+            if not capabilities:
+                return None
+            row = db.execute(f'''SELECT t.* FROM tasks t WHERE t.state='queued' AND t.not_before<=?
+                AND t.capability IN ({','.join('?' for _ in capabilities)})
+                AND (? IS NULL OR json_extract(t.specification,'$.science')=?)
+                AND t.memory_bytes<=? AND t.input_bytes<=? AND (t.exclude_peer IS NULL OR t.exclude_peer!=?)
+                AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN tasks p ON d.parent=p.id
+                  WHERE d.task=t.id AND p.state!='complete')
+                ORDER BY t.priority DESC,t.created,t.id LIMIT 1''',
+                (now,*capabilities,science,science,min(max(0,runner['memory_bytes']-used[1]),
+                    runner['memory_bytes'] if maximum_task_memory is None else max(0,int(maximum_task_memory))),
+                    max(0,runner['input_bytes']-used[2]),peer)).fetchone()
+            if not row:
+                return None
+            attempt = str(uuid4())
+            db.execute('INSERT INTO leases VALUES(?,?,?,?,?,0)', (row['id'],peer,instance,attempt,now+LEASE_SECONDS))
+            db.execute("UPDATE tasks SET state='leased',attempts=attempts+1,updated=? WHERE id=?", (now,row['id']))
+            return self._assignment(db, row['id'])
+
+    @staticmethod
+    def _assignment(db, identifier):
+        row = db.execute('''SELECT t.*,l.attempt,l.expires,l.progress FROM tasks t JOIN leases l ON t.id=l.task
+                            WHERE t.id=?''', (identifier,)).fetchone()
+        if not row:
+            return None
+        checkpoint = db.execute('SELECT revision,payload FROM checkpoints WHERE task=?', (identifier,)).fetchone()
+        return {'id': row['id'], 'attempt': row['attempt'], 'expires': row['expires'],
+                'specification': json.loads(row['specification']), 'memory_bytes': row['memory_bytes'],
+                'input_bytes': row['input_bytes'], 'progress': row['progress'],
+                'checkpoint': {'revision': checkpoint['revision'], 'data': json.loads(checkpoint['payload'])} if checkpoint else None}
+
+    def assignments(self, peer, instance):
+        with self.connection() as db:
+            rows = db.execute('SELECT task FROM leases WHERE peer=? AND instance=? AND expires>?',
+                              (uuid(peer),uuid(instance),self.clock())).fetchall()
+            return [self._assignment(db,row['task']) for row in rows]
+
+    def _owns(self, db, task, peer, instance, attempt):
+        lease = db.execute('SELECT * FROM leases WHERE task=? AND peer=? AND instance=? AND attempt=? AND expires>?',
+                           (key(task),uuid(peer),uuid(instance),uuid(attempt),self.clock())).fetchone()
+        if not lease:
+            raise Conflict('This assignment expired or was reassigned.')
+        return lease
+
+    def heartbeat(self, peer, instance, *, sequence, work=()):
+        """Only listed, correctly fenced attempts are renewed, never stale tasks."""
+        peer, instance = uuid(peer), uuid(instance)
+        if not isinstance(sequence, int) or not 0 <= sequence < 2**53 or len(work) > 8:
+            raise ValueError('Invalid heartbeat.')
+        with self.connection(write=True) as db:
+            self._expire(db)
+            runner = db.execute('SELECT * FROM peers WHERE id=? AND instance=? AND active=1', (peer,instance)).fetchone()
+            if not runner or sequence <= runner['sequence']:
+                raise Conflict('This control message was superseded.')
+            now = self.clock()
+            for item in work:
+                progress = float(item.get('progress',0))
+                if not math.isfinite(progress) or not 0 <= progress <= 100:
+                    raise ValueError('Invalid progress.')
+                try:
+                    self._owns(db,item['id'],peer,instance,item['attempt'])
+                except Conflict:
+                    # Acceptance can race the next heartbeat or its response
+                    # can be lost. An exact immutable receipt needs no renewal;
+                    # do not cancel the runner's other valid slots for that race.
+                    accepted=db.execute('SELECT 1 FROM results WHERE task=? AND peer=? AND instance=? AND attempt=?',
+                        (key(item['id']),peer,instance,uuid(item['attempt']))).fetchone()
+                    if accepted:continue
+                    raise
+                db.execute('UPDATE leases SET expires=?,progress=MAX(progress,?) WHERE task=?',
+                           (now+LEASE_SECONDS,progress,item['id']))
+            db.execute('UPDATE peers SET sequence=?,seen=? WHERE id=?', (sequence,now,peer))
+
+    def checkpoint(self, task, peer, instance, attempt, *, revision, data):
+        if not isinstance(revision, int) or not 0 <= revision < 2**53:
+            raise ValueError('Invalid checkpoint revision.')
+        payload = canonical(data, CHECKPOINT_BYTES)
+        with self.connection(write=True) as db:
+            self._owns(db,task,peer,instance,attempt)
+            old = db.execute('SELECT * FROM checkpoints WHERE task=?', (task,)).fetchone()
+            if old and (revision < old['revision'] or revision == old['revision'] and payload != old['payload']):
+                raise Conflict('This checkpoint was superseded.')
+            db.execute('INSERT OR REPLACE INTO checkpoints VALUES(?,?,?,?)', (task,revision,payload,self.clock()))
+            db.execute('UPDATE leases SET expires=? WHERE task=?', (self.clock()+LEASE_SECONDS,task))
+
+    def complete(self, task, peer, instance, attempt, result):
+        """Call only after boundary/scientific validation; no claims are inferred here."""
+        task, peer, instance, attempt = key(task), uuid(peer), uuid(instance), uuid(attempt)
+        payload = canonical(result, RESULT_BYTES)
+        digest = hashlib.sha256(payload.encode()).hexdigest()
+        with self.connection(write=True) as db:
+            old = db.execute('SELECT * FROM results WHERE task=?', (task,)).fetchone()
+            if old:
+                if (old['peer'],old['instance'],old['attempt'],old['digest']) != (peer,instance,attempt,digest):
+                    raise Conflict('A different result is already recorded.')
+                return {'accepted':True, 'duplicate':True, 'sha256':digest}
+            self._owns(db,task,peer,instance,attempt)
+            now = self.clock()
+            db.execute('INSERT INTO results VALUES(?,?,?,?,?,?,?)', (task,peer,instance,attempt,digest,payload,now))
+            db.execute("UPDATE tasks SET state='complete',updated=?,error=NULL WHERE id=?", (now,task))
+            db.execute('UPDATE peers SET submitted=submitted+1 WHERE id=?', (peer,))
+            db.execute('DELETE FROM leases WHERE task=?', (task,))
+            db.execute('DELETE FROM checkpoints WHERE task=?', (task,))
+        return {'accepted':True, 'duplicate':False, 'sha256':digest}
+
+    def release(self, task, peer, instance, attempt, *, error='', retry_after=0):
+        if not math.isfinite(retry_after) or not 0 <= retry_after <= 86400:
+            raise ValueError('Invalid retry delay.')
+        with self.connection(write=True) as db:
+            self._owns(db,task,peer,instance,attempt)
+            db.execute("UPDATE tasks SET state='queued',updated=?,not_before=?,error=? WHERE id=?",
+                       (self.clock(),self.clock()+retry_after,str(error)[:1000],task))
+            db.execute('DELETE FROM leases WHERE task=?', (task,))
+
+    def result(self, task):
+        with self.connection() as db:
+            row = db.execute('SELECT payload FROM results WHERE task=?', (key(task),)).fetchone()
+        return json.loads(row['payload']) if row else None
+
+    def summary(self):
+        with self.connection() as db:
+            return {'targets':db.execute('SELECT COUNT(*) FROM targets').fetchone()[0],
+                    'tasks':dict(db.execute('SELECT state,COUNT(*) FROM tasks GROUP BY state').fetchall()),
+                    'contributors_online':db.execute('SELECT COUNT(*) FROM peers WHERE active=1 AND seen>?',
+                                                    (self.clock()-45,)).fetchone()[0],
+                    'completed_contributions':db.execute('SELECT COUNT(*) FROM results').fetchone()[0]}
