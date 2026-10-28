@@ -221,7 +221,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     return exports;
   };
   mocks['../../services/worker/app/planet-parameter-fields.json'] = { default: JSON.parse(readFileSync(new URL('../services/worker/app/planet-parameter-fields.json', import.meta.url))) };
-  for (const name of ['api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'frame-review', 'reference-aids', 'finder-chart', 'planet-parameters', 'observation-review-draft', 'target-check']) {
+  for (const name of ['api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'frame-review', 'reference-aids', 'finder-chart', 'planet-parameters', 'observation-review-draft', 'target-check', 'transit-window']) {
     mocks[`@/lib/${name}`] = load(`../src/lib/${name}.ts`);
     mocks[`./${name}.ts`] = mocks[`@/lib/${name}`];
   }
@@ -1434,6 +1434,38 @@ test('a delayed timing inference never overwrites a manually chosen planet',asyn
   assert.equal(ui.draft().settings.planet_name,'Example b');ui.cleanup();
 });
 
+
+test('frames when another planet may be in transit are excluded once, and a restored frame stays flagged',async()=>{
+  const review={...selectionReview,settings:{...selectionReview.settings,planet_name:'Example'},frames:selectionReview.frames.map((frame,i)=>({...frame,observed_at:`2026-09-06T04:0${i}:00.000`}))};
+  const day=i=>Date.parse(`2026-09-06T04:0${i}:00Z`)/86400000+2440587.5;
+  const timing=(c=[[day(2)-1e-4,day(2)+0.01]])=>Response.json({planet:'Example b',reason:'Selected Example b.',candidates:[
+    {name:'Example b',status:'overlap',reason:'',windows:[[day(0)-0.01,day(1)+1e-4]]},{name:'Example c',status:'uncertain',reason:'',windows:c}]});
+  const payloads=[],values=new Map();
+  const ui=selectionHarness(values,{review,planetResponse:()=>Response.json({planets:[{name:'Example b'},{name:'Example c'}]}),timingResponse:body=>{payloads.push(body.name);return timing();}});
+  await ui.settle();await ui.tick(500);await ui.tick(500);await ui.tick(10);
+  assert.equal(ui.draft().settings.planet_name,'Example b');assert.deepEqual(payloads,['Example']);
+  const list=()=>ui.node('FrameReviewList').props;
+  assert.deepEqual([...list().excluded],['c']);assert.deepEqual({...list().transits},{c:'Example c may be in transit.'});
+  const note=()=>ui.nodes().find(node=>node.type==='p'&&node.props.role==='status'&&/Example c/.test([node.props.children].flat().join('')))?.props.children;
+  assert.equal(note(),'Excluded 1 frame when Example c may be in transit.');
+  list().onExclusions([]);await ui.settle();await ui.tick(1000);
+  assert.deepEqual([...list().excluded],[]);assert.equal(note(),'1 kept frame is flagged: Example c may be in transit.');
+  ui.cleanup();
+  // Reopening keeps the user's restored frame; the planet is now named, so its system is checked again.
+  const reopened=selectionHarness(values,{review,timingResponse:body=>{payloads.push(body.name);return timing();}});
+  await reopened.settle();await reopened.tick(500);await reopened.tick(10);
+  assert.deepEqual(payloads,['Example','Example b']);
+  assert.deepEqual([...reopened.node('FrameReviewList').props.excluded],[]);
+  assert.deepEqual({...reopened.node('FrameReviewList').props.transits},{c:'Example c may be in transit.'});
+  reopened.cleanup();
+  // A dip that may coincide with b's transit is reported, never cut.
+  const overlapping=selectionHarness(new Map(),{review,planetResponse:()=>Response.json({planets:[{name:'Example b'},{name:'Example c'}]}),timingResponse:()=>timing([[day(1),day(2)+0.01]])});
+  await overlapping.settle();await overlapping.tick(500);await overlapping.tick(500);await overlapping.tick(10);
+  assert.deepEqual([...overlapping.node('FrameReviewList').props.excluded],[]);
+  assert.equal(overlapping.nodes().find(node=>node.type==='p'&&node.props.role==='status'&&/Example c/.test([node.props.children].flat().join('')))?.props.children,
+    'Example c may transit at the same time as Example b; one EXOTIC fit would combine both dips. 2 kept frames are flagged: Example c may be in transit.');
+  overlapping.cleanup();
+});
 
 test('the system dropdown stays available after timing autofill and lets the user override it',async()=>{
   const review={...selectionReview,settings:{...selectionReview.settings,planet_name:'Example'},frames:selectionReview.frames.map((frame,i)=>({...frame,observed_at:`2026-09-06T04:0${i}:00.000`}))};

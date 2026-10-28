@@ -13,7 +13,7 @@ import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from
 import type { JobRecord } from "@/lib/jobs";
 import type { FramePreparation, ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
 import type { FramePreview } from "@/lib/frames";
-import type { TransitWindowMatch } from "@/lib/transit-window";
+import { siblingSummary, siblingTransits, siblingWarning, type TransitWindowMatch } from "@/lib/transit-window";
 import { planetCatalogKey } from "@/lib/finder-chart";
 import { catalogHost, plateSolveActive, type PlateSolution, type ReferenceActivity } from "@/lib/reference-aids";
 import { FramePreviewCache, framePreviewKey, framePreloadIndices } from "@/lib/frame-preview-cache";
@@ -64,6 +64,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [planetLookup, setPlanetLookup] = useState<{
     query: string; state: "loading" | "timing" | "saved" | "resolved" | "ambiguous" | "unavailable"; planet?: string; choices?: string[]; timingReason?: string;
   } | null>(null);
+  // Published transit windows for the selected planet's system, keyed by host and frame times.
+  const timingMatches = useRef(new Map<string, TransitWindowMatch>());
+  const [siblingTiming, setSiblingTiming] = useState<{ revision: string; planet: string; match: TransitWindowMatch } | null>(null);
+  const siblingsApplied = useRef("");
+  const applySiblings = useRef<(timing: { revision: string; planet: string; match: TransitWindowMatch }) => void>(() => {});
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [frameLoadAttempt, setFrameLoadAttempt] = useState(0);
   const [loadError, setLoadError] = useState("");
@@ -128,11 +133,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const effectiveFrameView = step === "frames" && review?.frame_preparation && reductionImagesAvailable ? frameView : "uploaded";
   const preparationRevision = review?.frame_preparation ? review.revision : null;
   const planetName = settings?.planet_name.trim() ?? "";
-  const planetTimingTimes = useMemo(() => (review?.frames ?? []).filter(frame => !frame.error && frame.observed_at).map(frame => {
+  const timedFrames = useMemo(() => (review?.frames ?? []).filter(frame => !frame.error && frame.observed_at).map(frame => {
     // Review timestamps are exposure_midpoint(...).time.utc rendered as ISOT.
     const time = frame.observed_at!;
-    return /(?:Z|[+-]\d\d:\d\d)$/.test(time) ? time : `${time}Z`;
+    return { path: frame.path, time: /(?:Z|[+-]\d\d:\d\d)$/.test(time) ? time : `${time}Z` };
   }), [review?.frames]);
+  const planetTimingTimes = useMemo(() => timedFrames.map(frame => frame.time), [timedFrames]);
   const manualParameters = Boolean(settings?.planetary_parameters && !Object.keys(settings.planetary_parameter_sources ?? {}).length);
   useLayoutEffect(() => { observationPlanet.current = job.target; }, [job.target]);
 
@@ -164,6 +170,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
                 body: JSON.stringify({ name: planetName, times: planetTimingTimes }), signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]) });
               const timing = await readApiResponse<TransitWindowMatch>(timingResponse, "Could not compare predicted transits");
               if (controller.signal.aborted) return;
+              timingMatches.current.set(`${planetCatalogKey(planetName)}\n${planetTimingTimes.join()}`, timing);
               timingReason = timing.reason;
               if (timing.planet && choices.includes(timing.planet)) planet = timing.planet;
             } catch { if (controller.signal.aborted) return; timingReason = "Published transit predictions could not be checked; choose the observed planet."; }
@@ -183,6 +190,31 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     }, 500);
     return () => { controller.abort(); clearTimeout(timer); };
   }, [fetch, job.id, disabled, planetName, manualParameters, planetTimingTimes]);
+
+  const reviewRevision = review?.revision;
+  useEffect(() => {
+    const host = catalogHost(planetName);
+    if (disabled || !reviewRevision || !host || isCandidate(planetName) || !planetTimingTimes.length) return;
+    const key = `${planetCatalogKey(host)}\n${planetTimingTimes.join()}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => void (async () => {
+      try {
+        let match = timingMatches.current.get(key);
+        if (!match) {
+          const response = await fetch("/api/planet-transit-window", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: planetName, times: planetTimingTimes }), signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]) });
+          match = await readApiResponse<TransitWindowMatch>(response, "Could not compare predicted transits");
+          if (controller.signal.aborted || !Array.isArray(match.candidates)) return;
+          timingMatches.current.set(key, match);
+        }
+        if (!controller.signal.aborted) setSiblingTiming({ revision: reviewRevision, planet: planetName, match });
+      } catch { /* Other planets' transit windows are advisory; frames stay as reviewed. */ }
+    })(), 500);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [fetch, disabled, reviewRevision, planetName, planetTimingTimes]);
+  const siblings = useMemo(() => siblingTiming && siblingTiming.revision === reviewRevision && planetCatalogKey(siblingTiming.planet) === planetCatalogKey(planetName)
+    ? siblingTransits(siblingTiming.match, siblingTiming.planet, timedFrames) : null, [siblingTiming, reviewRevision, planetName, timedFrames]);
+  const transitWarnings = useMemo(() => Object.fromEntries(Object.entries(siblings?.frames ?? {}).map(([path, name]) => [path, siblingWarning(name)])), [siblings]);
 
   useLayoutEffect(() => { preparationSnapshot.current = framePreparation; }, [framePreparation]);
   useLayoutEffect(() => { displayedSnapshot.current = { preview, view: previewView }; }, [preview, previewView]);
@@ -483,16 +515,75 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   }, [review, disabled, step, excluded, index, frameError, job.id, loadAttempt, effectiveFrameView]);
 
 
+  const changeExclusions = (paths: string[]) => {
+    if (!review) return;
+    setPlaybackPauseKey(value => value + 1);
+    const next = review.frames.filter((item) => paths.includes(item.path)).map((item) => item.path);
+    const nextReference = review.frames.find((item) => item.path === referencePath && !next.includes(item.path))
+      ?? review.frames.find((item) => !next.includes(item.path));
+    if (!nextReference) { setError("Keep at least one science frame."); return; }
+    writeExclusionDraft(`frame-exclusions:${job.id}:${review.revision}`, next);
+    exclusionSaver.current?.save(next);
+    setExcluded(next);
+    if (step === "frames") {
+      const frames = review.frames.map(item => ({ ...item, ...framePreparation?.frames[item.path] }));
+      const visible = frameReviewIndices(frames, nextReference, next, frameFilter, transitWarnings);
+      if (!visible.includes(index)) {
+        const nextIndex = visible.find(i => i > index) ?? visible.findLast(i => i < index);
+        if (nextIndex !== undefined) { setIndex(nextIndex); setFrameError(""); }
+      }
+    }
+    setFramesReviewed(false);
+    setConfirmed(false);
+    setError("");
+    setSelectedReference(nextReference.path);
+    if (nextReference.path !== referencePath) {
+      setTargetInputs(["", ""]);
+      setComparisons([]);
+      setComparisonLabels({});
+      setComparisonInputs(["", ""]);
+      setMode("target");
+      setCalibrated(null); setSolution(null);
+      if (targetInputs.some(Boolean) || comparisons.length) setError("Star selections cleared for the new reference frame.");
+    }
+  };
+  // Cut another planet's possible dip once per planet and revision. A saved
+  // decision is not repeated, so frames the user restores stay restored.
+  useLayoutEffect(() => {
+    applySiblings.current = timing => {
+      const key = `${timing.revision}\n${planetCatalogKey(timing.planet)}`;
+      if (!review || timing.revision !== review.revision || siblingsApplied.current === key) return;
+      siblingsApplied.current = key;
+      const result = siblingTransits(timing.match, timing.planet, timedFrames);
+      if (!result) return;
+      const storage = `transit-exclusions:${job.id}:${review.revision}`;
+      let saved: { planet?: unknown; paths?: unknown } | null = null;
+      try { saved = JSON.parse(localStorage.getItem(storage) ?? "null"); } catch { /* Exclusions are applied again without storage. */ }
+      if (typeof saved?.planet === "string" && planetCatalogKey(saved.planet) === planetCatalogKey(timing.planet)) return;
+      const previous = Array.isArray(saved?.paths) ? saved.paths : [];
+      const cut = result.separable ? Object.keys(result.frames) : [];
+      try { localStorage.setItem(storage, JSON.stringify({ planet: timing.planet, paths: cut })); } catch { /* Exclusions are applied again without storage. */ }
+      const next = review.frames.map(frame => frame.path).filter(path => cut.includes(path) || excluded.includes(path) && !previous.includes(path));
+      if (next.length !== excluded.length || next.some(path => !excluded.includes(path))) changeExclusions(next);
+    };
+  });
+  useEffect(() => {
+    if (!siblingTiming || disabled) return;
+    const timer = setTimeout(() => applySiblings.current(siblingTiming), 0);
+    return () => clearTimeout(timer);
+  }, [siblingTiming, disabled]);
+
   if (!review || !settings) return <section className="single-task"><span className="micro-label">OBSERVATION REVIEW</span><h2>{loadError ? "Images unavailable" : "Loading observation images"}</h2>{loadError ? <><p className="field-note field-note--error">{loadError}</p><button className="secondary-button" onClick={() => setLoadAttempt((value) => value + 1)}>Try again</button></> : <><LoaderCircle className="spin" /><p role="status">{loadingMessage || "Opening saved image review…"}</p><ActivityElapsed key={`${job.id}:${loadAttempt}`} label="Waiting" /></>}</section>;
 
   const reviewedFrames = review.frames.map(item => ({ ...item, ...framePreparation?.frames[item.path] }));
   const frame = reviewedFrames[index];
   const retained = reviewedFrames.filter((item) => !excluded.includes(item.path));
+  const siblingNote = siblings ? siblingSummary(siblings, planetName, excluded) : "";
   const preparingFrames = Boolean(framePreparation && ["queued", "preparing"].includes(framePreparation.state));
   const frameChecksIncomplete = Boolean(review.frame_preparation && framePreparation?.state !== "succeeded");
   const reference = retained.find(item => item.path === referencePath);
   const retainedWarnings = reviewedFrames.flatMap((item, frameIndex) => {
-    const warnings = excluded.includes(item.path) ? [] : frameWarnings(item, reference);
+    const warnings = excluded.includes(item.path) ? [] : frameWarnings(item, reference, transitWarnings[item.path]);
     return warnings.length ? [{ index: frameIndex, path: item.path, warnings }] : [];
   });
   const warningKey = JSON.stringify(retainedWarnings.map(({ path, warnings }) => ({ path, warnings })));
@@ -537,37 +628,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     setComparisonLabels(assignComparisonLabels([point], comparisonLabels));
     setComparisonInputs(["", ""]);
     setError("");
-  };
-
-  const changeExclusions = (paths: string[]) => {
-    setPlaybackPauseKey(value => value + 1);
-    const next = review.frames.filter((item) => paths.includes(item.path)).map((item) => item.path);
-    const nextReference = review.frames.find((item) => item.path === referencePath && !next.includes(item.path))
-      ?? review.frames.find((item) => !next.includes(item.path));
-    if (!nextReference) { setError("Keep at least one science frame."); return; }
-    writeExclusionDraft(`frame-exclusions:${job.id}:${review.revision}`, next);
-    exclusionSaver.current?.save(next);
-    setExcluded(next);
-    if (step === "frames") {
-      const visible = frameReviewIndices(reviewedFrames, nextReference, next, frameFilter);
-      if (!visible.includes(index)) {
-        const nextIndex = visible.find(i => i > index) ?? visible.findLast(i => i < index);
-        if (nextIndex !== undefined) { setIndex(nextIndex); setFrameError(""); }
-      }
-    }
-    setFramesReviewed(false);
-    setConfirmed(false);
-    setError("");
-    setSelectedReference(nextReference.path);
-    if (nextReference?.path !== reference?.path) {
-      setTargetInputs(["", ""]);
-      setComparisons([]);
-      setComparisonLabels({});
-      setComparisonInputs(["", ""]);
-      setMode("target");
-      setCalibrated(null); setSolution(null);
-      if (targetInputs.some(Boolean) || comparisons.length) setError("Star selections cleared for the new reference frame.");
-    }
   };
 
   const useFrameAsReference = () => {
@@ -739,6 +799,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <strong>{planetName || job.target?.trim() || "Planet not selected"}</strong>
         <span>{retained.length.toLocaleString()} {retained.length === 1 ? "frame" : "frames"} selected</span>
       </p>
+      {siblingNote && <p className="review-help" role="status">{siblingNote}</p>}
       {(exclusionError || exclusionSaving) && <p className={`field-note${exclusionError ? " field-note--error" : ""}`} role="status">
         {exclusionError ? <>{exclusionError} <button className="secondary-button" onClick={() => exclusionSaver.current?.save(excluded)}>Retry save</button></>
           : "Saving frame exclusions…"}
@@ -825,7 +886,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           }} /></div>}
       </div>
       <FinderChart jobId={job.id} planetName={settings.planet_name.trim()} />
-      {step === "frames" ? <FrameReviewList frames={reviewedFrames} reference={reference} excluded={excluded} index={index} filter={frameFilter} disabled={disabled} checksPending={frameChecksIncomplete} checksCompleted={framePreparation?.completed}
+      {step === "frames" ? <FrameReviewList frames={reviewedFrames} reference={reference} excluded={excluded} transits={transitWarnings} index={index} filter={frameFilter} disabled={disabled} checksPending={frameChecksIncomplete} checksCompleted={framePreparation?.completed}
         onFrame={moveToFrame} onFilter={(value) => { setPlaybackPauseKey(key => key + 1); setFrameFilter(value); }} onExclusions={changeExclusions} /> : <div className="review-stars">
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields" onFocus={() => setMode("target")}><legend>Target star</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} max={(i === 0 ? reference?.width : reference?.height) ? (i === 0 ? reference?.width ?? 1 : reference?.height ?? 1) - 1 : 0} value={targetInputs[i]} onChange={(event) => { const next: [string, string] = [...targetInputs]; next[i] = event.target.value; setTargetInputs(next); setConfirmed(false); }} /></label>)}</fieldset>
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields" onFocus={() => setMode("comparison")}><legend>Comparison stars</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} value={comparisonInputs[i]} onChange={(event) => { const next: [string, string] = [...comparisonInputs]; next[i] = event.target.value; setComparisonInputs(next); }} /></label>)}<button className="secondary-button" type="button" onClick={() => addComparison(parsePixel(comparisonInputs))}>Add</button></fieldset>

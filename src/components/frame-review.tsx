@@ -6,19 +6,19 @@ import { frameReviewIndices, frameWarnings, type FrameReviewFilter, type Observa
 
 export type { FrameReviewFilter } from "@/lib/frame-review";
 
-export function FrameReviewList({ frames, reference, excluded, index, filter, disabled, checksPending = false, checksCompleted = 0, onFrame, onFilter, onExclusions }: {
-  frames: ObservationFrame[]; reference?: ObservationFrame; excluded: string[]; index: number; disabled: boolean;
+export function FrameReviewList({ frames, reference, excluded, transits = {}, index, filter, disabled, checksPending = false, checksCompleted = 0, onFrame, onFilter, onExclusions }: {
+  frames: ObservationFrame[]; reference?: ObservationFrame; excluded: string[]; transits?: Record<string, string>; index: number; disabled: boolean;
   filter: FrameReviewFilter; onFilter: (filter: FrameReviewFilter) => void;
   checksPending?: boolean;
   checksCompleted?: number;
   onFrame: (index: number) => void; onExclusions: (paths: string[]) => void;
 }) {
   const activeFilter = filter === "all" ? "selected" : filter;
-  const rows = frames.map((frame, index) => ({ frame, index, warnings: frameWarnings(frame, reference) }));
+  const rows = frames.map((frame, index) => ({ frame, index, warnings: frameWarnings(frame, reference, transits[frame.path]) }));
   const flagged = rows.filter((row) => row.warnings.length);
   const pending = flagged.filter((row) => !excluded.includes(row.frame.path));
   const retained = frames.length - excluded.length;
-  const visibleIndices = frameReviewIndices(frames, reference, excluded, activeFilter);
+  const visibleIndices = frameReviewIndices(frames, reference, excluded, activeFilter, transits);
   const visible = visibleIndices.map(i => rows[i]);
   const activeRow = useRef<HTMLLIElement>(null);
 
@@ -89,7 +89,7 @@ export function FrameReviewList({ frames, reference, excluded, index, filter, di
       {!visible.length && <li className="frame-review-empty">{activeFilter === "flagged" ? "No frames flagged by the automatic checks." : activeFilter === "selected" ? "No selected frames." : "No excluded frames."}</li>}
     </ul>
     <details className="frame-review-help"><summary>About frame checks</summary>
-      <p>Background checks use reduction images, comparing at least five frames with matching exposure, detector settings and calibration steps. Flags need review; frames are never excluded automatically.</p>
+      <p>Background checks use reduction images, comparing at least five frames with matching exposure, detector settings and calibration steps. Flags need review. Frames are excluded automatically only when another planet in the system may be in transit and its dip cannot overlap your planet’s.</p>
     </details>
   </aside>;
 }

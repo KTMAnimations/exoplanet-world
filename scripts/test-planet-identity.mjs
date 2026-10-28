@@ -157,7 +157,7 @@ test('every confirmed NASA planet resolves from LCO-style names with live verifi
   }
 });
 
-const {matchTransitWindow,observationWindows}=await import('../src/lib/transit-window.ts');
+const {matchTransitWindow,observationWindows,siblingTransits,siblingSummary}=await import('../src/lib/transit-window.ts');
 const observingEpoch=Date.parse('2026-09-06T04:00:00Z')/86400000+2440587.5;
 const frameTimes=Array.from({length:121},(_,i)=>new Date(Date.parse('2026-09-06T02:00:00Z')+i*120000).toISOString());
 const timingRow=(name,epoch=observingEpoch)=>({pl_name:name,tran_flag:1,ttv_flag:0,pl_tsystemref:'BJD-TDB',pl_orbper:4,pl_orbpererr1:0.000001,pl_orbpererr2:-0.000001,pl_orbperlim:0,pl_tranmid:epoch,pl_tranmiderr1:0.0001,pl_tranmiderr2:-0.0001,pl_tranmidlim:0,pl_trandur:2,pl_trandurerr1:0.01,pl_trandurerr2:-0.01,pl_trandurlim:0});
@@ -175,9 +175,15 @@ test('both, neither and incomplete competing ephemerides remain manual selection
   assert.equal(matchTransitWindow(['System b','System c'],[b,c],frameTimes).planet,null);
   const neither=matchTransitWindow(['System b','System c'],[{...b,pl_tranmid:observingEpoch+1},{...c,pl_tranmid:observingEpoch+2}],frameTimes);
   assert.equal(neither.planet,null);assert.match(neither.reason,/No catalogued transit/);
-  for(const missing of [{pl_trandur:null},{pl_tranmiderr1:0,pl_tranmiderr2:0},{pl_orbperlim:1},{pl_tsystemref:'BJD'},{ttv_flag:1},{pl_orbper:null}]){
+  for(const missing of [{pl_trandur:null},{pl_tranmiderr1:0,pl_tranmiderr2:0},{pl_orbperlim:1},{pl_tsystemref:'JD'},{ttv_flag:1},{pl_orbper:null}]){
     assert.equal(matchTransitWindow(['System b','System c'],[b,{...c,...missing}],frameTimes).planet,null,JSON.stringify(missing));
   }
+});
+
+test('BJD and HJD on any time scale are compared like BJD_TDB, but plain JD is not',()=>{
+  const c=timingRow('System c',observingEpoch+1);
+  for(const system of ['BJD','BJD-UTC','BJD/TDB','HJD','HJD-UTC','UTC-BJD']) assert.equal(matchTransitWindow(['System b','System c'],[{...timingRow('System b'),pl_tsystemref:system},c],frameTimes).planet,'System b',system);
+  assert.equal(matchTransitWindow(['System b','System c'],[{...timingRow('System b'),pl_tsystemref:'JD'},c],frameTimes).planet,null);
 });
 
 test('propagated uncertainty, conflicting papers and padded-only overlaps cannot choose a planet',()=>{
@@ -186,8 +192,67 @@ test('propagated uncertainty, conflicting papers and padded-only overlaps cannot
   assert.equal(matchTransitWindow(['System b','System c'],[old,c],frameTimes).planet,null);
   const conflicting=[timingRow('System b'),timingRow('System b',observingEpoch+1),c];
   assert.equal(matchTransitWindow(['System b','System c'],conflicting,frameTimes).planet,null);
-  const edge=matchTransitWindow(['System b','System c'],[timingRow('System b',observingEpoch+2/24+10/1440),c],frameTimes);
-  assert.equal(edge.planet,null);assert.equal(edge.candidates[0].status,'uncertain');
+  // Frames end at 06:00. A 2-hour transit centred at 06:50 might start before
+  // then, given the clock allowance, but no frame is certainly in transit.
+  const edge=matchTransitWindow(['System b','System c'],[timingRow('System b',observingEpoch+2/24+50/1440),c],frameTimes);
+  assert.equal(edge.planet,null);assert.equal(edge.candidates[0].status,'uncertain');assert.equal(edge.candidates[0].windows.length,1);
+});
+
+test('frames certainly inside a transit select its planet even when they miss the midpoint',()=>{
+  // Centred at 06:10, the transit is certainly under way from 05:31; frames continue to 06:00.
+  const partial=matchTransitWindow(['System b','System c'],[timingRow('System b',observingEpoch+2/24+10/1440),timingRow('System c',observingEpoch+1)],frameTimes);
+  assert.equal(partial.planet,'System b');assert.match(partial.reason,/only planet certain to transit/);
+  // Two frames are not enough to identify it.
+  const grazing=matchTransitWindow(['System b','System c'],[timingRow('System b',observingEpoch+2/24+36/1440),timingRow('System c',observingEpoch+1)],frameTimes);
+  assert.equal(grazing.planet,null);assert.equal(grazing.candidates[0].status,'uncertain');
+});
+
+test('TOI-4600 b is selected for its real LCO egress, using NASA rows labelled BJD',()=>{
+  const fixture=JSON.parse(readFileSync(new URL('./fixtures/toi-4600-transit-window.json',import.meta.url),'utf8'));
+  const times=fixture.times.map(time=>`${time}Z`);
+  const answer=matchTransitWindow(['TOI-4600 b','TOI-4600 c'],fixture.rows,times);
+  assert.equal(answer.planet,'TOI-4600 b');
+  assert.deepEqual(answer.candidates.map(c=>[c.status,c.windows.length]),[['overlap',2],['outside',0]]);
+  // Both published ephemerides of b put the midpoint before the first frame.
+  const first=Date.parse(times[0])/86400000+2440587.5;
+  assert.ok(answer.candidates[0].windows.every(([start,end])=>(start+end)/2<first));
+  const siblings=siblingTransits(answer,'TOI-4600 b',times.map((time,i)=>({path:`frame-${i}`,time})));
+  assert.deepEqual(siblings,{frames:{},coincident:[],unknown:[],separable:true});
+  assert.equal(siblingSummary(siblings,'TOI-4600 b',[]),'');
+});
+
+test('another planet’s separate dip is cut, while a coinciding or unbounded one is only reported',()=>{
+  // b is centred at 03:00 (possible until 04:21) and c, a one-hour transit
+  // never certain to be under way, at 05:45 (possible from 04:32).
+  const b=timingRow('System b',observingEpoch-1/24);
+  const c={...timingRow('System c',observingEpoch+1.75/24),pl_trandur:1,pl_trandurerr1:0.01,pl_trandurerr2:-0.01,pl_tranmiderr1:0.005,pl_tranmiderr2:-0.005};
+  const timed=frameTimes.map((time,i)=>({path:`f${i}`,time}));
+  const separate=matchTransitWindow(['System b','System c'],[b,c],frameTimes);
+  assert.equal(separate.planet,'System b');assert.equal(separate.candidates[1].status,'uncertain');
+  const cut=siblingTransits(separate,'System b',timed);
+  const [start,end]=separate.candidates[1].windows[0];
+  const inside=timed.filter(({time})=>{const day=Date.parse(time)/86400000+2440587.5;return day>=start&&day<=end;}).map(({path})=>path);
+  assert.ok(inside.length>20&&inside.length<121);
+  assert.deepEqual(Object.keys(cut.frames),inside);assert.ok(Object.values(cut.frames).every(name=>name==='System c'));
+  assert.equal(cut.separable,true);
+  assert.equal(siblingSummary(cut,'System b',inside),`Excluded ${inside.length} frames when System c may be in transit.`);
+  assert.equal(siblingSummary(cut,'System b',inside.slice(1)),'Excluded '+(inside.length-1)+' frames when System c may be in transit. 1 kept frame is flagged: System c may be in transit.');
+  // Choosing c, whose own transit is not certain, flags b's frames instead of cutting them.
+  assert.equal(siblingTransits(separate,'System c',timed).separable,false);
+  // Centred at 05:00, c may already be in transit while b is.
+  const coinciding=matchTransitWindow(['System b','System c'],[b,{...c,pl_tranmid:observingEpoch+1/24}],frameTimes);
+  assert.equal(coinciding.planet,null);assert.match(coinciding.reason,/System c may transit at the same time as System b/);
+  const reported=siblingTransits(coinciding,'System b',timed);
+  assert.equal(reported.separable,false);assert.deepEqual(reported.coincident,['System c']);
+  assert.match(siblingSummary(reported,'System b',[]),/^System c may transit at the same time as System b; one EXOTIC fit would combine both dips\. \d+ kept frames are flagged/);
+  const unknown=matchTransitWindow(['System b','System c'],[b,{...c,pl_tranmiderr1:0,pl_tranmiderr2:0}],frameTimes);
+  assert.equal(unknown.planet,null);assert.match(unknown.reason,/cannot rule out a dip from System c/);
+  assert.equal(siblingSummary(siblingTransits(unknown,'System b',timed),'System b',[]),'Published transit times cannot rule out a dip from System c.');
+});
+
+test('a planet with no published transit cannot block the selection',()=>{
+  const answer=matchTransitWindow(['System b','System c'],[timingRow('System b'),{...timingRow('System c'),tran_flag:0}],frameTimes);
+  assert.equal(answer.planet,'System b');assert.deepEqual(answer.candidates[1],{name:'System c',status:'outside',reason:'No transit has been published.',windows:[]});
 });
 
 test('timing inference requires dated UTC coverage and does not fill gaps between observing sequences',()=>{
@@ -209,12 +274,13 @@ test('catalogue reads are coalesced and cached by planet names, without observat
 });
 
 test('timing endpoint checks authentication and validates inputs before catalogue work',async()=>{
-  let allowed=false,reads=0;
+  let allowed=false,reads=0,planets;const identities=[];
   const route=load('../src/app/api/planet-transit-window/route.ts',{
     'next/server':{NextResponse:{json:(body,options)=>Response.json(body,options)}},
     '@/lib/session':{requireUser:async()=>{if(!allowed)throw new Response('Sign in',{status:401});return {id:'owner'};},assertSameOrigin(){}},
-    '@/lib/planet-identity':{planetIdentities:async()=>[{name:'System b'},{name:'System c'}]},
-    '@/lib/transit-ephemerides':{transitEphemerides:async()=>{reads++;return [timingRow('System b'),timingRow('System c',observingEpoch+1)];}},
+    '@/lib/planet-identity':{planetIdentities:async name=>{identities.push(name);return name==='System b'?[{name:'System b'}]:[{name:'System b'},{name:'System c'}];}},
+    '@/lib/reference-aids':{catalogHost},
+    '@/lib/transit-ephemerides':{transitEphemerides:async names=>{reads++;planets=names;return [timingRow('System b'),timingRow('System c',observingEpoch+1)];}},
     '@/lib/transit-window':{matchTransitWindow},
   },{Response});
   const req=body=>new Request('https://example.test/api/planet-transit-window',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -223,4 +289,8 @@ test('timing endpoint checks authentication and validates inputs before catalogu
   assert.equal((await route.POST(req({name:'System',times:[4]}))).status,422);assert.equal(reads,0);
   const response=await route.POST(req({name:'System',times:frameTimes}));
   assert.equal((await response.json()).planet,'System b');assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+  // A named planet is checked against the rest of its system.
+  const named=await (await route.POST(req({name:'System b',times:frameTimes}))).json();
+  assert.deepEqual(identities.slice(-2),['System b','System']);assert.deepEqual([...planets],['System b','System c']);
+  assert.deepEqual(named.candidates.map(candidate=>candidate.name),['System b','System c']);
 });

@@ -1,21 +1,39 @@
+import { planetCatalogKey } from "./finder-chart.ts";
+
 // Scheduling aid only: these bounds must never replace EXOTIC's scientific
-// timestamps or priors. UTC frame dates are compared with BJD_TDB predictions
-// using a deliberately wide 20-minute allowance for light travel and time scale.
+// timestamps or priors. UTC frame dates are compared with barycentric or
+// heliocentric predictions using a deliberately wide 20-minute allowance for
+// light travel and time scale.
 export const CLOCK_ALLOWANCE_DAYS = 20 / 1440;
+// BJD or HJD on any of these scales is within two minutes of BJD_TDB. Plain JD
+// does not say whether it is geocentric, so it stays a manual decision.
+const TIME_SYSTEM = /^(?:(?:BJD|HJD)(?:[ _/-]?(?:TDB|TBD|TT|TCB|UTC))?|UTC-BJD)$/i;
 export type TransitRow = Record<string, unknown>;
-export type TransitWindowMatch = {
-  planet: string | null;
-  reason: string;
-  candidates: { name: string; status: "overlap" | "outside" | "uncertain"; reason: string }[];
+export type TransitCandidate = {
+  name: string; status: "overlap" | "outside" | "uncertain"; reason: string;
+  // Intervals (days, in the predictions' time system) where any part of a
+  // transit could fall while touching the frames; null when they cannot be bounded.
+  windows: [number, number][] | null;
 };
+export type TransitWindowMatch = { planet: string | null; reason: string; candidates: TransitCandidate[] };
+export type SiblingTransits = { frames: Record<string, string>; coincident: string[]; unknown: string[]; separable: boolean };
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const positive = (x: unknown): x is number => finite(x) && x > 0;
 const error = (row: TransitRow, key: string) => {
   const a = row[`${key}err1`], b = row[`${key}err2`];
   return finite(a) && finite(b) && a !== 0 && b !== 0 ? Math.max(Math.abs(a), Math.abs(b)) : null;
 };
+const julian = (ms: number) => ms / 86400_000 + 2440587.5;
+const intersects = (a: [number, number][], b: [number, number][]) => a.some(([s, e]) => b.some(([t, u]) => s <= u && t <= e));
+const list = (names: string[]) => new Intl.ListFormat("en").format(names);
+const frameCount = (count: number) => `${count} frame${count === 1 ? "" : "s"}`;
+const below = (points: number[], value: number) => {
+  let low = 0, high = points.length;
+  while (low < high) { const middle = (low + high) >> 1; if (points[middle] < value) low = middle + 1; else high = middle; }
+  return low;
+};
 
-export function observationWindows(times: string[]): [number, number][] {
+function coverage(times: string[]): { points: number[]; windows: [number, number][] } | null {
   // Do not guess the time zone or turn an observation date into a full night.
   const dates = times.map(value => {
     if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)) return NaN;
@@ -23,40 +41,49 @@ export function observationWindows(times: string[]): [number, number][] {
     if (month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return NaN;
     return Date.parse(value);
   });
-  if (dates.some(value => !Number.isFinite(value))) return [];
+  if (dates.some(value => !Number.isFinite(value))) return null;
   const points = [...new Set(dates)].sort((a, b) => a - b);
-  if (points.length < 3 || points[0] < Date.UTC(1972, 0, 1) || points.at(-1)! > Date.UTC(2035, 0, 1)) return [];
+  if (points.length < 3 || points[0] < Date.UTC(1972, 0, 1) || points.at(-1)! > Date.UTC(2035, 0, 1)) return null;
   const gaps = points.slice(1).map((value, i) => value - points[i]).sort((a, b) => a - b);
   const cadence = gaps[Math.floor(gaps.length / 2)];
-  if (cadence > 20 * 60_000 || points.at(-1)! - points[0] > 31 * 86400_000) return [];
+  if (cadence > 20 * 60_000 || points.at(-1)! - points[0] > 31 * 86400_000) return null;
   const split = Math.min(5 * cadence, 20 * 60_000);
   const groups: number[][] = [];
   for (const point of points) {
     const group = groups.at(-1);
     if (!group || point - group.at(-1)! > split) groups.push([point]); else group.push(point);
   }
-  return groups.filter(group => group.length >= 3).map(group => [group[0] / 86400_000 + 2440587.5, group.at(-1)! / 86400_000 + 2440587.5]);
+  const covered = groups.filter(group => group.length >= 3);
+  return covered.length ? { points: covered.flat().map(julian), windows: covered.map(group => [julian(group[0]), julian(group.at(-1)!)]) } : null;
+}
+
+export function observationWindows(times: string[]): [number, number][] {
+  return coverage(times)?.windows ?? [];
 }
 
 export function matchTransitWindow(names: string[], rows: TransitRow[], times: string[]): TransitWindowMatch {
-  const windows = observationWindows(times);
+  const observed = coverage(times);
   const result: TransitWindowMatch = { planet: null, reason: "Choose the observed planet; the timing data are incomplete.", candidates: [] };
-  if (!windows.length) { result.reason = "Choose the observed planet; reliable UTC frame times are unavailable."; return result; }
+  if (!observed) { result.reason = "Choose the observed planet; reliable UTC frame times are unavailable."; return result; }
+  const { points, windows } = observed;
   const start = windows[0][0], end = windows.at(-1)![1];
   for (const name of names) {
     const records = rows.filter(row => row.pl_name === name);
-    let candidate: TransitWindowMatch["candidates"][number] = { name, status: "uncertain", reason: "Published transit timing, duration or uncertainties are incomplete." };
+    let candidate: TransitCandidate = { name, status: "uncertain", reason: "Published transit timing, duration or uncertainties are incomplete.", windows: null };
     if (records.some(row => row.ttv_flag === 1)) {
       candidate.reason = "Transit timing variations require review.";
       result.candidates.push(candidate); continue;
     }
-    const assessments: { status: "overlap" | "outside" | "uncertain"; uncertainty: number }[] = [];
+    if (records.length && records.every(row => row.tran_flag === 0)) {
+      result.candidates.push({ name, status: "outside", reason: "No transit has been published.", windows: [] }); continue;
+    }
+    const assessments: { status: TransitCandidate["status"]; windows: [number, number][] }[] = [];
     for (const row of records) {
       const period = row.pl_orbper, epoch = row.pl_tranmid, duration = row.pl_trandur;
       const periodError = error(row, "pl_orbper"), epochError = error(row, "pl_tranmid"), durationError = error(row, "pl_trandur");
       // Each PS row is one publication. Never combine an epoch from one paper
       // with a period from another or interpret limits as measurements.
-      if (row.tran_flag !== 1 || row.ttv_flag !== 0 || !/^BJD[ _-]TDB$/i.test(String(row.pl_tsystemref))
+      if (row.tran_flag !== 1 || row.ttv_flag !== 0 || !TIME_SYSTEM.test(String(row.pl_tsystemref))
         || !positive(period) || !positive(epoch) || (epoch < 2400000 || epoch > 2500000) || !positive(duration)
         || periodError === null || epochError === null || durationError === null || 3 * durationError >= duration
         || ["pl_orbperlim", "pl_tranmidlim", "pl_trandurlim"].some(key => row[key] !== 0)
@@ -66,34 +93,83 @@ export function matchTransitWindow(names: string[], rows: TransitRow[], times: s
       // is unknown. Three sigma is an inference policy, not an identity proof.
       const timing = 3 * (epochError + farCycle * periodError);
       if (timing >= duration / 24 / 2) continue;
-      const radius = (duration + 3 * durationError) / 48 + timing + CLOCK_ALLOWANCE_DAYS;
-      const first = Math.floor((start - epoch - radius) / period), last = Math.ceil((end - epoch + radius) / period);
+      // Any part of the transit may fall within `possible` of a predicted
+      // midpoint; the planet is in transit throughout `certain` of it.
+      const possible = (duration + 3 * durationError) / 48 + timing + CLOCK_ALLOWANCE_DAYS;
+      const certain = (duration - 3 * durationError) / 48 - timing - CLOCK_ALLOWANCE_DAYS;
+      const first = Math.floor((start - epoch - possible) / period), last = Math.ceil((end - epoch + possible) / period);
       if (last - first > 10000) continue;
-      let overlaps = false, centered = false;
+      const touching: [number, number][] = [];
+      let transiting = false;
       for (let cycle = first; cycle <= last; cycle++) {
         const mid = epoch + cycle * period;
-        if (windows.some(([a, b]) => mid + radius >= a && mid - radius <= b)) overlaps = true;
-        // Require the entire midpoint uncertainty/clock allowance inside real
-        // coverage; a grazing padded overlap alone cannot auto-select a planet.
-        if (windows.some(([a, b]) => mid - timing - CLOCK_ALLOWANCE_DAYS >= a && mid + timing + CLOCK_ALLOWANCE_DAYS <= b)) centered = true;
+        if (windows.some(([a, b]) => mid + possible >= a && mid - possible <= b)) touching.push([mid - possible, mid + possible]);
+        // Three frames certainly in transit identify it, even when the frames
+        // miss the midpoint; a padded overlap alone cannot select a planet.
+        if (certain > 0 && below(points, mid + certain + 1e-9) - below(points, mid - certain) >= 3) transiting = true;
       }
-      assessments.push({ status: overlaps ? centered ? "overlap" : "uncertain" : "outside", uncertainty: timing });
+      assessments.push({ status: transiting ? "overlap" : touching.length ? "uncertain" : "outside", windows: touching });
     }
     if (assessments.length) {
       // Complete published predictions must agree. Conflicting ephemerides
-      // stay a manual decision rather than choosing the nicest prediction.
+      // stay a manual decision, while every window any of them allows is kept.
       const statuses = new Set(assessments.map(value => value.status));
-      if (statuses.size === 1) candidate = { name, status: assessments[0].status,
+      const allowed = assessments.flatMap(value => value.windows).sort((a, b) => a[0] - b[0]);
+      if (statuses.size === 1) candidate = { name, status: assessments[0].status, windows: allowed,
         reason: assessments[0].status === "overlap" ? "Predicted transit overlaps the observed frames." : assessments[0].status === "outside" ? "Predicted transits fall outside the observed frames." : "Only a partial or uncertain timing overlap is available." };
-      else candidate.reason = "Published transit predictions disagree for this observing window.";
+      else candidate = { ...candidate, windows: allowed, reason: "Published transit predictions disagree for this observing window." };
     }
     result.candidates.push(candidate);
   }
   const matches = result.candidates.filter(candidate => candidate.status === "overlap");
-  if (names.length > 1 && matches.length === 1 && result.candidates.every(candidate => candidate === matches[0] || candidate.status === "outside")) {
-    result.planet = matches[0].name;
-    result.reason = `Selected ${result.planet}: only its predicted transit overlaps the frames, allowing for published timing uncertainty.`;
+  if (names.length > 1 && matches.length === 1) {
+    const chosen = matches[0], others = result.candidates.filter(candidate => candidate !== chosen);
+    const unknown = others.filter(candidate => !candidate.windows).map(candidate => candidate.name);
+    const coincident = others.filter(candidate => candidate.windows && intersects(candidate.windows, chosen.windows!)).map(candidate => candidate.name);
+    if (unknown.length) result.reason = `Choose the observed planet; published transit times cannot rule out a dip from ${list(unknown)}.`;
+    else if (coincident.length) result.reason = `Choose the observed planet; ${list(coincident)} may transit at the same time as ${chosen.name}.`;
+    else {
+      result.planet = chosen.name;
+      result.reason = `Selected ${result.planet}: the only planet certain to transit during these frames, allowing for published timing uncertainty.`;
+    }
   } else if (result.candidates.every(candidate => candidate.status === "outside")) result.reason = "No catalogued transit lines up with these frames. Review the target and observing date.";
   else if (matches.length > 1) result.reason = "More than one planet’s predicted transit overlaps these frames. Choose the intended planet.";
+  else if (!matches.length && result.candidates.every(candidate => candidate.windows)) result.reason = "Choose the observed planet; no predicted transit is certain to fall within these frames.";
   return result;
+}
+
+// Frames during another catalogued planet's possible transit. EXOTIC fits one
+// planet, so they can be cut only when that dip cannot overlap the chosen
+// planet's transit, which must itself be certain to fall in the frames.
+export function siblingTransits(match: TransitWindowMatch, planet: string, timed: { path: string; time: string }[]): SiblingTransits | null {
+  const candidates = Array.isArray(match?.candidates) ? match.candidates : [];
+  const chosen = candidates.find(candidate => planetCatalogKey(candidate.name) === planetCatalogKey(planet));
+  if (!chosen) return null;
+  const result: SiblingTransits = { frames: {}, coincident: [], unknown: [], separable: chosen.status === "overlap" };
+  for (const other of candidates) {
+    if (other === chosen) continue;
+    if (!Array.isArray(other.windows)) { result.unknown.push(other.name); continue; }
+    if (chosen.windows && intersects(chosen.windows, other.windows)) result.coincident.push(other.name);
+    for (const frame of timed) {
+      const day = julian(Date.parse(frame.time));
+      if (other.windows.some(([a, b]) => day >= a && day <= b)) result.frames[frame.path] ??= other.name;
+    }
+  }
+  result.separable &&= !result.coincident.length && Object.keys(result.frames).length < timed.length;
+  return result;
+}
+
+export function siblingSummary(siblings: SiblingTransits, planet: string, excluded: string[]): string {
+  const paths = Object.keys(siblings.frames), names = list([...new Set(Object.values(siblings.frames))]);
+  const kept = paths.filter(path => !excluded.includes(path)).length, removed = paths.length - kept;
+  return [
+    siblings.coincident.length ? `${list(siblings.coincident)} may transit at the same time as ${planet}; one EXOTIC fit would combine both dips.` : "",
+    removed ? `Excluded ${frameCount(removed)} when ${names} may be in transit.` : "",
+    kept ? `${kept} kept ${kept === 1 ? "frame is" : "frames are"} flagged: ${names} may be in transit.` : "",
+    siblings.unknown.length ? `Published transit times cannot rule out a dip from ${list(siblings.unknown)}.` : "",
+  ].filter(Boolean).join(" ");
+}
+
+export function siblingWarning(name: string) {
+  return `${name} may be in transit.`;
 }

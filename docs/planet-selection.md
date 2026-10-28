@@ -7,15 +7,21 @@ advisory selection. This is not transit detection or proof of planetary identity
 It never changes EXOTIC's photometry, scientific time conversions or fit priors.
 Both browser and server review controls use the same endpoint and decision code.
 No pixels or FITS files are sent for this check, only normalized frame times.
+A named planet is checked the same way against the rest of its system, because
+EXOTIC fits one planet and another planet's dip in the same frames would bias it.
 
 ## Conservative inference policy
 
 The endpoint uses NASA's `ps` table, where one row contains one publication's
 parameter set. It never joins an epoch from one paper to a period from another.
-It requires a confirmed observed transit, explicit BJD_TDB epoch, measured period,
+It requires a confirmed observed transit, a BJD or HJD epoch, measured period,
 epoch and duration, finite nonzero two-sided uncertainties, and measurement limit
-flags of zero. A recorded transit timing variation prevents automatic selection.
-Missing data is unknown, never evidence that a competing planet is absent.
+flags of zero. Most NASA rows label their epoch plain "BJD"; on any time scale
+(UTC, TT, TDB, TCB), BJD or HJD is within two minutes of BJD_TDB. Plain "JD" may
+be geocentric and stays manual. A recorded transit timing variation prevents
+automatic selection. Missing data is unknown, never evidence that a competing
+planet is absent. A planet with no published transit in any row cannot be
+scheduled and is treated as not transiting.
 
 For cycle n, midpoint uncertainty is bounded with
 `3 * (sigma_epoch + abs(n) * sigma_period)`. The linear sum accounts conservatively
@@ -33,17 +39,36 @@ frame dates are 1972–2034; dates outside that range remain manual. This allowa
 must never be used as an approximation in scientific reduction or transit timing.
 
 Coverage is split at gaps exceeding five median cadences, capped at 20 minutes;
-each window needs at least three distinct frame times. A matching midpoint's
-entire uncertainty and clock allowance must be inside one coverage window.
-A padded overlap at an edge is insufficient to auto-select. The observing span
-is bounded to 31 days and candidate/cycle counts are bounded.
+each window needs at least three distinct frame times. Each predicted transit has
+two intervals around its midpoint. Any part of it may fall within half the
+duration plus three duration sigma, the timing uncertainty and the clock
+allowance (the possible window). The planet is in transit throughout half the
+duration minus those terms (the certain window). A planet overlaps the frames
+when at least three frame times fall in a certain window, so a partial transit
+counts even when the frames miss its midpoint. A padded overlap at an edge is
+insufficient to auto-select. The observing span is bounded to 31 days and
+candidate/cycle counts are bounded.
 
-Selection occurs only when exactly one planet overlaps and every competing
-planet has a complete, usable prediction placing its transits outside coverage.
-Both matching, neither matching, missing predictions, conflicting predictions,
-and ambiguous coverage keep the manual planet picker available with a reason.
-Unavailable catalogs also fall back to manual selection. The catalog response is
-cached for one hour; observation timestamps and responses are not cached publicly.
+Selection occurs only when exactly one planet overlaps, every competing planet
+has a complete, usable prediction, and no competing possible window meets the
+chosen planet's. Both matching, neither matching, missing predictions,
+conflicting predictions, possibly coinciding dips and ambiguous coverage keep the
+manual planet picker available with a reason. Unavailable catalogs also fall back
+to manual selection. The catalog response is cached for one hour; observation
+timestamps and responses are not cached publicly.
+
+## Other planets in the frames
+
+Frames inside another planet's possible window are cut when the selected planet
+is certain to transit in the frames and no other planet's possible window meets
+its own. Removing frames chosen from published predictions, not from their
+brightness, leaves the fit unbiased; it only loses those frames. The decision is
+made once per planet and frame revision and remembered in the browser, so frames
+the user restores stay restored. Otherwise those frames are flagged and stay in
+the fit until the user excludes them: when restored, when the dip may coincide
+with the selected planet's (the page says so), or when the selected planet's own
+transit is not certain. A planet whose transit times cannot be bounded is
+reported as not ruled out.
 
 ## Primary references
 

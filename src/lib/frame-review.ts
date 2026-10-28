@@ -10,8 +10,8 @@ export function canShowReductionImages(review: ObservationReview | null,
     || Object.values(review.calibrations ?? {}).some(Boolean);
 }
 
-export function frameWarnings(frame: ObservationFrame, reference?: ObservationFrame): string[] {
-  const warnings = [frame.error ? `EXOTIC cannot use this frame: ${frame.error}` : null, frame.uploaded_warning, frame.warning, frame.screening?.sequence_warning];
+export function frameWarnings(frame: ObservationFrame, reference?: ObservationFrame, transit?: string): string[] {
+  const warnings = [frame.error ? `EXOTIC cannot use this frame: ${frame.error}` : null, frame.uploaded_warning, frame.warning, frame.screening?.sequence_warning, transit];
   if (!frame.error && reference && !reference.error && (frame.width !== reference.width || frame.height !== reference.height)) {
     warnings.push(`Image dimensions differ from the reference frame (${reference.width} × ${reference.height} px).`);
   }
@@ -20,9 +20,10 @@ export function frameWarnings(frame: ObservationFrame, reference?: ObservationFr
 
 export type FrameReviewFilter = "selected" | "all" | "flagged" | "excluded";
 
-export function frameReviewIndices(frames: ObservationFrame[], reference: ObservationFrame | undefined, excluded: string[], filter: FrameReviewFilter): number[] {
+export function frameReviewIndices(frames: ObservationFrame[], reference: ObservationFrame | undefined, excluded: string[], filter: FrameReviewFilter,
+  transits: Record<string, string> = {}): number[] {
   return frames.flatMap((frame, index) => {
-    const visible = filter === "flagged" ? frameWarnings(frame, reference).length > 0
+    const visible = filter === "flagged" ? frameWarnings(frame, reference, transits[frame.path]).length > 0
       : filter === "excluded" ? excluded.includes(frame.path) : !excluded.includes(frame.path);
     return visible ? [index] : [];
   });
