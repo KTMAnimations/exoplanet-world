@@ -15,6 +15,7 @@ from PIL import Image
 from scipy.ndimage import map_coordinates
 from .archive import ArchiveError, SOURCE_URL, download, query
 from ..rubin.storage import atomic_json, file_hash
+from .storage import resolve, store, original_hash
 
 IMAGE_VERSION = 2
 
@@ -107,8 +108,10 @@ def prepare_images(observations, directory, checkpoint=lambda: None):
             if parts.scheme != "https" or parts.netloc != "datalab.noirlab.edu" or parts.path != "/svc/cutout":
                 continue
             fits_path = directory / (hashlib.sha256(url.encode()).hexdigest()[:20] + ".fits")
+            original_name = fits_path.name
+            fits_path = resolve(fits_path)
             if not fits_path.exists():
-                fits_path.write_bytes(download(url, limit=8_000_000))
+                fits_path = store(fits_path, download(url, limit=8_000_000))
             try:
                 with fits.open(fits_path, memmap=False) as hdus:
                     hdu = next(h for h in hdus if h.data is not None and h.data.ndim == 2)
@@ -125,8 +128,8 @@ def prepare_images(observations, directory, checkpoint=lambda: None):
                     ox, oy = wcs.all_world2pix(observation["ra"], observation["dec"], 0)
                     if not (5 <= ox < data.shape[1] - 5 and 5 <= oy < data.shape[0] - 5):
                         continue
-                    usable.append((display, {"url": url, "sha256": file_hash(fits_path), "date_utc": stamp,
-                        "exptime": float(exposure), "file": fits_path.name}))
+                    usable.append((display, {"url": url, "sha256": original_hash(fits_path), "date_utc": stamp,
+                        "exptime": float(exposure), "file": original_name}))
             except Exception:
                 continue
         if not usable:

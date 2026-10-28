@@ -5,6 +5,7 @@ import fcntl
 import json
 import logging
 import os
+import re
 from pathlib import Path
 import shutil
 import threading
@@ -106,14 +107,25 @@ class AsteroidManager:
                 self._update(path, state="cancelled", message="Stopped; saved evidence is retained")
             return self.get(owner, job)
 
-    def review(self, owner, job, track, decision):
+    def review(self, owner, job, track, decision, *, observer_code, reviewer_id):
         with self.lock:
             result = self.get(owner, job).get("result")
             if not result or track not in {t["id"] for t in result["tracks"]}:
                 raise ArchiveError("Candidate not found")
             path = self.directory(owner, job) / "reviews.json"
             reviews = read_json(path, {})
-            reviews[track] = {"decision": decision, "updated_at": now()}
+            if reviewer_id != owner:
+                raise ArchiveError("Reviewer must be the authenticated account")
+            if not re.fullmatch(r"[A-Z0-9]{1,10}", observer_code):
+                raise ArchiveError("A valid AAVSO observer code is required")
+            previous = reviews.get(track)
+            current = {"decision": decision, "observer_code": observer_code, "reviewer_id": reviewer_id}
+            if previous and all(previous.get(key) == value for key, value in current.items()):
+                return previous
+            history = list((previous or {}).get("history", []))
+            if previous:
+                history.append({key: value for key, value in previous.items() if key != "history"})
+            reviews[track] = {**current, "updated_at": now(), "history": history}
             atomic_json(path, reviews)
             return reviews[track]
 
@@ -203,8 +215,23 @@ class AsteroidManager:
                     finally:
                         with self.lock:
                             self.active_paths.discard(images.parent.parent)
+                else:
+                    self._compact_idle(jobs)
             except Exception:
                 logging.getLogger(__name__).exception("Asteroid archive queue will retry")
+
+    def _compact_idle(self, jobs):
+        from .storage import compact
+        # One bounded FITS per idle tick; observation work always has priority.
+        with self.lock:
+            if self.stopping.is_set() or self.observations_busy():
+                return
+            for job in jobs:
+                if job.parent in self.active_paths or read_json(job)["state"] in {"queued", "running"}:
+                    continue
+                for path in job.parent.rglob("*.fits"):
+                    if compact(path):
+                        return
 
     def _run(self, path):
         try:

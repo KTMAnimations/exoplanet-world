@@ -113,7 +113,7 @@ def test_owner_scoping_private_frames_exports_reviews_and_strict_requests(tmp_pa
     review=prefix+'/tracks/'+'a'*20+'/review'
     assert client.post(review,json={'decision':'keep','owner':stranger},headers=headers).status_code==422
     assert client.post(review,json={'decision':'confirmed_discovery'},headers=headers).status_code==422
-    assert client.post(review,json={'decision':'keep'},headers=headers).status_code==200
+    assert client.post(review,json={'decision':'keep','observer_code':'TEST','reviewer_id':owner},headers=headers).status_code==200
     evidence=client.get(prefix+'/export',headers=headers).json()
     assert evidence['result']['tracks'][0]['review']['decision']=='keep'
     assert client.post(prefix+'/tracks/'+'b'*20+'/images',headers=headers).status_code==404

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import Image from "next/image";
 import { ArrowLeft, ArrowRight, Check, Download, LoaderCircle, Pause, Play, RefreshCw, X, HelpCircle, LockKeyhole } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
-import { type AsteroidCatalog, type AsteroidDecision, type AsteroidJob, type AsteroidTrack } from "@/lib/asteroids";
+import { type AsteroidDecision, type AsteroidJob, type AsteroidTrack, type AsteroidReview } from "@/lib/asteroids";
 import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
 import styles from "./asteroids.module.css";
 
@@ -30,13 +30,10 @@ function PrivateAsteroids({ userId, accountLoading, onSignIn }: { userId?: strin
 }
 
 function AsteroidsWorkspace({ userId }: { userId: string }) {
-  const [catalog, setCatalog] = useState<AsteroidCatalog | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [jobs, setJobs] = useState<AsteroidJob[]>([]);
   const [selected, setSelected] = useState("");
   const [job, setJob] = useState<AsteroidJob | null>(null);
-  const [dataset, setDataset] = useState("");
-  const [search, setSearch] = useState("");
-  const [source, setSource] = useState("images");
   const [field, setField] = useState({ date: "", ra: "", dec: "" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -47,12 +44,13 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     || !!job.result?.tracks.some(track => ["queued", "loading"].includes(track.images.state));
   const load = useCallback(async () => {
     try {
-      const [data, saved] = await Promise.all([api<AsteroidCatalog>("catalog"), api<{ items: AsteroidJob[] }>("jobs")]);
+      const saved = await api<{ items: AsteroidJob[] }>("jobs");
+      const searches = saved.items.filter(item => item.mode === "images");
       if (!mounted.current) return;
-      setCatalog(data); setJobs(saved.items); setDataset(value => value || data.default);
+      setLoaded(true); setJobs(searches);
       let previous = "";
       try { previous = sessionStorage.getItem(selectionKey) ?? ""; } catch { /* Storage may be disabled. */ }
-      setSelected(value => value || saved.items.find(item => item.id === previous)?.id || saved.items[0]?.id || ""); setError("");
+      setSelected(value => value || searches.find(item => item.id === previous)?.id || searches[0]?.id || ""); setError("");
     } catch (error) { if (mounted.current) setError(apiErrorMessage(error, "Could not load the archive list")); }
   }, [selectionKey]);
   useEffect(() => {
@@ -81,7 +79,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   };
   const create = async () => {
     setBusy(true); setError("");
-    try { const next = await api<AsteroidJob>("jobs", "POST", source === "images" ? { search: { date: field.date, ra: Number(field.ra), dec: Number(field.dec) } } : { dataset }); setJob(next); setSelected(next.id); if (chooser.current) chooser.current.open = false; await load(); }
+    try { const next = await api<AsteroidJob>("jobs", "POST", { search: { date: field.date, ra: Number(field.ra), dec: Number(field.dec) } }); setJob(next); setSelected(next.id); if (chooser.current) chooser.current.open = false; await load(); }
     catch (error) { setError(apiErrorMessage(error, "Could not load this sequence")); }
     finally { setBusy(false); }
   };
@@ -97,28 +95,20 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     catch (error) { setError(apiErrorMessage(error, "Could not remove this sequence")); }
     finally { setBusy(false); }
   };
-  const choices = catalog?.items.filter(item => `${item.date} ${item.id}`.toLowerCase().includes(search.toLowerCase())).slice(0, 100) ?? [];
-  const current = catalog?.items.find(item => item.id === dataset);
-  const readyJob = job?.id === selected ? job : null;
-  const label = (item: AsteroidJob) => item.search ? `${item.search.date} · ${item.search.ra}°, ${item.search.dec}°` : `${catalog?.items.find(c => c.id === item.dataset)?.date ?? item.dataset} · ${item.dataset.split("-").at(-1)}`;
+  const readyJob = job?.id === selected && job.mode === "images" ? job : null;
+  const label = (item: AsteroidJob) => `${item.search?.date} · ${item.search?.ra}°, ${item.search?.dec}°`;
   return <div className={styles.workspace}>
 
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button></p>}
-    {!catalog && !error && <p role="status"><LoaderCircle size={16} className="spin" /> Loading…</p>}
-    {catalog && <details ref={chooser} className={styles.sequence} open={!selected || undefined}><summary>{readyJob ? label(readyJob) : "Search images"}</summary>
+    {!loaded && !error && <p role="status"><LoaderCircle size={16} className="spin" /> Loading…</p>}
+    {loaded && <details ref={chooser} className={styles.sequence} open={!selected || undefined}><summary>{readyJob ? label(readyJob) : "Search images"}</summary>
     {jobs.length > 0 && <label className={styles.saved}>Saved search<select aria-label="Saved sequence" value={selected} onChange={event => { setSelected(event.target.value); setJob(null); }}>{jobs.map(item => <option key={item.id} value={item.id}>{label(item)}</option>)}</select></label>}
-      <label className={styles.saved}>Source<select aria-label="Asteroid source" value={source} onChange={event => setSource(event.target.value)}><option value="images">Search images · 6′ field</option><option value="catalog">Previously detected objects</option></select></label>
-      {source === "images" ? <form className={`${styles.choose} ${styles.fieldSearch}`} onSubmit={event => { event.preventDefault(); void create(); }}>
+      <form className={`${styles.choose} ${styles.fieldSearch}`} onSubmit={event => { event.preventDefault(); void create(); }}>
         <label>UTC date<input required type="date" min="2012-01-01" value={field.date} onChange={event => setField({ ...field, date: event.target.value })} /></label>
         <label>RA (°)<input required type="number" min="0" max="359.9999999" step="any" value={field.ra} onChange={event => setField({ ...field, ra: event.target.value })} /></label>
         <label>Dec (°)<input required type="number" min="-75" max="75" step="any" value={field.dec} onChange={event => setField({ ...field, dec: event.target.value })} /></label>
         <button className="primary-button" disabled={busy} type="submit">{busy ? <LoaderCircle size={16} className="spin" /> : <ArrowRight size={16} />} Search</button>
-      </form> : <div className={styles.choose}><label>Find date or field<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="2016-05-04" /></label>
-        <label>Sequence<select value={dataset} onChange={event => setDataset(event.target.value)}>
-          {current && !choices.some(item => item.id === dataset) && <option value={dataset}>{current.date} · {current.id.split("-").at(-1)} · {current.exposures} exposures</option>}
-          {choices.map(item => <option key={item.id} value={item.id}>{item.date} · {item.id.split("-").at(-1)} · {item.exposures} exposures</option>)}
-        </select></label><button className="primary-button" disabled={busy || !dataset} onClick={() => void create()}>{busy ? <LoaderCircle size={16} className="spin" /> : <ArrowRight size={16} />} Load sequence</button></div>}
-      {source === "catalog" && search && !choices.length && <p>No matching sequences.</p>}
+      </form>
       {readyJob && <button className={`text-button ${styles.remove}`} disabled={busy || ["queued", "running"].includes(readyJob.state)} onClick={() => void remove()}>Remove saved sequence</button>}
     </details>}
     {selected && !readyJob && <p className={styles.wait} role="status"><LoaderCircle className="spin" size={18} /> Loading…</p>}
@@ -126,7 +116,8 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
       {["queued", "running"].includes(readyJob.state) && <LoaderCircle className="spin" size={22} />}<p>{readyJob.message}</p>
       {["failed", "cancelled"].includes(readyJob.state) ? <button className="secondary-button" disabled={busy} onClick={() => void action("retry")}><RefreshCw size={15} /> Retry</button> : <button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>}
     </div>}
-    {readyJob?.state === "ready" && readyJob.result && <><p className={styles.source}>{readyJob.mode === "images" ? "Measured from images · candidates require confirmation" : "Previously detected objects"}</p><Review key={readyJob.id} job={readyJob} onRefresh={refresh} /></>}
+    {readyJob?.state === "ready" && readyJob.result && <Review key={readyJob.id} job={readyJob} onRefresh={refresh} />}
+    <Guide />
     <footer className={styles.links}>
       {readyJob && <a href={`/api/asteroids/jobs/${readyJob.id}/export`} download><Download size={14} /> Export</a>}
       {readyJob?.state === "ready" && !!readyJob.result?.known_object_failures?.length && <button className="text-button" disabled={busy} onClick={() => void action("retry")}>Retry known-object checks</button>}
@@ -137,25 +128,42 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
 
 function Review({ job, onRefresh }: { job: AsteroidJob; onRefresh: () => Promise<void> }) {
   const [index, setIndex] = useState(0);
-  const [group, setGroup] = useState("all");
-  const tracks = job.result!.tracks.filter(t => group === "all" || (group === "known" ? t.catalog_status === "catalog_match" : t.catalog_status !== "catalog_match"));
-  const current = tracks[Math.min(index, Math.max(0, tracks.length - 1))];
-  const next = tracks[Math.min(index, Math.max(0, tracks.length - 1)) + 1];
+  const [saving, setSaving] = useState(false);
+  const [reviews, setReviews] = useState<Record<string, AsteroidReview>>({});
+  // Stable ordering includes previous decisions, so Back always permits a revision.
+  // Failed/ambiguous catalog checks cannot become discovery candidates.
+  const tracks = job.result!.tracks.filter(t => t.catalog_status === "unmatched");
+  const current = tracks[index];
+  const next = tracks[index + 1];
   const prefetched = useRef(new Set<string>());
   useEffect(() => {
     if (current?.images.state !== "ready" || !next || next.images.state !== "not_loaded" || prefetched.current.has(next.id)) return;
     prefetched.current.add(next.id);
     void api(`jobs/${job.id}/tracks/${next.id}/images`, "POST").then(onRefresh).catch(() => {
-      // A failed warm-up must not prevent the selected object's normal retry.
       prefetched.current.delete(next.id);
     });
   }, [current?.images.state, next, job.id, onRefresh]);
+  const saved = (id: string, review: AsteroidReview) => {
+    setReviews(previous => ({ ...previous, [id]: review }));
+    if (review.decision !== "unreviewed") setIndex(i => tracks[i]?.id === id ? i + 1 : i);
+  };
   return <section aria-label="Asteroid review">
-    <div className={styles.reviewHeading}><select aria-label="Track group" value={group} onChange={e => { setGroup(e.target.value); setIndex(0); }}><option value="all">All objects</option><option value="unidentified">{job.mode === "images" ? "Unconfirmed" : "No consistent catalog ID"}</option><option value="known">Catalog matches</option></select>
-      <div className={styles.navigation}><button className="secondary-button" aria-label="Previous object" disabled={!index} onClick={() => setIndex(i => i - 1)}><ArrowLeft size={16} /></button><span>{tracks.length ? Math.min(index + 1, tracks.length) : 0} / {tracks.length}</span><button className="secondary-button" aria-label="Next object" disabled={index >= tracks.length - 1} onClick={() => setIndex(i => i + 1)}><ArrowRight size={16} /></button></div>
+    <div className={styles.reviewHeading}><span className={styles.catalog}>Unmatched candidates · unconfirmed</span>
+      <div className={styles.navigation}><button className="secondary-button" aria-label="Previous object" disabled={saving || !index} onClick={() => setIndex(i => i - 1)}><ArrowLeft size={16} /></button><span>{tracks.length ? Math.min(index + 1, tracks.length) : 0} / {tracks.length}</span><button className="secondary-button" aria-label="Next object" disabled={saving || index >= tracks.length - 1} onClick={() => setIndex(i => i + 1)}><ArrowRight size={16} /></button></div>
     </div>
-    {current ? <Track key={current.id} track={current} jobId={job.id} onRefresh={onRefresh} /> : <p className={styles.wait}>{job.mode === "images" && !job.result!.tracks.length ? "No candidates passed the checks. Faint or fast objects may be missed." : "No objects in this group."}</p>}
+    {current ? <Track key={current.id} track={{ ...current, review: reviews[current.id] ?? current.review }} jobId={job.id} onRefresh={onRefresh} onSaved={saved} onSaving={setSaving} /> : <p className={styles.wait} role="status">{tracks.length ? "Review complete. Go back to change a decision." : job.result!.known_object_failures?.length ? "Known-object checks incomplete. Retry below." : "No unmatched candidates. Catalog matches are excluded; faint or fast objects may be missed."}</p>}
   </section>;
+}
+
+function Guide() {
+  const reduceMotion = useSyncExternalStore(subscribeMotion, reducedMotion, () => true);
+  const [animate, setAnimate] = useState<boolean | null>(null);
+  const playing = animate ?? !reduceMotion;
+  return <details className={styles.guide}><summary>What to look for</summary>
+    <p>A point of light moving steadily against fixed stars. Known asteroid (134710), DECam, 2016-05-04.</p>
+    <Image unoptimized src={playing ? "/asteroids/guide.gif" : "/asteroids/guide.png"} width={320} height={320} alt="Known asteroid marked by a circle moving between five real DECam exposures" />
+    <button className="text-button" onClick={() => setAnimate(!playing)}>{playing ? "Pause example" : "Play example"}</button>
+  </details>;
 }
 
 const motionQuery = "(prefers-reduced-motion: reduce)";
@@ -166,7 +174,7 @@ const subscribeMotion = (update: () => void) => {
 };
 const reducedMotion = () => window.matchMedia(motionQuery).matches;
 
-function Track({ track, jobId, onRefresh }: { track: AsteroidTrack; jobId: string; onRefresh: () => Promise<void> }) {
+function Track({ track, jobId, onRefresh, onSaved, onSaving }: { track: AsteroidTrack; jobId: string; onRefresh: () => Promise<void>; onSaved: (id: string, review: AsteroidReview) => void; onSaving: (value: boolean) => void }) {
   const [frame, setFrame] = useState(0), [playback, setPlayback] = useState<"auto" | "play" | "pause">("auto");
   const [inverted, setInverted] = useState(false), [marker, setMarker] = useState(true);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [requested, setRequested] = useState(false);
@@ -190,12 +198,13 @@ function Track({ track, jobId, onRefresh }: { track: AsteroidTrack; jobId: strin
     const timer = window.setInterval(() => { if (!document.hidden) setFrame(f => (f + 1) % count); }, 650);
     return () => window.clearInterval(timer);
   }, [playing, count]);
+  const saving = useRef(false);
   const decide = async (decision: AsteroidDecision) => {
-    if (!canPlay) return;
-    setBusy(true); setError("");
-    try { await api(`${prefix}/review`, "POST", { decision }); await onRefresh(); }
+    if (!canPlay || saving.current) return;
+    saving.current = true; setBusy(true); onSaving(true); setError("");
+    try { const review = await api<AsteroidReview>(`${prefix}/review`, "POST", { decision }); onSaved(track.id, review); }
     catch (error) { setError(apiErrorMessage(error, "Your decision was not saved. Retry.")); }
-    finally { setBusy(false); }
+    finally { saving.current = false; setBusy(false); onSaving(false); }
   };
   const shown = track.images.frames?.[frame];
   const step = (change: number) => { setPlayback("pause"); setFrame(f => (f + count + change) % count); };
@@ -216,12 +225,11 @@ function Track({ track, jobId, onRefresh }: { track: AsteroidTrack; jobId: strin
         <div className={styles.displayOptions}><label><input type="checkbox" checked={inverted} onChange={e => setInverted(e.target.checked)} /> Invert</label><label><input type="checkbox" checked={marker} onChange={e => setMarker(e.target.checked)} /> Position</label><span>{shown ? (shown.scale_arcsec_pixel * shown.width).toFixed(0) : "—"}″ across</span></div>
       </div>
       {canPlay && <aside className={styles.assessment}>
-        <span className={styles.catalog}>{track.catalog_status === "catalog_match" ? `Catalog match${track.catalog_id ? ` · ${track.catalog_id}` : ""}` : track.catalog_status === "unmatched" ? "No known match · unconfirmed" : track.catalog_status === "unchecked" ? "Known-object check incomplete" : track.catalog_status === "ambiguous" ? "Possible known object" : track.catalog_status === "conflicting_labels" ? "Conflicting catalog IDs" : "No catalog ID"}</span>
         <h2>Moving object?</h2>
         <div className={styles.decisions}>{([
           ["keep", "Keep", Check], ["artifact", "Artifact", X], ["unsure", "Unsure", HelpCircle],
         ] as const).map(([decision, label, Icon]) => <button key={decision} disabled={busy} aria-pressed={track.review?.decision === decision} onClick={() => void decide(decision)}><Icon size={17} />{label}</button>)}</div>
-        <p className={styles.savedDecision} role="status">{busy ? "Saving…" : track.review && track.review.decision !== "unreviewed" ? <>Saved privately. <button className="text-button" onClick={() => void decide("unreviewed")}>Undo</button></> : null}</p>
+        <p className={styles.savedDecision} role="status">{busy ? "Saving…" : track.review && track.review.decision !== "unreviewed" ? <>Saved{track.review.observer_code ? ` · ${track.review.observer_code}` : " · unattributed"}. <button disabled={busy} className="text-button" onClick={() => void decide("unreviewed")}>Undo</button></> : null}</p>
       </aside>}
     </div> : <div className={styles.wait} role="status">
       {unavailable ? <><p>Images unavailable.</p><button className="secondary-button" onClick={() => void loadImages()}><RefreshCw size={15} /> Retry images</button></> : <><LoaderCircle className="spin" size={20} /><p>Loading images…</p></>}

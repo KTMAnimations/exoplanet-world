@@ -2,7 +2,8 @@
 
 ## Independent image search, 28 October 2026
 
-The Asteroids tab now has **Search images** and **Previously detected objects**.
+The Asteroids tab offers **Search images**. Previously detected catalog objects
+are excluded from review; one real known-object animation is available as a guide.
 Search images takes a UTC date and ICRS coordinates, requests a six-arcminute
 field from public NOIRLab DECam calibrated single exposures, and measures its
 own sources. It never uses DAD detections, object names or tracklet positions as
@@ -84,7 +85,9 @@ These sensitivity experiments are development evidence, not independent trials
 or population precision estimates. The earlier 99% precision/90% recall targets
 have **not** been established for pixel discovery.
 
-Reproduce the current frozen pilot and real-image injection experiment:
+Reproduce the pilot and real-image injection experiment (use the frozen revision
+`a0c610d` for the exact v2 source hashes; later lossless storage adapters change
+file hashes without changing scientific thresholds):
 
 ```sh
 python scripts/benchmark-asteroid-pixels.py --plan docs/asteroids-pixel-pilot-v2-plan.json --work runtime/asteroids-pixel-pilot-v2 --output runtime/pixel-pilot-replay.json
@@ -260,3 +263,87 @@ linkage, including calibrated uncertainties and reproducible controls. A new
 tab, catalog rediscovery, or scaling the classical Gauss method alone is not
 novel research. The first release builds the review and evidence infrastructure
 needed to test that hypothesis.
+
+
+## Review, storage and future reporting, 28 October 2026
+
+The review queue contains image-search tracks whose known-object checks finished
+with `unmatched` status. Known, ambiguous and unchecked tracks remain in private
+scientific exports, but cannot be mistaken for unmatched review candidates.
+Legacy DAD jobs are hidden from the search selector; their evidence is retained.
+A single five-exposure teaching animation uses known asteroid (134710), packed
+ID D4710, observed by DECam on 2016-05-04. Its public provenance is in
+`public/asteroids/guide-source.json`; its circle is a position annotation.
+
+Keep, Artifact and Unsure advance only after a successful save. Previous returns
+to the same stable sequence, allowing a different decision or Undo. Each new
+saved decision records the authenticated account ID, its AAVSO observer code,
+and UTC timestamp. Identity is supplied by the server session; client-supplied
+identity cannot override it. Revisions preserve previous decisions in the
+private export, including the original timestamp and code. Historical labels
+without recorded codes stay unattributed. Duplicate retries do not duplicate
+an identical decision. No decision submits to AAVSO or MPC.
+
+The two production searches originally used 98,150,665 bytes: 94,913,280 bytes
+of uncompressed calibrated FITS science/mask data, 1,918,420 bytes of rendered
+PNGs, and 1,318,965 bytes of metadata/results. Those are small field cutouts,
+not full DECam exposures. The ten FITS files in the pixel search occupy
+75,277,440 bytes; lossless gzip stores the exact original bytes in 30,473,789
+bytes, a 59.5% reduction. Scientific pixels, masks, headers and original SHA-256
+receipts are unchanged. New downloads use this representation immediately;
+existing searches compact one file per idle tick, giving observing work
+priority. Every compressed file is read back and verified before its identical
+loose copy is removed. Existing results, image previews and reviews are retained.
+Identical saved search requests already reuse the existing job. Compression
+does not imply that all searches have the same storage size or candidate yield.
+
+### SSP material and Gauss assessment
+
+The open SSP Astro GCSU course's MPC template uses MPC1992 80-column observation
+records and `COD`, `CON`, `OBS`, `MEA`, `TEL`, `NET`, `BND`, `NUM` and `ACK` headers.
+Its observatory code 719 is specific to that teaching setup; it must not replace
+DECam's W84. No course contact details or student files are copied into this
+repository.
+
+The local `SSP-Gauss-Pipeline/code/odlib_vaid_final.py` was inspected and its final
+Gauss functions evaluated on the two supplied reference cases, without changing
+the originals. Importing the whole file directly executes earlier exercise I/O;
+the assessment isolated the final function block and its constants/imports.
+Both cases converged, but their position discrepancies against the supplied
+JPL-labelled reference vectors were 0.01781 AU (2002 QF15, 16-day arc) and
+0.008384 AU (2003 UD8, 20-day arc). These are developer fixtures, not a new
+independent ephemeris validation. The final function rotates position into the
+ecliptic frame but leaves velocity equatorial. Rotating velocity consistently
+reduces the discrepancies from 0.002017/0.003455 to 0.0001701/0.00004715 AU/day,
+but does not establish orbit accuracy. The final function does not apply
+light-time correction despite defining the speed of light, and reaching its
+iteration cap does not report failure. The group `odlib/odlib.py` version rotates
+both state vectors, but its iterative loop is unbounded and also needs auditing.
+The 100,000-run Monte Carlo driver was not executed or installed in production.
+
+This is useful starting material for a bounded, tested multi-night initial
+orbit solver. Our current same-night sequence does not provide the multi-night
+geometry used by those fixtures. Before integration: normalize coordinate and
+time conventions and observer positions, implement explicit failure and root
+selection handling, fit all validated measurements with uncertainty weighting,
+and predict completely withheld nights against an independent trusted solver.
+Gauss convergence alone must never certify a discovery.
+
+### MPC pathway and credit
+
+[MPC reporting guidance](https://docs.minorplanetcenter.net/mpc-ops-docs/astrometry/reporting-observations/)
+prefers ADES, accepts legacy MPC1992, and requires final astrometry rather than
+preliminary positions. A later submission stage must validate timing, absolute
+astrometry, uncertainties and duplicate observations; recheck known objects;
+verify archival reporting/program arrangements; and assemble a reviewed batch.
+Keeping known objects in the backend is useful for astrometric quality controls.
+No orbit estimate from this application is required to format measured positions.
+
+[Observational details](https://docs.minorplanetcenter.net/mpc-ops-docs/observations/observational-details/)
+separate telescope observers, astrometric measurers and submitter/contact details.
+A reviewer's AAVSO code is an internal attribution key, not an MPC observatory
+or program code. Before external reporting, map verified contributors to their
+names and actual roles with their consent. A visual vote alone does not establish
+that person as the telescope observer or guarantee MPC discovery credit. Review
+provenance supports acknowledgements and, where appropriate, measurer credit;
+publication authorship must reflect the actual scientific contribution.

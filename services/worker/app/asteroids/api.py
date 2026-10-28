@@ -38,6 +38,8 @@ class Action(Strict):
 
 class Review(Strict):
     decision: Literal["keep", "artifact", "unsure", "unreviewed"]
+    observer_code: str = Field(pattern=r"^[A-Z0-9]{1,10}$")
+    reviewer_id: UUID
 
 
 def router(manager, authorize):
@@ -82,7 +84,7 @@ def router(manager, authorize):
 
     @api.post("/jobs/{job}/tracks/{track}/review")
     def review(owner: UUID, job: UUID, track: str, request: Review):
-        return call(lambda: manager.review(str(owner), str(job), track_id(track), request.decision))
+        return call(lambda: manager.review(str(owner), str(job), track_id(track), request.decision, observer_code=request.observer_code, reviewer_id=str(request.reviewer_id)))
 
     @api.post("/jobs/{job}/tracks/{track}/images")
     def images(owner: UUID, job: UUID, track: str):

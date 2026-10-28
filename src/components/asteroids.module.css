@@ -59,3 +59,9 @@
   .reviewHeading select { min-width: 0; width: 160px; }
   .navigation { gap: .5rem; }
 }
+
+.guide { margin: 1rem 0; color: var(--muted); font-size: .8rem; }
+.guide summary { cursor: pointer; padding: .6rem 0; width: fit-content; }
+.guide p { max-width: 360px; line-height: 1.6; }
+.guide img { display: block; width: min(320px, 100%); height: auto; border-radius: 4px; }
+.guide button { margin: .5rem 0; }

@@ -16,7 +16,8 @@ from astropy.wcs.utils import pixel_to_skycoord, skycoord_to_pixel
 import numpy as np
 
 from .archive import ArchiveError, download, query
-from ..rubin.storage import atomic_json, digest, file_hash, now, read_json
+from ..rubin.storage import atomic_json, digest, now, read_json
+from .storage import resolve, store, original_hash
 
 WIDTH_DEG = .1
 
@@ -122,16 +123,17 @@ def fetch(url, search, directory):
     path = Path(directory) / (digest(url)[:24] + ".fits")
     receipt_path = path.with_suffix(".json")
     record = read_json(receipt_path)
-    if record and path.exists():
-        if file_hash(path) != record["sha256"]:
+    stored = resolve(path)
+    if record and stored.exists():
+        if original_hash(stored) != record["sha256"]:
             raise ArchiveError("Saved field image failed its checksum")
     else:
         path.parent.mkdir(parents=True, exist_ok=True)
         content = download(url, limit=20_000_000)
-        path.write_bytes(content)
-        record = {"url": url, "sha256": file_hash(path), "retrieved_at": now(), "file": path.name}
+        stored = store(path, content)
+        record = {"url": url, "sha256": original_hash(stored), "retrieved_at": now(), "file": path.name}
         atomic_json(receipt_path, record)
-    return path, record
+    return stored, record
 
 
 def read_image(path):

@@ -1,3 +1,4 @@
+export type AsteroidReview = { decision: AsteroidDecision; updated_at: string; observer_code?: string; reviewer_id?: string; history?: Omit<AsteroidReview, "history">[] };
 export type AsteroidDecision = "keep" | "artifact" | "unsure" | "unreviewed";
 export type AsteroidObservation = { id: string; exposure: string; ra: number; dec: number; mjd_utc: number; date_utc: string; exptime: number; catalog_id: string; expname: string };
 export type AsteroidImages = {
@@ -9,7 +10,7 @@ export type AsteroidTrack = {
   id: string; catalog_status: "catalog_match" | "unidentified" | "conflicting_labels" | "unmatched" | "unchecked" | "ambiguous"; catalog_id: string | null;
   rate_arcsec_hour: number; rms_arcsec: number; prediction_error_arcsec: number; span_minutes: number;
   observations: AsteroidObservation[]; images: AsteroidImages;
-  review?: { decision: AsteroidDecision; updated_at: string };
+  review?: AsteroidReview;
 };
 export type AsteroidJob = {
   id: string; dataset: string; state: "queued" | "running" | "ready" | "failed" | "cancelled"; message: string; created_at: string;

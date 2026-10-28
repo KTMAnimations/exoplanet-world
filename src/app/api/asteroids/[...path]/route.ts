@@ -15,7 +15,15 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
       : request.method === "POST" ? new RegExp(`^jobs(/${uuid}(/tracks/${track}/(review|images))?)?$`)
         : new RegExp(`^jobs/${uuid}$`);
     if (!allowed.test(endpoint)) return new Response("Not found.", { status: 404 });
-    const body = request.method === "POST" ? await discoveryBody(request, 4096) : undefined;
+    let body = request.method === "POST" ? await discoveryBody(request, 4096) : undefined;
+    if (request.method === "POST" && endpoint.endsWith("/review")) {
+      const code = user.observerCode?.trim().toUpperCase();
+      if (!code || !/^[A-Z0-9]{1,10}$/.test(code)) {
+        return Response.json({ error: "Connect your AAVSO observer code before classifying." }, { status: 422 });
+      }
+      // Identity comes only from the authenticated session, never from the browser.
+      body = { decision: body?.decision, observer_code: code, reviewer_id: user.id };
+    }
     const origin = (process.env.EXOPLANET_WORLD_WORKER_URL ?? process.env.EXORELAY_WORKER_URL ?? "http://127.0.0.1:8001").replace(/\/$/, "");
     const response = await fetch(`${origin}/asteroids/${encodeURIComponent(user.id)}/${endpoint}`, {
       method: request.method, headers: {
