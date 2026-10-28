@@ -8,7 +8,7 @@ import type { MoonEvent, MoonReviewCurve } from "@/lib/moons";
 import styles from "./moons-plots.module.css";
 
 const observation = "#424b57", planetColor = "#0072b2", moonColor = "#d55e00";
-type Controller = { view: BokehView; plots: BokehFigure[]; moon?: (visible: boolean) => void; select?: (key: string) => void };
+type Controller = { view: BokehView; plots: BokehFigure[]; moon?: (visible: boolean) => void; residual?: (visible: boolean) => void; select?: (key: string) => void };
 type Spec = { kind: "transit"; curve: MoonReviewCurve } | { kind: "timing"; events: MoonEvent[]; reference: string };
 
 function figure(B: BokehLibrary, height: number, title: string, yLabel: string, xRange?: BokehFigure["x_range"]) {
@@ -79,8 +79,12 @@ async function draw(B: BokehLibrary, host: HTMLElement, spec: Spec, onSelect?: (
   residual.segment({ field: "hours" }, { field: "lower" }, { field: "hours" }, { field: "upper" }, { source: residualSource, line_color: observation, line_alpha: .22 });
   const residualPoints = residual.scatter({ field: "hours" }, { field: "residual" }, { source: residualSource, marker: "circle", size: 4, fill_color: observation, fill_alpha: .65, line_color: null });
   residual.add_tools(new B.HoverTool({ renderers: [residualPoints], tooltips: [["From transit", "@hours{0.000} h"], ["Residual", "@residual{0.0} ppm"], ["1σ uncertainty", "@error{0.0} ppm"]] }));
+  function showResidual(visible: boolean) {
+    residual.visible = visible; main.xaxis.visible = !visible; main.xaxis.axis_label = "Hours from transit centre";
+  }
+  showResidual(false);
   const grid = B.Plotting.gridplot([[main], [residual]], { sizing_mode: "stretch_width", toolbar_location: null, merge_tools: true });
-  return { view: await B.Plotting.show(grid, host), plots: [main, residual], moon: selectMoon };
+  return { view: await B.Plotting.show(grid, host), plots: [main, residual], moon: selectMoon, residual: showResidual };
 }
 
 function download(blob: Blob, name: string) {
@@ -102,6 +106,7 @@ function ScientificPlot({ spec, label, filename, selection, onSelect }: { spec: 
   useEffect(() => { callbackRef.current = onSelect; selectionRef.current = selection; chart.current?.select?.(selection ?? ""); }, [selection, onSelect]);
   const [error, setError] = useState(""), [ready, setReady] = useState(false), [attempt, setAttempt] = useState(0);
   const [moonVisible, setMoonVisible] = useState(true);
+  const [residualVisible, setResidualVisible] = useState(false);
   const [drag, setDrag] = useState("pan");
   // Polling returns new objects; retain zoom and the canvas unless the data changed.
   const encoded = JSON.stringify(spec);
@@ -115,7 +120,7 @@ function ScientificPlot({ spec, label, filename, selection, onSelect }: { spec: 
         if (cancelled) { cleanup(); return; }
         await controller.view.ready;
         if (cancelled) return;
-        chart.current = controller; controller.select?.(selectionRef.current ?? ""); setMoonVisible(true); setDrag("pan"); setReady(true); setError("");
+        chart.current = controller; controller.select?.(selectionRef.current ?? ""); setMoonVisible(true); setResidualVisible(false); setDrag("pan"); setReady(true); setError("");
       } catch (error) { if (!cancelled) { console.error("Bokeh plot failed", error); setError("Could not load the plot."); } }
     })();
     return () => { cancelled = true; cleanup?.(); chart.current = null; container.replaceChildren(); };
@@ -132,6 +137,7 @@ function ScientificPlot({ spec, label, filename, selection, onSelect }: { spec: 
   return <div className={styles.chart} data-plot-ready={ready && !error}>
     <div className={styles.controls}>
       {hasMoon && <label><input type="checkbox" disabled={!ready || !!error} checked={moonVisible} onChange={event => { setMoonVisible(event.target.checked); chart.current?.moon?.(event.target.checked); }} />Planet + fitted exomoon</label>}
+      {spec.kind === "transit" && spec.curve.has_fit !== false && <label><input type="checkbox" disabled={!ready || !!error} checked={residualVisible} onChange={event => { setResidualVisible(event.target.checked); chart.current?.residual?.(event.target.checked); }} />Flux residuals</label>}
       <div><button disabled={!ready} aria-pressed={drag === "pan"} onClick={() => interaction("pan")} title="Drag to pan"><Move size={13} />Pan</button>
         <button disabled={!ready} aria-pressed={drag === "zoom"} onClick={() => interaction("zoom")} title="Drag a rectangle or scroll to zoom"><ZoomIn size={13} />Zoom</button>
         <button disabled={!ready} onClick={() => chart.current?.plots.forEach(plot => plot.reset.emit())}><RotateCcw size={13} />Reset</button>

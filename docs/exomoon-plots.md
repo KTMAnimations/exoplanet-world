@@ -15,9 +15,11 @@ plotting scripts and license, cached in memory and HTTP caches. It does not
 duplicate the package on disk, download a CDN script, or start a scientific worker.
 
 The upper panel shows the stored normalized flux, one-sigma uncertainties and
-stored model predictions. The lower panel shares its time axis and shows
+stored model predictions. The optional **Flux residuals** panel shares its time axis and shows
 (observed minus selected model) × 10⁶ ppm, with the same measurement errors.
 Selecting the exomoon model updates both the curve and the residual reference.
+Flux residuals are collapsed initially so the light curve is followed by the
+timing history across transits.
 No additional smoothing, filtering, detrending or fitting occurs in the viewer.
 Stored display bins are labelled as such; original cadence fits remain unchanged.
 Timing plots use the recorded midpoints and uncertainties and identify their

@@ -51,6 +51,10 @@ async def main():
         chart=page.locator('#light-curves [data-plot-ready=true]');await chart.wait_for(timeout=60000)
         await page.locator('#transits [data-plot-ready=true]').wait_for()
         assert await page.evaluate('Bokeh.version')=='3.4.1'
+        visibility="""() => Bokeh.documents.flatMap(d=>Array.from(d.all_models)).find(m=>m.type==='Figure' && m.title.text.startsWith('Observed −')).visible"""
+        assert not await page.evaluate(visibility)
+        await page.get_by_label('Flux residuals',exact=True).check()
+        assert await page.evaluate(visibility)
         # Both panels share exactly one range. Inspect library state only to
         # check the result of real pointer and keyboard interactions below.
         read="""() => Bokeh.documents.flatMap(d=>Array.from(d.all_models)).filter(m=>m.type==='Figure' && !m.title.text.startsWith('Reference:')).map(m=>({title:m.title.text,id:m.x_range.id,start:m.x_range.start,end:m.x_range.end}))"""

@@ -62,7 +62,7 @@
 .transitNavigation > button { padding: 10px; flex-shrink: 0; }
 .transitNavigation .filter { min-width: 0; flex: 1; }
 .transitNavigation select { min-width: 0; width: 100%; }
-.curveLoading { min-height: 600px; display: grid; place-items: center; color: var(--muted); font-size: 12px; }
+.curveLoading { min-height: 420px; display: grid; place-items: center; color: var(--muted); font-size: 12px; }
 .curveLoading p { display: flex; align-items: center; gap: 8px; }
 .tableScroll { overflow-x: auto; max-width: 100%; }
 .table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12px; font-variant-numeric: tabular-nums; }
