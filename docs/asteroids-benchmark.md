@@ -9,9 +9,13 @@ their own validation before becoming research outputs.
 
 ## Measured result, 28 October 2026
 
-The frozen test recovered **954 of 954 eligible known objects**, with **zero
-wrong labeled associations**. The nominal 95% Wilson interval for both labeled
-precision and known-object recall is 99.60–100%. No known identities overlap
+The frozen test recovered **954 of 954 eligible known-object tracks**, from
+**920 distinct catalog identities**, with **zero wrong labeled associations**.
+Thirty-four identities appear in two test fields; the counting unit is an
+object within a field, not an independent asteroid. The nominal 95% Wilson
+interval for both labeled precision and known-track recall is 99.60–100%.
+Repeated identities and shared fields violate its independence assumption.
+No known identities overlap
 the development and test splits. The 95th-percentile last-sighting prediction
 error was 0.262 arcseconds.
 

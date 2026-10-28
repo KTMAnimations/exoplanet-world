@@ -327,5 +327,8 @@
     "true_associations": 954,
     "unresolved_associations": 1521
   },
-  "version": "asteroids-v1"
+  "version": "asteroids-v1",
+  "unique_eligible_catalog_identities": 920,
+  "identities_repeated_across_test_fields": 34,
+  "sampling_unit": "Known object within a field; repeated identities are not independent asteroids"
 }

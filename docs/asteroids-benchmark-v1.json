@@ -608,5 +608,11 @@
       "unresolved_associations": 1521
     },
     "version": "asteroids-v1"
+  },
+  "identity_audit": {
+    "eligible_object_field_pairs": 954,
+    "unique_eligible_catalog_identities": 920,
+    "identities_repeated_across_test_fields": 34,
+    "method": "For each frozen test field, count catalog identities with four distinct exposures; union those identities across fields. This descriptive audit does not alter the frozen predictions or scoring."
   }
 }

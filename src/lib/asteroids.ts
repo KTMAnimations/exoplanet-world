@@ -18,6 +18,7 @@ export type AsteroidJob = {
 type Interval = { value: number; lower: number; upper: number; n: number } | null;
 export type AsteroidBenchmark = {
   state?: "not_run"; version?: string; split?: string; created_at?: string; scope?: string;
+  unique_eligible_catalog_identities?: number;
   precision_resolved?: Interval; precision_conservative?: Interval; recall?: Interval;
   totals?: { true_associations: number; false_associations: number; unresolved_associations: number; known_objects: number; recovered_objects: number; missed_objects: number };
   prediction_error_arcsec?: { median: number; p95: number; n: number } | null;
