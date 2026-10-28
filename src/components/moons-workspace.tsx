@@ -5,8 +5,9 @@ import { useParams } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronLeft, ChevronRight, Download, LoaderCircle, Pause, Play, Search } from "lucide-react";
 import { initialMoonsContribution, moonsContributor, type MoonsCompleted } from "@/lib/moons-contributor";
-import { moonBytes, moonNumber, moonStatus, type MoonDetail, type MoonEvent, type MoonReviewCurve, type MoonsSummary, type MoonTarget } from "@/lib/moons";
+import { moonBytes, moonNumber, moonStatus, type MoonDetail, type MoonsSummary, type MoonTarget } from "@/lib/moons";
 import styles from "./moons.module.css";
+import { CurvePlot, TimingPlot } from "./moons-plots";
 
 function useData<T>(path: string | null, interval = 15000) {
   const [revision, setRevision] = useState(0);
@@ -150,41 +151,6 @@ function Catalogue() {
   </section>;
 }
 
-function CurvePlot({ curve }: { curve: MoonReviewCurve }) {
-  const [moonVisible, setMoonVisible] = useState(true);
-  const points = curve.points.filter(row => row.slice(0, 5).every(Number.isFinite));
-  if (!points.length) return null;
-  const left = 66, right = 790, top = 20, bottom = 250;
-  const minX = points[0][0], maxX = points.at(-1)![0];
-  const values = points.flatMap(row => [row[1] - 2 * row[4], row[1] + 2 * row[4], row[2], row[3]]);
-  const minimum = Math.min(...values), maximum = Math.max(...values), pad = Math.max(1e-5, (maximum - minimum) * .08);
-  const low = minimum - pad, high = maximum + pad;
-  const x = (value: number) => left + (value - minX) / Math.max(1e-9, maxX - minX) * (right - left);
-  const y = (value: number) => bottom - (value - low) / (high - low) * (bottom - top);
-  const path = (column: number) => points.map((row, i) => `${i ? "L" : "M"}${x(row[0]).toFixed(2)},${y(row[column]).toFixed(2)}`).join(" ");
-  return <><svg className={styles.plot} viewBox="0 0 820 300" role="img" aria-label={`Observed transit and fitted models, sector ${curve.sector}, orbit ${curve.cycle}. ${curve.held_out ? "Reserved prediction check." : "Used for fitting."}`}>
-    {Array.from({ length: 5 }, (_, i) => low + (high - low) * i / 4).map(value => <g key={value}><line x1={left} x2={right} y1={y(value)} y2={y(value)} className={styles.gridLine} /><text x={left - 9} y={y(value) + 4} textAnchor="end">{moonNumber((value - 1) * 1e6, 0)}</text></g>)}
-    {Array.from({ length: 5 }, (_, i) => minX + (maxX - minX) * i / 4).map(value => <text key={value} x={x(value)} y={bottom + 20} textAnchor="middle">{moonNumber((value - curve.center_btjd) * 24, 1)}</text>)}
-    {points.map((row, i) => <g key={i}><line x1={x(row[0])} x2={x(row[0])} y1={y(row[1] - row[4])} y2={y(row[1] + row[4])} className={styles.errorBar} /><circle cx={x(row[0])} cy={y(row[1])} r={2.1} className={styles.datum}><title>{moonNumber(row[0], 7)} BTJD · {moonNumber((row[1] - 1) * 1e6, 1)} ppm</title></circle></g>)}
-    <path d={path(2)} className={styles.planetLine} />{curve.has_moon !== false && moonVisible && <path d={path(3)} className={styles.moonLine} />}<text x="428" y="292" textAnchor="middle">Hours from transit centre</text><text transform="translate(15 138) rotate(-90)" textAnchor="middle">Relative flux (ppm)</text>
-  </svg><div className={styles.legend}><span><i className={styles.dataKey} />TESS observations</span><span><i className={styles.planetKey} />{curve.has_moon === false ? "Transit fit" : "Planet alone"}</span>{curve.has_moon !== false && <label><input type="checkbox" checked={moonVisible} onChange={event => setMoonVisible(event.target.checked)} />Planet + fitted exomoon</label>}</div></>;
-}
-
-function TimingPlot({ events, reference = "best linear ephemeris" }: { events: MoonEvent[]; reference?: string }) {
-  const points = events.filter(event => Number.isFinite(event.timing_residual_seconds) && Number.isFinite(event.midpoint_error_seconds));
-  if (points.length < 3) return <p className={styles.small}>{events.filter(event => event.state === "measured").length >= 3 ? "Timing comparison pending." : "Requires three usable transits."}</p>;
-  const first = Math.min(...points.map(event => event.cycle)), last = Math.max(...points.map(event => event.cycle));
-  const range = Math.max(1, ...points.map(event => Math.abs(event.timing_residual_seconds!) + event.midpoint_error_seconds!)) * 1.1;
-  const x = (cycle: number) => 65 + (cycle - first) / Math.max(1, last - first) * 710;
-  const y = (seconds: number) => 125 - seconds / range * 100;
-  return <svg className={styles.plot} viewBox="0 0 820 275" role="img" aria-label={`Transit timing offsets from the ${reference}, with one-sigma uncertainties`}>
-    <title>Timing offsets from the {reference}</title>
-    {[-range, 0, range].map(value => <g key={value}><line x1="65" x2="775" y1={y(value)} y2={y(value)} className={styles.gridLine} /><text x="55" y={y(value) + 4} textAnchor="end">{moonNumber(value, 0)}</text></g>)}
-    {points.map(event => <g key={event.cycle}><line x1={x(event.cycle)} x2={x(event.cycle)} y1={y(event.timing_residual_seconds! - event.midpoint_error_seconds!)} y2={y(event.timing_residual_seconds! + event.midpoint_error_seconds!)} className={styles.errorBar} /><circle cx={x(event.cycle)} cy={y(event.timing_residual_seconds!)} r="3" className={styles.datum}><title>Orbit {event.cycle}: {moonNumber(event.timing_residual_seconds, 2)} ± {moonNumber(event.midpoint_error_seconds, 2)} seconds</title></circle></g>)}
-    <text x="65" y="247">{first}</text><text x="775" y="247" textAnchor="end">{last}</text><text x="420" y="268" textAnchor="middle">Planet orbit number</text><text transform="translate(16 125) rotate(-90)" textAnchor="middle">Timing offset (seconds)</text>
-  </svg>;
-}
-
 function TargetDetail({ id, run }: { id: string; run?: string }) {
   const detail = useData<MoonDetail>(`/api/moons/targets/${id}`);
   const [eventIndex, setEventIndex] = useState(0); const [eventLimit, setEventLimit] = useState(20);
@@ -239,7 +205,7 @@ function TargetDetail({ id, run }: { id: string; run?: string }) {
         <div><span>Reserved transits</span><strong>{fit.held_out?.state === "evaluated" ? (fit.held_out.delta_chi2 ?? 0) > 0 ? "Improved" : "Not improved" : "Too few events"}</strong><small>{moonNumber(fit.held_out_cycles?.length, 0)} events reserved from orbital fitting</small></div>
         <div><span>Independent search ΔBIC</span><strong>{moonNumber(target.assessment.independent_score, 1)}</strong><small>{target.assessment.independent_score === undefined || target.assessment.independent_score === null ? "Prediction check pending or not passed" : "Prediction check passed; aliases may remain"}</small></div>
       </div><p className={styles.small}>{fit.convergence?.converged ? "Optimiser converged; other orbital aliases may remain." : "Search incomplete; exomoons remain possible."}</p></section>}
-      {curve && <section id="light-curves" className={styles.evidenceSection}><div className={styles.sectionHead}><div><h3>Light curves</h3><p>{curve.held_out ? "Reserved prediction test." : "Used for fitting."}</p></div><label className={styles.filter}>Transit<select value={Math.min(eventIndex, curves.length - 1)} onChange={event => setEventIndex(Number(event.target.value))}>{curves.map((item, index) => <option key={`${item.sector}-${item.cycle}`} value={index}>Sector {item.sector} · orbit {item.cycle}{item.held_out ? " · reserved" : ""}</option>)}</select></label></div><CurvePlot curve={curve} /><p className={styles.small}>{displayed?.result.review_curves?.scope} {displayed?.result.review_curves?.sampled_events ? `${curves.length} of ${displayed.result.review_curves.available_events} events are plotted here.` : ""}</p></section>}
+      {curve && <section id="light-curves" className={styles.evidenceSection}><div className={styles.sectionHead}><div><h3>Light curves</h3><p>{curve.held_out ? "Reserved prediction test." : "Used for fitting."}</p></div><label className={styles.filter}>Transit<select aria-label="Transit" value={Math.min(eventIndex, curves.length - 1)} onChange={event => setEventIndex(Number(event.target.value))}>{curves.map((item, index) => <option key={`${item.sector}-${item.cycle}`} value={index}>Sector {item.sector} · orbit {item.cycle}{item.held_out ? " · reserved" : ""}</option>)}</select></label></div><CurvePlot curve={curve} /><p className={styles.small}>{displayed?.result.review_curves?.scope} {displayed?.result.review_curves?.sampled_events ? `${curves.length} of ${displayed.result.review_curves.available_events} events are plotted here.` : ""}</p></section>}
       {!curve && selected && <p id="light-curves" className={styles.empty}>Light curve unavailable. Timing measurements are below.</p>}
       <section id="transits" className={styles.evidenceSection}><h3>Individual transits</h3><p className={styles.small}>Timing and duration changes alone cannot establish an exomoon.</p>
         {events.length ? <><TimingPlot events={timingEvents.length ? timingEvents : events} reference={!indicators && sectorPlanet ? "sector planet ephemeris" : "best linear ephemeris"} />{indicators && <p className={styles.small}>{indicators.usable_event_count} transits compared · {indicators.excluded_event_count} flagged or duplicate measurements excluded.</p>}<div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Orbit / sector</th><th>Midpoint, BTJD</th><th>Timing uncertainty</th><th>Duration</th><th>Depth</th><th>Quality</th></tr></thead><tbody>{events.slice(0, eventLimit).map((event, index) => <tr key={`${event.sector}-${event.cycle}-${index}`}><td>{event.cycle} / {event.sector}</td><td>{moonNumber(event.midpoint_btjd, 7)}</td><td>± {moonNumber(event.midpoint_error_seconds, 2)} s</td><td>{moonNumber(event.duration_hours, 3)} h<small>± {moonNumber(event.duration_error_hours, 4)} h</small></td><td>{moonNumber(event.depth_ppm, 0)} ppm<small>± {moonNumber(event.depth_error_ppm, 0)} ppm</small></td><td><span>{event.state === "measured" ? "Measured" : "Needs review"}</span>{event.flags?.length ? <small>{event.flags.join(" ")}</small> : event.reason ? <small>{event.reason}</small> : null}</td></tr>)}</tbody></table></div>{events.length > eventLimit && <button className="text-button" onClick={() => setEventLimit(value => value + 50)}>Show more transits ({events.length - eventLimit} remaining)</button>}</> : <div className={styles.empty}>No transit measurements yet.</div>}
@@ -254,7 +220,7 @@ function TargetDetail({ id, run }: { id: string; run?: string }) {
           {target.assessment.calibration.null.empirical_tail_probability !== undefined && <p className={styles.small}>Empirical per-target tail probability: {moonNumber(target.assessment.calibration.null.empirical_tail_probability * 100, 1)}%. Limited by {target.assessment.calibration.null.trials} trials; not an exomoon probability or survey-wide false discovery rate.</p>}
           {target.assessment.calibration.sensitivity.length ? <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Injected exomoon radius</th><th>Recovered / tested</th><th>Recovery interval, 95%</th></tr></thead><tbody>{target.assessment.calibration.sensitivity.map(cell => <tr key={cell.id}><td>{moonNumber(Number(cell.parameters.radius_relative_to_planet) * 100, 1)}% of the planet’s radius<small>Fixed orbit and mass; parameters in export</small></td><td>{cell.recovered} / {cell.trials}</td><td>{moonNumber(cell.binomial_interval_95[0] * 100, 1)}–{moonNumber(cell.binomial_interval_95[1] * 100, 1)}%</td></tr>)}</tbody></table></div> : <p className={styles.small}>Injection recovery pending.</p>}<p className={styles.small}>Sensitivity applies only to the tested parameters.</p></> : <div className={styles.empty}>Not calibrated. No exomoon exclusion can be inferred.</div>}
       </section>
-      }<details className={styles.provenance}><summary>Sources and assumptions</summary><p>BTJD = BJD (TDB) − 2,457,000.</p>
+      }<details className={styles.provenance}><summary>Sources and assumptions</summary><p>BTJD = BJD (TDB) − 2,457,000.</p><p>Plots: <a href="https://docs.bokeh.org/en/3.4.1/docs/user_guide/advanced/bokehjs.html" target="_blank" rel="noreferrer">Bokeh</a>, used by <a href="https://ascl.net/1812.013" target="_blank" rel="noreferrer">Lightkurve</a>.</p>
         <p>Catalogue: {target.catalogue?.provider ?? "NASA Exoplanet Archive"}. Checksums, versions and fitted parameters are in the export.</p>
         <p>Fits use pipeline-corrected flux and quality-filtered cadences. Dilution, pixel localisation and alternative pipelines need independent checks.</p>
         {fit?.assumptions?.map(value => <p key={value}>{value}</p>)}{joint && <p>Scientific source <code>{joint.result.science}</code></p>}

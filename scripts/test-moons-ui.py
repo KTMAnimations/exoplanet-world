@@ -119,13 +119,13 @@ async def main():
         completed=second_tab.get_by_role('region', name='Completed tasks')
         await completed.get_by_role('link').first.wait_for()
         await completed.get_by_role('link').first.click()
-        await second_tab.locator('#light-curves svg').wait_for()
-        assert await second_tab.get_by_text('Transit fit', exact=True).count()
+        await second_tab.locator('#light-curves [data-plot-ready=true]').wait_for()
+        assert await second_tab.evaluate('window.Bokeh.version') == '3.4.1'
         assert not await second_tab.get_by_label('Planet + fitted exomoon', exact=True).count()
         await second_tab.goto(BASE + '/moons')
         await second_tab.get_by_role('button', name='Completed runs', exact=True).click()
         await second_tab.get_by_role('link', name='View results', exact=True).first.click()
-        await second_tab.locator('#light-curves svg').wait_for()
+        await second_tab.locator('#light-curves [data-plot-ready=true]').wait_for()
         await second_tab.screenshot(path=str(output / 'completed-measurement.png'), full_page=True)
 
         # Real catalogue controls, target evidence and mobile layout.

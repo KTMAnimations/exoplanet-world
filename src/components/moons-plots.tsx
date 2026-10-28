@@ -1,0 +1,139 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Download, Move, RotateCcw, ZoomIn } from "lucide-react";
+import { loadBokeh, disposeBokeh, type BokehFigure, type BokehLibrary, type BokehModel, type BokehView } from "@/lib/bokeh-client";
+import { timingPlotCsv, timingPlotData, transitPlotCsv, transitPlotData } from "@/lib/moons-plot-data";
+import type { MoonEvent, MoonReviewCurve } from "@/lib/moons";
+import styles from "./moons-plots.module.css";
+
+const observation = "#424b57", planetColor = "#0072b2", moonColor = "#d55e00";
+type Controller = { view: BokehView; plots: BokehFigure[]; moon?: (visible: boolean) => void };
+type Spec = { kind: "transit"; curve: MoonReviewCurve } | { kind: "timing"; events: MoonEvent[]; reference: string };
+
+function figure(B: BokehLibrary, height: number, title: string, yLabel: string, xRange?: BokehFigure["x_range"]) {
+  const p = B.Plotting.figure({ height, sizing_mode: "stretch_width", title, y_axis_label: yLabel,
+    ...(xRange ? { x_range: xRange } : {}), tools: "pan,box_zoom,wheel_zoom,reset", active_scroll: null,
+    toolbar_location: null, min_border_left: 76, min_border_right: 20, min_border_top: 12, min_border_bottom: 12,
+    background_fill_color: "#ffffff", border_fill_color: "#ffffff", outline_line_color: "#d9dfe5" });
+  Object.assign(p.xaxis, { axis_label_text_font: "sans-serif", axis_label_text_font_size: "12px", axis_label_text_font_style: "normal",
+    major_label_text_font_size: "11px", axis_line_color: "#82909d", minor_tick_line_color: null, major_tick_line_color: "#82909d" });
+  Object.assign(p.yaxis, { axis_label_text_font: "sans-serif", axis_label_text_font_size: "12px", axis_label_text_font_style: "normal",
+    major_label_text_font_size: "11px", axis_line_color: "#82909d", minor_tick_line_color: null, major_tick_line_color: "#82909d",
+    ticker: new B.BasicTicker({ desired_num_ticks: 5 }) });
+  Object.assign(p.title, { text_font_size: "12px", text_font_style: "normal", text_color: "#44515f" });
+  p.grid.grid_line_color = "#edf0f3"; p.toolbar.logo = null;
+  return p;
+}
+
+async function draw(B: BokehLibrary, host: HTMLElement, spec: Spec): Promise<Controller> {
+  if (spec.kind === "timing") {
+    const data = timingPlotData(spec.events), source = new B.ColumnDataSource({ data });
+    const p = figure(B, 310, `Reference: ${spec.reference}`, "O − C (seconds)");
+    p.xaxis.axis_label = "Planet orbit number";
+    p.add_layout(new B.Span({ location: 0, dimension: "width", line_color: "#84919d", line_dash: "dashed", line_width: 1 }));
+    p.segment({ field: "cycle" }, { field: "lower" }, { field: "cycle" }, { field: "upper" }, { source, line_color: observation, line_alpha: .45 });
+    const points = p.scatter({ field: "cycle" }, { field: "offset" }, { source, marker: "circle", size: 7, fill_color: planetColor, line_color: "white", line_width: 1 });
+    p.add_tools(new B.HoverTool({ renderers: [points], tooltips: [["Orbit", "@cycle"], ["Sector", "@sector"], ["O − C", "@offset{0.00} s"], ["1σ uncertainty", "@error{0.00} s"]] }));
+    return { view: await B.Plotting.show(p, host), plots: [p] };
+  }
+  const { curve } = spec, data = transitPlotData(curve);
+  const source = new B.ColumnDataSource({ data });
+  const range = new B.Range1d({ start: Math.min(...data.hours), end: Math.max(...data.hours) });
+  const main = figure(B, 340, `Sector ${curve.sector} · orbit ${curve.cycle}${curve.held_out ? " · held out" : ""}`, "Normalized flux", range);
+  main.yaxis.formatter = new B.NumeralTickFormatter({ format: "0.0000" });
+  main.xaxis.visible = false;
+  main.segment({ field: "hours" }, { field: "lower" }, { field: "hours" }, { field: "upper" }, { source, line_color: observation, line_alpha: .22, line_width: 1 });
+  const points = main.scatter({ field: "hours" }, { field: "flux" }, { source, marker: "circle", size: 4.5, fill_color: observation, fill_alpha: .65, line_color: null, legend_label: "TESS" });
+  main.line({ field: "hours" }, { field: "planet" }, { source, line_color: planetColor, line_width: 2.2, legend_label: curve.has_moon === false ? "Transit fit" : "Planet" });
+  const moon = curve.has_moon === false ? undefined : main.line({ field: "hours" }, { field: "moon" }, { source, line_color: moonColor, line_width: 2.2, legend_label: "Planet + exomoon" });
+  Object.assign(main.legend, { location: "center", orientation: "horizontal", label_text_font_size: "11px", border_line_alpha: 0,
+    glyph_width: 16, label_standoff: 4, spacing: 8, padding: 4, margin: 0 });
+  const legend = main.legend; main.remove_layout(legend); main.add_layout(legend, "above");
+  main.add_tools(new B.HoverTool({ renderers: [points], tooltips: [["BTJD", "@time{0.0000000}"], ["From transit", "@hours{0.000} h"], ["Normalized flux", "@flux{0.000000}"], ["1σ uncertainty", "@error{0.000000}"], ["Cadences in bin", "@cadences"]] }));
+  const residual = figure(B, 190, "", "Residual (ppm)", range);
+  residual.xaxis.axis_label = "Hours from transit centre";
+  residual.add_layout(new B.Span({ location: 0, dimension: "width", line_color: "#84919d", line_dash: "dashed", line_width: 1 }));
+  const residualSource = new B.ColumnDataSource({ data: {} });
+  function selectMoon(visible: boolean) {
+    if (moon) moon.visible = visible;
+    const values = moon && visible ? data.moonResidual : data.planetResidual;
+    residual.title.text = moon ? `Observed − ${visible ? "planet + exomoon" : "planet"} model` : "Observed − transit fit";
+    residualSource.data = { hours: data.hours, residual: values, error: data.residualError,
+      lower: values.map((value, i) => value - data.residualError[i]), upper: values.map((value, i) => value + data.residualError[i]) };
+  }
+  selectMoon(true);
+  residual.segment({ field: "hours" }, { field: "lower" }, { field: "hours" }, { field: "upper" }, { source: residualSource, line_color: observation, line_alpha: .22 });
+  const residualPoints = residual.scatter({ field: "hours" }, { field: "residual" }, { source: residualSource, marker: "circle", size: 4, fill_color: observation, fill_alpha: .65, line_color: null });
+  residual.add_tools(new B.HoverTool({ renderers: [residualPoints], tooltips: [["From transit", "@hours{0.000} h"], ["Residual", "@residual{0.0} ppm"], ["1σ uncertainty", "@error{0.0} ppm"]] }));
+  const grid = B.Plotting.gridplot([[main], [residual]], { sizing_mode: "stretch_width", toolbar_location: null, merge_tools: true });
+  return { view: await B.Plotting.show(grid, host), plots: [main, residual], moon: selectMoon };
+}
+
+function download(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob), anchor = document.createElement("a");
+  anchor.href = url; anchor.download = name; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function selectInteraction(plots: BokehFigure[], mode: "pan" | "zoom") {
+  for (const p of plots) {
+    const tools = p.toolbar.tools as BokehModel[];
+    p.toolbar.active_drag = tools.find(tool => tool.type === (mode === "pan" ? "PanTool" : "BoxZoomTool"));
+    p.toolbar.active_scroll = mode === "zoom" ? tools.find(tool => tool.type === "WheelZoomTool") : null;
+  }
+}
+
+function ScientificPlot({ spec, label, filename }: { spec: Spec; label: string; filename: string }) {
+  const host = useRef<HTMLDivElement>(null), chart = useRef<Controller | null>(null);
+  const [error, setError] = useState(""), [ready, setReady] = useState(false), [attempt, setAttempt] = useState(0);
+  const [moonVisible, setMoonVisible] = useState(true);
+  const [drag, setDrag] = useState("pan");
+  // Polling returns new objects; retain zoom and the canvas unless the data changed.
+  const encoded = JSON.stringify(spec);
+  useEffect(() => {
+    const container = host.current!; let cancelled = false, cleanup: (() => void) | undefined;
+    void (async () => {
+      try {
+        const B = await loadBokeh(); if (cancelled) return;
+        const controller = await draw(B, container, JSON.parse(encoded));
+        cleanup = () => disposeBokeh(B, controller.view);
+        if (cancelled) { cleanup(); return; }
+        await controller.view.ready;
+        if (cancelled) return;
+        chart.current = controller; setMoonVisible(true); setDrag("pan"); setReady(true); setError("");
+      } catch (error) { if (!cancelled) { console.error("Bokeh plot failed", error); setError("Could not load the plot."); } }
+    })();
+    return () => { cancelled = true; cleanup?.(); chart.current = null; container.replaceChildren(); };
+  }, [encoded, attempt]);
+  const hasMoon = spec.kind === "transit" && spec.curve.has_moon !== false;
+  function interaction(mode: "pan" | "zoom") {
+    setDrag(mode);
+    selectInteraction(chart.current?.plots ?? [], mode);
+  }
+  function csv() {
+    const content = spec.kind === "transit" ? transitPlotCsv(spec.curve) : timingPlotCsv(spec.events);
+    download(new Blob([content], { type: "text/csv" }), `${filename}.csv`);
+  }
+  return <div className={styles.chart} data-plot-ready={ready && !error}>
+    <div className={styles.controls}>
+      {hasMoon && <label><input type="checkbox" disabled={!ready || !!error} checked={moonVisible} onChange={event => { setMoonVisible(event.target.checked); chart.current?.moon?.(event.target.checked); }} />Planet + fitted exomoon</label>}
+      <div><button disabled={!ready} aria-pressed={drag === "pan"} onClick={() => interaction("pan")} title="Drag to pan"><Move size={13} />Pan</button>
+        <button disabled={!ready} aria-pressed={drag === "zoom"} onClick={() => interaction("zoom")} title="Drag a rectangle or scroll to zoom"><ZoomIn size={13} />Zoom</button>
+        <button disabled={!ready} onClick={() => chart.current?.plots.forEach(plot => plot.reset.emit())}><RotateCcw size={13} />Reset</button>
+        <button disabled={!ready} onClick={() => void chart.current?.view.export("png", true).to_blob().then(blob => download(blob, `${filename}.png`))}><Download size={13} />PNG</button>
+        <button onClick={csv}>CSV</button></div>
+    </div>
+    {error ? <p role="alert">{error} <button onClick={() => setAttempt(value => value + 1)}>Retry</button></p> : !ready && <p role="status">Loading plot…</p>}
+    <div ref={host} className={styles.canvas} role="group" aria-label={label} />
+  </div>;
+}
+
+export function CurvePlot({ curve }: { curve: MoonReviewCurve }) {
+  if (!transitPlotData(curve).time.length) return <p>No usable light-curve samples.</p>;
+  return <ScientificPlot key={`${curve.sector}:${curve.cycle}`} spec={{ kind: "transit", curve }} label={`Transit and residual plots, sector ${curve.sector}, orbit ${curve.cycle}`} filename={`exomoon-sector-${curve.sector}-orbit-${curve.cycle}`} />;
+}
+
+export function TimingPlot({ events, reference = "best linear ephemeris" }: { events: MoonEvent[]; reference?: string }) {
+  if (timingPlotData(events).cycle.length < 3) return <p className={styles.empty}>Requires three usable transits.</p>;
+  return <ScientificPlot spec={{ kind: "timing", events, reference }} label={`Transit timing offsets from the ${reference}, with one-sigma uncertainties`} filename="exomoon-transit-timing" />;
+}
