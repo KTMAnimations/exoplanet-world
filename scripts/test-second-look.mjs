@@ -37,7 +37,6 @@ function load(file, extra = {}) {
   return exports;
 }
 const review = () => load("second-look-review.tsx");
-const view = () => load("second-look.tsx", { "./second-look-review": review() }).SecondLookView;
 
 const rules = [
   { id: "ghost", kind: "hide", label: "Signal strongest outside the star", description: "Halo." },
@@ -54,60 +53,12 @@ const status = {
 const signal = (id, changes = {}) => ({ id, run: "r", tceid: `0000${id}-01`, tic: id, planet: 1, period_days: 3.25, epoch_btjd: 1400.5,
   duration_hours: 2.5, depth_ppm: 1200, mes: 25, transits: 8, radius_earth: 2.3, status: "rejected", category: 0, hidden: false,
   tags: [], links: { exofop: `https://exofop.ipac.caltech.edu/tess/target.php?id=${id}` }, decision: null, ...changes });
-const props = (changes = {}) => ({ status, items: [], hasMore: false, page: 1, review: "open", tag: "", hidden: false, error: "", busy: null, open: null,
-  onRefresh() {}, onRetry() {}, onReview() {}, onTag() {}, onHidden() {}, onPage() {}, onInspect() {}, onDecide() {}, ...changes });
-
 test("validation sums both halves and reports planet loss with every count", () => {
   assert.deepEqual(secondLookValidation(status), { planets: 396, planetsHidden: 5, falsePositives: 182, falsePositivesHidden: 53, planetsClean: 260 });
   assert.equal(secondLookValidation({ validation: {} }), null);
   assert.equal(secondLookDepth(1234.4), "1,234 ppm");
   assert.equal(secondLookDepth(24466), "2.45%");
   assert.equal(secondLookDepth(null), "—");
-});
-
-test("the queue shows tags, review decisions and the validation in Tags", () => {
-  const SecondLookView = view();
-  const html = renderToStaticMarkup(React.createElement(SecondLookView, props({ items: [
-    signal("101"), signal("102", { tags: ["secondary", "toi-host"], category: 2 }),
-    signal("103", { decision: { decision: "investigate", reason: null, notes: "", investigation_id: "inv-1", updated_at: 1 } }),
-    signal("104", { decision: { decision: "dismiss", reason: "systematics", notes: "", investigation_id: null, updated_at: 1 } }),
-    signal("105", { tags: ["ghost"], context: { neighbor: { name: "TOI 966.01", tic: "1", disposition: "KP", confirmed: true, separation_arcsec: 5.2 } } }),
-  ] })));
-  assert.match(html, /Secondary eclipse · Star already has a TOI/);
-  assert.match(html, /TOI 966\.01 · 5″/);
-  assert.match(html, /href="\/investigations\/inv-1"/);
-  assert.match(html, /Dismissed: Systematics/);
-  assert.equal((html.match(/ Undo</g) ?? []).length, 2, "Decided signals can be undone");
-  assert.equal((html.match(/ Review</g) ?? []).length, 3, "Undecided signals open the review, where the evidence is");
-  assert.equal((html.match(/ Investigate</g) ?? []).length, 0, "No decision without the light curve");
-  assert.match(html, /Hiding removes 5 of 396 known planets and 53 of 182 false positives/);
-  assert.doesNotMatch(html, /<option value="ghost"/, "Hidden-only tags are offered only with hidden signals included");
-  assert.match(renderToStaticMarkup(React.createElement(SecondLookView, props({ hidden: true }))), /<option value="ghost"/);
-  assert.doesNotMatch(html, /surveyState|micro-label|run-meter/, "No status lights or meters");
-});
-
-test("empty, loading and failed states offer one load action", () => {
-  const SecondLookView = view();
-  const empty = renderToStaticMarkup(React.createElement(SecondLookView, props({ status: { ...status, state: "empty", counts: undefined, validation: undefined, loaded_at: undefined } })));
-  assert.match(empty, /Load SPOC lists/);
-  assert.doesNotMatch(empty, /<table/);
-  const loading = renderToStaticMarkup(React.createElement(SecondLookView, props({ status: { ...status, state: "loading" }, items: [signal("101")] })));
-  assert.match(loading, /disabled=""[^>]*>.*Loading…/s);
-  assert.match(loading, /<table/, "A reload keeps the previous queue visible");
-  const failed = renderToStaticMarkup(React.createElement(SecondLookView, props({ status: { ...status, state: "failed", message: "Load failed: MAST unavailable" } })));
-  assert.match(failed, /Load failed: MAST unavailable/);
-  assert.match(renderToStaticMarkup(React.createElement(SecondLookView, props({ items: [], review: "dismissed" }))), /None\./);
-});
-
-test("details show SPOC's statistics unchanged, including unavailable values", () => {
-  const SecondLookView = view();
-  const open = signal("101", { statistics: { tce_bin_oedp_stat: "0.42", tce_ws_maxmes: "3.1", tce_dicco_msky: "4.5", tce_dicco_msky_err: "-1", boot_fap: "-1", tce_sradius: "1.02" } });
-  const html = renderToStaticMarkup(React.createElement(SecondLookView, props({ items: [signal("101")], open })));
-  assert.match(html, /Odd\/even statistic<\/dt><dd>0\.42/);
-  assert.match(html, /Centroid error<\/dt><dd>—/);
-  assert.match(html, /Bootstrap FAP<\/dt><dd>—/);
-  assert.match(html, /Core aperture<\/dt><dd>—/);
-  assert.match(html, /exofop\.ipac\.caltech\.edu\/tess\/target\.php\?id=101/);
 });
 
 const bins = (depth, offset = 0) => Array.from({ length: 80 }, (_, i) => { const hours = -9 + i * .225 + offset; return [hours, Math.abs(hours) < 1.5 ? 1 - depth : 1, 2e-5, 30]; });
@@ -224,16 +175,6 @@ test("review shows SPOC facts, keys beside each decision and the curve state", (
   const decided = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101", { decision: { decision: "investigate", reason: null, notes: "", investigation_id: "inv-1", updated_at: 1 } }), curve: null }));
   assert.match(decided, /Investigated · <a href="\/investigations\/inv-1"/);
   assert.match(decided, /Undo<kbd>U<\/kbd>/);
-});
-
-test("the open queue offers Start review; other tabs do not", () => {
-  const SecondLookView = view();
-  const open = renderToStaticMarkup(React.createElement(SecondLookView, props({ items: [signal("101")] })));
-  assert.match(open, /Start review/);
-  assert.match(open, /<button class="name">TIC 101\.01<\/button>/);
-  const dismissed = renderToStaticMarkup(React.createElement(SecondLookView, props({ items: [signal("101")], review: "dismissed" })));
-  assert.doesNotMatch(dismissed, /Start review/);
-  assert.match(dismissed, /<strong>TIC 101\.01<\/strong>/);
 });
 
 test("the field guide shows each Second look and Dips decision in every review panel with several real examples", () => {

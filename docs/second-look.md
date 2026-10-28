@@ -1,4 +1,11 @@
-# Second look
+# Second look (retired)
+
+Removed from Discover on 28 October 2026. Dips is now the default TESS view.
+The Second look API, automatic admissions and archive monitoring are removed.
+Pending automatic TCE investigations stop retrying; saved evidence remains
+accessible in Investigations, where an explicit Retry resumes requested work.
+Shared curve panels, flags and guide examples remain in use by Survey and Dips.
+The rest of this document records the former implementation.
 
 Discover → TESS → Second look lists SPOC threshold-crossing events (TCEs) that never
 became TOIs. Bounded automatic selection sends signals to the existing

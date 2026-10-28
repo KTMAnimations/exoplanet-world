@@ -13,7 +13,6 @@ import { DiscoveryFigureViewer as Figure } from "./discovery-figure";
 import { InvestigateButton } from "./investigations-workspace";
 import { DiscoveryContribute } from "./discovery-contribute";
 import { RubinWorkspace } from "./rubin-workspace";
-import { SecondLook } from "./second-look";
 import { ToiFollowup } from "./toi-followup";
 import { Hunt } from "./hunt-review";
 import { decideSurvey, StartReview, SurveyReview, SurveyTable, surveyKey, type SurveyRow } from "./survey-review";
@@ -22,19 +21,26 @@ import { Terms, type Term } from "./terms";
 import { showResults } from "./second-look-review";
 import local from "./second-look.module.css";
 
-type TessView = "second-look" | "dips" | "survey" | "followup";
+type TessView = "dips" | "survey" | "followup";
 function Support({ id }: { id?: string }) { return id ? <a href={supportUrl(id, "discovery")}>Contact support <ArrowUpRight size={13} /></a> : <Link href="/contact">Contact support <ArrowUpRight size={13} /></Link>; }
 const external = { target: "_blank", rel: "noreferrer" };
 
 export function DiscoveryWorkspace({ userId, accountLoading, onSignIn }: { userId?: string; accountLoading: boolean; onSignIn: () => void }) {
   const { discoveryId } = useParams<{ discoveryId?: string }>();
   const [source, setSource] = useState<"tess" | "rubin">("tess");
-  const [tessView, setTessView] = useState<TessView>("second-look");
+  const [tessView, setTessView] = useState<TessView>("dips");
   useEffect(() => { const timer = window.setTimeout(() => {
     const query = new URLSearchParams(window.location.search);
     if (query.get("source") === "rubin") setSource("rubin");
     const tess = query.get("tess");
     if (tess === "survey" || tess === "followup" || tess === "dips") setTessView(tess);
+    if (tess === "second-look") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("tess", "dips");
+      url.searchParams.delete("review");
+      url.searchParams.delete("group");
+      window.history.replaceState(window.history.state, "", url);
+    }
   }, 0); return () => window.clearTimeout(timer); }, []);
   const remember = (key: string, value: string) => { const url = new URL(window.location.href); url.searchParams.set(key, value); window.history.replaceState(null, "", url); };
   const changeSource = (next: "tess" | "rubin") => { setSource(next); remember("source", next); };
@@ -53,9 +59,9 @@ function DiscoveryContent({ userId, accountLoading, onSignIn, discoveryId, sourc
       {!discoveryId && <header className={styles.workspaceHeading}><div><h2>Results</h2></div>{access.unlocked && userId && <button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock</button>}</header>}
       <DiscoveryRestartNotice />
       {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="results" onSignIn={onSignIn} /> : discoveryId ? <><SearchDetail key={discoveryId} id={discoveryId} /><Terms terms={["TIC", "TOI", "CTOI", "TCE", "SPOC", "Sector", "BTJD", "ppm", "SNR · MES · σ", "Odd · Even", "Centroid", "ExoFOP", "ADS"]} /></> : source === "rubin" ? <RubinWorkspace /> : <>
-        <div className="record-tabs" aria-label="TESS signal source"><button className={tessView === "second-look" ? "active" : ""} aria-pressed={tessView === "second-look"} onClick={() => onTessView("second-look")}>Second look</button><button className={tessView === "dips" ? "active" : ""} aria-pressed={tessView === "dips"} onClick={() => onTessView("dips")}>Dips</button><button className={tessView === "survey" ? "active" : ""} aria-pressed={tessView === "survey"} onClick={() => onTessView("survey")}>Survey</button><button className={tessView === "followup" ? "active" : ""} aria-pressed={tessView === "followup"} onClick={() => onTessView("followup")}>Follow-up</button></div>
+        <div className="record-tabs" aria-label="TESS signal source"><button className={tessView === "dips" ? "active" : ""} aria-pressed={tessView === "dips"} onClick={() => onTessView("dips")}>Dips</button><button className={tessView === "survey" ? "active" : ""} aria-pressed={tessView === "survey"} onClick={() => onTessView("survey")}>Survey</button><button className={tessView === "followup" ? "active" : ""} aria-pressed={tessView === "followup"} onClick={() => onTessView("followup")}>Follow-up</button></div>
         <p className={styles.caption}>{tessPurpose[tessView]}</p>
-        {tessView === "second-look" ? <SecondLook /> : tessView === "dips" ? <Hunt /> : tessView === "followup" ? <ToiFollowup /> : <Survey onControl={controlSurvey} />}
+        {tessView === "dips" ? <Hunt /> : tessView === "followup" ? <ToiFollowup /> : <Survey onControl={controlSurvey} />}
         <Terms terms={tessTerms[tessView]} />
       </>}
     </section>;
@@ -72,7 +78,6 @@ const matchMeaning: Record<string, string> = {
 
 /** The names each TESS tab shows. */
 const tessTerms: Record<TessView, Term[]> = {
-  "second-look": ["TIC", "TOI", "CTOI", "TCE", "TESS EB catalog", "SPOC", "Sector", "ppm", "SNR · MES · σ", "β", "R⊕ · R☉", "Odd · Even", "Phase 0.5", "Centroid", "Gaia", "VSX · ASAS-SN · ZTF", "SIMBAD", "ExoFOP"],
   dips: ["TIC", "TOI", "BTJD", "T", "Sector", "ppm", "SNR · MES · σ", "PDCSAP · SAP", "ExoFOP"],
   survey: ["TIC", "TOI", "TESS EB catalog", "Sector", "ppm", "SNR · MES · σ", "β", "Odd · Even", "Phase 0.5", "Centroid", "ExoFOP"],
   followup: ["TOI", "TIC", "T", "ppm", "Ephemeris", "BTJD", "ExoFOP"],
@@ -80,7 +85,6 @@ const tessTerms: Record<TessView, Term[]> = {
 
 /** What each TESS tab holds and what a reviewer decides there. */
 const tessPurpose: Record<TessView, string> = {
-  "second-look": "TESS pipeline signals that never became TOIs and that no catalog has categorized. Investigate the ones that look like planets; known binaries are hidden.",
   dips: "Dips left around known planets and eclipsing binaries once their catalogued transits and eclipses are removed: possible unknown planets around known stars. Keep the ones that look like transits.",
   survey: "This site's own search of TESS stars for repeating transits. Ready to inspect holds signals no catalog has categorized; known ones are under Catalog matches. Tabs count signals; one search can find several.",
   followup: "Known TESS candidates, not yet confirmed or ruled out, whose transit times or periods need new observations.",

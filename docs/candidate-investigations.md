@@ -75,9 +75,11 @@ Retrying retains unchanged measured cadences and completed image evidence;
 incomplete input downloads are tried again. The initial published ephemeris is an
 immutable source snapshot, not a continuously updated forecast.
 
-The shared survey also selects Second Look TCEs automatically under the
-[pilot admission budget](second-look.md#investigate). Qualified covariance review
-alerts and intact two-event monitoring cases can advance to investigation;
+Second look has been retired. Its automatic TCE admissions and monitoring have
+stopped; saved investigations and reports remain accessible. Pending automatic
+TCE cases no longer retry, while an explicit Retry resumes a case as requested
+work. Qualified covariance review alerts and intact two-event monitoring cases
+can advance to investigation;
 catalog outages do not prevent gathering other evidence. Each report separates
 execution status from flagged, source-unresolved, awaiting-data, supported and
 previously-reported scientific states. None establishes planet confirmation or

@@ -60,30 +60,31 @@ test('permanent investigation deletion keeps private access and same-origin requ
   assert.equal((await r.call('DELETE',`jobs/${observation}/data`)).status,404);
   assert.equal((await r.call('PUT',path)).status,404);
 });
-test('second look routes reach the worker only through the allowlist with the reviewer as owner', async()=>{
+test('remaining discovery routes keep account ownership and allowed query parameters', async()=>{
   const id='22222222-2222-4222-8222-222222222222';
   const r=route();
-  for(const [method,path] of [['GET','second-look'],['GET','second-look/signals?page=2&tag=toi-host&hidden=true&review=open&owner=other'],['GET',`second-look/signals/${id}`],['GET',`second-look/signals/${id}/curve`],['GET',`second-look/signals?after=${id}`],['GET','toi-followup?view=gaps&reach=6in&page=2'],['GET','toi-followup/1812.01/periods'],['GET','hunt'],['GET',`hunt/dips?campaign=binaries&review=kept&hidden=true&after=${id}`],['GET',`hunt/dips/${id}`],['POST',`hunt/dips/${id}`],['POST','second-look'],['POST',`second-look/signals/${id}`]]){
-    const response=await r.call(method,path,method==='POST'?{action:'refresh'}:undefined);
-    assert.equal(response.status,200,`${method} ${path}`);
+  for(const [method,path] of [['GET','toi-followup?view=gaps&reach=6in&page=2&owner=other'],['GET','toi-followup/1812.01/periods'],['GET','hunt'],['GET',`hunt/dips?campaign=binaries&review=kept&hidden=true&after=${id}&owner=other`],['GET',`hunt/dips/${id}`],['POST',`hunt/dips/${id}`],['GET',`survey/signals/${id}/1/curve`]]){
+    assert.equal((await r.call(method,path,method==='POST'?{action:'keep'}:undefined)).status,200,`${method} ${path}`);
   }
-  const listing=new URL(r.calls[1].url);
-  assert.equal(listing.pathname,'/discovery/owner/second-look/signals');
-  assert.deepEqual(['page','tag','hidden','review'].map(key=>listing.searchParams.get(key)),['2','toi-host','true','open']);
-  assert.equal(listing.searchParams.has('owner'),false);
-  assert.equal(new URL(r.calls[4].url).searchParams.get('after'),id);
-  const plan=new URL(r.calls[5].url);
-  const hunted=new URL(r.calls[8].url);
-  assert.deepEqual(['campaign','review','hidden','after'].map(key=>hunted.searchParams.get(key)),['binaries','kept','true',id]);
+  const plan=new URL(r.calls[0].url), hunted=new URL(r.calls[3].url);
+  assert.equal(plan.pathname,'/discovery/owner/toi-followup');
+  assert.equal(hunted.pathname,'/discovery/owner/hunt/dips');
   assert.deepEqual(['view','reach','page'].map(key=>plan.searchParams.get(key)),['gaps','6in','2']);
-  const blocked=route();
-  for(const [method,path] of [['DELETE',`second-look/signals/${id}`],['GET','second-look/signals/not-a-uuid'],['POST','second-look/refresh'],['POST',`second-look/signals/${id}/curve`],['GET',`second-look/signals/${id}/curve/x`],['GET','toi-followup/1812/periods'],['GET','toi-followup/1812.01/periods/x'],['POST','toi-followup'],['POST','hunt'],['GET','hunt/dips/not-a-uuid'],['DELETE',`hunt/dips/${id}`],['GET','second-look/../survey']]){
-    assert.equal((await blocked.call(method,path,method==='POST'?{}:undefined)).status,404,`${method} ${path}`);
-  }
-  assert.equal(blocked.calls.length,0);
+  assert.deepEqual(['campaign','review','hidden','after'].map(key=>hunted.searchParams.get(key)),['binaries','kept','true',id]);
+  assert.equal(plan.searchParams.has('owner'),false);
+  assert.equal(hunted.searchParams.has('owner'),false);
   const locked=route({access:false});
-  assert.equal((await locked.call('GET','second-look')).status,403);
+  assert.equal((await locked.call('GET','hunt')).status,403);
   assert.equal(locked.calls.length,0);
+});
+
+test('removed Second look endpoints and invalid discovery routes never reach the worker', async()=>{
+  const id='22222222-2222-4222-8222-222222222222';
+  const r=route();
+  for(const [method,path] of [['GET','second-look'],['POST','second-look'],['GET','second-look/signals'],['GET',`second-look/signals/${id}`],['POST',`second-look/signals/${id}`],['GET',`second-look/signals/${id}/curve`],['DELETE',`second-look/signals/${id}`],['GET','toi-followup/1812/periods'],['GET','toi-followup/1812.01/periods/x'],['POST','toi-followup'],['POST','hunt'],['GET','hunt/dips/not-a-uuid'],['DELETE',`hunt/dips/${id}`],['GET','second-look/../survey']]){
+    assert.equal((await r.call(method,path,method==='POST'?{}:undefined)).status,404,`${method} ${path}`);
+  }
+  assert.equal(r.calls.length,0);
 });
 
 function deletionHarness({ fail = false } = {}) {

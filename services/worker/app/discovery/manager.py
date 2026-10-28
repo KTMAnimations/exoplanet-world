@@ -556,8 +556,6 @@ class DiscoveryManager:
                             if not remote_only:
                                 self.drain_stages(stopping)
                             if not remote_only and not stopping.is_set():
-                                from .autonomous import maintain as maintain_autonomous
-                                maintain_autonomous(context)
                                 # Every 5 s, not every 1 s: each pass reads every investigation
                                 # record under the lock the worker pool and requests share.
                                 if time.monotonic() >= getattr(self, '_investigations_due', 0):

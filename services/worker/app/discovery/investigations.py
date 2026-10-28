@@ -44,6 +44,12 @@ def visible(owner):
     return [json.loads(p.read_text()) for p in paths]
 
 
+def retired_automatic(record):
+    """Second look no longer admits or retries automatic TCE investigations."""
+    return bool(record.get('automatic') and record.get('source_type') == 'catalog'
+                and record.get('catalog_candidate', {}).get('source') == 'TCE')
+
+
 def removal_path(owner, investigation_id):
     return root() / 'surveys' / identifier(owner) / 'investigation-removals' / f'{identifier(investigation_id)}.json'
 
@@ -251,7 +257,7 @@ def queue_positions():
     taking the oldest. Ones waiting on a retry time or a details rebuild have no place yet."""
     now = time.time()
     records = [json.loads(path.read_text()) for path in [*folder(SHARED_OWNER).glob('*.json'), *(root() / 'surveys').glob('*/investigations/*.json')]]
-    ready = [r for r in records if r['state'] == 'queued' and not r.get('job_id') and not r.get('deleting')
+    ready = [r for r in records if r['state'] == 'queued' and not r.get('job_id') and not r.get('deleting') and not retired_automatic(r)
              and r.get('retry_at', 0) <= now and r.get('pause_reason') != 'queue']
     try:
         admitted = json.loads((root() / 'investigation-scheduler.json').read_text()).get('automatic_admissions', 0)
@@ -429,7 +435,7 @@ def reclassify(manager):
             record = json.loads(path.read_text())
         except (FileNotFoundError, ValueError):
             continue
-        if record.get('catalog_version') == CLASS_VERSION or record.get('deleting'):
+        if record.get('catalog_version') == CLASS_VERSION or record.get('deleting') or retired_automatic(record):
             continue
         owner = SHARED_OWNER if record['shared'] else path.parents[1].name
         if record.get('source_type') == 'catalog':
@@ -578,6 +584,8 @@ def retry(manager, owner, investigation_id):
             return public_record(manager, owner, record)
         if time.time() - record['updated_at'] < 60:
             raise ValueError('Wait a minute before retrying.')
+        if retired_automatic(record):
+            record['automatic'] = False  # An explicit request can resume saved evidence.
         record.update(state='queued', message='Queued', job_id=None, retry_at=0, attempts=0,
                       refresh_catalogs=True, updated_at=time.time())
         atomic_json(path_for(owner, investigation_id), record)
@@ -641,17 +649,18 @@ def maintain(manager):
             if record.get('deleting'):
                 continue
             owner = SHARED_OWNER if record['shared'] else path.parents[1].name
+            retired = retired_automatic(record)
             if record.get('job_id'):
                 job = manager.read(owner, record['job_id'])
                 if job['state'] not in ACTIVE and not any(h['job_id'] == job['id'] for h in record['history']):
                     from .compression import stored_bytes, stored_exists
                     directory = manager.directory(owner, job['id'], restore=False)
                     report = json.loads(stored_bytes(directory, 'investigation.json')) if stored_exists(directory, 'investigation.json') else {}
-                    stale = job['source_hash'] != record['source_hash']
+                    stale = not retired and job['source_hash'] != record['source_hash']
                     # Remote maintenance is a dependency wait, not three failed
                     # science attempts. Catalog snapshots supply shared backoff.
                     external_wait = report.get('retryable') and report.get('retry_kind') == 'catalog'
-                    needs_retry = external_wait or (not report or report.get('retryable', False)) and record['attempts'] < 3
+                    needs_retry = not retired and (external_wait or (not report or report.get('retryable', False)) and record['attempts'] < 3)
                     record.update(state='queued' if stale or needs_retry else report.get('state', 'needs_followup'),
                                   message='Queued' if stale else (report.get('retry_reason') if needs_retry else None)
                                           or report.get('issue', 'Checks could not finish. Contact support.'),
@@ -665,6 +674,10 @@ def maintain(manager):
                     if stale or needs_retry:
                         record['job_id'] = None
                     atomic_json(path, record)
+            if retired and record['state'] in ACTIVE and not record.get('job_id'):
+                record.update(state='needs_followup', message='Automatic review discontinued.', retry_at=0,
+                              pause_reason=None, updated_at=time.time())
+                atomic_json(path, record)
         if manager.stopping.is_set() or not enabled() or ledger.jobs(operation='investigate', state=ACTIVE, limit=1):
             return False
         # The ledger already allocates a bounded round-robin investigation slot.
@@ -679,7 +692,7 @@ def maintain(manager):
         for record, path in records:
             if time.monotonic() >= admission_deadline or dependency_waits >= 16:
                 break
-            if record.get('deleting'):
+            if record.get('deleting') or retired_automatic(record):
                 continue
             owner = SHARED_OWNER if record['shared'] else path.parents[1].name
             # Reassess both incomplete and previously ready reports once under

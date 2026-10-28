@@ -131,7 +131,7 @@ class InvestigationScheduling(unittest.TestCase):
         self.assertTrue(inv.withdraw(self.manager, self.fixture.a, private['id'])['withdrawn'])
         self.assertFalse(inv.path_for(self.fixture.a, private['id']).exists())
 
-    def test_second_look_investigations_of_catalogued_binaries_leave_the_queue(self):
+    def test_retired_second_look_records_remain_after_catalog_reclassification(self):
         from app.discovery.archive import atomic_json
         from app.discovery.manager import SHARED_OWNER
         seed = {'name': 'TIC 150101799.01', 'tic': '150101799', 'source': 'TCE', 'period_days': .78864, 'disposition': 'TCE', 'missing': [],
@@ -144,7 +144,8 @@ class InvestigationScheduling(unittest.TestCase):
         inv._reclassified = False
         with patch('app.discovery.hunt.catalogued_binary', return_value=binary):
             inv.reclassify(self.manager)
-        self.assertFalse(inv.path_for(SHARED_OWNER, record['id']).exists(), 'Never run and already categorized')
+        self.assertTrue(inv.path_for(SHARED_OWNER, record['id']).exists(), 'Retirement keeps the original record and evidence')
+        self.assertNotIn(record['id'], inv.queue_positions())
 
     def test_a_search_rewritten_in_place_requeues_its_investigation_with_the_new_hash(self):
         import hashlib

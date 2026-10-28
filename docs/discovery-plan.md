@@ -26,7 +26,11 @@ candidate timing.
 
 ## Workstreams
 
-### 1. Second look review screen
+### 1. Second look review screen (retired)
+
+- Removed on 28 October 2026 at the user's request, including its API and automatic
+  admission/monitoring. Dips is the default TESS tab. Saved investigations remain;
+  pending automatic TCE cases stop retrying. The notes below are historical.
 
 - **Owner:** Clearable storage overview session (KTMAnimations).
 - **Status:** live since `9c209de` (26 Oct 2026).

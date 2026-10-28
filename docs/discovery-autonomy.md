@@ -1,5 +1,9 @@
 # Autonomous discovery qualification
 
+Second look was retired on 28 October 2026. The admission and monitoring policy
+below is historical; it is no longer called by the worker. Saved reports remain
+accessible, and pending automatic TCE cases no longer retry.
+
 ## Frozen endpoints, 26 October 2026
 
 Baseline: `94a4fa9ea458824684afe2423a2445850758c0fe`, including its enabled

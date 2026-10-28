@@ -40,7 +40,7 @@ test("a briefly busy ledger retries without the restart notice", async t => {
 
 test("changes and other failures still report their error", async () => {
   const { module, calls } = await client([restoring, () => Response.json({ error: "Down." }, { status: 503 })]);
-  await assert.rejects(module.discoveryApi("second-look", "POST", { action: "refresh" }), /restoring its search index/);
+  await assert.rejects(module.discoveryApi("survey", "POST", { action: "start" }), /restoring its search index/);
   await assert.rejects(module.discoveryApi("hunt"), /Down/);
   assert.equal(calls.length, 2);
 });
@@ -93,13 +93,13 @@ test("the computers proxy keeps the worker's Retry-After during a restart", asyn
 test("the reviewed signal stays in the address and leaves with the review", async () => {
   const { reviewParam, rememberReview } = await import("../src/lib/review-url.ts");
   const history = { state: { tree: 1 }, replaced: [], replaceState(state, _, url) { this.replaced.push(String(url)); globalThis.window.location.href = String(url); } };
-  globalThis.window = { location: { href: "https://exoplanet.world/discover?tess=second-look" }, history };
+  globalThis.window = { location: { href: "https://exoplanet.world/discover?tess=survey" }, history };
   rememberReview("abc");
   assert.equal(reviewParam(), "abc");
-  assert.equal(history.replaced.at(-1), "https://exoplanet.world/discover?tess=second-look&review=abc");
+  assert.equal(history.replaced.at(-1), "https://exoplanet.world/discover?tess=survey&review=abc");
   rememberReview("abc");
   assert.equal(history.replaced.length, 1, "An unchanged address is not rewritten");
   rememberReview(null);
   assert.equal(reviewParam(), null);
-  assert.equal(window.location.href, "https://exoplanet.world/discover?tess=second-look");
+  assert.equal(window.location.href, "https://exoplanet.world/discover?tess=survey");
 });

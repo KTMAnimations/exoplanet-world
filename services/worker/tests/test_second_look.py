@@ -347,30 +347,12 @@ class SecondLookApiTests(Fixture):
         app = FastAPI(); app.include_router(router(DiscoveryManager(), authorize))
         return TestClient(app, headers={'Authorization': 'Bearer test'})
 
-    def test_routes_are_authenticated_validated_and_account_scoped(self):
+    def test_removed_endpoints_are_unavailable(self):
         client, base = self.client(), f'/discovery/{self.owner}/second-look'
-        self.assertEqual(client.get(base, headers={'Authorization': 'Bearer wrong'}).status_code, 401)
-        status = client.get(base).json()
-        self.assertEqual(status['state'], 'ready')
-        self.assertEqual({r['id'] for r in status['rules']}, sl.RULE_IDS)
-        listing = client.get(f'{base}/signals', params={'tag': 'toi-host'}).json()
-        self.assertEqual([i['tic'] for i in listing['items']], ['102'])
-        self.assertEqual(client.get(f'{base}/signals', params={'tag': 'nope'}).status_code, 422)
-        self.assertEqual(client.get(f'{base}/signals', params={'review': 'nope'}).status_code, 422)
-        target = listing['items'][0]['id']
-        detail = client.get(f'{base}/signals/{target}').json()
-        self.assertEqual(detail['statistics']['tce_cap_stat'], '6.0')
-        self.assertNotIn('row', detail)
-        self.assertEqual(client.get(f'{base}/signals/{uuid4()}').status_code, 404)
-        self.assertEqual(client.post(f'{base}/signals/{target}', json={'action': 'dismiss'}).status_code, 422)
-        self.assertEqual(client.post(f'{base}/signals/{target}', json={'action': 'dismiss', 'reason': 'made-up'}).status_code, 422)
-        self.assertEqual(client.post(f'{base}/signals/{target}', json={'action': 'dismiss', 'reason': 'systematics', 'period': 1}).status_code, 422,
-                         'Clients cannot supply scientific values')
-        done = client.post(f'{base}/signals/{target}', json={'action': 'dismiss', 'reason': 'systematics'}).json()
-        self.assertEqual(done['decision']['reason'], 'systematics')
-        other = f'/discovery/{uuid4()}/second-look/signals'
-        self.assertIn(target, [i['id'] for i in client.get(other).json()['items']], 'Decisions stay with the reviewer')
-        self.assertEqual(client.post(base, json={'action': 'delete'}).status_code, 422)
+        signal = self.items()[0]['id']
+        for suffix in ['', '/signals', f'/signals/{signal}', f'/signals/{signal}/curve']:
+            for method in ['get', 'post']:
+                self.assertEqual(getattr(client, method)(base + suffix).status_code, 404)
 
 
 class HostTests(Fixture):
