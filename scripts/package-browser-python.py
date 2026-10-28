@@ -146,7 +146,9 @@ def write_bundle(path, members):
                 raise ValueError("Unsafe runtime member")
             entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
             entry.compress_type = zipfile.ZIP_DEFLATED
-            archive.writestr(entry, data)
+            # Stronger lossless compression keeps the native release within
+            # its reviewed upload limit; every unpacked scientific byte stays identical.
+            archive.writestr(entry, data, compresslevel=9)
 
 write_bundle(destination, files)
 # Contributions use the original transit search, not the EXOTIC reduction
