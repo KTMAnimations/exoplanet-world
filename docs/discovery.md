@@ -266,11 +266,14 @@ Production browser audit (2026-10-20): automatically selected two stars, paused/
 
 ## Investigations
 
-`/investigations` uses the same account-bound private-workspace password cookie
-as Discover and LCO. The Next proxy and worker authentication protect list,
-detail, figures, retries and exports. The tab reuses the workspace navigation,
-scientific figure viewer and progress styling. Its Play/Pause controls the same
-server survey switch. The site never labels a result a confirmed planet.
+**Discover → TESS → Investigations** keeps candidate reports in the same workspace
+as signal review. The library lives at `/discover/investigations`, with individual
+reports below that path. Older `/investigations` links redirect there, preserving
+candidate and observation parameters. Discover supplies the shared account and
+password access controls; the Next proxy and worker authentication also protect
+list, detail, figures, retries and exports. Investigations use the same server
+survey switch and scientific figure viewer. The site never labels a result a
+confirmed planet.
 
 Completed searches with clear LEO flux checks, completed catalog checks and an
 unmatched or unresolved candidate automatically enter Investigations. Discovery

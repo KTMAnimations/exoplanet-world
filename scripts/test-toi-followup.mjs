@@ -64,7 +64,7 @@ test("lost timing rows give the next transit, its uncertainty and the time to co
   assert.match(html, /4,305 ppm/);
   assert.match(html, /BJD 2461340\.5135/);
   assert.match(html, /±20 min<small>Observe 1\.4 h/);
-  assert.match(html, /href="\/investigations\?candidate=TOI-1638\.01"/);
+  assert.match(html, /href="\/discover\/investigations\?candidate=TOI-1638\.01"/);
   assert.match(html, /ground light curves are counted from ExoFOP, not used for timing/);
   assert.match(html, /No ground light curves<\/label>/);
   assert.doesNotMatch(html, /<small>No ground light curves/, "Unknown counts show nothing");

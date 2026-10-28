@@ -1,7 +1,7 @@
 # TOI candidate investigations
 
 LCO results marked **TESS candidate** and TOI observation parameter forms link to
-**Investigate candidate**. The private Investigations library also has an
+**Investigate candidate** in Discover. **Discover → TESS → Investigations** has an
 **Investigate a TOI** form. Enter an exact TOI or a TIC; a host with several current
 candidates requires choosing the exact `.NN` designation. A completed EXOTIC
 reduction or Discovery search is not required.

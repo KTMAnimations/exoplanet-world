@@ -66,7 +66,7 @@ function SurveyTableRow({ row, busy, onStart, onDecide }: { row: SurveyRow; busy
     <td className={local.tags}>{reason || "—"}</td>
     <td><div className={styles.rowActions}>
       {decided(signal.review) ? <><span className={styles.caption}>{decisionText(row)}</span>
-        {row.investigation && <Link href={`/investigations/${row.investigation}`}>Investigation <ArrowUpRight size={14} /></Link>}
+        {row.investigation && <Link href={`/discover/investigations/${row.investigation}`}>Investigation <ArrowUpRight size={14} /></Link>}
         <button className="text-button" disabled={busy} onClick={() => onDecide("reset")}><Undo2 size={14} /> Undo</button></>
         : <button className="secondary-button" onClick={onStart}><Play size={14} /> Review</button>}
       <Link href={searchLink(row)}>Details <ArrowUpRight size={14} /></Link>
@@ -184,7 +184,7 @@ export function SurveySignalReview({ row, curve, busy, dismissing, first, onDeci
     </div>
     <div className={local.actions}>
       {review ? <>
-        <span>{decisionText(row)}{row.investigation && <> · <Link href={`/investigations/${row.investigation}`}>Investigation <ArrowUpRight size={13} /></Link></>}</span>
+        <span>{decisionText(row)}{row.investigation && <> · <Link href={`/discover/investigations/${row.investigation}`}>Investigation <ArrowUpRight size={13} /></Link></>}</span>
         <button className="text-button" disabled={busy} onClick={() => onDecide("reset")}><Undo2 size={14} /> Undo<kbd>U</kbd></button>
       </> : dismissing ? <div className={local.reasons} role="group" aria-label="Dismiss reason">
         {reasons.map(([value, label], position) => <button key={value} className="secondary-button" disabled={busy} onClick={() => onDecide("dismiss", value)}>{label}<kbd>{position + 1}</kbd></button>)}

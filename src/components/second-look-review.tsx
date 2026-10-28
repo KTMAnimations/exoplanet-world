@@ -183,7 +183,7 @@ export function SignalReview({ signal, curve, rules, busy, dismissing, first, on
     </div>
     <div className={local.actions}>
       {decision ? <>
-        <span>{decision.decision === "investigate" ? <>Investigated{decision.investigation_id && <> · <Link href={`/investigations/${decision.investigation_id}`}>Open <ArrowUpRight size={13} /></Link></>}</>
+        <span>{decision.decision === "investigate" ? <>Investigated{decision.investigation_id && <> · <Link href={`/discover/investigations/${decision.investigation_id}`}>Open <ArrowUpRight size={13} /></Link></>}</>
           : `Dismissed: ${secondLookReasons[decision.reason ?? "other"] ?? "Other"}`}</span>
         <button className="text-button" disabled={busy} onClick={() => onDecide("reset")}><Undo2 size={14} /> Undo<kbd>U</kbd></button>
       </> : dismissing ? <div className={local.reasons} role="group" aria-label="Dismiss reason">

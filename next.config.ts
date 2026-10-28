@@ -10,6 +10,11 @@ const nextConfig: NextConfig = {
   redirects() {
     return [
       {
+        source: "/investigations/:path*",
+        destination: "/discover/investigations/:path*",
+        permanent: true,
+      },
+      {
         source: "/:path*",
         has: [{ type: "host", value: "www\\.exoplanet\\.world" }],
         destination: "https://exoplanet.world/:path*",

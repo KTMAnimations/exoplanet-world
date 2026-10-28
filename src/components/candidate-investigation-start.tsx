@@ -48,7 +48,7 @@ export function CandidateInvestigationStart() {
         setStarting(true); setError("");
         try {
           const item = await discoveryApi<Investigation>("investigations/candidates", "POST", { name: candidate.name, ...(observation ? { observation_id: observation } : {}) });
-          router.push(`/investigations/${item.id}`);
+          router.push(`/discover/investigations/${item.id}`);
         } catch (reason) { setError(discoveryErrorText(reason)); }
         finally { setStarting(false); }
       }}>{starting && <LoaderCircle size={14} className="spin" />}{starting ? "Starting…" : "Investigate"}</button>

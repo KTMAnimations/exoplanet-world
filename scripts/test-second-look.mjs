@@ -173,7 +173,7 @@ test("review shows SPOC facts, keys beside each decision and the curve state", (
   assert.match(menu, /Eclipsing binary<kbd>1<\/kbd>.*Systematics<kbd>2<\/kbd>.*Other<kbd>3<\/kbd>/s);
   assert.doesNotMatch(menu, /Investigate<kbd>/);
   const decided = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101", { decision: { decision: "investigate", reason: null, notes: "", investigation_id: "inv-1", updated_at: 1 } }), curve: null }));
-  assert.match(decided, /Investigated · <a href="\/investigations\/inv-1"/);
+  assert.match(decided, /Investigated · <a href="\/discover\/investigations\/inv-1"/);
   assert.match(decided, /Undo<kbd>U<\/kbd>/);
 });
 
