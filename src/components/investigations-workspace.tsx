@@ -34,7 +34,7 @@ export function InvestigateButton({ jobId, tic, rank, disabled }: { jobId: strin
 const groups: [InvestigationGroup | "all", string][] = [["all", "All"], ["ready", "Ready"], ["followup", "Needs follow-up"], ["active", "Queue"], ["known", "Previously reported"]];
 const scopes: [InvestigationScope, string, string][] = [
   ["mine", "Yours", "Investigations you started: a TOI search above, or Investigate on a Discover signal."],
-  ["automatic", "Automatic", "Signals selected automatically or by other reviewers from the shared survey, checked one at a time."],
+  ["automatic", "Automatic", "Signals selected automatically or by other reviewers from the shared survey."],
 ];
 const SCOPE_KEY = "exoplanet-world:investigations-scope";
 

@@ -780,11 +780,12 @@ class InvestigationTests(unittest.TestCase):
         self.assertTrue(inv.maintain(self.manager))
         self.assertEqual(inv.read(self.a, requested['id'])['attempts'], 1)
         self.assertEqual(inv.read(self.a, automatic['id'])['attempts'], 0, 'Requested investigations start first')
-        self.assertFalse(inv.maintain(self.manager), 'Investigations still run one at a time')
+        self.assertTrue(inv.maintain(self.manager), 'The second existing worker can investigate too')
+        self.assertFalse(inv.maintain(self.manager), 'Admission stays bounded and cannot duplicate either attempt')
         job = self.manager.read(self.a, inv.read(self.a, requested['id'])['job_id'])
         atomic_json(self.manager.directory(self.a, job['id']) / 'job.json', {**job, 'state': 'complete'})
         atomic_json(self.manager.directory(self.a, job['id']) / 'investigation.json', {'state': 'ready', 'retryable': False, 'issue': 'Saved'})
-        self.assertTrue(inv.maintain(self.manager))
+        self.assertFalse(inv.maintain(self.manager), 'The automatic investigation is already admitted')
         self.assertEqual(inv.read(self.a, automatic['id'])['attempts'], 1, 'The backlog cannot starve the reserved investigation turn')
 
     def test_index_cursor_revisits_updated_terminal_jobs_and_ignores_render_copies(self):

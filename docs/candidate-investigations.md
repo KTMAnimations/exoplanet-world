@@ -68,6 +68,15 @@ that only name a known planet or false positive, with every fourth automatic tur
 to the oldest. Investigations waiting on a retry time or a
 details rebuild get a number once they can start.
 
+Server scheduling gives every other turn to investigations or their missing
+light-curve inputs. Other stages retain bounded turns, including new searches.
+Up to the existing server worker count can be admitted at once; this does not
+increase the CPU or memory pool. Clicking Investigate on an automatically selected
+signal promotes it into requested work without duplicating its investigation.
+Browser contributors and paired helpers take missing investigation light curves
+before other rebuilds and new targets. The server verifies browser contributions
+and performs the investigation's image and archive checks.
+
 ## Persistence and privacy
 
 Each account gets a separate candidate investigation. Repeated starts reopen the

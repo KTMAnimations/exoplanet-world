@@ -28,7 +28,7 @@ export function DiscoveryContribute() {
   return <section className={styles.contribute} aria-labelledby="contribute-title">
     <div className={styles.contributeIntro}>
       <h2 id="contribute-title">Contribute</h2>
-      <p>Search TESS light curves in this browser while the page is open.</p>
+      <p>Process TESS light curves while this page is open. Missing investigation data takes priority over new searches.</p>
       <div className={styles.contributeActions}>
         {active ? <button className="secondary-button" onClick={() => controller.current?.pause()}><Pause size={16} />Pause contribution</button>
           : state.phase === "update-required" ? <button className="primary-button" onClick={() => window.location.reload()}>Reload to continue<ArrowRight size={16} /></button>

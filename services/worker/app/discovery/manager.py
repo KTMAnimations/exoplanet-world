@@ -242,7 +242,7 @@ class DiscoveryManager:
             if not local_search(request):
                 queue_limit -= (max(0, remote_slots * 2 - local_search_count()) if remote_slots
                                 else max(0, self.worker_count - ledger.fresh_search_count()))
-            # Investigations are admitted one at a time by their own scheduler.
+            # The investigation scheduler bounds admission to the server pool size.
             if ledger.job_count(active=True) >= queue_limit and not request.get('cache_rebuild_of') and request.get('operation') != 'investigate':
                 raise QueueFull("The discovery queue is full. Try again shortly.")
             if not request.get('survey') and not request.get('parent_job') and ledger.job_count(owner, manual=True) >= 200:

@@ -51,6 +51,12 @@ recovery/control experiment, not browser agreement alone.
 
 ## Scheduling and recovery
 
+Missing light curves needed by investigations take priority over other detail
+rebuilds and new targets, for both browser contributors and paired helpers.
+These contributions use the same search/verification protocol; they do not run
+the full investigation. Native verification of these inputs shares the server's
+priority investigation turns. Image and archive checks remain native work.
+
 The existing shared ledger owns search jobs. Anonymous capabilities have one
 active tab instance, 180-second fenced leases and ten-second heartbeats. Moving
 contribution to a second tab requires an explicit action. Expired work can be

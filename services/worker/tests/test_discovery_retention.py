@@ -104,6 +104,27 @@ class RetentionTests(unittest.TestCase):
         self.assertIsNone(ledger.claim('another-server'))
         self.assertEqual(ledger.claim('local',remote=True)['id'],child['id'])
 
+    def test_investigation_promotes_an_existing_rebuild_without_changing_its_science(self):
+        job = self.expire(self.complete())
+        opened = self.manager.request_details(self.viewer, job['id'])
+        before = self.manager.read(SHARED_OWNER, opened['evidence']['job_id'])
+        with self.assertRaises(retention.DetailsPending):
+            retention.require_parent(self.manager, self.viewer, {'operation': 'investigate', 'source_job': job['id']})
+        after = self.manager.read(SHARED_OWNER, before['id'])
+        self.assertTrue(after['investigation_dependency'])
+        self.assertEqual({k: v for k, v in after.items() if k != 'investigation_dependency'},
+                         {k: v for k, v in before.items() if k != 'investigation_dependency'})
+        self.assertEqual(len(ledger.jobs(parent=job['id'])), 1)
+
+    def test_investigation_creates_a_prioritized_public_rebuild(self):
+        job = self.expire(self.complete())
+        with self.assertRaises(retention.DetailsPending):
+            retention.require_parent(self.manager, self.viewer, {'operation': 'investigate', 'source_job': job['id']})
+        children = ledger.jobs(parent=job['id'])
+        self.assertEqual(len(children), 1)
+        self.assertTrue(children[0]['data']['investigation_dependency'])
+        self.assertEqual(ledger.claim('browser', remote=True, browser=True)['id'], children[0]['id'])
+
     def test_failed_rebuild_needs_explicit_retry(self):
         job=self.expire(self.complete())
         opened=self.manager.request_details(self.viewer,job['id'])

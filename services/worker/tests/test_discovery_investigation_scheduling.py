@@ -12,6 +12,46 @@ import test_investigations as fixtures
 
 
 class InvestigationScheduling(unittest.TestCase):
+    def test_clicking_an_automatic_signal_promotes_it_without_duplicating_work(self):
+        from app.discovery import survey
+        from app.discovery.manager import SHARED_OWNER
+        first, second = self.fixture.seed(), self.fixture.seed()
+        automatic = inv.create(self.manager, SHARED_OWNER, first['id'], '123', 1, automatic=True)
+        clicked = inv.create(self.manager, SHARED_OWNER, second['id'], '123', 1, automatic=True)
+        requested = inv.create(self.manager, self.fixture.a, second['id'], '123', 1)
+        self.assertEqual(clicked['id'], requested['id'])
+        self.assertTrue(requested['automatic'], 'Keep the original automatic provenance')
+        self.assertEqual(inv.queue_positions()[clicked['id']], 1)
+        survey.control(self.manager, SHARED_OWNER, 'start')
+        self.assertTrue(inv.maintain(self.manager))
+        self.assertEqual(inv.read(SHARED_OWNER, clicked['id'])['attempts'], 1)
+        self.assertEqual(inv.read(SHARED_OWNER, automatic['id'])['attempts'], 0)
+        self.assertTrue(inv.maintain(self.manager))
+        self.assertFalse(inv.maintain(self.manager))
+        self.assertEqual(inv.read(SHARED_OWNER, clicked['id'])['attempts'], 1)
+
+    def test_withdrawing_the_last_request_restores_automatic_priority(self):
+        from app.discovery.manager import SHARED_OWNER
+        parent = self.fixture.seed()
+        record = inv.create(self.manager, SHARED_OWNER, parent['id'], '123', 1, automatic=True)
+        for owner in (self.fixture.a, self.fixture.b):
+            inv.create(self.manager, owner, parent['id'], '123', 1)
+        inv.withdraw(self.manager, self.fixture.a, record['id'])
+        self.assertTrue(inv.is_requested(inv.read(SHARED_OWNER, record['id'])))
+        inv.withdraw(self.manager, self.fixture.b, record['id'])
+        self.assertFalse(inv.is_requested(inv.read(SHARED_OWNER, record['id'])))
+
+    def test_investigation_admission_respects_a_single_worker_and_pause(self):
+        from app.discovery import survey
+        from app.discovery.manager import SHARED_OWNER
+        self.manager.worker_count = 1
+        for _ in range(3):
+            inv.create(self.manager, SHARED_OWNER, self.fixture.seed()['id'], '123', 1, automatic=True)
+        self.assertFalse(inv.maintain(self.manager))
+        survey.control(self.manager, SHARED_OWNER, 'start')
+        self.assertTrue(inv.maintain(self.manager))
+        self.assertFalse(inv.maintain(self.manager))
+
     def test_details_dependency_does_not_block_an_investigation_with_ready_photons(self):
         from app.discovery import survey
         from app.discovery.archive import atomic_json

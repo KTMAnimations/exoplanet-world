@@ -279,6 +279,46 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual({row['operation'] for row in claims},{'search','followup','source','recheck','render','pixels'})
         self.assertIsNone(ledger.claim('paused-worker',shared_enabled=False))
 
+    def test_investigations_get_half_the_turns_without_starving_other_stages(self):
+        stages = ('search', 'followup', 'source', 'recheck', 'render', 'pixels', 'investigate')
+        for operation in stages:
+            for index in range(8): self.job(operation, tic=str(index+1000))
+        claims = [ledger.claim(f'worker{i}') for i in range(12)]
+        self.assertEqual(claims[0]['operation'], 'investigate')
+        self.assertEqual(sum(row['operation'] == 'investigate' for row in claims), 6)
+        self.assertEqual({row['operation'] for row in claims}, set(stages))
+        self.assertEqual(len({row['id'] for row in claims}), 12)
+        self.assertIsNone(ledger.claim('paused', shared_enabled=False))
+
+    def test_helpers_and_browsers_take_investigation_inputs_before_new_targets(self):
+        for browser in (False, True):
+            with self.subTest(browser=browser):
+                fresh = self.job(tic='900')
+                ordinary = self.job(tic='901', cache_rebuild_of='old-display', parent_job='old-display', local_only=True)
+                dependency = self.job(tic='902', cache_rebuild_of='old-investigation', parent_job='old-investigation',
+                                      local_only=True, investigation_dependency=True)
+                self.assertEqual(ledger.claim(f'helper-{browser}', remote=True, browser=browser)['id'], dependency['id'])
+                self.assertEqual(ledger.claim(f'helper-display-{browser}', remote=True, browser=browser)['id'], ordinary['id'])
+                self.assertEqual(ledger.claim(f'helper-new-{browser}', remote=True, browser=browser)['id'], fresh['id'])
+
+    def test_server_prioritizes_investigation_input_verification_and_respects_replica_wait(self):
+        fresh = self.job()
+        waiting = self.job(local_only=True, cache_rebuild_of='old', investigation_dependency=True,
+                           browser_submitted_count=1, browser_replica_until=time.time()+600)
+        self.assertEqual(ledger.claim('server')['id'], fresh['id'])
+        self.assertIsNone(ledger.claim('server-wait'))
+        ready = self.job(local_only=True, cache_rebuild_of='old2', investigation_dependency=True,
+                         browser_proposal=True, browser_submitted_count=2)
+        self.assertIsNone(ledger.claim('helper', remote=True), 'Native verification cannot return to a helper')
+        self.assertEqual(ledger.claim('verifier')['id'], ready['id'])
+        self.assertIsNone(ledger.claim('verifier2'), waiting['id'])
+
+    def test_ready_investigations_do_not_wait_for_other_investigations_missing_inputs(self):
+        dependency = self.job(local_only=True, cache_rebuild_of='old', investigation_dependency=True)
+        ready = self.job(operation='investigate')
+        self.assertEqual(ledger.claim('server', local_grace=0)['id'], ready['id'])
+        self.assertEqual(ledger.claim('server2', local_grace=0)['id'], dependency['id'])
+
     def test_render_is_idempotent_and_does_not_block_behind_other_search(self):
         parent=self.job(state='complete'); self.job(tic='456')
         first=self.manager.request_render(self.owner,parent['id']); second=self.manager.request_render(self.owner,parent['id'])

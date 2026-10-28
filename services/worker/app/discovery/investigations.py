@@ -85,6 +85,9 @@ def withdraw(manager, owner, investigation_id):
     with manager.lock:
         record = read(owner, investigation_id)
         others = any((path / f'{investigation_id}.json').exists() for path in (root() / 'surveys').glob('*/investigation-contributions'))
+        if record.get('automatic') and record.get('user_requested') and not others:
+            record['user_requested'] = False
+            atomic_json(path_for(owner, investigation_id), record)
         if record.get('automatic') or others or record.get('history') or record.get('job_id'):
             return {'withdrawn': False}
         path_for(owner, investigation_id).unlink(missing_ok=True)
@@ -263,8 +266,8 @@ def queue_positions():
         admitted = json.loads((root() / 'investigation-scheduler.json').read_text()).get('automatic_admissions', 0)
     except (OSError, ValueError):
         admitted = 0
-    order = sorted((r for r in ready if not r.get('automatic')), key=admission_key)
-    automatic = [r for r in ready if r.get('automatic')]
+    order = sorted((r for r in ready if is_requested(r)), key=admission_key)
+    automatic = [r for r in ready if not is_requested(r)]
     lanes = (iter(sorted(automatic, key=admission_key)), iter(sorted(automatic, key=lambda r: admission_key(r, True))))
     taken = set()
     while len(order) < len(ready):
@@ -393,6 +396,10 @@ def automatic_candidates(directory, result):
                        for _key, group in groups]
 
 
+def is_requested(record):
+    return not record.get('automatic') or bool(record.get('user_requested'))
+
+
 def admission_key(record, exploration=False):
     """Manual requests first, then automatic signals no catalog lists, then known
     candidates, then reruns that only name a known planet or false positive; every
@@ -402,9 +409,9 @@ def admission_key(record, exploration=False):
     qualified = isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(score)
     score = score if qualified else 0.
     tier = 2 if priority.get('covariance_alert') and qualified else 1 if priority.get('flux_status') == 'clear' else 0
-    known = (0 if not record.get('automatic') or record.get('catalog_class') == 'unmatched'
+    known = (0 if is_requested(record) or record.get('catalog_class') == 'unmatched'
              else 2 if record.get('catalog_class') in CATEGORIZED else 1)
-    return (bool(record.get('automatic')), 0 if exploration else known, 0 if exploration else -tier,
+    return (not is_requested(record), 0 if exploration else known, 0 if exploration else -tier,
             0 if exploration else -score, record.get('created_at', 0), record['id'])
 
 
@@ -509,6 +516,9 @@ def create(manager, owner, job_id, tic, rank, automatic=False, *, _prepared=None
                 record['related_ranks'] = candidate['_related_ranks']
             atomic_json(path, record)
         if not automatic:
+            if record.get('automatic') and not record.get('user_requested'):
+                record['user_requested'] = True
+                atomic_json(path, record)
             removal_path(owner, inv_id).unlink(missing_ok=True)
             # Account-only attribution. No initiating account identifiers leak into
             # the shared record or another account's export.
@@ -635,7 +645,7 @@ def scan_completed(manager):
 
 
 def maintain(manager):
-    """Queue one investigation alongside other bounded, fairly scheduled stages."""
+    """Admit up to the existing server pool's capacity, one per maintenance pass."""
     from .survey import enabled, reclassify_entries
     scan_completed(manager)
     reclassify(manager)
@@ -678,7 +688,8 @@ def maintain(manager):
                 record.update(state='needs_followup', message='Automatic review discontinued.', retry_at=0,
                               pause_reason=None, updated_at=time.time())
                 atomic_json(path, record)
-        if manager.stopping.is_set() or not enabled() or ledger.jobs(operation='investigate', state=ACTIVE, limit=1):
+        if (manager.stopping.is_set() or not enabled()
+                or len(ledger.jobs(operation='investigate', state=ACTIVE, limit=manager.worker_count)) >= manager.worker_count):
             return False
         # The ledger already allocates a bounded round-robin investigation slot.
         # A permanent survey backlog must not veto its admission forever.
@@ -704,7 +715,7 @@ def maintain(manager):
                 previous = manager.directory(owner, record['history'][-1]['job_id'], restore=False)
                 if stored_exists(previous, 'investigation.json'):
                     record.update(state='queued', job_id=None, retry_at=0, attempts=0)
-            if record['state'] != 'queued' or record.get('retry_at', 0) > time.time():
+            if record['state'] != 'queued' or record.get('job_id') or record.get('retry_at', 0) > time.time():
                 continue
             if record.get('source_type') == 'catalog':
                 request = {'source': 'auto', 'sectors': [], 'period_min': .5, 'period_max': 15,
@@ -742,7 +753,7 @@ def maintain(manager):
                           pipeline_version=INVESTIGATION_VERSION, refresh_catalogs=False, refresh_inputs=False)
             atomic_json(path, record)
             atomic_json(scheduler_path, {'admissions': scheduler['admissions'] + 1, 'updated_at': time.time(),
-                                         'automatic_admissions': scheduler.get('automatic_admissions', 0) + bool(record.get('automatic')),
+                                         'automatic_admissions': scheduler.get('automatic_admissions', 0) + (not is_requested(record)),
                                          'last_investigation': record['id'],
                                          'lane': 'oldest_pending' if exploration else 'complete_assessment_priority'})
             return True

@@ -104,7 +104,7 @@ def temporary_failure(manager, original, child_id):
     return 'retry shortly' in text.lower()
 
 
-def request(manager, owner, job_id, retry=False):
+def request(manager, owner, job_id, retry=False, *, investigation=False):
     """An explicit detail open is idempotent across tabs and accounts."""
     job = manager.read(owner, job_id)
     if not expired(job):
@@ -117,6 +117,11 @@ def request(manager, owner, job_id, retry=False):
         touch(manager, manager.read(owner, current['job_id']))
         return original
     if current['state'] in ACTIVE or (current['state'] == 'failed' and not retry and not temporary_failure(manager, original, current['job_id'])):
+        if investigation and current['state'] in ACTIVE:
+            child = manager.read(owner, current['job_id'])
+            if not child.get('investigation_dependency'):
+                atomic_json(manager.directory(child['owner'], child['id']) / 'job.json',
+                            {**child, 'investigation_dependency': True})
         return original
     pending = [row for row in ledger.jobs(state=ACTIVE) if row['data'].get('cache_rebuild_of')]
     if len(pending) >= 8:
@@ -133,6 +138,7 @@ def request(manager, owner, job_id, retry=False):
     child = manager.create(original['owner'], {**options, 'operation': 'search', 'shared': True,
         'survey': True, 'parent_job': original['id'], 'cache_rebuild_of': original['id'],
         'local_only': True, 'evidence_pinned': bool(original.get('evidence_pinned')),
+        'investigation_dependency': investigation,
         'original_result_hashes': original.get('evidence_cache', {}).get('result_hashes', {})})
     original['details_job'] = child['id']
     atomic_json(folder / 'job.json', original)
@@ -172,7 +178,7 @@ def require_parent(manager, owner, request_data):
             continue
         if not expired(parent):
             continue
-        request(manager, owner, parent_id)
+        request(manager, owner, parent_id, investigation=request_data.get('operation') == 'investigate')
         current = status(manager, manager.read(owner, parent_id))
         if current['state'] != 'rebuilt':
             pending = True

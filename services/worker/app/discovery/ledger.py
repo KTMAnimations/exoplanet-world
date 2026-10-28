@@ -527,7 +527,11 @@ LOCAL_GRACE_SECONDS = 900
 def claim(worker, shared_enabled=True, remote=False, browser=False, exclude_contributor=None, local_grace=LOCAL_GRACE_SECONDS):
     # Weighted, persisted round robin: bounded service for every stage even under a
     # permanent backlog. FIFO within each stage. One lease per job across processes.
-    stages = ('search',) if remote else ('search','search','followup','source','search','recheck','render','pixels','followup','investigate')
+    # Spend every other turn on existing investigations (including their missing
+    # light curves), with bounded progress for each other stage. Remote workers
+    # still accept only public searches; prioritize investigation inputs there.
+    stages = ('search',) if remote else ('investigate','followup','investigate','source','investigate','recheck',
+                                       'investigate','render','investigate','pixels','investigate','search')
     with connection() as db:
         db.execute('BEGIN IMMEDIATE')
         now = time.time()
@@ -537,7 +541,9 @@ def claim(worker, shared_enabled=True, remote=False, browser=False, exclude_cont
         for offset in range(len(stages)):
             index = (start + offset) % len(stages)
             row = db.execute('''SELECT j.* FROM jobs j LEFT JOIN leases l ON l.job=j.id
-              WHERE j.state='queued' AND j.operation=? AND j.ready<=? AND l.job IS NULL
+              WHERE j.state='queued' AND (j.operation=? OR
+                (?='investigate' AND j.operation='search' AND json_extract(j.payload,'$.investigation_dependency')=1))
+              AND j.ready<=? AND l.job IS NULL
               AND ((j.shared=0 AND j.operation!='investigate') OR ?=1)
               AND (?=0 OR (j.shared=1 AND json_extract(j.payload,'$.survey')=1
                    AND (j.parent IS NULL OR json_extract(j.payload,'$.cache_rebuild_of') IS NOT NULL)
@@ -551,7 +557,9 @@ def claim(worker, shared_enabled=True, remote=False, browser=False, exclude_cont
               AND (?=1 OR coalesce(json_extract(j.payload,'$.browser_replica_until'),0)<=?)
               AND (?=0 OR coalesce(json_extract(j.payload,'$.browser_unavailable'),0)=0)
               AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(json_extract(j.payload,'$.contribution_peers')) WHERE value=?))
-              ORDER BY (json_extract(j.payload,'$.cache_rebuild_of') IS NOT NULL) DESC,j.created LIMIT 1''', (stages[index],now,int(shared_enabled),int(remote),int(remote),now-local_grace,int(remote),
+              ORDER BY (j.operation='investigate') DESC,
+                COALESCE(json_extract(j.payload,'$.investigation_dependency'),0) DESC,
+                (json_extract(j.payload,'$.cache_rebuild_of') IS NOT NULL) DESC,j.created LIMIT 1''', (stages[index],stages[index],now,int(shared_enabled),int(remote),int(remote),now-local_grace,int(remote),
                   int(remote),int(browser),int(remote),now,int(browser),exclude_contributor,exclude_contributor)).fetchone()
             if row:
                 db.execute('INSERT INTO leases VALUES(?,?,?)', (row['id'],worker,now+120))
