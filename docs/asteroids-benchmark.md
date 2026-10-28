@@ -1,4 +1,111 @@
-# Asteroids: first release and accuracy contract
+# Asteroids: image search and accuracy evidence
+
+## Independent image search, 28 October 2026
+
+The Asteroids tab now has **Search images** and **Previously detected objects**.
+Search images takes a UTC date and ICRS coordinates, requests a six-arcminute
+field from public NOIRLab DECam calibrated single exposures, and measures its
+own sources. It never uses DAD detections, object names or tracklet positions as
+detector inputs. A public archival image is neither guaranteed unexamined nor
+guaranteed to contain an undiscovered object. Rubin ingestion is not enabled by
+this change.
+
+The worker selects at most eight same-filter exposures within two hours. It
+checks native FITS UTC timestamps, exposure lengths, instrument, WCS, detector
+coverage, pipeline versions and quality masks. CP difference-detection flags
+are retained because they can flag real moving sources; bad pixels, cosmic
+rays, saturation and bleed flags remain excluded. Older mask cutouts can have
+one extra pixel: cropping is allowed only after checking identical native
+pixel grids, without interpolating flag values. Incomplete field coverage is
+rejected and recorded, rather than reported as an empty sky.
+
+Photutils detects PSF-like sources in locally estimated background noise.
+The initial threshold is seven sky-noise sigma with aperture SNR at least ten.
+Static-star registration must pass before stationary-source rejection and
+blind association. Candidates need four measurements, 5–120 minutes, at least
+3 arcseconds displacement, 2–150 arcseconds/hour, residuals below 0.8 arcseconds
+and a withheld-last-position error below 1.2 arcseconds. Ambiguous associations
+are withheld. This prioritizes purity at the cost of faint, trailed and blended
+source recovery. It is not an orbit fit.
+
+After association, SkyBoT checks every measured epoch from observatory W84,
+including objects with large positional uncertainties. Outcomes distinguish
+consistent known matches, possible known objects, completed checks with no
+match, and incomplete checks. **No match is not proof of discovery.** Catalog
+coverage, large uncertainties and later identifications still require review.
+New candidates already have locally rendered image sequences before becoming
+ready, so moving to the next result does not require another archive request.
+
+Export includes native-pixel centroids, ICRS coordinates, UTC midpoints, SNR,
+the assumed 0.3-arcsecond astrometric floor, original image/mask URLs and hashes,
+selection and failure accounting, code/dependency versions, and known-object
+query receipts. The uncertainty floor has not been empirically calibrated.
+The measurements can feed subsequent orbit work; no Gauss solution, multi-night
+linkage, discovery designation or MPC submission is produced here.
+
+### Pixel pilot results and limits
+
+The development reference recovered a real asteroid in five independently
+measured images, with a 0.028-arcsecond motion-fit RMS. This is a development
+check, not held-out accuracy.
+
+The first frozen pilot rejected both selected fields at the strict mask-size
+check: **0/3 known-object recoveries**. That result and its exact source code are
+preserved in [the v1 receipt](asteroids-pixel-pilot-v1.json),
+[plan](asteroids-pixel-pilot-plan.json), and
+[implementation snapshot](asteroids-pixel-pilot-v1-code.json). Correcting the
+native-grid mask extent handling did not relax detection or association gates.
+
+The second pilot used two different nights: **1/2 known objects recovered**,
+one accepted track, no unresolved extra tracks. One entire field crossed a
+detector edge and was rejected; its known object remains a miss in the total.
+The recovered object's 95th-percentile positional residual against DAD was
+0.062 arcseconds. These are targeted recovery fields selected using catalog
+labels for evaluation, not a random sky sample. See the
+[v2 plan](asteroids-pixel-pilot-v2-plan.json) and
+[full receipt](asteroids-pixel-pilot-v2.json).
+
+Six of sixteen synthetic brightness/speed scenarios recovered their planted
+source; nine static/noise, cosmic-ray and masked-source controls returned zero
+false tracks. A separate injection experiment adds trailed PSFs with photon
+noise to real native exposures. Its original single position was blended with
+a real star, and all twelve planted paths were withheld; those misses remain
+in [the first real-image receipt](asteroids-pixel-real-injections-v1.json), with
+[its implementation](asteroids-pixel-real-injections-v1-code.json). The follow-up
+uses a fixed four-position grid with unchanged detector/linker thresholds;
+every scenario and failure is in [the grid receipt](asteroids-pixel-real-injections-v2.json).
+The grid recovered **25/48** injections: 0/16 at peak 5σ, 12/16 at 10σ and
+13/16 at 20σ. There were zero unexplained extra tracks and zero false tracks
+in two timestamp-permutation controls. The largest per-scenario 95th-percentile
+centroid residual among recovered injections was 0.126 arcseconds. Misses at
+the brighter levels show that blending, cadence and the conservative stationary
+and ambiguity gates still reduce recall; they are not removed from the totals.
+These sensitivity experiments are development evidence, not independent trials
+or population precision estimates. The earlier 99% precision/90% recall targets
+have **not** been established for pixel discovery.
+
+Reproduce the current frozen pilot and real-image injection experiment:
+
+```sh
+python scripts/benchmark-asteroid-pixels.py --plan docs/asteroids-pixel-pilot-v2-plan.json --work runtime/asteroids-pixel-pilot-v2 --output runtime/pixel-pilot-replay.json
+python scripts/benchmark-asteroid-pixel-injections.py --output runtime/pixel-injections-replay.json
+python -m pytest services/worker/tests/test_asteroids.py services/worker/tests/test_asteroid_images.py services/worker/tests/test_asteroid_pixels.py -q
+```
+
+The loading regression was a SIA lookup that omitted available detectors and
+cached the miss. Image review now uses exposure IDs plus detector footprints,
+invalidates those old failures, and preloads the next object. The provider also
+requires literal commas in its cutout coordinates. A byte cap replaces the old
+20-object limit; saved evidence is retained. Browser tests advance through three
+real archive objects and create an independent pixel search, including mobile,
+autoplay, complete-frame loading, persisted search/review state and exports.
+
+Primary references: [NOIRLab single-exposure access](https://datalab.noirlab.edu/docs/manual/UsingAstroDataLab/DataAccessInterfaces/SimpleImageAccessSIA/SimpleImageAccessSIA.html),
+[CP mask definitions from the pipeline team](https://www.rubin.community/t/decam-data-quality-masks/133),
+[Photutils detection](https://photutils.readthedocs.io/en/stable/user_guide/detection.html),
+and [SkyBoT's epoch and observer API](https://ssp.imcce.fr/webservices/skybot/api/conesearch/).
+
+## Historical catalog-association release
 
 The first release is a private archival moving-object review workspace: load a
 DECam sequence, associate its measured detections without catalog identities,
@@ -7,7 +114,7 @@ It deliberately makes no automatic discovery or orbit claims. A short linear
 track on the sky is not an orbit. Gauss, multi-night linkage and precovery need
 their own validation before becoming research outputs.
 
-## Measured result, 28 October 2026
+### Catalog-association result, 28 October 2026
 
 The frozen test recovered **954 of 954 eligible known-object tracks**, from
 **920 distinct catalog identities**, with **zero wrong labeled associations**.

@@ -21,24 +21,28 @@ export function AsteroidsPage(props: { userId?: string; accountLoading: boolean;
 function PrivateAsteroids({ userId, accountLoading, onSignIn }: { userId?: string; accountLoading: boolean; onSignIn: () => void }) {
   const access = usePrivateWorkspaceAccess();
   return <div className={`product-page ${styles.page}`}>
-    <header className={`page-head ${styles.pageHead}`}><div><h1>Asteroids</h1><p className={styles.source}><a href="https://datalab.noirlab.edu/data/decam-asteroid-database" target="_blank" rel="noreferrer">DECam / NOIRLab ↗</a><span>Archival · previously detected</span></p></div>
+    <header className={`page-head ${styles.pageHead}`}><div><h1>Asteroids</h1><p className={styles.source}><a href="https://datalab.noirlab.edu/docs/manual/UsingAstroDataLab/DataAccessInterfaces/SimpleImageAccessSIA/SimpleImageAccessSIA.html" target="_blank" rel="noreferrer">DECam / NOIRLab ↗</a><span>Public archive</span></p></div>
       {userId && access.unlocked && <button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock</button>}
     </header>
     {access.unlocked && access.error && <p className={styles.error} role="alert">{access.error}</p>}
-    {accountLoading ? <p role="status">Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="asteroids" onSignIn={onSignIn} /> : <AsteroidsWorkspace />}
+    {accountLoading ? <p role="status">Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="asteroids" onSignIn={onSignIn} /> : <AsteroidsWorkspace userId={userId} />}
   </div>;
 }
 
-function AsteroidsWorkspace() {
+function AsteroidsWorkspace({ userId }: { userId: string }) {
   const [catalog, setCatalog] = useState<AsteroidCatalog | null>(null);
   const [jobs, setJobs] = useState<AsteroidJob[]>([]);
   const [selected, setSelected] = useState("");
   const [job, setJob] = useState<AsteroidJob | null>(null);
   const [dataset, setDataset] = useState("");
   const [search, setSearch] = useState("");
+  const [source, setSource] = useState("images");
+  const [field, setField] = useState({ date: "", ra: "", dec: "" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const chooser = useRef<HTMLDetailsElement>(null);
   const mounted = useRef(true);
+  const selectionKey = `asteroids-selected-${userId}`;
   const updating = !job || job.id !== selected || ["queued", "running"].includes(job.state)
     || !!job.result?.tracks.some(track => ["queued", "loading"].includes(track.images.state));
   const load = useCallback(async () => {
@@ -46,9 +50,14 @@ function AsteroidsWorkspace() {
       const [data, saved] = await Promise.all([api<AsteroidCatalog>("catalog"), api<{ items: AsteroidJob[] }>("jobs")]);
       if (!mounted.current) return;
       setCatalog(data); setJobs(saved.items); setDataset(value => value || data.default);
-      setSelected(value => value || saved.items[0]?.id || ""); setError("");
+      let previous = "";
+      try { previous = sessionStorage.getItem(selectionKey) ?? ""; } catch { /* Storage may be disabled. */ }
+      setSelected(value => value || saved.items.find(item => item.id === previous)?.id || saved.items[0]?.id || ""); setError("");
     } catch (error) { if (mounted.current) setError(apiErrorMessage(error, "Could not load the archive list")); }
-  }, []);
+  }, [selectionKey]);
+  useEffect(() => {
+    if (selected) { try { sessionStorage.setItem(selectionKey, selected); } catch { /* Review remains usable without storage. */ } }
+  }, [selected, selectionKey]);
   useEffect(() => { mounted.current = true; const timer = window.setTimeout(() => void load(), 0); return () => { mounted.current = false; window.clearTimeout(timer); }; }, [load]);
   useEffect(() => {
     if (!selected) return;
@@ -72,7 +81,7 @@ function AsteroidsWorkspace() {
   };
   const create = async () => {
     setBusy(true); setError("");
-    try { const next = await api<AsteroidJob>("jobs", "POST", { dataset }); setJob(next); setSelected(next.id); await load(); }
+    try { const next = await api<AsteroidJob>("jobs", "POST", source === "images" ? { search: { date: field.date, ra: Number(field.ra), dec: Number(field.dec) } } : { dataset }); setJob(next); setSelected(next.id); if (chooser.current) chooser.current.open = false; await load(); }
     catch (error) { setError(apiErrorMessage(error, "Could not load this sequence")); }
     finally { setBusy(false); }
   };
@@ -91,18 +100,25 @@ function AsteroidsWorkspace() {
   const choices = catalog?.items.filter(item => `${item.date} ${item.id}`.toLowerCase().includes(search.toLowerCase())).slice(0, 100) ?? [];
   const current = catalog?.items.find(item => item.id === dataset);
   const readyJob = job?.id === selected ? job : null;
+  const label = (item: AsteroidJob) => item.search ? `${item.search.date} · ${item.search.ra}°, ${item.search.dec}°` : `${catalog?.items.find(c => c.id === item.dataset)?.date ?? item.dataset} · ${item.dataset.split("-").at(-1)}`;
   return <div className={styles.workspace}>
 
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button></p>}
     {!catalog && !error && <p role="status"><LoaderCircle size={16} className="spin" /> Loading…</p>}
-    {catalog && <details className={styles.sequence} open={!selected || undefined}><summary>{readyJob ? `${catalog.items.find(item => item.id === readyJob.dataset)?.date ?? readyJob.dataset} · ${readyJob.dataset.split("-").at(-1)}` : "Load sequence"}</summary>
-    {jobs.length > 0 && <label className={styles.saved}>Sequence<select aria-label="Saved sequence" value={selected} onChange={event => { setSelected(event.target.value); setJob(null); }}>{jobs.map(item => <option key={item.id} value={item.id}>{catalog?.items.find(c => c.id === item.dataset)?.date ?? item.dataset} · {item.dataset.split("-").at(-1)}</option>)}</select></label>}
-      <div className={styles.choose}><label>Find date or field<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="2016-05-04" /></label>
+    {catalog && <details ref={chooser} className={styles.sequence} open={!selected || undefined}><summary>{readyJob ? label(readyJob) : "Search images"}</summary>
+    {jobs.length > 0 && <label className={styles.saved}>Saved search<select aria-label="Saved sequence" value={selected} onChange={event => { setSelected(event.target.value); setJob(null); }}>{jobs.map(item => <option key={item.id} value={item.id}>{label(item)}</option>)}</select></label>}
+      <label className={styles.saved}>Source<select aria-label="Asteroid source" value={source} onChange={event => setSource(event.target.value)}><option value="images">Search images · 6′ field</option><option value="catalog">Previously detected objects</option></select></label>
+      {source === "images" ? <form className={`${styles.choose} ${styles.fieldSearch}`} onSubmit={event => { event.preventDefault(); void create(); }}>
+        <label>UTC date<input required type="date" min="2012-01-01" value={field.date} onChange={event => setField({ ...field, date: event.target.value })} /></label>
+        <label>RA (°)<input required type="number" min="0" max="359.9999999" step="any" value={field.ra} onChange={event => setField({ ...field, ra: event.target.value })} /></label>
+        <label>Dec (°)<input required type="number" min="-75" max="75" step="any" value={field.dec} onChange={event => setField({ ...field, dec: event.target.value })} /></label>
+        <button className="primary-button" disabled={busy} type="submit">{busy ? <LoaderCircle size={16} className="spin" /> : <ArrowRight size={16} />} Search</button>
+      </form> : <div className={styles.choose}><label>Find date or field<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="2016-05-04" /></label>
         <label>Sequence<select value={dataset} onChange={event => setDataset(event.target.value)}>
           {current && !choices.some(item => item.id === dataset) && <option value={dataset}>{current.date} · {current.id.split("-").at(-1)} · {current.exposures} exposures</option>}
           {choices.map(item => <option key={item.id} value={item.id}>{item.date} · {item.id.split("-").at(-1)} · {item.exposures} exposures</option>)}
-        </select></label><button className="primary-button" disabled={busy || !dataset} onClick={() => void create()}>{busy ? <LoaderCircle size={16} className="spin" /> : <ArrowRight size={16} />} Load sequence</button></div>
-      {search && !choices.length && <p>No matching sequences.</p>}
+        </select></label><button className="primary-button" disabled={busy || !dataset} onClick={() => void create()}>{busy ? <LoaderCircle size={16} className="spin" /> : <ArrowRight size={16} />} Load sequence</button></div>}
+      {source === "catalog" && search && !choices.length && <p>No matching sequences.</p>}
       {readyJob && <button className={`text-button ${styles.remove}`} disabled={busy || ["queued", "running"].includes(readyJob.state)} onClick={() => void remove()}>Remove saved sequence</button>}
     </details>}
     {selected && !readyJob && <p className={styles.wait} role="status"><LoaderCircle className="spin" size={18} /> Loading…</p>}
@@ -110,9 +126,10 @@ function AsteroidsWorkspace() {
       {["queued", "running"].includes(readyJob.state) && <LoaderCircle className="spin" size={22} />}<p>{readyJob.message}</p>
       {["failed", "cancelled"].includes(readyJob.state) ? <button className="secondary-button" disabled={busy} onClick={() => void action("retry")}><RefreshCw size={15} /> Retry</button> : <button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>}
     </div>}
-    {readyJob?.state === "ready" && readyJob.result && <Review key={readyJob.id} job={readyJob} onRefresh={refresh} />}
+    {readyJob?.state === "ready" && readyJob.result && <><p className={styles.source}>{readyJob.mode === "images" ? "Measured from images · candidates require confirmation" : "Previously detected objects"}</p><Review key={readyJob.id} job={readyJob} onRefresh={refresh} /></>}
     <footer className={styles.links}>
       {readyJob && <a href={`/api/asteroids/jobs/${readyJob.id}/export`} download><Download size={14} /> Export</a>}
+      {readyJob?.state === "ready" && !!readyJob.result?.known_object_failures?.length && <button className="text-button" disabled={busy} onClick={() => void action("retry")}>Retry known-object checks</button>}
       <a href="https://github.com/KTMAnimations/exoplanet-world/blob/main/docs/asteroids-benchmark.md" target="_blank" rel="noreferrer">Accuracy benchmark ↗</a>
     </footer>
   </div>;
@@ -134,10 +151,10 @@ function Review({ job, onRefresh }: { job: AsteroidJob; onRefresh: () => Promise
     });
   }, [current?.images.state, next, job.id, onRefresh]);
   return <section aria-label="Asteroid review">
-    <div className={styles.reviewHeading}><select aria-label="Track group" value={group} onChange={e => { setGroup(e.target.value); setIndex(0); }}><option value="all">All objects</option><option value="unidentified">No consistent catalog ID</option><option value="known">Catalog matches</option></select>
+    <div className={styles.reviewHeading}><select aria-label="Track group" value={group} onChange={e => { setGroup(e.target.value); setIndex(0); }}><option value="all">All objects</option><option value="unidentified">{job.mode === "images" ? "Unconfirmed" : "No consistent catalog ID"}</option><option value="known">Catalog matches</option></select>
       <div className={styles.navigation}><button className="secondary-button" aria-label="Previous object" disabled={!index} onClick={() => setIndex(i => i - 1)}><ArrowLeft size={16} /></button><span>{tracks.length ? Math.min(index + 1, tracks.length) : 0} / {tracks.length}</span><button className="secondary-button" aria-label="Next object" disabled={index >= tracks.length - 1} onClick={() => setIndex(i => i + 1)}><ArrowRight size={16} /></button></div>
     </div>
-    {current ? <Track key={current.id} track={current} jobId={job.id} onRefresh={onRefresh} /> : <p className={styles.wait}>No objects in this group.</p>}
+    {current ? <Track key={current.id} track={current} jobId={job.id} onRefresh={onRefresh} /> : <p className={styles.wait}>{job.mode === "images" && !job.result!.tracks.length ? "No candidates passed the checks. Faint or fast objects may be missed." : "No objects in this group."}</p>}
   </section>;
 }
 
@@ -199,7 +216,7 @@ function Track({ track, jobId, onRefresh }: { track: AsteroidTrack; jobId: strin
         <div className={styles.displayOptions}><label><input type="checkbox" checked={inverted} onChange={e => setInverted(e.target.checked)} /> Invert</label><label><input type="checkbox" checked={marker} onChange={e => setMarker(e.target.checked)} /> Position</label><span>{shown ? (shown.scale_arcsec_pixel * shown.width).toFixed(0) : "—"}″ across</span></div>
       </div>
       {canPlay && <aside className={styles.assessment}>
-        <span className={styles.catalog}>{track.catalog_status === "catalog_match" ? `Catalog match${track.catalog_id ? ` · ${track.catalog_id}` : ""}` : track.catalog_status === "conflicting_labels" ? "Conflicting catalog IDs" : "No catalog ID"}</span>
+        <span className={styles.catalog}>{track.catalog_status === "catalog_match" ? `Catalog match${track.catalog_id ? ` · ${track.catalog_id}` : ""}` : track.catalog_status === "unmatched" ? "No known match · unconfirmed" : track.catalog_status === "unchecked" ? "Known-object check incomplete" : track.catalog_status === "ambiguous" ? "Possible known object" : track.catalog_status === "conflicting_labels" ? "Conflicting catalog IDs" : "No catalog ID"}</span>
         <h2>Moving object?</h2>
         <div className={styles.decisions}>{([
           ["keep", "Keep", Check], ["artifact", "Artifact", X], ["unsure", "Unsure", HelpCircle],

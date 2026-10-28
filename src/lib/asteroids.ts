@@ -6,14 +6,15 @@ export type AsteroidImages = {
   frames?: { index: number; marker: [number, number]; width: number; date_utc: string; scale_arcsec_pixel: number; sha256: string }[];
 };
 export type AsteroidTrack = {
-  id: string; catalog_status: "catalog_match" | "unidentified" | "conflicting_labels"; catalog_id: string | null;
+  id: string; catalog_status: "catalog_match" | "unidentified" | "conflicting_labels" | "unmatched" | "unchecked" | "ambiguous"; catalog_id: string | null;
   rate_arcsec_hour: number; rms_arcsec: number; prediction_error_arcsec: number; span_minutes: number;
   observations: AsteroidObservation[]; images: AsteroidImages;
   review?: { decision: AsteroidDecision; updated_at: string };
 };
 export type AsteroidJob = {
   id: string; dataset: string; state: "queued" | "running" | "ready" | "failed" | "cancelled"; message: string; created_at: string;
-  result?: { tracks: AsteroidTrack[]; detections: number; ambiguous_tracks: number; source: { sha256: string; retrieved_at: string }; scope: string } | null;
+  mode?: "images"; search?: { date: string; ra: number; dec: number; width_arcmin: number };
+  result?: { tracks: AsteroidTrack[]; detections: number; ambiguous_tracks: number; source: { sha256: string; retrieved_at: string }; scope: string; known_object_failures?: { exposure: string; reason: string }[] } | null;
 };
 type Interval = { value: number; lower: number; upper: number; n: number } | null;
 export type AsteroidBenchmark = {

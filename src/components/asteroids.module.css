@@ -4,12 +4,13 @@
 .source a { color: inherit; }
 .workspace { max-width: 920px; }
 .workspace label { display: grid; gap: .45rem; font-size: .8rem; color: var(--muted); }
-.workspace select, .workspace input[type=search] { min-height: 44px; border: 1px solid var(--line); background: var(--paper, #fff); color: var(--ink); border-radius: 5px; padding: .55rem .7rem; max-width: 100%; font: inherit; font-size: .8rem; }
+.workspace select, .workspace input[type=search], .workspace input[type=date], .workspace input[type=number] { min-width: 0; min-height: 44px; border: 1px solid var(--line); background: var(--paper, #fff); color: var(--ink); border-radius: 5px; padding: .55rem .7rem; max-width: 100%; font: inherit; font-size: .8rem; }
 .saved { max-width: 290px; margin-bottom: 1rem; }
 .sequence { border-bottom: 1px solid var(--line); padding: 0 0 1rem; margin-bottom: .5rem; }
 .sequence summary { cursor: pointer; width: fit-content; font-size: .8rem; padding: .5rem 0; }
 .sequence[open] summary { margin-bottom: .6rem; }
 .choose { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(200px, 2fr) auto; gap: 1rem; align-items: end; }
+.fieldSearch { grid-template-columns: minmax(150px, 1.2fr) repeat(2, minmax(100px, 1fr)) auto; }
 .remove { margin-top: 1rem; }
 .error { color: #a12c22; font-size: .86rem; line-height: 1.6; }
 .wait { min-height: 160px; display: flex; flex-direction: column; gap: .8rem; align-items: center; justify-content: center; text-align: center; padding: 2rem; color: var(--muted); font-size: .85rem; }

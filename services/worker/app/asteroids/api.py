@@ -6,17 +6,30 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .archive import ArchiveError
 
 
 class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class Search(Strict):
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    ra: float = Field(ge=0, lt=360)
+    dec: float = Field(ge=-75, le=75)
 
 
 class Create(Strict):
-    dataset: str = Field(min_length=1, max_length=90, pattern=r"^[A-Za-z0-9_-]+$")
+    dataset: str | None = Field(default=None, min_length=1, max_length=90, pattern=r"^[A-Za-z0-9_-]+$")
+    search: Search | None = None
+
+    @model_validator(mode="after")
+    def one_source(self):
+        if (self.dataset is None) == (self.search is None):
+            raise ValueError("Choose an image field or an archive sequence")
+        return self
 
 
 class Action(Strict):
@@ -53,7 +66,7 @@ def router(manager, authorize):
 
     @api.post("/jobs")
     def create(owner: UUID, request: Create):
-        return call(lambda: manager.create(str(owner), request.dataset))
+        return call(lambda: manager.create(str(owner), request.dataset, search=request.search.model_dump() if request.search else None))
 
     @api.get("/jobs/{job}")
     def get(owner: UUID, job: UUID):

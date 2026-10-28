@@ -65,7 +65,17 @@ async def main():
         await page.get_by_role('heading',name='Asteroids',exact=True).wait_for(timeout=60000)
         assert urlparse(page.url).path=='/asteroids',page.url
         assert await page.locator('.site-nav a[href="/asteroids"].nav-item--active').count()==1
-        assert await page.get_by_text('Archival · previously detected',exact=True).is_visible()
+        assert await page.get_by_text('Public archive',exact=True).is_visible()
+        # Select the reference archive sequence even after the image-search
+        # portion of an earlier run has saved a newer job.
+        saved=await context.request.get(args.worker_url+'/asteroids/'+OWNER+'/jobs',headers={'Authorization':'Bearer asteroid-fixture-only'})
+        reference=next((j for j in (await saved.json())['items'] if j['dataset']=='DEC16A_20160503_8b7587f-VR-120357S'),None)
+        if reference:
+            await page.locator('details summary').click()
+            await page.get_by_role('combobox',name='Saved sequence').select_option(reference['id'])
+            await page.locator('details summary').click()
+        else:
+            await page.get_by_role('combobox',name='Asteroid source').select_option('catalog')
         if await page.get_by_role('button',name='Load sequence',exact=True).is_visible():
             await page.get_by_role('button',name='Load sequence',exact=True).click()
         await page.locator('img[alt^="DECam exposure"]').first.wait_for(state='attached',timeout=180000)
@@ -143,6 +153,27 @@ async def main():
         assert await page.get_by_role('button',name='Next object',exact=True).is_enabled()
         await page.screenshot(path=str(args.output/'unavailable.png'),full_page=True)
         image_state['unavailable']=False
+        # Submit an independent pixel search through the real worker API.
+        await page.reload(wait_until='domcontentloaded')
+        await page.get_by_role('heading',name='Moving object?',exact=True).wait_for()
+        await page.locator('details summary').click()
+        await page.get_by_role('combobox',name='Asteroid source').select_option('images')
+        await page.get_by_label('UTC date',exact=True).fill('2016-05-04')
+        await page.get_by_label('RA (°)',exact=True).fill('205.18')
+        await page.get_by_label('Dec (°)',exact=True).fill('-12.92')
+        assert await page.evaluate('document.documentElement.scrollWidth<=window.innerWidth'),'Search form mobile overflow'
+        await page.get_by_role('button',name='Search',exact=True).click()
+        await page.get_by_text('Measured from images · candidates require confirmation',exact=True).wait_for(timeout=240000)
+        await page.get_by_role('heading',name='Moving object?',exact=True).wait_for()
+        assert await images.count()==5
+        pixel_href=await page.get_by_role('link',name='Export',exact=True).get_attribute('href')
+        pixel_export=await context.request.get(args.worker_url+'/asteroids/'+OWNER+'/'+pixel_href.removeprefix('/api/asteroids/'),headers={'Authorization':'Bearer asteroid-fixture-only'})
+        pixel_record=await pixel_export.json()
+        assert pixel_record['mode']=='images' and pixel_record['result']['method']=='decam-pixels-v1'
+        assert len(pixel_record['result']['field_manifest']['frames'])==5
+        assert len(pixel_record['result']['known_object_queries'])==5
+        assert pixel_record['result']['tracks'][0]['catalog_status'] in {'catalog_match','ambiguous'}
+        await page.screenshot(path=str(args.output/'pixel-search-mobile.png'),full_page=True)
         await page.goto(args.base_url+'/discover',wait_until='domcontentloaded')
         await page.locator('[aria-label="Discovery data source"]').wait_for()
         assert await page.locator('[aria-label="Discovery data source"]').get_by_text('Asteroids').count()==0
@@ -154,6 +185,7 @@ async def main():
         report={'real_archive_sequence':record['dataset'],'tracks':len(record['result']['tracks']),
                 'real_exposure_images':True,'complete_sequence_before_playback_and_review':True,'automatic_playback':True,'pause_and_step':True,
                 'next_two_real_objects_load_and_play':True,'saved_review_survives_reload':True,'private_evidence_export':True,
+                'independent_pixel_search_and_known_object_checks':True,
                 'standalone_navigation_and_legacy_redirect':True,'reduced_motion':True,
                 'missing_images_no_plot_or_review':True,'private_lock':True,
                 'mobile_no_overflow':True,'desktop_no_overlap':True,'page_errors':errors}

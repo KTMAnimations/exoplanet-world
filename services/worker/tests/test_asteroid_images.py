@@ -15,6 +15,17 @@ from app.asteroids.manager import AsteroidManager
 from app.rubin.storage import atomic_json
 
 
+def test_incomplete_known_checks_retry_without_removing_evidence(tmp_path):
+    manager=AsteroidManager(root=tmp_path)
+    owner,job=str(uuid4()),str(uuid4());path=manager.directory(owner,job)
+    atomic_json(path/'job.json',{'id':job,'dataset':'pixels-test','mode':'images','state':'ready'})
+    atomic_json(path/'result.json',{'tracks':[],'known_object_failures':[{'exposure':'e','reason':'Service unavailable'}]})
+    atomic_json(path/'reviews.json',{'saved':'retained'})
+    record=manager.action(owner,job,'retry')
+    assert record['state']=='queued' and record['result']['known_object_failures']
+    assert (path/'reviews.json').exists()
+
+
 def observation():
     return {'ra':205.89,'dec':-13.195,'mjd_utc':float(Time('2016-05-04T01:17:35.735',scale='utc').mjd),'exptime':40}
 

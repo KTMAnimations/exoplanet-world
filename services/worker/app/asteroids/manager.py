@@ -54,7 +54,7 @@ class AsteroidManager:
         if result:
             result = {**result, "tracks": [{**t, "review": reviews.get(t["id"]),
                 "images": self._image_state(path / t["id"])} for t in result["tracks"]]}
-        return {**record, "result": result}
+        return {**record, "result": result, "field_manifest": read_json(path / "field-manifest.json")}
 
     @staticmethod
     def _image_state(path):
@@ -63,11 +63,15 @@ class AsteroidManager:
             return {"state": "not_loaded"}
         return state
 
-    def create(self, owner, dataset):
+    def create(self, owner, dataset=None, *, search=None):
         with self.lock:
             if not self.thread or not self.thread.is_alive():
                 raise ArchiveError("The asteroid worker is starting; retry in a moment")
-            if dataset not in {r["id"] for r in self.catalog()["items"]}:
+            if search is not None:
+                from .fields import validate
+                search = validate(search)
+                dataset = f"pixels-{search['date']}-{digest(search)[:12]}"
+            elif dataset not in {r["id"] for r in self.catalog()["items"]}:
                 raise ArchiveError("Choose a sequence from the archive list")
             existing = self.jobs(owner)
             if any(j["dataset"] == dataset and j["state"] != "failed" for j in existing):
@@ -81,6 +85,8 @@ class AsteroidManager:
                 raise ArchiveError("The worker needs more free storage before loading another sequence")
             job = str(uuid4())
             record = {"id": job, "dataset": dataset, "state": "queued", "message": "Waiting for the archive worker", "created_at": now()}
+            if search is not None:
+                record.update(mode="images", search=search)
             atomic_json(self.directory(owner, job) / "job.json", record)
             return record
 
@@ -92,7 +98,8 @@ class AsteroidManager:
             record = self.get(owner, job)
             path = self.directory(owner, job)
             if action == "retry":
-                if record["state"] not in {"failed", "cancelled"}:
+                incomplete_check = record.get("mode") == "images" and record["state"] == "ready" and bool((record.get("result") or {}).get("known_object_failures"))
+                if record["state"] not in {"failed", "cancelled"} and not incomplete_check:
                     raise ArchiveError("Only an interrupted or failed sequence can be retried")
                 self._update(path, state="queued", message="Waiting to retry archive retrieval")
             elif action == "cancel":
@@ -205,6 +212,16 @@ class AsteroidManager:
             with self.lock:
                 self._update(path, state="running", message="Retrieving measured DECam positions")
             record = read_json(path / "job.json")
+            if record.get("mode") == "images":
+                from .pixels import run
+                result = run(record["search"], path, lambda: self.checkpoint(path),
+                             lambda message: self._update(path, message=message))
+                self.checkpoint(path)
+                atomic_json(path / "result.json", result)
+                with self.lock:
+                    if read_json(path / "job.json")["state"] != "cancelled":
+                        self._update(path, state="ready", message=f"{len(result['tracks'])} candidates ready to inspect")
+                return
             rows, provenance = query(field_query(record["dataset"]), path / "source")
             detections, labels, originals = normalize(rows)
             self.checkpoint(path)
@@ -241,6 +258,11 @@ class AsteroidManager:
                 self._update(path, state="queued", message="Waiting to resume")
         except Exception as exc:
             message = str(exc) if isinstance(exc, (ArchiveError, ValueError)) else "Archive analysis failed; retry this saved sequence"
+            failures = read_json(path / "field-manifest.json", {}).get("failed_exposures", [])
+            if failures and "Fewer than four" in message:
+                reasons = {f["reason"] for f in failures}
+                if reasons == {"The complete field is not covered by the image and aligned quality mask"}:
+                    message = "This field crosses an image edge. Shift the coordinates or choose another field; the failed exposures are included in Export."
             with self.lock:
                 if read_json(path / "job.json")["state"] != "cancelled":
                     self._update(path, state="failed", message=message)
