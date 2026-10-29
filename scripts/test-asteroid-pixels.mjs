@@ -9,7 +9,7 @@ function harness(followup=false){
  const packet={id:'packet',target:{kind:followup?'followup':'survey',...(followup?{track:'track'}:{})}};
  const job={id:'job',state:'ready',device_work:packet,result:{tracks:followup?[{id:'track',followup:{state:'ready'}}]:[]}};
  const queue=new AsteroidPixels(s=>states.push(s),j=>updates.push(j),{
-  api:async(path,method,body)=>{calls.push({path,method,body});return job;},
+  api:async(path,method,body)=>{calls.push({path,method,body});if(path.includes('/tracks/')&&body?.action==='load'){packet.target.track=path.split('/')[3];job.result.tracks=[{id:packet.target.track,followup:{state:'ready'}}];}return job;},
   bootstrap:async()=>'/worker.js',claim:async()=>()=>{releases++;},watch:fn=>{watch=fn;return()=>{};},
   worker:()=>{const w={postMessage(v){this.input=v;},terminate(){this.stopped=true;},reply(event,extra={}){this.onmessage({data:{id:'packet',event,...extra}});}};workers.push(w);return w;}
  });
@@ -40,4 +40,17 @@ test('revising the accepted track cancels only its additional-night calculation'
  h.queue.revise('job','different');assert.equal(h.workers[0].stopped,undefined);
  h.queue.revise('job','track');await running;assert.equal(h.workers[0].stopped,true);
  assert.equal(h.calls[0].path,'jobs/job/tracks/track/followup');
+});
+test('another accepted track queues once and a revision removes it before any work starts',async()=>{
+ const h=harness(true);const running=h.queue.run('job','track');await tick();
+ await h.queue.run('job','next');await h.queue.run('job','next');assert.equal(h.workers.length,1);
+ h.queue.revise('job','next');h.workers[0].reply('result',{submission:{result:{tracks:[]}}});await running;await tick();
+ assert.equal(h.workers.length,1);assert.equal(h.calls.filter(c=>c.path.includes('/tracks/next/')).length,0);
+});
+test('accepted tracks run serially after the current device calculation',async()=>{
+ const h=harness(true);const first=h.queue.run('job','track');await tick();await h.queue.run('job','next');
+ h.workers[0].reply('result',{submission:{result:{tracks:[]}}});await first;await tick();
+ assert.equal(h.workers.length,2);assert.equal(h.calls.filter(c=>c.path==='jobs/job/tracks/next/followup').length,1);
+ h.workers[1].reply('result',{submission:{result:{tracks:[]}}});await tick();
+ assert.equal(h.releases,2);assert.equal(h.states.at(-1).busy,false);
 });

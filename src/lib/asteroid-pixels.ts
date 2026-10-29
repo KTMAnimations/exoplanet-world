@@ -32,13 +32,20 @@ export class AsteroidPixels {
   private abort: AbortController | null = null;
   private worker: Worker | null = null;
   private activeTrack = "";
+  private pending: { jobId: string; trackId: string }[] = [];
   constructor(private changed: (state: PixelState) => void, private updated: (job: AsteroidJob) => void, options: Partial<Options> = {}) {
     this.options = { ...defaults, ...options };
   }
-  stop() { this.abort?.abort(); this.worker?.terminate(); this.worker = null; }
-  revise(jobId: string, trackId: string) { if (this.activeTrack === `${jobId}:${trackId}`) this.stop(); }
+  stop() { this.pending = []; this.abort?.abort(); this.worker?.terminate(); this.worker = null; }
+  revise(jobId: string, trackId: string) {
+    this.pending = this.pending.filter(item => item.jobId !== jobId || item.trackId !== trackId);
+    if (this.activeTrack === `${jobId}:${trackId}`) { this.abort?.abort(); this.worker?.terminate(); this.worker = null; }
+  }
   async run(jobId: string, trackId?: string) {
-    if (this.abort) return;
+    if (this.abort) {
+      if (trackId && this.activeTrack !== `${jobId}:${trackId}` && !this.pending.some(item => item.jobId === jobId && item.trackId === trackId)) this.pending.push({ jobId, trackId });
+      return;
+    }
     const controller = new AbortController(); this.abort = controller;
     this.activeTrack = trackId ? `${jobId}:${trackId}` : "";
     const signal = controller.signal;
@@ -107,6 +114,8 @@ export class AsteroidPixels {
       this.changed(signal.aborted ? { busy: false, message: 'Stopped on this device' } : { busy: false, message: '', error: apiErrorMessage(error, 'Device analysis failed. Retry this field.') });
     } finally {
       this.worker?.terminate(); this.worker = null; unwatch?.(); release?.(); this.abort = null; this.activeTrack = "";
+      const next = this.pending.shift();
+      if (next) void this.run(next.jobId, next.trackId);
     }
   }
 }

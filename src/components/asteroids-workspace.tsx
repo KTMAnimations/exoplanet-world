@@ -62,7 +62,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     if (job && track) orbitQueue.current?.update(job, track, review);
     setJob(current => current?.id === job?.id && current?.result ? { ...current, result: { ...current.result, tracks: current.result.tracks.map(t => t.id === id ? { ...t, review } : t) } } : current);
     void refresh().then(() => {
-      if (review.decision === "keep" && job?.execution === "browser") void pixelQueue.current?.run(job.id, id);
+      if (review.decision === "keep" && job?.execution === "browser" && track?.followup?.state !== "ready") void pixelQueue.current?.run(job.id, id);
     }).catch(() => {});
   };
   const chooser = useRef<HTMLDetailsElement>(null);
