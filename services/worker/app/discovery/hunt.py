@@ -1207,7 +1207,7 @@ def listing(owner, campaign='systems', review='open', hidden=False, after=None, 
     selected = [_public(row, chosen.get(row[0])) for row in rows
                 if (review == 'open' and row[0] not in chosen) or (wanted and chosen.get(row[0], (None,))[0] == wanted)]
     start = (number - 1) * PAGE_SIZE
-    return {'items': selected[start:start + PAGE_SIZE], 'page': number, 'has_more': len(selected) > start + PAGE_SIZE}
+    return {'items': selected[start:start + PAGE_SIZE], 'page': number, 'has_more': len(selected) > start + PAGE_SIZE, 'total': len(selected)}
 
 
 def detail(owner, identifier):

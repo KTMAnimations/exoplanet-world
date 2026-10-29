@@ -214,7 +214,7 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
         return execute(lambda: review_curve.survey(manager, owner, job_id, rank))
 
     @api.get("/survey")
-    def survey_status(owner: UUID, page: int = Query(default=1, ge=1, le=100000), view: Literal["all", "review", "shortlist", "incomplete", "screened", "reported"] = "all"):
+    def survey_status(owner: UUID, page: int = Query(default=1, ge=1, le=100000), view: Literal["all", "review", "pending", "shortlist", "incomplete", "screened", "reported"] = "all"):
         from .survey import status, activity
         with manager.lock:
             state = status(owner, page, view)

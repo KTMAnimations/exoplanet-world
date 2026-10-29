@@ -448,7 +448,7 @@ def entry_page(owner, page=1, view='all'):
             SELECT e.* FROM entries e WHERE (e.shared=1 OR e.owner=?)
             AND NOT(e.shared=0 AND EXISTS(SELECT 1 FROM entries x WHERE x.shared=1 AND x.job=reused(e.job)))
           ), assessed AS (
-            SELECT s.path, CASE COALESCE(r.disposition,s.base_review)
+            SELECT s.path, COALESCE(r.disposition,s.base_review,'unreviewed') AS disposition, CASE COALESCE(r.disposition,s.base_review)
               WHEN 'follow-up' THEN 'shortlist' WHEN 'rejected' THEN 'screened' WHEN 'known' THEN 'reported'
               ELSE s.base_group END AS grp,
               CASE WHEN r.disposition='follow-up' THEN 1 WHEN r.disposition IN ('rejected','known') THEN 0
@@ -471,11 +471,17 @@ def entry_page(owner, page=1, view='all'):
             metrics = dict(summary) | {'counts':counts,'monitoring_count':monitoring,'matching_by_view':matching}
             db.execute('INSERT OR REPLACE INTO summaries VALUES(?,?)',(str(owner),json.dumps(metrics)))
         where, extra = '', ()
-        if view == 'review': where = ' WHERE EXISTS(SELECT 1 FROM assessed a WHERE a.path=visible.path AND a.monitoring=1)'
+        if view == 'pending': where = " WHERE EXISTS(SELECT 1 FROM assessed a WHERE a.path=visible.path AND a.grp='shortlist' AND a.disposition='unreviewed')"
+        elif view == 'review': where = ' WHERE EXISTS(SELECT 1 FROM assessed a WHERE a.path=visible.path AND a.monitoring=1)'
         elif view != 'all': where = ' WHERE EXISTS(SELECT 1 FROM assessed a WHERE a.path=visible.path AND a.grp=?)'; extra = (view,)
         matching = metrics['matching_by_view'].get(view,0)
+        pending = {}
+        if view == 'pending':
+            # Filter before pagination: kept signals never hide later unreviewed work.
+            matching = db.execute(cte+'SELECT COUNT(*) FROM visible'+where,params).fetchone()[0]
+            pending['pending_count'] = db.execute(cte+"SELECT COUNT(*) FROM assessed WHERE grp='shortlist' AND disposition='unreviewed'",params).fetchone()[0]
         paths = [Path(r[0]) for r in db.execute(cte + 'SELECT path FROM visible' + where + ' ORDER BY updated DESC,path LIMIT 30 OFFSET ?', params + extra + (max(0, page-1)*30,))]
-        return {k:v for k,v in metrics.items() if k!='matching_by_view'} | {'matching':matching,'paths':paths}
+        return {k:v for k,v in metrics.items() if k!='matching_by_view'} | {'matching':matching,'paths':paths} | pending
 
 
 def sync_files(folder):

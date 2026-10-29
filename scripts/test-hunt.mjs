@@ -69,8 +69,9 @@ test("the dip list shows campaigns, progress, one row per group and Start review
     dip("a", { grouped: "train", members: 5, period_days: 225.103, group_id: "g" }), dip("b", { category: 3, flags: ["one-sided", "near-gap"] }),
     dip("c", { decision: { decision: "keep", reason: null, updated_at: 1 } }),
   ] })));
-  assert.match(html, /Known systems<span class="count">8<\/span>/);
-  assert.match(html, /Eclipsing binaries<span class="count">6<\/span>/);
+  assert.match(html, /<label class="filter">Stars<select><option value="systems" selected="">Known systems<\/option><option value="binaries">Eclipsing binaries<\/option>/);
+  assert.match(html, /<label class="filter">Decisions<select>/);
+  assert.doesNotMatch(html, /aria-pressed/);
   assert.match(html, /12 of 8,461 stars searched · searching TIC 123\./);
   assert.match(html, /5 dips every 225\.1030 d/);
   assert.match(html, /Flagged dip<small>Baseline on one side only · Near a data gap<\/small>/);

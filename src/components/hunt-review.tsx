@@ -21,10 +21,10 @@ const campaigns: HuntCampaign[] = ["systems", "binaries"];
 const reasons = Object.entries(huntReasons);
 const flagText = (flags: string[]) => flags.map(flag => huntFlags[flag] ?? flag).join(" · ");
 
-export function Hunt() {
+export function Hunt({ initialReview = "open" }: { initialReview?: Review } = {}) {
   const [status, setStatus] = useState<HuntStatus | null>(null);
   const [campaign, setCampaign] = useState<HuntCampaign>("systems");
-  const [review, setReview] = useState<Review>("open");
+  const [review, setReview] = useState<Review>(initialReview);
   const [hidden, setHidden] = useState(false);
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<HuntDip[] | null>(null);
@@ -62,7 +62,7 @@ export function Hunt() {
     } catch (reason) { setError(errorText(reason)); } finally { setBusy(null); }
   };
   const choose = (next: () => void) => { next(); setPage(1); setItems(null); };
-  if (reviewing != null && items) return <HuntReview initial={items} start={reviewing} hasMore={hasMore} campaign={campaign} hidden={hidden}
+  if (reviewing != null && items) return <HuntReview initial={items} start={reviewing} hasMore={review === "open" && hasMore} campaign={campaign} hidden={hidden}
     onExit={() => { setReviewing(null); setItems(null); void loadPage(); void loadStatus(); }} />;
   return <HuntView status={status} campaign={campaign} review={review} hidden={hidden} items={items} hasMore={hasMore} page={page} error={error} busy={busy}
     onCampaign={value => choose(() => setCampaign(value))} onReview={value => choose(() => setReview(value))} onHidden={value => choose(() => setHidden(value))}
@@ -82,9 +82,8 @@ export function HuntView({ status, campaign, review, hidden, items, hasMore, pag
   return <>
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
     <div className={`${styles.toolbar} ${local.filters}`}>
-      <div className={styles.tabs} aria-label="Stars searched">{campaigns.map(value => <button key={value} aria-pressed={campaign === value} onClick={() => onCampaign(value)}>
-        {status?.campaigns[value].label ?? (value === "systems" ? "Known systems" : "Eclipsing binaries")}{status && <span className={styles.count}>{status.campaigns[value].review.toLocaleString()}</span>}</button>)}</div>
-      <div className={styles.tabs} aria-label="Review state">{reviews.map(([value, label]) => <button key={value} aria-pressed={review === value} onClick={() => onReview(value)}>{label}</button>)}</div>
+      <label className={styles.filter}>Stars<select value={campaign} onChange={event => onCampaign(event.target.value as HuntCampaign)}>{campaigns.map(value => <option key={value} value={value}>{status?.campaigns[value].label ?? (value === "systems" ? "Known systems" : "Eclipsing binaries")}</option>)}</select></label>
+      <label className={styles.filter}>Decisions<select value={review} onChange={event => onReview(event.target.value as Review)}>{reviews.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <label className={local.toggle}><input type="checkbox" checked={hidden} onChange={event => onHidden(event.target.checked)} /> Hidden</label>
       {review === "open" && !!items?.length && <button className={`primary-button ${local.start}`} onClick={() => onStart(0)}><Play size={14} /> Start review</button>}
     </div>
@@ -92,7 +91,7 @@ export function HuntView({ status, campaign, review, hidden, items, hasMore, pag
     {!items ? <p className={styles.empty}><LoaderCircle size={18} className="spin" /></p> : !items.length ? <p className={styles.empty}>{review === "open" ? "None yet." : "None."}</p> :
       <div className={styles.tableScroll}><table className={`${styles.table} ${local.queue}`}><thead><tr><th>Dip</th><th>Depth</th><th>Duration</th><th>Notes</th><th /></tr></thead>
         <tbody>{items.map((item, index) => <tr key={item.id}>
-          <td>{review === "open" ? <button className={local.name} onClick={() => onStart(index)}>{dipName(item)}</button> : <strong>{dipName(item)}</strong>}<small>SNR {item.snr.toFixed(1)}{item.tmag != null ? ` · T ${item.tmag.toFixed(1)}` : ""}</small></td>
+          <td><button className={local.name} onClick={() => onStart(index)}>{dipName(item)}</button><small>SNR {item.snr.toFixed(1)}{item.tmag != null ? ` · T ${item.tmag.toFixed(1)}` : ""}</small></td>
           <td data-label="Depth">{secondLookDepth(item.depth_ppm)}</td>
           <td data-label="Duration">{item.duration_hours} h</td>
           <td className={local.tags}>{huntKind(item)}{item.flags.length > 0 && <small>{flagText(item.flags)}</small>}</td>
@@ -108,8 +107,9 @@ export function HuntView({ status, campaign, review, hidden, items, hasMore, pag
 }
 
 /** One dip per screen; the cursor fetches more without skipping any. */
-export function HuntReview({ initial, start, hasMore, campaign, hidden, onExit }: {
-  initial: HuntDip[]; start: number; hasMore: boolean; campaign: HuntCampaign; hidden: boolean; onExit: () => void;
+export function HuntReview({ initial, start, hasMore, campaign, hidden, onExit, onComplete, onDecision, onPrevious }: {
+  initial: HuntDip[]; start: number; hasMore: boolean; campaign: HuntCampaign; hidden: boolean; onExit: () => void; onComplete?: () => void;
+  onDecision?: (dip: HuntDip) => void; onPrevious?: () => void;
 }) {
   const [guideOpen, toggleGuide] = useFieldGuide();
   const [queue, setQueue] = useState(initial);
@@ -124,6 +124,7 @@ export function HuntReview({ initial, start, hasMore, campaign, hidden, onExit }
   useEffect(() => { known.current = details; }, [details]);
   const current = queue[index] ?? null;
   const following = queue[index + 1] ?? null;
+  useEffect(() => { if (!current && !more && !busy) onComplete?.(); }, [current, more, busy, onComplete]);
   useEffect(() => { rememberReview(current?.id ?? null); }, [current?.id]);
   useEffect(() => () => rememberReview(null), []);
   useEffect(() => {
@@ -151,10 +152,11 @@ export function HuntReview({ initial, start, hasMore, campaign, hidden, onExit }
       const updated = await api<HuntDetail>(`hunt/dips/${current.id}`, "POST", { action, ...(reason ? { reason } : {}) });
       setQueue(list => list.map(item => item.id === updated.id ? { ...item, decision: updated.decision } : item));
       setDetails(all => ({ ...all, [updated.id]: updated }));
+      onDecision?.(updated);
       if (action !== "reset") setIndex(position => position + 1);
     } catch (reason) { setError(errorText(reason)); } finally { setBusy(false); }
-  }, [current, busy]);
-  const step = useCallback((delta: number) => { setDismissing(false); setIndex(position => Math.max(0, Math.min(queue.length, position + delta))); }, [queue.length]);
+  }, [current, busy, onDecision]);
+  const step = useCallback((delta: number) => { setDismissing(false); if (delta < 0 && index === 0 && onPrevious) onPrevious(); else setIndex(position => Math.max(0, Math.min(queue.length, position + delta))); }, [queue.length, index, onPrevious]);
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || busy) return;  // keys wait for a saving decision
@@ -177,12 +179,12 @@ export function HuntReview({ initial, start, hasMore, campaign, hidden, onExit }
     <div className={local.reviewHead}>
       <button className="text-button" onClick={onExit}><ArrowLeft size={14} /> List</button>
       {!guideOpen && <FieldGuideButton open={false} onToggle={toggleGuide} />}
-      <span>{Math.min(index + 1, queue.length)} of {queue.length}{more ? "+" : ""}</span>
+      {!onComplete && <span>{Math.min(index + 1, queue.length)} of {queue.length}{more ? "+" : ""}</span>}
     </div>
     <div className={guideOpen ? local.withGuide : undefined}>
       <div className={local.reviewBody}>
         {error && <p className={styles.error} role="alert">{error}</p>}
-        {current ? <DipReview dip={current} detail={detail} busy={busy} dismissing={dismissing} first={index === 0}
+        {current ? <DipReview dip={current} detail={detail} busy={busy} dismissing={dismissing} first={index === 0 && !onPrevious}
           onDecide={(action, reason) => void decide(action, reason)} onDismissing={setDismissing} onStep={step} />
           : <p className={styles.empty}>{more ? <LoaderCircle size={18} className="spin" /> : <>All dips here are reviewed. <button className="text-button" onClick={onExit}>Back to list</button></>}</p>}
       </div>
