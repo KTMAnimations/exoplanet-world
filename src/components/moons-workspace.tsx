@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { PrivateWorkspaceLock } from "./private-workspace-access";
 import { useParams } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronLeft, ChevronRight, Download, LoaderCircle, Pause, Play, Search } from "lucide-react";
@@ -286,7 +287,7 @@ export function MoonsWorkspace({ userId, onSignIn }: { userId?: string; onSignIn
   const { target, run } = useParams<{ target?: string; run?: string }>();
   const survey = useData<MoonsSummary>("/api/moons/summary");
   return <div className={`product-page page-enter ${styles.page}`}>
-    <header className={styles.pageHead}><div><h1>Exomoons</h1><p>Search TESS transits for exomoons.</p></div></header>
+    <header className={styles.pageHead}><div><h1>Exomoons</h1><p>Search TESS transits for exomoons.</p></div><PrivateWorkspaceLock /></header>
     <Contribution userId={userId} onSignIn={onSignIn} />
     <ErrorNote error={survey.error} retry={survey.refresh} />
     <div className={styles.surveyStats} aria-label="Live survey totals"><div><strong>{survey.data ? survey.data.targets.toLocaleString() : "—"}</strong><span>transiting planets</span></div><div><strong>{survey.data ? survey.data.completed_contributions.toLocaleString() : "—"}</strong><span>completed tasks</span></div><div><strong>{survey.data ? survey.data.contributors_online.toLocaleString() : "—"}</strong><span>computers active</span></div><div><strong>{survey.data ? moonBytes(survey.data.storage.stored_bytes + survey.data.storage.reserved_bytes) : "—"}</strong><span>cache · {survey.data ? moonBytes(survey.data.storage.limit_bytes) : "bounded"} limit</span></div></div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight, LoaderCircle, LockKeyhole } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
@@ -58,6 +58,14 @@ export function usePrivateWorkspaceAccess() {
   return { unlocked, signedIn, checking, busy, error, unlock, lock };
 }
 
+const WorkspaceAccessContext = createContext<ReturnType<typeof usePrivateWorkspaceAccess> | null>(null);
+
+export function PrivateWorkspaceLock() {
+  const access = useContext(WorkspaceAccessContext);
+  if (!access) return null;
+  return <div className={styles.lockControl}><button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock</button>{access.error && <p className={styles.error} role="alert">{access.error}</p>}</div>;
+}
+
 export function PrivateWorkspace({ title, userId, onSignIn, children }: {
   title: string;
   userId?: string;
@@ -69,11 +77,7 @@ export function PrivateWorkspace({ title, userId, onSignIn, children }: {
     <header className="page-head"><h1>{title}</h1></header>
     <PrivateWorkspacePrompt access={access} title={title} onSignIn={onSignIn} />
   </div>;
-  return <>
-    <div className={styles.toolbar}><button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock</button></div>
-    {access.error && <p className={styles.error} role="alert">{access.error}</p>}
-    {children}
-  </>;
+  return <WorkspaceAccessContext.Provider value={access}>{children}</WorkspaceAccessContext.Provider>;
 }
 
 export function PrivateWorkspacePrompt({ access, title, onSignIn }: {
