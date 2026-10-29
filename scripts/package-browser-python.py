@@ -164,7 +164,12 @@ for name in ("licenses/exoplanet-world/LICENSE", "licenses/exoplanet-world/THIRD
     moons_files[name] = files[name]
 asteroid_source = (ROOT / "services/worker/app/asteroids/orbits.py").read_bytes()
 asteroid_destination = destination.with_name("asteroids-python.zip")
-write_bundle(asteroid_destination, {"asteroid_orbits.py": asteroid_source, "LICENSE": (ROOT / "LICENSE").read_bytes()})
+asteroid_files = {"asteroid_orbits.py": asteroid_source, "LICENSE": (ROOT / "LICENSE").read_bytes(), "app/__init__.py": b""}
+for name in ("__init__.py", "archive.py", "fields.py", "storage.py", "pixels.py", "known.py", "linker.py", "images.py", "browser_pixels.py"):
+    asteroid_files[f"app/asteroids/{name}"] = (ROOT / "services/worker/app/asteroids" / name).read_bytes()
+for name in ("__init__.py", "storage.py"):
+    asteroid_files[f"app/rubin/{name}"] = (ROOT / "services/worker/app/rubin" / name).read_bytes()
+write_bundle(asteroid_destination, asteroid_files)
 moons_destination = destination.with_name("moons-python.zip")
 write_bundle(moons_destination, moons_files)
 (destination.parent / "runtime.json").write_text(json.dumps({

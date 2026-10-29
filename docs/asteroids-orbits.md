@@ -10,9 +10,11 @@ or AAVSO. Revising Yes to another decision removes the local result and cancels
 pending computation. Back still permits a revision of the saved classification.
 
 The image search produces **same-night tracklets**. A Yes runs the local geometry
-check and queues a bounded archive search on the eight adjacent nights (±1–4 days).
-The server retrieves pixels around linear extrapolations and returns separate,
-catalog-unmatched tracklet hypotheses. It never asserts that these are one object.
+check and requests a bounded archive search on the eight adjacent nights (±1–4 days).
+The server retrieves pixels around linear extrapolations; the browser measures and
+links each night independently into catalog-unmatched hypotheses. Neither stage
+asserts that these are one object. Image and orbit computation stop when the
+workspace closes; the saved follow-up can resume on a device.
 When those searches finish, the device tests every combination (at most 32),
 requires four night groups and a withheld final night, and reports elements only
 if exactly one association passes. Missing coverage, too many hypotheses, an

@@ -1,6 +1,6 @@
 # Asteroid discovery feed
 
-The tab starts one persistent, account-scoped **Discovery search**, selected from
+The tab keeps one persistent, account-scoped **Discovery search**, selected from
 ordinary public DECam exposure metadata in NOIRLab's archive. This replaces the
 old default of one manually chosen six-arcminute field. These are archival images,
 not necessarily recently taken or previously unexamined. Only a moving track with
@@ -15,10 +15,12 @@ requires at least four same-filter visits within two hours, and ranks repeated
 pointings by opposition geometry and ecliptic latitude. It selects detector centers
 from science-image footprints. No asteroid detection list supplies targets.
 Independent inventory cursors prevent an older VR observation from skipping years
-of ordinary exposures. A plan contains up to 72 fields, processed six at a time
-with observation jobs taking priority. A buffer of 12 unreviewed candidates pauses
-refilling; reviewing it resumes the search. Search more fields advances the saved
-plan or requests older exposure metadata. Unavailable fields and unresolved catalog
+of ordinary exposures. A plan contains up to 72 fields. **Load a field** retrieves one bounded sequence;
+a dedicated browser worker validates WCS/masks, measures sources, removes stationary
+stars, links motion and renders frames. No pixel analysis starts just by opening
+the tab. Loading another field advances the saved plan or requests older exposure
+metadata. A closed or locked workspace terminates local computation. A prepared
+field can be retried from checksum-verified cached source bytes. Unavailable fields and unresolved catalog
 checks are counted explicitly, rather than presented as searched blank sky.
 
 The source loader pairs each standard numbered reduction with its exact detector
@@ -28,6 +30,13 @@ exact WCS and mask coverage checks remain mandatory. The selected two-hour windo
 is saved with each field. Source URLs, original-byte checksums, selection receipts,
 calibration exclusions, failed exposures and algorithm hashes remain exportable.
 
+The server prepares archive metadata and compressed source bytes, proxies public
+catalog queries, validates result shape/source versions/times/bounds, and saves
+evidence and reviews. It independently repeats the inexpensive catalog comparison;
+it does not repeat pixel detection, registration, linking, rendering or orbit fits.
+Client measurements are explicitly marked as device-computed and not independently
+replicated. They are not automatically eligible for scientific submission.
+
 Only completed fields are published. Their real image frames exist before candidates
 appear. The browser preloads every frame before autoplay and classification, then
 advances after a successful attributed save. Back and Undo preserve review history.
@@ -36,15 +45,21 @@ later custom-field selection. Empty searches have an action, not a 0/0 viewer.
 
 FITS cutouts remain losslessly compressed and checksum verified; small PNGs serve
 the UI. Restart checkpoints avoid downloading or counting a completed field twice.
-The per-search 2 GiB evidence limit and free-disk guard remain in force. Reaching
+The browser reuses the pinned Photutils wheel and NumPy/SciPy/Astropy runtime
+already shipped for photometry. Public source images use a checksum-verified device cache capped at 32 files /
+160 MiB, so retries can reuse downloaded FITS. Input transfer is capped at 160 MiB per field;
+a single computation runs at a time and yields to foreground observation work.
+The per-search 2 GiB server evidence limit and free-disk guard remain in force. Reaching
 that limit stops ingestion without deleting evidence. This is a bounded archive
 search, not an unlimited real-time survey. Rubin ingestion is not added by this
 change.
 
 ## Yes and orbit estimates
 
-Yes saves the authenticated account's AAVSO observer code and queues adjacent-night
-pixel searches. Separate tracklet hypotheses are evaluated on the device using the
+Yes saves the authenticated account's AAVSO observer code and requests adjacent-night
+pixel searches on that device. Archive retrieval remains on the server; each night's
+image analysis runs locally. Missing coverage is recorded, never scored as a blank
+negative field. Separate tracklet hypotheses are evaluated on the device using the
 corrected Gauss solver. Four night groups, a unique successful association and a
 withheld-night prediction check are required before displaying elements. See
 [local orbit estimates](asteroids-orbits.md) for uncertainty, coverage and model
@@ -55,9 +70,16 @@ observatory code or an automatic discovery credit.
 
 The release is checked with native archive/queue/science tests, JavaScript state
 checks, actual browser-WASM parity against 16 frozen numerical controls, and
-isolated browser tests for empty-to-search-to-review transitions, loading errors,
+isolated browser tests for user-requested real-pixel analysis, persistence, loading errors,
 autoplay, Next, revisions, account attribution and narrow screens. UI fixtures are
-explicit controls and are never uploaded as discoveries.
+explicit controls and are never uploaded as discoveries. The actual browser pixel
+worker was replayed on five real DECam exposures: it matched the independent native
+entry point's 53 moving-source detections and two tracklets, with a maximum
+native/browser position difference below 0.001 arcseconds (the measured difference
+was approximately 1.6e-12 arcseconds). These tracklets have ambiguous catalog
+matches and remain excluded. The integration test disables the server detector
+and verifies successful browser computation and result saving. This parity test
+is numerical reproducibility, not an independent astrometric calibration.
 
 The detector now uses a 5-sigma source threshold and minimum S/N 7, retaining the
 same masking, registration, four-exposure, motion and catalog gates. The frozen

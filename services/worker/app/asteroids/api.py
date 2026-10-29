@@ -25,6 +25,7 @@ class Create(Strict):
     dataset: str | None = Field(default=None, min_length=1, max_length=90, pattern=r"^[A-Za-z0-9_-]+$")
     search: Search | None = None
     survey: Literal[True] | None = None
+    execution: Literal['server','browser'] = 'browser'
 
     @model_validator(mode="after")
     def one_source(self):
@@ -34,11 +35,24 @@ class Create(Strict):
 
 
 class Action(Strict):
-    action: Literal["cancel", "retry", "continue"]
+    action: Literal["cancel", "retry", "continue", "load", "skip"]
+    reason: str | None = Field(default=None,max_length=500)
 
 
 class FollowupAction(Strict):
-    action: Literal['retry', 'cancel']
+    action: Literal['retry', 'cancel', 'load']
+
+
+class DeviceResult(Strict):
+    packet_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
+    result: dict
+    images: dict = Field(default_factory=dict)
+
+
+class DeviceFailure(Strict):
+    packet_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
+    message: str = Field(max_length=500)
+    field_manifest: dict
 
 
 class Review(Strict):
@@ -73,7 +87,7 @@ def router(manager, authorize):
 
     @api.post("/jobs")
     def create(owner: UUID, request: Create):
-        return call(lambda: manager.create(str(owner), request.dataset, search=request.search.model_dump() if request.search else None, survey=bool(request.survey)))
+        return call(lambda: manager.create(str(owner), request.dataset, search=request.search.model_dump() if request.search else None, survey=bool(request.survey), execution=request.execution))
 
     @api.get("/jobs/{job}")
     def get(owner: UUID, job: UUID):
@@ -81,7 +95,7 @@ def router(manager, authorize):
 
     @api.post("/jobs/{job}")
     def action(owner: UUID, job: UUID, request: Action):
-        return call(lambda: manager.action(str(owner), str(job), request.action))
+        return call(lambda: manager.action(str(owner), str(job), request.action,request.reason))
 
     @api.delete("/jobs/{job}")
     def delete(owner: UUID, job: UUID):
@@ -116,5 +130,33 @@ def router(manager, authorize):
         record = call(lambda: manager.export(str(owner), str(job)))
         return JSONResponse(record, headers={"Content-Disposition": f'attachment; filename="asteroids-{job}.json"',
             "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+    @api.get('/jobs/{job}/device/{identity}/files/{slot}')
+    def device_file(owner: UUID, job: UUID, identity: str, slot: int):
+        from .device import asset
+        path = call(lambda: asset(manager.directory(str(owner),str(job)),identity,slot))
+        return FileResponse(path,media_type='application/gzip',headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
+
+    @api.get('/jobs/{job}/device/{identity}/known/{row}')
+    def device_known(owner: UUID, job: UUID, identity: str, row: int):
+        from .device import catalog
+        return call(lambda: catalog(manager.directory(str(owner),str(job)),identity,row))
+
+    @api.post('/jobs/{job}/device/{identity}/result')
+    def device_result(owner: UUID, job: UUID, identity: str, request: DeviceResult):
+        from .device import commit
+        with manager.lock:
+            call(lambda: commit(manager,manager.directory(str(owner),str(job)),identity,request.model_dump()))
+            return manager.get(str(owner),str(job))
+
+    @api.post('/jobs/{job}/device/{identity}/failure')
+    def device_failure(owner: UUID, job: UUID, identity: str, request: DeviceFailure):
+        from .device import packet
+        from ..rubin.storage import atomic_json, now
+        path = manager.directory(str(owner),str(job))
+        work = call(lambda: packet(path,identity))
+        if work['sha256'] != request.packet_sha256: raise HTTPException(422,detail='Source field changed')
+        atomic_json(path/'device'/identity/'failure.json',{**request.model_dump(),'execution':'browser','saved_at':now()})
+        return {'saved':True}
 
     return api

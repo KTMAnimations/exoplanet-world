@@ -19,3 +19,9 @@ services/worker/tests/fixtures/leo-publication/*.txt -whitespace
 # Frozen asteroid orbit controls and receipts are tests, not runtime inputs.
 services/worker/tests/fixtures/asteroid-orbits export-ignore
 docs/asteroids-*.json export-ignore
+# Offline asteroid benchmark programs and test fixtures remain in Git.
+scripts/benchmark-asteroid*.py export-ignore
+services/worker/tests/fixtures/* export-ignore
+# The native release audit reads these public inventory snapshots.
+services/worker/tests/fixtures/lco-equipment-inventory.json -export-ignore
+services/worker/tests/fixtures/lco-filter-inventory.json -export-ignore

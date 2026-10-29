@@ -56,7 +56,9 @@ class AsteroidManager:
             result = {**result, "tracks": [{**t, "review": reviews.get(t["id"]),
                 "images": self._image_state(path / t["id"]),
                 "followup": read_json(path / t["id"] / "followup.json")} for t in result["tracks"]]}
-        return {**record, "result": result, "field_manifest": read_json(path / "field-manifest.json")}
+        work = read_json(path/'device-work.json') if record.get('execution') == 'browser' else None
+        return {**record, "result": result, "field_manifest": read_json(path / "field-manifest.json"),
+                "device_work": work if work and not work.get('committed') and not work.get('superseded') else None}
 
     @staticmethod
     def _image_state(path):
@@ -65,13 +67,17 @@ class AsteroidManager:
             return {"state": "not_loaded"}
         return state
 
-    def create(self, owner, dataset=None, *, search=None, survey=False):
+    def create(self, owner, dataset=None, *, search=None, survey=False, execution="server"):
         with self.lock:
             if not self.thread or not self.thread.is_alive():
                 raise ArchiveError("The asteroid worker is starting; retry in a moment")
             if survey:
                 previous = next((j for j in self.jobs(owner) if j.get('survey')), None)
-                if previous: return previous
+                if previous:
+                    if execution == 'browser':
+                        from .device import migrate
+                        migrate(self,self.directory(owner,previous['id']))
+                    return self.get(owner,previous['id'])
                 dataset = 'blind-archive-survey'
             elif search is not None:
                 from .fields import validate
@@ -81,7 +87,11 @@ class AsteroidManager:
                 raise ArchiveError("Choose a sequence from the archive list")
             existing = self.jobs(owner)
             if any(j["dataset"] == dataset and j["state"] != "failed" for j in existing):
-                return next(j for j in existing if j["dataset"] == dataset and j["state"] != "failed")
+                previous = next(j for j in existing if j["dataset"] == dataset and j["state"] != "failed")
+                if execution == 'browser' and previous.get('mode') == 'images':
+                    from .device import migrate
+                    migrate(self,self.directory(owner,previous['id']))
+                return self.get(owner,previous['id'])
             if len(existing) >= 10:
                 raise ArchiveError("Keep at most ten sequences in this workspace; export and remove an older sequence first")
             pending = [p for p in self.root.glob("*/*/job.json") if read_json(p)["state"] in {"queued", "running"}]
@@ -96,17 +106,26 @@ class AsteroidManager:
             if survey:
                 record.update(mode='images', survey={'cursor': 0, 'searched': 0, 'failed': 0, 'known': 0,
                     'unchecked': 0, 'duplicates': 0, 'total': None, 'batch': 0}, message='Finding repeated public exposures')
+            if record.get('mode') == 'images': record['execution'] = execution
+            if execution == 'browser' and record.get('mode') == 'images':
+                record.update(execution='browser',state='ready',message='Load a field to analyze on this device')
             atomic_json(self.directory(owner, job) / "job.json", record)
             return record
 
     def _update(self, path, **values):
         atomic_json(path / "job.json", {**read_json(path / "job.json"), **values, "updated_at": now()})
 
-    def action(self, owner, job, action):
+    def action(self, owner, job, action, reason=None):
         with self.lock:
             record = self.get(owner, job)
             path = self.directory(owner, job)
-            if action == 'continue':
+            if action == 'load':
+                from .device import request
+                request(self,path)
+            elif action == 'skip':
+                from .device import skip
+                skip(self,path,reason)
+            elif action == 'continue':
                 if not record.get('survey') or record['state'] in {'running','queued'}:
                     raise ArchiveError('Only a completed or stopped archive search can continue')
                 self._update(path, state='queued', message='Searching more archive fields')
@@ -147,7 +166,7 @@ class AsteroidManager:
                     from .survey import followup_fields
                     try:
                         fields = followup_fields(candidate)
-                        atomic_json(followup, {'state': 'queued', 'fields': fields, 'cursor': 0, 'groups': [], 'failures': [],
+                        atomic_json(followup, {'state': 'pending' if read_json(path.parent/'job.json').get('execution') == 'browser' else 'queued', 'fields': fields, 'cursor': 0, 'groups': [], 'failures': [],
                             'message': 'Searching additional nights', 'scope': 'Six-arcminute fields around linear extrapolations; incomplete sky coverage. Associations must pass the local orbit checks.'})
                     except (ArchiveError, KeyError, ValueError, IndexError, TypeError):
                         atomic_json(followup, {'state': 'failed', 'fields': [], 'cursor': 0, 'groups': [], 'failures': [],
@@ -155,7 +174,7 @@ class AsteroidManager:
             elif followup.exists():
                 atomic_json(followup, {**read_json(followup), 'state': 'cancelled', 'message': 'Classification revised'})
             record = read_json(path.parent/'job.json')
-            if record.get('survey') and record['state'] == 'ready':
+            if record.get('survey') and record['state'] == 'ready' and record.get('execution') != 'browser':
                 waiting = sum(reviews.get(t['id'], {}).get('decision', 'unreviewed') == 'unreviewed' for t in result['tracks'])
                 if waiting < 3 and record['survey']['cursor'] < (record['survey'].get('total') or 0):
                     self._update(path.parent, state='queued', message='Refilling the review queue')
@@ -194,6 +213,10 @@ class AsteroidManager:
                 self.lease.close(); self.lease = None
                 return
             for path in self.root.glob("*/*/job.json"):
+                record = read_json(path)
+                if record.get('mode') == 'images' and not record.get('execution'):
+                    from .device import migrate
+                    migrate(self,path.parent)
                 if read_json(path)["state"] == "running":
                     self._update(path.parent, state="queued", message="Resuming after worker restart")
             for path in self.root.glob("*/*/*/images.json"):
@@ -213,10 +236,11 @@ class AsteroidManager:
         if self.lease and (not self.thread or not self.thread.is_alive()):
             self.lease.close(); self.lease = None
 
-    def checkpoint(self, path):
+    def checkpoint(self, path, *, server_analysis=False):
+        if server_analysis and read_json(path/'job.json').get('execution') == 'browser': raise Cancelled()
         if self.stopping.is_set() or read_json(path / "job.json")["state"] == "cancelled":
             raise Cancelled()
-        while self.observations_busy():
+        while self.observations_busy() and read_json(path/"job.json").get("execution") != "browser":
             if self.stopping.wait(1):
                 raise Cancelled()
             if read_json(path / "job.json")["state"] == "cancelled":
@@ -228,20 +252,21 @@ class AsteroidManager:
     def _loop(self):
         while not self.stopping.wait(1):
             try:
-                if self.observations_busy():
-                    continue
                 jobs = sorted(self.root.glob("*/*/job.json"), key=lambda p: read_json(p)["created_at"])
+                waiting_for_cpu = self.observations_busy()
+                device_job = next((p.parent for p in jobs if (j := read_json(p)).get('execution') == 'browser' and j['state'] == 'queued'), None)
+                if waiting_for_cpu and not device_job: continue
                 # Accepted candidates get their follow-up before refilling an
                 # archive batch. Observation jobs retain priority over both.
-                followup = next((p for p in sorted(self.root.glob('*/*/*/followup.json')) if read_json(p).get('state') == 'queued'), None)
-                if followup:
+                followup = next((p for p in sorted(self.root.glob('*/*/*/followup.json')) if read_json(p).get('state') == 'queued' and read_json(p.parent.parent/'job.json').get('execution') != 'browser'), None)
+                if followup and not waiting_for_cpu:
                     with self.lock: self.active_paths.add(followup.parent.parent)
                     try: self._followup(followup)
                     finally:
                         with self.lock: self.active_paths.discard(followup.parent.parent)
                     continue
                 fair = sorted(jobs, key=lambda p: read_json(p).get('updated_at', read_json(p)['created_at']))
-                queued = next((p.parent for p in fair if read_json(p)["state"] == "queued"), None)
+                queued = device_job if waiting_for_cpu else next((p.parent for p in fair if read_json(p)["state"] == "queued"), None)
                 if queued:
                     with self.lock:
                         self.active_paths.add(queued)
@@ -284,6 +309,10 @@ class AsteroidManager:
             with self.lock:
                 self._update(path, state="running", message="Retrieving measured DECam positions")
             record = read_json(path / "job.json")
+            if record.get('execution') == 'browser':
+                from .device import prepare
+                prepare(self,path)
+                return
             if record.get('survey'):
                 self._survey(path)
                 return
@@ -349,7 +378,7 @@ class AsteroidManager:
         inventory = read_json(path/'search-plan.json')
         if not inventory:
             self._update(path, message='Finding repeated public exposures')
-            inventory = plan(path/'planning', lambda: self.checkpoint(path))
+            inventory = plan(path/'planning', lambda: self.checkpoint(path, server_analysis=True))
             atomic_json(path/'search-plan.json', inventory)
         record = read_json(path/'job.json'); status = record['survey']
         saved_result = read_json(path/'result.json')
@@ -357,7 +386,7 @@ class AsteroidManager:
             status = saved_result['survey_checkpoint']
         if status['cursor'] >= len(inventory['fields']):
             self._update(path, message='Finding more repeated exposures')
-            older = plan(path/'planning', lambda: self.checkpoint(path), before=inventory.get('inventory_cursor'))
+            older = plan(path/'planning', lambda: self.checkpoint(path, server_analysis=True), before=inventory.get('inventory_cursor'))
             existing = {(f['date'], f['ra'], f['dec']) for f in inventory['fields']}
             additions = [f for f in older['fields'] if (f['date'],f['ra'],f['dec']) not in existing]
             if not additions: raise ArchiveError('No additional archive fields were found in this inventory. Try a custom field.')
@@ -371,7 +400,7 @@ class AsteroidManager:
         result['source']['sha256'] = inventory['sha256']
         batch = 0
         while status['cursor'] < len(inventory['fields']) and batch < BATCH_FIELDS:
-            self.checkpoint(path)
+            self.checkpoint(path, server_analysis=True)
             reviews = read_json(path/'reviews.json', {})
             waiting = sum(reviews.get(t['id'], {}).get('decision', 'unreviewed') == 'unreviewed' for t in result['tracks'])
             if waiting >= REVIEW_BUFFER: break
@@ -381,7 +410,7 @@ class AsteroidManager:
             try:
                 measured = read_json(directory/'result.json')
                 if not measured:
-                    measured = run(field, directory, lambda: self.checkpoint(path),
+                    measured = run(field, directory, lambda: self.checkpoint(path, server_analysis=True),
                         lambda message: self._update(path, message=f'Field {index+1} / {len(inventory["fields"])} · {message}'))
                     atomic_json(directory/'result.json', measured)
                 new = 0
@@ -402,7 +431,7 @@ class AsteroidManager:
             # Publish only complete fields; every reviewable track has real images.
             atomic_json(path/'result.json', result)
             self._update(path, survey=status)
-        self.checkpoint(path)
+        self.checkpoint(path, server_analysis=True)
         reviews = read_json(path/'reviews.json', {})
         waiting = sum(reviews.get(t['id'], {}).get('decision', 'unreviewed') == 'unreviewed' for t in result['tracks'])
         continuing = waiting < REVIEW_BUFFER and status['cursor'] < len(inventory['fields'])
@@ -417,6 +446,10 @@ class AsteroidManager:
                 raise ArchiveError('An accepted candidate is required')
             path = self.directory(owner,job)/track/'followup.json'; state = read_json(path)
             if not state: raise ArchiveError('Additional-night search not found')
+            if action == 'load':
+                from .device import request
+                request(self,self.directory(owner,job),track)
+                return state
             if action == 'retry':
                 if state['state'] not in {'failed','cancelled'}: raise ArchiveError('Only a stopped or failed search can retry')
                 if not state.get('fields'): raise ArchiveError('No valid additional-night search positions are available')
@@ -429,7 +462,7 @@ class AsteroidManager:
         path, track_id = state_path.parent.parent, state_path.parent.name
         state = read_json(state_path)
         def checkpoint():
-            self.checkpoint(path)
+            self.checkpoint(path, server_analysis=True)
             if read_json(state_path).get('state') == 'cancelled' or read_json(path/'reviews.json', {}).get(track_id, {}).get('decision') != 'keep':
                 raise Cancelled()
         try:
@@ -458,6 +491,9 @@ class AsteroidManager:
     def export(self, owner, job):
         record = self.get(owner, job)
         path = self.directory(owner, job)
+        if record.get('execution') == 'browser':
+            record['device_packets'] = [read_json(p) for p in sorted((path/'device').glob('*/packet.json'))]
+            record['device_failures'] = [read_json(p) for p in sorted((path/'device').glob('*/failure.json'))]
         if record.get('survey'):
             record['search_plan'] = read_json(path/'search-plan.json')
             record['field_results'] = [read_json(p) for p in sorted((path/'fields').glob('*/result.json'))]

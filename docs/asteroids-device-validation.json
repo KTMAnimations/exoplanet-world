@@ -1,0 +1,23 @@
+{
+  "real_source_frames": 5,
+  "native_browser_agreement": true,
+  "detections": 53,
+  "tracks": 2,
+  "maximum_coordinate_difference_arcsec": 1.5987211554602254e-12,
+  "same_origin_get_only": true,
+  "source_hashes": {
+    "pixels.py": "6cfe11e1bfab0c54f918f6617cd6dbb70f1790f686a4e615b70378d6f4332dbb",
+    "fields.py": "ab0bfce5d7fc4e85be061a2cdba255075a43708fbc99e0148882ed061564211f",
+    "known.py": "187e44d99f0b42666d563141546cb10f734240a693dcf68f76cfd26ce7d06ff3",
+    "linker.py": "5b054223d6b27a482e9f252d40e05722b8b042ffa579c69fe43ba378b1a0d310"
+  },
+  "scope": "Numerical parity on five real DECam exposures; not independent astrometric calibration, discovery confirmation or survey completeness.",
+  "device_integration": {
+    "starts_only_on_request": true,
+    "real_source_files": 10,
+    "saved_device_results": 1,
+    "catalog_uncertain_excluded": true,
+    "no_server_detector_fixture": true,
+    "page_errors": []
+  }
+}

@@ -11,11 +11,11 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
     const user = await requireDiscovery("Asteroids");
     const endpoint = (await context.params).path.join("/");
     const allowed = request.method === "GET"
-      ? new RegExp(`^(catalog|jobs|jobs/${uuid}(/export|/tracks/${track}/frames/[0-9]{1,2})?)$`)
-      : request.method === "POST" ? new RegExp(`^jobs(/${uuid}(/tracks/${track}/(review|images|followup))?)?$`)
+      ? new RegExp(`^(catalog|jobs|jobs/${uuid}(/export|/tracks/${track}/frames/[0-9]{1,2}|/device/${track}/(files|known)/[0-9]{1,2})?)$`)
+      : request.method === "POST" ? new RegExp(`^jobs(/${uuid}(/tracks/${track}/(review|images|followup)|/device/${track}/(result|failure))?)?$`)
         : new RegExp(`^jobs/${uuid}$`);
     if (!allowed.test(endpoint)) return new Response("Not found.", { status: 404 });
-    let body = request.method === "POST" ? await discoveryBody(request, 4096) : undefined;
+    let body = request.method === "POST" ? await discoveryBody(request, endpoint.endsWith('/result') ? 24 * 1024 * 1024 : endpoint.endsWith('/failure') ? 256 * 1024 : 4096) : undefined;
     if (request.method === "POST" && endpoint.endsWith("/review")) {
       const code = user.observerCode?.trim().toUpperCase();
       if (!code || !/^[A-Z0-9]{1,10}$/.test(code)) {
@@ -29,7 +29,7 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
       method: request.method, headers: {
         Authorization: `Bearer ${process.env.EXOPLANET_WORLD_WORKER_TOKEN ?? process.env.EXORELAY_WORKER_TOKEN ?? ""}`,
         "Content-Type": "application/json",
-      }, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store", signal: AbortSignal.timeout(30_000),
+      }, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store", signal: AbortSignal.timeout(endpoint.includes('/device/') ? 120_000 : 30_000),
     });
     const headers = new Headers({ "Cache-Control": "private, no-store", "Content-Type": response.headers.get("Content-Type") ?? "application/json", "X-Content-Type-Options": "nosniff" });
     if (response.headers.has("Content-Disposition")) headers.set("Content-Disposition", response.headers.get("Content-Disposition")!);

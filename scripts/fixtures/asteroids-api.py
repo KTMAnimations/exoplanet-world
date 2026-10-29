@@ -17,6 +17,12 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"services/worker"))
 from app.asteroids.api import router
 from app.asteroids.manager import AsteroidManager
 
+if os.environ.get('EXOPLANET_ASTEROID_FIXTURE_FORBID_SERVER_PIXELS') == '1':
+    from app.asteroids import pixels
+    def forbidden_server_analysis(*args, **kwargs):
+        raise AssertionError('Device integration test attempted server pixel analysis')
+    pixels.run = forbidden_server_analysis
+
 manager=AsteroidManager(root=Path(os.environ["EXOPLANET_ASTEROID_FIXTURE_ROOT"]))
 
 @asynccontextmanager

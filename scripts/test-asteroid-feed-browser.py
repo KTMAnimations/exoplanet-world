@@ -38,7 +38,7 @@ async def main():
    if path=='/api/jobs':return await route.fulfill(json={'jobs':[]})
    if path=='/api/asteroids/jobs':
     if request.method=='POST':
-     assert request.post_data_json=={'survey':True};state['started']+=1;state['stage']='scanning'
+     assert request.post_data_json=={'survey':True,'execution':'browser'};state['started']+=1;state['stage']='scanning'
      return await route.fulfill(json={**job,'state':'queued','result':None,'message':'Finding repeated public exposures'})
     return await route.fulfill(json={'items':[] if state['started']==0 else [job]})
    if path=='/api/asteroids/jobs/'+job['id']:
@@ -47,7 +47,7 @@ async def main():
      return await route.fulfill(json={**job,'state':'queued','message':'Searching more archive fields','result':{**job['result'],'tracks':[]}})
     ready=state['stage'] in {'empty','candidates'}
     active=tracks if state['stage']=='candidates' else []
-    return await route.fulfill(json={**job,'state':'ready' if ready else 'running','message':'Searching field 1 / 12',
+    return await route.fulfill(json={**job,'survey':{**job['survey'],'cursor':1 if ready else 0,'searched':1 if ready else 0},'state':'ready' if ready else 'running','message':'Searching field 1 / 12',
       'result':{**job['result'],'tracks':active,'coordinate_frame':'ICRS','time_scale':'UTC','observatory':{'mpc_code':'W84'}}})
    if path.startswith('/api/asteroids/') and '/frames/' in path:
     response=await context.request.get(a.worker_url+'/asteroids/'+OWNER+'/'+path.removeprefix('/api/asteroids/'),headers=HEADERS)

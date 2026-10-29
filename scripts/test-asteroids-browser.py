@@ -64,8 +64,10 @@ async def main():
                     body = json.dumps({**json.loads(body), 'observer_code': 'TEST', 'reviewer_id': OWNER})
                 response = await context.request.fetch(worker + '/' + path.removeprefix('/api/asteroids/'), method=route.request.method, headers=HEADERS, data=body, timeout=90000)
                 if route.request.method == 'GET' and path.endswith('/jobs'):
+                    # This legacy review fixture bypasses default-queue migration; the separate
+                    # device integration test exercises the new computation path.
                     # Include an old catalog job to prove it is excluded by the UI.
-                    return await route.fulfill(json={'items': [{**reference, 'mode': 'images', 'survey': survey, 'search': {'date': '2016-05-04', 'ra': 205.18, 'dec': -12.92, 'width_arcmin': 6}}, {**reference, 'id': '11111111-1111-4111-8111-111111111111'}]})
+                    return await route.fulfill(json={'items': [{**reference, 'execution': 'browser', 'mode': 'images', 'survey': survey, 'search': {'date': '2016-05-04', 'ra': 205.18, 'dec': -12.92, 'width_arcmin': 6}}, {**reference, 'id': '11111111-1111-4111-8111-111111111111'}]})
                 if route.request.method == 'GET' and path.endswith('/jobs/' + reference['id']):
                     data = await response.json()
                     data.update(mode='images', survey=survey, search={'date': '2016-05-04', 'ra': 205.18, 'dec': -12.92, 'width_arcmin': 6})
