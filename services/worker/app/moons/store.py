@@ -184,6 +184,11 @@ class Store:
         with self.connection(write=True) as db:
             row=db.execute('SELECT payload FROM targets WHERE id=?',(key(identifier),)).fetchone()
             if not row:raise KeyError(identifier)
+            assessment=fields.get('assessment',{})
+            if 'generation' in assessment:
+                generation=db.execute('SELECT payload FROM meta WHERE key=?',('run-generation:'+identifier,)).fetchone()
+                if assessment['generation']!=(json.loads(generation['payload']) if generation else 'initial'):
+                    raise Conflict('This assessment belongs to a superseded generation.')
             value={**json.loads(row['payload']),**fields}
             db.execute('UPDATE targets SET payload=?,updated=? WHERE id=?',
                        (canonical(value,256*1024),self.clock(),identifier))
@@ -235,6 +240,14 @@ class Store:
         identifier = identity(specification)
         now = self.clock()
         with self.connection(write=True) as db:
+            generation=db.execute('SELECT payload FROM meta WHERE key=?',('run-generation:'+target,)).fetchone()
+            current=json.loads(generation['payload']) if generation else 'initial'
+            if configuration.get('generation','initial') != current:
+                raise Conflict('This analysis generation has been superseded.')
+            for parent in dependencies:
+                row=db.execute('SELECT specification FROM tasks WHERE id=?',(parent,)).fetchone()
+                if not row or json.loads(row['specification'])['configuration'].get('generation','initial')!=current:
+                    raise Conflict('A prerequisite belongs to an older analysis generation.')
             db.execute('''INSERT OR IGNORE INTO tasks
                 (id,target,stage,specification,capability,memory_bytes,input_bytes,priority,created,updated,exclude_peer)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
@@ -242,7 +255,67 @@ class Store:
                  now, now, uuid(exclude_peer) if exclude_peer else None))
             db.executemany('INSERT OR IGNORE INTO dependencies VALUES(?,?)', [(identifier,p) for p in dependencies])
             db.executemany('INSERT OR IGNORE INTO task_inputs VALUES(?,?)', [(identifier,p) for p in specification['inputs']])
+            db.execute("UPDATE tasks SET state='queued',updated=? WHERE id=? AND state='superseded'",(now,identifier))
         return identifier
+
+    def generation(self, target):
+        return self.get_meta('run-generation:'+key(target),'initial')
+
+    def reset_completed(self, *, expected_targets, reset_id, reason):
+        """Fence old executors atomically, retaining every accepted result/credit.
+
+        The operator supplies a reviewed target list. Replaying the same reset
+        is harmless; new analyses never share the old generation identity.
+        """
+        reset_id=key(reset_id); identifiers=sorted({key(value) for value in expected_targets})
+        with self.connection(write=True) as db:
+            old=db.execute('SELECT payload FROM meta WHERE key=?',('reset:'+reset_id,)).fetchone()
+            if old:return json.loads(old['payload'])
+            audit={'id':reset_id,'at':self.clock(),'reason':str(reason)[:1000],'targets':[]}
+            for identifier in identifiers:
+                row=db.execute('SELECT payload FROM targets WHERE id=?',(identifier,)).fetchone()
+                if not row:raise KeyError(identifier)
+                previous=db.execute('SELECT payload FROM meta WHERE key=?',('run-generation:'+identifier,)).fetchone()
+                generation=json.loads(previous['payload']) if previous else 'initial'
+                counts=dict(db.execute('SELECT state,COUNT(*) FROM tasks WHERE target=? GROUP BY state',(identifier,)).fetchall())
+                if not counts.get('complete'):raise ValueError('Only previously completed targets may be reset.')
+                db.execute('DELETE FROM leases WHERE task IN (SELECT id FROM tasks WHERE target=?)',(identifier,))
+                db.execute("UPDATE tasks SET state='superseded',updated=? WHERE target=? AND state!='complete'",
+                           (self.clock(),identifier))
+                db.execute('INSERT OR REPLACE INTO meta VALUES(?,?)',('run-generation:'+identifier,canonical(reset_id)))
+                target=json.loads(row['payload']);target['assessment']={'state':'measuring','generation':reset_id,
+                    'reason':'Fresh analyses queued.'}
+                db.execute('UPDATE targets SET payload=?,updated=? WHERE id=?',(canonical(target),self.clock(),identifier))
+                audit['targets'].append({'id':identifier,'previous_generation':generation,'counts_before':counts})
+            requested=db.execute("SELECT payload FROM meta WHERE key='requested-targets'").fetchone()
+            queue=list(dict.fromkeys([*identifiers,*(json.loads(requested['payload']) if requested else [])]))
+            db.execute("INSERT OR REPLACE INTO meta VALUES('requested-targets',?)",(canonical(queue),))
+            db.execute('INSERT INTO meta VALUES(?,?)',('reset:'+reset_id,canonical(audit,RESULT_BYTES)))
+        return audit
+
+    def restore_reset(self,reset_id):
+        """Select prior generations without removing any later accepted work."""
+        reset_id=key(reset_id)
+        with self.connection(write=True) as db:
+            row=db.execute('SELECT payload FROM meta WHERE key=?',('reset:'+reset_id,)).fetchone()
+            if not row:raise KeyError(reset_id)
+            audit=json.loads(row['payload'])
+            existing=db.execute('SELECT payload FROM meta WHERE key=?',('restore:'+reset_id,)).fetchone()
+            if existing:return json.loads(existing['payload'])
+            for target in audit['targets']:
+                identifier=target['id']
+                current=db.execute('SELECT payload FROM meta WHERE key=?',('run-generation:'+identifier,)).fetchone()
+                if not current or json.loads(current['payload'])!=reset_id:
+                    raise Conflict('A newer reset supersedes this restoration.')
+                db.execute('DELETE FROM leases WHERE task IN (SELECT id FROM tasks WHERE target=?)',(identifier,))
+                db.execute("UPDATE tasks SET state='superseded',updated=? WHERE target=? AND state!='complete'",(self.clock(),identifier))
+                db.execute('INSERT OR REPLACE INTO meta VALUES(?,?)',('run-generation:'+identifier,canonical(target['previous_generation'])))
+                row=db.execute('SELECT payload FROM targets WHERE id=?',(identifier,)).fetchone()
+                payload=json.loads(row['payload']);payload['assessment']={'state':'measuring','reason':'Restoring previous analysis generation.'}
+                db.execute('UPDATE targets SET payload=?,updated=? WHERE id=?',(canonical(payload),self.clock(),identifier))
+            restored={'reset':reset_id,'at':self.clock(),'targets':audit['targets']}
+            db.execute('INSERT INTO meta VALUES(?,?)',('restore:'+reset_id,canonical(restored,RESULT_BYTES)))
+        return restored
 
     def _expire(self, db):
         now = self.clock()
@@ -260,6 +333,7 @@ class Store:
             self._expire(db)
             db.execute("UPDATE tasks SET state='superseded',updated=? WHERE state='queued' AND json_extract(specification,'$.science')!=?",
                        (self.clock(),key(science)))
+            db.execute("INSERT OR REPLACE INTO meta VALUES('active-science',?)",(canonical(science),))
 
     def register(self, peer, instance, *, sequence, capabilities, memory_bytes,
                  input_bytes, slots=1, takeover=False):
@@ -446,7 +520,13 @@ class Store:
         if offset < 0 or not 1 <= limit <= 100:
             raise ValueError('Invalid results page.')
         pattern='%'+search[:100].replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
-        source="FROM results r JOIN tasks t ON t.id=r.task JOIN targets p ON p.id=t.target WHERE t.stage IN ('measure','joint','independent') AND p.name LIKE ? ESCAPE '\\'"
+        source="""FROM results r JOIN tasks t ON t.id=r.task JOIN targets p ON p.id=t.target
+            LEFT JOIN meta g ON g.key='run-generation:'||t.target
+            LEFT JOIN meta s ON s.key='active-science'
+            WHERE t.stage IN ('measure','diagnostics','joint','independent')
+            AND COALESCE(json_extract(t.specification,'$.configuration.generation'),'initial')=COALESCE(json_extract(g.payload,'$'),'initial')
+            AND json_extract(t.specification,'$.science')=COALESCE(json_extract(s.payload,'$'),json_extract(t.specification,'$.science'))
+            AND p.name LIKE ? ESCAPE '\\'"""
         with self.connection() as db:
             total=db.execute('SELECT COUNT(*) '+source,(pattern,)).fetchone()[0]
             rows=db.execute('''SELECT r.task AS id,t.target,p.name,t.stage,r.created AS completed_at,

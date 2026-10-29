@@ -46,6 +46,11 @@ export async function forwardMoons(request: Request, parts: string[], peer?: str
   const endpoint = moonsEndpoint(parts, request.method, peer);
   const base = (process.env.EXOPLANET_WORLD_WORKER_URL ?? process.env.EXORELAY_WORKER_URL ?? "http://127.0.0.1:8001").replace(/\/$/, "");
   const url = new URL(base + endpoint), incoming = new URL(request.url);
+  if (parts[0] === "targets" && parts.length === 2 && incoming.searchParams.has("run")) {
+    const run = incoming.searchParams.get("run")!;
+    if (!MOONS_KEY.test(run)) throw new Response("Invalid run.", { status: 422 });
+    url.searchParams.set("run", run);
+  }
   if (parts[0] === "runs" && parts[2] === "curves" && incoming.searchParams.has("cycle")) {
     const cycle = incoming.searchParams.get("cycle")!;
     if (!/^-?\d{1,8}$/.test(cycle) || Math.abs(Number(cycle)) > 10_000_000) throw new Response("Invalid transit.", { status: 422 });

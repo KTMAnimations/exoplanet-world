@@ -6,7 +6,7 @@ import numpy as np
 
 from .measurements import DAY, planet_flux, transit_duration, windows, profile_baseline
 
-VERSION='moons-indicators-1'
+VERSION='moons-indicators-2'
 
 
 def usable(event):
@@ -40,13 +40,18 @@ def period_scan(cycles,values,errors,*,sectors=None,linear=False,max_frequencies
     _,_,null_chi2,_=linear_fit(base,y,err)
     desired=max(32,int(np.ceil(np.ptp(x)*4)))
     frequencies=np.linspace(1/(2*np.ptp(x)),.5,min(max_frequencies,desired))
-    peaks=[]
+    peaks=[];spectrum=[];best=None
     for frequency in frequencies:
         angle=2*np.pi*frequency*x
         design=np.column_stack([base,np.sin(angle),np.cos(angle)])
         coef,_,chi2,cov=linear_fit(design,y,err)
         if np.linalg.matrix_rank(design)<design.shape[1]:
             continue
+        improvement=max(0.,null_chi2-chi2)
+        sampling_power=float(abs(np.sum(np.exp(1j*angle)/err**2)/np.sum(1/err**2))**2)
+        spectrum.append([float(1/frequency),improvement,sampling_power])
+        if best is None or improvement>best[0]:
+            best=(improvement,frequency,coef.copy())
         peaks.append({'frequency_per_orbit':float(frequency),'period_in_planet_orbits':float(1/frequency),
                       'delta_chi2':max(0.,null_chi2-chi2),'amplitude':float(np.hypot(coef[-2],coef[-1])),
                       'phase_radians':float(np.arctan2(coef[-1],coef[-2])),
@@ -57,7 +62,16 @@ def period_scan(cycles,values,errors,*,sectors=None,linear=False,max_frequencies
         if all(abs(peak['frequency_per_orbit']-other['frequency_per_orbit'])>1/np.ptp(x) for other in independent):
             independent.append(peak)
         if len(independent)==8:break
-    return {'state':'screened','points':len(x),'null_chi2':null_chi2,
+    fold=None
+    if best is not None:
+        _,frequency,coef=best
+        phase=(x*frequency)%1
+        adjusted=y-base@coef[:-2]
+        grid=np.linspace(0,1,161)
+        fold={'points':[[float(p),float(v),float(e)] for p,v,e in zip(phase,adjusted,err)],
+              'model':[[float(p),float(coef[-2]*np.sin(2*np.pi*p)+coef[-1]*np.cos(2*np.pi*p))] for p in grid],
+              'period_in_planet_orbits':float(1/frequency)}
+    return {'state':'screened','points':len(x),'null_chi2':null_chi2,'spectrum':spectrum,'fold':fold,
             'frequencies_tested':len(peaks),'frequency_grid_capped':desired>max_frequencies,
             'frequency_range_per_orbit':[float(frequencies[0]),float(frequencies[-1])],
             'nuisance_model':'constant'+(' + linear ephemeris' if linear else '')+(' + sector offsets' if sectors is not None else ''),
@@ -71,18 +85,22 @@ def combine_measurements(results):
     # retain one measurement rather than count it as two independent transits.
     by_cycle={}
     duplicates=[]
+    period=next(((r.get('planet') or {}).get('period') for r in results if (r.get('planet') or {}).get('period',0)>0),None)
+    origin=min((event['midpoint_btjd'] for event in measured),default=0.)
     for event in sorted(measured,key=lambda e:e['midpoint_error_seconds']):
-        if event['cycle'] in by_cycle:
+        epoch=round((event['midpoint_btjd']-origin)/period) if period else event['cycle']
+        event['epoch_number']=epoch
+        if epoch in by_cycle:
             duplicates.append({'cycle':event['cycle'],'sector':event['sector']})
-        else:by_cycle[event['cycle']]=event
-    events=sorted(by_cycle.values(),key=lambda e:e['cycle'])
+        else:by_cycle[epoch]=event
+    events=sorted(by_cycle.values(),key=lambda e:e['epoch_number'])
     answer={'version':VERSION,'state':'insufficient-events','events':events,
             'all_event_count':len(all_events),'usable_event_count':len(events),
             'excluded_event_count':len(all_events)-len(events),'duplicate_epoch_measurements':duplicates,
             'moon_confirmed':False}
     if len(events)<3:
         return answer
-    cycles=np.asarray([event['cycle'] for event in events],dtype=float)
+    cycles=np.asarray([event['epoch_number'] for event in events],dtype=float)
     mids=np.asarray([event['midpoint_btjd'] for event in events])
     errors=np.asarray([event['midpoint_error_seconds'] for event in events])/DAY
     pivot=float(np.mean(cycles));reference=float(np.mean(mids))
@@ -99,10 +117,16 @@ def combine_measurements(results):
         duration=period_scan(cycles,np.asarray([e['duration_hours'] for e in events]),
                              np.asarray([e['duration_error_hours'] for e in events]),sectors=sectors),
         radius=period_scan(cycles,np.asarray([e['radius_ratio'] for e in events]),
-                           np.asarray([e['radius_error'] for e in events]),sectors=sectors))
+                           np.asarray([e['radius_error'] for e in events]),sectors=sectors),
+        depth=period_scan(cycles,np.asarray([e['depth_ppm'] for e in events]),
+                          np.asarray([e.get('depth_error_ppm',2*e['radius_ratio']*e['radius_error']*1e6) for e in events]),sectors=sectors))
     if answer['timing']['state']=='screened':
         for peak in answer['timing']['peaks']:
             peak['amplitude_seconds']=peak.pop('amplitude')*DAY
+        if answer['timing']['fold']:
+            for point in answer['timing']['fold']['points']:
+                point[1]*=DAY;point[2]*=DAY
+            for point in answer['timing']['fold']['model']:point[1]*=DAY
     alternatives=[]
     if len(events)>=6:
         quadratic=np.column_stack([design,(cycles-pivot)**2])

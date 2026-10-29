@@ -6,9 +6,10 @@ import { useParams } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronLeft, ChevronRight, Download, LoaderCircle, Pause, Play, Search } from "lucide-react";
 import { initialMoonsContribution, moonsContributor, type MoonsCompleted } from "@/lib/moons-contributor";
-import { moonBytes, moonNumber, moonStatus, type MoonDetail, type MoonsSummary, type MoonTarget, type MoonCurveResponse } from "@/lib/moons";
+import { moonBytes, moonNumber, moonStatus, moonSegment, type MoonDetail, type MoonsSummary, type MoonTarget, type MoonCurveResponse } from "@/lib/moons";
 import styles from "./moons.module.css";
 import { CurvePlot, TimingPlot } from "./moons-plots";
+import { CoveragePlots, MethodPlots, MethodControls } from "./moons-methods";
 import { moonTimeline } from "@/lib/moons-plot-data";
 
 function useData<T>(path: string | null, interval = 15000) {
@@ -47,13 +48,13 @@ function useRecoveredCurves(run: string | null, cycle?: number) {
       try {
         const response = await fetch(`/api/moons/runs/${run}/curves${cycle === undefined ? "" : `?cycle=${cycle}`}`, { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(20_000)]) });
         const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Could not load TESS data.");
+        if (!response.ok) throw new Error(data.error || "Could not load archive data.");
         if (abort.signal.aborted) return;
-        if (data.state === "preparing" && Date.now() > deadline) throw new Error("TESS data is taking longer to load. Retry shortly.");
+        if (data.state === "preparing" && Date.now() > deadline) throw new Error("Archive data is taking longer to load. Retry shortly.");
         setRecord({ run: requestKey!, data });
         if (data.state === "preparing") timer = setTimeout(load, 2000);
       } catch (error) {
-        if (!abort.signal.aborted) setRecord({ run: requestKey!, error: error instanceof Error ? error.message : "Could not load TESS data." });
+        if (!abort.signal.aborted) setRecord({ run: requestKey!, error: error instanceof Error ? error.message : "Could not load archive data." });
       }
     }
     void load();
@@ -136,8 +137,8 @@ function Contribution({ userId, onSignIn }: { userId?: string; onSignIn: () => v
 }
 
 function completionLabel(item: MoonsCompleted) {
-  if (item.stage === "measure") return ["not-measurable", "no-observed-transits"].includes(item.outcome ?? "") ? "No usable transits" : `Transit measurements${item.sector !== null ? ` · sector ${item.sector}` : ""}`;
-  return ({ joint: "Orbital fit", independent: "Independent check", "control-measure": "Control measurements", "control-joint": "Sensitivity test" } as Record<string, string>)[item.stage] ?? item.stage;
+  if (item.stage === "measure") return ["not-measurable", "no-observed-transits"].includes(item.outcome ?? "") ? "No usable transits" : `Transit measurements${item.sector !== null ? ` · ${moonSegment(item.sector)}` : ""}`;
+  return ({ diagnostics: "Complementary searches", "control-diagnostics": "Method controls", joint: "Orbital fit", independent: "Independent check", "control-measure": "Control measurements", "control-joint": "Sensitivity test" } as Record<string, string>)[item.stage] ?? item.stage;
 }
 
 const exomoonCopy = (text?: string) => text?.replace(/\bmoon(s)?\b/gi, (_word, plural) => `exomoon${plural ? "s" : ""}`);
@@ -170,9 +171,9 @@ function Catalogue() {
     </div>
     {view === "runs" ? <CompletedRuns key={query} search={query} /> : <>
     <ErrorNote error={page.error} retry={page.refresh} />
-    {page.data?.targets.length ? <div className={styles.tableScroll}><table className={`${styles.table} ${styles.catalogueTable}`}><thead><tr><th>Planet</th><th>Orbital period</th><th>TESS coverage</th><th>Search status</th><th><span className={styles.srOnly}>Inspect</span></th></tr></thead><tbody>
-      {page.data.targets.map(target => <tr key={target.id}><td><Link href={`/moons/${target.id}`}><strong>{target.name}</strong></Link><small>{target.tic ? `TIC ${target.tic}` : target.host}</small></td><td data-label="Orbit">{moonNumber(target.parameters.pl_orbper, 3)} days</td>
-        <td data-label="TESS">{target.coverage.state === "pending" ? "Unchecked" : `${target.coverage.sectors ?? 0} ${target.coverage.sectors === 1 ? "sector" : "sectors"}`}<small>{target.assessment.measured_sectors ? `${target.assessment.measured_sectors} measured` : target.coverage.state === "no-public-light-curves" ? "No public light curves" : ""}</small></td>
+    {page.data?.targets.length ? <div className={styles.tableScroll}><table className={`${styles.table} ${styles.catalogueTable}`}><thead><tr><th>Planet</th><th>Orbital period</th><th>Coverage</th><th>Search status</th><th><span className={styles.srOnly}>Inspect</span></th></tr></thead><tbody>
+      {page.data.targets.map(target => <tr key={target.id}><td><Link href={`/moons/${target.id}`}><strong>{target.name}</strong></Link><small>{[target.tic ? `TIC ${target.tic}` : "", target.kepid ? `KIC ${target.kepid}` : ""].filter(Boolean).join(" · ") || target.host}</small></td><td data-label="Orbit">{moonNumber(target.parameters.pl_orbper, 3)} days</td>
+        <td data-label="Coverage">{target.coverage.state === "pending" ? "Unchecked" : `${target.coverage.products?.length ?? target.coverage.sectors ?? 0} campaigns`}<small>{target.assessment.measured_sectors ? `${target.assessment.measured_sectors} measured` : target.coverage.state === "no-public-light-curves" ? "No public light curves" : ""}</small></td>
         <td><span className={styles.status} data-signal={(target.assessment.score ?? 0) >= 10}>{moonStatus(target.assessment.state)}</span></td><td><Link className={styles.inspect} href={`/moons/${target.id}`} aria-label={`Inspect ${target.name}`}><ArrowRight size={17} /></Link></td></tr>)}
     </tbody></table></div> : <div className={styles.empty}>{page.data ? page.data.total === 0 && query ? "No matching planets." : "Preparing catalogue…" : !page.error ? <><LoaderCircle size={18} className="spin" />Loading planets…</> : "Catalogue unavailable."}</div>}
     {page.data && page.data.total > 30 && <div className={styles.pagination}><span>{offset + 1}–{Math.min(offset + 30, page.data.total)} of {page.data.total.toLocaleString()}</span><div><button aria-label="Previous planets" disabled={offset === 0} onClick={() => setOffset(value => Math.max(0, value - 30))}><ChevronLeft size={16} />Previous</button><button disabled={offset + 30 >= page.data.total} onClick={() => setOffset(value => value + 30)}>Next<ChevronRight size={16} /></button></div></div>}
@@ -181,15 +182,17 @@ function Catalogue() {
 }
 
 function TargetDetail({ id, run }: { id: string; run?: string }) {
-  const detail = useData<MoonDetail>(`/api/moons/targets/${id}`);
+  const detail = useData<MoonDetail>(`/api/moons/targets/${id}${run ? `?run=${run}` : ""}`);
   const [eventIndex, setEventIndex] = useState(0); const [eventLimit, setEventLimit] = useState(20);
   const [transitKey, setTransitKey] = useState("");
   const [requesting, setRequesting] = useState(false); const [requestMessage, setRequestMessage] = useState("");
   const target = detail.data?.target;
   const selected = run ? detail.data?.results.find(item => item.id === run) : undefined;
-  const joint = run ? selected?.stage === "measure" ? undefined : selected : (detail.data?.results.find(item => item.id === target?.assessment.current_result_task) ?? detail.data?.results.find(item => item.stage === "joint"));
+  const joint = run ? selected?.result.fit ? selected : undefined : (detail.data?.results.find(item => item.id === target?.assessment.current_result_task) ?? detail.data?.results.find(item => item.stage === "joint"));
   const displayed = run ? selected : (joint ?? detail.data?.results.find(item => item.stage === "measure"));
   const fit = joint?.result.fit;
+  const diagnostic = detail.data?.results.find(item => item.stage === "diagnostics");
+  const coverage = detail.data?.results.flatMap(item => item.stage === "measure" && item.result.measurement?.coverage ? [item.result.measurement.coverage] : []) ?? [];
   const indicators = displayed?.result.indicators;
   const sectorPlanet = displayed?.result.measurement?.planet;
   const timeline = moonTimeline(detail.data?.results ?? [], Number(target?.parameters.pl_orbper));
@@ -202,7 +205,7 @@ function TargetDetail({ id, run }: { id: string; run?: string }) {
     timing_residual_seconds: sectorPlanet && event.midpoint_btjd !== undefined ? (event.midpoint_btjd - sectorPlanet.epoch - event.cycle * sectorPlanet.period) * 86400 : undefined }));
   const measuredEvents = (selected ? [selected] : detail.data?.results.filter(item => item.stage === "measure"))?.flatMap(item => item.result.measurement?.events ?? []) ?? [];
   const events = timeline.events.length ? timeline.events : measuredEvents.length ? measuredEvents : timingEvents;
-  const shadows = ((selected ? [selected] : detail.data?.results.filter(item => item.stage === "measure"))?.flatMap(item => item.result.shadows?.peaks ?? []) ?? []).sort((a, b) => b.formal_snr - a.formal_snr).slice(0, 8);
+
   const savedReview = viewed?.result.review_curves;
   const savedCurve = jointCurve ?? (transit ? savedReview?.events.find(curve => curve.cycle === transit.cycle && curve.sector === transit.sector) : savedReview?.events[Math.min(eventIndex, savedReview.events.length - 1)]);
   const recovered = useRecoveredCurves(viewed && !savedCurve ? viewed.id : null, transit?.cycle);
@@ -236,12 +239,13 @@ function TargetDetail({ id, run }: { id: string; run?: string }) {
     <Link href="/moons" className={styles.back}><ArrowLeft size={15} />Exomoons</Link>
     <ErrorNote error={detail.error} retry={detail.refresh} />
     {!target ? <div className={styles.empty}>{detail.error ? "This planet is temporarily unavailable." : <><LoaderCircle className="spin" size={18} />Loading results…</>}</div> : <>
-      <div className={styles.sectionHead}><div><span className={styles.eyebrow}>{target.tic ? `TIC ${target.tic}` : target.host}</span><h2 className={styles.planetName}>{target.name}</h2><p>{moonNumber(target.parameters.pl_orbper, 5)} day orbit · {target.coverage.products?.length ?? 0} public TESS sectors</p></div><button className="secondary-button" onClick={download}><Download size={15} />Export evidence</button></div>
+      <div className={styles.sectionHead}><div><span className={styles.eyebrow}>{[target.tic ? `TIC ${target.tic}` : "", target.kepid ? `KIC ${target.kepid}` : ""].filter(Boolean).join(" · ") || target.host}</span><h2 className={styles.planetName}>{target.name}</h2><p>{moonNumber(target.parameters.pl_orbper, 5)} day orbit · {target.coverage.products?.length ?? 0} observing campaigns</p></div><button className="secondary-button" onClick={download}><Download size={15} />Export evidence</button></div>
+      {detail.data?.historical && <p className={styles.small}>Previous analysis · <Link href={`/moons/${id}`}>Open current results</Link></p>}
       {run && !selected && <p role="alert">Run unavailable.</p>}
-      {selected && <p className={styles.small}>{selected.stage === "measure" ? "Transit measurements" : selected.stage === "independent" ? "Independent orbital fit" : "Orbital fit"} · Run {selected.id.slice(0, 8)}</p>}
+      {selected && <p className={styles.small}>{selected.stage === "diagnostics" ? "Complementary searches" : selected.stage === "measure" ? "Transit measurements" : selected.stage === "independent" ? "Independent orbital fit" : "Orbital fit"} · Run {selected.id.slice(0, 8)}</p>}
       {!run && <><div className={styles.verdict}><span className={styles.status} data-signal={(target.assessment.score ?? 0) >= 10}>{moonStatus(target.assessment.state)}</span><p>{exomoonCopy(target.assessment.reason) || "Awaiting measurements."}</p><small>Exomoon hypotheses require follow-up.</small></div>
       <div className={styles.pipeline} aria-label="Search progress">{[["Coverage", target.coverage.state === "available"], ["Transit measurements", (target.assessment.available_sectors ?? 0) > 0 && target.assessment.measured_sectors === target.assessment.available_sectors], ["Orbital search", !!fit], ["Independent check", detail.data?.results.some(item => item.stage === "independent")], ["Calibration", (target.assessment.controls_planned ?? 0) > 0 && target.assessment.controls_completed === target.assessment.controls_planned]].map(([label, done]) => <span key={String(label)} data-done={!!done}>{done ? <Check size={14} /> : <i />}{label}</span>)}</div>
-      <div className={styles.actions}><button className="secondary-button" disabled={requesting} onClick={() => void prioritize()}>{requesting ? <LoaderCircle size={14} className="spin" /> : <Search size={14} />}Check latest coverage</button><span>{target.assessment.measured_sectors ?? 0} / {target.assessment.available_sectors ?? target.coverage.products?.length ?? 0} sectors measured</span></div>
+      <div className={styles.actions}><button className="secondary-button" disabled={requesting} onClick={() => void prioritize()}>{requesting ? <LoaderCircle size={14} className="spin" /> : <Search size={14} />}Check latest coverage</button><span>{target.assessment.measured_sectors ?? 0} / {target.assessment.available_sectors ?? target.coverage.products?.length ?? 0} campaigns measured</span></div>
       {requestMessage && <p className={styles.small} role="status">{requestMessage}</p>}</>}
       {fit && <section id="orbit" className={styles.evidenceSection}><div className={styles.sectionHead}><div><h3>Orbital fit</h3><p>{exomoonCopy(fit.reason || fit.interpretation)}</p></div></div><div className={styles.metrics}>
         <div><span>Configurations evaluated</span><strong>{moonNumber(fit.evaluations, 0)}</strong><small>of {moonNumber(fit.budget, 0)} in this search</small></div>
@@ -250,34 +254,35 @@ function TargetDetail({ id, run }: { id: string; run?: string }) {
         <div><span>Independent search ΔBIC</span><strong>{moonNumber(target.assessment.independent_score, 1)}</strong><small>{target.assessment.independent_score === undefined || target.assessment.independent_score === null ? "Prediction check pending or not passed" : "Prediction check passed; aliases may remain"}</small></div>
       </div><p className={styles.small}>{fit.convergence?.converged ? "Optimiser converged; other orbital aliases may remain." : "Search incomplete; exomoons remain possible."}</p></section>}
       {displayed && <section id="light-curves" className={styles.evidenceSection}>
-        <div className={styles.sectionHead}><div><h3>Light curves</h3><p>{transit ? `${timeline.events.length} transits · ${timeline.sectors} sectors` : "Observed flux and fitted models."}</p></div>
+        <div className={styles.sectionHead}><div><h3>Light curves</h3><p>{transit ? `${timeline.events.length} transits · ${timeline.sectors} campaigns` : "Observed flux and fitted models."}</p></div>
           {transit ? <div className={styles.transitNavigation}>
             <button className="secondary-button" aria-label="Previous transit" disabled={transitIndex <= 0} onClick={() => setTransitKey(timeline.events[transitIndex - 1].transit_key!)}><ChevronLeft size={16} /></button>
-            <label className={styles.filter}>Transit<select aria-label="Transit" value={transit.transit_key} onChange={event => setTransitKey(event.target.value)}>{timeline.events.map((item, index) => <option key={item.transit_key} value={item.transit_key}>{index + 1} of {timeline.events.length} · Sector {item.sector} · BTJD {moonNumber(item.time_btjd, 3)}{item.state === "flagged" ? " · flagged" : ""}</option>)}</select></label>
+            <label className={styles.filter}>Transit<select aria-label="Transit" value={transit.transit_key} onChange={event => setTransitKey(event.target.value)}>{timeline.events.map((item, index) => <option key={item.transit_key} value={item.transit_key}>{index + 1} of {timeline.events.length} · {moonSegment(item.sector)} · BTJD {moonNumber(item.time_btjd, 3)}{item.state === "flagged" ? " · flagged" : ""}</option>)}</select></label>
             <button className="secondary-button" aria-label="Next transit" disabled={transitIndex >= timeline.events.length - 1} onClick={() => setTransitKey(timeline.events[transitIndex + 1].transit_key!)}><ChevronRight size={16} /></button>
-          </div> : curves.length > 0 && <label className={styles.filter}>Transit<select aria-label="Transit" value={Math.min(eventIndex, curves.length - 1)} onChange={event => setEventIndex(Number(event.target.value))}>{curves.map((item, index) => <option key={`${item.sector}-${item.cycle}`} value={index}>Sector {item.sector} · orbit {item.cycle}{item.held_out ? " · reserved" : ""}</option>)}</select></label>}
+          </div> : curves.length > 0 && <label className={styles.filter}>Transit<select aria-label="Transit" value={Math.min(eventIndex, curves.length - 1)} onChange={event => setEventIndex(Number(event.target.value))}>{curves.map((item, index) => <option key={`${item.sector}-${item.cycle}`} value={index}>{moonSegment(item.sector)} · orbit {item.cycle}{item.held_out ? " · reserved" : ""}</option>)}</select></label>}
         </div>
         {curve ? <><CurvePlot curve={curve} />{curve.has_fit === false && <p className={styles.small}>{curve.reason}</p>}{(curve.flags ?? transit?.flags)?.length ? <p className={styles.small}>Flagged: {(curve.flags ?? transit?.flags)!.join(" ")}</p> : null}<p className={styles.small}>{review?.scope}</p></>
-          : recovered.error ? <ErrorNote error={recovered.error} retry={recovered.retry} /> : recovered.data?.state === "ready" ? <p>{review?.scope}</p> : <div className={styles.curveLoading}><p role="status"><LoaderCircle className="spin" size={16} /> Loading TESS light curve…</p></div>}
+          : recovered.error ? <ErrorNote error={recovered.error} retry={recovered.retry} /> : recovered.data?.state === "ready" ? <p>{review?.scope}</p> : <div className={styles.curveLoading}><p role="status"><LoaderCircle className="spin" size={16} /> Loading light curve…</p></div>}
       </section>}
-      <section id="transits" className={styles.evidenceSection}><h3>Transit timing</h3><p className={styles.small}>{timeline.events.length ? "Midpoint offsets across all sectors. Select a point to open its light curve." : "Midpoint offsets from the orbital prediction."}</p>
-        {events.length ? <><TimingPlot events={timingEvents.length ? timingEvents : events} selection={transit?.transit_key} onSelect={openTransit} reference={timeline.events.length ? "shared linear ephemeris" : !indicators && sectorPlanet ? "sector planet ephemeris" : "best linear ephemeris"} />{timeline.ephemeris && <p className={styles.small}>{timeline.ephemeris.fitted_transits} unflagged midpoints · fitted period {moonNumber(timeline.ephemeris.period_days, 8)} days. Timing variations alone do not establish an exomoon.</p>}{!timeline.events.length && indicators && <p className={styles.small}>{indicators.usable_event_count} transits compared · {indicators.excluded_event_count} flagged or duplicate measurements excluded.</p>}<div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Orbit / sector</th><th>Midpoint, BTJD</th><th>Timing uncertainty</th><th>Duration</th><th>Depth</th><th>Quality</th></tr></thead><tbody>{events.slice(0, eventLimit).map((event, index) => <tr key={`${event.sector}-${event.cycle}-${index}`}><td>{event.transit_key ? <button className="text-button" onClick={() => openTransit(event.transit_key!)} aria-label={`Open transit at BTJD ${event.time_btjd}`}>{event.cycle} / {event.sector}</button> : `${event.cycle} / ${event.sector}`}</td><td>{moonNumber(event.midpoint_btjd, 7)}</td><td>± {moonNumber(event.midpoint_error_seconds, 2)} s</td><td>{moonNumber(event.duration_hours, 3)} h<small>± {moonNumber(event.duration_error_hours, 4)} h</small></td><td>{moonNumber(event.depth_ppm, 0)} ppm<small>± {moonNumber(event.depth_error_ppm, 0)} ppm</small></td><td><span>{event.state === "measured" ? "Measured" : "Needs review"}</span>{event.flags?.length ? <small>{event.flags.join(" ")}</small> : event.reason ? <small>{event.reason}</small> : null}</td></tr>)}</tbody></table></div>{events.length > eventLimit && <button className="text-button" onClick={() => setEventLimit(value => value + 50)}>Show more transits ({events.length - eventLimit} remaining)</button>}</> : <div className={styles.empty}>No transit measurements yet.</div>}
+      <section id="transits" className={styles.evidenceSection}><h3>Transit timing</h3><p className={styles.small}>{timeline.events.length ? "Midpoint offsets across all campaigns. Select a point to open its light curve." : "Midpoint offsets from the orbital prediction."}</p>
+        {events.length ? <><TimingPlot events={timingEvents.length ? timingEvents : events} selection={transit?.transit_key} onSelect={openTransit} reference={timeline.events.length ? "shared linear ephemeris" : !indicators && sectorPlanet ? "sector planet ephemeris" : "best linear ephemeris"} />{timeline.ephemeris && <p className={styles.small}>{timeline.ephemeris.fitted_transits} unflagged midpoints · fitted period {moonNumber(timeline.ephemeris.period_days, 8)} days. Timing variations alone do not establish an exomoon.</p>}{!timeline.events.length && indicators && <p className={styles.small}>{indicators.usable_event_count} transits compared · {indicators.excluded_event_count} flagged or duplicate measurements excluded.</p>}<div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Orbit / campaign</th><th>Midpoint, BTJD</th><th>Timing uncertainty</th><th>Duration</th><th>Depth</th><th>Quality</th></tr></thead><tbody>{events.slice(0, eventLimit).map((event, index) => <tr key={`${event.sector}-${event.cycle}-${index}`}><td>{event.transit_key ? <button className="text-button" onClick={() => openTransit(event.transit_key!)} aria-label={`Open transit at BTJD ${event.time_btjd}`}>{event.cycle} / {moonSegment(event.sector)}</button> : `${event.cycle} / ${moonSegment(event.sector)}`}</td><td>{moonNumber(event.midpoint_btjd, 7)}</td><td>± {moonNumber(event.midpoint_error_seconds, 2)} s</td><td>{moonNumber(event.duration_hours, 3)} h<small>± {moonNumber(event.duration_error_hours, 4)} h</small></td><td>{moonNumber(event.depth_ppm, 0)} ppm<small>± {moonNumber(event.depth_error_ppm, 0)} ppm</small></td><td><span>{event.state === "measured" ? "Measured" : "Needs review"}</span>{event.flags?.length ? <small>{event.flags.join(" ")}</small> : event.reason ? <small>{event.reason}</small> : null}</td></tr>)}</tbody></table></div>{events.length > eventLimit && <button className="text-button" onClick={() => setEventLimit(value => value + 50)}>Show more transits ({events.length - eventLimit} remaining)</button>}</> : <div className={styles.empty}>No transit measurements yet.</div>}
       </section>
-      {(indicators || shadows.length > 0) && <section className={styles.evidenceSection}><h3>Run signal checks</h3><p className={styles.small}>Scores are uncalibrated. Sampled periods may alias faster exomoon orbits.</p>
-        {indicators && <div className={styles.checks}>{([['Timing changes', indicators.timing], ['Duration changes', indicators.duration], ['Apparent planet size', indicators.radius]] as const).map(([name, scan]) => <div key={name}><strong>{name}</strong><p>{scan?.state === 'screened' ? `${scan.frequencies_tested} trial frequencies${scan.frequency_grid_capped ? ' (grid capped)' : ''}; strongest period ${moonNumber(scan.peaks?.[0]?.period_in_planet_orbits, 2)} planet orbits.` : 'More transits needed.'}</p><span>Δχ² {moonNumber(scan?.peaks?.[0]?.delta_chi2, 1)}</span></div>)}</div>}
-        {shadows.length > 0 && <details className={styles.provenance}><summary>Extra dips</summary><p>Activity, other planets and processing can produce dips. S/N is not corrected for multiple trials.</p><div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Orbit / sector</th><th>Offset from transit</th><th>Depth</th><th>Duration</th><th>Formal S/N</th></tr></thead><tbody>{shadows.map((shadow, index) => <tr key={index}><td>{shadow.cycle} / {shadow.sector}</td><td>{moonNumber(shadow.offset_hours, 2)} h</td><td>{moonNumber(shadow.depth_ppm, 0)} ppm</td><td>{moonNumber(shadow.duration_hours, 2)} h</td><td>{moonNumber(shadow.formal_snr, 1)}</td></tr>)}</tbody></table></div></details>}
-      </section>}
+      <CoveragePlots coverage={coverage} />
+      <MethodPlots result={diagnostic?.result ?? (joint?.result.indicators ? joint.result : undefined)} pending={detail.data?.tasks.some(item => item.stage === "diagnostics" && item.state !== "complete")} />
       {fit?.alternatives?.length ? <section className={styles.evidenceSection}><h3>Other explanations</h3><p className={styles.small}>These alternative models are not exhaustive.</p><div className={styles.checks}>{fit.alternatives.map(alternative => <div key={alternative.model}><strong>{alternative.model}</strong><p>{exomoonCopy(alternative.scope)}</p><span>χ² {moonNumber(alternative.chi2, 1)}</span></div>)}{joint?.result.indicators?.alternative_timing_checks?.map(check => <div key={check.model}><strong>{check.model}</strong><p>{exomoonCopy(check.interpretation)}</p><span>Timing Δχ² {moonNumber(check.delta_chi2, 1)}</span></div>)}</div></section> : null}
       {(!run || run === target.assessment.current_result_task) && <section id="sensitivity" className={styles.evidenceSection}><h3>Sensitivity</h3><p className={styles.small}>Injected exomoons test recovery; noise controls test false signals.</p>
         {target.assessment.calibration ? <><div className={styles.calibrationSummary}><strong>{target.assessment.controls_completed ?? 0} / {target.assessment.controls_planned ?? 0} controls completed</strong><span>{target.assessment.calibration.null.trials} null trials</span></div>
           {target.assessment.calibration.null.empirical_tail_probability !== undefined && <p className={styles.small}>Empirical per-target tail probability: {moonNumber(target.assessment.calibration.null.empirical_tail_probability * 100, 1)}%. Limited by {target.assessment.calibration.null.trials} trials; not an exomoon probability or survey-wide false discovery rate.</p>}
           {target.assessment.calibration.sensitivity.length ? <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Injected exomoon radius</th><th>Recovered / tested</th><th>Recovery interval, 95%</th></tr></thead><tbody>{target.assessment.calibration.sensitivity.map(cell => <tr key={cell.id}><td>{moonNumber(Number(cell.parameters.radius_relative_to_planet) * 100, 1)}% of the planet’s radius<small>Fixed orbit and mass; parameters in export</small></td><td>{cell.recovered} / {cell.trials}</td><td>{moonNumber(cell.binomial_interval_95[0] * 100, 1)}–{moonNumber(cell.binomial_interval_95[1] * 100, 1)}%</td></tr>)}</tbody></table></div> : <p className={styles.small}>Injection recovery pending.</p>}<p className={styles.small}>Sensitivity applies only to the tested parameters.</p></> : <div className={styles.empty}>Not calibrated. No exomoon exclusion can be inferred.</div>}
+        {target.assessment.method_calibration && <MethodControls calibration={target.assessment.method_calibration} />}
       </section>
-      }<details className={styles.provenance}><summary>Sources and assumptions</summary><p>BTJD = BJD (TDB) − 2,457,000.</p>
+      }
+      {!!detail.data?.previous_runs?.length && <details className={styles.provenance}><summary>Previous analyses ({detail.data.previous_runs.length})</summary><div className={styles.sourceList}>{detail.data.previous_runs.map(item => <Link key={item.id} href={`/moons/${id}/runs/${item.id}#light-curves`}>{item.stage.replaceAll("-", " ")} · {item.id.slice(0, 8)}</Link>)}</div></details>}
+      <details className={styles.provenance}><summary>Sources and assumptions</summary><p>BTJD = BJD (TDB) − 2,457,000.</p>
         <p>Catalogue: {target.catalogue?.provider ?? "NASA Exoplanet Archive"}. Checksums, versions and fitted parameters are in the export.</p>
-        <p>Fits use pipeline-corrected flux and quality-filtered cadences. Dilution, pixel localisation and alternative pipelines need independent checks.</p>
+        <p>Transit fits: our weighted least-squares optimiser with Pandora occultation kernels and exposure integration. Kepler BKJD is converted to BTJD before combining observations.</p><p>Fits use pipeline-corrected flux and quality-filtered cadences. Dilution, pixel localisation and alternative pipelines need independent checks.</p>
         {fit?.assumptions?.map(value => <p key={value}>{value}</p>)}{joint && <p>Scientific source <code>{joint.result.science}</code></p>}
-        <div className={styles.sourceList}>{target.coverage.products?.map(product => <a key={product.sequence_number} href={`https://mast.stsci.edu/api/v0.1/Download/file?uri=${encodeURIComponent(product.dataURL)}`} target="_blank" rel="noreferrer">Sector {product.sequence_number} · {product.provenance_name} · {product.t_exptime}s <ArrowUpRight size={12} /></a>)}</div>
+        <div className={styles.sourceList}>{target.coverage.products?.map(product => <a key={product.sequence_number} href={`https://mast.stsci.edu/api/v0.1/Download/file?uri=${encodeURIComponent(product.dataURL)}`} target="_blank" rel="noreferrer">{moonSegment(product.sequence_number)} · {product.provenance_name} · {product.t_exptime}s <ArrowUpRight size={12} /></a>)}</div>
       </details>
     </>}
   </section>;
@@ -287,7 +292,7 @@ export function MoonsWorkspace({ userId, onSignIn }: { userId?: string; onSignIn
   const { target, run } = useParams<{ target?: string; run?: string }>();
   const survey = useData<MoonsSummary>("/api/moons/summary");
   return <div className={`product-page page-enter ${styles.page}`}>
-    <header className={styles.pageHead}><div><h1>Exomoons</h1><p>Search TESS transits for exomoons.</p></div><PrivateWorkspaceLock /></header>
+    <header className={styles.pageHead}><div><h1>Exomoons</h1><p>TESS · Kepler</p></div><PrivateWorkspaceLock /></header>
     <Contribution userId={userId} onSignIn={onSignIn} />
     <ErrorNote error={survey.error} retry={survey.refresh} />
     <div className={styles.surveyStats} aria-label="Live survey totals"><div><strong>{survey.data ? survey.data.targets.toLocaleString() : "—"}</strong><span>transiting planets</span></div><div><strong>{survey.data ? survey.data.completed_contributions.toLocaleString() : "—"}</strong><span>completed tasks</span></div><div><strong>{survey.data ? survey.data.contributors_online.toLocaleString() : "—"}</strong><span>computers active</span></div><div><strong>{survey.data ? moonBytes(survey.data.storage.stored_bytes + survey.data.storage.reserved_bytes) : "—"}</strong><span>cache · {survey.data ? moonBytes(survey.data.storage.limit_bytes) : "bounded"} limit</span></div></div>

@@ -21,7 +21,7 @@ MAST_URL = 'https://mast.stsci.edu/api/v0/invoke'
 DOWNLOAD_URL = 'https://mast.stsci.edu/api/v0.1/Download/file'
 PIPELINES = ('SPOC','TESS-SPOC','QLP')
 MAX_PRODUCT_BYTES = 24*1024**2
-DECODER_VERSION = 'moons-tess-input-1'
+DECODER_VERSION = 'moons-input-2'
 FIELDS = (
     'pl_name','hostname','tic_id','ra','dec','pl_orbper','pl_orbpererr1','pl_orbpererr2',
     'pl_tranmid','pl_tranmiderr1','pl_tranmiderr2','pl_tranmid_systemref',
@@ -61,7 +61,7 @@ def catalogue_target(row, provenance):
 
 def refresh_catalogue(store, *, force=False):
     previous = store.get_meta('catalogue')
-    if not force and previous and store.clock()-previous['checked_at'] < 86400:
+    if not force and previous and previous.get('kepler_names') and store.clock()-previous['checked_at'] < 86400:
         return previous
     content = request_bytes(CATALOG_URL,params={'query':QUERY,'format':'json'},max_bytes=16*1024**2)
     try:
@@ -72,7 +72,10 @@ def refresh_catalogue(store, *, force=False):
         raise ArchiveError('Unexpected planet catalogue size.')
     provenance = {'provider':'NASA Exoplanet Archive','url':CATALOG_URL,'query':QUERY,
                   'sha256':hashlib.sha256(content).hexdigest(),'checked_at':store.clock(), 'count':len(rows)}
-    targets = [catalogue_target(row,provenance) for row in rows]
+    from . import kepler
+    names, name_source = kepler.names(CATALOG_URL)
+    provenance['kepler_names'] = name_source
+    targets = [{**catalogue_target(row,provenance), 'kepid': names.get(row['pl_name'])} for row in rows]
     # Never destroy previous results or coverage during a catalogue refresh.
     for target in targets:
         try:
@@ -89,6 +92,9 @@ def refresh_catalogue(store, *, force=False):
 
 
 def valid_product(row, expected_tic):
+    if row.get('mission') == 'Kepler':
+        from .kepler import valid_product as valid_kepler
+        return valid_kepler(row, expected_tic)
     uri = str(row.get('dataURL',''))
     return (row.get('provenance_name') in PIPELINES and tic(row.get('target_name'))==expected_tic
             and re.fullmatch(r'mast:(?:TESS/product|HLSP/(?:qlp|tess-spoc))/[A-Za-z0-9_./-]+',uri) is not None
@@ -205,14 +211,24 @@ def prepare_product(cache, product):
             cache.abandon(prepared)
             return {'state':'waiting','key':normalized,'retry_after':2}
         with cache.open(raw['key']) as (_,metadata,_renew):
-            curve = load_curve(cache.path(raw['key']),product,tic(product['target_name']))
+            if product.get('mission') == 'Kepler':
+                from .kepler import decode
+                curve = decode(cache.path(raw['key']), product)
+            else:
+                curve = load_curve(cache.path(raw['key']),product,tic(product['target_name']))
             with fits.open(cache.path(raw['key']),memmap=False) as hdus:
                 raw_available = 'SAP_FLUX' in hdus[1].columns.names
+                header = hdus[1].header
+                reference = float(header.get('BJDREFI', hdus[0].header.get('BJDREFI', 2457000))) + float(header.get('BJDREFF', hdus[0].header.get('BJDREFF', 0)))
+                observed = np.asarray(hdus[1].data['TIME'], float) + (reference-2457000.)
+                observed = np.unique(observed[np.isfinite(observed)])
             info = {**curve['metadata'],'decoder':DECODER_VERSION,'product':product,
                     'raw_sha256':metadata['sha256'],'time_system':'BTJD = BJD_TDB - 2457000',
-                    'exposure_seconds':number(product.get('t_exptime')),
+                    'mission':product.get('mission') or 'TESS',
+                    'exposure_seconds':curve['metadata'].get('exposure_seconds') or number(product.get('t_exptime')),
                     'raw_flux_available':raw_available}
             arrays = {name:curve[name] for name in ('time','flux','raw','error','sector')}
+            arrays['observed_time'] = observed
             arrays['metadata'] = np.asarray(canonical(info))
             output = io.BytesIO()
             np.savez_compressed(output,**arrays)

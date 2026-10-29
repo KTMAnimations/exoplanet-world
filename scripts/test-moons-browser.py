@@ -141,6 +141,25 @@ self.onmessage = async event => {
                 partial_transfer_resumed_at_bytes=range_resumes)
             print('Browser resumed native measurement checkpoint and published its result',flush=True)
             assignment=fixture.manager.claim(peer,instance)
+            assert assignment['specification']['stage']=='diagnostics'
+            context={parent:fixture.store.result(parent) for parent in assignment['specification']['dependencies']}
+            expected_diagnostics=run(assignment['specification'],{fixture.input:fixture.cache.path(fixture.input)},context)
+            await page.evaluate('events=[]')
+            await page.evaluate('(message)=>runner.postMessage(message)',{'action':'run','assignment':assignment,'instance':instance})
+            await page.wait_for_function("events.some(e=>e.event==='result'||e.event==='error')",timeout=240000)
+            events=await page.evaluate('events');assert not [e for e in events if e['event']=='error'],events
+            actual_diagnostics=next(e['result'] for e in events if e['event']=='result')
+            for name in ('timing','duration','depth'):
+                native=np.asarray(expected_diagnostics['indicators'][name]['spectrum'])
+                wasm=np.asarray(actual_diagnostics['indicators'][name]['spectrum'])
+                assert np.allclose(native,wasm,rtol=2e-6,atol=.001),name
+            assert actual_diagnostics['origami']['state']==expected_diagnostics['origami']['state']
+            if expected_diagnostics['origami']['scan']:
+                assert np.allclose(actual_diagnostics['origami']['scan'],expected_diagnostics['origami']['scan'],rtol=2e-6,atol=.001)
+            assert fixture.manager.publish(assignment['id'],peer,instance,assignment['attempt'],actual_diagnostics)['accepted']
+            report['complementary_search_native_browser_parity']=True
+            print('Browser period searches and Transit Origami match native results',flush=True)
+            assignment=fixture.manager.claim(peer,instance)
             assert assignment['specification']['stage']=='joint'
             context={parent:fixture.store.result(parent) for parent in assignment['specification']['dependencies']}
             expected_joint=run(assignment['specification'],{fixture.input:fixture.cache.path(fixture.input)},context)

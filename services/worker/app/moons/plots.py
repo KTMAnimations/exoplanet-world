@@ -21,13 +21,15 @@ def recover(cache, specification, result, cycle=None):
     products = specification['configuration']['products']
     item = next(item for item in products if item['input'] in result['inputs'])
     saved = measurement['input']
-    if saved.get('decoder') != archive.DECODER_VERSION or item['input'] != archive.normalised_key(item['product']):
+    if (saved.get('decoder') not in ('moons-tess-input-1', archive.DECODER_VERSION) or
+            item['input'] != identity({'decoder':saved['decoder'],'product':item['product']['product_key']})):
         raise ValueError('This run requires an older light-curve decoder.')
     prepared = archive.prepare_product(cache, item['product'])
     if prepared['state'] != 'ready':
         return None
     with cache.open(prepared['key']) as (source, _, _renew):
         curve = load_curve(source)
+    if saved.get('decoder')=='moons-tess-input-1':curve['metadata']['legacy_window']=True
     expected = saved.get('raw_sha256') or saved.get('sha256')
     if not expected or curve['metadata'].get('raw_sha256') != expected:
         raise ValueError('The archived light curve no longer matches this run’s saved checksum.')

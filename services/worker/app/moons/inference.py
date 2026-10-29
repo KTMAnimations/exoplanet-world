@@ -19,7 +19,7 @@ from .measurements import transit_duration,windows,profile_baseline,supersamples
 from .indicators import combine_measurements
 from .encoding import canonical
 
-VERSION='moons-joint-search-4'
+VERSION='moons-joint-search-5'
 MOON_DIMENSIONS=8
 
 
@@ -55,6 +55,7 @@ def joint_groups(curves,measurements,*,companions=()):
     if len(curves)!=len(measurements):
         raise ValueError('Every sector must have its matching measurement record.')
     groups=[];used_times=set();omitted=0
+    reference=measurements[0]['planet']
     for curve,measurement in zip(curves,measurements):
         if int(curve['metadata']['sector'])!=measurement['sector']:
             raise ValueError('Measurement sector does not match its light curve.')
@@ -72,7 +73,9 @@ def joint_groups(curves,measurements,*,companions=()):
             used_times.update(map(float,window['time'][use]))
             scale=np.sqrt(event['noise_variance_scale'])*event['red_noise_beta'] if event else 1.
             groups.append({'time':window['time'][use],'flux':window['flux'][use],
-                           'error':window['error'][use]*scale,'cycle':window['cycle'],
+                           'error':window['error'][use]*scale,
+                           'cycle':round((window['center']-reference['epoch'])/reference['period']),
+                           'source_cycle':window['cycle'],
                            'center':window['center'],'half_width':window['half_width'],
                            'sector':window['sector'],'exposure_seconds':window['exposure_seconds'],
                            'control_id':curve['metadata'].get('control_id'),
@@ -117,7 +120,7 @@ def review_curves(groups,fit,*,maximum_events=48,maximum_points=160):
             values.append([round(float(np.sum(time[keep]*weight)),8),
                 *[round(float(np.sum(array[keep]*weight)/normal),9) for array in (flux,planet,moon)],
                 round(float(np.sqrt(np.sum((error[keep]*weight)**2))/normal),9),int(np.sum(keep))])
-        events.append({'cycle':group['cycle'],'sector':group['sector'],
+        events.append({'cycle':group.get('source_cycle',group['cycle']),'sector':group['sector'],
             'held_out':group['cycle'] in fit['held_out_cycles'],'center_btjd':group['center'],
             'columns':['time_btjd','observed_flux','planet_fit','moon_fit','error','cadences'],
             'points':values,'original_points':len(time)})
@@ -335,9 +338,10 @@ def search(groups,measurements,*,budget=4096,seed=0,checkpoint=None,baseline_deg
             'converged':flexible['converged'],'scope':'Detrending alternative; not a complete stellar-activity model.'})
     # Free per-transit shapes cover an intentionally flexible timing/shape
     # alternative without assigning an invented perturbing planet or starspot.
+    trained={(group['sector'],group.get('source_cycle',group['cycle'])) for group in training}
     free=sum(event['chi2']/max(1.,event['noise_variance_scale']*event['red_noise_beta']**2)
              for result in measurements for event in result['events']
-             if event.get('midpoint_btjd') is not None and event['cycle'] not in holdout)
+             if event.get('midpoint_btjd') is not None and (event['sector'],event['cycle']) in trained)
     alternatives.append({'model':'independent transit timing/duration/depth','chi2':float(free),
                          'scope':'Diagnostic from per-event fits; correlated across shared shape and not a physical companion solution.'})
     return {**common,'state':'fit-complete' if optimized['converged'] else 'search-budget-reached',

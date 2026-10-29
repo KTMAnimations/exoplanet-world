@@ -32,7 +32,7 @@ def fixture():
     return {'target':{'id':TARGET,'name':'UI TEST DATA','host':'UI TEST DATA','tic':'123','parameters':{'pl_orbper':10},
         'coverage':{'state':'available','products':[]},'assessment':{'state':'awaiting-independent-check'}},'tasks':[],
         'results':[{'id':RUN,'stage':'joint','result':{'science':'test','inputs':[],
-            'review_curves':{'events':curves,'available_events':2,'scope':'Synthetic UI test data.','sampled_events':False},
+            'fit':{'state':'search-budget-reached'},'review_curves':{'events':curves,'available_events':2,'scope':'Synthetic UI test data.','sampled_events':False},
             'indicators':{'events':events,'usable_event_count':8,'excluded_event_count':0}}}]}
 
 async def main():
@@ -44,9 +44,12 @@ async def main():
         page=await browser.new_page(viewport={'width':1440,'height':1050})
         page.on('pageerror',lambda e:errors.append(str(e)))
         page.on('request',lambda r:requests.append(r.url))
-        await page.route('**/api/moons/targets/'+TARGET,lambda route:route.fulfill(json=data))
+        await page.route('**/api/moons/targets/'+TARGET+'*',lambda route:route.fulfill(json=data))
         await page.route('**/api/moons/summary',lambda route:route.fulfill(json={'targets':1,'completed_contributions':1,'contributors_online':0,'storage':{'stored_bytes':0,'reserved_bytes':0,'limit_bytes':1024}}))
         await page.route('**/api/moons/contribute/status',lambda route:route.fulfill(json={'peer':{'submitted':0,'active':False},'assignments':[],'recent':[]}))
+        await page.route('**/api/auth/session',lambda route:route.fulfill(json={'user':{'id':'local-ui-test','name':'UI test','email':'local@example.invalid'}}))
+        await page.route('**/api/discovery/access',lambda route:route.fulfill(json={'unlocked':True,'signed_in':True}))
+        await page.route('**/api/jobs',lambda route:route.fulfill(json={'jobs':[]}))
         await page.goto(BASE+'/moons/'+TARGET+'/runs/'+RUN+'#light-curves')
         chart=page.locator('#light-curves [data-plot-ready=true]');await chart.wait_for(timeout=60000)
         await page.locator('#transits [data-plot-ready=true]').wait_for()
@@ -113,7 +116,7 @@ async def main():
         await page.reload()
         await page.get_by_text('Archive temporarily unavailable.',exact=True).wait_for()
         await page.locator('#light-curves').get_by_role('button',name='Retry',exact=True).click()
-        await page.get_by_text('Loading TESS light curve…',exact=True).wait_for()
+        await page.get_by_text('Loading light curve…',exact=True).wait_for()
         await page.locator('#light-curves [data-plot-ready=true]').wait_for()
         assert len(calls)==3
         # No-fit data must produce an observed-flux plot, no invented residuals.

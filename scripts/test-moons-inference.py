@@ -31,6 +31,18 @@ def physical_fixture(*,events=8,moon=True,seed=36):
 
 
 class JointInference(unittest.TestCase):
+    def test_missing_catalogue_epoch_does_not_merge_distinct_campaign_orbits(self):
+        from app.moons.measurements import measure_curve
+        import copy
+        target=copy.deepcopy(TARGET);target['parameters']['pl_tranmid']=None
+        first=physical_fixture(moon=False,events=4)
+        second={**first,'time':first['time']+150.,'sector':np.full(len(first['time']),-2),
+            'metadata':{**first['metadata'],'sector':-2}}
+        measurements=[measure_curve(first,target),measure_curve(second,target)]
+        groups,_=joint_groups([first,second],measurements)
+        self.assertEqual(len({group['cycle'] for group in groups}),8)
+        self.assertEqual(len({group['source_cycle'] for group in groups}),4)
+
     def test_resume_preserves_rng_and_never_recomputes_evaluations(self):
         calls=[];saved=[]
         def objective(x):

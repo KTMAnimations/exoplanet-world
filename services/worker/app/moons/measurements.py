@@ -21,7 +21,7 @@ from .model import (planet_flux, G, DAY, SOLAR_RADIUS, EARTH_RADIUS, EARTH_MASS,
 from .orbits import orbit_xy
 from .encoding import canonical
 
-VERSION = 'moons-measurements-3'
+VERSION = 'moons-measurements-4'
 MAX_CADENCES = 1_000_000
 
 
@@ -29,6 +29,11 @@ def load_curve(path):
     with np.load(path,allow_pickle=False) as saved:
         curve={name:np.asarray(saved[name],dtype=float).copy() for name in ('time','flux','raw','error','sector')}
         curve['metadata']=json.loads(str(saved['metadata'].item()))
+        if 'observed_time' in saved:
+            observed=np.asarray(saved['observed_time'],dtype=float)
+            if observed.ndim!=1 or len(observed)>MAX_CADENCES or not np.isfinite(observed).all() or np.any(np.diff(observed)<=0):
+                raise ValueError('Invalid archive sampling times.')
+            curve['observed_time']=observed.copy()
     n=len(curve['time'])
     if not 20<=n<=MAX_CADENCES or any(curve[k].shape!=(n,) for k in ('time','flux','raw','error','sector')):
         raise ValueError('Invalid or oversized light-curve arrays.')
@@ -171,6 +176,11 @@ def window_half_width(planet,duration):
 def windows(curve,planet,duration,*,companions=(),target_id=None):
     time=curve['time']
     half=window_half_width(planet,duration)
+    # Long-cadence Kepler can have only a few integrations inside a transit.
+    # Obtain enough surrounding baseline without changing the native cadence
+    # or manufacturing in-transit points. Short-period blends remain bounded.
+    if not curve['metadata'].get('legacy_window'):
+        half=min(planet['period']*.45,max(half,14*curve['metadata']['exposure_seconds']/DAY))
     first=math.ceil((time[0]-half-planet['epoch'])/planet['period'])
     last=math.floor((time[-1]+half-planet['epoch'])/planet['period'])
     overlap=companion_mask(time,companions,target_id)
@@ -426,8 +436,10 @@ def measure_curve(curve,target,*,companions=(),checkpoint=None,emit=lambda value
         emit({'stage':'shape','progress':None,'message':'Transit shape refined',
               'checkpoint':{'version':VERSION,'run_key':run_key,'fit_pass':fit_pass,
                             'planet':planet,'location':location,'shape':shape,'events':[]}})
+    from .coverage import sampling
     return {'version':VERSION,'run_key':run_key,'state':'measurements' if events else 'no-observed-transits',
             'target':target['id'],'sector':int(curve['metadata']['sector']),'planet':planet,
+            'mission':curve['metadata'].get('mission') or 'TESS','coverage':sampling(curve,planet,events),
             'location':location,'template':shape,'events':events,'assumptions':assumptions,
             'input':curve['metadata'],'baseline_degree':baseline_degree,
             'uncertainty_method':'local profiled-likelihood covariance; reduced-chi2 and time-averaging inflation',

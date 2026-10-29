@@ -13,7 +13,7 @@ from astropy.io import fits
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'services/worker'))
 from app.moons.store import Store, identity
 from app.moons.cache import Cache
-from app.moons import archive
+from app.moons import archive, kepler
 
 
 def product(sector=1, pipeline='SPOC', exposure=120, obsid='1', version=1):
@@ -100,17 +100,18 @@ class MoonsArchive(unittest.TestCase):
     def test_catalogue_keeps_missing_identity_and_preserves_results(self):
         rows=[{'pl_name':'Example b','hostname':'Example','tic_id':'TIC 1','pl_orbper':3},
               {'pl_name':'Unknown b','hostname':'Unknown','tic_id':None,'pl_orbper':None}]
-        with patch.object(archive,'request_bytes',return_value=json.dumps(rows).encode()):
+        with patch.object(archive,'request_bytes',return_value=json.dumps(rows).encode()), patch.object(kepler,'names',return_value=({'Example b':'123'}, {'sha256':'test'})):
             archive.refresh_catalogue(self.store)
         target=self.store.targets(search='Example')['targets'][0]
         target['assessment']={'state':'insensitive','result_id':'retained'}
         self.store.upsert_targets([target])
         rows[0]['pl_orbper']=3.01
-        with patch.object(archive,'request_bytes',return_value=json.dumps(rows).encode()):
+        with patch.object(archive,'request_bytes',return_value=json.dumps(rows).encode()), patch.object(kepler,'names',return_value=({'Example b':'123'}, {'sha256':'test'})):
             archive.refresh_catalogue(self.store,force=True)
         current=self.store.target(target['id'])
         self.assertEqual(current['assessment']['result_id'],'retained')
         self.assertTrue(current['assessment']['parameters_changed'])
+        self.assertEqual(current['kepid'],'123')
         self.assertEqual(self.store.targets()['total'],2)
         self.assertEqual(archive.coverage(self.store,None)['state'],'identity-needed')
 

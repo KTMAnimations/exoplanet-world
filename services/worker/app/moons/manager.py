@@ -9,7 +9,7 @@ from .store import Store,Conflict,CapacityError,identity,key,canonical,RESULT_BY
 from .cache import Cache
 from . import archive
 from .engine import science_identity,CAPABILITY,JOINT_CAPABILITY,VERSION
-from .calibration import selection_score,summarize,SELECTION
+from .calibration import selection_score,summarize,summarize_diagnostics,SELECTION
 from .plots import Plots
 
 DEFAULT_BUDGET=8192
@@ -19,12 +19,12 @@ FOLLOWUP_BUDGET=131072
 def compact(target):
     # Daily catalogue timestamps and whole-catalogue hashes must not cause a
     # planet with identical scientific parameters to be computed again.
-    return {**{name:target[name] for name in ('id','name','host','tic','parameters','parameter_sha256') if name in target},
+    return {**{name:target[name] for name in ('id','name','host','tic','kepid','parameters','parameter_sha256') if name in target},
             'catalogue':{name:target.get('catalogue',{}).get(name) for name in ('provider','url','query')}}
 
 
 def product_manifest(products):
-    fields=('product_key','dataURL','target_name','sequence_number','provenance_name','t_exptime','obsid','t_min','t_max')
+    fields=('product_key','dataURL','target_name','sequence_number','provenance_name','t_exptime','obsid','t_min','t_max','mission','quarter')
     return [{'input':archive.normalised_key(product),'product':{name:product.get(name) for name in fields}} for product in products]
 
 
@@ -33,7 +33,7 @@ def resources(products):
     points=0
     for item in products:
         product=item['product'];exposure=archive.number(product.get('t_exptime')) or 20
-        span=max(1.,min(40.,(archive.number(product.get('t_max')) or 30)-(archive.number(product.get('t_min')) or 0)))
+        span=100. if product.get('mission')=='Kepler' else max(1.,min(40.,(archive.number(product.get('t_max')) or 30)-(archive.number(product.get('t_min')) or 0)))
         points+=math.ceil(span*86400/max(20,exposure))
     # NPZ is compressed; reserve uncompressed input plus simultaneous curve,
     # windows, Jacobians and the runtime. Workers may decline after real sizes.
@@ -87,6 +87,16 @@ class Manager:
                 except (archive.ArchiveError,ValueError,ConnectionError) as error:
                     self.store.patch_target(target['id'],coverage={**target.get('coverage',{}),
                         'state':'retrying','checked_at':self.store.clock(),'reason':str(error)[:300]})
+            # A source/decoder update retires old queued work. Rebuild from
+            # cached coverage in bounded batches without downloading metadata
+            # again or leaving otherwise ready targets idle for a full day.
+            with self.store.connection() as db:
+                rebuild=db.execute('''SELECT p.id FROM targets p WHERE
+                    json_array_length(p.payload,'$.coverage.products')>0 AND NOT EXISTS(
+                      SELECT 1 FROM tasks t WHERE t.target=p.id AND t.stage='measure'
+                      AND json_extract(t.specification,'$.science')=?)
+                    ORDER BY p.name LIMIT 64''',(self.science,)).fetchall()
+            for row in rebuild:self.reconcile(row['id'])
             # Work completion may have been accepted just before a restart.
             # Reconcile durable results, never re-run their computation here.
             with self.store.connection() as db:
@@ -108,6 +118,13 @@ class Manager:
     def inventory(self,identifier):
         target=self.store.target(identifier)
         coverage=archive.coverage(self.store,target.get('tic'))
+        if target.get('kepid'):
+            from .kepler import coverage as kepler_coverage
+            extra=kepler_coverage(self.store,target['kepid'])
+            products=[*coverage.get('products',[]),*extra.get('products',[])]
+            coverage={**coverage,'products':products,'state':'available' if products else 'no-public-light-curves',
+                'kepler':{key:value for key,value in extra.items() if key!='products'},
+                'scope':'Public TESS sectors and original Kepler quarters; no pixel extraction or usable-transit claim.'}
         coverage={**coverage,'checked_at':self.store.clock()}
         target=self.store.patch_target(identifier,coverage=coverage)
         products=coverage.get('products',[])
@@ -124,6 +141,8 @@ class Manager:
         return coverage
 
     def _enqueue(self,target,stage,config,*,depends=(),shard=0,priority=0,exclude_peer=None):
+        config={**config,'generation':self.store.generation(target['id'])}
+        if config['generation']!='initial':priority+=50
         required=resources(config['products'])
         # Measurements establish actual normalized sizes. Keep these tiny
         # bounds after cache eviction so many-sector fits are not rejected just
@@ -136,7 +155,7 @@ class Manager:
             return None
         return self.store.enqueue(target=target['id'],stage=stage,science=self.science,configuration=config,
             inputs=[item['input'] for item in config['products']],depends=depends,shard=shard,
-            capability=CAPABILITY if stage in ('measure','control-measure') else JOINT_CAPABILITY,
+            capability=CAPABILITY if stage in ('measure','control-measure','diagnostics','control-diagnostics') else JOINT_CAPABILITY,
             priority=priority,exclude_peer=exclude_peer,**required)
 
     def reconcile(self,identifier):
@@ -150,15 +169,19 @@ class Manager:
                          for item in products]
         measurements=[self.store.task(task) for task in measurement_ids]
         complete=[row for row in measurements if row['state']=='complete']
-        base_assessment={'measured_sectors':len(complete),'available_sectors':len(products),'science':self.science}
+        base_assessment={'measured_sectors':len(complete),'available_sectors':len(products),'science':self.science,
+                         'generation':self.store.generation(identifier)}
         if {value for row in complete for value in row['specification']['inputs']}!=wanted:
             self.store.patch_target(identifier,assessment={**base_assessment,'state':'measuring',
                 'reason':'Measuring individual transits as local computers contribute.'})
             return
         complete.sort(key=lambda row:row['specification']['configuration']['products'][0]['product']['sequence_number'])
         parents=[row['id'] for row in complete]
+        products=[row['specification']['configuration']['products'][0] for row in complete]
         base={'target':compact(target),'companions':measurements[0]['specification']['configuration'].get('companions',[]),
               'products':products,'measurements':parents}
+        diagnostics=self._enqueue(target,'diagnostics',base,depends=parents,priority=35)
+        base_assessment['diagnostics_task']=diagnostics
         original=self._enqueue(target,'joint',{**base,'budget':self.budget,'seed':0},depends=parents,priority=30)
         if not original:return
         result=self.store.result(original)
@@ -209,10 +232,22 @@ class Manager:
                 trials.append({'id':row['id'],'state':'complete','kind':control['kind'],'cell':control.get('cell'),
                     'fit':output['fit'],'procedure':procedure,'input_set':input_set})
         calibration=summarize(calibration_result['fit'],trials,procedure=procedure,input_set=input_set)
+        diagnostic_trials=[]
+        for row in self.store.target_tasks(identifier):
+            config=row['specification']['configuration']
+            if row['stage']!='control-diagnostics' or config.get('reference')!=calibration_reference:continue
+            output=self.store.result(row['id'])
+            if output:
+                control=config['control']
+                diagnostic_trials.append({'id':row['id'],'state':'complete','kind':control['kind'],'cell':control.get('cell'),
+                    'result':output,'procedure':procedure,'input_set':input_set})
+        diagnostic_result=self.store.result(diagnostics)
+        method_calibration=summarize_diagnostics(diagnostic_result,diagnostic_trials,procedure=procedure,input_set=input_set) if diagnostic_result else None
         assessment={**base_assessment,'state':status,'reason':reason,'reference_task':reference,
             'current_result_task':calibration_reference,'independent_task':independent,
             'independent_score':selection_score(check['fit']) if check else None,'score':score,
             'controls_completed':len(trials),'controls_planned':len(trial_rows),'calibration':calibration,
+            'method_calibration':method_calibration,
             'moon_confirmed':False,'updated':self.store.clock()}
         self.store.patch_target(identifier,assessment=assessment)
         # Corroborated promising evidence remains protected. An ordinary
@@ -257,6 +292,8 @@ class Manager:
                 'original_measurements':base['measurements'],'measurements':dependencies,'reference':reference}
             self._enqueue(target,'control-joint',config,depends=[*base['measurements'],*dependencies,reference],
                           shard=index,priority=6)
+            self._enqueue(target,'control-diagnostics',config,depends=[*base['measurements'],*dependencies,reference],
+                          shard=index,priority=7)
 
     def claim(self,peer,instance,*,maximum_task_memory=None):
         assignment=self.store.claim(peer,instance,science=self.science,maximum_task_memory=maximum_task_memory)
@@ -348,6 +385,11 @@ class Manager:
                     -10000<event['midpoint_btjd']<100000 and 0<event.get('midpoint_error_seconds',0)<1e8 and
                     0<event.get('duration_hours',0)<10000 and 0<event.get('radius_ratio',0)<1):
                     raise ValueError('Invalid measured transit parameters.')
+        elif spec['stage'] in ('diagnostics','control-diagnostics'):
+            if not isinstance(result.get('indicators'),dict) or not isinstance(result.get('origami'),dict):
+                raise ValueError('Missing complementary search outputs.')
+            if result['origami'].get('moon_confirmed') is not False or not isinstance(result.get('coverage'),list):
+                raise ValueError('Invalid diagnostic result.')
         else:
             fit=result.get('fit',{})
             if fit.get('moon_confirmed') is not False or fit.get('state') not in (
@@ -358,12 +400,29 @@ class Manager:
         # Boundary validation is not scientific authentication. Independent
         # execution and review remain explicit, even for a signed contributor.
 
-    def detail(self,identifier):
+    def detail(self,identifier,run=None):
         target=self.store.target(identifier)
         tasks=self.store.target_tasks(identifier)
+        generation=self.store.generation(identifier);science=self.science
+        if run:
+            selected=next((row for row in tasks if row['id']==key(run) and row['state']=='complete'),None)
+            if not selected:raise KeyError(run)
+            generation=selected['specification']['configuration'].get('generation','initial')
+            science=selected['specification']['science']
+        history=[{'id':row['id'],'stage':row['stage'],'completed_at':row['updated']}
+                 for row in tasks if row['state']=='complete' and row['stage'] in ('measure','diagnostics','joint','independent')
+                 and (row['specification']['configuration'].get('generation','initial')!=generation or row['specification']['science']!=science)]
+        tasks=[row for row in tasks if row['specification']['configuration'].get('generation','initial')==generation
+               and row['specification']['science']==science]
+        historical=generation!=self.store.generation(identifier) or science!=self.science
+        if historical:
+            products={item['input']:item['product'] for row in tasks for item in row['specification']['configuration'].get('products',[])}
+            target={**target,'coverage':{'state':'historical','products':list(products.values())},
+                    'assessment':{'state':'previous-analysis','science':science,'generation':generation}}
         return {'target':target,'tasks':[{name:row[name] for name in ('id','stage','state','attempts','error','updated')} for row in tasks],
+                'previous_runs':history,'historical':historical,
                 'results':[{'id':row['id'],'stage':row['stage'],'result':self.store.result(row['id'])}
-                           for row in tasks if row['state']=='complete' and row['stage'] in ('measure','joint','independent')],
+                           for row in tasks if row['state']=='complete' and row['stage'] in ('measure','diagnostics','joint','independent')],
                 'interpretation':'Contributor results are hypotheses and measurements; no moon is automatically confirmed.'}
 
     def summary(self):

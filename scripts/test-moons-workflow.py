@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import sys
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -77,8 +78,8 @@ class Workflow(unittest.TestCase):
         states=self.store.summary()['tasks']
         self.assertNotIn('queued',states)
         self.assertNotIn('leased',states)
-        self.assertEqual(len(executed),19) # one measurement, two orbital fits, eight two-stage controls
-        self.assertEqual(self.store.summary()['completed_contributions'],19)
+        self.assertEqual(len(executed),28) # measurement, diagnostics, two orbital fits, eight three-stage controls
+        self.assertEqual(self.store.summary()['completed_contributions'],28)
         joint=next(value for value in executed if value['stage']=='joint')
         self.assertEqual(len(joint['review_curves']['events']),8)
         self.assertTrue(joint['review_curves']['events'][-1]['held_out'])
@@ -127,6 +128,8 @@ class Workflow(unittest.TestCase):
             self.assertTrue(np.isfinite(points).all())
             self.assertTrue(np.all(points[:,4]>0))
         self.manager.publish(assignment['id'],peer,instance,assignment['attempt'],result)
+        following=self.manager.claim(peer,instance)
+        self.execute(following,peer,instance) # complementary diagnostics precede orbital fitting
         following=self.manager.claim(peer,instance);updates=[]
         run(following['specification'],{self.input:self.cache.path(self.input)},{assignment['id']:result},emit=updates.append)
         complete=next(i for i,value in enumerate(updates) if value.get('stage')=='moon-fit' and value.get('progress')==100)
@@ -145,6 +148,64 @@ class Workflow(unittest.TestCase):
         with self.assertRaises(ValueError):self.manager.input(assignment['id'],peer,instance,assignment['attempt'],identity('other'))
         with self.assertRaises(ValueError):self.manager.publish(assignment['id'],peer,instance,assignment['attempt'],{'moon_confirmed':True})
         self.assertEqual(self.store.summary()['completed_contributions'],0)
+
+    def test_generation_reset_fences_leases_and_retains_history_and_credit(self):
+        peer,instance=self.peers[0];first=self.manager.claim(peer,instance)
+        self.execute(first,peer,instance)
+        active=self.manager.claim(peer,instance)
+        reset=identity('reviewed-reset')
+        audit=self.store.reset_completed(expected_targets=[self.target['id']],reset_id=reset,reason='Test authorised reset')
+        self.assertEqual(self.store.summary()['completed_contributions'],1)
+        with self.assertRaises(Conflict):self.store.authorize(active['id'],peer,instance,active['attempt'])
+        self.assertEqual(self.store.task(active['id'])['state'],'superseded')
+        self.manager.reconcile(self.target['id'])
+        fresh=self.manager.claim(*self.peers[1])
+        self.assertEqual(fresh['specification']['stage'],'measure')
+        self.assertNotEqual(fresh['id'],first['id'])
+        self.assertEqual(fresh['specification']['configuration']['generation'],reset)
+        self.assertEqual(self.manager.detail(self.target['id'])['results'],[])
+        historical=self.manager.detail(self.target['id'],run=first['id'])
+        self.assertTrue(historical['historical'])
+        self.assertEqual(historical['results'][0]['id'],first['id'])
+        self.assertEqual(self.store.completed_runs()['total'],0)
+        self.assertEqual(self.store.reset_completed(expected_targets=[self.target['id']],reset_id=reset,reason='Replay'),audit)
+        self.assertIsNotNone(self.store.result(first['id']))
+        self.assertEqual(self.store.peer_summary(peer)['submitted'],1)
+        with self.assertRaises(Conflict):
+            self.store.enqueue(target=self.target['id'],stage='diagnostics',science=self.manager.science,
+                configuration={'generation':reset},depends=[first['id']])
+        self.execute(fresh,*self.peers[1])
+        self.assertEqual(self.store.completed_runs()['total'],1)
+        self.store.restore_reset(reset);self.manager.reconcile(self.target['id'])
+        self.assertEqual(self.store.generation(self.target['id']),'initial')
+        self.assertEqual(self.store.summary()['completed_contributions'],2)
+        self.assertEqual(self.manager.detail(self.target['id'])['results'][0]['id'],first['id'])
+        self.assertTrue(self.manager.detail(self.target['id'],run=fresh['id'])['historical'])
+
+    def test_science_upgrade_requeues_cached_coverage_without_archive_downloads(self):
+        self.manager.science=identity('upgraded-science')
+        with patch('app.moons.manager.archive.refresh_catalogue'),patch('app.moons.manager.archive.coverage',side_effect=AssertionError('Metadata already cached')):
+            self.manager.maintenance(inventory_limit=0)
+        tasks=self.store.target_tasks(self.target['id'])
+        self.assertEqual(sum(row['state']=='queued' for row in tasks),1)
+        self.assertEqual(sum(row['state']=='superseded' for row in tasks),1)
+
+    def test_operator_plan_backup_apply_restore_preserve_accepted_results(self):
+        import subprocess
+        first=self.manager.claim(*self.peers[0]);self.execute(first,*self.peers[0])
+        plan=Path(self.directory.name)/'reset-plan.json'
+        command=[sys.executable,str(Path(__file__).with_name('reset-moons-analyses.py')),
+                 '--root',str(self.store.root),'--plan',str(plan)]
+        subprocess.run(command,check=True,capture_output=True)
+        reset=json.loads(plan.read_text())['id']
+        subprocess.run([*command,'--apply'],check=True,capture_output=True)
+        self.assertTrue((self.store.root/'reset-backups'/f'{reset}.sqlite3').is_file())
+        self.assertEqual(self.store.generation(self.target['id']),reset)
+        self.assertEqual(self.store.summary()['completed_contributions'],1)
+        subprocess.run([*command,'--apply'],check=True,capture_output=True)
+        subprocess.run([*command,'--restore'],check=True,capture_output=True)
+        self.assertEqual(self.store.generation(self.target['id']),'initial')
+        self.assertIsNotNone(self.store.result(first['id']))
 
 
 if __name__=='__main__':

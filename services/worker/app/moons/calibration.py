@@ -168,3 +168,37 @@ def summarize(reference,trials,*,procedure,input_set,threshold=10.):
         'reference_score':reference_score,'threshold':threshold,'null':null,'sensitivity':sensitivity,
         'rejected_or_duplicate_trials':rejected,'moon_confirmed':False,
         'interpretation':'Conditional sensitivity and empirical null evidence. Untested parameter regions remain unconstrained.'}
+
+
+def diagnostic_scores(result):
+    """Maximum over the complete recorded search, including its trial factor."""
+    indicators=result.get('indicators',{})
+    scores={name:max((row[1] for row in indicators.get(name,{}).get('spectrum',[])),default=None)
+            for name in ('timing','duration','depth')}
+    scores['origami']=result.get('origami',{}).get('best',{}).get('delta_chi2')
+    scores['extra-dips']=max((row['formal_snr']**2 for row in result.get('shadows',{}).get('peaks',[])),default=None)
+    return scores
+
+
+def summarize_diagnostics(reference,trials,*,procedure,input_set,threshold=10.):
+    """Identical upstream trials for each method; coarse, per-target evidence."""
+    accepted={trial['id']:trial for trial in trials if trial.get('procedure')==procedure and
+              trial.get('input_set')==input_set and trial.get('state')=='complete'}
+    rows=[]
+    for method,score in diagnostic_scores(reference).items():
+        nulls=[diagnostic_scores(trial['result'])[method] for trial in accepted.values() if trial['kind']=='null']
+        injections=[trial for trial in accepted.values() if trial['kind']=='injection']
+        exceed=sum(score is not None and (value or 0.)>=score for value in nulls)
+        cells={}
+        for trial in injections:
+            cell=trial.get('cell',{});identifier=json_identity(cell)
+            group=cells.setdefault(identifier,{'parameters':cell,'trials':0,'recovered':0})
+            group['trials']+=1;value=diagnostic_scores(trial['result'])[method]
+            group['recovered']+=int(value is not None and value>=threshold)
+        rows.append({'method':method,'reference_score':score,'null_trials':len(nulls),'exceedances':exceed,
+            'empirical_tail_probability':(exceed+1)/(len(nulls)+1) if nulls and score is not None else None,
+            'resolution':1/(len(nulls)+1) if nulls else None,'threshold':threshold,
+            'null_scores':nulls,'injections':[{'id':identifier,**group,
+                'binomial_interval_95':interval(group['recovered'],group['trials'])} for identifier,group in cells.items()]})
+    return {'procedure':procedure,'input_set':input_set,'methods':rows,
+        'scope':'Maximum search scores on matching upstream controls. Injection recovery uses the declared score threshold, not unique parameter recovery. Per-target empirical null, not moon probability or survey-wide significance.'}

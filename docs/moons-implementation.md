@@ -1,5 +1,69 @@
 # Moons survey implementation and completion evidence
 
+## Kepler and complementary outputs, October 2026
+
+The next release adds original Kepler DR25 quarter products, linked through the
+NASA Exoplanet Archive `keplernames` KIC mapping. It selects complete long-cadence
+quarters and retains monthly short-cadence alternatives in the inventory, without
+counting overlapping extractions twice. Short-cadence stitching and K2 are not
+implemented. Kepler BKJD is converted to BTJD using each FITS BJD reference; the
+FITS TIMEDEL sets exposure integration. Campaign IDs below zero encode Kepler
+quarters internally (`-quarter-1`); the interface displays mission and quarter.
+
+Original timestamps are retained separately from quality-filtered photometry.
+Coverage plots show both, and expected-transit inventories distinguish observation
+gaps, quality exclusions and fitting failures. Long-cadence fitting windows expand
+to include surrounding baseline samples; they retain native cadences. Historical
+TESS plots use their original window convention and verify source checksums.
+
+A contributor `diagnostics` task runs after all campaign measurements, before the
+orbital search. Separate Bokeh views expose timing, duration and depth periodograms
+and phase folds, the timing sampling window, residual dip searches, Transit
+Origami and planet-aligned residual stacks. The orbital model overlays, reserved
+transits and noise/injection controls remain separate evidence. Periodograms scan
+sinusoidal variations at sampled periods, not unique physical satellite periods.
+Maximum scores from each complete search are compared with matching upstream
+controls. Four initial null trials imply 20% probability resolution; this is not
+a survey-wide false discovery rate or a posterior exomoon probability.
+
+Transit Origami follows [Kipping (2021)](https://arxiv.org/abs/2108.02903): for each
+trial moon/planet mass ratio q, predicted moon timing is minus the measured planet
+O−C divided by q. Planet contacts are masked. This implementation propagates local
+Gaussian timing covariance and profiles per-event flux constants; it does not
+sample a timing posterior. Slow moon motion and approximately coplanar geometry
+are assumptions. Planet-fit distortions from overlapping moon transits can prevent
+recovery. A weak scan cannot exclude moons. The residual stack is a diagnostic,
+not a fitted orbital-sampling-effect population model. The joint search is a
+bounded optimiser, not Bayesian model evidence.
+
+All search frequencies are retained. Large phase displays use documented weighted
+bins; full per-transit fits remain in measurement runs. Large alignment displays
+retain a labelled sample and the exact reconstruction rule. This prevents repeated
+copies of campaign inventories and fit arrays from inflating result uploads.
+
+Local evidence includes all five HD 219134 c TESS sectors (16 transit windows),
+Kepler TrES-2 b Q0/Q1 (18 transit windows from two of 15 available quarters),
+real native subprocesses and HTTP streaming. The bounded 180-evaluation orbital
+runs validate execution, not exhaustive searches: approximately 87 seconds and
+244 MB peak child RSS for TESS, 77 seconds and 202 MB for Kepler, including archive
+retries. Kepler Q1 has 1,410 retained samples and a 1,765.462886-second integration.
+Physical upstream moon injections and nulls exercise measurement, period search
+and Origami; native/Pyodide parity, interrupted transfer/resume, method exports,
+all-transit navigation and mobile layouts are covered by regression scripts.
+
+An authorised reset uses `scripts/reset-moons-analyses.py --root LEDGER --plan PLAN`
+to write a concrete inventory, then adds `--apply` to back up the SQLite ledger,
+fence old leases and select new per-target generations. It targets only planets
+with accepted contributions. Results and credit are retained; prior run links
+remain readable. `--restore` selects the prior generations without deleting later
+results. Apply/restore are idempotent and unavailable through public HTTP routes.
+Fresh tasks for reset planets receive priority. Source upgrades rebuild other
+cached-coverage queues in bounded metadata-free batches.
+
+Release/reset verification is still required before this revision is reported
+as live; local reports are under the ignored `runtime/moons-validation` and
+`output/moons-methods*` directories.
+
 The requested deliverable is a complete, deployed `/moons` workspace, separate
 from Discover, powered by local contributions. This document tracks the whole
 deliverable; an implemented foundation or passing unit test is not completion.

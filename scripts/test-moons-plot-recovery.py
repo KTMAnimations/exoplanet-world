@@ -14,7 +14,7 @@ import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'services/worker'))
 from app.moons.store import Store,identity
 from app.moons.cache import Cache
-from app.moons.archive import normalised_key
+from app.moons.archive import normalised_key,DECODER_VERSION
 from app.moons.plots import Plots,recover
 from app.moons.measurements import measure_curve
 spec=importlib.util.spec_from_file_location('measurement_fixture',Path(__file__).with_name('test-moons-measurements.py'))
@@ -25,7 +25,7 @@ class Recovery(unittest.TestCase):
     def setUpClass(cls):
         cls.curve,_=fixture.synthetic(events=3)
         cls.product={'product_key':identity('product'),'target_name':'123','t_exptime':120,'sequence_number':1}
-        cls.curve['metadata'].update(decoder='moons-tess-input-1',raw_sha256=identity('raw'),product=cls.product)
+        cls.curve['metadata'].update(decoder=DECODER_VERSION,raw_sha256=identity('raw'),product=cls.product)
         cls.measurement=measure_curve(cls.curve,fixture.TARGET)
 
     def setUp(self):
@@ -53,6 +53,14 @@ class Recovery(unittest.TestCase):
             self.assertEqual(plot['original_points'],event['points'])
             self.assertEqual(sum(p[5] for p in plot['points']),event['points'])
             self.assertLess(min(p[2] for p in plot['points']),.995)
+
+    def test_legacy_decoder_identity_recovers_using_checksum_verified_current_cache(self):
+        old=identity({'decoder':'moons-tess-input-1','product':self.product['product_key']})
+        self.specification['configuration']['products'][0]['input']=old
+        self.result['inputs']=[old];self.result['measurement']['input']['decoder']='moons-tess-input-1'
+        with patch('app.moons.measurements.least_squares',side_effect=AssertionError('No refitting history')):
+            artifact=recover(self.cache,self.specification,self.result)
+        self.assertEqual(len(artifact['review_curves']['events']),3)
 
     def test_checksum_and_window_mismatches_cannot_masquerade_as_original_data(self):
         self.result['measurement']['input']['raw_sha256']=identity('changed')

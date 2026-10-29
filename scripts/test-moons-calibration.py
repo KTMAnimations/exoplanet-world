@@ -10,7 +10,7 @@ import numpy as np
 
 spec=importlib.util.spec_from_file_location('moon_fixture',Path(__file__).with_name('test-moons-inference.py'))
 fixture=importlib.util.module_from_spec(spec);spec.loader.exec_module(fixture)
-from app.moons.calibration import control_curve,selection_score,summarize,interval
+from app.moons.calibration import control_curve,selection_score,summarize,interval,summarize_diagnostics
 from app.moons.measurements import measure_curve
 from app.moons.inference import joint_groups,evaluate,search
 
@@ -38,6 +38,34 @@ class Calibration(unittest.TestCase):
         self.assertEqual(injected['metadata']['control']['kind'],'injection')
         self.assertEqual(len(injected['metadata']['control']['segments']),8)
         self.assertNotEqual(result['run_key'],self.measurement['run_key'])
+
+    def test_physical_injection_reenters_timing_and_origami_search(self):
+        from app.moons.indicators import combine_measurements
+        from app.moons.origami import scan
+        curve=fixture.physical_fixture(events=24,moon=False)
+        original=measure_curve(curve,fixture.TARGET)
+        moon={**fixture.MOON,'radius_ratio':.015,'period':2.7}
+        outputs=[]
+        for injection in (None,moon):
+            trial=control_curve(curve,original,seed=42,planet=fixture.PLANET,moon=injection)
+            measurement=measure_curve(trial,fixture.TARGET)
+            indicators=combine_measurements([measurement])
+            outputs.append(scan([trial],[measurement],indicators))
+        self.assertLess(outputs[0]['best']['delta_chi2'],20)
+        self.assertGreater(outputs[1]['best']['delta_chi2'],100)
+        self.assertAlmostEqual(outputs[1]['best']['mass_ratio'],moon['mass_ratio'],delta=.006)
+
+    def test_method_controls_use_maximum_scores_and_matching_trials(self):
+        def result(score):return {'indicators':{'timing':{'spectrum':[[3.,score,.2],[4.,score/2,.1]]}},
+                                 'origami':{'best':{'delta_chi2':score}}}
+        trials=[{'id':str(i),'state':'complete','procedure':'p','input_set':'data','kind':'null','result':result(i)} for i in range(4)]
+        trials.append({**trials[0],'id':'wrong-source','input_set':'other'})
+        trials.append(trials[0])
+        summary=summarize_diagnostics(result(20),trials,procedure='p',input_set='data')
+        timing=next(row for row in summary['methods'] if row['method']=='timing')
+        self.assertEqual(timing['null_trials'],4)
+        self.assertEqual(timing['empirical_tail_probability'],.2)
+        self.assertEqual(timing['reference_score'],20)
 
     def test_real_control_reenters_the_same_bounded_search(self):
         null=control_curve(self.curve,self.measurement,seed=9,planet=fixture.PLANET)

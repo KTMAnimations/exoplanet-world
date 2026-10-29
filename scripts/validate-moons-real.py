@@ -27,6 +27,8 @@ def main():
     parser.add_argument('--budget', type=int, default=512)
     parser.add_argument('--deadline', type=int, default=1200)
     parser.add_argument('--controls', action='store_true')
+    parser.add_argument('--mission',choices=['all','TESS','Kepler'],default='all')
+    parser.add_argument('--max-campaigns',type=int,help='Explicit validation-only subset; production retains all campaigns.')
     args = parser.parse_args()
     location = args.root.resolve()
     if not location.is_relative_to(ROOT/'runtime/moons-validation'):
@@ -39,7 +41,7 @@ def main():
     from app.moons.cache import Cache
     from app.moons.manager import Manager
     from app.moons.api import router
-    from app.moons import archive
+    from app.moons import archive,kepler
     from local_runner.moons import MoonsPool
     from local_runner.discovery_resources import process_rss_bytes
     spec = importlib.util.spec_from_file_location('native_fixture', ROOT/'scripts/test-moons-native.py')
@@ -47,11 +49,19 @@ def main():
 
     source = Store(args.catalogue)
     target = next(item for item in source.targets(search=args.target)['targets'] if item['name']==args.target)
+    if args.mission!='TESS' and not target.get('kepid'):
+        mapping,_=kepler.names(archive.CATALOG_URL)
+        target['kepid']=mapping.get(target['name'])
     store = Store(location/'coordinator')
     cache = Cache(store, budget_bytes=64*1024**2, free_bytes=1024**3)
     manager = Manager(store, cache, budget=args.budget, followup_budget=args.budget*2)
     store.upsert_targets([target])
-    coverage = archive.coverage(store, target['tic'], force=True)
+    products=[]
+    if args.mission!='Kepler':products.extend(archive.coverage(store,target['tic'],force=True).get('products',[]))
+    if args.mission!='TESS' and target.get('kepid'):products.extend(kepler.coverage(store,target['kepid'],force=True).get('products',[]))
+    available=len(products)
+    if args.max_campaigns:products=products[:args.max_campaigns]
+    coverage={'state':'available' if products else 'unavailable','products':products}
     assert coverage['state']=='available' and coverage['products'], coverage
     store.patch_target(target['id'], coverage=coverage)
     manager.reconcile(target['id'])
@@ -88,7 +98,7 @@ def main():
             max_cache=max(max_cache,maximum)
             assert maximum<=summary['storage']['limit_bytes'],summary
             tasks=store.target_tasks(target['id'])
-            science=[task for task in tasks if task['stage'] in ('measure','joint','independent')]
+            science=[task for task in tasks if task['stage'] in ('measure','diagnostics','joint','independent')]
             complete=bool(any(task['stage']=='independent' for task in science) and all(task['state']=='complete' for task in science))
             if complete and (not args.controls or all(task['state']=='complete' for task in tasks)):
                 completed=True;break
@@ -106,8 +116,9 @@ def main():
     finally:
         for pool in pools:
             pool.configure(enabled=False);pool.stop()
-        report={'target':args.target,'completed_requested_scope':completed,'all_available_sectors':len(coverage['products']),
-            'scope':'All available sectors, bounded orbital fits, '+('all initially scheduled controls.' if args.controls else 'independent fit; controls may remain pending.'),
+        report={'target':args.target,'completed_requested_scope':completed,'available_campaigns':available,
+            'tested_campaigns':len(coverage['products']),'mission':args.mission,'validation_subset':bool(args.max_campaigns),
+            'scope':('Explicit campaign subset' if args.max_campaigns else 'All available campaigns')+', bounded orbital fits, '+('all initially scheduled controls.' if args.controls else 'independent fit; controls may remain pending.'),
             'budget':args.budget,'elapsed_seconds':time.monotonic()-started,'peak_observed_child_rss_bytes':max_rss,
             'peak_coordinator_cache_plus_reservations':max_cache,'network_input_bytes_sent':sum(cloud.transferred_bytes for cloud in clouds),
             'science':manager.science,'summary':manager.summary(),'detail':manager.detail(target['id']),

@@ -4,16 +4,18 @@ import { useEffect, useRef, useState } from "react";
 import { Download, Move, RotateCcw, ZoomIn } from "lucide-react";
 import { loadBokeh, disposeBokeh, type BokehFigure, type BokehLibrary, type BokehModel, type BokehView } from "@/lib/bokeh-client";
 import { timingPlotCsv, timingPlotData, timingQuality, transitPlotCsv, transitPlotData } from "@/lib/moons-plot-data";
-import type { MoonEvent, MoonReviewCurve } from "@/lib/moons";
+import { moonSegment, type MoonEvent, type MoonReviewCurve } from "@/lib/moons";
 import styles from "./moons-plots.module.css";
 
 const observation = "#424b57", planetColor = "#0072b2", moonColor = "#d55e00";
 type Controller = { view: BokehView; plots: BokehFigure[]; moon?: (visible: boolean) => void; residual?: (visible: boolean) => void; select?: (key: string) => void };
-type Spec = { kind: "transit"; curve: MoonReviewCurve } | { kind: "timing"; events: MoonEvent[]; reference: string };
+export type PlotSeries = { label: string; x: number[]; y: number[]; error?: number[]; line?: boolean; color?: string };
+type DataSpec = { kind: "data"; title: string; xLabel: string; yLabel: string; series: PlotSeries[]; logX?: boolean };
+type Spec = { kind: "transit"; curve: MoonReviewCurve } | { kind: "timing"; events: MoonEvent[]; reference: string } | DataSpec;
 
-function figure(B: BokehLibrary, height: number, title: string, yLabel: string, xRange?: BokehFigure["x_range"]) {
+function figure(B: BokehLibrary, height: number, title: string, yLabel: string, xRange?: BokehFigure["x_range"], logX = false) {
   const p = B.Plotting.figure({ height, sizing_mode: "stretch_width", title, y_axis_label: yLabel,
-    ...(xRange ? { x_range: xRange } : {}), tools: "pan,box_zoom,wheel_zoom,reset", active_scroll: null,
+    ...(xRange ? { x_range: xRange } : {}), x_axis_type: logX ? "log" : "linear", tools: "pan,box_zoom,wheel_zoom,reset", active_scroll: null,
     toolbar_location: null, min_border_left: 76, min_border_right: 20, min_border_top: 12, min_border_bottom: 12,
     background_fill_color: "#ffffff", border_fill_color: "#ffffff", outline_line_color: "#d9dfe5" });
   Object.assign(p.xaxis, { axis_label_text_font: "sans-serif", axis_label_text_font_size: "12px", axis_label_text_font_style: "normal",
@@ -27,15 +29,32 @@ function figure(B: BokehLibrary, height: number, title: string, yLabel: string, 
 }
 
 async function draw(B: BokehLibrary, host: HTMLElement, spec: Spec, onSelect?: (key: string) => void): Promise<Controller> {
+  if (spec.kind === "data") {
+    const p = figure(B, 310, spec.title, spec.yLabel, undefined, spec.logX);
+    p.xaxis.axis_label = spec.xLabel;
+    spec.series.forEach((series, index) => {
+      const color = series.color ?? [planetColor, moonColor, observation, "#009e73"][index % 4];
+      const error = series.error ?? series.y.map(() => 0);
+      const source = new B.ColumnDataSource({ data: { x: series.x, y: series.y, error,
+        lower: series.y.map((y, i) => y - error[i]), upper: series.y.map((y, i) => y + error[i]) } });
+      if (series.error) p.segment({ field: "x" }, { field: "lower" }, { field: "x" }, { field: "upper" }, { source, line_color: color, line_alpha: .4 });
+      const options = { source, line_color: color, legend_label: series.label };
+      const points = series.line ? p.line({ field: "x" }, { field: "y" }, { ...options, line_width: 1.6 })
+        : p.scatter({ field: "x" }, { field: "y" }, { ...options, fill_color: color, fill_alpha: .8, size: 5 });
+      p.add_tools(new B.HoverTool({ renderers: [points], tooltips: [[spec.xLabel, "@x{0.00000}"], [spec.yLabel, "@y{0.000}"], ...(series.error ? [["1σ", "@error{0.000}"]] : [])] }));
+    });
+    Object.assign(p.legend, { visible: spec.series.length > 1 && spec.series.length <= 4, location: "top_right", label_text_font_size: "11px", background_fill_alpha: .9 });
+    return { view: await B.Plotting.show(p, host), plots: [p] };
+  }
   if (spec.kind === "timing") {
-    const data = timingPlotData(spec.events), source = new B.ColumnDataSource({ data });
+    const data = timingPlotData(spec.events), source = new B.ColumnDataSource({ data: { ...data, campaign: data.sector.map(moonSegment) } });
     const p = figure(B, 310, `Reference: ${spec.reference}`, "O − C (seconds)");
     p.xaxis.axis_label = "Transit midpoint (BTJD)";
     p.add_layout(new B.Span({ location: 0, dimension: "width", line_color: "#84919d", line_dash: "dashed", line_width: 1 }));
     p.segment({ field: "time" }, { field: "lower" }, { field: "time" }, { field: "upper" }, { source, line_color: observation, line_alpha: .45 });
     const points = p.scatter({ field: "time" }, { field: "offset" }, { source, marker: "circle", size: 8, fill_color: planetColor, line_color: "white", line_width: 1,
       selection_fill_color: moonColor, selection_line_color: "#8c3500", nonselection_fill_alpha: .7, nonselection_line_alpha: .7 });
-    p.add_tools(new B.HoverTool({ renderers: [points], tooltips: [["Midpoint", "@time{0.0000000} BTJD"], ["Orbit", "@cycle"], ["Sector", "@sector"], ["O − C", "@offset{0.00} s"], ["1σ uncertainty", "@error{0.00} s"], ["Quality", "@quality"]] }));
+    p.add_tools(new B.HoverTool({ renderers: [points], tooltips: [["Midpoint", "@time{0.0000000} BTJD"], ["Orbit", "@cycle"], ["Campaign", "@campaign"], ["O − C", "@offset{0.00} s"], ["1σ uncertainty", "@error{0.00} s"], ["Quality", "@quality"]] }));
     let selecting = false;
     if (onSelect) {
       const tap = new B.TapTool({ renderers: [points] }); p.add_tools(tap); p.toolbar.active_tap = tap;
@@ -51,12 +70,12 @@ async function draw(B: BokehLibrary, host: HTMLElement, spec: Spec, onSelect?: (
   const { curve } = spec, data = transitPlotData(curve);
   const source = new B.ColumnDataSource({ data });
   const range = new B.Range1d({ start: Math.min(...data.hours), end: Math.max(...data.hours) });
-  const main = figure(B, 340, `Sector ${curve.sector} · orbit ${curve.cycle}${curve.held_out ? " · held out" : ""}`, "Normalized flux", range);
+  const main = figure(B, 340, `${moonSegment(curve.sector)} · orbit ${curve.cycle}${curve.held_out ? " · held out" : ""}`, "Normalized flux", range);
   main.yaxis.formatter = new B.NumeralTickFormatter({ format: "0.0000" });
   main.xaxis.visible = curve.has_fit === false;
   main.xaxis.axis_label = "Hours from predicted transit centre";
   main.segment({ field: "hours" }, { field: "lower" }, { field: "hours" }, { field: "upper" }, { source, line_color: observation, line_alpha: .22, line_width: 1 });
-  const points = main.scatter({ field: "hours" }, { field: "flux" }, { source, marker: "circle", size: 4.5, fill_color: observation, fill_alpha: .65, line_color: null, legend_label: "TESS" });
+  const points = main.scatter({ field: "hours" }, { field: "flux" }, { source, marker: "circle", size: 4.5, fill_color: observation, fill_alpha: .65, line_color: null, legend_label: curve.sector < 0 ? "Kepler" : "TESS" });
   if (curve.has_fit !== false) main.line({ field: "hours" }, { field: "planet" }, { source, line_color: planetColor, line_width: 2.2, legend_label: curve.has_moon === false ? "Transit fit" : "Planet" });
   const moon = curve.has_moon === false ? undefined : main.line({ field: "hours" }, { field: "moon" }, { source, line_color: moonColor, line_width: 2.2, legend_label: "Planet + exomoon" });
   Object.assign(main.legend, { location: "center", orientation: "horizontal", label_text_font_size: "11px", border_line_alpha: 0,
@@ -131,7 +150,9 @@ function ScientificPlot({ spec, label, filename, selection, onSelect }: { spec: 
     selectInteraction(chart.current?.plots ?? [], mode);
   }
   function csv() {
-    const content = spec.kind === "transit" ? transitPlotCsv(spec.curve) : timingPlotCsv(spec.events);
+    const quote = (value: string | number) => JSON.stringify(String(value));
+    const content = spec.kind === "transit" ? transitPlotCsv(spec.curve) : spec.kind === "timing" ? timingPlotCsv(spec.events)
+      : [["series", spec.xLabel, spec.yLabel, "1 sigma"].map(quote).join(","), ...spec.series.flatMap(series => series.x.map((x, i) => [series.label, x, series.y[i], series.error?.[i] ?? ""].map(quote).join(",")))].join("\n");
     download(new Blob([content], { type: "text/csv" }), `${filename}.csv`);
   }
   return <div className={styles.chart} data-plot-ready={ready && !error}>
@@ -152,6 +173,11 @@ function ScientificPlot({ spec, label, filename, selection, onSelect }: { spec: 
 export function CurvePlot({ curve }: { curve: MoonReviewCurve }) {
   if (!transitPlotData(curve).time.length) return <p>No usable light-curve samples.</p>;
   return <ScientificPlot key={`${curve.sector}:${curve.cycle}`} spec={{ kind: "transit", curve }} label={`Transit and residual plots, sector ${curve.sector}, orbit ${curve.cycle}`} filename={`exomoon-sector-${curve.sector}-orbit-${curve.cycle}`} />;
+}
+
+export function DataPlot({ title, xLabel, yLabel, series, logX = false }: Omit<DataSpec, "kind">) {
+  if (!series.some(item => item.x.length)) return <p>No usable measurements for this plot.</p>;
+  return <ScientificPlot spec={{ kind: "data", title, xLabel, yLabel, series, logX }} label={title} filename={`exomoon-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} />;
 }
 
 export function TimingPlot({ events, reference = "best linear ephemeris", selection, onSelect }: { events: MoonEvent[]; reference?: string; selection?: string; onSelect?: (key: string) => void }) {

@@ -133,7 +133,7 @@ def router(manager,authorize):
                 'reason':target.get('coverage',{}).get('reason')}} for target in page['targets']]}
 
     @api.get('/targets/{target}')
-    def detail(target:str):return call(lambda:manager.detail(key(target)))
+    def detail(target:str,run:str|None=None):return call(lambda:manager.detail(key(target),run=run))
 
     @api.get('/runs')
     def runs(search:str='',offset:int=0,limit:int=30):
