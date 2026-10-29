@@ -225,3 +225,26 @@ test("missing close-ups are excluded and overview markers map across saved secto
   assert.equal(hunt.dipOverviewPosition(data, { mid_btjd: 50 }), null, "never fabricate a point in a data gap");
   assert.deepEqual(data.time, [5, 15, 100, 110]);
 });
+
+test("masked intervals preserve exact window widths, eclipse phases and sector breaks", () => {
+  const sectors = [{ sector: 4, points: [[5, 1], [15, 1]] }, { sector: 31, points: [[100, 1], [110, 1]] }];
+  const masks = [
+    { name: "Primary eclipse", kind: "eclipse", period_days: 10, epochs_btjd: [5], half_width_days: .5 },
+    { name: "Secondary eclipse", kind: "eclipse", period_days: 10, epochs_btjd: [8], half_width_days: .25 },
+    { name: "Known b", kind: "transit", period_days: null, epochs_btjd: [104], half_width_days: .1, estimated: true },
+    { name: "No timing", kind: "transit", period_days: 20 },
+  ];
+  const data = hunt.dipOverviewData(sectors, masks);
+  assert.deepEqual(data.bands.filter(b => b.name === "Primary eclipse").map(b => [b.start, b.end]), [[4.5, 5.5], [14.5, 15.5], [104.5, 105.5]]);
+  assert.deepEqual(data.bands.filter(b => b.name === "Secondary eclipse").map(b => [b.start, b.end]), [[7.75, 8.25], [107.75, 108.25]]);
+  assert.equal(data.bands.find(b => b.name === "Known b").timing, "Catalog estimate");
+  assert.equal(data.masks.find(m => m.name === "No timing").available, false);
+  assert.ok(data.bands.every(b => data.blocks.some(s => b.left >= s.offset && b.right <= s.offset + s.end - s.start)), "shading never bridges the compressed gaps between sectors");
+  for (const block of data.blocks) for (let t = block.start + .037; t < block.end; t += .073) {
+    const expected = masks.some(m => m.epochs_btjd?.some(epoch => Math.abs(m.period_days ? ((t - epoch + m.period_days / 2) % m.period_days + m.period_days) % m.period_days - m.period_days / 2 : t - epoch) < m.half_width_days));
+    const x = block.offset + t - block.start;
+    assert.equal(data.bands.some(b => x > b.left && x < b.right), expected, `Mask membership at BTJD ${t}`);
+  }
+  const wide = hunt.dipOverviewData(sectors, [{ ...masks[0], half_width_days: 6 }]);
+  assert.equal(wide.bands.length, 2, "overlapping repeating windows cover each sector once");
+});

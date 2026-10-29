@@ -21,7 +21,7 @@ export function DipPlots({ detail, compact, selectedDip = detail, dipMessage, se
       series={folded} half={foldHalf} hours={group.duration_hours} range={foldRange} label="Hours from mid-dip" />}
     {cutout && <Fold title={<><span className={local.oddKey}>PDCSAP</span> · <span className={local.evenKey}>SAP</span></>} note="Not detrended"
       series={raw} half={24} hours={detail.duration_hours} range={rawRange} label="Hours from mid-dip" />}
-    {detail.overview?.length ? <DipOverview sectors={detail.overview} selected={selectedEvent} /> : cutout && <SectorFigure detail={detail} />}
+    {detail.overview?.length ? <DipOverview sectors={detail.overview} masked={detail.masked} selected={selectedEvent} /> : cutout && <SectorFigure detail={detail} />}
   </div>;
 }
 

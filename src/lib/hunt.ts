@@ -15,11 +15,15 @@ export type HuntGroup = {
   /** Catalogued period ÷ this period, for a catalogued period this train resolves as an alias. */
   known_ratio?: Record<string, number>;
 };
+export type HuntMask = {
+  name: string; kind: "transit" | "eclipse"; period_days: number | null;
+  epochs_btjd?: number[]; half_width_days?: number; estimated?: boolean;
+};
 export type HuntDetail = HuntDip & {
   depth_error_ppm: number | null; sector: number | null; sap_ratio: number | null;
   cutout: { dip: [number, number][]; raw: [number, number, number][]; sector: [number, number][] } | null;
   star: { tmag: number | null; radius: number | null; logg: number | null; teff: number | null; ra: number | null; dec: number | null } | null;
-  sectors: number[]; masked: { name: string; kind: "transit" | "eclipse"; period_days: number | null }[];
+  sectors: number[]; masked: HuntMask[];
   unmasked?: { name: string; period_days: number | null }[];
   binary: { period_days: number } | null; groups: HuntGroup[];
   overview?: DipOverviewSector[];
@@ -36,7 +40,7 @@ export type DipOverviewSector = { sector: number; points: [number, number][] };
 export type DipPosition = { mid_btjd: number; sector?: number | null };
 
 /** Join saved sectors with explicit breaks; retain real times for hover labels. */
-export function dipOverviewData(sectors: DipOverviewSector[]) {
+export function dipOverviewData(sectors: DipOverviewSector[], masked: HuntMask[] = []) {
   const blocks = sectors.filter(s => s.points.length).map(s => ({ sector: s.sector,
     start: Math.min(...s.points.map(p => p[0])), end: Math.max(...s.points.map(p => p[0])), offset: 0, points: s.points,
   })).sort((a, b) => a.start - b.start);
@@ -51,7 +55,27 @@ export function dipOverviewData(sectors: DipOverviewSector[]) {
     ticks.push(center); labels[String(center)] = `S${block.sector}`;
     offset += Math.max(block.end - block.start, .01) + gap;
   }
-  return { x, flux, time, sector, ticks, labels, blocks, end: Math.max(.01, offset - gap) };
+  const masks = masked.map((mask, i) => ({ ...mask, color: mask.kind === "eclipse" ? (mask.name.startsWith("Secondary") ? "#b76c94" : "#7965a8")
+    : ["#3c85a5", "#459277", "#a48c38"][i % 3], available: !!mask.epochs_btjd?.length && Number.isFinite(mask.half_width_days) && mask.half_width_days! > 0 }));
+  const bands: { left: number; right: number; start: number; end: number; name: string; kind: string; timing: string; color: string }[] = [];
+  for (const block of blocks) for (const mask of masks) {
+    if (!mask.available) continue;
+    const half = mask.half_width_days!, period = mask.period_days;
+    const add = (start: number, end: number) => {
+      const a = Math.max(start, block.start), b = Math.min(end, block.end);
+      if (a < b) bands.push({ left: block.offset + a - block.start, right: block.offset + b - block.start, start, end,
+        name: mask.name, kind: mask.kind === "eclipse" ? "EB eclipse" : "Known transit", timing: mask.estimated ? "Catalog estimate" : "Search mask", color: mask.color });
+    };
+    for (const epoch of mask.epochs_btjd!) {
+      if (!Number.isFinite(epoch)) continue;
+      if (period != null && period > 0 && Number.isFinite(period)) {
+        if (2 * half >= period) { add(block.start, block.end); break; }
+        const first = Math.ceil((block.start - half - epoch) / period), last = Math.floor((block.end + half - epoch) / period);
+        for (let cycle = first; cycle <= last; cycle++) { const mid = epoch + cycle * period; add(mid - half, mid + half); }
+      } else { add(epoch - half, epoch + half); }
+    }
+  }
+  return { x, flux, time, sector, ticks, labels, blocks, masks, bands, end: Math.max(.01, offset - gap) };
 }
 export function dipOverviewPosition(data: ReturnType<typeof dipOverviewData>, dip?: DipPosition | null) {
   if (!dip) return null;
@@ -62,6 +86,7 @@ export function dipOverviewPosition(data: ReturnType<typeof dipOverviewData>, di
 /** What a dip's review panels draw. */
 export type HuntFigures = Pick<HuntDetail, "cutout" | "duration_hours" | "depth_ppm" | "sap_ratio" | "sector" | "mid_btjd"> & {
   overview?: DipOverviewSector[];
+  masked?: HuntMask[];
   groups: (Pick<HuntGroup, "fold" | "best_period_days" | "members" | "duration_hours"> & { depth_ppm?: number })[];
 };
 export type HuntStatus = {

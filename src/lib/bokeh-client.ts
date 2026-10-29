@@ -6,6 +6,7 @@ export type BokehFigure = BokehModel & {
   x_range: BokehModel; toolbar: Properties; xaxis: Properties; yaxis: Properties; grid: Properties; legend: BokehModel & Properties;
   title: { text: string }; reset: { emit(): void };
   scatter(x: Properties, y: Properties, options: Properties): BokehModel;
+  quad(options: Properties): BokehModel;
   line(x: Properties, y: Properties, options: Properties): BokehModel;
   segment(x0: Properties, y0: Properties, x1: Properties, y1: Properties, options: Properties): BokehModel;
   add_tools(...tools: BokehModel[]): void; add_layout(model: BokehModel, side?: string): void; remove_layout(model: BokehModel): void;

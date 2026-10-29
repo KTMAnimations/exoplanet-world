@@ -216,6 +216,11 @@ class CampaignTests(unittest.TestCase):
         result = hunt.run('5', 'systems', star={'tmag': 10.5, 'radius': 1., 'logg': 4.4, 'ra': 1., 'dec': 2.}, curves=self.curves())
         self.assertEqual(result['state'], 'done')
         self.assertIn('TOI-100.01', [m['name'] for m in result['masked']])
+        expected_masks = hunt.mask_signals('5', self.data, (1000., 1055. - 2 / 1440))
+        for mask in result['masked']:
+            original = next(s for s in expected_masks if s['name'] == mask['name'])
+            self.assertEqual(mask['epochs_btjd'], original['epochs_btjd'])
+            self.assertAlmostEqual(mask['half_width_days'], original['half_width_days'])
         best = result['dips'][0]
         self.assertAlmostEqual(best['mid_btjd'], 1005.3, delta=.1)
         self.assertIn('cutout', best)
@@ -227,6 +232,33 @@ class CampaignTests(unittest.TestCase):
             rows = db.execute('select tic, campaign, category from dips').fetchall()
         self.assertIn(('5', 'systems', best['category']), rows)
         self.assertEqual(hunt.dip_id('5', 'systems', 1005.3), hunt.dip_id('5', 'systems', 1005.3004), 'Stable across reruns')
+
+    def test_overview_uses_saved_masks_and_never_replaces_them_with_new_catalogs(self):
+        masks = [{'name': 'Star b', 'kind': 'transit', 'period_days': 4., 'epochs_btjd': [1000.], 'half_width_days': .2}]
+        with patch.object(hunt, 'cached_mask_catalog', side_effect=AssertionError('No lookup for exact saved windows')):
+            self.assertEqual(hunt.overview_masks({'masked': masks}, []), masks)
+
+    def test_legacy_eclipse_masks_use_saved_geometry_and_planets_are_estimates(self):
+        overview = [{'sector': 4, 'points': [[2000., 1.], [2100., 1.]]}]
+        binary = self.data['binaries']['9']
+        original = hunt.mask_signals('9', self.data, (2000., 2100.))
+        summaries = [{k: s[k] for k in ('name', 'kind', 'period_days')} for s in original]
+        with patch.object(hunt, 'cached_mask_catalog', side_effect=AssertionError('Saved EB geometry needs no catalog')):
+            shown = hunt.overview_masks({'tic': '9', 'campaign': 'binaries', 'binary': binary, 'masked': summaries}, overview)
+        for mask, signal in zip(shown, original):
+            self.assertEqual(mask['epochs_btjd'], signal['epochs_btjd'])
+            self.assertEqual(mask['half_width_days'], signal['half_width_days'])
+            self.assertNotIn('estimated', mask)
+        planets = hunt.mask_signals('5', self.data, (2000., 2100.))
+        summaries = [{k: s[k] for k in ('name', 'kind', 'period_days')} for s in planets if s.get('mask', True)]
+        star = {'tic': '5', 'campaign': 'systems', 'masked': summaries}
+        with patch.object(hunt, 'cached_mask_catalog', return_value=self.data):
+            shown = hunt.overview_masks(star, overview)
+            self.assertTrue(all(m['estimated'] for m in shown))
+            self.assertEqual([m['name'] for m in shown], [m['name'] for m in summaries])
+        with patch.object(hunt, 'cached_mask_catalog', return_value={'planets': {}}):
+            self.assertEqual(hunt.overview_masks(star, overview), summaries, 'Missing timing stays unavailable, never invented')
+        self.assertTrue(all('epochs_btjd' not in s for s in summaries), 'Displaying masks must not mutate saved searches')
 
     def test_targets_alternate_campaigns_and_skip_finished_stars(self):
         first = hunt.next_target()

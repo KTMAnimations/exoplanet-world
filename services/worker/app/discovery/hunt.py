@@ -998,7 +998,8 @@ def run(tic, campaign, products=None, star=None, data=None, curves=None):
         dips.append(item)
     return {'version': VERSION, 'tic': tic, 'campaign': campaign, 'state': 'done', 'checked_at': time.time(),
             'sectors': sorted({int(s) for s in sectors}), 'skipped': skipped,
-            'masked': [{'name': s['name'], 'kind': s['kind'], 'period_days': s['period_days']} for s in signals if s.get('mask', True)],
+            'masked': [{key: s[key] for key in ('name', 'kind', 'period_days', 'epochs_btjd', 'half_width_days')}
+                       for s in signals if s.get('mask', True)],
             'unmasked': [{'name': s['name'], 'period_days': s['period_days']} for s in signals if not s.get('mask', True)],
             'masked_fraction': round(result['masked_fraction'], 4), 'binary': binary,
             'additional_binary_catalog': data.get('additional_binaries'),
@@ -1221,6 +1222,48 @@ def saved_overview(star):
     return [{'sector': sector, 'points': sectors[sector]} for sector in sorted(sectors)]
 
 
+def cached_mask_catalog():
+    """Read the last planet catalog locally; displaying a saved plot never fetches it."""
+    import hashlib
+    from .archive import _read_cached_json, root
+    path = root() / 'cache' / (hashlib.sha256(('hunt-catalogs:' + VERSION).encode()).hexdigest() + '.json')
+    try:
+        stat = path.stat()
+        return _read_cached_json(str(path), stat.st_mtime_ns, stat.st_size)
+    except (OSError, ValueError, KeyError, TypeError):
+        return {'planets': {}}
+
+
+def overview_masks(star, overview):
+    """Exact stored windows, saved EB geometry, or explicitly estimated legacy planet windows."""
+    masked = star.get('masked', [])
+    missing = [m for m in masked if 'epochs_btjd' not in m or 'half_width_days' not in m]
+    if not missing:
+        return masked
+    times = [p[0] for sector in overview for p in sector['points']]
+    span = (min(times), max(times)) if times else (0., 0.)
+    data = {'planets': {}, 'binaries': {}}
+    tic = str(star['tic'])
+    if star.get('binary') and star.get('campaign') == 'binaries':
+        data['binaries'][tic] = star['binary']
+    if times and any(m['kind'] == 'transit' for m in missing):
+        data['planets'] = cached_mask_catalog().get('planets', {})
+    candidates = mask_signals(tic, data, span)
+    result = []
+    for saved in masked:
+        shown = dict(saved)
+        if saved in missing:
+            match = next((s for s in candidates if s['name'] == saved['name'] and s['kind'] == saved['kind']
+                          and s.get('mask', True) and s['period_days'] == saved['period_days']), None)
+            if match:
+                shown.update(epochs_btjd=match['epochs_btjd'], half_width_days=match['half_width_days'])
+                # Legacy searches lack the original planet ephemeris and full time span.
+                if saved['kind'] == 'transit':
+                    shown['estimated'] = True
+        result.append(shown)
+    return result
+
+
 def detail(owner, identifier):
     with _index() as db:
         row = db.execute(f'select {COLUMNS} {CURRENT} where d.id = ? and s.version = ?', (str(identifier), VERSION)).fetchone()
@@ -1242,8 +1285,9 @@ def detail(owner, identifier):
     for group in related:
         group['periods'] = [describe_period(row, group, star.get('star') or {}, moment) for row in lead_with_best(group, group.get('periods') or [])]
         group['best_transits'] = group['periods'][0]['transits_seen']
+    overview = saved_overview(star)
     return {**item, 'depth_error_ppm': dip.get('depth_error_ppm'), 'sector': dip.get('sector'), 'sap_ratio': dip.get('sap_ratio'),
-            'cutout': dip.get('cutout'), 'overview': saved_overview(star), 'star': star.get('star'), 'sectors': star.get('sectors'), 'masked': star.get('masked'),
+            'cutout': dip.get('cutout'), 'overview': overview, 'star': star.get('star'), 'sectors': star.get('sectors'), 'masked': overview_masks(star, overview),
             'unmasked': star.get('unmasked', []),
             'binary': star.get('binary'), 'groups': related, 'others': others, 'checked_at': star.get('checked_at')}
 
