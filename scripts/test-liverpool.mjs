@@ -130,3 +130,11 @@ test("Liverpool checks submission receipts separately from the cached list", asy
   assert.equal((await locked.get("checks")).status, 403);
   assert.deepEqual(locked.calls, [{ gate: "Liverpool" }]);
 });
+
+test("Liverpool skips AAVSO reads when none of the datasets has an owned submission receipt", async () => {
+  const r = routes({ history: [{ id: "mine" }] });
+  const result = await r.get("checks");
+  assert.equal(result.body.runs[0].history[0].id, "mine");
+  assert.deepEqual(Array.from(result.body.runs[0].submissions), []);
+  assert.equal(r.calls.some(c => c.observer), false);
+});

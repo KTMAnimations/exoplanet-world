@@ -35,8 +35,9 @@ export async function GET(request: Request) {
       }) }, { headers });
     }
     const listingRequest = checks ? browseRecentLiverpool() : browseLiverpool(liverpoolQuery(Object.fromEntries(params)));
-    const [listing, history, bad, submissions] = await Promise.all([listingRequest, archiveImportHistory(user.id), badArchiveDatasets(user.id),
-      aavsoObservations(user.observerCode).catch(() => null)]);
+    const [listing, history, bad] = await Promise.all([listingRequest, archiveImportHistory(user.id), badArchiveDatasets(user.id)]);
+    const hasReceipts = listing.runs.some(run => history.get(archiveDatasetKey(run))?.some(item => item.receiptId));
+    const submissions = hasReceipts ? await aavsoObservations(user.observerCode).catch(() => null) : [];
     const runs = listing.runs.map(run => {
       const { files: _files, science_files: _names, ...visible } = run;
       void _files; void _names;
