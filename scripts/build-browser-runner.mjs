@@ -15,70 +15,75 @@ const asset = async (prefix, extension, content) => {
   await writeFile(path.join(directory, name), content);
   return `/browser/${name}`;
 };
-execFileSync(process.env.PYTHON ?? "python3", ["scripts/package-browser-python.py"], { stdio: "inherit" });
-execFileSync(process.env.PYTHON ?? "python3", ["scripts/generate-alignment-median.py", "--check"], { stdio: "inherit" });
-// Self-host the pinned interpreter and every required scientific wheel. The
-// browser needs no third-party JavaScript CDN or package installer at runtime.
-const pyodide = path.resolve("node_modules/pyodide");
-const lock = JSON.parse(await readFile(path.join(pyodide, "pyodide-lock.json"), "utf8"));
-if (lock.info.version !== "0.26.4") throw new Error("Unexpected Pyodide runtime version");
-const packages = JSON.parse(await readFile("services/browser_runner/packages.json", "utf8"));
-const selected = new Set();
-function visit(name) {
-  name = name.toLowerCase().replace(/[-_.]+/g, "-");
-  if (selected.has(name)) return;
-  if (!lock.packages[name]) throw new Error(`Unknown browser package: ${name}`);
-  selected.add(name); for (const dependency of lock.packages[name].depends) visit(dependency);
-}
-packages.forEach(visit);
-const base = "public/browser/pyodide/0.26.4";
-const cache = ".browser-build/pyodide/0.26.4";
-await mkdir(base, { recursive: true }); await mkdir(cache, { recursive: true });
-for (const name of ["pyodide.js", "pyodide.asm.js", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]) await cp(path.join(pyodide, name), path.join(base, name));
-const wanted = [...selected];
-for (let offset = 0; offset < wanted.length; offset += 4) await Promise.all(wanted.slice(offset, offset + 4).map(async name => {
-  const record = lock.packages[name];
-  const file = path.join(cache, record.file_name);
-  let data = await readFile(file).catch(() => null);
-  const matches = bytes => bytes && createHash("sha256").update(bytes).digest("hex") === record.sha256;
-  if (!matches(data)) {
-    const response = await fetch(`https://cdn.jsdelivr.net/pyodide/v0.26.4/full/${record.file_name}`);
-    if (!response.ok) throw new Error(`Could not download browser package ${name}: ${response.status}`);
-    data = Buffer.from(await response.arrayBuffer());
-    if (!matches(data)) throw new Error(`Browser package checksum mismatch: ${name}`);
-    await writeFile(file + ".partial", data); await rename(file + ".partial", file);
+let manifestData;
+if (!process.argv.includes("--assets-only")) {
+  execFileSync(process.env.PYTHON ?? "python3", ["scripts/package-browser-python.py"], { stdio: "inherit" });
+  execFileSync(process.env.PYTHON ?? "python3", ["scripts/generate-alignment-median.py", "--check"], { stdio: "inherit" });
+  // Self-host the pinned interpreter and every required scientific wheel. The
+  // browser needs no third-party JavaScript CDN or package installer at runtime.
+  const pyodide = path.resolve("node_modules/pyodide");
+  const lock = JSON.parse(await readFile(path.join(pyodide, "pyodide-lock.json"), "utf8"));
+  if (lock.info.version !== "0.26.4") throw new Error("Unexpected Pyodide runtime version");
+  const packages = JSON.parse(await readFile("services/browser_runner/packages.json", "utf8"));
+  const selected = new Set();
+  function visit(name) {
+    name = name.toLowerCase().replace(/[-_.]+/g, "-");
+    if (selected.has(name)) return;
+    if (!lock.packages[name]) throw new Error(`Unknown browser package: ${name}`);
+    selected.add(name); for (const dependency of lock.packages[name].depends) visit(dependency);
   }
-  await cp(file, path.join(base, record.file_name));
-}));
-// Pyodide distributes uncompressed wheels to avoid double compression on CDNs.
-// Reuse verified compressed bytes across builds, including native releases.
-const compressedCache = path.join(cache, "gzip", `zlib-${process.versions.zlib}-level9`);
-await mkdir(compressedCache, { recursive: true });
-const runtimeFiles = {};
-for (const name of await readdir(base)) if (!name.endsWith(".gz")) {
-  const bytes = await readFile(path.join(base, name));
-  const checksum = createHash("sha256").update(bytes).digest("hex");
-  runtimeFiles[name] = checksum;
-  const cached = path.join(compressedCache, `${checksum}.gz`);
-  let compressed = await readFile(cached).catch(() => null);
-  try {
-    if (compressed && createHash("sha256").update(gunzipSync(compressed)).digest("hex") !== checksum) compressed = null;
-  } catch { compressed = null; }
-  if (!compressed) {
-    compressed = gzipSync(bytes, { level: 9 });
-    const temporary = `${cached}.${process.pid}.partial`;
-    await writeFile(temporary, compressed); await rename(temporary, cached);
+  packages.forEach(visit);
+  const base = "public/browser/pyodide/0.26.4";
+  const cache = ".browser-build/pyodide/0.26.4";
+  await mkdir(base, { recursive: true }); await mkdir(cache, { recursive: true });
+  for (const name of ["pyodide.js", "pyodide.asm.js", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]) await cp(path.join(pyodide, name), path.join(base, name));
+  const wanted = [...selected];
+  for (let offset = 0; offset < wanted.length; offset += 4) await Promise.all(wanted.slice(offset, offset + 4).map(async name => {
+    const record = lock.packages[name];
+    const file = path.join(cache, record.file_name);
+    let data = await readFile(file).catch(() => null);
+    const matches = bytes => bytes && createHash("sha256").update(bytes).digest("hex") === record.sha256;
+    if (!matches(data)) {
+      const response = await fetch(`https://cdn.jsdelivr.net/pyodide/v0.26.4/full/${record.file_name}`);
+      if (!response.ok) throw new Error(`Could not download browser package ${name}: ${response.status}`);
+      data = Buffer.from(await response.arrayBuffer());
+      if (!matches(data)) throw new Error(`Browser package checksum mismatch: ${name}`);
+      await writeFile(file + ".partial", data); await rename(file + ".partial", file);
+    }
+    await cp(file, path.join(base, record.file_name));
+  }));
+  // Pyodide distributes uncompressed wheels to avoid double compression on CDNs.
+  // Reuse verified compressed bytes across builds, including native releases.
+  const compressedCache = path.join(cache, "gzip", `zlib-${process.versions.zlib}-level9`);
+  await mkdir(compressedCache, { recursive: true });
+  const runtimeFiles = {};
+  for (const name of await readdir(base)) if (!name.endsWith(".gz")) {
+    const bytes = await readFile(path.join(base, name));
+    const checksum = createHash("sha256").update(bytes).digest("hex");
+    runtimeFiles[name] = checksum;
+    const cached = path.join(compressedCache, `${checksum}.gz`);
+    let compressed = await readFile(cached).catch(() => null);
+    try {
+      if (compressed && createHash("sha256").update(gunzipSync(compressed)).digest("hex") !== checksum) compressed = null;
+    } catch { compressed = null; }
+    if (!compressed) {
+      compressed = gzipSync(bytes, { level: 9 });
+      const temporary = `${cached}.${process.pid}.partial`;
+      await writeFile(temporary, compressed); await rename(temporary, cached);
+    }
+    await writeFile(path.join(base, name + ".gz"), compressed);
+    await unlink(path.join(base, name));
   }
-  await writeFile(path.join(base, name + ".gz"), compressed);
-  await unlink(path.join(base, name));
+  const manifest = JSON.parse(await readFile("public/browser/runtime.json", "utf8"));
+  manifestData = JSON.stringify({ ...manifest, packages, runtimeFiles, indexURL: "/api/browser/runtime/0.26.4/" }, null, 2) + "\n";
+  await writeFile("public/browser/runtime.json", manifestData);
+  execFileSync(process.execPath, ["scripts/build-science-bytecode.mjs"], { stdio: "inherit" });
+  const bytecodeSha256 = createHash("sha256").update(await readFile("public/browser/bytecode-index.json")).digest("hex");
+  manifestData = JSON.stringify({ ...JSON.parse(manifestData), bytecodeSha256 }, null, 2) + "\n";
+  await writeFile("public/browser/runtime.json", manifestData);
 }
-const manifest = JSON.parse(await readFile("public/browser/runtime.json", "utf8"));
-let manifestData = JSON.stringify({ ...manifest, packages, runtimeFiles, indexURL: "/api/browser/runtime/0.26.4/" }, null, 2) + "\n";
-await writeFile("public/browser/runtime.json", manifestData);
-execFileSync(process.execPath, ["scripts/build-science-bytecode.mjs"], { stdio: "inherit" });
-const bytecodeSha256 = createHash("sha256").update(await readFile("public/browser/bytecode-index.json")).digest("hex");
-manifestData = JSON.stringify({ ...JSON.parse(manifestData), bytecodeSha256 }, null, 2) + "\n";
-await writeFile("public/browser/runtime.json", manifestData);
+if (process.argv.includes("--science-only")) process.exit(0);
+manifestData = await readFile("public/browser/runtime.json", "utf8");
 const manifestUrl = await asset("runtime", "json", manifestData);
 // This is storage plumbing only. The pinned scientific interpreter is unchanged.
 const diskBuild = await build({ entryPoints: ["services/browser_runner/disk-runtime.mjs"], bundle: true,

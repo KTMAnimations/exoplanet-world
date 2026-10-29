@@ -116,12 +116,76 @@ class ManualReleaseTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertIn('StrictHostKeyChecking=yes', command)
         remote = shlex.split(command[-1])
-        self.assertEqual(remote[:3], ['sudo','-n','/usr/local/sbin/exoplanet-world-deploy'])
-        self.assertEqual(remote[3], f'verify {self.sha} {release.digest(Path(args.archive))}')
+        self.assertEqual(remote[:2], ['python3','-c'])
+        self.assertIn('/usr/local/sbin/exoplanet-world-deploy', remote[2])
+        self.assertEqual(remote[-3:], [self.sha, release.digest(Path(args.archive)), 'verify'])
 
     def test_ssh_rejects_option_injection(self):
         with self.assertRaisesRegex(ValueError, 'valid SSH host'):
             release.ssh_args('-oProxyCommand=anything', self.key)
+
+    def test_missing_remote_archive_falls_back_to_exact_local_bytes(self):
+        archive = self.archive()
+        args = argparse.Namespace(archive=str(archive), command='verify', host='ubuntu@host', identity=str(self.key))
+        sent = []
+        def simulate(command, **options):
+            if not sent:
+                sent.append('remote')
+                raise subprocess.CalledProcessError(44, command)
+            sent.append(options['stdin'].read())
+        with patch.object(release, 'latest_main', return_value=self.sha), patch.object(release, 'run', side_effect=simulate):
+            release.send(args)
+        self.assertEqual(sent, ['remote', archive.read_bytes()])
+
+    def test_receiver_failure_does_not_trigger_a_second_deployment(self):
+        args = argparse.Namespace(archive=str(self.archive()), command='deploy', host='ubuntu@host', identity=str(self.key))
+        with patch.object(release, 'latest_main', return_value=self.sha), \
+             patch.object(release, 'run', side_effect=subprocess.CalledProcessError(1, 'receiver')) as command:
+            with self.assertRaises(subprocess.CalledProcessError): release.send(args)
+        self.assertEqual(command.call_count, 1)
+
+    def test_stage_cache_detects_corruption_and_input_changes(self):
+        source = self.root/'source'; source.mkdir()
+        (source/'science.py').write_text('version one')
+        key = release.inputs_digest(source, ['science.py'], 'dependencies')
+        calls = []
+        def build():
+            calls.append(True)
+            (source/'bundle').write_bytes(b'verified science')
+        cache = self.root/'science-cache'
+        release.cached_stage(source, cache, key, ['bundle'], build)
+        (source/'bundle').unlink()
+        release.cached_stage(source, cache, key, ['bundle'], build)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual((source/'bundle').read_bytes(), b'verified science')
+        (cache/key/'bundle').write_bytes(b'corrupt cache')
+        release.cached_stage(source, cache, key, ['bundle'], build)
+        self.assertEqual(len(calls), 2)
+        (source/'unrelated.tsx').write_text('UI only')
+        self.assertEqual(key, release.inputs_digest(source, ['science.py'], 'dependencies'))
+        (source/'science.py').write_text('version two')
+        self.assertNotEqual(key, release.inputs_digest(source, ['science.py'], 'dependencies'))
+        self.assertNotEqual(key, release.inputs_digest(source, ['science.py'], 'new dependencies'))
+
+    def test_coordinator_rebuilds_advanced_main_then_coalesces_the_next_request(self):
+        args = argparse.Namespace(host='ubuntu@host', identity=str(self.key), command='release')
+        newer = 'b'*40
+        builds, operations = [], []
+        def build(argument):
+            builds.append(argument.output)
+            return self.sha if len(builds) == 1 else newer
+        def send(argument):
+            operations.append(argument.command)
+            if len(operations) == 1: raise release.MainAdvanced('new commit')
+        with patch.object(release.Path, 'home', return_value=self.root), \
+             patch.object(release, 'latest_main', side_effect=[self.sha, newer, newer]), \
+             patch.object(release, 'build', side_effect=build), \
+             patch.object(release, 'send', side_effect=send), \
+             patch.object(release, 'deployed_and_healthy', return_value=True):
+            release.coordinated_release(args)
+            release.coordinated_release(args)
+        self.assertEqual(len(builds), 2)
+        self.assertEqual(operations, ['verify', 'verify', 'deploy'])
 
     def test_low_space_stops_build_without_removing_data(self):
         with patch.object(release.shutil, 'disk_usage') as usage, patch.object(release.shutil, 'rmtree') as remove:
@@ -146,7 +210,12 @@ class ManualReleaseTests(unittest.TestCase):
             if command[:2] == ['npm','ci']:
                 installs.append(cwd)
                 modules=cwd/'node_modules';modules.mkdir();(modules/'fixture.js').write_text('fixture')
-            elif command[:3] == ['npm','run','build']:
+            elif command == ['node','scripts/build-local-runner.mjs']:
+                target=cwd/'public/downloads/exoplanet-world-local.zip';target.parent.mkdir(parents=True);target.write_bytes(b'helper')
+            elif command == ['node','scripts/build-browser-runner.mjs','--science-only']:
+                target=cwd/'public/browser/runtime.json';target.parent.mkdir(parents=True);target.write_text('{}')
+            elif command == ['node','node_modules/next/dist/bin/next','build']:
+                target=cwd/'.next/cache/warm';target.parent.mkdir(parents=True,exist_ok=True);target.write_text('warm')
                 self.assertTrue((cwd/'services/browser_runner/wheels/fixture.whl').is_file())
                 (cwd/'.env').write_text('must not enter release')
             elif command[:2] == ['node','scripts/package-native-web.mjs']:
@@ -156,16 +225,16 @@ class ManualReleaseTests(unittest.TestCase):
                     for name, data in {'server.js':b'fixture','public/browser/python.zip':b'compiled science bundle',
                                       'services/browser_runner/wheels/fixture.whl':b'duplicate traced build input',
                                       'services/browser_runner/wheels/manifest.json':b'{}',
-                                      'release.json':json.dumps({'sha':self.sha,'platform':'linux','arch':'arm64'}).encode()}.items():
+                                      'release.json':json.dumps({'sha':command[-1],'platform':'linux','arch':'arm64'}).encode()}.items():
                         entry=tarfile.TarInfo(name);entry.size=len(data);bundle.addfile(entry,io.BytesIO(data))
         class Output:
             def __init__(self): self.buffer=io.BytesIO()
         with patch.object(release.Path,'home',return_value=self.root/'operator'), \
              patch.object(release.subprocess,'check_output',return_value='{"platform":"linux","arch":"arm64","major":"24"}'), \
              patch.object(release,'run',side_effect=simulate):
-            for _ in range(2):
+            for sha in [self.sha,self.sha,'b'*40]:
                 output=Output()
-                with patch.object(release.sys,'stdout',output): release.native_build(self.sha,source_archive)
+                with patch.object(release.sys,'stdout',output): release.native_build(sha,source_archive)
                 with tarfile.open(fileobj=io.BytesIO(output.buffer.getvalue()),mode='r:gz') as bundle:
                     self.assertNotIn('./.env',bundle.getnames())
                     self.assertIn('./.native/web/server.js',bundle.getnames())
@@ -175,6 +244,9 @@ class ManualReleaseTests(unittest.TestCase):
                     self.assertIn('./.native/web/services/browser_runner/wheels/manifest.json',bundle.getnames())
                     self.assertEqual(bundle.extractfile('./.native/web/public/browser/python.zip').read(), b'compiled science bundle')
         self.assertEqual(len(installs),1)
+        self.assertEqual(commands.count(['node','scripts/build-browser-runner.mjs','--science-only']),1)
+        self.assertEqual(commands.count(['node','scripts/build-local-runner.mjs']),1)
+        self.assertEqual(commands.count(['node','node_modules/next/dist/bin/next','build']),2)
         audit = next(i for i, command in enumerate(commands) if command[1:] == ['scripts/audit-lco-instruments.py', '--offline'])
         install = next(i for i, command in enumerate(commands) if command[:2] == ['npm', 'ci'])
         self.assertLess(audit, install)

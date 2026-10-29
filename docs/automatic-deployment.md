@@ -14,7 +14,8 @@ archive of committed `origin/main` in a temporary workspace, then the existing
 deployment receiver verifies and activates the release. Local edits are excluded.
 Node dependencies are shared by Node major version and package/lockfile hash under
 the unprivileged operator's `~/.cache/exoplanet-world-native-build`; temporary source/build trees
-are removed afterward. Only the two newest dependency caches are retained.
+are removed afterward. Verified build outputs and the Next.js compilation cache
+persist separately from those source trees. Only the two newest dependency caches are retained.
 The builder never loads the production environment or uses its application tree.
 Git source archives and packaged frontends omit `docs/reports`, whose index links
 historical evidence preserved in a pinned research archive tag.
@@ -44,21 +45,32 @@ commit its contents. From the repository root:
 ```sh
 EXOPLANET_RELEASE_HOST="$(python3 -c 'import json; print(json.load(open("runtime/native-release-operator.json"))["host"])')"
 EXOPLANET_RELEASE_IDENTITY="$(python3 -c 'import json; print(json.load(open("runtime/native-release-operator.json"))["identity"])')"
-EXOPLANET_RELEASE_ARCHIVE="/tmp/exoplanet-release-$(git rev-parse --short HEAD)-$(date +%s).tar.gz"
-
-python3 scripts/manual-release.py build --host "$EXOPLANET_RELEASE_HOST" \
-  --identity "$EXOPLANET_RELEASE_IDENTITY" --output "$EXOPLANET_RELEASE_ARCHIVE"
-python3 scripts/manual-release.py verify --host "$EXOPLANET_RELEASE_HOST" \
-  --identity "$EXOPLANET_RELEASE_IDENTITY" --archive "$EXOPLANET_RELEASE_ARCHIVE"
-python3 scripts/manual-release.py deploy --host "$EXOPLANET_RELEASE_HOST" \
-  --identity "$EXOPLANET_RELEASE_IDENTITY" --archive "$EXOPLANET_RELEASE_ARCHIVE"
+# One coordinator serializes requests on this laptop and coalesces completed work.
+python3 scripts/manual-release.py release --host "$EXOPLANET_RELEASE_HOST" \
+  --identity "$EXOPLANET_RELEASE_IDENTITY"
 ```
 
-Run these commands in order and stop on any failure. `verify` reviews the archive
-without changing services; `deploy` activates that same archive through the
-installed receiver. No GitHub workflow needs to run. If `main` advances, choose
-a fresh archive filename and build the new revision. The receiver can wait up to
-30 minutes for active work; do not interrupt observations to force deployment.
+`release` runs build, verify and deploy against the same archive. If main advances,
+it rebuilds the latest revision using cached stages. Concurrent requests on this
+laptop share a coordinator lock; a waiting request checks the live SHA and health
+before reusing a completed deployment. Do not start separate build pipelines from
+other sessions while a coordinated release is running.
+
+The individual `build --output ARCHIVE`, `verify --archive ARCHIVE` and
+`deploy --archive ARCHIVE` commands remain available for inspecting a release
+before deployment. They preserve the latest-main check. The native builder shares
+completed archives by SHA across all callers, including different computers.
+Verification and deployment read the checksum-matched archive on the operator
+host when available; a missing or damaged remote copy falls back to uploading
+the validated local archive. The existing privileged receiver is unchanged.
+
+Helper and science outputs use source/dependency hashes and verified file
+manifests. Browser JavaScript still rebuilds for each source revision. Next.js
+retains `.next/cache` by dependency hash, without copying previous application
+source or private environment settings into a build. Logs identify cache hits
+and report build-stage timings. The first build primes these caches.
+Only four completed archives and two versions of each build-stage cache are kept;
+these are disposable operator-owned build files, never runtime observations.
 
 After deployment, check the release and services:
 

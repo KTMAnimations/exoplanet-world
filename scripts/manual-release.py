@@ -14,6 +14,11 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+
+
+class MainAdvanced(ValueError):
+    pass
 
 ROOT = Path(__file__).resolve().parent.parent
 HEX = re.compile(r"[a-f0-9]{40}")
@@ -94,6 +99,9 @@ def build(args):
     sha = latest_main()
     destination = Path(args.output).expanduser().resolve()
     if destination.exists():
+        if release_identity(destination) == sha:
+            print(f'Reusing local release {sha}: {destination}', file=sys.stderr)
+            return sha
         raise ValueError("Choose a new output file; an existing release will not be overwritten")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="exoplanet-release-") as folder:
@@ -112,13 +120,34 @@ def build(args):
             finally:
                 partial.unlink(missing_ok=True)
     print(f"Built {sha}: {destination}\nSHA256 {digest(destination)}")
+    return sha
 
 
 def send(args):
     archive = Path(args.archive).expanduser().resolve()
     sha = release_identity(archive)
     if sha != latest_main():
-        raise ValueError("Main advanced since this build. Build the latest committed main before deploying")
+        raise MainAdvanced("Main advanced since this build. Build the latest committed main before deploying")
+    checksum = digest(archive)
+    # The unprivileged builder retained these exact bytes. The installed receiver
+    # still independently checks the checksum and archive, using its normal stdin.
+    remote = '''import hashlib,pathlib,subprocess,sys
+sha,checksum,operation=sys.argv[1:]
+archive=pathlib.Path.home()/'.cache/exoplanet-world-native-build/artifacts'/(sha+'.tar.gz')
+if not archive.is_file(): sys.exit(44)
+with archive.open('rb') as incoming:
+ digest=hashlib.file_digest(incoming,'sha256').hexdigest()
+ if digest!=checksum: sys.exit(44)
+ incoming.seek(0)
+ subprocess.run(['sudo','-n','/usr/local/sbin/exoplanet-world-deploy',operation+' '+sha+' '+checksum],stdin=incoming,check=True)
+'''
+    try:
+        run(ssh_args(args.host, args.identity) + [shlex.join(['python3', '-c', remote, sha, checksum, args.command])])
+        return
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 44:
+            raise
+        print('Remote archive unavailable; uploading the verified local archive.', file=sys.stderr)
     operation = shlex.join([args.command, sha, digest(archive)])
     command = shlex.join(['sudo', '-n', '/usr/local/sbin/exoplanet-world-deploy', operation])
     with archive.open('rb') as incoming:
@@ -129,8 +158,95 @@ def send(args):
 def build_lock(cache):
     cache.mkdir(parents=True, exist_ok=True)
     with (cache/'build.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print('Waiting for the active release build; identical revisions will reuse its archive.', file=sys.stderr, flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
         yield
+
+
+def inputs_digest(source, names, salt=''):
+    checksum = hashlib.sha256(salt.encode())
+    for name in sorted(names):
+        path = source/name
+        files = sorted(path.rglob('*')) if path.is_dir() else [path]
+        for file in files:
+            if file.is_file() and '__pycache__' not in file.parts and file.suffix != '.pyc':
+                checksum.update(str(file.relative_to(source)).encode()+b'\0')
+                checksum.update(bytes.fromhex(digest(file)))
+    return checksum.hexdigest()
+
+
+def cached_stage(source, cache, key, outputs, action):
+    stored = cache/key
+    receipt = stored/'files.json'
+    if receipt.is_file():
+        try:
+            files = json.loads(receipt.read_text())
+        except (ValueError, OSError):
+            files = {}
+        if files and all((stored/name).is_file() and digest(stored/name) == value for name, value in files.items()):
+            for name in outputs:
+                target = source/name
+                if target.is_dir(): shutil.rmtree(target)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if (stored/name).is_dir(): shutil.copytree(stored/name, target)
+                else: shutil.copyfile(stored/name, target)
+            print(f'Cache hit: {cache.name}', file=sys.stderr, flush=True)
+            return
+    started = time.monotonic()
+    action()
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='stage-', dir=cache) as temporary:
+        stage = Path(temporary)
+        for name in outputs:
+            target = stage/name; target.parent.mkdir(parents=True, exist_ok=True)
+            if (source/name).is_dir(): shutil.copytree(source/name, target)
+            else: shutil.copyfile(source/name, target)
+        files = {str(file.relative_to(stage)): digest(file) for file in stage.rglob('*') if file.is_file()}
+        (stage/'files.json').write_text(json.dumps(files))
+        if stored.exists(): shutil.rmtree(stored)
+        shutil.copytree(stage, stored)
+    print(f'Built {cache.name}: {time.monotonic()-started:.1f}s', file=sys.stderr, flush=True)
+
+
+def coordinated_release(args):
+    cache = Path.home()/'.cache/exoplanet-world-release'/hashlib.sha256(args.host.encode()).hexdigest()[:16]
+    with build_lock(cache):
+        while True:
+            sha = latest_main()
+            receipt = cache/'deployed.json'
+            if receipt.is_file() and json.loads(receipt.read_text()).get('sha') == sha and deployed_and_healthy(args, sha):
+                print(f'Release {sha} was already deployed by the preceding release request.')
+                return
+            archive = cache/(sha+'.tar.gz')
+            build_args = argparse.Namespace(**vars(args), output=str(archive))
+            built = build(build_args)
+            operation = argparse.Namespace(host=args.host, identity=args.identity, archive=str(archive))
+            try:
+                operation.command = 'verify'; send(operation)
+                operation.command = 'deploy'; send(operation)
+            except MainAdvanced:
+                print('Main advanced; rebuilding latest source with cached build stages.', file=sys.stderr, flush=True)
+                continue
+            if not deployed_and_healthy(args, built):
+                raise ValueError('Deployment returned without the expected live revision and healthy services')
+            receipt.write_text(json.dumps({'sha': built}))
+            archives = sorted(cache.glob('*.tar.gz'), key=lambda p:p.stat().st_mtime, reverse=True)
+            for old in archives[4:]: old.unlink()
+            return
+
+
+def deployed_and_healthy(args, sha):
+    script = '''import json,pathlib,urllib.request
+manifest=json.loads(pathlib.Path('/opt/exoplanet-world-releases/current/.native/web/release.json').read_text())
+with urllib.request.urlopen('http://127.0.0.1:3000/api/health',timeout=15) as response:
+ health=json.load(response)
+print(json.dumps({'sha':manifest['sha'],'healthy':health.get('status')=='ok'}))
+'''
+    result = json.loads(subprocess.check_output(ssh_args(args.host, args.identity) + [shlex.join(['python3','-c',script])], text=True))
+    return result.get('sha') == sha and result.get('healthy') is True
 
 
 def require_build_space(cache):
@@ -156,6 +272,14 @@ def omit_duplicate_public_assets(release, frontend):
 
 
 def native_build(sha, source_archive):
+    archive = native_build_archive(sha, source_archive)
+    # Release the build lock before transferring bytes, so slow clients cannot
+    # block a newer build or another reader of this completed revision.
+    with archive.open('rb') as stream:
+        shutil.copyfileobj(stream, sys.stdout.buffer)
+
+
+def native_build_archive(sha, source_archive):
     if not HEX.fullmatch(sha):
         raise ValueError("Invalid source revision")
     node = json.loads(subprocess.check_output(['node', '-p',
@@ -164,6 +288,13 @@ def native_build(sha, source_archive):
         raise ValueError("The native builder requires Linux ARM64 and Node 22 or 24")
     cache = Path.home()/'.cache/exoplanet-world-native-build'
     with build_lock(cache), tempfile.TemporaryDirectory(prefix='release-', dir=cache) as folder:
+        artifacts = cache/'artifacts'; artifacts.mkdir(exist_ok=True)
+        completed = artifacts/(sha+'.tar.gz')
+        checksum_file = artifacts/(sha+'.sha256')
+        if completed.is_file() and checksum_file.is_file() and digest(completed) == checksum_file.read_text():
+            if release_identity(completed) == sha:
+                print(f'Reusing completed native release {sha}', file=sys.stderr, flush=True)
+                return completed
         require_build_space(cache)
         work = Path(folder)
         source = work/'source'; source.mkdir()
@@ -186,7 +317,25 @@ def native_build(sha, source_archive):
         shutil.copytree(dependencies/'node_modules', source/'node_modules', symlinks=True, copy_function=os.link)
         downloads = cache/'browser-downloads'; downloads.mkdir(exist_ok=True)
         (source/'.browser-build').symlink_to(downloads, target_is_directory=True)
-        run(['npm','run','build'], cwd=source, env=env, stdout=sys.stderr)
+        def execute(command):
+            run(command, cwd=source, env=env, stdout=sys.stderr)
+        helper_key = inputs_digest(source, ['src', 'services/local_runner', 'services/worker', 'scripts/build-local-runner.mjs',
+            'scripts/package-local-runner.py', 'docs/local-execution.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md'], dependency_key)
+        cached_stage(source, cache/'helper', helper_key, ['public/downloads/exoplanet-world-local.zip'],
+                     lambda: execute(['node','scripts/build-local-runner.mjs']))
+        science_key = inputs_digest(source, ['services/browser_runner', 'services/worker/app', 'scripts'], dependency_key)
+        cached_stage(source, cache/'science', science_key, ['public/browser'],
+                     lambda: execute(['node','scripts/build-browser-runner.mjs','--science-only']))
+        execute(['node','scripts/build-browser-runner.mjs','--assets-only'])
+        next_cache = cache/'next'/dependency_key
+        if next_cache.is_dir():
+            shutil.copytree(next_cache, source/'.next/cache', dirs_exist_ok=True)
+        started = time.monotonic()
+        execute(['node','node_modules/next/dist/bin/next','build'])
+        if (source/'.next/cache').is_dir():
+            if next_cache.exists(): shutil.rmtree(next_cache)
+            shutil.copytree(source/'.next/cache', next_cache)
+        print(f'Next.js build: {time.monotonic()-started:.1f}s', file=sys.stderr, flush=True)
         run(['node','scripts/package-native-web.mjs',sha], cwd=source, env=env, stdout=sys.stderr)
         release = work/'release'; release.mkdir()
         with tarfile.open(source_archive) as bundle:
@@ -209,14 +358,25 @@ def native_build(sha, source_archive):
             bundle.add(release, arcname='.')
         if release_identity(archive) != sha:
             raise ValueError('Native build revision mismatch')
-        with archive.open('rb') as stream:
-            shutil.copyfileobj(stream, sys.stdout.buffer)
+        archive.replace(completed)
+        checksum_file.write_text(digest(completed))
         # Only old dependency caches owned by this builder; never runtime data.
         others = sorted((path for path in (cache/'dependencies').iterdir() if path != dependencies
                          and re.fullmatch('[a-f0-9]{64}', path.name) and not path.is_symlink()),
                         key=lambda path:path.stat().st_mtime, reverse=True)
         for old in others[1:]:
             shutil.rmtree(old)
+        # Only disposable build caches, never the application or runtime data.
+        for category, keep in [('artifacts', 4), ('helper', 2), ('science', 2), ('next', 2)]:
+            directory = cache/category
+            entries = sorted((p for p in directory.glob('*') if re.fullmatch(r'[a-f0-9]{64}' if category != 'artifacts'
+                             else r'[a-f0-9]{40}\.tar\.gz', p.name)), key=lambda p:p.stat().st_mtime, reverse=True)
+            for old in entries[keep:]:
+                if old.is_dir(): shutil.rmtree(old)
+                else:
+                    old.unlink()
+                    old.with_suffix('').with_suffix('.sha256').unlink(missing_ok=True)
+        return completed
 
 
 def main():
@@ -225,13 +385,16 @@ def main():
         return
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('build','verify','deploy'):
+    for name in ('build','verify','deploy','release'):
         command = commands.add_parser(name)
         command.add_argument('--host', required=True, help='Operator SSH account with native Node 22/24 and receiver sudo access')
         command.add_argument('--identity', required=True, help='Private operator SSH key; never included in source or release')
-        command.add_argument('--output' if name == 'build' else '--archive', required=True)
+        if name != 'release':
+            command.add_argument('--output' if name == 'build' else '--archive', required=True)
     args = parser.parse_args()
-    build(args) if args.command == 'build' else send(args)
+    if args.command == 'release': coordinated_release(args)
+    elif args.command == 'build': build(args)
+    else: send(args)
 
 
 if __name__ == '__main__':
