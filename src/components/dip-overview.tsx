@@ -28,7 +28,7 @@ export function DipOverview({ sectors, selected }: { sectors: DipOverviewSector[
           toolbar_location: null, x_range: new B.Range1d({ start: -.02 * model.end, end: 1.02 * model.end }),
           min_border_left: 60, min_border_right: 10, min_border_top: 10, min_border_bottom: 30,
           y_axis_label: "ppm", outline_line_color: null, background_fill_color: "white", border_fill_color: "white" });
-        Object.assign(p.xaxis, { ticker: new B.FixedTicker({ ticks: model.ticks }), major_label_overrides: model.labels,
+        Object.assign(p.xaxis, { ticker: new B.FixedTicker({ ticks: model.ticks }), major_label_overrides: new Map(model.ticks.map(tick => [tick, model.labels[String(tick)]])),
           axis_line_color: null, major_tick_line_color: null, minor_tick_line_color: null, major_label_text_font_size: "11px" });
         Object.assign(p.yaxis, { formatter: new B.NumeralTickFormatter({ format: "0,0" }), ticker: new B.BasicTicker({ desired_num_ticks: 4 }),
           axis_label_text_font_style: "normal", axis_label_text_font_size: "12px", major_label_text_font_size: "11px" });
