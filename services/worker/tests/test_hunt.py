@@ -238,6 +238,21 @@ class CampaignTests(unittest.TestCase):
         with patch.object(hunt, 'cached_mask_catalog', side_effect=AssertionError('No lookup for exact saved windows')):
             self.assertEqual(hunt.overview_masks({'masked': masks}, []), masks)
 
+    def test_legacy_planet_masks_reuse_independent_nasa_snapshot_without_network(self):
+        import hashlib
+        from app.discovery import archive
+        cache = archive.root() / 'cache'; cache.mkdir()
+        snapshot = cache / (hashlib.sha256(b'catalog-v2:nasa-toi').hexdigest() + '.json')
+        snapshot.write_text(json.dumps({'rows': [{'tic': '5', 'name': 'TOI 100.01', 'epoch': 2459000., 'period': 4.,
+            'duration_hours': 2., 'time_reference': 'BJD', 'epoch_error_days': .001, 'period_error_days': .00001}]}))
+        star = {'tic': '5', 'campaign': 'systems', 'masked': [{'name': 'TOI-100.01', 'kind': 'transit', 'period_days': 4.}]}
+        overview = [{'sector': 4, 'points': [[2000., 1.], [2100., 1.]]}]
+        with patch.object(archive, 'request_bytes', side_effect=AssertionError('No network while displaying masks')):
+            masks = hunt.overview_masks(star, overview)
+        self.assertEqual(masks[0]['epochs_btjd'], [2000.])
+        self.assertTrue(masks[0]['estimated'])
+        self.assertAlmostEqual(masks[0]['half_width_days'], .75 * 2 / 24 + 3 * math.hypot(.001, 12.5 * .00001))
+
     def test_legacy_eclipse_masks_use_saved_geometry_and_planets_are_estimates(self):
         overview = [{'sector': 4, 'points': [[2000., 1.], [2100., 1.]]}]
         binary = self.data['binaries']['9']

@@ -1236,12 +1236,32 @@ def cached_mask_catalog():
     """Read the last planet catalog locally; displaying a saved plot never fetches it."""
     import hashlib
     from .archive import _read_cached_json, root
-    path = root() / 'cache' / (hashlib.sha256(('hunt-catalogs:' + VERSION).encode()).hexdigest() + '.json')
-    try:
-        stat = path.stat()
-        return _read_cached_json(str(path), stat.st_mtime_ns, stat.st_size)
-    except (OSError, ValueError, KeyError, TypeError):
-        return {'planets': {}}
+    def read(key):
+        path = root() / 'cache' / (hashlib.sha256(key.encode()).hexdigest() + '.json')
+        try:
+            stat = path.stat()
+            return _read_cached_json(str(path), stat.st_mtime_ns, stat.st_size)
+        except (OSError, ValueError, KeyError, TypeError):
+            return {}
+    saved = read('hunt-catalogs:' + VERSION)
+    if saved.get('planets'):
+        return saved
+    # The combined hunt cache can be evicted or fail when the EB provider is
+    # unavailable. Reuse independent NASA snapshots already retained by Discovery.
+    planets = {}
+    for key in ('catalog-v2:nasa-toi', 'catalog-v2:confirmed-all-v3'):
+        for row in read(key).get('rows', []):
+            epoch, hours, period = (_float(row.get(k)) for k in ('epoch', 'duration_hours', 'period'))
+            if epoch is None or not hours or hours <= 0 or not str(row.get('time_reference', '')).upper().startswith('BJD'):
+                continue
+            tic, name = str(row.get('tic') or ''), row.get('name')
+            if not tic or not name:
+                continue
+            planets.setdefault(tic, []).append({'name': name.replace('TOI ', 'TOI-', 1) if name.startswith('TOI ') else name,
+                'epoch_btjd': epoch - 2457000, 'period_days': period if period and period > 0 else None,
+                'duration_hours': hours, 'epoch_error_days': _float(row.get('epoch_error_days')),
+                'period_error_days': _float(row.get('period_error_days'))})
+    return {'planets': planets}
 
 
 def overview_masks(star, overview):
