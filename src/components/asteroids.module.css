@@ -18,6 +18,9 @@
 .navigation button { min-height: 44px; min-width: 44px; justify-content: center; }
 .review { display: grid; grid-template-columns: minmax(280px, 560px) minmax(180px, 1fr); gap: clamp(1.5rem, 4vw, 3rem); align-items: start; margin-bottom: 1.75rem; }
 .viewer { min-width: 0; }
+.fieldPreview { max-width: 768px; margin: 1rem 0; }
+.previewHeading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; margin-bottom: .8rem; font-size: .8rem; color: var(--muted); }
+.previewHeading > div { display: flex; flex-wrap: wrap; gap: .6rem; }
 .image { position: relative; width: 100%; aspect-ratio: 1; background: #0b1114; color: #d6e2e0; overflow: hidden; border-radius: 4px; }
 .image:focus-visible { outline: 3px solid var(--green-dark); outline-offset: 3px; }
 .frame { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }

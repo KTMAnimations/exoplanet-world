@@ -5,7 +5,8 @@ import Image from "next/image";
 import { ArrowLeft, ArrowRight, Check, Download, LoaderCircle, Pause, Play, RefreshCw, X, HelpCircle, LockKeyhole } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { type AsteroidDecision, type AsteroidJob, type AsteroidTrack, type AsteroidReview } from "@/lib/asteroids";
-import { AsteroidPixels, type PixelState } from "@/lib/asteroid-pixels";
+import { AsteroidPixels, type PixelState, type FieldPreview } from "@/lib/asteroid-pixels";
+import { AsteroidFieldPreview } from "./asteroid-field-preview";
 import { AsteroidOrbits, type LocalOrbit } from "@/lib/asteroid-orbits";
 import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
 import styles from "./asteroids.module.css";
@@ -43,12 +44,13 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const [busy, setBusy] = useState(false);
   const [orbits, setOrbits] = useState<LocalOrbit[]>([]);
   const [pixelState, setPixelState] = useState<PixelState>({ busy: false, message: "" });
+  const [preview, setPreview] = useState<FieldPreview | null>(null);
   const pixelQueue = useRef<AsteroidPixels | null>(null);
   useEffect(() => {
     let active = true;
-    const queue = new AsteroidPixels(state => { if (active) setPixelState(state); }, next => { if (active && selection.current === next.id) setJob(next); });
+    const queue = new AsteroidPixels(state => { if (active) setPixelState(state); }, next => { if (active && selection.current === next.id) setJob(next); }, { preview: value => { if (active) setPreview(value); } });
     pixelQueue.current = queue;
-    return () => { active = false; queue.stop(); pixelQueue.current = null; };
+    return () => { active = false; queue.dispose(); pixelQueue.current = null; };
   }, [userId]);
   const orbitQueue = useRef<AsteroidOrbits | null>(null);
   useEffect(() => {
@@ -114,6 +116,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     if (mounted.current && selection.current === next.id) setJob(next);
   };
   const create = async () => {
+    pixelQueue.current?.stop(); setPreview(null);
     setBusy(true); setError("");
     try { const next = await api<AsteroidJob>("jobs", "POST", { execution: "browser", search: { date: field.date, ra: Number(field.ra), dec: Number(field.dec) } }); setJob(next); setSelected(next.id); if (chooser.current) chooser.current.open = false; await load(); }
     catch (error) { setError(apiErrorMessage(error, "Could not load this sequence")); }
@@ -132,13 +135,14 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     finally { setBusy(false); }
   };
   const readyJob = job?.id === selected && job.mode === "images" ? job : null;
-  const label = (item: AsteroidJob) => item.survey ? "Discovery search" : `${item.search?.date} · ${item.search?.ra}°, ${item.search?.dec}°`;
+  const label = (item: AsteroidJob) => item.survey ? "Archive fields" : `${item.search?.date} · ${item.search?.ra}°, ${item.search?.dec}°`;
   const hasCandidates = !!readyJob?.result?.tracks.some(t => t.catalog_status === "unmatched");
+  const shownPreview = preview?.jobId === selected && (!preview.complete || !hasCandidates) ? preview : null;
   const more = () => {
     if (readyJob?.execution === "browser") {
       const target = !readyJob.survey && readyJob.result ? jobs.find(item => item.survey) ?? readyJob : readyJob;
       if (target.id !== selected) { setSelected(target.id); setJob(null); }
-      void pixelQueue.current?.run(target.id);
+      void pixelQueue.current?.open(target.id);
     }
     else if (readyJob?.survey) void action("continue");
     else { const survey = jobs.find(item => item.survey); if (survey) { setSelected(survey.id); setJob(null); } }
@@ -154,7 +158,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button></p>}
     {!loaded && !error && <p role="status"><LoaderCircle size={16} className="spin" /> Loading…</p>}
     {loaded && <details ref={chooser} className={styles.sequence} open={!selected || undefined}><summary>{readyJob ? label(readyJob) : "Search images"}</summary>
-    {jobs.length > 0 && <label className={styles.saved}>Saved search<select aria-label="Saved sequence" value={selected} onChange={event => { setSelected(event.target.value); setJob(null); }}>{jobs.map(item => <option key={item.id} value={item.id}>{label(item)}</option>)}</select></label>}
+    {jobs.length > 0 && <label className={styles.saved}>Saved search<select aria-label="Saved sequence" value={selected} onChange={event => { pixelQueue.current?.stop(); setPreview(null); setSelected(event.target.value); setJob(null); }}>{jobs.map(item => <option key={item.id} value={item.id}>{label(item)}</option>)}</select></label>}
       <form className={`${styles.choose} ${styles.fieldSearch}`} onSubmit={event => { event.preventDefault(); void create(); }}>
         <label>UTC date<input required type="date" min="2012-01-01" value={field.date} onChange={event => setField({ ...field, date: event.target.value })} /></label>
         <label>RA (°)<input required type="number" min="0" max="359.9999999" step="any" value={field.ra} onChange={event => setField({ ...field, ra: event.target.value })} /></label>
@@ -168,16 +172,17 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
       {["queued", "running"].includes(readyJob.state) && <LoaderCircle className="spin" size={22} />}<p>{readyJob.message}</p>
       {["failed", "cancelled"].includes(readyJob.state) ? <button className="secondary-button" disabled={busy} onClick={() => void action("retry")}><RefreshCw size={15} /> Retry</button> : <button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>}
     </div>}
-    {readyJob?.execution === "browser" && (!hasCandidates || pixelState.busy) && <div className={styles.searchProgress}>
+    {readyJob?.execution === "browser" && ((!hasCandidates && !shownPreview) || pixelState.busy || (shownPreview && !pixelState.previewReady && !pixelState.busy && !shownPreview.complete)) && <div className={styles.searchProgress}>
       {pixelState.busy ? <><LoaderCircle className="spin" size={16} /><span role="status">{pixelState.message}</span><button className="text-button" onClick={() => pixelQueue.current?.stop()}>Stop</button></> : <>
-        <button className="primary-button" disabled={busy} onClick={more}>{readyJob.device_work ? "Analyze field" : readyJob.result ? "Load next field" : "Load a field"}</button><span>On this device</span>
+        <button className="primary-button" disabled={busy} onClick={more}>{readyJob.device_work ? "Load images" : readyJob.result ? "Load next field" : "Load images"}</button><span>On this device</span>
         {(pixelState.error || readyJob.state === "failed") && readyJob.survey && <button className="text-button" onClick={() => void action("skip")}>Skip field</button>}
       </>}
     </div>}
     {pixelState.error && <p className={styles.error} role="alert">{pixelState.error}</p>}
-    {readyJob?.survey && <p className={styles.searchCounts}>{readyJob.survey.searched} fields · {readyJob.survey.known} known objects{readyJob.survey.failed ? ` · ${readyJob.survey.failed} unavailable fields` : ""}{readyJob.survey.unchecked ? ` · ${readyJob.survey.unchecked} unresolved checks` : ""}</p>}
-    {readyJob && hasCandidates && <Review key={readyJob.id} job={readyJob} onRefresh={refresh} onReviewed={reviewed} onMore={more} />}
-    {readyJob?.state === "ready" && !!readyJob.result && !hasCandidates && !pixelState.busy && (!readyJob.survey || readyJob.survey.cursor > 0) && <div className={styles.empty}>
+    {shownPreview && <AsteroidFieldPreview key={shownPreview.packetId} preview={shownPreview} busy={pixelState.busy} canAnalyze={!!pixelState.previewReady} onAnalyze={() => pixelQueue.current?.analyze()} onNext={readyJob?.survey ? () => { void pixelQueue.current?.next(readyJob.id); } : undefined} />}
+    {readyJob?.survey && (readyJob.survey.searched > 0 || !!readyJob.survey.skipped || readyJob.survey.failed > 0) && <p className={styles.searchCounts}>{readyJob.survey.searched} fields checked{readyJob.survey.skipped ? ` · ${readyJob.survey.skipped} viewed without analysis` : ""}{readyJob.survey.known ? ` · ${readyJob.survey.known} known objects` : ""}{readyJob.survey.failed ? ` · ${readyJob.survey.failed} unavailable fields` : ""}{readyJob.survey.unchecked ? ` · ${readyJob.survey.unchecked} unresolved checks` : ""}</p>}
+    {readyJob && hasCandidates && !shownPreview && <Review key={readyJob.id} job={readyJob} onRefresh={refresh} onReviewed={reviewed} onMore={more} />}
+    {readyJob?.state === "ready" && !!readyJob.result && !hasCandidates && !pixelState.busy && (!shownPreview || shownPreview.complete) && (!readyJob.survey || readyJob.survey.cursor > 0) && <div className={styles.empty}>
       <p>{readyJob.survey?.failed && !readyJob.survey.searched ? "Fields unavailable." : readyJob.result?.known_object_failures?.length ? "Known-object checks incomplete." : "No unmatched candidates."}</p>
       {readyJob.execution !== "browser" && <button className="primary-button" disabled={busy || pixelState.busy} onClick={more}>Search more fields <ArrowRight size={15} /></button>}
     </div>}

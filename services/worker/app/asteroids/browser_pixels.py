@@ -1,8 +1,9 @@
 """Device adapter: unchanged pixel detector, WCS checks and linker, staged I/O."""
 from pathlib import Path
 import base64
+import io
 import json
-from . import pixels,fields,known
+from . import fields,known
 from .archive import ArchiveError
 from ..rubin.storage import read_json, file_hash, digest
 
@@ -11,7 +12,45 @@ _work = None
 _root = None
 
 
+def preview(encoded, index, root):
+    """Display real science pixels on a common sky grid; no source detection.
+
+    These are unchecked field images, not measured or catalog-cleared objects.
+    Native arrays are retained unchanged for the optional scientific pipeline.
+    """
+    import numpy as np
+    from astropy.time import Time
+    from astropy.wcs import WCS
+    from astropy.wcs.utils import pixel_to_skycoord,skycoord_to_pixel
+    from scipy.ndimage import map_coordinates
+    from PIL import Image
+    work=json.loads(encoded); row=work['rows'][index]
+    slot,source=next((i,f) for i,f in enumerate(work['files']) if f['row']==index and f['kind']=='image')
+    path=Path(root)/f'input-{slot}.fits.gz'
+    if file_hash(path)!=source['stored_sha256']: raise ArchiveError('Source image checksum mismatch')
+    data,header,wcs=fields.read_image(path)
+    if (str(header.get('INSTRUME','')).lower()!='decam' or str(header.get('WCSCAL','')).lower()!='successful'
+        or str(header.get('TIMESYS','')).upper()!='UTC'
+        or abs((Time(header['DATE-OBS'],scale='utc')-Time(row['date_obs'],scale='utc')).sec)>1):
+        raise ArchiveError('The image coordinates or exposure time could not be verified')
+    width=768; scale=360/width
+    target=WCS(naxis=2);target.wcs.crpix=[(width+1)/2]*2;target.wcs.cdelt=[-scale/3600,scale/3600]
+    target.wcs.crval=[work['search']['ra'],work['search']['dec']];target.wcs.ctype=['RA---TAN','DEC--TAN']
+    yy,xx=np.mgrid[:width,:width]
+    x,y=skycoord_to_pixel(pixel_to_skycoord(xx,yy,target).icrs,wcs)
+    display=map_coordinates(data,[y,x],order=1,cval=np.nan,mode='constant')
+    finite=display[np.isfinite(display)]
+    if finite.size < width*width*.5: raise ArchiveError('Too little sky coverage to display this frame')
+    lo,hi=np.percentile(finite,[5,99.7])
+    if hi<=lo: raise ArchiveError('The image has no usable intensity range')
+    scaled=np.nan_to_num(np.clip((display-lo)/(hi-lo),0,1),nan=0)
+    output=io.BytesIO();Image.fromarray(np.uint8(np.flipud(scaled)*255)).save(output,format='PNG')
+    return json.dumps({'index':index,'date_utc':row['date_obs'],'width':width,'scale_arcsec_pixel':scale,
+                       'png':base64.b64encode(output.getvalue()).decode(),'source_sha256':source['receipt']['sha256']})
+
+
 def analyze(encoded, root, progress=lambda message:None):
+    from . import pixels
     global _pending,_work,_root
     _work=json.loads(encoded); _root=Path(root)
     expected={name:file_hash(Path(__file__).with_name(name)) for name in ('pixels.py','fields.py','known.py','linker.py')}

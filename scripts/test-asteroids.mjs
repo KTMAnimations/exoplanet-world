@@ -21,7 +21,7 @@ const request=(path,method="GET",body,origin="https://example.invalid")=>new Req
 
 test("asteroid catalog, imagery, reviews and exports stay private",async()=>{
   const calls=setup();globalThis.asteroidFixture.unlocked=false;
-  for(const path of ['catalog','jobs',`jobs/${job}`,`jobs/${job}/export`,`jobs/${job}/tracks/${track}/frames/0`])assert.equal((await route.GET(request(path),context(path))).status,403);
+  for(const path of ['catalog','jobs',`jobs/${job}`,`jobs/${job}/export`,`jobs/${job}/tracks/${track}/frames/0`,`jobs/${job}/device/${track}/sources/0`])assert.equal((await route.GET(request(path),context(path))).status,403);
   assert.equal(calls.length,0);
 });
 test("asteroid paths, request sizes and origins are bounded",async()=>{
@@ -49,4 +49,16 @@ test("unlinked accounts cannot create an unattributed classification",async()=>{
  const path=`jobs/${job}/tracks/${track}/review`;
  assert.equal((await route.POST(request(path,'POST',{decision:'keep',observer_code:'FORGED'}),context(path))).status,422);
  assert.equal(calls.length,0);
+});
+
+test("lazy image receipts use the session owner and bounded source slots",async()=>{
+ const calls=setup();const path=`jobs/${job}/device/${track}/sources/0`;
+ const response=await route.GET(request(path),context(path));
+ assert.equal(response.status,200);assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+ assert.match(calls[0].url,new RegExp(`/asteroids/${owner}/${path}$`));
+ for(const slot of ['-1','100','../known/0']){
+  const invalid=`jobs/${job}/device/${track}/sources/${slot}`;
+  assert.equal((await route.GET(request(invalid),context(invalid))).status,404);
+ }
+ assert.equal(calls.length,1);
 });

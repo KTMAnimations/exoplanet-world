@@ -35,12 +35,14 @@ class Create(Strict):
 
 
 class Action(Strict):
-    action: Literal["cancel", "retry", "continue", "load", "skip"]
+    action: Literal["cancel", "retry", "continue", "load", "skip", "next"]
     reason: str | None = Field(default=None,max_length=500)
+    stream: bool = False
 
 
 class FollowupAction(Strict):
     action: Literal['retry', 'cancel', 'load']
+    stream: bool = False
 
 
 class DeviceResult(Strict):
@@ -95,7 +97,7 @@ def router(manager, authorize):
 
     @api.post("/jobs/{job}")
     def action(owner: UUID, job: UUID, request: Action):
-        return call(lambda: manager.action(str(owner), str(job), request.action,request.reason))
+        return call(lambda: manager.action(str(owner), str(job), request.action,request.reason,stream=request.stream))
 
     @api.delete("/jobs/{job}")
     def delete(owner: UUID, job: UUID):
@@ -111,7 +113,7 @@ def router(manager, authorize):
 
     @api.post('/jobs/{job}/tracks/{track}/followup')
     def followup(owner: UUID, job: UUID, track: str, request: FollowupAction):
-        return call(lambda: manager.followup_action(str(owner), str(job), track_id(track), request.action))
+        return call(lambda: manager.followup_action(str(owner), str(job), track_id(track), request.action,stream=request.stream))
 
     @api.get("/jobs/{job}/tracks/{track}/frames/{frame}")
     def frame(owner: UUID, job: UUID, track: str, frame: int):
@@ -141,6 +143,11 @@ def router(manager, authorize):
     def device_known(owner: UUID, job: UUID, identity: str, row: int):
         from .device import catalog
         return call(lambda: catalog(manager.directory(str(owner),str(job)),identity,row))
+
+    @api.get('/jobs/{job}/device/{identity}/sources/{slot}')
+    def device_source(owner: UUID, job: UUID, identity: str, slot: int):
+        from .device import source
+        return call(lambda: source(manager,manager.directory(str(owner),str(job)),identity,slot))
 
     @api.post('/jobs/{job}/device/{identity}/result')
     def device_result(owner: UUID, job: UUID, identity: str, request: DeviceResult):

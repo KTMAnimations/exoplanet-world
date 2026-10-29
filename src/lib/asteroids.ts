@@ -21,11 +21,12 @@ export type AsteroidJob = {
   mode?: "images"; search?: { date: string; ra: number; dec: number; width_arcmin: number };
   execution?: "server" | "browser";
   device_work?: AsteroidDeviceWork | null;
-  survey?: { cursor: number; searched: number; failed: number; known: number; unchecked: number; duplicates: number; total: number | null; batch: number };
+  survey?: { cursor: number; searched: number; failed: number; skipped?: number; known: number; unchecked: number; duplicates: number; total: number | null; batch: number };
   result?: { tracks: AsteroidTrack[]; detections: number; ambiguous_tracks: number; source: { sha256: string; retrieved_at: string }; scope: string; coordinate_frame?: string; time_scale?: string; observatory?: { mpc_code: string; telescope?: string } | string; known_object_failures?: { exposure: string; reason: string }[] } | null;
 };
 export type AsteroidDeviceWork = { id: string; sha256: string; target: { kind: "survey" | "field" | "followup"; index: number; track?: string };
-  rows: { obs_id: string }[]; files: { bytes: number; stored_sha256: string }[]; implementation_sha256: Record<string,string> };
+  search: { date: string; ra: number; dec: number }; lazy_sources?: boolean;
+  rows: { obs_id: string }[]; files: { row: number; kind: string; bytes?: number; stored_sha256?: string }[]; implementation_sha256: Record<string,string> };
 type Interval = { value: number; lower: number; upper: number; n: number } | null;
 export type AsteroidBenchmark = {
   state?: "not_run"; version?: string; split?: string; created_at?: string; scope?: string;

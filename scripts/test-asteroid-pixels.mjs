@@ -5,24 +5,44 @@ const compiled=await build({entryPoints:['src/lib/asteroid-pixels.ts'],bundle:tr
 const {AsteroidPixels}=await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`);
 const tick=()=>new Promise(r=>setImmediate(r));
 function harness(followup=false){
- const calls=[],workers=[],states=[],updates=[];let releases=0,watch;
- const packet={id:'packet',target:{kind:followup?'followup':'survey',...(followup?{track:'track'}:{})}};
+ const calls=[],workers=[],states=[],updates=[],previews=[];let releases=0,watch;
+ const packet={id:'packet',rows:[{obs_id:'a'}],search:{date:'2024-03-04',ra:150,dec:3},target:{kind:followup?'followup':'survey',...(followup?{track:'track'}:{})}};
  const job={id:'job',state:'ready',device_work:packet,result:{tracks:followup?[{id:'track',followup:{state:'ready'}}]:[]}};
  const queue=new AsteroidPixels(s=>states.push(s),j=>updates.push(j),{
+  preview:p=>previews.push(p),
   api:async(path,method,body)=>{calls.push({path,method,body});if(path.includes('/tracks/')&&body?.action==='load'){packet.target.track=path.split('/')[3];job.result.tracks=[{id:packet.target.track,followup:{state:'ready'}}];}return job;},
   bootstrap:async()=>'/worker.js',claim:async()=>()=>{releases++;},watch:fn=>{watch=fn;return()=>{};},
   worker:()=>{const w={postMessage(v){this.input=v;},terminate(){this.stopped=true;},reply(event,extra={}){this.onmessage({data:{id:'packet',event,...extra}});}};workers.push(w);return w;}
  });
- return{queue,calls,workers,states,updates,get releases(){return releases;},busy:v=>watch(v)};
+ return{queue,calls,workers,states,updates,previews,get releases(){return releases;},busy:v=>watch(v)};
 }
 test('no analysis until requested; only completed device output is uploaded once',async()=>{
  const h=harness();await tick();assert.equal(h.calls.length,0);
  const running=h.queue.run('job');await tick();assert.equal(h.workers.length,1);
  await h.queue.run('job');assert.equal(h.workers.length,1);
  assert.equal(h.calls.filter(c=>c.path.endsWith('/result')).length,0);
+ assert.equal(h.workers[0].input.mode,'preview');
+ h.workers[0].reply('frame',{frame:{index:0,png:'real-test-frame'}});
+ h.workers[0].reply('preview-ready');await tick();
+ assert.equal(h.states.at(-1).previewReady,true);assert.equal(h.releases,1);
+ assert.equal(h.previews.at(-1).frames.length,1);
+ assert.equal(h.calls.filter(c=>c.path.endsWith('/result')).length,0);
+ h.queue.analyze();await tick();assert.equal(h.workers[0].input.action,'analyze');
  h.workers[0].reply('result',{submission:{packet_sha256:'hash',result:{tracks:[]}}});await running;
  assert.equal(h.calls.filter(c=>c.path.endsWith('/result')).length,1);
- assert.equal(h.releases,1);assert.equal(h.workers[0].stopped,true);assert.equal(h.states.at(-1).busy,false);
+ assert.equal(h.releases,2);assert.equal(h.workers[0].stopped,true);assert.equal(h.states.at(-1).busy,false);
+ assert.equal(h.previews.at(-1).complete,true);
+});
+test('idle previews can close without analysis or saved results',async()=>{
+ const h=harness();const running=h.queue.run('job');await tick();h.workers[0].reply('preview-ready');await tick();
+ h.queue.dispose();await running;h.queue.analyze();await h.queue.open('job');
+ assert.equal(h.workers.length,1);assert.equal(h.releases,1);assert.equal(h.calls.filter(c=>c.path.endsWith('/result')).length,0);
+});
+test('next field stops the preview and records a viewed field without a negative result',async()=>{
+ const h=harness();const running=h.queue.run('job');await tick();h.workers[0].reply('preview-ready');await tick();
+ await h.queue.next('job');await running;await tick();
+ assert.equal(h.calls.filter(c=>c.body?.action==='next').length,1);assert.equal(h.calls.filter(c=>c.path.endsWith('/result')).length,0);
+ assert.equal(h.workers.length,2);assert.equal(h.workers[0].stopped,true);h.queue.dispose();await tick();
 });
 test('closing or foreground work terminates analysis without uploading partial results',async()=>{
  for(const foreground of [false,true]){

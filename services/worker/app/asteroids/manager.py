@@ -115,16 +115,16 @@ class AsteroidManager:
     def _update(self, path, **values):
         atomic_json(path / "job.json", {**read_json(path / "job.json"), **values, "updated_at": now()})
 
-    def action(self, owner, job, action, reason=None):
+    def action(self, owner, job, action, reason=None, *, stream=False):
         with self.lock:
             record = self.get(owner, job)
             path = self.directory(owner, job)
             if action == 'load':
                 from .device import request
-                request(self,path)
-            elif action == 'skip':
+                request(self,path,stream=stream)
+            elif action in {'skip','next'}:
                 from .device import skip
-                skip(self,path,reason)
+                skip(self,path,'Viewed without scientific analysis' if action=='next' else reason,viewed=action=='next')
             elif action == 'continue':
                 if not record.get('survey') or record['state'] in {'running','queued'}:
                     raise ArchiveError('Only a completed or stopped archive search can continue')
@@ -438,7 +438,7 @@ class AsteroidManager:
         self._update(path, state='queued' if continuing else 'ready', survey=status,
             message=f'{len(result["tracks"])} candidates · {status["searched"]} fields searched · {status["known"]} known objects excluded')
 
-    def followup_action(self, owner, job, track, action):
+    def followup_action(self, owner, job, track, action, *, stream=False):
         with self.lock:
             record = self.get(owner, job)
             candidate = next((t for t in (record.get('result') or {}).get('tracks', []) if t['id'] == track), None)
@@ -448,7 +448,7 @@ class AsteroidManager:
             if not state: raise ArchiveError('Additional-night search not found')
             if action == 'load':
                 from .device import request
-                request(self,self.directory(owner,job),track)
+                request(self,self.directory(owner,job),track,stream=stream)
                 return state
             if action == 'retry':
                 if state['state'] not in {'failed','cancelled'}: raise ArchiveError('Only a stopped or failed search can retry')
@@ -493,6 +493,8 @@ class AsteroidManager:
         path = self.directory(owner, job)
         if record.get('execution') == 'browser':
             record['device_packets'] = [read_json(p) for p in sorted((path/'device').glob('*/packet.json'))]
+            record['device_source_files'] = [read_json(p) for p in sorted((path/'device').glob('*/file-*.json'))]
+            record['viewed_fields'] = [read_json(p) for p in sorted((path/'fields').glob('*/viewed.json'))]
             record['device_failures'] = [read_json(p) for p in sorted((path/'device').glob('*/failure.json'))]
         if record.get('survey'):
             record['search_plan'] = read_json(path/'search-plan.json')

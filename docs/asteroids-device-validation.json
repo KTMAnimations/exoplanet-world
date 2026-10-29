@@ -19,5 +19,20 @@
     "catalog_uncertain_excluded": true,
     "no_server_detector_fixture": true,
     "page_errors": []
-  }
+  },
+  "preview_integration": {
+    "first_frame_seconds_cached_archive": 7.413,
+    "real_source_frames": 5,
+    "preview_without_detection_masks_or_catalog": true,
+    "preview_autoplay": true,
+    "reduced_motion_and_mobile": true,
+    "next_does_not_count_as_negative_analysis": true,
+    "device_cache_reused": true,
+    "real_source_files": 10,
+    "saved_device_results": 1,
+    "catalog_uncertain_excluded": true,
+    "no_server_detector_fixture": true,
+    "page_errors": []
+  },
+  "preview_timing_scope": "First visible real frame in isolated Chrome using cached archive bytes and a cold browser context; archive retrieval and network latency in production vary."
 }

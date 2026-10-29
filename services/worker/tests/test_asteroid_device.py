@@ -33,13 +33,38 @@ def test_user_request_prepares_bytes_without_any_server_pixel_analysis(tmp_path,
   return p,{'sha256':'original','url':url}
  monkeypatch.setattr(fields,'fetch',fetch)
  monkeypatch.setattr(pixels,'run',lambda *a,**k:pytest.fail('Server ran the detector'))
- m.action(owner,job,'load');m._run(path);record=m.get(owner,job)
+ m.action(owner,job,'load',stream=True);m._run(path);record=m.get(owner,job)
  assert record['state']=='ready' and len(record['device_work']['files'])==8
- identity=record['device_work']['id'];assert device.asset(path,identity,0).read_bytes()==b'archive fixture'
- m.action(owner,job,'load');assert m.get(owner,job)['device_work']['id']==identity
+ assert not list(path.rglob('*.fits.gz'))
+ identity=record['device_work']['id']
+ item=device.source(m,path,identity,0);assert item['kind']=='image'
+ assert device.asset(path,identity,0).read_bytes()==b'archive fixture'
+ assert len(list(path.rglob('*.fits.gz')))==1
+ assert device.source(m,path,identity,0)==item
+ with pytest.raises(ArchiveError,match='Reload'):m.action(owner,job,'load')
+ m.action(owner,job,'load',stream=True);assert m.get(owner,job)['device_work']['id']==identity
  assert m.get(owner,job)['state']=='ready'
  with pytest.raises(Cancelled):m.checkpoint(path,server_analysis=True)
  with pytest.raises(ArchiveError):device.asset(path,identity,99)
+
+
+def test_viewing_then_next_is_not_a_completed_negative_analysis(tmp_path):
+ m,owner,job,path,identity,submission=prepared(tmp_path)
+ m.action(owner,job,'next')
+ r=m.get(owner,job)
+ assert r['survey']['skipped']==1 and r['survey']['searched']==0 and r['survey']['failed']==0
+ assert r['survey']['cursor']==1 and r['result'] is None and not r['device_work']
+ assert m.export(owner,job)['viewed_fields'][0]['reason']=='Viewed without scientific analysis'
+ with pytest.raises(ArchiveError):device.commit(m,path,identity,submission)
+
+
+def test_lazy_result_requires_quality_masks_even_if_client_says_analysis_is_complete(tmp_path):
+ m,owner,job,path,identity,submission=prepared(tmp_path)
+ work=read_json(path/'device'/identity/'packet.json');work.update(lazy_sources=True,files=[{'kind':'image'},{'kind':'mask'}])
+ atomic_json(path/'device'/identity/'packet.json',work)
+ atomic_json(path/'device'/identity/'file-0.json',{'kind':'image'})
+ with pytest.raises(ArchiveError,match='quality masks'):device.commit(m,path,identity,submission)
+ assert m.get(owner,job)['result'] is None
 
 
 def prepared(tmp_path):

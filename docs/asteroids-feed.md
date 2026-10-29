@@ -1,6 +1,6 @@
 # Asteroid discovery feed
 
-The tab keeps one persistent, account-scoped **Discovery search**, selected from
+The tab keeps one persistent, account-scoped **Archive fields** queue, selected from
 ordinary public DECam exposure metadata in NOIRLab's archive. This replaces the
 old default of one manually chosen six-arcminute field. These are archival images,
 not necessarily recently taken or previously unexamined. Only a moving track with
@@ -15,11 +15,21 @@ requires at least four same-filter visits within two hours, and ranks repeated
 pointings by opposition geometry and ecliptic latitude. It selects detector centers
 from science-image footprints. No asteroid detection list supplies targets.
 Independent inventory cursors prevent an older VR observation from skipping years
-of ordinary exposures. A plan contains up to 72 fields. **Load a field** retrieves one bounded sequence;
-a dedicated browser worker validates WCS/masks, measures sources, removes stationary
-stars, links motion and renders frames. No pixel analysis starts just by opening
-the tab. Loading another field advances the saved plan or requests older exposure
-metadata. A closed or locked workspace terminates local computation. A prepared
+of ordinary exposures. A plan contains up to 72 fields. **Load images** retrieves a bounded sequence and
+starts a WCS-aligned, 768-pixel field preview on the device. Images arrive two at
+a time and autoplay as they become available. The viewer needs neither masks,
+source detection nor catalog queries. The server publishes metadata before
+downloading the sequence, then retrieves requested science files lazily.
+
+**Check motion** separately loads quality masks and the source detector. It applies
+the unchanged WCS/mask, stationary-star, motion and catalog gates before exposing
+a candidate for classification. Catalog requests run with concurrency two. The
+raw viewer is labeled **Unchecked field**; it may contain known objects or artifacts.
+It is not a new-object classification. **Next field** records a viewed, unanalysed
+field separately from successful searches and unavailable fields. No negative
+detection or completeness claim is inferred from skipping the analysis. No pixel
+analysis starts just by opening the tab. Loading another field advances the saved
+plan or requests older exposure metadata. A closed or locked workspace terminates local computation. A prepared
 field can be retried from checksum-verified cached source bytes. Unavailable fields and unresolved catalog
 checks are counted explicitly, rather than presented as searched blank sky.
 
@@ -34,21 +44,27 @@ The server prepares archive metadata and compressed source bytes, proxies public
 catalog queries, validates result shape/source versions/times/bounds, and saves
 evidence and reviews. It independently repeats the inexpensive catalog comparison;
 it does not repeat pixel detection, registration, linking, rendering or orbit fits.
+Lazy source files retain individual checksummed receipts alongside the immutable
+metadata packet. Older open tabs retain the complete-packet protocol.
 Client measurements are explicitly marked as device-computed and not independently
 replicated. They are not automatically eligible for scientific submission.
 
-Only completed fields are published. Their real image frames exist before candidates
-appear. The browser preloads every frame before autoplay and classification, then
+Only completed scientific analyses publish classification candidates. Field
+previews appear earlier and never enter the candidate queue by themselves.
+Their real image frames exist before candidates appear. For classification, the
+browser preloads every candidate frame before autoplay and enables decisions, then
 advances after a successful attributed save. Back and Undo preserve review history.
 A changed session key migrates the old empty-field default once without preventing
 later custom-field selection. Empty searches have an action, not a 0/0 viewer.
 
 FITS cutouts remain losslessly compressed and checksum verified; small PNGs serve
 the UI. Restart checkpoints avoid downloading or counting a completed field twice.
-The browser reuses the pinned Photutils wheel and NumPy/SciPy/Astropy runtime
-already shipped for photometry. Public source images use a checksum-verified device cache capped at 32 files /
+The browser reuses the pinned NumPy/SciPy/Astropy runtime already shipped for
+photometry. The Photutils-containing bundle is deferred until Check motion. Public source images use a checksum-verified device cache capped at 32 files /
 160 MiB, so retries can reuse downloaded FITS. Input transfer is capped at 160 MiB per field;
 a single computation runs at a time and yields to foreground observation work.
+An idle preview releases the computation lock; its full-resolution source pixels
+remain in that worker for Check motion. Closing the workspace releases them.
 The per-search 2 GiB server evidence limit and free-disk guard remain in force. Reaching
 that limit stops ingestion without deleting evidence. This is a bounded archive
 search, not an unlimited real-time survey. Rubin ingestion is not added by this
@@ -70,7 +86,8 @@ observatory code or an automatic discovery credit.
 
 The release is checked with native archive/queue/science tests, JavaScript state
 checks, actual browser-WASM parity against 16 frozen numerical controls, and
-isolated browser tests for user-requested real-pixel analysis, persistence, loading errors,
+isolated browser tests for preview-before-analysis, deferred masks/catalogs,
+Next accounting, cache reuse, real-pixel analysis, persistence, loading errors,
 autoplay, Next, revisions, account attribution and narrow screens. UI fixtures are
 explicit controls and are never uploaded as discoveries. The actual browser pixel
 worker was replayed on five real DECam exposures: it matched the independent native

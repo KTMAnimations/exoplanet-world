@@ -133,7 +133,7 @@ async def main():
         # Two synchronous clicks must issue one write and advance only once.
         before = state['saves']
         await page.get_by_role('button', name='Yes', exact=True).evaluate('(b)=>{b.click();b.click()}')
-        await page.get_by_text('Review complete. Go back to change a decision.', exact=True).wait_for()
+        await page.get_by_text('Review complete.', exact=True).wait_for()
         assert state['saves'] == before + 1
         await page.get_by_role('button', name='Previous object', exact=True).click()
         await page.get_by_role('button', name='Yes', exact=True).wait_for()

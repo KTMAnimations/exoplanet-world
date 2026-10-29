@@ -10,6 +10,7 @@ import math
 from pathlib import Path
 import re
 import shutil
+import threading
 from uuid import uuid4
 from astropy.time import Time
 from PIL import Image
@@ -18,6 +19,8 @@ from . import fields, known
 from ..rubin.storage import atomic_json, read_json, digest, file_hash, now
 
 SOURCES = ('pixels.py','fields.py','known.py','linker.py')
+_source_slots = threading.BoundedSemaphore(4)
+_source_locks = [threading.Lock() for _ in range(32)]
 
 
 def source_hashes():
@@ -33,12 +36,13 @@ def migrate(manager, path):
         if state['state'] in {'queued','running'}: atomic_json(p,{**state,'state':'pending','message':'Additional nights ready to search on this device'})
 
 
-def request(manager, path, track=None):
+def request(manager, path, track=None, *, stream=False):
     migrate(manager,path)
     record = read_json(path/'job.json')
     if record['state'] in {'queued','running'}: return
     pending = read_json(path/'device-work.json')
     if pending and not pending.get('committed') and not pending.get('superseded') and pending.get('target',{}).get('track') == track:
+        if pending.get('lazy_sources') and not stream: raise ArchiveError('Reload this tab to open the new image viewer')
         manager._update(path,state='ready',device_target=pending['target'],message='Ready to analyze on this device'); return
     if path in manager.active_paths: raise ArchiveError('Previous archive work is stopping. Retry loading the field in a moment.')
     if track:
@@ -50,7 +54,7 @@ def request(manager, path, track=None):
     else:
         target = {'kind':'survey' if record.get('survey') else 'field', 'index':record.get('survey',{}).get('cursor',0)}
     if pending: atomic_json(path/'device-work.json',{**pending,'superseded':True})
-    manager._update(path,state='queued',device_target=target,message='Retrieving public images for this device')
+    manager._update(path,state='queued',device_target=target,device_stream=stream,message='Finding public images for this device')
 
 
 def prepare(manager, path):
@@ -76,20 +80,23 @@ def prepare(manager, path):
         search = inventory['fields'][index]; directory = path/'fields'/f'{index:04d}'
     else: search = record['search']; directory = path
     check(); rows,selection = fields.metadata(search,directory/'metadata')
-    files = []
-    for i,row in enumerate(rows):
-        for kind,url in [('image',row['access_url']),('mask',row['mask_url'])]:
-            check(); manager._update(path,message=f'Retrieving exposure {i+1} / {len(rows)}')
-            stored,receipt = fields.fetch(url,search,directory/'fields')
-            files.append({'row':i,'kind':kind,'archive_url':url,'receipt':receipt,'stored_sha256':file_hash(stored),
-                          'bytes':stored.stat().st_size,'stored_path':str(stored.relative_to(path))})
+    # Publish metadata first. The device requests image bytes as needed; masks
+    # are not downloaded unless the user asks for scientific analysis.
+    files = [{'row':i,'kind':kind,'archive_url':url} for i,row in enumerate(rows)
+             for kind,url in [('image',row['access_url']),('mask',row['mask_url'])]]
+    # Existing open tabs still use the previous complete-packet protocol.
+    streaming = bool(record.get('device_stream'))
+    if not streaming:
+        for item in files:
+            check(); stored,receipt = fields.fetch(item['archive_url'],search,directory/'fields')
+            item.update(receipt=receipt,stored_sha256=file_hash(stored),bytes=stored.stat().st_size,stored_path=str(stored.relative_to(path)))
     check()
     packet = {'id':uuid4().hex[:20],'target':target,'search':search,'rows':rows,'selection':selection,'files':files,
-              'implementation_sha256':source_hashes(),'prepared_at':now()}
+              'implementation_sha256':source_hashes(),'prepared_at':now(),'lazy_sources':streaming}
     packet['sha256'] = digest(packet)
     atomic_json(path/'device'/packet['id']/'packet.json',packet)
     atomic_json(path/'device-work.json',packet)
-    manager._update(path,state='ready',message='Ready to analyze on this device')
+    manager._update(path,state='ready',message='Ready to view on this device')
 
 
 def packet(path, identity):
@@ -102,10 +109,38 @@ def packet(path, identity):
 def asset(path, identity, slot):
     work = packet(path,identity)
     if not 0 <= slot < len(work['files']): raise ArchiveError('Source image not found')
-    item = work['files'][slot]; target = path/item['stored_path']
+    item = work['files'][slot] if not work.get('lazy_sources') else read_json(path/'device'/identity/f'file-{slot}.json')
+    if not item: raise ArchiveError('Retrieve the source image before opening it')
+    target = path/item['stored_path']
     if target.is_symlink() or not target.is_file() or file_hash(target) != item['stored_sha256']:
         raise ArchiveError('Source image failed its checksum')
     return target
+
+
+def source(manager, path, identity, slot):
+    work = packet(path,identity)
+    if not 0 <= slot < len(work['files']): raise ArchiveError('Source image not found')
+    if not work.get('lazy_sources'):
+        asset(path,identity,slot)
+        return work['files'][slot]
+    item = work['files'][slot]
+    # Identical sources share a lock; unrelated image downloads can overlap.
+    with _source_slots, _source_locks[int(digest([str(path),item['archive_url']])[:8],16)%len(_source_locks)]:
+        receipt_path = path/'device'/identity/f'file-{slot}.json'
+        saved = read_json(receipt_path)
+        if saved:
+            asset(path,identity,slot)
+            return saved
+        current = read_json(path/'device-work.json',{})
+        if current.get('id') != identity or current.get('superseded'):
+            raise ArchiveError('This field is no longer selected')
+        manager.checkpoint(path)
+        target = work['target']; index = target['index']
+        directory = path/target['track']/'nights'/f'{index:02d}' if target['kind']=='followup' else path/'fields'/f'{index:04d}' if target['kind']=='survey' else path
+        stored,receipt = fields.fetch(item['archive_url'],work['search'],directory/'fields')
+        saved = {**item,'receipt':receipt,'stored_sha256':file_hash(stored),'bytes':stored.stat().st_size,'stored_path':str(stored.relative_to(path))}
+        atomic_json(receipt_path,saved)
+        return saved
 
 
 def catalog(path, identity, row):
@@ -145,6 +180,8 @@ def commit(manager, path, identity, submission):
         raise ArchiveError('This device result belongs to an older field. Reload.')
     if not isinstance(result,dict) or result.get('implementation_sha256') != work['implementation_sha256'] or work['implementation_sha256'] != source_hashes():
         raise ArchiveError('Scientific source changed. Reload and analyze the field again.')
+    source_files = [read_json(path/'device'/identity/f'file-{i}.json') for i in range(len(work['files']))] if work.get('lazy_sources') else work['files']
+    if any(f is None for f in source_files): raise ArchiveError('All images and quality masks are required before saving analysis')
     tracks = result.get('tracks')
     if not isinstance(tracks,list) or len(tracks)>100 or not isinstance(images,dict): raise ArchiveError('Invalid device result')
     rows = {r['obs_id']:r for r in work['rows']}; catalogs = {}; receipts = []
@@ -194,7 +231,7 @@ def commit(manager, path, identity, submission):
         filename.parent.mkdir(parents=True,exist_ok=True)
         if isinstance(value,bytes): filename.write_bytes(value)
         else: atomic_json(filename,value)
-    result = {**result,'tracks':sanitized,'known_object_queries':receipts,'execution':'browser',
+    result = {**result,'tracks':sanitized,'known_object_queries':receipts,'execution':'browser','source_files':source_files,
               'device_packet_sha256':work['sha256'],'device_validation':'Source, bounds, timestamps, catalog and image-format checks; device pixel measurements are not independently replicated.'}
     atomic_json(directory/'result.json',result)
     if target['kind']=='followup':
@@ -231,7 +268,7 @@ def commit(manager, path, identity, submission):
     manager._update(path,state='ready',message='Field analyzed on this device')
 
 
-def skip(manager,path,reason):
+def skip(manager,path,reason, *, viewed=False):
     record=read_json(path/'job.json'); work=read_json(path/'device-work.json',{})
     if record.get('execution')!='browser' or record['state'] in {'queued','running'}: raise ArchiveError('Wait for image retrieval before skipping a field')
     target=record.get('device_target')
@@ -247,12 +284,14 @@ def skip(manager,path,reason):
         if not inventory or index>=len(inventory['fields']): raise ArchiveError('No field was selected; retry archive planning')
         status=record['survey']
         if status['cursor']!=index: raise ArchiveError('This field was already processed')
-        status['cursor']+=1;status['failed']+=1
+        status['cursor']+=1
+        category = 'skipped' if viewed else 'failed'
+        status[category]=status.get(category,0)+1
         result=read_json(path/'result.json')
         if result:
-            result['fields'].append({'index':index,'state':'failed','reason':reason,'execution':'browser'})
+            result['fields'].append({'index':index,'state':category,'reason':reason,'execution':'browser'})
             result['survey_checkpoint']=dict(status);atomic_json(path/'result.json',result)
-        atomic_json(path/'fields'/f'{index:04d}'/'device-failure.json',{'reason':reason,'recorded_at':now()})
+        atomic_json(path/'fields'/f'{index:04d}'/('viewed.json' if viewed else 'device-failure.json'),{'reason':reason,'recorded_at':now()})
         manager._update(path,survey=status)
     else: raise ArchiveError('Choose a different custom field to continue')
     if work: atomic_json(path/'device-work.json',{**work,'superseded':True})
