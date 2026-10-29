@@ -23,7 +23,7 @@ export function AsteroidsPage(props: { userId?: string; accountLoading: boolean;
 function PrivateAsteroids({ userId, accountLoading, onSignIn }: { userId?: string; accountLoading: boolean; onSignIn: () => void }) {
   const access = usePrivateWorkspaceAccess();
   return <div className={`product-page ${styles.page}`}>
-    <header className={`page-head ${styles.pageHead}`}><div><h1>Asteroids</h1><p className={styles.source}><span>DECam / NOIRLab</span><span>Public archive</span></p></div>
+    <header className={`page-head ${styles.pageHead}`}><div><h1>Asteroids</h1></div>
       {userId && access.unlocked && <button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock</button>}
     </header>
     {access.unlocked && access.error && <p className={styles.error} role="alert">{access.error}</p>}
@@ -161,7 +161,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
         <label>Dec (°)<input required type="number" min="-75" max="75" step="any" value={field.dec} onChange={event => setField({ ...field, dec: event.target.value })} /></label>
         <button className="primary-button" disabled={busy} type="submit">{busy ? <LoaderCircle size={16} className="spin" /> : <ArrowRight size={16} />} Search</button>
       </form>
-      {readyJob && <button className={`text-button ${styles.remove}`} disabled={busy || ["queued", "running"].includes(readyJob.state)} onClick={() => void remove()}>Remove saved sequence</button>}
+      {readyJob && <button className={`text-button ${styles.remove}`} disabled={busy || ["queued", "running"].includes(readyJob.state)} onClick={() => void remove()}>Remove search</button>}
     </details>}
     {selected && !readyJob && <p className={styles.wait} role="status"><LoaderCircle className="spin" size={18} /> Loading…</p>}
     {readyJob && readyJob.state !== "ready" && !pixelState.busy && <div className={hasCandidates ? styles.searchProgress : styles.wait} role="status">
@@ -175,10 +175,10 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
       </>}
     </div>}
     {pixelState.error && <p className={styles.error} role="alert">{pixelState.error}</p>}
-    {readyJob?.survey && <p className={styles.searchCounts}>{readyJob.survey.searched} fields searched · {readyJob.survey.known} known objects excluded{readyJob.survey.failed ? ` · ${readyJob.survey.failed} unavailable fields` : ""}{readyJob.survey.unchecked ? ` · ${readyJob.survey.unchecked} unresolved checks` : ""}</p>}
+    {readyJob?.survey && <p className={styles.searchCounts}>{readyJob.survey.searched} fields · {readyJob.survey.known} known objects{readyJob.survey.failed ? ` · ${readyJob.survey.failed} unavailable fields` : ""}{readyJob.survey.unchecked ? ` · ${readyJob.survey.unchecked} unresolved checks` : ""}</p>}
     {readyJob && hasCandidates && <Review key={readyJob.id} job={readyJob} onRefresh={refresh} onReviewed={reviewed} onMore={more} />}
     {readyJob?.state === "ready" && !!readyJob.result && !hasCandidates && !pixelState.busy && (!readyJob.survey || readyJob.survey.cursor > 0) && <div className={styles.empty}>
-      <p>{readyJob.survey?.failed && !readyJob.survey.searched ? "These fields could not be searched." : readyJob.result?.known_object_failures?.length ? "Known-object checks incomplete." : "No unmatched candidates in the searched fields."}</p>
+      <p>{readyJob.survey?.failed && !readyJob.survey.searched ? "Fields unavailable." : readyJob.result?.known_object_failures?.length ? "Known-object checks incomplete." : "No unmatched candidates."}</p>
       {readyJob.execution !== "browser" && <button className="primary-button" disabled={busy || pixelState.busy} onClick={more}>Search more fields <ArrowRight size={15} /></button>}
     </div>}
     <OrbitResults items={orbits} onRetry={key => orbitQueue.current?.retry(key)} onFollowup={(item, action) => void followupAction(item, action)} />
@@ -219,7 +219,7 @@ function Review({ job, onRefresh, onReviewed, onMore }: { job: AsteroidJob; onRe
     <div className={styles.reviewHeading}><span className={styles.catalog}>Unmatched candidates · unconfirmed</span>
       <div className={styles.navigation}><button className="secondary-button" aria-label="Previous object" disabled={saving || !index} onClick={() => setIndex(i => i - 1)}><ArrowLeft size={16} /></button><span>{tracks.length ? Math.min(index + 1, tracks.length) : 0} / {tracks.length}</span><button className="secondary-button" aria-label="Next object" disabled={saving || index >= tracks.length - 1} onClick={() => setIndex(i => i + 1)}><ArrowRight size={16} /></button></div>
     </div>
-    {current ? <Track key={current.id} track={{ ...current, review: reviews[current.id] ?? current.review }} jobId={job.id} onRefresh={onRefresh} onSaved={saved} onSaving={setSaving} /> : <div className={styles.empty} role="status"><p>{["queued", "running"].includes(job.state) ? "Searching for the next candidate…" : "Review complete. Go back to change a decision."}</p>{job.state === "ready" && <button className="primary-button" onClick={onMore}>Search more fields <ArrowRight size={15} /></button>}</div>}
+    {current ? <Track key={current.id} track={{ ...current, review: reviews[current.id] ?? current.review }} jobId={job.id} onRefresh={onRefresh} onSaved={saved} onSaving={setSaving} /> : <div className={styles.empty} role="status"><p>{["queued", "running"].includes(job.state) ? "Searching for the next candidate…" : "Review complete."}</p>{job.state === "ready" && <button className="primary-button" onClick={onMore}>Search more fields <ArrowRight size={15} /></button>}</div>}
   </section>;
 }
 

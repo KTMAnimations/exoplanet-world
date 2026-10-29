@@ -98,16 +98,15 @@ function Contribution({ userId, onSignIn }: { userId?: string; onSignIn: () => v
       <h2 id="moons-contribute-heading">Contribute</h2>
       <div className={styles.mode} role="group" aria-label="Where to contribute">
         <button aria-pressed={mode === "browser"} onClick={() => void choose("browser")}>This browser</button>
-        <button aria-pressed={mode === "helper"} onClick={() => void choose("helper")}>Local helper <span>Faster orbital fits</span></button>
+        <button aria-pressed={mode === "helper"} onClick={() => void choose("helper")}>Local helper</button>
       </div>
       {mode === "browser" ? <>
         <div className={styles.actions}>
           {active ? <button className="primary-button" disabled={state.phase === "pausing"} onClick={() => void moonsContributor().pause()}><Pause size={15} />{state.phase === "pausing" ? "Pausing…" : "Pause contribution"}</button>
             : state.phase === "update-required" ? <button className="primary-button" onClick={() => window.location.reload()}>Reload tools <ArrowRight size={15} /></button>
-            : <button className="primary-button" disabled={!ready} onClick={() => void moonsContributor().start(state.phase === "another-tab")}><Play size={15} />{state.phase === "another-tab" ? "Move contribution here" : state.phase === "error" ? "Retry contribution" : state.message.startsWith("Paused") ? "Resume contribution" : "Start contributing"}</button>}
-          <span>{moonBytes(state.capacity.memory_bytes)} RAM · 1 CPU</span>
+            : <button className="primary-button" disabled={!ready} onClick={() => void moonsContributor().start(state.phase === "another-tab")}><Play size={15} />{state.phase === "another-tab" ? "Move contribution here" : state.phase === "error" ? "Retry contribution" : state.message.startsWith("Paused") ? "Resume contribution" : "Contribute"}</button>}
         </div>
-        <details className={styles.resources}><summary>Resource settings</summary><div>
+        <details className={styles.resources}><summary>Resources</summary><div>
           <label>Memory allowance<select disabled={active} value={state.capacity.memory_bytes} onChange={event => moonsContributor().configure({ ...state.capacity, memory_bytes: Number(event.target.value) })}>
             <option value={512 * 1024 ** 2}>512 MiB</option><option value={1024 ** 3}>1 GiB</option><option value={2 * 1024 ** 3}>2 GiB</option>
           </select></label>
@@ -115,10 +114,10 @@ function Contribution({ userId, onSignIn }: { userId?: string; onSignIn: () => v
           <p>{moonBytes(state.capacity.input_bytes)} input limit per task.</p>
         </div></details>
       </> : <div className={styles.helper}>
-        <p>Runs after this tab closes. Open <strong>Exomoons</strong> in the helper.</p>
+        <p>Open <strong>Exomoons</strong> in the helper to run with this tab closed.</p>
         <div className={styles.actions}><a className="primary-button" href="/api/local/download" download><Download size={15} />Download local helper</a>
           {userId ? <Link className="text-button" href="/settings#local-computers">Connect a computer <ArrowUpRight size={14} /></Link> : <button className="text-button" onClick={onSignIn}>Sign in to connect a computer</button>}</div>
-        <p className={styles.small}>Requires Python 3.11 on macOS or Linux. Extract the ZIP and run the launcher.</p>
+        <p className={styles.small}>macOS or Linux · Python 3.11. Extract and run the launcher.</p>
         {devices.data?.devices.map(device => <div className={styles.device} key={device.id}><span>{device.name}<small>{device.moons ? `${device.moons.current_submitted ?? "—"} current tasks completed · ${device.moons.active ? `${device.moons.tasks} active tasks` : "Not contributing now"}` : "Status unavailable"}</small></span>{device.port >= 1024 && device.port <= 65535 && <a href={`http://127.0.0.1:${device.port}/#moons`} target="_blank" rel="noreferrer">Open on this computer <ArrowUpRight size={13} /></a>}</div>)}
         {devices.error && <p role="alert">{devices.error}</p>}
       </div>}
@@ -141,8 +140,8 @@ function Contribution({ userId, onSignIn }: { userId?: string; onSignIn: () => v
   </section>
     {showCompleted && <section id="moons-completed" className={styles.completed} aria-label="Completed tasks">
       <h3>{showHistory ? "Earlier contributions" : "Recent completed tasks"}</h3>
-      {showHistory && <p>From previous analyses. Your contribution credit is retained.</p>}
-      {recent.length ? <ul>{recent.map(item => <li key={item.id}><Link href={item.stage.includes("control") && !showHistory ? `/moons/${item.target}#sensitivity` : `/moons/${item.target}/runs/${item.id}${item.stage.includes("control") ? "#sensitivity" : "#light-curves"}`}><strong>{item.name}</strong><span>{completionLabel(item)} · View results <ArrowUpRight size={13} /></span></Link><time dateTime={new Date(item.completed_at * 1000).toISOString()}>{new Date(item.completed_at * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time></li>)}</ul> : <p>{mode === "helper" && !userId ? "Sign in to see completed tasks." : "No completed tasks in the current analyses."}</p>}
+      {showHistory && <p>Previous analyses.</p>}
+      {recent.length ? <ul>{recent.map(item => <li key={item.id}><Link href={item.stage.includes("control") && !showHistory ? `/moons/${item.target}#sensitivity` : `/moons/${item.target}/runs/${item.id}${item.stage.includes("control") ? "#sensitivity" : "#light-curves"}`}><strong>{item.name}</strong><span>{completionLabel(item)} · View results <ArrowUpRight size={13} /></span></Link><time dateTime={new Date(item.completed_at * 1000).toISOString()}>{new Date(item.completed_at * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time></li>)}</ul> : <p>{mode === "helper" && !userId ? "Sign in to see completed tasks." : "No completed tasks yet."}</p>}
     </section>}
   </>;
 }
@@ -187,7 +186,7 @@ function Catalogue() {
       {page.data.targets.map(target => <tr key={target.id}><td><Link href={`/moons/${target.id}`}><strong>{target.name}</strong></Link><small>{[target.tic ? `TIC ${target.tic}` : "", target.kepid ? `KIC ${target.kepid}` : ""].filter(Boolean).join(" · ") || target.host}</small></td><td data-label="Orbit">{moonNumber(target.parameters.pl_orbper, 3)} days</td>
         <td data-label="Coverage">{target.eligibility?.usable_transits ?? 0} usable transits<small>{target.coverage.products?.length ?? target.coverage.sectors ?? 0} campaigns</small></td>
         <td><span className={styles.status} data-signal={(target.assessment.score ?? 0) >= 10}>{moonStatus(target.assessment.state)}</span></td><td><Link className={styles.inspect} href={`/moons/${target.id}`} aria-label={`Inspect ${target.name}`}><ArrowRight size={17} /></Link></td></tr>)}
-    </tbody></table></div> : <div className={styles.empty}>{page.data ? query ? "No matching planets with sufficient data." : "No planets have passed the data checks yet. Contribute to check available light curves." : !page.error ? <><LoaderCircle size={18} className="spin" />Loading planets…</> : "Catalogue unavailable."}</div>}
+    </tbody></table></div> : <div className={styles.empty}>{page.data ? query ? "No matching planets with sufficient data." : "No planets with sufficient data yet." : !page.error ? <><LoaderCircle size={18} className="spin" />Loading planets…</> : "Catalogue unavailable."}</div>}
     {page.data && page.data.total > 30 && <div className={styles.pagination}><span>{offset + 1}–{Math.min(offset + 30, page.data.total)} of {page.data.total.toLocaleString()}</span><div><button aria-label="Previous planets" disabled={offset === 0} onClick={() => setOffset(value => Math.max(0, value - 30))}><ChevronLeft size={16} />Previous</button><button disabled={offset + 30 >= page.data.total} onClick={() => setOffset(value => value + 30)}>Next<ChevronRight size={16} /></button></div></div>}
     </>}
   </section>;
@@ -304,10 +303,10 @@ export function MoonsWorkspace({ userId, onSignIn }: { userId?: string; onSignIn
   const { target, run } = useParams<{ target?: string; run?: string }>();
   const survey = useData<MoonsSummary>("/api/moons/summary");
   return <div className={`product-page page-enter ${styles.page}`}>
-    <header className={styles.pageHead}><div><h1>Exomoons</h1><p>TESS · Kepler</p></div><PrivateWorkspaceLock /></header>
+    <header className={styles.pageHead}><div><h1>Exomoons</h1></div><PrivateWorkspaceLock /></header>
     <Contribution userId={userId} onSignIn={onSignIn} />
     <ErrorNote error={survey.error} retry={survey.refresh} />
-    <div className={styles.surveyStats} aria-label="Live survey totals"><div><strong>{survey.data ? survey.data.targets.toLocaleString() : "—"}</strong><span>planets with usable data</span></div><div><strong>{survey.data?.current_completed_contributions?.toLocaleString() ?? "—"}</strong><span>current tasks completed · everyone</span></div><div><strong>{survey.data ? survey.data.contributors_online.toLocaleString() : "—"}</strong><span>contributors active now</span></div><div><strong>{survey.data ? moonBytes(survey.data.storage.stored_bytes + survey.data.storage.reserved_bytes) : "—"}</strong><span>shared cache · {survey.data ? moonBytes(survey.data.storage.limit_bytes) : "bounded"} limit</span></div></div>
+    <details className={styles.provenance}><summary>Survey totals</summary><div className={styles.surveyStats} aria-label="Live survey totals"><div><strong>{survey.data ? survey.data.targets.toLocaleString() : "—"}</strong><span>planets with usable data</span></div><div><strong>{survey.data?.current_completed_contributions?.toLocaleString() ?? "—"}</strong><span>current tasks completed · everyone</span></div><div><strong>{survey.data ? survey.data.contributors_online.toLocaleString() : "—"}</strong><span>contributors active now</span></div><div><strong>{survey.data ? moonBytes(survey.data.storage.stored_bytes + survey.data.storage.reserved_bytes) : "—"}</strong><span>shared cache · {survey.data ? moonBytes(survey.data.storage.limit_bytes) : "bounded"} limit</span></div></div></details>
     {target ? <TargetDetail key={`${target}:${run ?? "latest"}`} id={target} run={run} /> : <Catalogue />}
 
   </div>;

@@ -71,9 +71,9 @@ export function RubinWorkspace() {
     } catch (cause) { setError(errorText(cause)); }
   };
   return <div className={rubinStyles.workspace}>
-    <div className={styles.resultsHeading}><h2>Rubin</h2><span>Private photometry & recovery experiments</span></div>
+    <div className={styles.resultsHeading}><h2>Rubin</h2></div>
     
-    {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Refresh status</button></p>}
+    {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button></p>}
     {selected ? <>
       <div className={styles.toolbar}><button className="text-button" onClick={() => { setSelected(null); setJob(null); }}><ArrowLeft size={14} /> All experiments</button><a className="secondary-button" href={`/api/rubin/jobs/${selected}/export`}><Download size={14} /> Download evidence</a></div>
       {!job || job.id !== selected ? <p className={styles.empty}>Loading experiment…</p> : <>
@@ -92,7 +92,7 @@ export function RubinWorkspace() {
           {!job.freeze && <button className="secondary-button" disabled={busy || job.split === "sealed" || job.report?.empty_split} onClick={() => void action("freeze")}>Freeze this policy</button>}
           {job.freeze && job.config && <><span className={styles.caption}>Policy frozen</span><button className="secondary-button" disabled={busy || !status?.authenticated_access} onClick={() => void create({ ...job.config, split: "tuning", frozen_plan_sha256: job.freeze!.sha256 })}>Run tuning hosts</button><button className="secondary-button" disabled={busy || !status?.authenticated_access} onClick={() => void create({ ...job.config, split: "sealed", frozen_plan_sha256: job.freeze!.sha256 })}>Run sealed test</button></>}
         </div>}
-        <p className={styles.caption}>Keeps running if you close this page; pauses during reductions.</p>
+        <p className={styles.caption}>Runs with this page closed; pauses during reductions.</p>
         {!rubinActive(job) && <button className="text-button" disabled={busy} onClick={() => void deleteExperiment()}>Delete experiment</button>}
       </>}
     </> : <>
@@ -112,7 +112,7 @@ export function RubinWorkspace() {
         </details>
       </div>
       <h3>Experiments</h3>
-      {!jobs.length ? <p className={styles.empty}>{status ? "No experiments yet." : "Loading private workspace…"}</p> : jobs.map(item => <button className={rubinStyles.job} key={item.id} onClick={() => { setSelected(item.id); setJob(null); }}><span><strong>{item.mode === "smoke" ? "Rubin access check" : `${item.mode === "benchmark" ? "Benchmark" : "Search"} · ${item.split}`}</strong><small>{new Date(item.created_at).toLocaleString()}</small></span><span>{item.message}</span><span className={styles.status}>{item.state}</span></button>)}
+      {!jobs.length ? <p className={styles.empty}>{status ? "No experiments yet." : "Loading…"}</p> : jobs.map(item => <button className={rubinStyles.job} key={item.id} onClick={() => { setSelected(item.id); setJob(null); }}><span><strong>{item.mode === "smoke" ? "Rubin access check" : `${item.mode === "benchmark" ? "Benchmark" : "Search"} · ${item.split}`}</strong><small>{new Date(item.created_at).toLocaleString()}</small></span><span>{item.message}</span><span className={styles.status}>{item.state}</span></button>)}
       <details className={styles.methods}><summary>What this measures</summary><p>Injection recovery uses measured timestamps and uncertainties, adds a transit before detrending, and keeps all injections from one star in the same development, tuning or sealed split. Failed retrievals remain in the attempted-recovery denominator. Coverage-qualified recovery is shown separately.</p><p>Unlabelled stars measure review workload. Noise controls measure behaviour under their stated assumptions. Neither establishes how many Rubin candidates are real planets.</p><p>Known references need trustworthy coordinates, periods, epochs and time systems. Missing epochs are reported as period-only matches. The official access-check star is an RR Lyrae variable, not an exoplanet.</p></details>
     </>}
   </div>;

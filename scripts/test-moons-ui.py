@@ -73,10 +73,10 @@ async def main():
         for page in pages:
             page.on('pageerror', lambda error: errors.append(str(error)))
             await page.goto(BASE + '/moons')
-            await page.get_by_role('button', name='Start contributing', exact=True).wait_for()
+            await page.get_by_role('button', name='Contribute', exact=True).wait_for()
         assert not assignment_requests, 'Viewing a page must not claim compute'
         for page in pages:
-            await page.get_by_role('button', name='Start contributing', exact=True).click()
+            await page.get_by_role('button', name='Contribute', exact=True).click()
         async def both(): return len(assignment_requests) >= 2
         await eventually(both)
         old_body, old_task = assignment_requests[0]
@@ -87,7 +87,7 @@ async def main():
         second_tab = await first.new_page()
         second_tab.on('pageerror', lambda error: errors.append(str(error)))
         await second_tab.goto(BASE + '/moons')
-        await second_tab.get_by_role('button', name='Start contributing', exact=True).click()
+        await second_tab.get_by_role('button', name='Contribute', exact=True).click()
         await second_tab.get_by_text('Waiting for another tab…', exact=True).wait_for()
         # Assignment response order can vary; identify the first context from
         # its signed status rather than assuming the faster tab came first.

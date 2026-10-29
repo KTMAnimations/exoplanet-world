@@ -50,6 +50,7 @@ async def main():
         # The normal polling interval refreshes the idle browser without navigation.
         await page.wait_for_function("[...document.querySelectorAll('button')].some(b=>b.getAttribute('aria-label')==='View completed tasks'&&b.textContent==='0')",timeout=25000)
         assert await counter.inner_text()=='0'
+        await page.get_by_text('Survey totals',exact=True).click()
         stats=page.get_by_label('Live survey totals')
         await page.wait_for_function("document.querySelector('[aria-label=\"Live survey totals\"]').textContent.includes('21')")
         assert '34' not in await stats.inner_text()
@@ -61,11 +62,11 @@ async def main():
         assert '/runs/' in await section.get_by_role('link').first.get_attribute('href')
         await page.screenshot(path=str(output/'desktop-history.png'),full_page=True)
         await counter.click()
-        await section.get_by_text('No completed tasks in the current analyses.',exact=True).wait_for()
+        await section.get_by_text('No completed tasks yet.',exact=True).wait_for()
         await page.set_viewport_size({'width':390,'height':844})
         assert await page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
         await page.screenshot(path=str(output/'mobile-current.png'),full_page=True)
-        await page.get_by_role('button',name='Local helper Faster orbital fits',exact=True).click()
+        await page.get_by_role('button',name='Local helper',exact=True).click()
         await page.wait_for_function("[...document.querySelectorAll('button')].some(b=>b.getAttribute('aria-label')==='View completed tasks'&&b.textContent==='5')")
         await page.get_by_role('button',name='4 earlier tasks',exact=True).click()
         assert await section.get_by_role('link').count()==4
@@ -77,7 +78,8 @@ async def main():
         assert not await page.get_by_role('heading',name='Old result planet',exact=True).count()
         assert not await page.get_by_role('button',name='9 earlier tasks',exact=True).count()
         await page.goto(BASE+'/moons')
-        await page.get_by_text('No planets have passed the data checks yet. Contribute to check available light curves.',exact=True).wait_for()
+        await page.get_by_text('No planets with sufficient data yet.',exact=True).wait_for()
+        await page.get_by_text('Survey totals',exact=True).click()
         assert 'planets with usable data' in await page.get_by_label('Live survey totals').inner_text()
         assert await counter.inner_text()=='0'
         await page.screenshot(path=str(output/'mobile-full-reset.png'),full_page=True)

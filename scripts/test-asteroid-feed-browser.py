@@ -62,7 +62,7 @@ async def main():
   assert await page.get_by_text('0 / 0',exact=True).count()==0
   assert await page.get_by_role('region',name='Asteroid review').count()==0
   state['stage']='empty'
-  await page.get_by_text('No unmatched candidates in the searched fields.',exact=True).wait_for()
+  await page.get_by_text('No unmatched candidates.',exact=True).wait_for()
   await page.get_by_role('button',name='Search more fields',exact=True).click()
   await page.get_by_text('Searching field 1 / 12',exact=True).wait_for()
   assert state['continued']==1

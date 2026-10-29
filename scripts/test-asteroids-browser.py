@@ -166,7 +166,7 @@ async def main():
         assert await images.count() == 0
         state['unavailable'] = False; state['catalog_only'] = True
         await page.reload(wait_until='domcontentloaded')
-        await page.get_by_text('No unmatched candidates in the searched fields.', exact=False).wait_for()
+        await page.get_by_text('No unmatched candidates.', exact=False).wait_for()
         assert await page.get_by_role('button', name='Yes', exact=True).count() == 0
         await page.get_by_text('What to look for', exact=True).click()
         guide = page.get_by_alt_text('Known asteroid marked by a circle moving between five real DECam exposures')

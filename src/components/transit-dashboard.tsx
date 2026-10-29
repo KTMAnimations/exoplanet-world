@@ -39,6 +39,7 @@ import {
   LogOut,
   Mail,
   Menu,
+  Plus,
   Radio,
   RefreshCw,
   Send,
@@ -966,7 +967,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           <a className="icon-button" href="https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/" target="_blank" rel="noreferrer" aria-label="NASA Exoplanet Watch help"><CircleHelp /></a>
           {user ? <Link className="account-button account-button--active" href="/settings">{user.observerCode ?? "Account"}</Link>
             : <button className="account-button" onClick={openSignIn}>Sign in</button>}
-          <Link className="primary-button primary-button--compact header-new" href="/observations/new" aria-label="New reduction" onNavigate={prepareNew}><span>New reduction</span></Link>
+          <Link className="primary-button primary-button--compact header-new" href="/observations/new" aria-label="New reduction" onNavigate={prepareNew}><Plus aria-hidden="true" /><span>New reduction</span></Link>
         </div>
       </header>
 
@@ -1089,7 +1090,7 @@ function Workbench({ inputRecovery, displayedExecution, browserView, operationBu
 
 
 function RequestStep({ onCheckout, onHaveData, onBrowse }: { execution: ReductionExecution; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void }) {
-  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><h2>Request a dataset</h2><p>Request a dataset from NASA, then return here with the ZIP.</p><a className="primary-button single-task__action" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></a><Link className="secondary-button request-archive" href={PUBLIC_ARCHIVE_PATH} onClick={onBrowse}><FileArchive /> Access public archive directly</Link><button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button><SubmittedObservationHistory /></section>;
+  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><h2>Request a dataset</h2><a className="primary-button single-task__action" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></a><Link className="secondary-button request-archive" href={PUBLIC_ARCHIVE_PATH} onClick={onBrowse}><FileArchive /> Browse public archive</Link><button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button><SubmittedObservationHistory /></section>;
 }
 
 function UploadStep({ execution, progress, onUpload, onCheckout, onBrowse }: { execution: ReductionExecution; progress: number | null; onUpload: (file: File) => void; onCheckout: () => void; onBrowse: () => void }) {
@@ -1115,7 +1116,7 @@ function UploadStep({ execution, progress, onUpload, onCheckout, onBrowse }: { e
     const file = event.dataTransfer.files?.[0];
     if (file) onUpload(file);
   };
-  return <section className="single-task single-task--upload"><h2>{progress === null ? "Open a ZIP or refit a report" : execution === "browser" ? "Saving observation" : "Uploading observation"}</h2>{progress === null ? <><p>Choose NASA’s ZIP or an EXOTIC report (.txt).</p>{execution === "server" && <p>Server source files expire after a day without use. Keep your original file to reopen the saved observation later.</p>}<label className={dragging ? "task-drop task-drop--active" : "task-drop"} onDragEnter={holdDrop} onDragOver={holdDrop} onDragLeave={leaveDrop} onDrop={drop}><input type="file" accept=".zip,.txt,application/zip,text/plain" onChange={handle} /><span><CloudUpload /></span><strong>{dragging ? "Release to upload" : "Drop ZIP or report here"}</strong><small>or click to choose it</small></label><button className="text-button task-skip" onClick={onBrowse}>Back to request data</button><a className="text-button" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}>Reopen NASA checkout <ArrowUpRight /></a></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open until the file transfer finishes.</small></div>}</section>;
+  return <section className="single-task single-task--upload"><h2>{progress === null ? "Open a ZIP or refit a report" : execution === "browser" ? "Saving observation" : "Uploading observation"}</h2>{progress === null ? <>{execution === "server" && <p>Server files expire after 24 hours of inactivity. Keep your original.</p>}<label className={dragging ? "task-drop task-drop--active" : "task-drop"} onDragEnter={holdDrop} onDragOver={holdDrop} onDragLeave={leaveDrop} onDrop={drop}><input type="file" accept=".zip,.txt,application/zip,text/plain" onChange={handle} /><span><CloudUpload /></span><strong>{dragging ? "Release to upload" : "Drop ZIP or report here"}</strong><small>or click to choose it</small></label><button className="text-button task-skip" onClick={onBrowse}>Back to request data</button><a className="text-button" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}>Reopen NASA checkout <ArrowUpRight /></a></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open.</small></div>}</section>;
 }
 
 function ObservationStage({ job, observerCode, disabled, onConnect, onStart, onRetry, onEdit, onReset, onSubmit, onClearSubmission, onCheckSubmission, checkingSubmission, submissionJobId }: {
@@ -1274,9 +1275,7 @@ function Settings({ user, onConnect, onSignIn, onSignOut }: { user: User | null;
         {user && <LocalComputers key={`local-${user.id}`} accountId={user.id} />}
       </div>
       <aside className="settings-support" aria-labelledby="support-heading">
-        <span className="settings-support-kicker"><Mail size={16} /> SUPPORT &amp; COLLABORATION</span>
-        <h2 id="support-heading">Get in touch.</h2>
-        <p>For help with your data, a call, or bringing Exoplanet World to your club or school, contact Roy.</p>
+        <h2 id="support-heading"><Mail size={16} /> Support</h2>
         <a className="settings-email" href="mailto:royvaid@ucsb.edu">royvaid@ucsb.edu <ArrowUpRight size={18} /></a>
       </aside>
     </div>

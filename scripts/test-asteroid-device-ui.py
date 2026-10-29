@@ -37,7 +37,7 @@ async def main():
   await page.get_by_role('button',name='Analyze field',exact=True).wait_for()
   assert not source_gets and not saves
   await page.get_by_role('button',name='Analyze field',exact=True).click()
-  await page.get_by_text('No unmatched candidates in the searched fields.',exact=True).wait_for(timeout=600000)
+  await page.get_by_text('No unmatched candidates.',exact=True).wait_for(timeout=600000)
   assert len(saves)==1 and len(source_gets)==len(f['packet']['files'])
   assert all(t['catalog_status']=='ambiguous' for t in saves[0]['result']['tracks'])
   response=await context.request.get(worker+'/jobs/'+job,headers=headers);saved=await response.json()
