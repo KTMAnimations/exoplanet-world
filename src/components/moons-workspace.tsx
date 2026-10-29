@@ -12,6 +12,7 @@ import { CurvePlot, TimingPlot } from "./moons-plots";
 import { CoveragePlots, MethodPlots, MethodControls } from "./moons-methods";
 import { moonTimeline } from "@/lib/moons-plot-data";
 import { ProgressWindowButton, useKeepRunningTasks } from "./keep-running";
+import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 
 function useData<T>(path: string | null, interval = 15000) {
   const [revision, setRevision] = useState(0);
@@ -24,11 +25,10 @@ function useData<T>(path: string | null, interval = 15000) {
       if (pending) return; pending = true;
       try {
         const response = await fetch(path!, { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(20000)]) });
-        const payload = await response.json();
-        if (!response.ok) throw Object.assign(new Error(payload.error || "Could not refresh. Retry."), { status: response.status });
+        const payload = await readApiResponse<T>(response, "Could not refresh Exomoons");
         if (!closed) setRecord({ path, data: payload, error: "" });
       } catch (error) {
-        if (!closed) setRecord(previous => ({ path, data: [404, 410].includes((error as { status?: number }).status ?? 0) ? null : previous.path === path ? previous.data : null, error: error instanceof Error ? error.message : "Connection unavailable." }));
+        if (!closed) setRecord(previous => ({ path, data: [404, 410].includes((error as { status?: number }).status ?? 0) ? null : previous.path === path ? previous.data : null, error: apiErrorMessage(error, "Could not refresh Exomoons") }));
       } finally { pending = false; }
     }
     void load(); const timer = setInterval(() => void load(), interval);
@@ -48,14 +48,13 @@ function useRecoveredCurves(run: string | null, cycle?: number) {
     async function load() {
       try {
         const response = await fetch(`/api/moons/runs/${run}/curves${cycle === undefined ? "" : `?cycle=${cycle}`}`, { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(20_000)]) });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Could not load archive data.");
+        const data = await readApiResponse<MoonCurveResponse>(response, "Could not load the light curve");
         if (abort.signal.aborted) return;
         if (data.state === "preparing" && Date.now() > deadline) throw new Error("Archive data is taking longer to load. Retry shortly.");
         setRecord({ run: requestKey!, data });
         if (data.state === "preparing") timer = setTimeout(load, 2000);
       } catch (error) {
-        if (!abort.signal.aborted) setRecord({ run: requestKey!, error: error instanceof Error ? error.message : "Could not load archive data." });
+        if (!abort.signal.aborted) setRecord({ run: requestKey!, error: apiErrorMessage(error, "Could not load the light curve") });
       }
     }
     void load();

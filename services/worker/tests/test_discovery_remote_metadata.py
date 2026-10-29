@@ -1,4 +1,5 @@
 """Server archive resolution stays outside the poll lock and within its attempt."""
+import asyncio
 import copy
 import os
 import tempfile
@@ -10,8 +11,9 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import httpx
 
-from app.discovery import archive, remote, remote_bundle, survey
+from app.discovery import archive, remote, remote_bundle, remote_metadata, survey
 from app.discovery.manager import DiscoveryManager, SHARED_OWNER
 from app.discovery.remote_api import Poll, router
 
@@ -43,6 +45,10 @@ class RemoteMetadataTests(unittest.TestCase):
             self.snapshot = archive.host_products_snapshot('123', 'auto', include_stars=True)
         app = FastAPI()
         app.include_router(router(self.manager))
+        @app.get('/health')
+        def health():
+            return {'status': 'ok'}
+        self.app = app
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
 
@@ -50,10 +56,121 @@ class RemoteMetadataTests(unittest.TestCase):
         return Poll(protocol={'test': 'metadata'}, platform='linux', name='Metadata test computer', **extra)
 
     def poll(self, **extra):
+        # Exercise completion fencing directly, including mutations while a
+        # lookup is in flight. HTTP polling itself is tested below.
+        payload = self.payload(**extra)
+        with self.manager.lock:
+            response = remote.poll(self.manager, self.owner, self.device, payload)
+        return (remote_metadata.resolve_assignment(self.manager, response, payload)
+                if remote_metadata.needs_metadata(response, payload) else response)
+
+    def request_poll(self, **extra):
         response = self.client.post(f'/computers/{self.device}/poll', params={'owner': self.owner},
                                     json=self.payload(**extra).model_dump())
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
+
+    def finish_preparation(self):
+        with self.manager.assignment_metadata.lock:
+            futures = list(self.manager.assignment_metadata.jobs.values())
+        for future in futures:
+            future.result(timeout=5)
+
+    def test_idle_retries_return_promptly_and_reuse_one_preparation(self):
+        entered, release = Event(), Event()
+        def resolve(*args, **kwargs):
+            entered.set()
+            if not release.wait(5):
+                raise AssertionError('Lookup not released')
+            return self.snapshot
+        with patch.object(archive, 'host_products_snapshot', side_effect=resolve) as fetch:
+            try:
+                response = self.request_poll()
+                self.assertFalse(response['run'])
+                self.assertIsNone(response['assignment'])
+                self.assertTrue(entered.wait(1))
+                original = self.manager.read(SHARED_OWNER, self.job['id'])['remote_execution']
+                for _ in range(5):
+                    self.assertFalse(self.request_poll()['run'])
+                current = self.manager.read(SHARED_OWNER, self.job['id'])['remote_execution']
+                self.assertEqual(current['attempt'], original['attempt'])
+                self.assertGreater(current['expires_at'], original['expires_at'])
+                self.assertEqual(fetch.call_count, 1)
+                stale_response = {'assignment': remote.assignment(self.manager.read(SHARED_OWNER, self.job['id'])),
+                                  'run': True, 'enabled': True}
+            finally:
+                release.set()
+                self.finish_preparation()
+            # A poll can capture its job just before the background lookup
+            # publishes. Cleaning up its finished future must not refetch it.
+            self.assertFalse(remote_metadata.prepare_assignment(self.manager, stale_response, self.payload())['run'])
+            ready = self.request_poll()
+            self.assertTrue(ready['run'])
+            self.assertEqual(ready['assignment']['job']['archive_metadata'], {'123': self.snapshot})
+            self.assertEqual(ready['assignment']['attempt'], original['attempt'])
+            self.assertEqual(fetch.call_count, 1)
+
+    def test_forty_idle_polls_cannot_exhaust_http_threads_or_queue_archive_work(self):
+        release = Event()
+        def resolve(*args):
+            if not release.wait(5):
+                raise AssertionError('Lookup not released')
+        def claim(manager, owner, device, payload):
+            return {'assignment': {'job': {**self.job, 'id': str(device)}, 'attempt': str(uuid4())},
+                    'run': True, 'enabled': True}
+        async def exercise():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='http://test') as client:
+                requests = [asyncio.create_task(client.post(f'/computers/{uuid4()}/poll',
+                            params={'owner': self.owner}, json=self.payload().model_dump())) for _ in range(40)]
+                try:
+                    done, pending = await asyncio.wait(requests, timeout=2)
+                    # A sync health route shares FastAPI's 40 request threads.
+                    health = await asyncio.wait_for(client.get('/health'), timeout=1)
+                    self.assertEqual(health.status_code, 200)
+                    self.assertEqual(len(pending), 0, 'Archive lookups occupied HTTP request threads')
+                    self.assertEqual(len(done), 40)
+                    for request in done:
+                        self.assertEqual(request.result().status_code, 200)
+                        self.assertFalse(request.result().json()['run'])
+                    self.assertEqual(len(self.manager.assignment_metadata.jobs), 2)
+                finally:
+                    release.set()
+                    await asyncio.gather(*requests, return_exceptions=True)
+        with patch.object(remote, 'poll', side_effect=claim), \
+             patch.object(remote_metadata, 'resolve_assignment', side_effect=resolve) as fetch:
+            try:
+                asyncio.run(exercise())
+            finally:
+                release.set()
+                self.finish_preparation()
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_failed_preparation_falls_back_once_without_retry_loop(self):
+        with patch.object(archive, 'host_products_snapshot', side_effect=archive.ArchiveError('Unavailable')) as fetch, \
+             self.assertLogs('root', level='ERROR'):
+            self.assertFalse(self.request_poll()['run'])
+            self.finish_preparation()
+        with patch.object(archive, 'host_products_snapshot', side_effect=AssertionError('Repeated failed lookup')):
+            for _ in range(3):
+                response = self.request_poll()
+                self.assertTrue(response['run'])
+                self.assertEqual(response['assignment']['job']['products'], [self.product])
+        self.assertEqual(fetch.call_count, 1)
+
+    def test_multi_host_preparation_stops_starting_lookups_after_its_budget(self):
+        with self.manager.lock:
+            response = remote.poll(self.manager, self.owner, self.device, self.payload())
+            current = self.manager.read(SHARED_OWNER, self.job['id'])
+            current['targets'] = ['123', '456']
+            archive.atomic_json(self.job_path, current)
+            response['assignment'] = remote.assignment(current)
+        with patch.object(remote_metadata.time, 'monotonic', side_effect=[0, 0, 31]), \
+             patch.object(archive, 'host_products_snapshot', return_value=self.snapshot) as fetch:
+            completed = remote_metadata.resolve_assignment(self.manager, response, self.payload())
+        self.assertTrue(completed['run'])
+        fetch.assert_called_once_with('123', 'auto', include_stars=True)
+        self.assertEqual(completed['assignment']['job']['archive_metadata'], {'123': self.snapshot})
+        self.assertFalse(remote_metadata.needs_metadata(completed, self.payload()))
 
     def blocked_poll(self, mutation=None):
         entered, release = Event(), Event()

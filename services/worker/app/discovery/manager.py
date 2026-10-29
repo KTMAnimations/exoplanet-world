@@ -63,6 +63,8 @@ class DiscoveryManager:
         self._maintenance = None
         self._supervisor_lock = None
         self._compression_thread = None
+        from .remote_metadata import AssignmentMetadata
+        self.assignment_metadata = AssignmentMetadata()
 
     def directory(self, owner, job, *, restore=True, touch=False):
         owner, job = identifier(owner), identifier(job)
@@ -170,6 +172,9 @@ class DiscoveryManager:
                         try: self.completed_stages(job)
                         except (ValueError,CapacityError): pass
                 self.stopping = Event()
+                if self.assignment_metadata.closed:
+                    from .remote_metadata import AssignmentMetadata
+                    self.assignment_metadata = AssignmentMetadata()
                 self.thread = Thread(target=self._loop, name="tess-discovery", daemon=True)
                 self.thread.start()
                 from .compression import start as start_compression
@@ -181,6 +186,7 @@ class DiscoveryManager:
 
     def stop(self):
         self.stopping.set()
+        self.assignment_metadata.close()
         if hasattr(self, 'contributors'):
             self.contributors.close()
         with self.lock:

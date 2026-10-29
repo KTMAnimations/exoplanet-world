@@ -204,7 +204,11 @@ licenses travel in the existing scientific source bundles. The server's result
 format, ownership, validation, and pause controls use the existing protocol.
 
 The server resolves complete host-product listings and available TIC stellar
-metadata before returning a new assignment, outside the queue lock. The helper
+metadata before returning a new assignment, outside the queue lock and HTTP
+request pool. At most two preparations run at once; repeated polls reuse the
+same attempt and return promptly while its lease is renewed. Optional preparation
+stops starting further host lookups after 30 seconds; an in-flight lookup keeps
+its normal archive timeout. The helper
 validates and records that snapshot, then applies the same latest-eight-sector
 plus requested-sector selection and numerical checks. Missing or stale metadata
 falls back to the ordinary archive lookup. This avoids repeatedly contacting an
