@@ -2,10 +2,19 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, brotliDecompressSync } from "node:zlib";
 import { fileSha256 } from "./file_integrity.mjs";
 import { prepareBytecodeCache } from "./exotic_bytecode.mjs";
 import { installAlignmentMedian } from "./exotic_alignment_kernel.mjs";
+
+export async function readRuntimeAsset(runtime, name) {
+  const asset = path.join(runtime, "pyodide/0.26.4", name);
+  try { return brotliDecompressSync(await readFile(asset + ".br")); }
+  catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return gunzipSync(await readFile(asset + ".gz"));
+  }
+}
 
 export async function loadRuntime(runtime, cache, progress = () => {}, { photometryOnly = false, bytecodeCache = true } = {}) {
 progress("Verifying scientific libraries");
@@ -23,7 +32,7 @@ for (const [name, checksum] of Object.entries(manifest.runtimeFiles)) {
   const destination = path.join(base, name);
   let bytes = await readFile(destination).catch(() => null);
   if (!bytes || digest(bytes) !== checksum) {
-    bytes = gunzipSync(await readFile(path.join(runtime, "pyodide/0.26.4", name + ".gz")));
+    bytes = await readRuntimeAsset(runtime, name);
     if (digest(bytes) !== checksum) throw Error("Scientific asset checksum mismatch");
     const temporary = destination + `.${process.pid}.partial`;
     await writeFile(temporary, bytes);

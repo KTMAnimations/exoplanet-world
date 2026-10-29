@@ -72,9 +72,9 @@ self.onmessage = async event => {
                 return self.reply(source.encode(),content_type='text/javascript')
             if url.path.startswith('/api/browser/runtime/0.26.4/'):
                 name=url.path.rsplit('/',1)[-1]
-                asset=ROOT/'public/browser/pyodide/0.26.4'/(name+'.gz')
+                asset=ROOT/'public/browser/pyodide/0.26.4'/(name+'.br')
                 if not asset.is_file():return self.reply({'error':'Missing runtime'},status=404)
-                return self.reply(asset.read_bytes(),content_type='text/javascript' if name.endswith('.js') else 'application/wasm' if name.endswith('.wasm') else 'application/octet-stream',headers={'Content-Encoding':'gzip'})
+                return self.reply(asset.read_bytes(),content_type='text/javascript' if name.endswith('.js') else 'application/wasm' if name.endswith('.wasm') else 'application/octet-stream',headers={'Content-Encoding':'br'})
             if url.path.startswith('/api/moons/contribute/tasks/'):
                 parts=url.path.split('/');task,kind,identifier=parts[-3:];query=parse_qs(url.query)
                 try:

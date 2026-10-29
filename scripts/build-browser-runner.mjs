@@ -2,7 +2,7 @@ import { build } from "esbuild";
 import { mkdir, cp, writeFile, readFile, rename, readdir, unlink } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { gzipSync, gunzipSync } from "node:zlib";
+import { brotliCompressSync, brotliDecompressSync, constants } from "node:zlib";
 import path from "node:path";
 
 const directory = "public/browser";
@@ -54,25 +54,26 @@ if (!process.argv.includes("--assets-only")) {
   }));
   // Pyodide distributes uncompressed wheels to avoid double compression on CDNs.
   // Reuse verified compressed bytes across builds, including native releases.
-  const compressedCache = path.join(cache, "gzip", `zlib-${process.versions.zlib}-level9`);
+  const compressedCache = path.join(cache, "brotli", `node-${process.versions.node}-quality5`);
   await mkdir(compressedCache, { recursive: true });
   const runtimeFiles = {};
-  for (const name of await readdir(base)) if (!name.endsWith(".gz")) {
+  for (const name of await readdir(base)) if (!/\.(gz|br)$/.test(name)) {
     const bytes = await readFile(path.join(base, name));
     const checksum = createHash("sha256").update(bytes).digest("hex");
     runtimeFiles[name] = checksum;
-    const cached = path.join(compressedCache, `${checksum}.gz`);
+    const cached = path.join(compressedCache, `${checksum}.br`);
     let compressed = await readFile(cached).catch(() => null);
     try {
-      if (compressed && createHash("sha256").update(gunzipSync(compressed)).digest("hex") !== checksum) compressed = null;
+      if (compressed && createHash("sha256").update(brotliDecompressSync(compressed)).digest("hex") !== checksum) compressed = null;
     } catch { compressed = null; }
     if (!compressed) {
-      compressed = gzipSync(bytes, { level: 9 });
+      compressed = brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } });
       const temporary = `${cached}.${process.pid}.partial`;
       await writeFile(temporary, compressed); await rename(temporary, cached);
     }
-    await writeFile(path.join(base, name + ".gz"), compressed);
+    await writeFile(path.join(base, name + ".br"), compressed);
     await unlink(path.join(base, name));
+    await unlink(path.join(base, name + ".gz")).catch(error => { if (error.code !== "ENOENT") throw error; });
   }
   const manifest = JSON.parse(await readFile("public/browser/runtime.json", "utf8"));
   manifestData = JSON.stringify({ ...manifest, packages, runtimeFiles, indexURL: "/api/browser/runtime/0.26.4/" }, null, 2) + "\n";

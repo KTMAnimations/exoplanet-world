@@ -138,12 +138,12 @@ python.FS.filesystems.WORKERFS.reader={readAsArrayBuffer(){throw new DOMExceptio
                 return self.reply({**result, "configured": True, "local_astrometry_configured": True, "astap_configured": False, "nova_configured": False})
             if url.path.startswith("/api/browser/runtime/0.26.4/"):
                 name = url.path.rsplit("/", 1)[-1]
-                asset = ROOT / "public/browser/pyodide/0.26.4" / (name + ".gz")
+                asset = ROOT / "public/browser/pyodide/0.26.4" / (name + ".br")
                 if not asset.is_file():
                     return self.reply({"error": "Missing runtime asset"}, 404)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/javascript" if name.endswith(".js") else "application/wasm" if name.endswith(".wasm") else "application/octet-stream")
-                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Encoding", "br")
                 self.end_headers()
                 try:
                     self.wfile.write(asset.read_bytes())

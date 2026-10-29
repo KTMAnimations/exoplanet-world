@@ -386,6 +386,9 @@ def native_build_archive(sha, source_archive):
         archive = work/'release.tar.gz'
         with tarfile.open(archive, 'w:gz', dereference=True) as bundle:
             bundle.add(release, arcname='.')
+        print(f'Release archive: {archive.stat().st_size / 1024**2:.2f} MiB; '
+              f'headroom: {(receiver_module().MAX_ARCHIVE - archive.stat().st_size) / 1024**2:.2f} MiB',
+              file=sys.stderr, flush=True)
         if release_identity(archive) != sha:
             raise ValueError('Native build revision mismatch')
         archive.replace(completed)

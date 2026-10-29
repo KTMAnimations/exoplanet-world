@@ -123,6 +123,15 @@ Before building, the native command also runs the quick offline LCO instrument
 inventory check. It compares shared worker/submission definitions and public FITS
 hardware expectations without contacting an external service or running EXOTIC.
 
+Scientific runtime libraries use cached Brotli compression in the release.
+Every decompressed library retains its original pinned checksum. The runtime API
+negotiates Brotli or uncompressed bytes; existing downloaded helpers still get
+valid gzip files at their original `.gz` URLs. Native readers accept either
+format. Bokeh uses the same verified wheel. No scientific libraries or runtime
+data are removed, and the receiver's 100 MiB limit is unchanged. Build logs report
+the final archive size and remaining headroom. Regression checks:
+`node --experimental-strip-types --test scripts/test-science-runtime-asset.mjs`.
+
 The frontend archive includes the self-hosted browser science runtime. Packaging
 omits the separate browser build-input wheels from the production source tree
 and Next's traced standalone frontend;
