@@ -217,7 +217,8 @@ class Task:
                         self.message = str(update.get('message') or self.message)[:200]
                         rss = resources.process_rss_bytes(self.process.pid)
                         if rss and rss > self.owner.memory_per_worker:
-                            raise ValueError('This fit reached the configured RAM limit. Increase the Exomoons allowance to resume.')
+                            raise ValueError('This fit reached this computer’s RAM budget. Its progress is saved for a larger computer.'
+                                if self.owner.automatic else 'This fit reached the configured RAM limit. Use automatic resources to resume.')
                         if time.monotonic() - last_save >= 3:
                             try:
                                 self.send_checkpoint()
@@ -289,11 +290,16 @@ class MoonsPool:
         self.science = science_identity()
         self.max_workers = min(8, resources.cpu_count())
         total = resources.memory()[0] or 4 * GIB
-        self.max_memory = max(256 * MIB, min(32 * GIB, total - 2 * GIB))
+        self.headroom = max(2 * GIB, total // 10)
+        self.max_memory = max(256 * MIB, min(64 * GIB, total - self.headroom))
+        self.automatic = self.saved.get('automatic', True) is not False
         self.workers = max(1, min(self.max_workers, int(self.saved.get('workers', 1))))
         choices = [256*MIB,512*MIB,GIB,2*GIB,4*GIB,8*GIB,16*GIB,32*GIB]
         self.memory_per_worker = max(value for value in choices if value <= max(256*MIB,
             min(int(self.saved.get('memory_per_worker', 2*GIB)), self.max_memory // self.workers)))
+        if self.automatic:
+            self.workers = min(self.max_workers, max(1, resources.cpu_count() - 1))
+            self.memory_per_worker = self.max_memory
         self.enabled = bool(self.saved.get('enabled', False))
         self.cache = Cache(Store(self.root / 'work/moons-local'), budget_bytes=GIB, free_bytes=GIB, ttl_seconds=3600)
         self.scratch = self.root / 'work/moons-tasks'
@@ -305,29 +311,35 @@ class MoonsPool:
         self.error, self.message, self.submitted = '', 'Ready', 0
         self.recent = []
 
-    def configure(self, *, enabled, workers=None, memory_mib=None):
+    def configure(self, *, enabled, workers=None, memory_mib=None, automatic=None):
         if enabled and sys.platform not in ('darwin','linux'):
             raise ValueError('Native Moons supports macOS and Linux. Use the website’s browser contributor on this computer.')
         if enabled and self.file is None and self.error.startswith('Another helper'):
             raise ValueError(self.error)
-        workers = self.workers if workers is None else workers
-        memory = self.memory_per_worker if memory_mib is None else memory_mib * MIB
+        automatic = (self.automatic if workers is None and memory_mib is None else False) if automatic is None else automatic
+        if type(automatic) is not bool:
+            raise ValueError('Choose automatic or manual resources.')
+        workers = min(self.max_workers, max(1, resources.cpu_count() - 1)) if automatic else self.workers if workers is None else workers
+        choices = (256*MIB, 512*MIB, GIB, 2*GIB, 4*GIB, 8*GIB, 16*GIB, 32*GIB)
+        memory = self.max_memory if automatic else self.memory_per_worker if memory_mib is None else memory_mib * MIB
+        if not automatic and self.automatic and memory_mib is None:
+            memory = max(value for value in choices if value <= max(256*MIB, min(2*GIB, self.max_memory // max(1, workers))))
         if type(enabled) is not bool or type(workers) is not int or not 1 <= workers <= self.max_workers:
             raise ValueError('Choose a supported number of Moons workers.')
-        if type(memory) is not int or memory not in (256*MIB, 512*MIB, GIB, 2*GIB, 4*GIB, 8*GIB, 16*GIB, 32*GIB) or memory*workers > self.max_memory:
+        if type(memory) is not int or (not automatic and (memory not in choices or memory*workers > self.max_memory)):
             raise ValueError('The selected workers exceed this computer’s RAM allowance.')
         with self.lock:
-            if self.enabled and enabled and (workers != self.workers or memory != self.memory_per_worker):
+            if self.enabled and enabled and (automatic != self.automatic or workers != self.workers or memory != self.memory_per_worker):
                 raise ValueError('Pause Moons before changing resource settings.')
-            self.enabled, self.workers, self.memory_per_worker = enabled, workers, memory
-            write_json(self.path, {'enabled': enabled, 'workers': workers, 'memory_per_worker': memory})
+            self.enabled, self.workers, self.memory_per_worker, self.automatic = enabled, workers, memory, automatic
+            write_json(self.path, {'enabled': enabled, 'workers': workers, 'memory_per_worker': memory, 'automatic': automatic})
             self.error = ''
         self.wake.set()
 
     def public_state(self):
         with self.lock:
             tasks = list(self.tasks.values())
-        return {'enabled': self.enabled, 'running_count': sum(not task.done.is_set() for task in tasks),
+        return {'enabled': self.enabled, 'automatic': self.automatic, 'running_count': sum(not task.done.is_set() for task in tasks),
             'workers': self.workers, 'max_workers': self.max_workers, 'memory_mib': self.memory_per_worker // MIB,
             'max_memory_mib': self.max_memory // MIB, 'message': self.message, 'error': self.error,
             'submitted': self.submitted, 'recent': self.recent, 'cache': self.cache.summary(), 'tasks': [
@@ -352,11 +364,27 @@ class MoonsPool:
         self.thread.start()
         return True
 
-    def poll(self, action, *, ready=False):
+    def task_memory_budget(self, available):
+        """Admission uses free RAM and pending allocations, not equal slices per CPU."""
+        if not self.automatic:
+            return self.memory_per_worker if available is None or available >= self.memory_per_worker + 512*MIB else 0
+        reserved = pending = 0
+        for task in list(self.tasks.values()):
+            if task.done.is_set():
+                continue
+            rss = resources.process_rss_bytes(task.process.pid) if task.process and task.process.poll() is None else 0
+            estimate = task.assignment['memory_bytes']
+            reserved += max(estimate, rss or 0)
+            pending += max(0, estimate - (rss or 0))
+        free = GIB if available is None else available - self.headroom - pending
+        return max(0, min(self.max_memory - reserved, free))
+
+    def poll(self, action, *, ready=False, task_memory=None):
         self.sequence += 1
         payload = {'instance': self.instance, 'sequence': self.sequence, 'action': action, 'ready': ready, 'science': self.science,
-            'capacity': {'memory_bytes': self.memory_per_worker * self.workers, 'input_bytes': GIB,
-                         'slots': self.workers, 'joint_fits': True, 'task_memory_bytes': self.memory_per_worker},
+            'capacity': {'memory_bytes': self.max_memory if self.automatic else self.memory_per_worker * self.workers, 'input_bytes': GIB,
+                         'slots': self.workers, 'joint_fits': True,
+                         'task_memory_bytes': max(256*MIB, self.memory_per_worker if task_memory is None else task_memory)},
             'work': [{'id': task.assignment['id'], 'attempt': task.assignment['attempt'], 'progress': task.progress or 0}
                      for task in self.tasks.values() if not task.done.is_set()]}
         if action == 'start':
@@ -433,8 +461,17 @@ class MoonsPool:
                 if now >= next_poll:
                     try:
                         memory = resources.available_memory_bytes()
-                        admission = len(self.tasks) < self.workers and (memory is None or memory >= self.memory_per_worker + 512*MIB)
-                        response = self.poll('heartbeat' if self.registered else 'start', ready=admission)
+                        if self.automatic and memory is not None and memory < 512*MIB:
+                            # Release one task at a time; its existing checkpoint
+                            # path preserves work if another app needs the RAM.
+                            for task in reversed(list(self.tasks.values())):
+                                if not task.stop.is_set() and not task.done.is_set():
+                                    task.error = 'Waiting for available RAM.'
+                                    task.stop.set()
+                                    break
+                        task_memory = self.task_memory_budget(memory)
+                        admission = len(self.tasks) < self.workers and task_memory >= 256*MIB
+                        response = self.poll('heartbeat' if self.registered else 'start', ready=admission, task_memory=task_memory)
                         self.registered = True
                         assignment = response.get('assignment')
                         if assignment and assignment['id'] not in self.tasks:

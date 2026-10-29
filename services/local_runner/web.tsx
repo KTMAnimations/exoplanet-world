@@ -18,7 +18,7 @@ import "./workspace.css";
 type LocalJob = JobRecord & { synced: boolean; syncError: string; websiteUrl: string };
 type Account = { server: string; user: { id: string; observerCode: string } | null; code: string | null;
   verificationUrl: string | null; revoked: boolean; error: string;
-  moons?: { enabled: boolean; workers: number; max_workers: number; memory_mib: number; max_memory_mib: number;
+  moons?: { enabled: boolean; automatic: boolean; workers: number; max_workers: number; memory_mib: number; max_memory_mib: number;
     running_count: number; message: string; error: string; submitted: number;
     cache: { stored_bytes: number; limit_bytes: number }; tasks: { id: string; target: string; name: string; progress: number | null; count: { completed: number; total: number; unit: string } | null; message: string }[]; recent: { id: string; target: string; name: string; stage: string }[] };
   discovery?: { enabled: boolean; running: boolean; message: string; error: string;
@@ -113,7 +113,9 @@ function Workspace() {
         </div>)}
         {account.moons.error && <p className="star-error" role="alert">{account.moons.error}</p>}
         <details><summary>Resource settings</summary>
-          <div className="local-moons-settings">
+          <label><input type="checkbox" checked={account.moons.automatic} disabled={busy || account.moons.enabled}
+            onChange={event => void action('/api/local/moons', { enabled: false, automatic: event.target.checked }).catch(() => {})} />Automatic CPU and memory</label>
+          {account.moons.automatic ? <p>Up to {account.moons.workers} parallel tasks. Memory adapts to available RAM, with room for other apps. Orbital fits and recovery tests included.</p> : <div className="local-moons-settings">
             <label>CPU workers<select aria-label="Exomoons CPU workers" disabled={busy || account.moons.enabled}
               value={account.moons.workers} onChange={event => void action('/api/local/moons', { enabled: false, workers: Number(event.target.value) }).catch(() => {})}>
               {Array.from({ length: account.moons.max_workers }, (_, i) => i + 1).map(n => <option key={n} value={n} disabled={n * account.moons!.memory_mib > account.moons!.max_memory_mib}>{n}</option>)}
@@ -122,7 +124,7 @@ function Workspace() {
               value={account.moons.memory_mib} onChange={event => void action('/api/local/moons', { enabled: false, memory_mib: Number(event.target.value) }).catch(() => {})}>
               {[256,512,1024,2048,4096,8192,16384,32768].filter(n => n <= account.moons!.max_memory_mib).map(n => <option key={n} value={n} disabled={n * account.moons!.workers > account.moons!.max_memory_mib}>{n < 1024 ? `${n} MiB` : `${n/1024} GiB`}</option>)}
             </select></label>
-          </div>
+          </div>}
           <p>Pause to change settings. Observations take priority.</p>
         </details>
         {!!account.moons.recent?.length && <details><summary>Completed tasks</summary>{account.moons.recent.map(run => <p key={run.id}><a href={run.stage.includes('control') ? `${account.server}/moons/${run.target}#sensitivity` : `${account.server}/moons/${run.target}/runs/${run.id}#light-curves`} target="_blank" rel="noreferrer">{run.name} · View results ↗</a></p>)}</details>}

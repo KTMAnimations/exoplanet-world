@@ -107,12 +107,9 @@ function Contribution({ userId, onSignIn }: { userId?: string; onSignIn: () => v
             : <button className="primary-button" disabled={!ready} onClick={() => void moonsContributor().start(state.phase === "another-tab")}><Play size={15} />{state.phase === "another-tab" ? "Move contribution here" : state.phase === "error" ? "Retry contribution" : state.message.startsWith("Paused") ? "Resume contribution" : "Contribute"}</button>}
         </div>
         <details className={styles.resources}><summary>Resources</summary><div>
-          <label>Memory allowance<select disabled={active} value={state.capacity.memory_bytes} onChange={event => moonsContributor().configure({ ...state.capacity, memory_bytes: Number(event.target.value) })}>
-            <option value={512 * 1024 ** 2}>512 MiB</option><option value={1024 ** 3}>1 GiB</option><option value={2 * 1024 ** 3}>2 GiB</option>
-          </select></label>
-          <label className={styles.checkbox}><input type="checkbox" checked={state.capacity.joint_fits} disabled={active} onChange={event => moonsContributor().configure({ ...state.capacity, joint_fits: event.target.checked })} />Fit moon orbits (slower)</label>
-          <p className={styles.small}>Adds planet–moon fits and recovery tests. Transit measurements and diagnostic searches run either way.</p>
-          <p>{moonBytes(state.capacity.input_bytes)} input limit per task.</p>
+          <p>Orbital fits and recovery tests included.</p>
+          <p>Automatic memory · up to {moonBytes(state.capacity.memory_bytes)} in this browser.</p>
+          <p className={styles.small}>Use the local helper for parallel tasks and larger datasets.</p>
         </div></details>
       </> : <div className={styles.helper}>
         <p>Open <strong>Exomoons</strong> in the helper to run with this tab closed.</p>

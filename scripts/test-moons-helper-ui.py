@@ -29,8 +29,15 @@ async def main():
         await page.goto(BASE)
         await page.get_by_role('heading', name='Exomoons', exact=True).wait_for()
         await page.get_by_text('Resource settings', exact=True).click()
+        auto = page.get_by_role('checkbox', name='Automatic CPU and memory')
+        assert await auto.is_checked()
+        assert await page.get_by_role('combobox', name='Exomoons CPU workers').count() == 0
+        await auto.click()
+        await wait_state(page, lambda state: not state['automatic'])
         await page.get_by_role('combobox', name='Exomoons CPU workers').select_option('2')
         await wait_state(page, lambda state: state['workers'] == 2)
+        await auto.click()
+        await wait_state(page, lambda state: state['automatic'])
         await page.request.post(BASE + '/__test/foreground/true')
         await page.get_by_role('button', name='Start Exomoons', exact=True).click()
         await page.get_by_text('Waiting for the observation reduction.', exact=True).wait_for()
@@ -45,6 +52,7 @@ async def main():
         assert state['submitted'] > 0 and state['cache']['stored_bytes'] <= state['cache']['limit_bytes']
         assert not state['error'], state
         assert not errors, errors
+        await page.get_by_text(f"0 of {state['workers']} workers active · {state['submitted']} contributions accepted", exact=True).wait_for()
         output = ROOT / 'output/moons-ui'
         output.mkdir(parents=True, exist_ok=True)
         await page.screenshot(path=str(output / 'helper-desktop.png'), full_page=True)

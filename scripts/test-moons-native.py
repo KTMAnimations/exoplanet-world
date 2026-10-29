@@ -9,6 +9,9 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
+from threading import Event
 from uuid import uuid4
 
 import httpx
@@ -16,7 +19,7 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'services'), str(ROOT / 'services/worker')]
 from local_runner.cloud import CloudConnection, CloudError
-from local_runner.moons import MoonsPool, MIB
+from local_runner.moons import MoonsPool, MIB, GIB
 from app.moons.store import Store
 
 
@@ -78,6 +81,39 @@ class FixtureCloud(CloudConnection):
                 yield response
 
 
+class Resources(unittest.TestCase):
+    def test_auto_pool_shares_memory_and_accounts_for_unallocated_inputs(self):
+        with tempfile.TemporaryDirectory(prefix='moons-resources-') as directory, \
+                patch('local_runner.moons.resources.cpu_count', return_value=12), \
+                patch('local_runner.moons.resources.memory', return_value=(64*GIB, 48*GIB)):
+            pool = MoonsPool(SimpleNamespace(), directory)
+            self.assertTrue(pool.automatic)
+            self.assertFalse(pool.enabled, 'automatic resources must never start contribution')
+            self.assertEqual(pool.workers, 8)
+            self.assertGreater(pool.max_memory, 32*GIB, 'avoid the old fixed pool ceiling')
+            self.assertEqual(pool.memory_per_worker, pool.max_memory, 'large tasks may borrow the shared pool')
+            free = 48*GIB - pool.headroom
+            self.assertEqual(pool.task_memory_budget(48*GIB), free)
+            task = SimpleNamespace(done=Event(), process=None, assignment={'memory_bytes': 4*GIB})
+            pool.tasks['downloading'] = task
+            self.assertEqual(pool.task_memory_budget(48*GIB), free - 4*GIB, 'reserve arrays before the child starts')
+            task.process = SimpleNamespace(pid=123, poll=lambda: None)
+            with patch('local_runner.moons.resources.process_rss_bytes', return_value=GIB):
+                self.assertEqual(pool.task_memory_budget(47*GIB), free - 4*GIB, 'RSS is already absent from available RAM')
+                self.assertEqual(pool.task_memory_budget(GIB), 0, 'stop admission under memory pressure')
+            task.done.set()
+            self.assertEqual(pool.task_memory_budget(48*GIB), free)
+            pool.configure(enabled=False, automatic=False)
+            self.assertFalse(pool.automatic)
+            self.assertLessEqual(pool.memory_per_worker * pool.workers, pool.max_memory)
+            pool.configure(enabled=False, automatic=True)
+            restored = MoonsPool(SimpleNamespace(), directory)
+            self.assertTrue(restored.automatic)
+            self.assertEqual(restored.workers, 8)
+            with self.assertRaises(ValueError):
+                restored.configure(enabled=False, automatic='yes')
+
+
 class Native(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -110,8 +146,11 @@ class Native(unittest.TestCase):
         cloud = FixtureCloud(local / 'private', self.url)
         cloud.interrupt_transfer = cloud.lose_receipt = True
         reservation = []
-        pool = MoonsPool(cloud, local, reserve=reservation.append)
-        pool.configure(enabled=True, workers=2, memory_mib=1024)
+        with patch('local_runner.moons.resources.cpu_count', return_value=3):
+            pool = MoonsPool(cloud, local, reserve=reservation.append)
+            pool.configure(enabled=True)
+        self.assertTrue(pool.automatic)
+        self.assertEqual(pool.workers, 2)
         self.assertTrue(pool.start())
         pools = [pool]
         try:

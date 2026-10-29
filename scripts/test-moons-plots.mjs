@@ -9,7 +9,7 @@ test('missing search outputs identify the unmet stage rather than implying a res
   detail.target.assessment.measured_sectors = 6;
   detail.tasks = [{ stage: 'diagnostics', state: 'queued' }, { stage: 'joint', state: 'queued' }];
   assert.match(moonPendingOutputs(detail).searches, /queued.*Browser contributions/);
-  assert.match(moonPendingOutputs(detail).sensitivity, /Enable Fit moon orbits/);
+  assert.match(moonPendingOutputs(detail).sensitivity, /Orbital fits queued.*automatically/);
   detail.tasks[0].state = 'leased';
   assert.match(moonPendingOutputs(detail).searches, /^Running/);
   detail.target.assessment.state = 'not-selected';

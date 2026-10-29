@@ -1,6 +1,14 @@
 import { claimBackgroundComputation, watchForegroundComputation } from "./local-compute-budget.ts";
 
 export type MoonsCapacity = { memory_bytes: number; input_bytes: number; slots: number; joint_fits: boolean };
+export function automaticMoonsCapacity(deviceMemory?: number): MoonsCapacity {
+  // This Pyodide build has a 2 GiB heap. deviceMemory is rounded physical RAM,
+  // not free RAM; leave room for the browser/OS and use 1 GiB when unavailable.
+  const gib = 1024 ** 3;
+  const memory = Number.isFinite(deviceMemory) && deviceMemory! > 0 ? deviceMemory! * gib / 2 : gib;
+  const memory_bytes = Math.floor(Math.max(256 * 1024 ** 2, Math.min(2 * gib, memory)));
+  return { memory_bytes, input_bytes: Math.floor(memory_bytes / 4), slots: 1, joint_fits: true };
+}
 export type MoonsAssignment = { id: string; attempt: string; expires: number; memory_bytes: number; input_bytes: number;
   specification: { target: string; science: string; stage: string; inputs: string[]; dependencies: string[]; configuration: { target: { name: string }; budget?: number } };
   checkpoint: { revision: number; data: Record<string, unknown> } | null };
@@ -12,7 +20,7 @@ type Reply = { recent?: MoonsCompleted[]; previous?: MoonsCompleted[]; peer: { s
   assignments?: { id: string; attempt: string }[] };
 export const initialMoonsContribution: MoonsContribution = { phase: "idle", wanted: false, submitted: 0, currentSubmitted: null, previous: [],
   message: "Ready", progress: null, target: null, targetId: null, stage: null, count: null, recent: [], download: null,
-  capacity: { memory_bytes: 512 * 1024 ** 2, input_bytes: 64 * 1024 ** 2, slots: 1, joint_fits: false } };
+  capacity: automaticMoonsCapacity() };
 
 export class MoonsContributor {
   private instance = crypto.randomUUID();
@@ -39,10 +47,9 @@ export class MoonsContributor {
   private listeners = new Set<() => void>();
   private state = initialMoonsContribution;
   constructor() {
-    try {
-      const saved = JSON.parse(localStorage.getItem("moons-capacity-v1") ?? "null");
-      if (saved && [512, 1024, 2048].includes(saved.memory_bytes / 1024 ** 2)) this.state = { ...this.state, capacity: { ...this.state.capacity, memory_bytes: saved.memory_bytes, joint_fits: saved.joint_fits === true } };
-    } catch { /* Defaults remain usable when browser storage is unavailable. */ }
+    // Old saved opt-outs and fixed allowances must not disable the full search.
+    this.state = { ...this.state, capacity: automaticMoonsCapacity(
+      typeof navigator === "undefined" ? undefined : (navigator as Navigator & { deviceMemory?: number }).deviceMemory) };
     watchForegroundComputation(busy => {
       if (busy === this.foreground) return;
       this.foreground = busy;
@@ -59,11 +66,6 @@ export class MoonsContributor {
   snapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private update(value: Partial<MoonsContribution>) { this.state = { ...this.state, ...(value.phase && value.phase !== this.state.phase ? { progress: null, count: null, download: null } : {}), ...value, wanted: this.wanted }; this.listeners.forEach(listener => listener()); }
-  configure(capacity: MoonsCapacity) {
-    if (this.wanted || this.state.phase === "pausing") return;
-    this.update({ capacity: { ...capacity, slots: 1 } });
-    try { localStorage.setItem("moons-capacity-v1", JSON.stringify(this.state.capacity)); } catch {}
-  }
   private async request(path: string, body?: Record<string, unknown>): Promise<Reply> {
     const response = await fetch(`/api/moons/contribute/${path}`, { method: body ? "POST" : "GET", cache: "no-store",
       headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined,

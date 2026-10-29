@@ -410,6 +410,36 @@ random state, not merely the best chi-square. The API also checks scientific
 checkpoint identities, versions and cursor structure before retaining them.
 Structural validation is not proof that an untrusted contributor performed a fit.
 
+### Automatic contributor resources
+
+Contributions include orbital fits and recovery tests automatically; the task
+graph still waits for measurements and quality checks before scheduling them.
+The browser no longer restores the old opt-out or fixed 512 MiB default. It
+selects half the reported device RAM, up to the bundled Pyodide 0.26.4 heap's
+2 GiB maximum (1 GiB fallback if the browser withholds the memory estimate).
+Input admission scales to one quarter of that budget, so multi-campaign jobs
+are not rejected by the former fixed 64 MiB input allowance. This is admission
+capacity, not memory allocated in advance; browser execution remains one task
+at a time.
+
+The native helper defaults to automatic CPU and memory selection. It admits up
+to eight tasks, leaving one CPU available when possible. Memory is shared
+across tasks instead of split equally per worker: the pool can use physical RAM
+minus the larger of 2 GiB or 10%, within the coordinator's 64 GiB protocol bound.
+Each admission also checks currently available RAM and accounts for assigned
+inputs whose arrays have not been allocated yet. Actual child RSS replaces an
+estimate when larger. Under severe pressure (less than 512 MiB available), the
+helper interrupts one task at a time through its checkpoint/release path.
+Manual controls remain available by disabling automatic resources. Starting
+contribution remains explicit; no resource setting starts a worker.
+
+Validation: browser admission/migration regressions, native memory accounting,
+real native children with interrupted-fit continuation and duplicate receipts,
+and helper desktop/mobile Start/Pause, foreground priority and resource controls.
+The 8-core, 16 GiB test computer selected seven CPU slots and a 14 GiB shared
+ceiling; actual admission was constrained by available RAM. Numerical science
+and accepted results are unchanged.
+
 For local UI validation, run `scripts/fixtures/moons-api.py` with a unique
 `MOONS_TEST_ROOT` through uvicorn on 127.0.0.1:8811. Point an isolated Next server
 at that worker, set the fixture worker token to `moons-local-test`, a test-only

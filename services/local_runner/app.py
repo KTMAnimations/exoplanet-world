@@ -169,7 +169,7 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
         if not cloud.user or cloud.connection.get('revoked'):
             raise HTTPException(428, 'Connect this computer first.')
         body = await json_body(request, 4096)
-        if set(body) - {'enabled', 'workers', 'memory_mib'} or 'enabled' not in body:
+        if set(body) - {'enabled', 'workers', 'memory_mib', 'automatic'} or 'enabled' not in body:
             raise HTTPException(422, 'Choose whether to start or pause Moons.')
         try:
             moons_client.configure(**body)

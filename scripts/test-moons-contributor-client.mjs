@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MoonsContributor } from '../src/lib/moons-contributor.ts';
+import { MoonsContributor, automaticMoonsCapacity } from '../src/lib/moons-contributor.ts';
+
+test('automatic browser admission includes orbital fits and multi-campaign inputs within the runtime heap', () => {
+  const gib = 1024 ** 3;
+  const desktop = automaticMoonsCapacity(8);
+  assert.equal(desktop.joint_fits, true);
+  assert.equal(desktop.memory_bytes, 2 * gib);
+  assert.ok(desktop.input_bytes >= 6 * 16 * 1024 ** 2, 'six-campaign joint jobs must not be excluded by the old 64 MiB input cap');
+  assert.equal(automaticMoonsCapacity(64).memory_bytes, desktop.memory_bytes, 'physical RAM cannot enlarge this Pyodide heap');
+  assert.equal(automaticMoonsCapacity(2).memory_bytes, gib);
+  assert.equal(automaticMoonsCapacity(.5).memory_bytes, 256 * 1024 ** 2);
+  for (const value of [undefined, NaN, -1, Infinity]) assert.equal(automaticMoonsCapacity(value).memory_bytes, gib);
+});
 
 test('progress tracks the current measured stage, clears unknown totals and retains accepted result links', async t => {
   const old = new Map();
@@ -9,8 +21,10 @@ test('progress tracks the current measured stage, clears unknown totals and reta
   const completed = { id: 'a'.repeat(64), target: 'b'.repeat(64), name: 'Test b', stage: 'measure', completed_at: 1, sector: 1, outcome: 'measurements' };
   const assignment = { id: completed.id, attempt: crypto.randomUUID(), input_bytes: 1024, checkpoint: null,
     specification: { target: completed.target, stage: 'measure', configuration: { target: { name: completed.name } } } };
-  let accepted = false, reset = false;
-  replace('window', { addEventListener() {} }); replace('localStorage', { getItem() { return null; } });
+  let accepted = false, reset = false, advertised;
+  replace('window', { addEventListener() {} });
+  replace('navigator', { deviceMemory: 8 });
+  replace('localStorage', { getItem() { return JSON.stringify({ memory_bytes: 512 * 1024 ** 2, joint_fits: false }); } });
   replace('BroadcastChannel', undefined); replace('setInterval', () => 1);
   replace('setTimeout', (callback, delay) => { const id = ++serial; timers.set(id, { callback, delay }); return id; });
   replace('clearTimeout', id => timers.delete(id));
@@ -22,6 +36,7 @@ test('progress tracks the current measured stage, clears unknown totals and reta
   });
   replace('fetch', async (url, options = {}) => {
     let value;
+    if (url.endsWith('/poll') && JSON.parse(options.body).action === 'start') advertised = JSON.parse(options.body).capacity;
     if (url.includes('bootstrap')) value = { worker: `/browser/moons-worker-${'a'.repeat(16)}.js` };
     else if (url.endsWith('/results')) { accepted = true; value = { accepted: true }; }
     else value = { peer: { submitted: Number(accepted), current_submitted: Number(accepted && !reset) }, recent: accepted && !reset ? [completed] : [], previous: reset ? [completed] : [], assignment: !accepted && JSON.parse(options.body ?? '{}').action !== 'pause' ? assignment : null };
@@ -31,6 +46,7 @@ test('progress tracks the current measured stage, clears unknown totals and reta
   t.after(async () => { await client.pause(); for (const [name, descriptor] of old) { if (descriptor) Object.defineProperty(globalThis, name, descriptor); else delete globalThis[name]; } });
   const tick = async () => { const [id, timer] = timers.entries().next().value; timers.delete(id); timer.callback(); await new Promise(resolve => setImmediate(resolve)); };
   await client.start(); worker = instances[0]; worker.emit({ event: 'ready', science: 'c'.repeat(64) }); await tick();
+  assert.deepEqual(advertised, automaticMoonsCapacity(8), 'legacy settings cannot keep the heavier search disabled');
   worker.emit({ event: 'download', file: 1, files: 2, received: 25, total: 100 });
   assert.equal(client.snapshot().progress, 25);
   assert.equal(client.snapshot().message, 'Downloading light curve 1/2');

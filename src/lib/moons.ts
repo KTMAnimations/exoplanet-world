@@ -77,7 +77,7 @@ export function moonPendingOutputs(detail?: MoonDetail | null) {
     sensitivity: results.some(item => item.stage === "joint")
       ? tasks.some(item => item.stage === "control-joint" && item.state === "leased") ? "Running injected-moon and noise tests…" : "Injected-moon and noise tests queued."
       : orbital?.state === "leased" ? "Fitting moon orbits before recovery tests."
-      : "Waiting for orbital fits. Enable Fit moon orbits in Resources, or use a local helper.",
+      : "Orbital fits queued. Contributions run these automatically when the task fits the device.",
   };
 }
 export function moonBytes(value: number) { return value >= 1024 ** 3 ? `${moonNumber(value / 1024 ** 3, 2)} GiB` : value >= 1024 ** 2 ? `${moonNumber(value / 1024 ** 2, 1)} MiB` : value >= 1024 ? `${moonNumber(value / 1024, 1)} KiB` : `${value} B`; }
