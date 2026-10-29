@@ -4,6 +4,7 @@ import { dots, fluxUnit, ticks, type CurveBin, type Frame } from "./review-curve
 export type HuntCampaign = "systems" | "binaries";
 export type HuntDecision = { decision: "keep" | "dismiss"; reason: string | null; updated_at: number };
 export type HuntDip = {
+  catalog_assessment?: { status: "known" | "unmatched" | "incomplete"; reason: string; matches: { source?: string; name?: string; disposition?: string; match_confidence?: string }[] };
   id: string; tic: string; campaign: HuntCampaign; mid_btjd: number; duration_hours: number; depth_ppm: number; snr: number;
   flags: string[]; category: number; grouped: "train" | "pair" | null; tmag: number | null; decision: HuntDecision | null; links: { exofop: string };
   group_id: string | null; members: number; period_days: number | null;
@@ -87,14 +88,23 @@ export function dipName(dip: Pick<HuntDip, "tic" | "mid_btjd">) {
 
 /** What catalogs call the star and this dip: the star is known by construction (a planet host or a
  * catalogued binary); the dip is uncategorized unless it falls on something catalogued. */
-export function dipKnownAs(dip: Pick<HuntDip, "campaign" | "flags">, detail: Pick<HuntDetail, "masked" | "binary"> | null) {
+export function dipKnownAs(dip: Pick<HuntDip, "campaign" | "flags" | "catalog_assessment">, detail: Pick<HuntDetail, "masked" | "binary" | "catalog_assessment"> | null) {
   const planets = (detail?.masked ?? []).filter(item => item.kind === "transit").map(item => item.name);
   const star = dip.campaign === "binaries" ? `eclipsing binary${detail?.binary ? ` (${detail.binary.period_days.toFixed(4)} d)` : ""}`
     : planets.length ? `host of ${planets.join(", ")}` : "known planet host";
   const flags = dip.flags;
-  const found = flags.includes("known-planet") ? "a known planet's transit" : flags.includes("known-period") ? "at a known planet's period"
-    : flags.includes("eclipse-phase") || flags.includes("binary-period") ? "at the binary's eclipse timing" : "uncategorized; no catalog lists it";
+  const catalog = detail?.catalog_assessment ?? dip.catalog_assessment;
+  const names = [...new Set(catalog?.matches.map(match => match.name).filter(Boolean) ?? [])];
+  const found = catalog?.status === "known" && names.length ? `previously reported as ${names.join(", ")}`
+    : flags.includes("known-planet") ? "a known planet's transit" : flags.includes("known-period") ? "at a known planet's period"
+    : flags.includes("eclipse-phase") || flags.includes("binary-period") ? "at the binary's eclipse timing"
+    : catalog?.status === "known" ? "previously reported signal" : catalog?.status === "unmatched" ? "no match in checked catalogs" : "catalog checks incomplete";
   return `Star: ${star} · This dip: ${found}`;
+}
+
+export function newDiscoveryDip(dip: Pick<HuntDip, "flags" | "catalog_assessment">) {
+  return dip.catalog_assessment?.status === "unmatched"
+    && !dip.flags.some(flag => ["known-planet", "known-period", "eclipse-phase", "binary-period"].includes(flag));
 }
 
 /** A train whose dips outlast any central transit around this star at its period: a sign of an

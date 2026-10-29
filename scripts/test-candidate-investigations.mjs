@@ -146,7 +146,7 @@ test('confirmed removal updates only its state count and is idempotent', async (
   await context.load(); assert.equal(calls, 0);
   context.mutating.current = false;
   const old = context.load(); assert.equal(calls, 1);
-  assert.equal(requestedPath, 'investigations?page=1', 'The main results query includes automatic and requested reports without a scope filter');
+  assert.equal(requestedPath, 'investigations?page=1&novel=true', 'The main results include automatic and requested reports while excluding previously reported signals');
   context.mutating.current = true; context.requestId.current++;
   resolve({ items: [{ id: observation }] }); await old;
   assert.equal(applied, 0, 'A pre-delete response cannot restore the row');

@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowUpRight, Check, LoaderCircle, Play, Undo2 } from "lucid
 import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/discovery-client";
 import { secondLookDepth } from "@/lib/second-look";
 import { days, durationFit, utcTime } from "@/lib/toi-followup";
-import { dipCloseupChoices, dipKnownAs, dipName, huntFlags, huntKind, huntReasons, longDips, maskedText,
+import { dipCloseupChoices, dipKnownAs, dipName, huntFlags, huntKind, huntReasons, longDips, maskedText, newDiscoveryDip,
   type HuntCampaign, type HuntDetail, type HuntDip, type HuntGroup, type HuntStatus } from "@/lib/hunt";
 import { FieldGuide, FieldGuideButton, useFieldGuide } from "./field-guide";
 import { reviewParam, rememberReview } from "@/lib/review-url";
@@ -107,9 +107,9 @@ export function HuntView({ status, campaign, review, hidden, items, hasMore, pag
 }
 
 /** One dip per screen; the cursor fetches more without skipping any. */
-export function HuntReview({ initial, start, hasMore, campaign, hidden, onExit, onComplete, onDecision, onPrevious }: {
+export function HuntReview({ initial, start, hasMore, campaign, hidden, onExit, onComplete, onDecision, onPrevious, novelOnly = false }: {
   initial: HuntDip[]; start: number; hasMore: boolean; campaign: HuntCampaign; hidden: boolean; onExit: () => void; onComplete?: () => void;
-  onDecision?: (dip: HuntDip) => void; onPrevious?: () => void;
+  onDecision?: (dip: HuntDip) => void; onPrevious?: () => void; novelOnly?: boolean;
 }) {
   const [guideOpen, toggleGuide] = useFieldGuide();
   const [queue, setQueue] = useState(initial);
@@ -175,6 +175,8 @@ export function HuntReview({ initial, start, hasMore, campaign, hidden, onExit, 
     return () => window.removeEventListener("keydown", press);
   }, [current, dismissing, decide, step, busy]);
   const detail = current ? details[current.id] ?? null : null;
+  const excluded = !!(novelOnly && detail && !("error" in detail) && !newDiscoveryDip(detail));
+  useEffect(() => { if (excluded && !busy) onComplete?.(); }, [excluded, busy, onComplete]);
   return <div className={local.review}>
     <div className={local.reviewHead}>
       <button className="text-button" onClick={onExit}><ArrowLeft size={14} /> List</button>
@@ -184,7 +186,7 @@ export function HuntReview({ initial, start, hasMore, campaign, hidden, onExit, 
     <div className={guideOpen ? local.withGuide : undefined}>
       <div className={local.reviewBody}>
         {error && <p className={styles.error} role="alert">{error}</p>}
-        {current ? <DipReview dip={current} detail={detail} busy={busy} dismissing={dismissing} first={index === 0 && !onPrevious}
+        {current ? <DipReview dip={current} detail={detail} busy={busy || excluded} dismissing={dismissing} first={index === 0 && !onPrevious}
           onDecide={(action, reason) => void decide(action, reason)} onDismissing={setDismissing} onStep={step} />
           : <p className={styles.empty}>{more ? <LoaderCircle size={18} className="spin" /> : <>All dips here are reviewed. <button className="text-button" onClick={onExit}>Back to list</button></>}</p>}
       </div>

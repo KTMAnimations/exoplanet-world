@@ -45,6 +45,7 @@ export type InvestigationGroup = "ready" | "followup" | "active" | "known";
 /** "mine": started by this account; "automatic": picked by the server or other accounts from shared work. */
 export type InvestigationScope = "mine" | "automatic";
 export type Investigations = {
+  catalog_pending?: number;
   items: Investigation[]; page: number; has_more: boolean; enabled: boolean; total?: number; counts?: Record<InvestigationGroup, number>;
   scopes?: Record<InvestigationScope, number>;
 };
@@ -127,7 +128,7 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** The Known as line on an investigation's page. */
 export function investigationConsensus(item: Pick<Investigation, "catalog_class" | "catalog_match" | "catalog_candidate" | "binary_catalog">) {
   const seed = item.catalog_candidate;
-  const uncategorized = seed?.source === "TCE" ? "a TESS pipeline signal that never became a TOI" : "found by this site's search; no catalog lists it";
+  const uncategorized = seed?.source === "TCE" ? "a TESS pipeline signal that never became a TOI" : "found by this site's search; no match in checked catalogs";
   if (seed && seed.source !== "TCE" && !["confirmed", "rejected"].includes(item.catalog_class))
     return consensusLine("unresolved", { match: { name: seed.name, source: "TOI", disposition: seed.disposition }, uncategorized });
   if (seed && item.catalog_class === "unresolved") return "A catalogued signal shares this period; see Catalogs below";

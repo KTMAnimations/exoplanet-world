@@ -1189,7 +1189,7 @@ def _public(row, decision=None):
     return item
 
 
-def listing(owner, campaign='systems', review='open', hidden=False, after=None, number=1):
+def listing(owner, campaign='systems', review='open', hidden=False, after=None, number=1, novel=False):
     if campaign not in CAMPAIGNS:
         raise ValueError('Unknown campaign.')
     if review not in {'open', 'kept', 'dismissed'}:
@@ -1206,8 +1206,18 @@ def listing(owner, campaign='systems', review='open', hidden=False, after=None, 
     wanted = {'kept': 'keep', 'dismissed': 'dismiss'}.get(review)
     selected = [_public(row, chosen.get(row[0])) for row in rows
                 if (review == 'open' and row[0] not in chosen) or (wanted and chosen.get(row[0], (None,))[0] == wanted)]
+    pending = known = 0
+    if novel:
+        from .reported_signals import assess, catalog_index, snapshot
+        index = catalog_index(snapshot())
+        for item in selected:
+            item['catalog_assessment'] = assess(item, index)
+        pending = sum(item['catalog_assessment']['status'] == 'incomplete' for item in selected)
+        known = sum(item['catalog_assessment']['status'] == 'known' for item in selected)
+        selected = [item for item in selected if item['catalog_assessment']['status'] == 'unmatched']
     start = (number - 1) * PAGE_SIZE
-    return {'items': selected[start:start + PAGE_SIZE], 'page': number, 'has_more': len(selected) > start + PAGE_SIZE, 'total': len(selected)}
+    return {'items': selected[start:start + PAGE_SIZE], 'page': number, 'has_more': len(selected) > start + PAGE_SIZE,
+            'total': len(selected), 'catalog_pending': pending, 'previously_reported': known}
 
 
 def saved_overview(star):
@@ -1229,6 +1239,8 @@ def detail(owner, identifier):
     with _decisions() as db:
         decision = db.execute('select decision, reason, updated from decisions where owner = ? and dip = ?', (str(owner), str(identifier))).fetchone()
     item = _public(row, decision)
+    from .reported_signals import assess, catalog_index, snapshot
+    item['catalog_assessment'] = assess(item, catalog_index(snapshot(start=False)))
     star = load_star(item['tic'], item['campaign'])
     dip = next((d for d in star['dips'] if d['id'] == item['id']), {})
     mid = dip.get('mid_btjd', item['mid_btjd'])

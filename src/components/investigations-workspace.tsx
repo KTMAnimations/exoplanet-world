@@ -50,7 +50,7 @@ export function InvestigationLibrary({ id, embedded = false }: { id?: string; em
   const load = useCallback(async () => {
     if (mutating.current) return;
     const current = ++requestId.current;
-    const query = new URLSearchParams({ page: String(page) });
+    const query = new URLSearchParams({ page: String(page), novel: "true" });
     try {
       const response = id ? await discoveryApi<Investigation>(`investigations/${id}`) : await discoveryApi<Investigations>(`investigations?${query}`);
       if (current !== requestId.current) return;
@@ -123,7 +123,7 @@ export function InvestigationLibrary({ id, embedded = false }: { id?: string; em
         : <p className={styles.empty}>{error ? "Report unavailable." : <><LoaderCircle size={18} className="spin" /> Loading…</>}</p>
       : !data ? <p className={styles.empty}>{error ? "Results unavailable." : <><LoaderCircle size={18} className="spin" /> Loading…</>}</p>
       : <>
-        <DiscoveryReports items={data.items} enabled={data.enabled} busy={busy} onRemove={item => { if (item.source_type === "catalog" && !item.shared) { setError(""); setDeleting(item); } else void remove(item.id); }} />
+        {!data.items.length && data.catalog_pending ? <p className={styles.empty}>Catalog checks in progress.</p> : <DiscoveryReports items={data.items} enabled={data.enabled} busy={busy} onRemove={item => { if (item.source_type === "catalog" && !item.shared) { setError(""); setDeleting(item); } else void remove(item.id); }} />}
         {(page > 1 || data.has_more) && <div className={styles.pagination}><button className="secondary-button" disabled={busy || page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={busy || !data.has_more} onClick={() => setPage(p => p + 1)}>Next</button></div>}
         <Terms terms={TERMS} />
       </>}

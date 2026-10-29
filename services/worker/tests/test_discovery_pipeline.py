@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from app.discovery import ledger
+from app.discovery import ledger, survey
 from app.discovery.archive import atomic_json, root
 
 
@@ -15,6 +15,8 @@ class DiscoveryPipelineTests(unittest.TestCase):
         self.env = patch.dict('os.environ', {'EXOPLANET_WORLD_WORK_ROOT': self.folder.name})
         self.env.start()
         self.addCleanup(self.env.stop)
+        catalogs = patch('app.discovery.reported_signals.snapshot', return_value={'rows': [], 'checks': [], 'complete': True})
+        catalogs.start(); self.addCleanup(catalogs.stop)
         self.owner, self.other = str(uuid4()), str(uuid4())
 
     def entry(self, tic='123', signals=None):
@@ -60,6 +62,17 @@ class DiscoveryPipelineTests(unittest.TestCase):
         pending = ledger.entry_page(self.owner, view='pending')
         self.assertEqual((pending['matching'], pending['pending_count']), (1, 2))
         self.assertEqual(pending['counts']['incomplete'], 1)
+
+    def test_a_new_signal_on_a_known_host_survives_but_the_reported_period_does_not(self):
+        _, original = self.entry(signals=[{'tic': '123', 'rank': 1, 'period_days': 10., 'status': 'review', 'flux_status': 'clear', 'catalog_status': 'checked'},
+            {'tic': '123', 'rank': 2, 'period_days': 17.37, 'status': 'review', 'flux_status': 'clear', 'catalog_status': 'checked'}])
+        data = {'rows': [{'tic': '123', 'period': 10., 'source': 'TOI', 'name': 'TOI 1.01'}], 'complete': True}
+        with patch('app.discovery.reported_signals.snapshot', return_value=data):
+            page = ledger.entry_page(self.owner, view='pending')
+            response = survey.status(self.owner, view='pending')
+        self.assertEqual((page['matching'], page['pending_count']), (1, 1))
+        self.assertEqual(page['paths'], [original])
+        self.assertEqual([signal['rank'] for signal in response['entries'][0]['signals']], [2])
 
 
 if __name__ == '__main__':

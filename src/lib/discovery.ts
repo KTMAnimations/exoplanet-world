@@ -89,11 +89,11 @@ export type DiscoveryFigure = { file: string; label: string; package: string; sh
 export type DiscoveryVetting = { status: "clear" | "concern" | "not_evaluated"; reason: string; pixel_status: string; validation_status: string; plot_error?: string;
   checks?: { test: string; description: string; status: string; missing_metrics: string[] }[]; metrics?: Record<string, number | null>; thresholds?: Record<string, number> };
 export type DiscoveryGroup = "shortlist" | "incomplete" | "screened" | "reported";
-export type SurveySignal = { tic: string; rank: number; period_days: number; depth_ppm: number | null; transits: number; status: "known" | "concern" | "review"; flux_status: string; catalog_status?: string; catalog_class?: DiscoveryCatalogClass; followup_eligible?: boolean; covariance_alert?: boolean | null; covariance_score?: number | null; group?: DiscoveryGroup; reason: string; review?: Partial<DiscoveryReview> };
+export type SurveySignal = { review_eligible?: boolean; tic: string; rank: number; period_days: number; depth_ppm: number | null; transits: number; status: "known" | "concern" | "review"; flux_status: string; catalog_status?: string; catalog_class?: DiscoveryCatalogClass; followup_eligible?: boolean; covariance_alert?: boolean | null; covariance_score?: number | null; group?: DiscoveryGroup; reason: string; review?: Partial<DiscoveryReview> };
 export type SurveyEntry = { latest_recheck?: string; latest_followup?: string; followups?: DiscoveryFollowupJob[]; shared?: boolean; new_sectors?: number[]; watch_status?: string; tic: string; sector: number; job_id: string; state: string; signals: SurveySignal[]; message: string; completed_at: number; errors: Record<string, string> };
 export type DiscoverySurvey = { enabled?: boolean; wait_reason?: string; shared?: boolean; state: "idle" | "running" | "paused" | "waiting"; message: string; page: number; archive_pages?: number; screened: number; errors: number; cycle: number; active_job?: string; active_search?: DiscoveryJob; next_check?: number;
   entries: SurveyEntry[]; results_page: number; has_more: boolean; total: number;
-  monitoring_count?: number; pending_count?: number; counts: Record<DiscoveryGroup, number>; incomplete_searches?: number;
+  monitoring_count?: number; pending_count?: number; catalog_pending?: number; counts: Record<DiscoveryGroup, number>; incomplete_searches?: number;
   activity?: { state: "inactive" | "pausing" | "idle" | "paused" | "processing" | "saving" | "waiting_for_observations" | "waiting_for_storage" | "queued" | "waiting" | "indexing" | "unavailable"; pause_after_current: boolean } };
 
 export const discoveryGroups: Record<DiscoveryGroup, { label: string; description: string; next: string }> = {
