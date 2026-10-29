@@ -262,10 +262,10 @@ export function DipCloseups({ detail }: { detail: HuntDetail }) {
       <button className="secondary-button" disabled={index <= 0} onClick={() => setSelected(choices[index - 1].id)}>Previous dip</button>
       <button className="secondary-button" disabled={index >= choices.length - 1} onClick={() => setSelected(choices[index + 1].id)}>Next dip</button>
     </div>}
-    {!shown ? <div className={local.placeholder} role="status">Loading the selected dip…</div>
-      : "error" in shown ? <div className={local.placeholder} role="alert">Light curve unavailable: {shown.error} <button className="text-button" onClick={() => { setLoaded(previous => { const next = { ...previous }; delete next[selected]; return next; }); setAttempt(value => value + 1); }}>Retry</button></div>
-      : !shown.cutout ? <div className={local.placeholder}>No saved close-up for this dip. This search retained close-ups for only the first six unflagged dips on the star.</div>
-      : <DipPlots detail={{ ...shown, groups: detail.groups }} />}
+    <DipPlots detail={detail} selectedDip={shown && !("error" in shown) ? shown : null} dipMessage={!shown ? <span role="status">Loading the selected dip…</span>
+      : "error" in shown ? <div role="alert">Light curve unavailable: {shown.error} <button className="text-button" onClick={() => { setLoaded(previous => { const next = { ...previous }; delete next[selected]; return next; }); setAttempt(value => value + 1); }}>Retry</button></div>
+      : !shown.cutout ? <div>No saved close-up for this dip. This search retained close-ups for only the first six unflagged dips on the star.</div>
+      : undefined} />
   </>;
 }
 

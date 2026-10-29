@@ -1,31 +1,40 @@
 "use client";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { days } from "@/lib/toi-followup";
 import { bins, dipRange, sectorPlot, type HuntFigures } from "@/lib/hunt";
 import { Fold, useCanvas } from "./second-look-review";
 import local from "./second-look.module.css";
 
 /** A dip's review panels: the dip, its repeats folded, raw PDCSAP and SAP flux, and its sector. Compact puts them in one shorter row for the guide. */
-export function DipPlots({ detail, compact }: { detail: HuntFigures; compact?: boolean }) {
-  const cutout = detail.cutout!;
-  const half = Math.max(...cutout.dip.map(point => Math.abs(point[0])), detail.duration_hours);
-  const range = useMemo(() => dipRange(cutout.dip, detail.depth_ppm), [cutout.dip, detail.depth_ppm]);
-  const raw = useMemo(() => [{ bins: bins(cutout.raw.map(([h, f]) => [h, f])) }, { bins: bins(cutout.raw.map(([h, , r]) => [h, r])) }], [cutout.raw]);
-  const rawRange = useMemo(() => dipRange(cutout.raw.map(([h, f]) => [h, f] as [number, number]), detail.depth_ppm), [cutout.raw, detail.depth_ppm]);
-  const series = useMemo(() => [{ bins: bins(cutout.dip) }], [cutout.dip]);
+export function DipPlots({ detail, compact, selectedDip = detail, dipMessage }: { detail: HuntFigures; compact?: boolean; selectedDip?: HuntFigures | null; dipMessage?: ReactNode }) {
+  const cutout = detail.cutout;
+  const raw = useMemo(() => [{ bins: bins((cutout?.raw ?? []).map(([h, f]) => [h, f])) }, { bins: bins((cutout?.raw ?? []).map(([h, , r]) => [h, r])) }], [cutout]);
+  const rawRange = useMemo(() => dipRange((cutout?.raw ?? []).map(([h, f]) => [h, f] as [number, number]), detail.depth_ppm), [cutout, detail.depth_ppm]);
   const group = detail.groups.find(item => item.fold?.length);
   const folded = useMemo(() => group ? [{ bins: bins(group.fold) }] : [], [group]);
   const foldRange = useMemo(() => dipRange(group?.fold ?? [], group?.depth_ppm ?? 0), [group]);
   const foldHalf = group ? Math.max(...group.fold.map(point => Math.abs(point[0])), group.duration_hours) : 0;
   return <div className={`${local.plots} ${group ? "" : local.single} ${compact ? local.compact : ""}`}>
-    <Fold className={local.transit} title="Dip" note={detail.sap_ratio != null ? `SAP depth ${Math.round(detail.sap_ratio * 100)}% of PDCSAP` : ""}
-      series={series} half={half} hours={detail.duration_hours} range={range} label="Hours from mid-dip" />
+    <IndividualDip detail={selectedDip} message={dipMessage} />
     {group && <Fold title={`Folded at ${days(group.best_period_days)}`} note={`${group.members.length} dips`}
       series={folded} half={foldHalf} hours={group.duration_hours} range={foldRange} label="Hours from mid-dip" />}
-    <Fold title={<><span className={local.oddKey}>PDCSAP</span> · <span className={local.evenKey}>SAP</span></>} note="Not detrended"
-      series={raw} half={24} hours={detail.duration_hours} range={rawRange} label="Hours from mid-dip" />
-    <SectorFigure detail={detail} />
+    {cutout && <Fold title={<><span className={local.oddKey}>PDCSAP</span> · <span className={local.evenKey}>SAP</span></>} note="Not detrended"
+      series={raw} half={24} hours={detail.duration_hours} range={rawRange} label="Hours from mid-dip" />}
+    {cutout && <SectorFigure detail={detail} />}
   </div>;
+}
+
+/** Only this panel receives the selected event or its loading/error state. */
+export function IndividualDip({ detail, message }: { detail: HuntFigures | null; message?: ReactNode }) {
+  const cutout = detail?.cutout;
+  const range = useMemo(() => dipRange(cutout?.dip ?? [], detail?.depth_ppm ?? 0), [cutout, detail?.depth_ppm]);
+  const series = useMemo(() => [{ bins: bins(cutout?.dip ?? []) }], [cutout]);
+  if (!detail || !cutout) return <figure className={`${local.plot} ${local.transit}`}>
+    <figcaption><strong>Dip</strong></figcaption><div className={local.canvas}><div className={local.dipState}>{message ?? "No saved close-up for this dip."}</div></div>
+  </figure>;
+  const half = Math.max(...cutout.dip.map(point => Math.abs(point[0])), detail.duration_hours);
+  return <Fold className={local.transit} title="Dip" note={detail.sap_ratio != null ? `SAP depth ${Math.round(detail.sap_ratio * 100)}% of PDCSAP` : ""}
+    series={series} half={half} hours={detail.duration_hours} range={range} label="Hours from mid-dip" />;
 }
 
 function SectorFigure({ detail }: { detail: HuntFigures }) {

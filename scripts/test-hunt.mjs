@@ -24,7 +24,7 @@ function load(overrides = {}) {
     "./discovery.module.css": { __esModule: true, default: classes }, "./second-look.module.css": { __esModule: true, default: classes },
     "./toi-followup.module.css": { __esModule: true, default: classes },
     "./field-guide": { FieldGuide: () => null, FieldGuideButton: () => null, useFieldGuide: () => [false, () => {}] },
-    "./dip-plots": { DipPlots: () => React.createElement("div", null, "panels") },
+    "./dip-plots": { DipPlots: ({ dipMessage }) => React.createElement("div", null, dipMessage ?? "panels") },
   };
   Object.assign(mocks, overrides);
   const source = ts.transpileModule(readFileSync(new URL("../src/components/hunt-review.tsx", import.meta.url), "utf8"), {
@@ -161,24 +161,26 @@ test("switching dips keeps plots tied to the selection and ignores a late respon
   const select = (nodes, id) => nodes.find(n => n.type === "select").props.onChange({ target: { value: id } });
   const plot = nodes => nodes.find(n => n.type?.name === "DipPlots");
   let nodes = render();
-  assert.equal(plot(nodes).props.detail.id, "a");
+  assert.equal(plot(nodes).props.selectedDip.id, "a");
   select(nodes, "b"); nodes = render();
-  assert.equal(plot(nodes), undefined);
+  assert.equal(plot(nodes).props.selectedDip, null);
+  assert.equal(plot(nodes).props.detail, detail, "the surrounding panels retain their original data while loading");
   assert.equal(requests[0].path, "hunt/dips/b");
   select(nodes, "c"); nodes = render();
   requests[0].resolve({ ...detail, id: "b" }); await Promise.resolve();
-  assert.equal(plot(render()), undefined, "late b must not appear while c is selected");
+  assert.equal(plot(render()).props.selectedDip, null, "late b must not appear while c is selected");
   requests[1].resolve({ ...detail, id: "c", mid_btjd: 30 }); await Promise.resolve();
-  nodes = render(); assert.equal(plot(nodes).props.detail.id, "c");
+  nodes = render(); assert.equal(plot(nodes).props.selectedDip.id, "c");
   assert.equal(plot(nodes).props.detail.groups, detail.groups, "combined group stays fixed");
-  select(nodes, "a"); nodes = render(); assert.equal(plot(nodes).props.detail.id, "a");
+  select(nodes, "a"); nodes = render(); assert.equal(plot(nodes).props.selectedDip.id, "a");
   assert.equal(requests.length, 2, "the original close-up needs no new request");
   select(nodes, "b"); render(); requests[2].resolve({ ...detail, id: "b", cutout: null }); await Promise.resolve();
-  nodes = render(); assert.equal(plot(nodes), undefined, "missing close-up must not reuse another dip");
-  assert.ok(nodes.some(n => typeof n.props?.children === "string" && n.props.children.includes("No saved close-up")));
+  nodes = render(); assert.equal(plot(nodes).props.selectedDip.cutout, null, "missing close-up must not reuse another dip");
+  assert.equal(plot(nodes).props.detail, detail);
+  assert.match(plot(nodes).props.dipMessage.props.children, /No saved close-up/);
 });
 
-test("the folded plot keeps its data and axes when the individual dip changes", () => {
+test("only the individual dip panel changes, including while loading or unavailable", () => {
   const exports = {};
   const mocks = {
     react: { ...React, useMemo: calculate => calculate() }, "react/jsx-runtime": require("react/jsx-runtime"),
@@ -194,11 +196,14 @@ test("the folded plot keeps its data and axes when the individual dip changes", 
     best_period_days: 5, duration_hours: 2, members: [10, 15] };
   const detail = { duration_hours: 2, depth_ppm: 2000, sap_ratio: 1, sector: 4, mid_btjd: 10,
     cutout: { dip: [[-2, 1], [0, .998], [2, 1]], raw: [[0, .998, .998]], sector: [[10, .998]] }, groups: [group] };
-  const plots = value => React.Children.toArray(exports.DipPlots({ detail: value }).props.children);
+  const plots = value => React.Children.toArray(exports.DipPlots({ detail, selectedDip: value }).props.children);
   const first = plots(detail);
   const next = plots({ ...detail, depth_ppm: 20000, duration_hours: 6,
     cutout: { ...detail.cutout, dip: [[-5, 1.01], [0, .98], [5, 1.005]] } });
   const fold = rows => rows.find(row => typeof row.props.title === "string" && row.props.title.startsWith("Folded at"));
-  assert.notDeepEqual(first[0].props.range, next[0].props.range, "individual dip rescales to its own data");
+  assert.notDeepEqual(exports.IndividualDip(first[0].props).props.range, exports.IndividualDip(next[0].props).props.range, "individual dip rescales to its own data");
   assert.deepEqual(fold(first).props, fold(next).props, "combined data, axes, duration and labels stay fixed");
+  for (const shown of [next, plots(null), plots({ ...detail, cutout: null })]) {
+    assert.deepEqual(first.slice(1), shown.slice(1), "every surrounding panel retains its type, key and props");
+  }
 });
