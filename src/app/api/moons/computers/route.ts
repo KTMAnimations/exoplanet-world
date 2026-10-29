@@ -20,9 +20,9 @@ export async function GET(request: Request) {
           const response = await forwardMoons(request, ["status"], device.id);
           if (!response.ok) return { ...device, moons: null };
           const status = await response.json();
-          return { ...device, moons: { submitted: status.peer.submitted,
+          return { ...device, moons: { submitted: status.peer.submitted, current_submitted: status.peer.current_submitted ?? null,
             active: status.peer.active && Date.now() / 1000 - status.peer.seen < 45,
-            tasks: status.assignments.length, recent: status.recent ?? [] } };
+            tasks: status.assignments.length, recent: status.recent ?? [], previous: status.previous ?? [] } };
         } catch { return { ...device, moons: null }; }
       })));
     }

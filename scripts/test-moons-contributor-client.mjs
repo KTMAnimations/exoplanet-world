@@ -9,7 +9,7 @@ test('progress tracks the current measured stage, clears unknown totals and reta
   const completed = { id: 'a'.repeat(64), target: 'b'.repeat(64), name: 'Test b', stage: 'measure', completed_at: 1, sector: 1, outcome: 'measurements' };
   const assignment = { id: completed.id, attempt: crypto.randomUUID(), input_bytes: 1024, checkpoint: null,
     specification: { target: completed.target, stage: 'measure', configuration: { target: { name: completed.name } } } };
-  let accepted = false;
+  let accepted = false, reset = false;
   replace('window', { addEventListener() {} }); replace('localStorage', { getItem() { return null; } });
   replace('BroadcastChannel', undefined); replace('setInterval', () => 1);
   replace('setTimeout', (callback, delay) => { const id = ++serial; timers.set(id, { callback, delay }); return id; });
@@ -24,7 +24,7 @@ test('progress tracks the current measured stage, clears unknown totals and reta
     let value;
     if (url.includes('bootstrap')) value = { worker: `/browser/moons-worker-${'a'.repeat(16)}.js` };
     else if (url.endsWith('/results')) { accepted = true; value = { accepted: true }; }
-    else value = { peer: { submitted: Number(accepted) }, recent: accepted ? [completed] : [], assignment: !accepted && JSON.parse(options.body ?? '{}').action !== 'pause' ? assignment : null };
+    else value = { peer: { submitted: Number(accepted), current_submitted: Number(accepted && !reset) }, recent: accepted && !reset ? [completed] : [], previous: reset ? [completed] : [], assignment: !accepted && JSON.parse(options.body ?? '{}').action !== 'pause' ? assignment : null };
     return Response.json(value);
   });
   const client = new MoonsContributor();
@@ -44,5 +44,11 @@ test('progress tracks the current measured stage, clears unknown totals and reta
   assert.equal(client.snapshot().phase, 'publishing'); assert.equal(client.snapshot().progress, null); assert.equal(client.snapshot().count, null);
   await tick();
   assert.equal(client.snapshot().submitted, 1); assert.deepEqual(client.snapshot().recent, [completed]);
+  assert.equal(client.snapshot().currentSubmitted, 1);
   assert.equal(client.snapshot().progress, null); assert.equal(client.snapshot().targetId, null);
+  reset = true; await client.status();
+  assert.equal(client.snapshot().currentSubmitted, 0, 'a reset must lower the visible current counter');
+  assert.equal(client.snapshot().submitted, 1, 'lifetime credit survives the reset');
+  assert.deepEqual(client.snapshot().recent, []);
+  assert.deepEqual(client.snapshot().previous, [completed]);
 });

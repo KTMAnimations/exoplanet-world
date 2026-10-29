@@ -156,6 +156,7 @@ def router(manager,authorize):
     def status(peer:UUID):
         return {'peer':manager.store.peer_summary(str(peer)),'science':manager.science,
                 'recent':manager.store.recent_results(str(peer)),
+                'previous':manager.store.recent_results(str(peer),historical=True),
                 'assignments':[{name:item[name] for name in ('id','attempt','expires','progress')}
                     for item in manager.store.assignments(str(peer),manager.store.peer_summary(str(peer)).get('instance') or str(peer))],
                 'poll_seconds':10}
@@ -183,7 +184,7 @@ def router(manager,authorize):
             owned=manager.store.assignments(peer,instance)
             assignment=owned[0] if owned else None
         return {'peer':manager.store.peer_summary(peer),'assignment':assignment,'science':manager.science,
-                'recent':manager.store.recent_results(peer),'poll_seconds':10}
+                'recent':manager.store.recent_results(peer),'previous':manager.store.recent_results(peer,historical=True),'poll_seconds':10}
 
     @api.get('/contribute/{peer}/tasks/{task}/context/{parent}')
     def context(peer:UUID,task:str,parent:str,instance:UUID,attempt:UUID):

@@ -22,6 +22,14 @@ LEASE_SECONDS = 180
 CHECKPOINT_BYTES = 512 * 1024
 RESULT_BYTES = 2 * 1024**2
 _KEY = re.compile(r'^[a-f0-9]{64}$')
+# Use the same generation/science scope for counters, lists and result history.
+_RESULT_SCOPE = '''FROM results r JOIN tasks t ON t.id=r.task
+    LEFT JOIN meta g ON g.key='run-generation:'||t.target
+    LEFT JOIN meta s ON s.key='active-science' '''
+_CURRENT_RESULT = '''(COALESCE(json_extract(t.specification,'$.configuration.generation'),'initial')
+    =COALESCE(json_extract(g.payload,'$'),'initial')
+    AND json_extract(t.specification,'$.science')
+    =COALESCE(json_extract(s.payload,'$'),json_extract(t.specification,'$.science')))'''
 
 
 class Conflict(ValueError):
@@ -220,7 +228,10 @@ class Store:
     def peer_summary(self,peer):
         with self.connection() as db:
             row=db.execute('SELECT submitted,active,seen,instance FROM peers WHERE id=?',(uuid(peer),)).fetchone()
-        return dict(row) if row else {'submitted':0,'active':False,'seen':None,'instance':None}
+            current=db.execute('SELECT COUNT(*) '+_RESULT_SCOPE+' WHERE r.peer=? AND '+_CURRENT_RESULT,
+                               (uuid(peer),)).fetchone()[0]
+        return {**(dict(row) if row else {'submitted':0,'active':False,'seen':None,'instance':None}),
+                'current_submitted':current}
 
     def enqueue(self, *, target, stage, science, configuration, inputs=(), depends=(),
                 shard=0, capability='moons-screen-v1', memory_bytes=256*1024**2,
@@ -507,26 +518,22 @@ class Store:
             row = db.execute('SELECT payload FROM results WHERE task=?', (key(task),)).fetchone()
         return json.loads(row['payload']) if row else None
 
-    def recent_results(self, peer, limit=10):
+    def recent_results(self, peer, limit=10, *, historical=False):
         with self.connection() as db:
             rows = db.execute('''SELECT r.task AS id,t.target,p.name,t.stage,r.created AS completed_at,
                 json_extract(r.payload,'$.measurement.sector') AS sector,
-                COALESCE(json_extract(r.payload,'$.measurement.state'),json_extract(r.payload,'$.fit.state')) AS outcome
-                FROM results r JOIN tasks t ON t.id=r.task JOIN targets p ON p.id=t.target
-                WHERE r.peer=? ORDER BY r.created DESC,r.task LIMIT ?''', (uuid(peer),max(1,min(20,limit)))).fetchall()
+                COALESCE(json_extract(r.payload,'$.measurement.state'),json_extract(r.payload,'$.fit.state')) AS outcome '''+
+                _RESULT_SCOPE+' JOIN targets p ON p.id=t.target WHERE r.peer=? AND '+
+                ('NOT ' if historical else '')+_CURRENT_RESULT+' ORDER BY r.created DESC,r.task LIMIT ?',
+                (uuid(peer),max(1,min(20,limit)))).fetchall()
         return [dict(row) for row in rows]
 
     def completed_runs(self, *, search='', offset=0, limit=30):
         if offset < 0 or not 1 <= limit <= 100:
             raise ValueError('Invalid results page.')
         pattern='%'+search[:100].replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
-        source="""FROM results r JOIN tasks t ON t.id=r.task JOIN targets p ON p.id=t.target
-            LEFT JOIN meta g ON g.key='run-generation:'||t.target
-            LEFT JOIN meta s ON s.key='active-science'
-            WHERE t.stage IN ('measure','diagnostics','joint','independent')
-            AND COALESCE(json_extract(t.specification,'$.configuration.generation'),'initial')=COALESCE(json_extract(g.payload,'$'),'initial')
-            AND json_extract(t.specification,'$.science')=COALESCE(json_extract(s.payload,'$'),json_extract(t.specification,'$.science'))
-            AND p.name LIKE ? ESCAPE '\\'"""
+        source=(_RESULT_SCOPE+" JOIN targets p ON p.id=t.target WHERE t.stage IN ('measure','diagnostics','joint','independent') AND "+
+                _CURRENT_RESULT+" AND p.name LIKE ? ESCAPE '\\'")
         with self.connection() as db:
             total=db.execute('SELECT COUNT(*) '+source,(pattern,)).fetchone()[0]
             rows=db.execute('''SELECT r.task AS id,t.target,p.name,t.stage,r.created AS completed_at,
@@ -541,4 +548,5 @@ class Store:
                     'tasks':dict(db.execute('SELECT state,COUNT(*) FROM tasks GROUP BY state').fetchall()),
                     'contributors_online':db.execute('SELECT COUNT(*) FROM peers WHERE active=1 AND seen>?',
                                                     (self.clock()-45,)).fetchone()[0],
-                    'completed_contributions':db.execute('SELECT COUNT(*) FROM results').fetchone()[0]}
+                    'completed_contributions':db.execute('SELECT COUNT(*) FROM results').fetchone()[0],
+                    'current_completed_contributions':db.execute('SELECT COUNT(*) '+_RESULT_SCOPE+' WHERE '+_CURRENT_RESULT).fetchone()[0]}

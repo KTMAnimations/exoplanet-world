@@ -69,6 +69,23 @@ class MoonsStorage(unittest.TestCase):
         self.assertNotEqual(self.task(shard=1),first)
         self.assertEqual(sum(self.store.summary()['tasks'].values()),4)
 
+    def test_current_counts_follow_science_and_include_control_tasks(self):
+        peer,tab=self.peer()
+        first=self.task();assigned=self.store.claim(peer,tab)
+        self.store.complete(first,peer,tab,assigned['attempt'],{'state':'complete'})
+        self.assertEqual(self.store.peer_summary(peer)['current_submitted'],1)
+        self.store.set_meta('active-science',identity('science-2'))
+        self.assertEqual(self.store.summary()['current_completed_contributions'],0)
+        self.assertEqual(self.store.recent_results(peer),[])
+        self.assertEqual([row['id'] for row in self.store.recent_results(peer,historical=True)],[first])
+        second=self.task(science=identity('science-2'),stage='control-measure')
+        assigned=self.store.claim(peer,tab)
+        self.store.complete(second,peer,tab,assigned['attempt'],{'state':'complete'})
+        self.assertEqual(self.store.peer_summary(peer)['submitted'],2)
+        self.assertEqual(self.store.peer_summary(peer)['current_submitted'],1)
+        self.assertEqual(self.store.summary()['current_completed_contributions'],1)
+        self.assertEqual([row['id'] for row in self.store.recent_results(peer)],[second])
+
     def test_restart_checkpoint_late_upload_and_idempotent_credit(self):
         task = self.task()
         peer,instance = self.peer()

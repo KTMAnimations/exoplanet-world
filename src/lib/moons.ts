@@ -40,7 +40,7 @@ export type MoonResult = { id: string; stage: string; result: { measurement?: { 
   science: string; inputs: string[]; execution?: { elapsed_seconds: number; resumed: boolean } } };
 export type MoonDetail = { target: MoonTarget; tasks: { id: string; stage: string; state: string; error?: string; attempts: number }[]; results: MoonResult[]; interpretation: string;
   historical?: boolean; previous_runs?: { id: string; stage: string; completed_at: number }[] };
-export type MoonsSummary = { targets: number; tasks: Record<string, number>; contributors_online: number; completed_contributions: number;
+export type MoonsSummary = { targets: number; tasks: Record<string, number>; contributors_online: number; completed_contributions: number; current_completed_contributions?: number;
   storage: { limit_bytes: number; stored_bytes: number; reserved_bytes: number; protected_bytes: number; expires_after_seconds: number };
   catalogue: { checked_at: number } | null; error?: { message: string } | null };
 

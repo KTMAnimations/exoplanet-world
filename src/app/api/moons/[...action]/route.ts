@@ -30,7 +30,7 @@ async function proxy(request: Request, context: { params: Promise<{ action: stri
       if (!moonsRateLimit(address, secret, true)) return Response.json({ error: "Too many new sessions. Retry later." }, { status: 429, headers: moonsHeaders });
       peer = verifyMoonsToken(moonsToken(secret), secret)!;
     }
-    if (!peer) return Response.json(action.join("/") === "status" ? { peer: { submitted: 0, active: false }, assignments: [], poll_seconds: 10 } : { error: "Start contribution to request work." }, { status: action.join("/") === "status" ? 200 : 401, headers: moonsHeaders });
+    if (!peer) return Response.json(action.join("/") === "status" ? { peer: { submitted: 0, current_submitted: 0, active: false }, recent: [], previous: [], assignments: [], poll_seconds: 10 } : { error: "Start contribution to request work." }, { status: action.join("/") === "status" ? 200 : 401, headers: moonsHeaders });
     if (!moonsRateLimit(peer, secret)) return Response.json({ error: "Retry shortly." }, { status: 429, headers: moonsHeaders });
     const forwarded = await forwardMoons(request, action, peer, body);
     if (action.join("/") === "poll" && forwarded.ok) {

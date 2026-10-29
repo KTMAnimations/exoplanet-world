@@ -6,11 +6,11 @@ export type MoonsAssignment = { id: string; attempt: string; expires: number; me
   checkpoint: { revision: number; data: Record<string, unknown> } | null };
 export type MoonsCompleted = { id: string; target: string; name: string; stage: string; completed_at: number; sector: number | null; outcome: string | null };
 type Phase = "idle" | "loading" | "waiting" | "downloading" | "working" | "publishing" | "pausing" | "reconnecting" | "another-tab" | "error" | "update-required";
-export type MoonsContribution = { phase: Phase; wanted: boolean; submitted: number; message: string; progress: number | null;
+export type MoonsContribution = { phase: Phase; wanted: boolean; submitted: number; currentSubmitted: number | null; previous: MoonsCompleted[]; message: string; progress: number | null;
   target: string | null; targetId: string | null; stage: string | null; count: { completed: number; total: number; unit: string } | null; recent: MoonsCompleted[]; download: { received: number; total: number } | null; capacity: MoonsCapacity };
-type Reply = { recent?: MoonsCompleted[]; peer: { submitted: number; active: boolean }; assignment?: MoonsAssignment | null; science?: string;
+type Reply = { recent?: MoonsCompleted[]; previous?: MoonsCompleted[]; peer: { submitted: number; current_submitted?: number; active: boolean }; assignment?: MoonsAssignment | null; science?: string;
   assignments?: { id: string; attempt: string }[] };
-export const initialMoonsContribution: MoonsContribution = { phase: "idle", wanted: false, submitted: 0,
+export const initialMoonsContribution: MoonsContribution = { phase: "idle", wanted: false, submitted: 0, currentSubmitted: null, previous: [],
   message: "Ready", progress: null, target: null, targetId: null, stage: null, count: null, recent: [], download: null,
   capacity: { memory_bytes: 512 * 1024 ** 2, input_bytes: 64 * 1024 ** 2, slots: 1, joint_fits: false } };
 
@@ -74,7 +74,12 @@ export class MoonsContributor {
     return value;
   }
   async status() {
-    try { const value = await this.request("status"); this.update({ submitted: Math.max(this.state.submitted, value.peer.submitted), recent: value.recent ?? this.state.recent }); } catch {}
+    try { this.updateCounts(await this.request("status")); } catch {}
+  }
+  private updateCounts(value: Reply) {
+    // A reset or science update can reduce the current count; lifetime credit remains separate.
+    this.update({ submitted: value.peer.submitted, currentSubmitted: value.peer.current_submitted ?? null,
+      recent: value.peer.current_submitted === undefined ? [] : value.recent ?? [], previous: value.previous ?? [] });
   }
   private release() { this.releaseBudget?.(); this.releaseBudget = null; }
   private stopWorker() { this.worker?.terminate(); this.worker = null; this.science = null; this.busy = false; }
@@ -164,7 +169,7 @@ export class MoonsContributor {
         takeover: this.takeover, work: this.assignment ? [{ id: this.assignment.id, attempt: this.assignment.attempt, progress: this.state.progress ?? 0 }] : [] });
       if (!this.wanted || generation !== this.generation) return;
       this.started = true; this.takeover = false;
-      this.update({ submitted: Math.max(this.state.submitted, value.peer.submitted), recent: value.recent ?? this.state.recent });
+      this.updateCounts(value);
       if (value.assignment && !this.assignment) {
         this.assignment = value.assignment; this.checkpointRevision = value.assignment.checkpoint?.revision ?? 0;
         this.update({ target: value.assignment.specification.configuration.target.name, targetId: value.assignment.specification.target, stage: value.assignment.specification.stage,
