@@ -61,7 +61,7 @@ function CaseGuide<Example extends { id: string }, Data extends { cases: Record<
     if (!playing || examples.length < 2) return;
     const timer = window.setInterval(() => {
       if (!document.hidden) setShown(value => (value + 1) % examples.length);
-    }, 4000);
+    }, 2000);
     return () => window.clearInterval(timer);
   }, [playing, examples.length, chosen, shown]);
   return <section className={guide.guide} aria-label="What to look for">
