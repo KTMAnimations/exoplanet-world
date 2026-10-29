@@ -57,8 +57,12 @@ class LiverpoolTests(unittest.TestCase):
     def test_public_final_imaging_only(self):
         url = "/archive/scratch/1234/PL19A22/Pub/h_e_20190125_44_1_1_1.fits.gz"
         self.assertTrue(liverpool.public_url(url)[0].startswith(liverpool.SOURCE))
+        for host in ("telescope.ljmu.ac.uk", "telescope.livjm.ac.uk"):
+            self.assertEqual(liverpool.public_url("https://" + host + url)[0], "https://" + host + url)
         for bad in [url.replace("Pub", "Priv"), url.replace("_1.fits", "_9.fits"), url.replace("_1.fits", "_0.fits"),
-                    url.replace("h_e", "v_e"), "https://evil.test" + url, "//evil.test" + url, url + "?redirect=x", url + "#x"]:
+                    url.replace("h_e", "v_e"), "https://evil.test" + url, "//evil.test" + url, url + "?redirect=x", url + "#x",
+                    "https://telescope.ljmu.ac.uk.evil.test" + url, "https://telescope.ljmu.ac.uk:8000" + url,
+                    "http://telescope.ljmu.ac.uk" + url, "https://user@telescope.ljmu.ac.uk" + url]:
             with self.subTest(url=bad), self.assertRaises(ValueError):
                 liverpool.public_url(bad)
 
@@ -109,6 +113,11 @@ class LiverpoolTests(unittest.TestCase):
     def test_archive_storage_outage_has_a_specific_provider_error(self):
         html = 'Failed to create user directory: /data/archive/scratch/123<BR>No space left on device (28, ENOSPC)'
         with self.assertRaisesRegex(liverpool.ArchiveUnavailable, "Liverpool's archive is out of temporary storage"):
+            liverpool.parse_listing(html, SEARCH)
+
+    def test_archive_permission_failure_identifies_download_preparation(self):
+        html = 'Failed to create user directory: /data/archive/scratch/123<BR>Permission denied (13, EACCES)'
+        with self.assertRaisesRegex(liverpool.ArchiveUnavailable, "could not prepare download links"):
             liverpool.parse_listing(html, SEARCH)
 
     def test_filter_site_equipment_and_exposure_midpoint(self):
@@ -177,6 +186,7 @@ class LiverpoolTests(unittest.TestCase):
             rows, capped = liverpool.Archive().scan("IO:O", "2019-01-25", "2019-01-26", targets=["WASP-12", "WASP12"])
             self.assertEqual(len(rows), 12)
             self.assertFalse(capped)
+            self.assertEqual(post.call_args.args[0], "https://telescope.ljmu.ac.uk/cgi-bin/lt_search")
             self.assertEqual(post.call_args.kwargs["data"]["targname"], "WASP-12|WASP12")
         for aliases in ([], ["WASP-12|anything"], ["https://example.test"], ["WASP-12"] * 65):
             with self.subTest(aliases=aliases), self.assertRaises(ValueError):

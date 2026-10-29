@@ -21,8 +21,11 @@ from astropy.io import fits
 
 from .executions import check_cancelled
 
-SOURCE = "https://telescope.livjm.ac.uk"
-SEARCH = SOURCE + "/archive/cgi-bin/lt_search"
+# Use the observatory's public entry point. The old /archive/cgi-bin endpoint
+# can remain reachable while its scratch-directory permissions are broken.
+SOURCE = "https://telescope.ljmu.ac.uk"
+SEARCH = SOURCE + "/cgi-bin/lt_search"
+PUBLIC_HOSTS = {"telescope.ljmu.ac.uk", "telescope.livjm.ac.uk"}
 MANIFEST = "liverpool-source.json"
 NAME = re.compile(r"[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?")
 MAX_FRAMES = 10_000
@@ -49,7 +52,7 @@ def public_url(url):
     absolute = urljoin(SOURCE, url)
     parsed = urlparse(absolute)
     match = re.fullmatch(r"/archive/scratch/[0-9]+/([A-Za-z0-9_-]+)/Pub/([^/]+)", parsed.path)
-    if (parsed.scheme != "https" or parsed.netloc != "telescope.livjm.ac.uk" or parsed.query or parsed.fragment
+    if (parsed.scheme != "https" or parsed.netloc not in PUBLIC_HOSTS or parsed.query or parsed.fragment
             or not match or not NAME.fullmatch(match[2])):
         raise ValueError("Liverpool returned an invalid public image link.")
     return absolute, match[1], match[2]
@@ -83,6 +86,8 @@ class Results(HTMLParser):
 
 
 def parse_listing(html, search, *, limit=MAX_FRAMES):
+    if "Failed to create user directory" in html and ("Permission denied" in html or "EACCES" in html):
+        raise ArchiveUnavailable("Liverpool could not prepare download links. Try again later.")
     if "No space left on device" in html or "ENOSPC" in html:
         raise ArchiveUnavailable("Liverpool's archive is out of temporary storage. Try again later.")
     count = re.search(r"Search returned\s+(\d+)\s+frames", html, re.I)

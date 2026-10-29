@@ -9,7 +9,7 @@ import re
 from threading import Event, Lock, Thread
 import time
 
-from .liverpool import ArchiveUnavailable, archive, query
+from .liverpool import ArchiveUnavailable, SEARCH, archive, query
 from .liverpool_metadata import listing_filter_error
 from .lco_host_catalog import archive_host, archive_target, catalog, source_names
 
@@ -97,6 +97,15 @@ class RecentTargets:
                 self.state = state
             for entry in seed_entries():
                 self.state["queries"].setdefault(search_key(entry["query"]), entry)
+            if self.state.get("archive_endpoint") != SEARCH:
+                # An outage on a retired endpoint must not delay recovery on
+                # the current one. Preserve discoveries, coverage and budget.
+                self.state.update(archive_endpoint=SEARCH, retry_after=0, error=None)
+                items = [*self.state["queries"].values(),
+                         *(w for h in self.state["hosts"].values() for w in h["windows"])]
+                for item in items:
+                    if item.get("error"):
+                        item.update(retry_after=0, error=None)
             self.loaded = True
         hosts = catalog()[1]
         if hosts is not self.hosts:

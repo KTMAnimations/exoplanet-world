@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from app.liverpool import ArchiveUnavailable, parse_listing, group_runs
+from app.liverpool import ArchiveUnavailable, SEARCH as ARCHIVE_ENDPOINT, parse_listing, group_runs
 from app.liverpool_recent import RecentTargets, identity, public_run, search_key, initial_windows, host_names, DAILY_REQUESTS
 from app.lco_host_catalog import catalog
 from test_liverpool import listing, SEARCH
@@ -37,6 +37,7 @@ class LiverpoolIndexTests(unittest.TestCase):
         self.client = Mock()
         self.index = RecentTargets(self.path, self.client)
         self.index.loaded = True
+        self.index.state["archive_endpoint"] = ARCHIVE_ENDPOINT
         self.now = time.time()
         self.frames, _ = parse_listing(listing(), SEARCH)
         self.run = group_runs(self.frames, SEARCH)[0]
@@ -146,6 +147,23 @@ class LiverpoolIndexTests(unittest.TestCase):
         self.assertEqual(len(result["runs"]), 1)
         self.assertFalse(restarted.step(self.now + 1))
         self.client.scan.assert_not_called()
+
+    def test_endpoint_recovery_clears_only_old_outage_delays(self):
+        self.window()
+        self.pending(checked=self.now, runs=[public_run(self.run)])
+        self.index.state.update(archive_endpoint="https://telescope.livjm.ac.uk/archive/cgi-bin/lt_search",
+                                retry_after=self.now + 3600, error="Old endpoint unavailable", requests=[self.now - 1])
+        self.index.state["hosts"]["wasp12"]["windows"][0].update(retry_after=self.now + 3600, error="Old endpoint unavailable")
+        self.index._save()
+        restarted = RecentTargets(self.path, self.client)
+        result = restarted.listing(background=False)
+        self.assertIsNone(result["next_search_at"])
+        self.assertIsNone(result["unavailable_reason"])
+        self.assertEqual(len(result["runs"]), 1)
+        self.assertEqual(restarted.state["requests"], [self.now - 1])
+        self.assertEqual(restarted.state["queries"][search_key(SEARCH)]["checked"], self.now)
+        self.assertTrue(restarted.step(self.now))
+        self.client.scan.assert_called_once()
 
     def test_migration_retains_verified_rows_and_request_allowance(self):
         self.pending(checked=self.now, runs=[public_run(self.run)])

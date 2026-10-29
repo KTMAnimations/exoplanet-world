@@ -142,7 +142,7 @@ export function LiverpoolBrowser({ onImported }: { onImported: (job: JobRecord) 
         {listing.next_search_at && <p>Search resumes {new Date(listing.next_search_at * 1000).toLocaleString()}.</p>}
         {listing.catalogue_date && <p>NASA catalogue updated {listing.catalogue_date}.</p>}
       </div>}
-      <a href="https://telescope.livjm.ac.uk/cgi-bin/lt_search" target="_blank" rel="noreferrer">Open source archive <ArrowUpRight size={12} /></a>
+      <a href="https://telescope.ljmu.ac.uk/cgi-bin/lt_search" target="_blank" rel="noreferrer">Open source archive <ArrowUpRight size={12} /></a>
     </footer>
   </section>;
 }
