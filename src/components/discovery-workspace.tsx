@@ -60,9 +60,11 @@ function Workspace({ userId, accountLoading, onSignIn }: WorkspaceProps) {
     window.history.pushState(null, "", url);
   };
   return <div className={`product-page ${styles.page}`}>
-    <header className={`page-head ${styles.pageHead}`}><div><h1>Discover</h1></div><PrivateWorkspaceLock /></header>
+    <header className={`page-head ${styles.pageHead}`}><div><h1>Discover</h1></div><div className={styles.pageActions}>
+      {!discoveryId && !investigationId && source === "tess" && <DiscoveryContribute />}
+      <PrivateWorkspaceLock />
+    </div></header>
     {!discoveryId && <div className="record-tabs" aria-label="Discovery data source"><button className={source === "tess" ? "active" : ""} aria-pressed={source === "tess"} onClick={() => changeSource("tess")}>TESS</button><button className={source === "rubin" ? "active" : ""} aria-pressed={source === "rubin"} onClick={() => changeSource("rubin")}>Rubin</button></div>}
-    {!discoveryId && !investigationId && source === "tess" && <DiscoveryContribute />}
     <DiscoveryContent key={userId ?? "signed-out"} source={source} tessView={tessView} onTessView={changeTessView} discoveryId={discoveryId} investigationId={investigationId} userId={userId} accountLoading={accountLoading} onSignIn={onSignIn} />
   </div>;
 }

@@ -1,6 +1,6 @@
 .page { --discovery-accent: var(--green-dark); --discovery-muted: var(--muted); padding-top: 38px; padding-bottom: 70px; }
-.pageHead { margin-bottom: 18px; }
-.pageHead p { max-width: 620px; margin: 8px 0 0; color: #59636f; font-size: 13px; line-height: 1.6; }
+.pageHead { margin-bottom: 18px; align-items: flex-start; }
+.pageHead h1 { margin-top: 6px; }
 .surveyCard { margin: 0 0 14px; padding: 24px 28px; border: 1px solid var(--line); border-radius: 14px; background: white; }
 .surveyCardBody { display: flex; align-items: flex-start; gap: 28px; }
 .surveyCardBody > div:first-child { flex: 1; min-width: 0; }
@@ -179,28 +179,26 @@
 .computer > div { min-width: 0; overflow-wrap: anywhere; }
 .computer > button { flex-shrink: 0; }
 @media (max-width: 640px) { .computer, .computerHeading { align-items: flex-start; flex-direction: column; } }
-/* The public contribution desk stays independent of the private evidence desk. */
-.contribute { display: grid; grid-template-columns: minmax(0, 1fr) minmax(170px, auto); align-items: center; gap: 28px; padding: 18px 22px; background: #f1f7f3; border-top: 3px solid var(--discovery-accent); margin-bottom: 36px; }
-.contribute h2 { font-size: 18px; font-weight: 600; line-height: 1.2; letter-spacing: -.02em; margin: 0 0 4px; }
-.contributeActions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; margin-top: 12px; }
-.contributeActions > span { font-size: 11px; color: #52635a; }
-.contributeDetails { font-size: 11px; color: #52635a; line-height: 1.6; margin-top: 8px; max-width: 620px; }
-.contributeSession { align-self: stretch; display: flex; flex-direction: column; justify-content: center; border-left: 1px solid #cdded3; padding: 0 0 0 24px; }
-.sessionLabel { display: flex; align-items: center; gap: 9px; font-size: 11px; color: #3c624d; }
-.sessionTotal { display: block; font-size: 30px; letter-spacing: -.04em; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1.1; margin-top: 4px; }
-.sessionUnit { font-size: 11px; color: #52635a; }
-.sessionMessage { font-size: 12px; line-height: 1.5; margin-top: 6px; }
-.sessionMessage:empty { display: none; }
-.sessionMessage[role=alert] { color: #9b3035; }
-.sessionChecks { display: grid; gap: 6px; font-size: 10px; color: #52635a; font-variant-numeric: tabular-nums; margin-top: 6px; }
-.sessionChecks :global(.run-meter) { margin-top: 0; }
+/* Contribution stays available independently of private result access. */
+.pageActions { display: flex; align-items: flex-start; justify-content: flex-end; gap: 12px; min-width: 0; max-width: 100%; }
+.pageActions > :global(button) { flex-shrink: 0; }
+.contributionControl { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; min-width: 0; max-width: 360px; }
+.contributionActions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px 12px; }
+.pageActions .contributionActions :global(button) { min-height: 42px; font-size: 13px; padding: 0 16px; }
+.contributionCount { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.contributionMessage { display: flex; align-items: flex-start; gap: 6px; color: var(--muted); font-size: 12px; line-height: 1.5; margin: 0; }
+.contributionMessage span { min-width: 0; overflow-wrap: anywhere; }
+.contributionMessage svg { flex-shrink: 0; margin-top: 2px; }
+.contributionMessage[role=alert] { color: var(--red); }
+.contributionChecks { display: grid; gap: 4px; width: 100%; color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; text-align: right; }
+.contributionChecks :global(.run-meter) { margin: 0; }
 .workspaceHeading { display: flex; justify-content: space-between; align-items: center; gap: 24px; margin-bottom: 26px; }
 .workspaceHeading h2 { font-size: 25px; letter-spacing: -.035em; margin: 9px 0; font-weight: 550; }
 .workspaceHeading button { flex-shrink: 0; }
 .resultsHeading h3 { font-size: 17px; margin: 0; font-weight: 550; }
 @media(max-width: 760px) {
-  .contribute { grid-template-columns: 1fr; padding: 16px; gap: 14px; margin-bottom: 28px; }
-  .contributeSession { border-left: 0; border-top: 1px solid #cdded3; padding: 12px 0 0; }
+  .pageHead { flex-wrap: wrap; align-items: flex-start; gap: 14px; }
+  .pageActions { margin-left: auto; }
   .workspaceHeading { align-items: flex-start; }
   .workspaceHeading button { padding: 10px; font-size: 11px; }
 }
