@@ -189,7 +189,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     '@/components/finder-chart': child('FinderChart'), '@/components/finder-chart.module.css': { default: {} }, './observation-settings.module.css': { default: {} },
     '@/lib/fits-display': { pixelsForFrame: () => {} },
     '@/lib/execution-context': { ExecutionContext: { value:execution }, ObservationLoadingContext: { value: "" }, useObservationFetch: () => globals.fetch, useObservationActivity() {} },
-    '@/components/activity-elapsed': child('ActivityElapsed'),
+    '@/components/activity-elapsed': child('ActivityElapsed'), '@/components/keep-running': child('KeepRunningAction'),
   };
   const globals = {
     document: { body: {} },

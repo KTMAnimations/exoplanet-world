@@ -64,7 +64,17 @@ export function observationWindows(times: string[]): [number, number][] {
 export function matchTransitWindow(names: string[], rows: TransitRow[], times: string[]): TransitWindowMatch {
   const observed = coverage(times);
   const result: TransitWindowMatch = { planet: null, reason: "Choose the observed planet; the timing data are incomplete.", candidates: [] };
-  if (!observed) { result.reason = "Choose the observed planet; reliable UTC frame times are unavailable."; return result; }
+  // EXOTIC can only fit a planet with a published transit.
+  const transiting = names.filter(name => !rows.some(row => row.pl_name === name) || rows.some(row => row.pl_name === name && row.tran_flag !== 0));
+  const onlyTransiting = names.length > 1 && transiting.length === 1 ? transiting[0] : null;
+  const selectOnlyTransiting = (detail = "") => {
+    result.planet = onlyTransiting;
+    result.reason = `Selected ${onlyTransiting}, the only planet in this system with a published transit.${detail}`;
+  };
+  if (!observed) {
+    if (onlyTransiting) selectOnlyTransiting(); else result.reason = "Choose the observed planet; reliable UTC frame times are unavailable.";
+    return result;
+  }
   const { points, windows } = observed;
   const start = windows[0][0], end = windows.at(-1)![1];
   for (const name of names) {
@@ -122,6 +132,7 @@ export function matchTransitWindow(names: string[], rows: TransitRow[], times: s
     result.candidates.push(candidate);
   }
   const matches = result.candidates.filter(candidate => candidate.status === "overlap");
+  const possible = result.candidates.filter(candidate => candidate.status !== "outside");
   if (names.length > 1 && matches.length === 1) {
     const chosen = matches[0], others = result.candidates.filter(candidate => candidate !== chosen);
     const unknown = others.filter(candidate => !candidate.windows).map(candidate => candidate.name);
@@ -132,6 +143,11 @@ export function matchTransitWindow(names: string[], rows: TransitRow[], times: s
       result.planet = chosen.name;
       result.reason = `Selected ${result.planet}: the only planet certain to transit during these frames, allowing for published timing uncertainty.`;
     }
+  } else if (onlyTransiting) selectOnlyTransiting(possible.length ? "" : " Its predicted transits fall outside these frames.");
+  // Every other planet's transit is ruled out, so only this one can dip.
+  else if (names.length > 1 && possible.length === 1) {
+    result.planet = possible[0].name;
+    result.reason = `Selected ${result.planet}: the only planet that may transit during these frames.`;
   } else if (result.candidates.every(candidate => candidate.status === "outside")) result.reason = "No catalogued transit lines up with these frames. Review the target and observing date.";
   else if (matches.length > 1) result.reason = "More than one planet’s predicted transit overlaps these frames. Choose the intended planet.";
   else if (!matches.length && result.candidates.every(candidate => candidate.windows)) result.reason = "Choose the observed planet; no predicted transit is certain to fall within these frames.";

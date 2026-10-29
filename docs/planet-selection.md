@@ -46,15 +46,18 @@ allowance (the possible window). The planet is in transit throughout half the
 duration minus those terms (the certain window). A planet overlaps the frames
 when at least three frame times fall in a certain window, so a partial transit
 counts even when the frames miss its midpoint. A padded overlap at an edge is
-insufficient to auto-select. The observing span is bounded to 31 days and
+not a certain transit. The observing span is bounded to 31 days and
 candidate/cycle counts are bounded.
 
-Selection occurs only when exactly one planet overlaps, every competing planet
+A planet is selected when exactly one planet overlaps, every competing planet
 has a complete, usable prediction, and no competing possible window meets the
-chosen planet's. Both matching, neither matching, missing predictions,
-conflicting predictions, possibly coinciding dips and ambiguous coverage keep the
-manual planet picker available with a reason. Unavailable catalogs also fall back
-to manual selection. The catalog response is cached for one hour; observation
+chosen planet's. Otherwise a planet is selected by elimination: the only planet
+in the system with a published transit (EXOTIC cannot fit the others), or the
+only planet whose transit is not ruled out for these frames. The reason says so,
+including when the selected planet's predicted transits fall outside the frames.
+Both matching, missing or conflicting predictions for more than one planet,
+possibly coinciding dips and ambiguous coverage keep the manual planet picker
+available with a reason. Unavailable catalogs also fall back to manual selection. The catalog response is cached for one hour; observation
 timestamps and responses are not cached publicly.
 
 ## Other planets in the frames

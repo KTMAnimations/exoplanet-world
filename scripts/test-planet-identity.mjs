@@ -183,19 +183,24 @@ test('both, neither and incomplete competing ephemerides remain manual selection
 test('BJD and HJD on any time scale are compared like BJD_TDB, but plain JD is not',()=>{
   const c=timingRow('System c',observingEpoch+1);
   for(const system of ['BJD','BJD-UTC','BJD/TDB','HJD','HJD-UTC','UTC-BJD']) assert.equal(matchTransitWindow(['System b','System c'],[{...timingRow('System b'),pl_tsystemref:system},c],frameTimes).planet,'System b',system);
-  assert.equal(matchTransitWindow(['System b','System c'],[{...timingRow('System b'),pl_tsystemref:'JD'},c],frameTimes).planet,null);
+  const jd=matchTransitWindow(['System b','System c'],[{...timingRow('System b'),pl_tsystemref:'JD'},c],frameTimes);
+  assert.deepEqual([jd.candidates[0].status,jd.candidates[0].windows],['uncertain',null]);
 });
 
-test('propagated uncertainty, conflicting papers and padded-only overlaps cannot choose a planet',()=>{
-  const c=timingRow('System c',observingEpoch+1);
+test('propagated uncertainty, conflicting papers and padded-only overlaps are never certain transits',()=>{
+  const c=timingRow('System c',observingEpoch+1),unbounded={...timingRow('System c'),pl_tranmiderr1:0,pl_tranmiderr2:0};
   const old={...timingRow('System b',observingEpoch-40000),pl_orbpererr1:0.0001,pl_orbpererr2:-0.0001};
-  assert.equal(matchTransitWindow(['System b','System c'],[old,c],frameTimes).planet,null);
-  const conflicting=[timingRow('System b'),timingRow('System b',observingEpoch+1),c];
-  assert.equal(matchTransitWindow(['System b','System c'],conflicting,frameTimes).planet,null);
+  assert.deepEqual(matchTransitWindow(['System b','System c'],[old,c],frameTimes).candidates[0].windows,null);
+  const conflicting=matchTransitWindow(['System b','System c'],[timingRow('System b'),timingRow('System b',observingEpoch+1),c],frameTimes);
+  assert.equal(conflicting.candidates[0].status,'uncertain');assert.match(conflicting.candidates[0].reason,/disagree/);
   // Frames end at 06:00. A 2-hour transit centred at 06:50 might start before
   // then, given the clock allowance, but no frame is certainly in transit.
-  const edge=matchTransitWindow(['System b','System c'],[timingRow('System b',observingEpoch+2/24+50/1440),c],frameTimes);
-  assert.equal(edge.planet,null);assert.equal(edge.candidates[0].status,'uncertain');assert.equal(edge.candidates[0].windows.length,1);
+  const b=timingRow('System b',observingEpoch+2/24+50/1440);
+  const edge=matchTransitWindow(['System b','System c'],[b,c],frameTimes);
+  assert.equal(edge.candidates[0].status,'uncertain');assert.equal(edge.candidates[0].windows.length,1);
+  // Selected only because c's transit is ruled out.
+  assert.equal(edge.planet,'System b');assert.equal(edge.reason,'Selected System b: the only planet that may transit during these frames.');
+  for(const rows of [[old,unbounded],[b,unbounded],[b,timingRow('System c',observingEpoch+2/24+50/1440)]]) assert.equal(matchTransitWindow(['System b','System c'],rows,frameTimes).planet,null);
 });
 
 test('frames certainly inside a transit select its planet even when they miss the midpoint',()=>{
@@ -204,7 +209,7 @@ test('frames certainly inside a transit select its planet even when they miss th
   assert.equal(partial.planet,'System b');assert.match(partial.reason,/only planet certain to transit/);
   // Two frames are not enough to identify it.
   const grazing=matchTransitWindow(['System b','System c'],[timingRow('System b',observingEpoch+2/24+36/1440),timingRow('System c',observingEpoch+1)],frameTimes);
-  assert.equal(grazing.planet,null);assert.equal(grazing.candidates[0].status,'uncertain');
+  assert.equal(grazing.candidates[0].status,'uncertain');assert.match(grazing.reason,/only planet that may transit/);
 });
 
 test('TOI-4600 b is selected for its real LCO egress, using NASA rows labelled BJD',()=>{
@@ -219,6 +224,16 @@ test('TOI-4600 b is selected for its real LCO egress, using NASA rows labelled B
   const siblings=siblingTransits(answer,'TOI-4600 b',times.map((time,i)=>({path:`frame-${i}`,time})));
   assert.deepEqual(siblings,{frames:{},coincident:[],unknown:[],separable:true});
   assert.equal(siblingSummary(siblings,'TOI-4600 b',[]),'');
+});
+
+test('55 Cnc e, its only planet with a published transit, is selected for real LCO frames that miss the transit',()=>{
+  const fixture=JSON.parse(readFileSync(new URL('./fixtures/55-cnc-transit-window.json',import.meta.url),'utf8'));
+  const names=['55 Cnc b','55 Cnc c','55 Cnc d','55 Cnc e','55 Cnc f'],times=fixture.times.map(time=>`${time}Z`);
+  const answer=matchTransitWindow(names,fixture.rows,times);
+  assert.equal(answer.planet,'55 Cnc e');
+  assert.equal(answer.reason,'Selected 55 Cnc e, the only planet in this system with a published transit. Its predicted transits fall outside these frames.');
+  assert.ok(answer.candidates.every(c=>c.status==='outside'));
+  assert.equal(matchTransitWindow(names,fixture.rows,[]).planet,'55 Cnc e');
 });
 
 test('another planet’s separate dip is cut, while a coinciding or unbounded one is only reported',()=>{
