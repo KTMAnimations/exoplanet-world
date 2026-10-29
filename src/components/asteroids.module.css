@@ -72,3 +72,13 @@
 .searchCounts { color: var(--muted); font-size: .75rem; line-height: 1.6; }
 .empty { display: grid; justify-items: start; gap: .6rem; padding: .75rem 0; font-size: .85rem; color: var(--muted); }
 .empty p { margin: 0 0 .5rem; }
+.history { margin: .3rem 0 1rem; font-size: .8rem; }
+.history > summary { cursor: pointer; width: fit-content; padding: .55rem 0; color: var(--green-dark); }
+.history section { margin: .8rem 0; }
+.history h2 { font-size: .78rem; font-weight: 600; margin: .8rem 0 .3rem; }
+.historyRow { display: flex; align-items: baseline; flex-wrap: wrap; gap: .4rem 1rem; padding: .55rem 0; border-bottom: 1px solid var(--line); }
+.historyRow > span { color: var(--muted); font-size: .75rem; }
+.historyRow > button { text-align: left; font-variant-numeric: tabular-nums; }
+.historyRow > details { margin-left: auto; color: var(--muted); font-size: .72rem; }
+.historyRow summary { cursor: pointer; }
+.historyRow p { line-height: 1.5; }

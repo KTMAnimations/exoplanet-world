@@ -13,8 +13,8 @@ const subscribe = (update: () => void) => {
   return () => media.removeEventListener("change", update);
 };
 
-export function AsteroidFieldPreview({ preview, busy, canAnalyze, onAnalyze, onNext }: {
-  preview: FieldPreview; busy: boolean; canAnalyze: boolean; onAnalyze: () => void; onNext?: () => void;
+export function AsteroidFieldPreview({ preview, busy, canAnalyze, onAnalyze, onNext, onBack }: {
+  preview: FieldPreview; busy: boolean; canAnalyze: boolean; onAnalyze: () => void; onNext?: () => void; onBack?: () => void;
 }) {
   const [frame, setFrame] = useState(0), [play, setPlay] = useState<boolean | null>(null);
   const [loaded, setLoaded] = useState<Set<number>>(() => new Set());
@@ -31,9 +31,10 @@ export function AsteroidFieldPreview({ preview, busy, canAnalyze, onAnalyze, onN
   }, [playing, frames.length]);
   const step = (delta: number) => { setPlay(false); setFrame(value => (value + frames.length + delta) % Math.max(frames.length, 1)); };
   return <section className={styles.fieldPreview} aria-label="Archive field preview" data-packet={preview.packetId}>
-    <div className={styles.previewHeading}><span>{preview.complete ? "Field" : "Unchecked field"} · {preview.search.date}</span>
-      <div>{!preview.complete && <button className="primary-button" disabled={!canAnalyze || failed} onClick={onAnalyze}>Check motion</button>}
-        {onNext && <button className="secondary-button" disabled={busy} onClick={onNext}>Next field <ArrowRight size={15} /></button>}</div>
+    <div className={styles.previewHeading}><span>{preview.historical ? "Saved field" : preview.complete ? "Field" : "Field preview"} · {preview.search.date}</span>
+      <div>{!preview.complete && !preview.historical && <button className="primary-button" disabled={!canAnalyze || failed} onClick={onAnalyze} title="Detect and circle candidates before classifying">Find candidates</button>}
+        {onNext && <button className="secondary-button" disabled={busy} onClick={onNext} title="Move on without recording a classification">{preview.complete ? "Next field" : "Skip field"} <ArrowRight size={15} /></button>}
+        {onBack && <button className="secondary-button" onClick={onBack}>Back to current</button>}</div>
     </div>
     <div className={styles.image} tabIndex={0} role="group" aria-label="Field images. Space to play or pause; arrow keys change frames." onKeyDown={event => {
       if (event.target !== event.currentTarget || !frames.length) return;

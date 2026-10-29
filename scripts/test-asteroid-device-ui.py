@@ -46,8 +46,8 @@ async def main():
   preview=page.get_by_role('region',name='Archive field preview')
   await preview.locator('img:visible').first.wait_for()
   first_frame_seconds=time.monotonic()-started
-  await page.get_by_role('button',name='Check motion',exact=True).wait_for(state='visible')
-  await page.wait_for_function("[...document.querySelectorAll('button')].some(b=>b.textContent==='Check motion'&&!b.disabled)")
+  await page.get_by_role('button',name='Find candidates',exact=True).wait_for(state='visible')
+  await page.wait_for_function("[...document.querySelectorAll('button')].some(b=>b.textContent==='Find candidates'&&!b.disabled)")
   assert len(source_gets)==len(f['packet']['rows']) and all(int(path.rsplit('/',1)[1])%2==0 for path in source_gets)
   assert not known_gets and not saves and not science_downloads
   first=await preview.locator('img:visible').first.get_attribute('alt');await page.wait_for_timeout(800)
@@ -59,15 +59,15 @@ async def main():
   await page.screenshot(path=str(a.output/'preview-mobile.png'),full_page=True)
   # Next keeps a viewed field separate from completed scientific searches.
   previous_packet=await preview.get_attribute('data-packet')
-  await page.get_by_role('button',name='Next field',exact=True).click()
+  await page.get_by_role('button',name='Skip field',exact=True).click()
   await page.wait_for_function("id=>document.querySelector('[aria-label=\"Archive field preview\"]')?.dataset.packet!==id",arg=previous_packet)
-  await page.wait_for_function("[...document.querySelectorAll('button')].some(b=>b.textContent==='Check motion'&&!b.disabled)")
+  await page.wait_for_function("[...document.querySelectorAll('button')].some(b=>b.textContent==='Find candidates'&&!b.disabled)")
   response=await context.request.get(worker+'/jobs/'+job,headers=headers);viewed=await response.json()
   assert viewed['survey']['cursor']==1 and viewed['survey']['searched']==0 and viewed['survey']['skipped']==1
   assert len(source_gets)==len(f['packet']['rows'])  # The same real pixels in this navigation control use the device cache.
   assert not known_gets and not saves
   await page.set_viewport_size({'width':1440,'height':1100})
-  await page.get_by_role('button',name='Check motion',exact=True).click()
+  await page.get_by_role('button',name='Find candidates',exact=True).click()
   await page.wait_for_function("()=>document.body.textContent.includes('No unmatched candidates.')||[...document.querySelectorAll('[role=alert]')].some(e=>e.textContent.trim())",timeout=600000)
   alerts=[text for text in await page.get_by_role('alert').all_text_contents() if text.strip()]
   if alerts:

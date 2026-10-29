@@ -87,6 +87,16 @@ def router(manager, authorize):
     def jobs(owner: UUID):
         return {"items": manager.jobs(str(owner))}
 
+    @api.get('/history')
+    def history(owner: UUID):
+        from .history import history as load_history
+        return call(lambda: load_history(manager, str(owner)))
+
+    @api.get('/jobs/{job}/device/{identity}/packet')
+    def saved_packet(owner: UUID, job: UUID, identity: str):
+        from .device import packet
+        return call(lambda: packet(manager.directory(str(owner), str(job)), identity))
+
     @api.post("/jobs")
     def create(owner: UUID, request: Create):
         return call(lambda: manager.create(str(owner), request.dataset, search=request.search.model_dump() if request.search else None, survey=bool(request.survey), execution='browser' if request.survey else request.execution))

@@ -130,7 +130,6 @@ def asset(path, identity, slot):
 
 def source(manager, path, identity, slot):
     work = packet(path,identity)
-    if work.get('shared_claim'): manager.shared.validate(path, work['shared_claim'])
     if not 0 <= slot < len(work['files']): raise ArchiveError('Source image not found')
     if not work.get('lazy_sources'):
         asset(path,identity,slot)
@@ -143,6 +142,7 @@ def source(manager, path, identity, slot):
         if saved:
             asset(path,identity,slot)
             return saved
+        if work.get('shared_claim'): manager.shared.validate(path, work['shared_claim'])
         current = read_json(path/'device-work.json',{})
         if current.get('id') != identity or current.get('superseded'):
             raise ArchiveError('This field is no longer selected')

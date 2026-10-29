@@ -4,17 +4,17 @@ import {build} from 'esbuild';
 const compiled=await build({entryPoints:['src/lib/asteroid-pixels.ts'],bundle:true,write:false,format:'esm',platform:'browser'});
 const {AsteroidPixels}=await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`);
 const tick=()=>new Promise(r=>setImmediate(r));
-function harness(followup=false){
+function harness(followup=false,options={}){
  const calls=[],workers=[],states=[],updates=[],previews=[];let releases=0,watch;
  const packet={id:'packet',rows:[{obs_id:'a'}],search:{date:'2024-03-04',ra:150,dec:3},target:{kind:followup?'followup':'survey',...(followup?{track:'track'}:{})}};
  const job={id:'job',state:'ready',device_work:packet,result:{tracks:followup?[{id:'track',followup:{state:'ready'}}]:[]}};
  const queue=new AsteroidPixels(s=>states.push(s),j=>updates.push(j),{
   preview:p=>previews.push(p),
   api:async(path,method,body)=>{calls.push({path,method,body});if(path.includes('/tracks/')&&body?.action==='load'){packet.target.track=path.split('/')[3];job.result.tracks=[{id:packet.target.track,followup:{state:'ready'}}];}return job;},
-  bootstrap:async()=>'/worker.js',claim:async()=>()=>{releases++;},watch:fn=>{watch=fn;return()=>{};},
-  worker:()=>{const w={postMessage(v){this.input=v;},terminate(){this.stopped=true;},reply(event,extra={}){this.onmessage({data:{id:'packet',event,...extra}});}};workers.push(w);return w;}
+  bootstrap:async()=>'/worker.js',claim:async()=>()=>{releases++;},claimPreview:async()=>()=>{releases++;},watch:fn=>{watch=fn;return()=>{};},
+  worker:()=>{const w={postMessage(v){this.input=v;},terminate(){this.stopped=true;},reply(event,extra={}){this.onmessage({data:{id:'packet',event,...extra}});}};workers.push(w);return w;},...options
  });
- return{queue,calls,workers,states,updates,previews,get releases(){return releases;},busy:v=>watch(v)};
+ return{queue,calls,workers,states,updates,previews,get releases(){return releases;},busy:v=>watch?.(v)};
 }
 test('no analysis until requested; only completed device output is uploaded once',async()=>{
  const h=harness();await tick();assert.equal(h.calls.length,0);
@@ -46,8 +46,8 @@ test('next field stops the preview and records a viewed field without a negative
 });
 test('closing or foreground work terminates analysis without uploading partial results',async()=>{
  for(const foreground of [false,true]){
-  const h=harness();const running=h.queue.run('job');await tick();if(foreground)h.busy(true);else h.queue.stop();await running;
-  assert.equal(h.workers[0].stopped,true);assert.equal(h.calls.filter(c=>c.path.endsWith('/result')).length,0);assert.equal(h.releases,1);
+  const h=harness();const running=h.queue.run('job');await tick();h.workers[0].reply('preview-ready');await tick();h.queue.analyze();await tick();if(foreground)h.busy(true);else h.queue.stop();await running;
+  assert.equal(h.workers[0].stopped,true);assert.equal(h.calls.filter(c=>c.path.endsWith('/result')).length,0);assert.equal(h.releases,2);
  }
 });
 test('failed device analysis retains field for retry and exposes the real error',async()=>{
@@ -89,4 +89,39 @@ test('shared or completed follow-up does not repeat another device’s work',asy
   const queue=new AsteroidPixels(s=>states.push(s),()=>{}, {api:async()=>job,bootstrap:async()=>{throw Error('Unexpected science download');}});
   await queue.run('job','candidate');assert.equal(states.at(-1).error,undefined);
  }
+});
+
+test('image previews run while heavy analysis is occupied, but Find candidates waits',async()=>{
+ let attempted=0;
+ const h=harness(false,{claim:async()=>{attempted++;return null;}});
+ const running=h.queue.open('job');await tick();
+ assert.equal(h.workers.length,1);assert.equal(attempted,0);
+ h.busy(true);assert.equal(h.workers[0].stopped,undefined);
+ h.workers[0].reply('frame',{frame:{index:0,png:'real-test-frame'}});
+ h.workers[0].reply('preview-ready');await tick();
+ assert.equal(h.states.at(-1).previewReady,true);assert.equal(h.releases,1);
+ h.queue.analyze();await tick();
+ assert.equal(attempted,1);assert.equal(h.states.at(-1).message,'Waiting for other local analysis…');
+ assert.equal(h.workers[0].input.mode,'preview');assert.equal(h.calls.filter(c=>c.path.endsWith('/result')).length,0);
+ h.queue.stop();await running;assert.equal(h.workers[0].stopped,true);
+});
+test('another active preview queues safely and Stop cancels without a worker or result',async()=>{
+ const h=harness(false,{claimPreview:async()=>null});
+ const running=h.queue.open('job');await tick();
+ assert.equal(h.states.at(-1).message,'Waiting for another image viewer…');assert.equal(h.workers.length,0);
+ h.queue.dispose();await running;assert.equal(h.calls.filter(c=>c.path.endsWith('/result')).length,0);
+});
+test('history only previews cached packet images without claiming or saving scientific work',async()=>{
+ const calls=[],states=[],previews=[];let worker;
+ const packet={id:'past',rows:[{}],files:[],search:{date:'2024-03-04'},target:{kind:'survey',index:0}};
+ const queue=new AsteroidPixels(s=>states.push(s),()=>{}, {
+  api:async(path,method)=>{calls.push({path,method});return path.endsWith('/packet')?packet:{id:'job',state:'ready'};},
+  claim:async()=>{throw Error('History claimed heavy science');},claimPreview:async()=>()=>{},bootstrap:async()=>'/worker.js',preview:p=>previews.push(p),
+  worker:()=>worker={postMessage(){},terminate(){this.stopped=true;}}
+ });
+ const viewing=queue.view('job','past');await tick();
+ worker.onmessage({data:{id:'past',event:'frame',frame:{index:0,png:'fixture'}}});worker.onmessage({data:{id:'past',event:'preview-ready'}});
+ await viewing;queue.analyze();await tick();
+ assert.equal(previews.at(-1).historical,true);assert.equal(previews.at(-1).complete,true);
+ assert.equal(worker.stopped,true);assert.ok(calls.every(c=>c.method==='GET'));assert.equal(states.at(-1).busy,false);
 });

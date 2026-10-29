@@ -59,11 +59,11 @@ a time and autoplay as they become available. The viewer needs neither masks,
 source detection nor catalog queries. The server publishes metadata before
 downloading the sequence, then retrieves requested science files lazily.
 
-**Check motion** separately loads quality masks and the source detector. It applies
+**Find candidates** separately loads quality masks and the source detector. It applies
 the unchanged WCS/mask, stationary-star, motion and catalog gates before exposing
 a candidate for classification. Catalog requests run with concurrency two. The
-raw viewer is labeled **Unchecked field**; it may contain known objects or artifacts.
-It is not a new-object classification. **Next field** records a viewed, unanalysed
+raw viewer is labeled **Field preview**; it may contain known objects or artifacts.
+It is not a new-object classification. **Skip field** records a viewed, unanalysed
 field separately from successful searches and unavailable fields. No negative
 detection or completeness claim is inferred from skipping the analysis. No pixel
 analysis starts just by opening the tab. Loading another field advances the saved
@@ -93,17 +93,32 @@ Their real image frames exist before candidates appear. For classification, the
 browser preloads every candidate frame before autoplay and enables decisions, then
 advances after a successful attributed save. Back and Undo preserve review history.
 The page opens directly to image controls and selects the default survey queue.
+A compact History control lists previous fields and attributed classifications.
+Saved field images reopen without advancing the queue, downloading missing source
+bytes or running detection. Classification history reopens the actual candidate
+with its position circle enabled and supports revision and Undo. Circles mark
+measured candidates; unanalysed field previews do not invent target positions.
+The contention/history browser regression is
+`scripts/test-asteroid-preview-busy-browser.py`, with isolated cached DECam data
+prepared by `scripts/prepare-asteroid-preview-fixture.py` and the loopback fixture
+worker. It holds both the observation busy signal and heavy-science lock while
+checking first images, autoplay, read-only field replay, circles, attributed
+classification revisions and Undo. Its classification control uses a known
+object solely for UI testing; it is never added to the live discovery queue.
 Saved search and coordinate controls are omitted from the main interface. Empty
 searches have an action, not a 0/0 viewer.
 
 FITS cutouts remain losslessly compressed and checksum verified; small PNGs serve
 the UI. Restart checkpoints avoid downloading or counting a completed field twice.
 The browser reuses the pinned NumPy/SciPy/Astropy runtime already shipped for
-photometry. The Photutils-containing bundle is deferred until Check motion. Public source images use a checksum-verified device cache capped at 32 files /
+photometry. The Photutils-containing bundle is deferred until Find candidates. Public source images use a checksum-verified device cache capped at 32 files /
 160 MiB, so retries can reuse downloaded FITS. Input transfer is capped at 160 MiB per field;
 a single computation runs at a time and yields to foreground observation work.
-An idle preview releases the computation lock; its full-resolution source pixels
-remain in that worker for Check motion. Closing the workspace releases them.
+Image previews have a separate browser-wide slot, so an active observation or
+background scientific calculation cannot block the first images. At most one
+preview is prepared at a time. Find candidates still waits for the heavy-science
+slot and yields to foreground observations. An idle preview releases its slot; its full-resolution source pixels
+remain in that worker for Find candidates. Closing the workspace releases them.
 The per-search 2 GiB server evidence limit and free-disk guard remain in force. Reaching
 that limit stops ingestion without deleting evidence. This is a bounded archive
 search, not an unlimited real-time survey. Rubin ingestion is not added by this

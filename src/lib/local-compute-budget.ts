@@ -1,4 +1,4 @@
-/** One background scientific worker per browser; foreground observations win. */
+/** Heavy science yields to observations; interactive image viewing has its own bounded slot. */
 type Message = { id: string; busy: boolean; until: number };
 const claims = new Map<string, number>();
 const listeners = new Set<(busy: boolean) => void>();
@@ -37,9 +37,17 @@ export async function claimBackgroundComputation(): Promise<(() => void) | null>
   if (typeof window === "undefined") return () => {};
   initialize();
   if (current()) return null;
+  return claimLock("exoplanet-background-science-v1");
+}
+/** Loading real image previews must not wait for an entire observation reduction. */
+export function claimImagePreview(): Promise<(() => void) | null> {
+  return claimLock("exoplanet-image-preview-v1");
+}
+async function claimLock(name: string): Promise<(() => void) | null> {
+  if (typeof window === "undefined") return () => {};
   if (!navigator.locks) return () => {};
   return new Promise(resolve => {
-    void navigator.locks.request("exoplanet-background-science-v1", { mode: "exclusive", ifAvailable: true }, async lock => {
+    void navigator.locks.request(name, { mode: "exclusive", ifAvailable: true }, async lock => {
       if (!lock) { resolve(null); return; }
       await new Promise<void>(release => resolve(release));
     }).catch(() => resolve(null));
