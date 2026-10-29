@@ -25,16 +25,27 @@ export async function GET(request: Request) {
   try {
     const user = await requireDiscovery("Liverpool");
     const params = new URL(request.url).searchParams;
-    const listingRequest = params.size ? browseLiverpool(liverpoolQuery(Object.fromEntries(params))) : browseRecentLiverpool();
+    const checks = params.get("checks") === "1" && params.size === 1;
+    if (!params.size) {
+      const [listing, bad] = await Promise.all([browseRecentLiverpool(), badArchiveDatasets(user.id)]);
+      return NextResponse.json({ ...listing, runs: listing.runs.map(run => {
+        const { files: _files, science_files: _names, ...visible } = run;
+        void _files; void _names;
+        return { ...visible, badData: isBadArchiveDataset(run, bad) };
+      }) }, { headers });
+    }
+    const listingRequest = checks ? browseRecentLiverpool() : browseLiverpool(liverpoolQuery(Object.fromEntries(params)));
     const [listing, history, bad, submissions] = await Promise.all([listingRequest, archiveImportHistory(user.id), badArchiveDatasets(user.id),
       aavsoObservations(user.observerCode).catch(() => null)]);
-    return NextResponse.json({ ...listing, runs: listing.runs.map(run => {
+    const runs = listing.runs.map(run => {
       const { files: _files, science_files: _names, ...visible } = run;
       void _files; void _names;
       const owned = history.get(archiveDatasetKey(run)) ?? [];
       const receipts = new Set(owned.map(item => item.receiptId).filter(Boolean));
-      return { ...visible, history: owned, submissions: submissions?.filter(item => receipts.has(item.id)) ?? [], badData: isBadArchiveDataset(run, bad) };
-    }) }, { headers });
+      const status = { id: run.id, history: owned, submissions: submissions?.filter(item => receipts.has(item.id)) ?? [] };
+      return checks ? status : { ...visible, ...status, badData: isBadArchiveDataset(run, bad) };
+    });
+    return NextResponse.json(checks ? { runs, submissionCheckError: submissions === null ? "Could not check AAVSO submissions." : null } : { ...listing, runs }, { headers });
   } catch (error) { return failure(error, "Could not search Liverpool. Try again."); }
 }
 

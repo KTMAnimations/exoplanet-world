@@ -17,6 +17,8 @@ export function LiverpoolBrowser({ onImported }: { onImported: (job: JobRecord) 
   const [limit, setLimit] = useState(50);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [checkingSubmissions, setCheckingSubmissions] = useState(false);
+  const [submissionError, setSubmissionError] = useState("");
   const [confirmation, setConfirmation] = useState<LiverpoolRun | null>(null);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
@@ -29,7 +31,21 @@ export function LiverpoolBrowser({ onImported }: { onImported: (job: JobRecord) 
         const response = await fetch("/api/liverpool", { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]) });
         if ([401, 403].includes(response.status)) window.dispatchEvent(new Event("discovery-locked"));
         const result = await readApiResponse<LiverpoolListing>(response, "Could not load Liverpool observations.");
-        if (!abort.signal.aborted) { setListing(result); setError(""); }
+        if (!abort.signal.aborted) { setListing(result); setError(""); setCheckingSubmissions(true); setSubmissionError(""); }
+        try {
+          const check = await fetch("/api/liverpool?checks=1", { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(50_000)]) });
+          if ([401, 403].includes(check.status)) window.dispatchEvent(new Event("discovery-locked"));
+          const checked = await readApiResponse<{ runs: Pick<LiverpoolRun, "id" | "history" | "submissions">[]; submissionCheckError?: string | null }>(check, "Could not check AAVSO submissions.");
+          if (!abort.signal.aborted) {
+            const statuses = new Map(checked.runs.map(run => [run.id, run]));
+            setListing(previous => previous && { ...previous, runs: previous.runs.map(run => ({ ...run, ...statuses.get(run.id) })) });
+            setSubmissionError(checked.submissionCheckError ?? "");
+          }
+        } catch (error) {
+          if (!abort.signal.aborted) setSubmissionError(apiErrorMessage(error, "Could not check AAVSO submissions."));
+        } finally {
+          if (!abort.signal.aborted) setCheckingSubmissions(false);
+        }
       } catch (error) {
         if (!abort.signal.aborted) setError(apiErrorMessage(error, "Could not refresh Liverpool observations. Try again."));
       } finally {
@@ -42,7 +58,7 @@ export function LiverpoolBrowser({ onImported }: { onImported: (job: JobRecord) 
   function changeMode() {
     controller.current?.abort();
     setMode(previous => previous === "recent" ? "manual" : "recent");
-    setListing(null); setError(""); setConfirmation(null); setLimit(50);
+    setListing(null); setError(""); setConfirmation(null); setLimit(50); setSubmissionError(""); setCheckingSubmissions(false);
   }
   async function find() {
     if (busy) return;
@@ -109,6 +125,8 @@ export function LiverpoolBrowser({ onImported }: { onImported: (job: JobRecord) 
     {confirmation && <div role="alert"><p>This dataset is already in your workspace. Import again?</p><button className="secondary-button" disabled={Boolean(busy)} onClick={() => setConfirmation(null)}>Cancel</button> <button className="primary-button" disabled={Boolean(busy)} onClick={() => void importRun(confirmation, true)}>Import again</button></div>}
     {mode === "recent" && !listing && !error && <p role="status"><LoaderCircle className="spin" size={16} /> Loading observations…</p>}
     {mode === "recent" && listing && <p className="archive-browser__empty" role="status">{runs.length.toLocaleString()} cached {runs.length === 1 ? "observation" : "observations"}{listing.updating ? " · Updating index…" : ""}</p>}
+    {mode === "recent" && checkingSubmissions && <p className="archive-browser__empty" role="status">Checking submissions…</p>}
+    {submissionError && <p className="form-error" role="status">{submissionError}</p>}
     {listing?.unavailable_reason && <p role="status">{listing.unavailable_reason}</p>}
     {listing?.truncated && <p role="status">Too many frames to verify this night. Import is unavailable.</p>}
     <ul className="archive-runs" aria-label="Liverpool observations">{runs.slice(0, limit).map(run => <li className={run.badData ? "archive-run--flagged" : undefined} key={run.id}>

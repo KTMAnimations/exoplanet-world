@@ -33,7 +33,7 @@ function routes({ access = true, sameOrigin = true, active = false, truncated = 
   const exports = {};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/app/api/liverpool/route.ts", import.meta.url), "utf8"),
     { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports, require: key => mocks[key], Response, URL, Set, console });
-  return { calls, flag: body => exports.PUT(new Request("https://example.test/api/liverpool", { method: "PUT", body: JSON.stringify(body) })), get: (recent = false) => exports.GET(new Request("https://example.test/api/liverpool" + (recent ? "" : "?" + new URLSearchParams(search)))),
+  return { calls, flag: body => exports.PUT(new Request("https://example.test/api/liverpool", { method: "PUT", body: JSON.stringify(body) })), get: (recent = false) => exports.GET(new Request("https://example.test/api/liverpool" + (recent === "checks" ? "?checks=1" : recent ? "" : "?" + new URLSearchParams(search)))),
     post: (body = { runId: run.id, query: search }) => exports.POST(new Request("https://example.test/api/liverpool", { method: "POST", body: JSON.stringify(body) })) };
 }
 
@@ -115,5 +115,18 @@ test("Cached Liverpool listing loads without a target, retains exact import quer
   assert.equal(result.body.runs[0].files, undefined);
   assert.equal(result.body.runs[0].science_files, undefined);
   assert.equal(r.calls.some(c => c.recent), true);
-  assert.equal(r.calls.some(c => c.browse || c.worker), false);
+  assert.equal(r.calls.some(c => c.browse || c.worker || c.observer || c.history), false);
+});
+
+
+test("Liverpool checks submission receipts separately from the cached list", async () => {
+  const r = routes({ history: [{ id: "mine", receiptId: "42" }], submissions: [{ id: "42" }, { id: "43" }] });
+  const result = await r.get("checks");
+  assert.deepEqual(result.body.runs[0].submissions, [{ id: "42" }]);
+  assert.equal(result.body.runs[0].target, undefined);
+  assert.equal(result.body.runs[0].files, undefined);
+  assert.equal(result.body.submissionCheckError, null);
+  const locked = routes({ access: false });
+  assert.equal((await locked.get("checks")).status, 403);
+  assert.deepEqual(locked.calls, [{ gate: "Liverpool" }]);
 });
