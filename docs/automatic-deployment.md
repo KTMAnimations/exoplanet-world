@@ -23,7 +23,7 @@ also stay in Git and are excluded from releases; they are not runtime inputs.
 They also omit service test programs and `scripts/test-*`; run these checks
 from the Git checkout before release. Runtime sources, build scripts and the
 instrument inventory fixtures used by the release audit remain. Other worker test
-fixtures and offline asteroid benchmark scripts remain in Git and are omitted
+fixtures and offline benchmark scripts remain in Git and are omitted
 from the production package.
 The Oracle application remains native systemd/PostgreSQL. Python 3.11 service
 environments remain shared by requirements hash. No privileged receiver updates
