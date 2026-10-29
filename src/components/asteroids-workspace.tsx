@@ -39,7 +39,6 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const selection = useRef(selected);
   useEffect(() => { selection.current = selected; }, [selected]);
   const [job, setJob] = useState<AsteroidJob | null>(null);
-  const [field, setField] = useState({ date: "", ra: "", dec: "" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [orbits, setOrbits] = useState<LocalOrbit[]>([]);
@@ -67,10 +66,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
       if (review.decision === "keep" && job?.execution === "browser" && track?.followup?.state !== "ready") void pixelQueue.current?.run(job.id, id);
     }).catch(() => {});
   };
-  const chooser = useRef<HTMLDetailsElement>(null);
   const mounted = useRef(true);
-  // Migrate the old one-field default once; later explicit selections persist.
-  const selectionKey = `asteroids-selected-v2-${userId}`;
   const updating = !job || job.id !== selected || ["queued", "running"].includes(job.state)
     || !!job.result?.tracks.some(track => ["queued", "loading"].includes(track.images.state) || ["queued", "running"].includes(track.followup?.state ?? ""));
   const load = useCallback(async () => {
@@ -86,14 +82,9 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
       }
       if (!mounted.current) return;
       setLoaded(true); setJobs(searches);
-      let previous = "";
-      try { previous = sessionStorage.getItem(selectionKey) ?? ""; } catch { /* Storage may be disabled. */ }
-      setSelected(value => started?.id || value || searches.find(item => item.id === previous)?.id || searches.find(item => item.survey)?.id || searches[0]?.id || ""); setError("");
+      setSelected(value => started?.id || value || searches.find(item => item.survey && item.execution === "browser")?.id || ""); setError("");
     } catch (error) { if (mounted.current) setError(apiErrorMessage(error, "Could not load the archive list")); }
-  }, [selectionKey]);
-  useEffect(() => {
-    if (selected) { try { sessionStorage.setItem(selectionKey, selected); } catch { /* Review remains usable without storage. */ } }
-  }, [selected, selectionKey]);
+  }, []);
   useEffect(() => { mounted.current = true; const timer = window.setTimeout(() => void load(), 0); return () => { mounted.current = false; window.clearTimeout(timer); }; }, [load]);
   useEffect(() => {
     if (!selected) return;
@@ -115,27 +106,13 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     const next = await api<AsteroidJob>(`jobs/${selected}`);
     if (mounted.current && selection.current === next.id) setJob(next);
   };
-  const create = async () => {
-    pixelQueue.current?.stop(); setPreview(null);
-    setBusy(true); setError("");
-    try { const next = await api<AsteroidJob>("jobs", "POST", { execution: "browser", search: { date: field.date, ra: Number(field.ra), dec: Number(field.dec) } }); setJob(next); setSelected(next.id); if (chooser.current) chooser.current.open = false; await load(); }
-    catch (error) { setError(apiErrorMessage(error, "Could not load this sequence")); }
-    finally { setBusy(false); }
-  };
   const action = async (action: "retry" | "cancel" | "continue" | "skip") => {
     setBusy(true);
     try { setJob(await api<AsteroidJob>(`jobs/${selected}`, "POST", { action })); setError(""); }
     catch (error) { setError(apiErrorMessage(error, "Could not update this sequence")); }
     finally { setBusy(false); }
   };
-  const remove = async () => {
-    setBusy(true);
-    try { await api(`jobs/${selected}`, "DELETE"); orbitQueue.current?.removeJob(selected); setSelected(""); setJob(null); await load(); }
-    catch (error) { setError(apiErrorMessage(error, "Could not remove this sequence")); }
-    finally { setBusy(false); }
-  };
   const readyJob = job?.id === selected && job.mode === "images" ? job : null;
-  const label = (item: AsteroidJob) => item.survey ? "Archive fields" : `${item.search?.date} · ${item.search?.ra}°, ${item.search?.dec}°`;
   const hasCandidates = !!readyJob?.result?.tracks.some(t => t.catalog_status === "unmatched");
   const shownPreview = preview?.jobId === selected && (!preview.complete || !hasCandidates) ? preview : null;
   const more = () => {
@@ -157,16 +134,6 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
 
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button></p>}
     {!loaded && !error && <p role="status"><LoaderCircle size={16} className="spin" /> Loading…</p>}
-    {loaded && <details ref={chooser} className={styles.sequence} open={!selected || undefined}><summary>{readyJob ? label(readyJob) : "Search images"}</summary>
-    {jobs.length > 0 && <label className={styles.saved}>Saved search<select aria-label="Saved sequence" value={selected} onChange={event => { pixelQueue.current?.stop(); setPreview(null); setSelected(event.target.value); setJob(null); }}>{jobs.map(item => <option key={item.id} value={item.id}>{label(item)}</option>)}</select></label>}
-      <form className={`${styles.choose} ${styles.fieldSearch}`} onSubmit={event => { event.preventDefault(); void create(); }}>
-        <label>UTC date<input required type="date" min="2012-01-01" value={field.date} onChange={event => setField({ ...field, date: event.target.value })} /></label>
-        <label>RA (°)<input required type="number" min="0" max="359.9999999" step="any" value={field.ra} onChange={event => setField({ ...field, ra: event.target.value })} /></label>
-        <label>Dec (°)<input required type="number" min="-75" max="75" step="any" value={field.dec} onChange={event => setField({ ...field, dec: event.target.value })} /></label>
-        <button className="primary-button" disabled={busy} type="submit">{busy ? <LoaderCircle size={16} className="spin" /> : <ArrowRight size={16} />} Search</button>
-      </form>
-      {readyJob && <button className={`text-button ${styles.remove}`} disabled={busy || ["queued", "running"].includes(readyJob.state)} onClick={() => void remove()}>Remove search</button>}
-    </details>}
     {selected && !readyJob && <p className={styles.wait} role="status"><LoaderCircle className="spin" size={18} /> Loading…</p>}
     {readyJob && readyJob.state !== "ready" && !pixelState.busy && <div className={hasCandidates ? styles.searchProgress : styles.wait} role="status">
       {["queued", "running"].includes(readyJob.state) && <LoaderCircle className="spin" size={22} />}<p>{readyJob.message}</p>

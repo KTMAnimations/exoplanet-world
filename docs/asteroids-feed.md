@@ -1,6 +1,6 @@
 # Asteroid discovery feed
 
-The tab keeps one persistent, account-scoped **Archive fields** queue, selected from
+The tab keeps one persistent, account-scoped queue, selected from
 ordinary public DECam exposure metadata in NOIRLab's archive. This replaces the
 old default of one manually chosen six-arcminute field. These are archival images,
 not necessarily recently taken or previously unexamined. Only a moving track with
@@ -54,8 +54,9 @@ previews appear earlier and never enter the candidate queue by themselves.
 Their real image frames exist before candidates appear. For classification, the
 browser preloads every candidate frame before autoplay and enables decisions, then
 advances after a successful attributed save. Back and Undo preserve review history.
-A changed session key migrates the old empty-field default once without preventing
-later custom-field selection. Empty searches have an action, not a 0/0 viewer.
+The page opens directly to image controls and selects the default survey queue.
+Saved search and coordinate controls are omitted from the main interface. Empty
+searches have an action, not a 0/0 viewer.
 
 FITS cutouts remain losslessly compressed and checksum verified; small PNGs serve
 the UI. Restart checkpoints avoid downloading or counting a completed field twice.
