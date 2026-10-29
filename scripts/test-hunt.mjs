@@ -13,7 +13,7 @@ const require = createRequire(import.meta.url);
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 
-function load() {
+function load(overrides = {}) {
   const exports = {};
   const classes = new Proxy({}, { get: (_, name) => String(name) });
   const mocks = {
@@ -26,6 +26,7 @@ function load() {
     "./field-guide": { FieldGuide: () => null, FieldGuideButton: () => null, useFieldGuide: () => [false, () => {}] },
     "./dip-plots": { DipPlots: () => React.createElement("div", null, "panels") },
   };
+  Object.assign(mocks, overrides);
   const source = ts.transpileModule(readFileSync(new URL("../src/components/hunt-review.tsx", import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   }).outputText;
@@ -101,7 +102,7 @@ test("the review screen states what was masked, the keys and the periods still p
   const ready = renderToStaticMarkup(React.createElement(DipReview, { ...base, dip: dip("a"), detail }));
   assert.match(ready, /S65/);
   assert.match(ready, /Masked: eclipses \(P = 14\.6086 d\)/);
-  assert.match(ready, /Light curves are kept only for the first six unflagged dips/);
+  assert.match(ready, /No saved close-up for this dip/);
   assert.match(ready, /Two dips 847\.4 d apart: 1 of 844 periods remain/);
   assert.match(ready, /Other dips on this star \(1\)/);
   const menu = renderToStaticMarkup(React.createElement(DipReview, { ...base, dismissing: true, dip: dip("a"), detail: null }));
@@ -131,4 +132,48 @@ test("a dip says what its star is and whether the dip itself is catalogued", () 
   assert.equal(hunt.dipKnownAs({ campaign: "systems", flags: [] }, detail), "Star: host of Kepler-1518 b, Kepler-1518 c · This dip: uncategorized; no catalog lists it");
   assert.equal(hunt.dipKnownAs({ campaign: "systems", flags: ["known-planet"] }, detail), "Star: host of Kepler-1518 b, Kepler-1518 c · This dip: a known planet's transit");
   assert.equal(hunt.dipKnownAs({ campaign: "binaries", flags: ["eclipse-phase"] }, { masked: [], binary: { period_days: 1.577227 } }), "Star: eclipsing binary (1.5772 d) · This dip: at the binary's eclipse timing");
+});
+
+
+test("close-up choices include this group chronologically, never unrelated dips", () => {
+  const original = { ...dip("a"), mid_btjd: 20, groups: [{ members: [10, 20, 30] }], others: [
+    { id: "unrelated", mid_btjd: 21 }, { id: "c", mid_btjd: 30 }, { id: "b", mid_btjd: 10 },
+  ] };
+  assert.deepEqual(hunt.dipCloseupChoices(original).map(d => d.id), ["b", "a", "c"]);
+  assert.deepEqual(hunt.dipCloseupChoices({ ...original, groups: [] }).map(d => d.id), ["a"]);
+});
+
+test("switching dips keeps plots tied to the selection and ignores a late response", async () => {
+  const state = [], effects = [];
+  let cursor = 0, effectCursor = 0;
+  const requests = [];
+  const hooks = { ...React,
+    useState(initial) { const index = cursor++; if (!(index in state)) state[index] = initial; return [state[index], value => { state[index] = typeof value === "function" ? value(state[index]) : value; }]; },
+    useEffect(run, dependencies) { const index = effectCursor++; const previous = effects[index]; if (!previous || dependencies.some((value, i) => value !== previous.dependencies[i])) { previous?.cleanup?.(); effects[index] = { dependencies, cleanup: run() }; } },
+  };
+  const { DipCloseups } = load({ react: hooks, "@/lib/discovery-client": {
+    discoveryApi: path => new Promise((resolve, reject) => requests.push({ path, resolve, reject })), discoveryErrorText: String,
+  } });
+  const group = { members: [10, 20, 30] };
+  const detail = { ...dip("a"), mid_btjd: 10, cutout: { dip: [[0, 1]] }, groups: [group], others: [{ id: "b", mid_btjd: 20 }, { id: "c", mid_btjd: 30 }] };
+  const walk = node => !node || typeof node !== "object" ? [] : [node, ...React.Children.toArray(node.props?.children).flatMap(walk)];
+  const render = () => { cursor = effectCursor = 0; return walk(DipCloseups({ detail })); };
+  const select = (nodes, id) => nodes.find(n => n.type === "select").props.onChange({ target: { value: id } });
+  const plot = nodes => nodes.find(n => n.type?.name === "DipPlots");
+  let nodes = render();
+  assert.equal(plot(nodes).props.detail.id, "a");
+  select(nodes, "b"); nodes = render();
+  assert.equal(plot(nodes), undefined);
+  assert.equal(requests[0].path, "hunt/dips/b");
+  select(nodes, "c"); nodes = render();
+  requests[0].resolve({ ...detail, id: "b" }); await Promise.resolve();
+  assert.equal(plot(render()), undefined, "late b must not appear while c is selected");
+  requests[1].resolve({ ...detail, id: "c", mid_btjd: 30 }); await Promise.resolve();
+  nodes = render(); assert.equal(plot(nodes).props.detail.id, "c");
+  assert.equal(plot(nodes).props.detail.groups, detail.groups, "combined group stays fixed");
+  select(nodes, "a"); nodes = render(); assert.equal(plot(nodes).props.detail.id, "a");
+  assert.equal(requests.length, 2, "the original close-up needs no new request");
+  select(nodes, "b"); render(); requests[2].resolve({ ...detail, id: "b", cutout: null }); await Promise.resolve();
+  nodes = render(); assert.equal(plot(nodes), undefined, "missing close-up must not reuse another dip");
+  assert.ok(nodes.some(n => typeof n.props?.children === "string" && n.props.children.includes("No saved close-up")));
 });

@@ -24,6 +24,13 @@ export type HuntDetail = HuntDip & {
   binary: { period_days: number } | null; groups: HuntGroup[];
   others: { id: string; mid_btjd: number; duration_hours: number; depth_ppm: number; snr: number; flags: string[]; category: number }[];
 };
+/** Only members of this reviewed group; unrelated dips remain separate decisions. */
+export function dipCloseupChoices(detail: HuntDetail) {
+  const members = detail.groups.flatMap(group => group.members);
+  return [detail, ...detail.others.filter(other => members.some(mid => Math.abs(mid - other.mid_btjd) < .01))]
+    .sort((a, b) => a.mid_btjd - b.mid_btjd);
+}
+
 /** What a dip's review panels draw. */
 export type HuntFigures = Pick<HuntDetail, "cutout" | "duration_hours" | "depth_ppm" | "sap_ratio" | "sector" | "mid_btjd"> & {
   groups: Pick<HuntGroup, "fold" | "best_period_days" | "members" | "duration_hours">[];

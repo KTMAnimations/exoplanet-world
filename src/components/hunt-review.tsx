@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowUpRight, Check, LoaderCircle, Play, Undo2 } from "lucid
 import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/discovery-client";
 import { secondLookDepth } from "@/lib/second-look";
 import { days, durationFit, utcTime } from "@/lib/toi-followup";
-import { dipKnownAs, dipName, huntFlags, huntKind, huntReasons, longDips, maskedText,
+import { dipCloseupChoices, dipKnownAs, dipName, huntFlags, huntKind, huntReasons, longDips, maskedText,
   type HuntCampaign, type HuntDetail, type HuntDip, type HuntGroup, type HuntStatus } from "@/lib/hunt";
 import { FieldGuide, FieldGuideButton, useFieldGuide } from "./field-guide";
 import { reviewParam, rememberReview } from "@/lib/review-url";
@@ -231,12 +231,41 @@ export function DipReview({ dip, detail, busy, dismissing, first, onDecide, onDi
     </div>
     {!detail ? <div className={local.placeholder} role="status"><LoaderCircle size={16} className="spin" /> Loading the light curve…</div>
       : "error" in detail ? <div className={local.placeholder} role="alert">Light curve unavailable: {detail.error}</div>
-      : !detail.cutout ? <div className={local.placeholder}>Light curves are kept only for the first six unflagged dips on a star.</div>
-      : <DipPlots detail={detail} />}
+      : <DipCloseups key={detail.id} detail={detail} />}
     {ready && ready.groups.map((group, index) => <GroupPeriods key={index} group={group} />)}
     {ready && ready.others.length > 0 && <details className={styles.methods}><summary>Other dips on this star ({ready.others.length})</summary>
       <ul className={followup.others}>{ready.others.map(other => <li key={other.id}>BTJD {other.mid_btjd.toFixed(3)} · {secondLookDepth(other.depth_ppm)} · {other.duration_hours} h · SNR {other.snr.toFixed(1)}{other.flags.length ? ` · ${flagText(other.flags)}` : ""}</li>)}</ul>
     </details>}
+  </>;
+}
+
+/** Browsing a group's evidence never changes the group being kept or dismissed. */
+export function DipCloseups({ detail }: { detail: HuntDetail }) {
+  const choices = dipCloseupChoices(detail);
+  const [selected, setSelected] = useState(detail.id);
+  const [loaded, setLoaded] = useState<Record<string, HuntDetail | { error: string }>>({});
+  const [attempt, setAttempt] = useState(0);
+  const cached = loaded[selected];
+  useEffect(() => {
+    if (selected === detail.id || cached) return;
+    let disposed = false;
+    api<HuntDetail>(`hunt/dips/${selected}`)
+      .then(result => { if (!disposed) setLoaded(previous => ({ ...previous, [selected]: result })); })
+      .catch(reason => { if (!disposed) setLoaded(previous => ({ ...previous, [selected]: { error: errorText(reason) } })); });
+    return () => { disposed = true; };
+  }, [selected, detail.id, cached, attempt]);
+  const index = choices.findIndex(choice => choice.id === selected);
+  const shown = selected === detail.id ? detail : cached;
+  return <>
+    {choices.length > 1 && <div className={local.dipSelector}>
+      <label>Displayed dip<select value={selected} onChange={event => setSelected(event.target.value)}>{choices.map((choice, i) => <option key={choice.id} value={choice.id}>{i + 1} of {choices.length} · BTJD {choice.mid_btjd.toFixed(3)}</option>)}</select></label>
+      <button className="secondary-button" disabled={index <= 0} onClick={() => setSelected(choices[index - 1].id)}>Previous dip</button>
+      <button className="secondary-button" disabled={index >= choices.length - 1} onClick={() => setSelected(choices[index + 1].id)}>Next dip</button>
+    </div>}
+    {!shown ? <div className={local.placeholder} role="status">Loading the selected dip…</div>
+      : "error" in shown ? <div className={local.placeholder} role="alert">Light curve unavailable: {shown.error} <button className="text-button" onClick={() => { setLoaded(previous => { const next = { ...previous }; delete next[selected]; return next; }); setAttempt(value => value + 1); }}>Retry</button></div>
+      : !shown.cutout ? <div className={local.placeholder}>No saved close-up for this dip. This search retained close-ups for only the first six unflagged dips on the star.</div>
+      : <DipPlots detail={{ ...shown, groups: detail.groups }} />}
   </>;
 }
 
