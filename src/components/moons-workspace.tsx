@@ -24,10 +24,10 @@ function useData<T>(path: string | null, interval = 15000) {
       try {
         const response = await fetch(path!, { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(20000)]) });
         const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error || "Could not refresh. Retry.");
+        if (!response.ok) throw Object.assign(new Error(payload.error || "Could not refresh. Retry."), { status: response.status });
         if (!closed) setRecord({ path, data: payload, error: "" });
       } catch (error) {
-        if (!closed) setRecord(previous => ({ path, data: previous.path === path ? previous.data : null, error: error instanceof Error ? error.message : "Connection unavailable." }));
+        if (!closed) setRecord(previous => ({ path, data: [404, 410].includes((error as { status?: number }).status ?? 0) ? null : previous.path === path ? previous.data : null, error: error instanceof Error ? error.message : "Connection unavailable." }));
       } finally { pending = false; }
     }
     void load(); const timer = setInterval(() => void load(), interval);
@@ -180,13 +180,14 @@ function Catalogue() {
       <label className={styles.search}><Search size={16} /><span className={styles.srOnly}>Search planets by name</span><input type="search" placeholder="Search planets" value={search} onChange={event => setSearch(event.target.value)} /></label>
 
     </div>
+    <details className={styles.provenance}><summary>Data requirements</summary><p>At least 10 distinct, unflagged transits; depth S/N ≥ 5; midpoint uncertainty ≤ 10% of transit duration. Stellar radius and planet mass must be available for orbital fits.</p></details>
     {view === "runs" ? <CompletedRuns key={query} search={query} /> : <>
     <ErrorNote error={page.error} retry={page.refresh} />
     {page.data?.targets.length ? <div className={styles.tableScroll}><table className={`${styles.table} ${styles.catalogueTable}`}><thead><tr><th>Planet</th><th>Orbital period</th><th>Coverage</th><th>Search status</th><th><span className={styles.srOnly}>Inspect</span></th></tr></thead><tbody>
       {page.data.targets.map(target => <tr key={target.id}><td><Link href={`/moons/${target.id}`}><strong>{target.name}</strong></Link><small>{[target.tic ? `TIC ${target.tic}` : "", target.kepid ? `KIC ${target.kepid}` : ""].filter(Boolean).join(" · ") || target.host}</small></td><td data-label="Orbit">{moonNumber(target.parameters.pl_orbper, 3)} days</td>
-        <td data-label="Coverage">{target.coverage.state === "pending" ? "Unchecked" : `${target.coverage.products?.length ?? target.coverage.sectors ?? 0} campaigns`}<small>{target.assessment.measured_sectors ? `${target.assessment.measured_sectors} measured` : target.coverage.state === "no-public-light-curves" ? "No public light curves" : ""}</small></td>
+        <td data-label="Coverage">{target.eligibility?.usable_transits ?? 0} usable transits<small>{target.coverage.products?.length ?? target.coverage.sectors ?? 0} campaigns</small></td>
         <td><span className={styles.status} data-signal={(target.assessment.score ?? 0) >= 10}>{moonStatus(target.assessment.state)}</span></td><td><Link className={styles.inspect} href={`/moons/${target.id}`} aria-label={`Inspect ${target.name}`}><ArrowRight size={17} /></Link></td></tr>)}
-    </tbody></table></div> : <div className={styles.empty}>{page.data ? page.data.total === 0 && query ? "No matching planets." : "Preparing catalogue…" : !page.error ? <><LoaderCircle size={18} className="spin" />Loading planets…</> : "Catalogue unavailable."}</div>}
+    </tbody></table></div> : <div className={styles.empty}>{page.data ? query ? "No matching planets with sufficient data." : "No planets have passed the data checks yet. Contribute to check available light curves." : !page.error ? <><LoaderCircle size={18} className="spin" />Loading planets…</> : "Catalogue unavailable."}</div>}
     {page.data && page.data.total > 30 && <div className={styles.pagination}><span>{offset + 1}–{Math.min(offset + 30, page.data.total)} of {page.data.total.toLocaleString()}</span><div><button aria-label="Previous planets" disabled={offset === 0} onClick={() => setOffset(value => Math.max(0, value - 30))}><ChevronLeft size={16} />Previous</button><button disabled={offset + 30 >= page.data.total} onClick={() => setOffset(value => value + 30)}>Next<ChevronRight size={16} /></button></div></div>}
     </>}
   </section>;
@@ -249,7 +250,7 @@ function TargetDetail({ id, run }: { id: string; run?: string }) {
   return <section className={styles.detail}>
     <Link href="/moons" className={styles.back}><ArrowLeft size={15} />Exomoons</Link>
     <ErrorNote error={detail.error} retry={detail.refresh} />
-    {!target ? <div className={styles.empty}>{detail.error ? "This planet is temporarily unavailable." : <><LoaderCircle className="spin" size={18} />Loading results…</>}</div> : <>
+    {!target ? <div className={styles.empty}>{detail.error ? "Results unavailable." : <><LoaderCircle className="spin" size={18} />Loading results…</>}</div> : <>
       <div className={styles.sectionHead}><div><span className={styles.eyebrow}>{[target.tic ? `TIC ${target.tic}` : "", target.kepid ? `KIC ${target.kepid}` : ""].filter(Boolean).join(" · ") || target.host}</span><h2 className={styles.planetName}>{target.name}</h2><p>{moonNumber(target.parameters.pl_orbper, 5)} day orbit · {target.coverage.products?.length ?? 0} observing campaigns</p></div><button className="secondary-button" onClick={download}><Download size={15} />Export evidence</button></div>
       {detail.data?.historical && <p className={styles.small}>Previous analysis · <Link href={`/moons/${id}`}>Open current results</Link></p>}
       {run && !selected && <p role="alert">Run unavailable.</p>}
@@ -306,7 +307,7 @@ export function MoonsWorkspace({ userId, onSignIn }: { userId?: string; onSignIn
     <header className={styles.pageHead}><div><h1>Exomoons</h1><p>TESS · Kepler</p></div><PrivateWorkspaceLock /></header>
     <Contribution userId={userId} onSignIn={onSignIn} />
     <ErrorNote error={survey.error} retry={survey.refresh} />
-    <div className={styles.surveyStats} aria-label="Live survey totals"><div><strong>{survey.data ? survey.data.targets.toLocaleString() : "—"}</strong><span>catalogued transiting planets</span></div><div><strong>{survey.data?.current_completed_contributions?.toLocaleString() ?? "—"}</strong><span>current tasks completed · everyone</span></div><div><strong>{survey.data ? survey.data.contributors_online.toLocaleString() : "—"}</strong><span>contributors active now</span></div><div><strong>{survey.data ? moonBytes(survey.data.storage.stored_bytes + survey.data.storage.reserved_bytes) : "—"}</strong><span>shared cache · {survey.data ? moonBytes(survey.data.storage.limit_bytes) : "bounded"} limit</span></div></div>
+    <div className={styles.surveyStats} aria-label="Live survey totals"><div><strong>{survey.data ? survey.data.targets.toLocaleString() : "—"}</strong><span>planets with usable data</span></div><div><strong>{survey.data?.current_completed_contributions?.toLocaleString() ?? "—"}</strong><span>current tasks completed · everyone</span></div><div><strong>{survey.data ? survey.data.contributors_online.toLocaleString() : "—"}</strong><span>contributors active now</span></div><div><strong>{survey.data ? moonBytes(survey.data.storage.stored_bytes + survey.data.storage.reserved_bytes) : "—"}</strong><span>shared cache · {survey.data ? moonBytes(survey.data.storage.limit_bytes) : "bounded"} limit</span></div></div>
     {target ? <TargetDetail key={`${target}:${run ?? "latest"}`} id={target} run={run} /> : <Catalogue />}
 
   </div>;

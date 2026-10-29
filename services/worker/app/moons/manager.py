@@ -11,6 +11,7 @@ from . import archive
 from .engine import science_identity,CAPABILITY,JOINT_CAPABILITY,VERSION
 from .calibration import selection_score,summarize,summarize_diagnostics,SELECTION
 from .plots import Plots
+from . import selection
 
 DEFAULT_BUDGET=8192
 FOLLOWUP_BUDGET=131072
@@ -75,8 +76,8 @@ class Manager:
                 rows=db.execute('SELECT id,payload FROM targets').fetchall()
             import json
             targets=[json.loads(row['payload']) for row in rows]
-            # All targets stay enrolled. Priority improves first useful work;
-            # checked_at then rotates the entire catalogue fairly over time.
+            # The archive inventory is internal. Only quality-screened targets
+            # enter the visible catalogue and orbital search.
             requested=self.store.get_meta('requested-targets',[])
             targets.sort(key=lambda target:(target['id'] not in requested,
                 target.get('coverage',{}).get('checked_at',0),
@@ -92,10 +93,11 @@ class Manager:
             # again or leaving otherwise ready targets idle for a full day.
             with self.store.connection() as db:
                 rebuild=db.execute('''SELECT p.id FROM targets p WHERE
-                    json_array_length(p.payload,'$.coverage.products')>0 AND NOT EXISTS(
-                      SELECT 1 FROM tasks t WHERE t.target=p.id AND t.stage='measure'
-                      AND json_extract(t.specification,'$.science')=?)
-                    ORDER BY p.name LIMIT 64''',(self.science,)).fetchall()
+                    json_array_length(p.payload,'$.coverage.products')>0
+                    AND (COALESCE(json_extract(p.payload,'$.eligibility.science'),'')!=?
+                      OR COALESCE(json_extract(p.payload,'$.eligibility.policy'),'')!=?
+                      OR COALESCE(json_extract(p.payload,'$.eligibility.parameter_sha256'),'')!=json_extract(p.payload,'$.parameter_sha256'))
+                    ORDER BY p.name LIMIT 64''',(self.science,selection.POLICY)).fetchall()
             for row in rebuild:self.reconcile(row['id'])
             # Work completion may have been accepted just before a restart.
             # Reconcile durable results, never re-run their computation here.
@@ -127,21 +129,13 @@ class Manager:
                 'scope':'Public TESS sectors and original Kepler quarters; no pixel extraction or usable-transit claim.'}
         coverage={**coverage,'checked_at':self.store.clock()}
         target=self.store.patch_target(identifier,coverage=coverage)
-        products=coverage.get('products',[])
-        if not products:
-            self.store.patch_target(identifier,assessment={'state':'data-needed','reason':coverage.get('reason','No public pipeline light curves are available for this catalogue identity.')})
-        else:
-            companions=[compact(t) for t in self.store.companions(identifier) if t['id']!=identifier]
-            companions.sort(key=lambda value:value['id'])
-            for item in product_manifest(products):
-                self._enqueue(target,'measure',{'target':compact(target),'companions':companions,'products':[item]},priority=20)
-            self.reconcile(identifier)
+        self.reconcile(identifier)
         requested=self.store.get_meta('requested-targets',[])
         if identifier in requested:self.store.set_meta('requested-targets',[value for value in requested if value!=identifier])
         return coverage
 
     def _enqueue(self,target,stage,config,*,depends=(),shard=0,priority=0,exclude_peer=None):
-        config={**config,'generation':self.store.generation(target['id'])}
+        config={**config,'generation':target.get('_generation') or self.store.generation(target['id'])}
         if config['generation']!='initial':priority+=50
         required=resources(config['products'])
         # Measurements establish actual normalized sizes. Keep these tiny
@@ -160,20 +154,37 @@ class Manager:
 
     def reconcile(self,identifier):
         """Idempotent task graph expansion from immutable accepted results."""
-        target=self.store.target(identifier);products=product_manifest(target.get('coverage',{}).get('products',[]))
-        if not products:return
+        target,generation=self.store.target(identifier,with_generation=True)
+        target={**target,'_generation':generation};products=product_manifest(target.get('coverage',{}).get('products',[]))
+        preliminary=selection.prescreen(target)
+        if preliminary['state']!='screening':
+            self._record_eligibility(target,preliminary)
+            self.store.patch_target(identifier,assessment={'state':'not-selected','reason':preliminary['reason'],
+                'science':self.science,'generation':generation})
+            return
         wanted={item['input'] for item in products}
         companions=[compact(t) for t in self.store.companions(identifier) if t['id']!=identifier]
         companions.sort(key=lambda value:value['id'])
         measurement_ids=[self._enqueue(target,'measure',{'target':compact(target),'companions':companions,'products':[item]},priority=20)
                          for item in products]
-        measurements=[self.store.task(task) for task in measurement_ids]
+        measurements=[self.store.task(task) for task in measurement_ids if task]
         complete=[row for row in measurements if row['state']=='complete']
         base_assessment={'measured_sectors':len(complete),'available_sectors':len(products),'science':self.science,
-                         'generation':self.store.generation(identifier)}
-        if {value for row in complete for value in row['specification']['inputs']}!=wanted:
-            self.store.patch_target(identifier,assessment={**base_assessment,'state':'measuring',
-                'reason':'Measuring individual transits as local computers contribute.'})
+                         'generation':generation}
+        finished={value for row in complete for value in row['specification']['inputs']}==wanted
+        signature=identity({'inputs':sorted(wanted),'completed':sorted(row['id'] for row in complete),
+                            'parameters':target.get('parameter_sha256'),'science':self.science,'policy':selection.POLICY,
+                            'generation':base_assessment['generation']})
+        eligibility=target.get('eligibility',{})
+        if eligibility.get('signature')!=signature:
+            eligibility=self._record_eligibility(target,{**selection.assess(target,
+                [self.store.result(row['id'])['measurement'] for row in complete],complete=finished),'signature':signature})
+        if not finished:
+            self.store.patch_target(identifier,assessment={**base_assessment,'state':'screening',
+                'reason':'Checking individual transit quality.'})
+            return
+        if eligibility.get('state')!='eligible':
+            self.store.patch_target(identifier,assessment={**base_assessment,'state':'not-selected','reason':eligibility['reason']})
             return
         complete.sort(key=lambda row:row['specification']['configuration']['products'][0]['product']['sequence_number'])
         parents=[row['id'] for row in complete]
@@ -257,6 +268,12 @@ class Manager:
                 try:self.cache.protect(item['input'])
                 except FileNotFoundError:pass
 
+    def _record_eligibility(self,target,value):
+        value={**value,'policy':selection.POLICY,'science':self.science,
+               'parameter_sha256':target.get('parameter_sha256'),'generation':target.get('_generation') or self.store.generation(target['id'])}
+        self.store.patch_target(target['id'],eligibility=value)
+        return value
+
     @staticmethod
     def _procedure(reference,result):
         return identity({'reference':reference,'science':result['science'],'budget':result['fit'].get('budget'),
@@ -296,9 +313,23 @@ class Manager:
                           shard=index,priority=7)
 
     def claim(self,peer,instance,*,maximum_task_memory=None):
-        assignment=self.store.claim(peer,instance,science=self.science,maximum_task_memory=maximum_task_memory)
-        if not assignment:self.wake.set()
-        return assignment
+        for _ in range(16):
+            assignment=self.store.claim(peer,instance,science=self.science,maximum_task_memory=maximum_task_memory)
+            if not assignment:self.wake.set();return None
+            spec=assignment['specification'];target=self.store.target(spec['target'])
+            if spec['stage']=='measure':
+                allowed=selection.prescreen(target)['state']=='screening'
+            else:
+                self.reconcile(spec['target']);target=self.store.target(spec['target'])
+                eligible=target.get('eligibility',{})
+                allowed=(eligible.get('state')=='eligible' and eligible.get('policy')==selection.POLICY
+                         and eligible.get('science')==self.science and eligible.get('generation')==self.store.generation(target['id']))
+            if allowed:return assignment
+            # Retire obsolete pre-policy work without ever running its fit.
+            with self.store.connection(write=True) as db:
+                db.execute('DELETE FROM leases WHERE task=?',(assignment['id'],))
+                db.execute("UPDATE tasks SET state='superseded' WHERE id=? AND state='leased'",(assignment['id'],))
+        self.wake.set();return None
 
     def context(self,task,peer,instance,attempt,parent):
         self.store.authorize(task,peer,instance,attempt)

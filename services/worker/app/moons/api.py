@@ -125,9 +125,9 @@ def router(manager,authorize):
 
     @api.get('/targets')
     def targets(search:str='',offset:int=0,limit:int=30,view:str='all'):
-        page=call(lambda:manager.store.targets(search=search,offset=offset,limit=limit,view=view))
+        page=call(lambda:manager.store.targets(search=search,offset=offset,limit=limit,view=view,qualified_only=True))
         return {'total':page['total'],'targets':[{name:target.get(name) for name in
-            ('id','name','host','tic','parameters','assessment')}|{'coverage':{
+            ('id','name','host','tic','kepid','parameters','assessment','eligibility')}|{'coverage':{
                 'state':target.get('coverage',{}).get('state'),
                 'sectors':len(target.get('coverage',{}).get('products',[])),
                 'reason':target.get('coverage',{}).get('reason')}} for target in page['targets']]}

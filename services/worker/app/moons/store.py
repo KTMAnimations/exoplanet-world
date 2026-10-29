@@ -17,6 +17,7 @@ import sqlite3
 import time
 from uuid import UUID, uuid4
 from .encoding import canonical as scientific_json
+from .selection import POLICY as SELECTION_POLICY
 
 LEASE_SECONDS = 180
 CHECKPOINT_BYTES = 512 * 1024
@@ -30,6 +31,13 @@ _CURRENT_RESULT = '''(COALESCE(json_extract(t.specification,'$.configuration.gen
     =COALESCE(json_extract(g.payload,'$'),'initial')
     AND json_extract(t.specification,'$.science')
     =COALESCE(json_extract(s.payload,'$'),json_extract(t.specification,'$.science')))'''
+_ELIGIBLE_TARGET = f'''(json_extract(p.payload,'$.eligibility.state')='eligible'
+    AND json_extract(p.payload,'$.eligibility.policy')='{SELECTION_POLICY}'
+    AND json_extract(p.payload,'$.eligibility.parameter_sha256')=json_extract(p.payload,'$.parameter_sha256')
+    AND json_extract(p.payload,'$.eligibility.generation')=COALESCE(
+      (SELECT json_extract(generation.payload,'$') FROM meta generation WHERE generation.key='run-generation:'||p.id),'initial')
+    AND json_extract(p.payload,'$.eligibility.science')=COALESCE(
+      (SELECT json_extract(active.payload,'$') FROM meta active WHERE active.key='active-science'),json_extract(p.payload,'$.eligibility.science')))'''
 
 
 class Conflict(ValueError):
@@ -161,9 +169,21 @@ class Store:
         values = [(key(t['id']), str(t['name']), str(t['host']), canonical(t, 256*1024), self.clock())
                   for t in targets]
         with self.connection(write=True) as db:
+            for index,row in enumerate(values):
+                current=db.execute("SELECT p.payload,g.payload AS generation FROM targets p LEFT JOIN meta g ON g.key='run-generation:'||p.id WHERE p.id=?",(row[0],)).fetchone()
+                if current:
+                    incoming=json.loads(row[3]);old=json.loads(current['payload'])
+                    generation=json.loads(current['generation']) if current['generation'] else 'initial'
+                    if incoming.get('assessment',{}).get('generation','initial')!=generation:
+                        incoming['assessment']=old.get('assessment',{})
+                        incoming.pop('eligibility',None)
+                        if old.get('eligibility'):incoming['eligibility']=old['eligibility']
+                        values[index]=(*row[:3],canonical(incoming,256*1024),row[4])
             db.executemany('INSERT OR REPLACE INTO targets VALUES(?,?,?,?,?)', values)
+            db.executemany("INSERT OR IGNORE INTO meta SELECT ?,payload FROM meta WHERE key='survey-generation'",
+                           [('run-generation:'+row[0],) for row in values])
 
-    def targets(self, *, search='', offset=0, limit=50, view='all'):
+    def targets(self, *, search='', offset=0, limit=50, view='all', qualified_only=False):
         if not 0 <= offset or not 1 <= limit <= 100:
             raise ValueError('Invalid catalogue page.')
         pattern = '%' + search[:100].replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
@@ -173,26 +193,28 @@ class Store:
                  'needs-data':"json_extract(payload,'$.assessment.state') IN ('data-needed','data-unusable','physical-priors-needed','insufficient-transits','larger-allocation-needed')"}
         if view not in filters:raise ValueError('Unknown catalogue view.')
         where="name LIKE ? ESCAPE '\\' AND ("+filters[view]+')'
+        if qualified_only:where+=' AND '+_ELIGIBLE_TARGET
         with self.connection() as db:
-            total = db.execute('SELECT COUNT(*) FROM targets WHERE '+where, (pattern,)).fetchone()[0]
-            rows = db.execute('SELECT payload FROM targets WHERE '+where+' ORDER BY name COLLATE NOCASE LIMIT ? OFFSET ?',
+            total = db.execute('SELECT COUNT(*) FROM targets p WHERE '+where, (pattern,)).fetchone()[0]
+            rows = db.execute('SELECT payload FROM targets p WHERE '+where+' ORDER BY name COLLATE NOCASE LIMIT ? OFFSET ?',
                               (pattern, limit, offset)).fetchall()
         return {'total': total, 'targets': [json.loads(row['payload']) for row in rows]}
 
-    def target(self, identifier):
+    def target(self, identifier, *, with_generation=False):
         with self.connection() as db:
-            row = db.execute('SELECT payload FROM targets WHERE id=?', (key(identifier),)).fetchone()
+            row = db.execute("SELECT p.payload,g.payload AS generation FROM targets p LEFT JOIN meta g ON g.key='run-generation:'||p.id WHERE p.id=?", (key(identifier),)).fetchone()
         if not row:
             raise KeyError(identifier)
-        return json.loads(row['payload'])
+        value=json.loads(row['payload'])
+        return (value,json.loads(row['generation']) if row['generation'] else 'initial') if with_generation else value
 
     def patch_target(self, identifier, **fields):
-        if any(name not in ('coverage','assessment') for name in fields):
+        if any(name not in ('coverage','assessment','eligibility') for name in fields):
             raise ValueError('Only survey coverage and assessment may be patched.')
         with self.connection(write=True) as db:
             row=db.execute('SELECT payload FROM targets WHERE id=?',(key(identifier),)).fetchone()
             if not row:raise KeyError(identifier)
-            assessment=fields.get('assessment',{})
+            assessment=fields.get('assessment',fields.get('eligibility',{}))
             if 'generation' in assessment:
                 generation=db.execute('SELECT payload FROM meta WHERE key=?',('run-generation:'+identifier,)).fetchone()
                 if assessment['generation']!=(json.loads(generation['payload']) if generation else 'initial'):
@@ -271,6 +293,44 @@ class Store:
 
     def generation(self, target):
         return self.get_meta('run-generation:'+key(target),'initial')
+
+    @staticmethod
+    def _reset_snapshot(db):
+        tables=('targets','tasks','results','peers','leases','checkpoints','dependencies','task_inputs','cache')
+        counts={table:db.execute('SELECT COUNT(*) FROM '+table).fetchone()[0] for table in tables}
+        # Membership and revisions matter, not just row counts.
+        digest=hashlib.sha256()
+        for table,columns in [('tasks','id,state,updated'),('results','task,digest'),('peers','id,submitted,sequence')]:
+            for row in db.execute('SELECT '+columns+' FROM '+table+' ORDER BY 1'):
+                digest.update(canonical(list(row)).encode())
+        return {'counts':counts,'revision':digest.hexdigest()}
+
+    def reset_snapshot(self):
+        with self.connection() as db:return self._reset_snapshot(db)
+
+    def reset_survey(self, *, reset_id, expected):
+        """Explicit operator reset: remove active work/credits after an external backup."""
+        reset_id=key(reset_id)
+        with self.connection(write=True) as db:
+            previous=db.execute('SELECT payload FROM meta WHERE key=?',('fresh-reset:'+reset_id,)).fetchone()
+            if previous:return json.loads(previous['payload'])
+            if self._reset_snapshot(db)!=expected:raise Conflict('Survey work changed. Review a fresh reset plan.')
+            for table in ('leases','checkpoints','dependencies','task_inputs','results','tasks','peers','cache_pins'):
+                db.execute('DELETE FROM '+table)
+            from .cache import Cache
+            cache=Cache(self)
+            for row in db.execute('SELECT * FROM cache').fetchall():cache._remove(db,row)
+            # Old reset/restore records must not resurrect a removed generation.
+            db.execute("DELETE FROM meta WHERE key LIKE 'reset:%' OR key LIKE 'restore:%' OR key LIKE 'run-generation:%' OR key='requested-targets' OR key='maintenance-error'")
+            db.execute("INSERT OR REPLACE INTO meta VALUES('survey-generation',?)",(canonical(reset_id),))
+            for row in db.execute('SELECT id,payload FROM targets').fetchall():
+                target=json.loads(row['payload']);target.pop('eligibility',None)
+                target['assessment']={'state':'screening','generation':reset_id,'reason':'Checking data suitability.'}
+                db.execute('UPDATE targets SET payload=?,updated=? WHERE id=?',(canonical(target),self.clock(),row['id']))
+                db.execute('INSERT INTO meta VALUES(?,?)',('run-generation:'+row['id'],canonical(reset_id)))
+            audit={'id':reset_id,'at':self.clock(),'removed':expected['counts']}
+            db.execute('INSERT INTO meta VALUES(?,?)',('fresh-reset:'+reset_id,canonical(audit)))
+        return audit
 
     def reset_completed(self, *, expected_targets, reset_id, reason):
         """Fence old executors atomically, retaining every accepted result/credit.
@@ -533,7 +593,7 @@ class Store:
             raise ValueError('Invalid results page.')
         pattern='%'+search[:100].replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
         source=(_RESULT_SCOPE+" JOIN targets p ON p.id=t.target WHERE t.stage IN ('measure','diagnostics','joint','independent') AND "+
-                _CURRENT_RESULT+" AND p.name LIKE ? ESCAPE '\\'")
+                _CURRENT_RESULT+' AND '+_ELIGIBLE_TARGET+" AND p.name LIKE ? ESCAPE '\\'")
         with self.connection() as db:
             total=db.execute('SELECT COUNT(*) '+source,(pattern,)).fetchone()[0]
             rows=db.execute('''SELECT r.task AS id,t.target,p.name,t.stage,r.created AS completed_at,
@@ -544,7 +604,8 @@ class Store:
 
     def summary(self):
         with self.connection() as db:
-            return {'targets':db.execute('SELECT COUNT(*) FROM targets').fetchone()[0],
+            return {'targets':db.execute('SELECT COUNT(*) FROM targets p WHERE '+_ELIGIBLE_TARGET).fetchone()[0],
+                    'catalogue_targets':db.execute('SELECT COUNT(*) FROM targets').fetchone()[0],
                     'tasks':dict(db.execute('SELECT state,COUNT(*) FROM tasks GROUP BY state').fetchall()),
                     'contributors_online':db.execute('SELECT COUNT(*) FROM peers WHERE active=1 AND seen>?',
                                                     (self.clock()-45,)).fetchone()[0],

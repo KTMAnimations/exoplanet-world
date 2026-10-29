@@ -19,6 +19,7 @@ export type MoonMethodCalibration = { methods: { method: string; reference_score
   injections: { id: string; parameters: Record<string, unknown>; trials: number; recovered: number; binomial_interval_95: number[] }[] }[]; scope: string };
 export type MoonTarget = { id: string; name: string; host: string; tic: string | null; kepid?: string; parameters: Record<string, number | string | null>;
   catalogue?: { provider: string; checked_at: number; url: string; sha256: string };
+  eligibility?: { state: string; reason: string; usable_transits?: number; policy: string };
   coverage: { state: string; sectors?: number; products?: { sequence_number: number; provenance_name: string; dataURL: string; t_exptime: number; mission?: string; quarter?: number }[]; reason?: string };
   assessment: { state: string; reason?: string; score?: number | null; independent_score?: number | null;
     measured_sectors?: number; available_sectors?: number; controls_completed?: number; controls_planned?: number;
@@ -46,6 +47,7 @@ export type MoonsSummary = { targets: number; tasks: Record<string, number>; con
 
 export function moonStatus(state: string) {
   return ({ "not-searched": "Awaiting coverage", measuring: "Measuring transits", "joint-search": "Searching exomoon orbits",
+    screening: "Checking data", "not-selected": "Insufficient usable data",
     "limited-search": "Search incomplete", "awaiting-independent-check": "Awaiting independent check", "signal-under-review": "Signal under review",
     "data-needed": "More data needed", "data-unusable": "Data could not be fitted", "physical-priors-needed": "Planet constraints needed",
     "insufficient-transits": "Too few transits", "larger-allocation-needed": "Larger computer needed",

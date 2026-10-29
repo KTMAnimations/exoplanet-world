@@ -82,6 +82,8 @@ def refresh_catalogue(store, *, force=False):
             old = store.target(target['id'])
             target['coverage'] = old['coverage']
             target['assessment'] = old['assessment']
+            if old.get('eligibility') and old['parameter_sha256']==target['parameter_sha256']:
+                target['eligibility']=old['eligibility']
             if old['parameter_sha256'] != target['parameter_sha256']:
                 target['assessment'] = {**old['assessment'],'parameters_changed':True}
         except KeyError:

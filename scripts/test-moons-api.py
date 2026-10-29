@@ -73,8 +73,7 @@ class MoonsAPI(unittest.TestCase):
     def test_authentication_start_pause_and_catalogue(self):
         self.assertEqual(self.client.get('/moons/summary').status_code,401)
         catalog=self.client.get('/moons/targets',headers=self.headers).json()
-        self.assertEqual(catalog['total'],1)
-        self.assertEqual(catalog['targets'][0]['coverage']['sectors'],1)
+        self.assertEqual(catalog['total'],0,'Unchecked data must not enter the public catalogue')
         assignment=self.assignment()
         outdated=self.client.post(self.base+'/poll',headers=self.headers,json={
             'action':'heartbeat','instance':self.instance,'sequence':2,'ready':True,'science':'0'*64})
@@ -119,6 +118,9 @@ class MoonsAPI(unittest.TestCase):
         self.assertEqual(page['total'],1)
         self.assertEqual(page['runs'][0]['id'],task['id'])
         self.assertEqual(page['runs'][0]['target'],self.fixture.target['id'])
+        catalog=self.client.get('/moons/targets',headers=self.headers).json()
+        self.assertEqual(catalog['total'],1)
+        self.assertGreaterEqual(catalog['targets'][0]['eligibility']['usable_transits'],10)
         self.assertNotIn('peer',page['runs'][0])
         self.assertNotIn('payload',page['runs'][0])
         self.assertEqual(self.client.get('/moons/runs?search=missing',headers=self.headers).json()['total'],0)

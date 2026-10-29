@@ -1,5 +1,43 @@
 # Moons survey implementation and completion evidence
 
+## Current target selection and full reset
+
+The working catalogue contains **only planets whose measured light curves pass
+`moons-data-selection-1`**. Planet size is unrestricted, as requested. At least
+10 distinct transits must have unflagged fits, depth/error ≥ 5 and midpoint
+uncertainty/duration ≤ 0.1. Stellar radius, planet mass and orbital period must
+be available for the existing orbital model. Duplicate events in overlapping
+campaigns count once, using absolute transit times. An apparent timing signal
+is not required. All original retained cadences remain available to a qualified
+target's joint fit; the selector does not discard individual points from it.
+
+These are documented operational data cuts, not universal exomoon detectability
+limits. The 10-transit minimum is consistent with the timing-model constraint
+used in [this Kepler TTV study](https://academic.oup.com/mnras/article/501/2/2378/6019892).
+The S/N and uncertainty cuts are this application's choices, not thresholds
+claimed by that paper. A failed cut is not evidence that a planet has no moon.
+
+The full NASA catalogue remains an internal metadata inventory. Metadata can
+reject inventories too short to contain 10 events but cannot certify usable
+transits. Small distributed measurement tasks perform the quality checks;
+only qualifying planets appear in the public working catalogue and receive
+complementary/orbital searches. Insufficient-data tasks never expand into
+expensive orbital searches. Eligibility is fenced by source, parameter identity
+and reset generation. An empty fresh catalogue is shown honestly until data
+checks pass; the summary does not display the unscreened catalogue count.
+
+For the explicitly requested complete reset, plan with
+`scripts/reset-moons-analyses.py --root LEDGER --plan PLAN --fresh`, review the
+plan, then use `--apply` against the same plan. This clears active Exomoons tasks,
+leases, checkpoints, accepted results, visible history, contributor counts and
+reproducible cache files. It verifies an operator SQLite rollback backup outside
+the active survey, under the sibling `moons-operator-backups` directory. It does
+not touch observation originals or other surveys. Old workers cannot publish
+into the new generation. New planets inherit that generation. All validation
+must finish before applying the production reset; do not publish validation
+contributions after it. Full restore requires operator recovery from the backup
+with the coordinator stopped; it cannot mix old and new active survey records.
+
 ## Kepler and complementary outputs, October 2026
 
 The next release adds original Kepler DR25 quarter products, linked through the
@@ -70,8 +108,8 @@ deliverable; an implemented foundation or passing unit test is not completion.
 
 ## Product and scientific contract
 
-- Enrol every confirmed transiting planet, including targets with absent or
-  inadequate TESS coverage. Refresh public catalogues and all available sectors.
+- Inventory confirmed transiting planets internally. Only data-qualified targets
+  enter the working catalogue and orbital search. Refresh available campaigns.
 - Measure individual transit midpoints, duration, depth and uncertainties with
   exposure integration, time-reference and quality checks. Retain crowding and
   pipeline provenance; identify independent dilution/pixel vetting as follow-up.

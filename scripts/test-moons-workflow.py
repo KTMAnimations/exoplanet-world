@@ -33,11 +33,11 @@ class Workflow(unittest.TestCase):
             'parameter_sha256':identity(fixture.TARGET['parameters']),
             'coverage':{'state':'pending','products':[]},'assessment':{'state':'not-searched'}}
         self.product={'target_name':'123','sequence_number':1,'provenance_name':'SPOC','t_exptime':300,
-                      'obsid':1,'t_min':99,'t_max':206,'dataURL':'mast:TESS/product/fixture_lc.fits'}
+                      'obsid':1,'t_min':99,'t_max':266,'dataURL':'mast:TESS/product/fixture_lc.fits'}
         self.product['product_key']=identity({k:self.product.get(k) for k in
             ('dataURL','obsid','sequence_number','provenance_name','t_exptime')})
         self.input=normalised_key(self.product)
-        curve=fixture.physical_fixture(moon=False)
+        curve=fixture.physical_fixture(moon=False,events=12)
         curve['metadata']['product']=self.product
         output=io.BytesIO();np.savez_compressed(output,**{k:v for k,v in curve.items() if k!='metadata'},metadata=np.asarray(json.dumps(curve['metadata'])))
         self.cache.install(self.cache.reserve(self.input,1024**2),[output.getvalue()])
@@ -81,7 +81,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(len(executed),28) # measurement, diagnostics, two orbital fits, eight three-stage controls
         self.assertEqual(self.store.summary()['completed_contributions'],28)
         joint=next(value for value in executed if value['stage']=='joint')
-        self.assertEqual(len(joint['review_curves']['events']),8)
+        self.assertEqual(len(joint['review_curves']['events']),12)
         self.assertTrue(joint['review_curves']['events'][-1]['held_out'])
         self.assertTrue(joint['continuation'])
         assessment=self.store.target(self.target['id'])['assessment']
@@ -120,7 +120,7 @@ class Workflow(unittest.TestCase):
             if item.get('progress') is not None:
                 self.assertAlmostEqual(item['progress'],100*item['completed']/item['total'])
         self.assertIsNone(updates[-1]['progress'])
-        self.assertEqual(len(result['review_curves']['events']),8)
+        self.assertEqual(len(result['review_curves']['events']),12)
         self.assertTrue(all(curve['has_moon'] is False for curve in result['review_curves']['events']))
         for curve in result['review_curves']['events']:
             points=np.asarray(curve['points'])
@@ -219,6 +219,42 @@ class Workflow(unittest.TestCase):
         subprocess.run([*command,'--restore'],check=True,capture_output=True)
         self.assertEqual(self.store.generation(self.target['id']),'initial')
         self.assertIsNotNone(self.store.result(first['id']))
+
+    def test_insufficient_data_never_queues_or_claims_orbital_searches(self):
+        first=self.manager.claim(*self.peers[0])
+        result=run(first['specification'],{self.input:self.cache.path(self.input)},{})
+        result['measurement']['events']=result['measurement']['events'][:3]
+        self.manager.publish(first['id'],*self.peers[0],first['attempt'],result)
+        self.assertEqual(self.store.target(self.target['id'])['eligibility']['state'],'insufficient-data')
+        self.assertEqual(self.store.summary()['targets'],0)
+        self.assertEqual(self.store.targets(qualified_only=True)['total'],0)
+        self.assertIsNone(self.manager.claim(*self.peers[0]))
+        self.assertEqual({row['stage'] for row in self.store.target_tasks(self.target['id'])},{'measure'})
+
+    def test_full_operator_reset_has_only_an_external_backup(self):
+        import subprocess,sqlite3
+        first=self.manager.claim(*self.peers[0]);self.execute(first,*self.peers[0])
+        sentinel=Path(self.directory.name)/'observations'/'retained.fits'
+        sentinel.parent.mkdir();sentinel.write_bytes(b'unrelated observation')
+        plan=Path(self.directory.name)/'fresh-plan.json'
+        legacy=self.store.root/'reset-backups'/f'{identity("older-backup")}.sqlite3'
+        legacy.parent.mkdir();legacy.write_bytes(b'prior operator backup')
+        command=[sys.executable,str(Path(__file__).with_name('reset-moons-analyses.py')),
+                 '--root',str(self.store.root),'--plan',str(plan)]
+        subprocess.run([*command,'--fresh'],check=True,capture_output=True)
+        identifier=json.loads(plan.read_text())['id']
+        subprocess.run([*command,'--apply'],check=True,capture_output=True)
+        subprocess.run([*command,'--apply'],check=True,capture_output=True)
+        backup=self.store.root.parent/'moons-operator-backups'/f'{identifier}.sqlite3'
+        self.assertFalse(legacy.exists())
+        self.assertEqual((backup.parent/legacy.name).read_bytes(),b'prior operator backup')
+        with sqlite3.connect(backup) as db:self.assertEqual(db.execute('SELECT COUNT(*) FROM results').fetchone()[0],1)
+        self.assertEqual(self.store.summary()['completed_contributions'],0)
+        self.assertEqual(self.store.summary()['targets'],0)
+        self.assertEqual(self.store.summary()['tasks'],{})
+        with self.assertRaises(KeyError):self.manager.detail(self.target['id'],run=first['id'])
+        self.assertEqual(self.manager.detail(self.target['id'])['previous_runs'],[])
+        self.assertEqual(sentinel.read_bytes(),b'unrelated observation')
 
 
 if __name__=='__main__':
