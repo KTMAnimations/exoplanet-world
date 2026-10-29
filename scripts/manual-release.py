@@ -297,6 +297,15 @@ def omit_browser_build_intermediates(frontend):
     print(f'Omitted {saved:,} bytes of duplicate browser build outputs', file=sys.stderr, flush=True)
 
 
+def record_shared_service_inputs(release):
+    # The receiver compares each service directory before deciding to restart.
+    # Liverpool submission profiles are intentionally shared with the worker;
+    # record that dependency without duplicating the scientific definitions.
+    paths = ['services/worker/app/liverpool_metadata.py']
+    destination = release/'services/submission/shared-inputs.json'
+    destination.write_text(json.dumps({path: digest(release/path) for path in paths}, sort_keys=True) + '\n')
+
+
 def native_build(sha, source_archive):
     archive = native_build_archive(sha, source_archive)
     # Release the build lock before transferring bytes, so slow clients cannot
@@ -369,6 +378,7 @@ def native_build_archive(sha, source_archive):
         release = work/'release'; release.mkdir()
         with tarfile.open(source_archive) as bundle:
             bundle.extractall(release, filter='data')
+        record_shared_service_inputs(release)
         frontend = release/'.native/web'; frontend.mkdir(parents=True)
         with tarfile.open(source/'native-web.tar.gz') as bundle:
             if any(not (member.isdir() or member.isfile()) for member in bundle):

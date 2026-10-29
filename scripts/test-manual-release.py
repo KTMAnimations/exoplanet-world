@@ -109,6 +109,22 @@ class ManualReleaseTests(unittest.TestCase):
                 release.send(args)
         run.assert_not_called()
 
+    def test_shared_scientific_profile_changes_the_submission_service_signature(self):
+        source = self.root/'services/worker/app/liverpool_metadata.py'
+        source.parent.mkdir(parents=True)
+        (self.root/'services/submission').mkdir(parents=True)
+        source.write_text('verified original profile')
+        release.record_shared_service_inputs(self.root)
+        signature = release.receiver_module().service_signature
+        first = signature(self.root, 'submission')
+        release.record_shared_service_inputs(self.root)
+        self.assertEqual(first, signature(self.root, 'submission'))
+        source.write_text('updated verified profile')
+        release.record_shared_service_inputs(self.root)
+        self.assertNotEqual(first, signature(self.root, 'submission'))
+        saved = json.loads((self.root/'services/submission/shared-inputs.json').read_text())
+        self.assertEqual(saved['services/worker/app/liverpool_metadata.py'], release.digest(source))
+
     def test_browser_packaging_keeps_exact_loaded_assets_and_stable_worker(self):
         browser = self.root/'public/browser'; browser.mkdir(parents=True)
         hashed = {'js': 'workspace-' + 'a'*16 + '.js', 'css': 'workspace-' + 'b'*16 + '.css'}
@@ -231,6 +247,7 @@ class ManualReleaseTests(unittest.TestCase):
         original = self.root/'source'; original.mkdir()
         files = {'package.json':'{}','package-lock.json':'{}',
                  'services/worker/requirements.txt':'','services/submission/requirements.txt':'',
+                 'services/worker/app/liverpool_metadata.py':'verified shared profile',
                  'services/browser_runner/wheels/fixture.whl':'compiled browser build input',
                  'services/browser_runner/wheels/manifest.json':'{}'}
         for name, data in files.items():
