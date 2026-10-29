@@ -80,3 +80,15 @@ test('denied browser storage does not prevent computation or download', async ()
   h.queue.update(job, track); await tick(); h.workers[0].reply('result', { result }); await tick();
   assert.equal(h.state[0].phase, 'done'); assert.deepEqual(h.state[0].result, result); h.queue.dispose();
 });
+
+test('additional-night progress does not restart the solver; completed hypotheses do', async () => {
+  const h = harness(); h.queue.update(job, track); await tick(); h.workers[0].reply('result', { result }); await tick();
+  const followup = { state: 'running', fields: [{date:'2014-01-02',ra:12,dec:2}], cursor:0, groups:[],failures:[] };
+  h.queue.update(job, { ...track, followup }); await tick();
+  assert.equal(h.workers[0].posts.length,1); assert.equal(h.state[0].followup.state,'running');
+  const ready = { ...followup, state:'ready',cursor:1, groups:[{date:'2014-01-02',tracks:[{...track,id:'next-night'}]}] };
+  h.queue.update(job, { ...track, followup:ready }); await tick();
+  assert.equal(h.workers[0].posts.length,2);
+  assert.equal(h.workers[0].posts[1].specification.followup_groups[0].tracks[0].id,'next-night');
+  h.queue.dispose();
+});

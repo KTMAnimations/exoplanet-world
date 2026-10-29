@@ -12,7 +12,7 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
     const endpoint = (await context.params).path.join("/");
     const allowed = request.method === "GET"
       ? new RegExp(`^(catalog|jobs|jobs/${uuid}(/export|/tracks/${track}/frames/[0-9]{1,2})?)$`)
-      : request.method === "POST" ? new RegExp(`^jobs(/${uuid}(/tracks/${track}/(review|images))?)?$`)
+      : request.method === "POST" ? new RegExp(`^jobs(/${uuid}(/tracks/${track}/(review|images|followup))?)?$`)
         : new RegExp(`^jobs/${uuid}$`);
     if (!allowed.test(endpoint)) return new Response("Not found.", { status: 404 });
     let body = request.method === "POST" ? await discoveryBody(request, 4096) : undefined;

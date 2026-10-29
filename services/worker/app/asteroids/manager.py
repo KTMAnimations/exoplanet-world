@@ -54,7 +54,8 @@ class AsteroidManager:
         reviews = read_json(path / "reviews.json", {})
         if result:
             result = {**result, "tracks": [{**t, "review": reviews.get(t["id"]),
-                "images": self._image_state(path / t["id"])} for t in result["tracks"]]}
+                "images": self._image_state(path / t["id"]),
+                "followup": read_json(path / t["id"] / "followup.json")} for t in result["tracks"]]}
         return {**record, "result": result, "field_manifest": read_json(path / "field-manifest.json")}
 
     @staticmethod
@@ -64,11 +65,15 @@ class AsteroidManager:
             return {"state": "not_loaded"}
         return state
 
-    def create(self, owner, dataset=None, *, search=None):
+    def create(self, owner, dataset=None, *, search=None, survey=False):
         with self.lock:
             if not self.thread or not self.thread.is_alive():
                 raise ArchiveError("The asteroid worker is starting; retry in a moment")
-            if search is not None:
+            if survey:
+                previous = next((j for j in self.jobs(owner) if j.get('survey')), None)
+                if previous: return previous
+                dataset = 'blind-archive-survey'
+            elif search is not None:
                 from .fields import validate
                 search = validate(search)
                 dataset = f"pixels-{search['date']}-{digest(search)[:12]}"
@@ -88,6 +93,9 @@ class AsteroidManager:
             record = {"id": job, "dataset": dataset, "state": "queued", "message": "Waiting for the archive worker", "created_at": now()}
             if search is not None:
                 record.update(mode="images", search=search)
+            if survey:
+                record.update(mode='images', survey={'cursor': 0, 'searched': 0, 'failed': 0, 'known': 0,
+                    'unchecked': 0, 'duplicates': 0, 'total': None, 'batch': 0}, message='Finding repeated public exposures')
             atomic_json(self.directory(owner, job) / "job.json", record)
             return record
 
@@ -98,7 +106,11 @@ class AsteroidManager:
         with self.lock:
             record = self.get(owner, job)
             path = self.directory(owner, job)
-            if action == "retry":
+            if action == 'continue':
+                if not record.get('survey') or record['state'] in {'running','queued'}:
+                    raise ArchiveError('Only a completed or stopped archive search can continue')
+                self._update(path, state='queued', message='Searching more archive fields')
+            elif action == "retry":
                 incomplete_check = record.get("mode") == "images" and record["state"] == "ready" and bool((record.get("result") or {}).get("known_object_failures"))
                 if record["state"] not in {"failed", "cancelled"} and not incomplete_check:
                     raise ArchiveError("Only an interrupted or failed sequence can be retried")
@@ -127,12 +139,32 @@ class AsteroidManager:
                 history.append({key: value for key, value in previous.items() if key != "history"})
             reviews[track] = {**current, "updated_at": now(), "history": history}
             atomic_json(path, reviews)
+            candidate = next(t for t in result['tracks'] if t['id'] == track)
+            followup = path.parent / track / 'followup.json'
+            if decision == 'keep' and candidate.get('catalog_status') == 'unmatched':
+                existing = read_json(followup, {})
+                if existing.get('state') not in {'ready', 'queued', 'running'}:
+                    from .survey import followup_fields
+                    try:
+                        fields = followup_fields(candidate)
+                        atomic_json(followup, {'state': 'queued', 'fields': fields, 'cursor': 0, 'groups': [], 'failures': [],
+                            'message': 'Searching additional nights', 'scope': 'Six-arcminute fields around linear extrapolations; incomplete sky coverage. Associations must pass the local orbit checks.'})
+                    except (ArchiveError, KeyError, ValueError, IndexError, TypeError):
+                        atomic_json(followup, {'state': 'failed', 'fields': [], 'cursor': 0, 'groups': [], 'failures': [],
+                            'message': 'The saved measurements cannot support an additional-night search'})
+            elif followup.exists():
+                atomic_json(followup, {**read_json(followup), 'state': 'cancelled', 'message': 'Classification revised'})
+            record = read_json(path.parent/'job.json')
+            if record.get('survey') and record['state'] == 'ready':
+                waiting = sum(reviews.get(t['id'], {}).get('decision', 'unreviewed') == 'unreviewed' for t in result['tracks'])
+                if waiting < 3 and record['survey']['cursor'] < (record['survey'].get('total') or 0):
+                    self._update(path.parent, state='queued', message='Refilling the review queue')
             return reviews[track]
 
     def images(self, owner, job, track):
         with self.lock:
             record = self.get(owner, job)
-            if record["state"] != "ready" or track not in {t["id"] for t in (record.get("result") or {}).get("tracks", [])}:
+            if record["state"] not in {"ready", "running", "queued", "cancelled"} or track not in {t["id"] for t in (record.get("result") or {}).get("tracks", [])}:
                 raise ArchiveError("Candidate not found or sequence is not ready")
             path = self.directory(owner, job)
             existing = read_json(path / track / "images.json", {})
@@ -167,6 +199,9 @@ class AsteroidManager:
             for path in self.root.glob("*/*/*/images.json"):
                 if read_json(path).get("state") == "loading":
                     atomic_json(path, {"state": "queued", "message": "Resuming image retrieval"})
+            for path in self.root.glob('*/*/*/followup.json'):
+                if read_json(path).get('state') == 'running':
+                    atomic_json(path, {**read_json(path), 'state': 'queued', 'message': 'Resuming additional-night search'})
             self.stopping.clear()
             self.thread = threading.Thread(target=self._loop, name="asteroid-archive", daemon=True)
             self.thread.start()
@@ -196,7 +231,17 @@ class AsteroidManager:
                 if self.observations_busy():
                     continue
                 jobs = sorted(self.root.glob("*/*/job.json"), key=lambda p: read_json(p)["created_at"])
-                queued = next((p.parent for p in jobs if read_json(p)["state"] == "queued"), None)
+                # Accepted candidates get their follow-up before refilling an
+                # archive batch. Observation jobs retain priority over both.
+                followup = next((p for p in sorted(self.root.glob('*/*/*/followup.json')) if read_json(p).get('state') == 'queued'), None)
+                if followup:
+                    with self.lock: self.active_paths.add(followup.parent.parent)
+                    try: self._followup(followup)
+                    finally:
+                        with self.lock: self.active_paths.discard(followup.parent.parent)
+                    continue
+                fair = sorted(jobs, key=lambda p: read_json(p).get('updated_at', read_json(p)['created_at']))
+                queued = next((p.parent for p in fair if read_json(p)["state"] == "queued"), None)
                 if queued:
                     with self.lock:
                         self.active_paths.add(queued)
@@ -239,6 +284,9 @@ class AsteroidManager:
             with self.lock:
                 self._update(path, state="running", message="Retrieving measured DECam positions")
             record = read_json(path / "job.json")
+            if record.get('survey'):
+                self._survey(path)
+                return
             if record.get("mode") == "images":
                 from .pixels import run
                 result = run(record["search"], path, lambda: self.checkpoint(path),
@@ -247,7 +295,8 @@ class AsteroidManager:
                 atomic_json(path / "result.json", result)
                 with self.lock:
                     if read_json(path / "job.json")["state"] != "cancelled":
-                        self._update(path, state="ready", message=f"{len(result['tracks'])} candidates ready to inspect")
+                        count = sum(t['catalog_status'] == 'unmatched' for t in result['tracks'])
+                        self._update(path, state="ready", message=f"{count} unmatched candidates ready to inspect")
                 return
             rows, provenance = query(field_query(record["dataset"]), path / "source")
             detections, labels, originals = normalize(rows)
@@ -293,6 +342,128 @@ class AsteroidManager:
             with self.lock:
                 if read_json(path / "job.json")["state"] != "cancelled":
                     self._update(path, state="failed", message=message)
+
+    def _survey(self, path):
+        from .survey import plan, duplicate, BATCH_FIELDS, REVIEW_BUFFER
+        from .pixels import run
+        inventory = read_json(path/'search-plan.json')
+        if not inventory:
+            self._update(path, message='Finding repeated public exposures')
+            inventory = plan(path/'planning', lambda: self.checkpoint(path))
+            atomic_json(path/'search-plan.json', inventory)
+        record = read_json(path/'job.json'); status = record['survey']
+        saved_result = read_json(path/'result.json')
+        if saved_result and saved_result.get('survey_checkpoint'):
+            status = saved_result['survey_checkpoint']
+        if status['cursor'] >= len(inventory['fields']):
+            self._update(path, message='Finding more repeated exposures')
+            older = plan(path/'planning', lambda: self.checkpoint(path), before=inventory.get('inventory_cursor'))
+            existing = {(f['date'], f['ra'], f['dec']) for f in inventory['fields']}
+            additions = [f for f in older['fields'] if (f['date'],f['ra'],f['dec']) not in existing]
+            if not additions: raise ArchiveError('No additional archive fields were found in this inventory. Try a custom field.')
+            inventory['fields'] += additions; inventory['sources'] += older['sources']; inventory['inventory_cursor'] = older['inventory_cursor']
+            inventory['sha256'] = digest([inventory['fields'],inventory['sources']]); atomic_json(path/'search-plan.json', inventory)
+        status.update(total=len(inventory['fields']), batch=status.get('batch', 0)+1)
+        result = saved_result or {'tracks': [], 'coordinate_frame': 'ICRS', 'time_scale': 'UTC',
+            'observatory': {'mpc_code': 'W84', 'telescope': 'Blanco / DECam'}, 'detections': 0, 'ambiguous_tracks': 0,
+            'source': {'sha256': inventory['sha256'], 'retrieved_at': now()}, 'fields': [],
+            'scope': inventory['scope']+' Unmatched is unconfirmed. Known objects are excluded, not relabelled as discoveries.'}
+        result['source']['sha256'] = inventory['sha256']
+        batch = 0
+        while status['cursor'] < len(inventory['fields']) and batch < BATCH_FIELDS:
+            self.checkpoint(path)
+            reviews = read_json(path/'reviews.json', {})
+            waiting = sum(reviews.get(t['id'], {}).get('decision', 'unreviewed') == 'unreviewed' for t in result['tracks'])
+            if waiting >= REVIEW_BUFFER: break
+            index = status['cursor']; field = inventory['fields'][index]; directory = path/'fields'/f'{index:04d}'
+            self._update(path, survey=status, message=f'Searching field {index+1} / {len(inventory["fields"])}')
+            summary = {'index': index, 'search': field}
+            try:
+                measured = read_json(directory/'result.json')
+                if not measured:
+                    measured = run(field, directory, lambda: self.checkpoint(path),
+                        lambda message: self._update(path, message=f'Field {index+1} / {len(inventory["fields"])} · {message}'))
+                    atomic_json(directory/'result.json', measured)
+                new = 0
+                for track in measured['tracks']:
+                    if track['catalog_status'] == 'catalog_match': status['known'] += 1; continue
+                    if track['catalog_status'] != 'unmatched': status['unchecked'] += 1; continue
+                    if any(duplicate(track, previous) for previous in result['tracks']): status['duplicates'] += 1; continue
+                    target = path/track['id']; target.mkdir(exist_ok=True)
+                    for image in (directory/track['id']).glob('*'):
+                        if image.is_file() and (image.suffix == '.png' or image.name == 'images.json'): shutil.copyfile(image, target/image.name)
+                    result['tracks'].append({**track, 'search_field': field, 'survey_field': index}); new += 1
+                status['searched'] += 1; result['detections'] += measured.get('detections', 0)
+                summary.update(state='ready', candidates=new, source_sha256=digest(measured))
+            except ArchiveError as exc:
+                status['failed'] += 1; summary.update(state='failed', reason=str(exc))
+            result['fields'].append(summary); status['cursor'] += 1; batch += 1
+            result['survey_checkpoint'] = dict(status)
+            # Publish only complete fields; every reviewable track has real images.
+            atomic_json(path/'result.json', result)
+            self._update(path, survey=status)
+        self.checkpoint(path)
+        reviews = read_json(path/'reviews.json', {})
+        waiting = sum(reviews.get(t['id'], {}).get('decision', 'unreviewed') == 'unreviewed' for t in result['tracks'])
+        continuing = waiting < REVIEW_BUFFER and status['cursor'] < len(inventory['fields'])
+        self._update(path, state='queued' if continuing else 'ready', survey=status,
+            message=f'{len(result["tracks"])} candidates · {status["searched"]} fields searched · {status["known"]} known objects excluded')
+
+    def followup_action(self, owner, job, track, action):
+        with self.lock:
+            record = self.get(owner, job)
+            candidate = next((t for t in (record.get('result') or {}).get('tracks', []) if t['id'] == track), None)
+            if not candidate or (candidate.get('review') or {}).get('decision') != 'keep':
+                raise ArchiveError('An accepted candidate is required')
+            path = self.directory(owner,job)/track/'followup.json'; state = read_json(path)
+            if not state: raise ArchiveError('Additional-night search not found')
+            if action == 'retry':
+                if state['state'] not in {'failed','cancelled'}: raise ArchiveError('Only a stopped or failed search can retry')
+                if not state.get('fields'): raise ArchiveError('No valid additional-night search positions are available')
+                state.update(state='queued', message='Resuming additional-night search')
+            else: state.update(state='cancelled', message='Additional-night search stopped')
+            atomic_json(path,state); return state
+
+    def _followup(self, state_path):
+        from .pixels import run
+        path, track_id = state_path.parent.parent, state_path.parent.name
+        state = read_json(state_path)
+        def checkpoint():
+            self.checkpoint(path)
+            if read_json(state_path).get('state') == 'cancelled' or read_json(path/'reviews.json', {}).get(track_id, {}).get('decision') != 'keep':
+                raise Cancelled()
+        try:
+            checkpoint(); state['state'] = 'running'; atomic_json(state_path, state)
+            while state['cursor'] < len(state['fields']):
+                checkpoint(); index = state['cursor']; search = state['fields'][index]
+                state['message'] = f'Searching additional night {index+1} / {len(state["fields"])}'; atomic_json(state_path, state)
+                directory = state_path.parent/'nights'/f'{index:02d}'
+                try:
+                    result = read_json(directory/'result.json')
+                    if not result:
+                        result = run(search, directory, checkpoint)
+                        atomic_json(directory/'result.json', result)
+                    candidates = [t for t in result['tracks'] if t['catalog_status'] == 'unmatched']
+                    if candidates: state['groups'].append({'date': search['date'], 'tracks': candidates, 'source_sha256': digest(result)})
+                    else: state['failures'].append({'date': search['date'], 'reason': 'Known-object checks incomplete' if result.get('known_object_failures') else 'No unmatched tracklets in this searched field'})
+                except ArchiveError as exc: state['failures'].append({'date': search['date'], 'reason': str(exc)})
+                checkpoint(); state['cursor'] += 1; atomic_json(state_path, state)
+            state.update(state='ready', message='Additional-night search complete'); atomic_json(state_path, state)
+        except Cancelled:
+            if read_json(state_path).get('state') != 'cancelled':
+                atomic_json(state_path, {**state, 'state': 'queued' if self.stopping.is_set() else 'cancelled'})
+        except Exception as exc:
+            atomic_json(state_path, {**state, 'state': 'failed', 'message': str(exc) if isinstance(exc, ArchiveError) else 'Additional-night search failed'})
+
+    def export(self, owner, job):
+        record = self.get(owner, job)
+        path = self.directory(owner, job)
+        if record.get('survey'):
+            record['search_plan'] = read_json(path/'search-plan.json')
+            record['field_results'] = [read_json(p) for p in sorted((path/'fields').glob('*/result.json'))]
+            record['failed_field_evidence'] = [{'field': p.parent.name, 'manifest': read_json(p)}
+                for p in sorted((path/'fields').glob('*/field-manifest.json')) if not (p.parent/'result.json').exists()]
+        return record
 
     def _images(self, state_path):
         path, track_id = state_path.parent.parent, state_path.parent.name

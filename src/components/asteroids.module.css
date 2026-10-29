@@ -75,3 +75,8 @@
 .orbits dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .8rem 1.4rem; margin: 1.2rem 0; }
 .orbits dt { color: var(--muted); font-size: .72rem; margin-bottom: .3rem; }
 .orbits dd { margin: 0; font-variant-numeric: tabular-nums; }
+.searchProgress { display: flex; gap: .7rem; align-items: center; flex-wrap: wrap; color: var(--muted); font-size: .8rem; padding: .5rem 0; }
+.searchProgress p { margin: 0; }
+.searchCounts { color: var(--muted); font-size: .75rem; line-height: 1.6; }
+.empty { display: grid; justify-items: start; gap: .6rem; padding: 1.5rem 0 2rem; font-size: .85rem; color: var(--muted); }
+.empty p { margin: 0 0 .5rem; }

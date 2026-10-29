@@ -24,16 +24,21 @@ class Search(Strict):
 class Create(Strict):
     dataset: str | None = Field(default=None, min_length=1, max_length=90, pattern=r"^[A-Za-z0-9_-]+$")
     search: Search | None = None
+    survey: Literal[True] | None = None
 
     @model_validator(mode="after")
     def one_source(self):
-        if (self.dataset is None) == (self.search is None):
-            raise ValueError("Choose an image field or an archive sequence")
+        if sum(value is not None for value in (self.dataset, self.search, self.survey)) != 1:
+            raise ValueError("Choose an archive survey, image field or archive sequence")
         return self
 
 
 class Action(Strict):
-    action: Literal["cancel", "retry"]
+    action: Literal["cancel", "retry", "continue"]
+
+
+class FollowupAction(Strict):
+    action: Literal['retry', 'cancel']
 
 
 class Review(Strict):
@@ -68,7 +73,7 @@ def router(manager, authorize):
 
     @api.post("/jobs")
     def create(owner: UUID, request: Create):
-        return call(lambda: manager.create(str(owner), request.dataset, search=request.search.model_dump() if request.search else None))
+        return call(lambda: manager.create(str(owner), request.dataset, search=request.search.model_dump() if request.search else None, survey=bool(request.survey)))
 
     @api.get("/jobs/{job}")
     def get(owner: UUID, job: UUID):
@@ -90,6 +95,10 @@ def router(manager, authorize):
     def images(owner: UUID, job: UUID, track: str):
         return call(lambda: manager.images(str(owner), str(job), track_id(track)))
 
+    @api.post('/jobs/{job}/tracks/{track}/followup')
+    def followup(owner: UUID, job: UUID, track: str, request: FollowupAction):
+        return call(lambda: manager.followup_action(str(owner), str(job), track_id(track), request.action))
+
     @api.get("/jobs/{job}/tracks/{track}/frames/{frame}")
     def frame(owner: UUID, job: UUID, track: str, frame: int):
         record = call(lambda: manager.get(str(owner), str(job)))
@@ -104,7 +113,7 @@ def router(manager, authorize):
 
     @api.get("/jobs/{job}/export")
     def export(owner: UUID, job: UUID):
-        record = call(lambda: manager.get(str(owner), str(job)))
+        record = call(lambda: manager.export(str(owner), str(job)))
         return JSONResponse(record, headers={"Content-Disposition": f'attachment; filename="asteroids-{job}.json"',
             "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 

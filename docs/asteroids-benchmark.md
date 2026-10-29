@@ -356,3 +356,11 @@ names and actual roles with their consent. A visual vote alone does not establis
 that person as the telescope observer or guarantee MPC discovery credit. Review
 provenance supports acknowledgements and, where appropriate, measurer credit;
 publication authorship must reflect the actual scientific contribution.
+
+## Automatic archive feed revision
+
+The `decam-pixels-v2` detector, archive compatibility fixes and bounded multi-field
+feed are described in [asteroids-feed.md](asteroids-feed.md). The separate
+[48-injection sensitivity receipt](asteroids-feed-sensitivity.json) records its
+misses and limited controls; historical benchmark receipts from earlier versions
+are not retroactively relabelled as validation of this release.

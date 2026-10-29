@@ -36,6 +36,10 @@ async def main():
         record = await response.json()
         ids = [t['id'] for t in record['result']['tracks'] if t['images']['state'] == 'ready'][:3]
         assert len(ids) == 3, 'Prepare three real archive image sequences in the isolated fixture first'
+        for identity in ids:
+            reset = await context.request.post(worker+'/jobs/'+reference['id']+'/tracks/'+identity+'/review', headers=HEADERS, data=json.dumps({'decision':'unreviewed','observer_code':'TEST','reviewer_id':OWNER}))
+            assert reset.ok
+        survey = {'cursor': 1, 'searched': 1, 'failed': 0, 'known': 0, 'unchecked': 0, 'duplicates': 0, 'total': 1, 'batch': 1}
         state = {'unavailable': False, 'fail_save': False, 'unlocked': True, 'saves': 0, 'catalog_only': False}
         release_frame = asyncio.Event()
         errors = []
@@ -61,10 +65,10 @@ async def main():
                 response = await context.request.fetch(worker + '/' + path.removeprefix('/api/asteroids/'), method=route.request.method, headers=HEADERS, data=body, timeout=90000)
                 if route.request.method == 'GET' and path.endswith('/jobs'):
                     # Include an old catalog job to prove it is excluded by the UI.
-                    return await route.fulfill(json={'items': [{**reference, 'mode': 'images', 'search': {'date': '2016-05-04', 'ra': 205.18, 'dec': -12.92, 'width_arcmin': 6}}, {**reference, 'id': '11111111-1111-4111-8111-111111111111'}]})
+                    return await route.fulfill(json={'items': [{**reference, 'mode': 'images', 'survey': survey, 'search': {'date': '2016-05-04', 'ra': 205.18, 'dec': -12.92, 'width_arcmin': 6}}, {**reference, 'id': '11111111-1111-4111-8111-111111111111'}]})
                 if route.request.method == 'GET' and path.endswith('/jobs/' + reference['id']):
                     data = await response.json()
-                    data.update(mode='images', search={'date': '2016-05-04', 'ra': 205.18, 'dec': -12.92, 'width_arcmin': 6})
+                    data.update(mode='images', survey=survey, search={'date': '2016-05-04', 'ra': 205.18, 'dec': -12.92, 'width_arcmin': 6})
                     tracks = [t for t in data['result']['tracks'] if t['id'] in ids]
                     for t in tracks:
                         t['catalog_status'] = 'catalog_match' if state['catalog_only'] else 'unmatched'
@@ -136,6 +140,9 @@ async def main():
         await page.wait_for_function('document.querySelector(\'button[aria-pressed="true"]\')===null')
         assert await nav.get_by_text('3 / 3', exact=True).is_visible()
         await page.reload(wait_until='domcontentloaded')
+        await nav.get_by_text('3 / 3', exact=True).wait_for()
+        await page.get_by_role('button', name='Previous object', exact=True).click()
+        await page.get_by_role('button', name='Previous object', exact=True).click()
         await page.get_by_role('button', name='Artifact', exact=True).wait_for()
         assert await page.get_by_role('button', name='Artifact', exact=True).get_attribute('aria-pressed') == 'true'
         export = await context.request.get(worker + '/jobs/' + reference['id'] + '/export', headers=HEADERS)
@@ -157,7 +164,7 @@ async def main():
         assert await images.count() == 0
         state['unavailable'] = False; state['catalog_only'] = True
         await page.reload(wait_until='domcontentloaded')
-        await page.get_by_text('No unmatched candidates.', exact=False).wait_for()
+        await page.get_by_text('No unmatched candidates in the searched fields.', exact=False).wait_for()
         assert await page.get_by_role('button', name='Yes', exact=True).count() == 0
         await page.get_by_text('What to look for', exact=True).click()
         guide = page.get_by_alt_text('Known asteroid marked by a circle moving between five real DECam exposures')

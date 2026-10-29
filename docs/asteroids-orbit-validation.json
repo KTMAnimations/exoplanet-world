@@ -1,9 +1,9 @@
 {
   "date": "2026-10-28",
-  "source_sha256": "9a86cc61676ca1a65b58a77a631b7af45138c8d1172662249d222ec89c48edb2",
+  "source_sha256": "5c3da20594b55ee1a632f789c66cf30848551dc3adad97651d21587850dfd91a",
   "scope": "Four frozen JPL ephemerides plus noise, wrong-night and invalid-input controls; not real-image precision/recall.",
   "native_unit_tests": 8,
-  "browser_cases": 14,
+  "browser_cases": 16,
   "browser_parity_tolerances": {
     "a_au": 1e-06,
     "e": 1e-06,
@@ -85,5 +85,11 @@
       "noise_withheld_night_max_arcsec": 0.6369161268041474,
       "wrong_night_status": "failed_validation"
     }
+  },
+  "association_controls": {
+    "unique_four_night_link": "preliminary",
+    "duplicate_possible_links": "ambiguous",
+    "wrong_withheld_night": "rejected",
+    "hypothesis_overflow": "ambiguous"
   }
 }

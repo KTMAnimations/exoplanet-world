@@ -9,12 +9,16 @@ input digest, epoch, model and diagnostics. This does not submit anything to MPC
 or AAVSO. Revising Yes to another decision removes the local result and cancels
 pending computation. Back still permits a revision of the saved classification.
 
-The current image search produces **same-night tracklets**, not multi-night
-associations. These run the local geometry check and return **More nights needed**;
-they cannot support a defensible six-element solution. We do not join unrelated
-tracks or claim every Yes is a new asteroid. Automatically recovering and linking
-additional nights is separate work. Only catalog-unmatched image tracks enter
-this queue; a completed catalog check is not discovery confirmation.
+The image search produces **same-night tracklets**. A Yes runs the local geometry
+check and queues a bounded archive search on the eight adjacent nights (±1–4 days).
+The server retrieves pixels around linear extrapolations and returns separate,
+catalog-unmatched tracklet hypotheses. It never asserts that these are one object.
+When those searches finish, the device tests every combination (at most 32),
+requires four night groups and a withheld final night, and reports elements only
+if exactly one association passes. Missing coverage, too many hypotheses, an
+ambiguous association or failed validation withholds elements. A six-arcminute
+linear search can miss real counterparts; this is not exhaustive orbit recovery.
+Revising Yes cancels follow-up. Being unmatched in the checked catalog does not establish a discovery. See [the archive feed](asteroids-feed.md) for selection and limits.
 
 ## Corrected SSP workflow
 
@@ -27,7 +31,7 @@ least squares. A singular or ambiguous solution never silently returns elements.
 This replaces the mixed-frame position/velocity and Gaussian-time/day errors in
 the original standalone exercise. The original SSP files and archive are preserved.
 
-For this first release, reporting elements requires eight positions over four
+Reporting elements requires eight positions over four
 night groups (a gap of at least 12 hours), six fitting observations and two from
 a completely withheld final night. This is a conservative **product validation
 policy**, not a mathematical minimum for Gauss's method. The withheld-night limit
@@ -65,7 +69,7 @@ All four recover elements within the preselected tolerances, all four pass with
 seeded 0.3-arcsecond Gaussian measurement noise, and all four reject a final night
 shifted by 30 arcseconds in RA. Short arcs and invalid inputs cannot publish
 numbers. Independent numerical integration checks forward/backward propagation.
-The actual browser WASM worker must match the native solver in all 14 cases;
+The actual browser WASM worker must match the native solver in all 16 cases;
 `python scripts/test-asteroid-orbits-browser.py` checks the served source digest,
 numerical parity and that requests are exclusively same-origin GETs.
 

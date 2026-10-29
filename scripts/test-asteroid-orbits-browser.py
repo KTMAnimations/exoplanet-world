@@ -17,7 +17,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'services/worker'))
-from app.asteroids.orbits import solve
+from app.asteroids.orbits import solve_with_followup as solve
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--base-url', default='http://127.0.0.1:3112')
 parser.add_argument('--output', type=Path, default=ROOT/'output/playwright/asteroid-orbits')
@@ -40,6 +40,16 @@ for i, o in enumerate(short['observations']): o['mjd_utc'] = start+i/1440
 cases.append({'id': 'short-arc', 'specification': short})
 bad = {**copy.deepcopy(cases[0]['specification']), 'observatory': '500'}
 cases.append({'id': 'unsupported-site', 'specification': bad})
+
+linked = copy.deepcopy(cases[0]['specification'])
+measurements = linked['observations']
+linked['observations'] = measurements[:4]
+linked['followup_groups'] = [{'tracks': [{'id': str(i), 'catalog_status': 'unmatched', 'observations': measurements[i:i+2]}]} for i in (4,6)]
+cases.append({'id': 'linked-nights', 'specification': linked})
+ambiguous = copy.deepcopy(linked)
+ambiguous['followup_groups'][0]['tracks'] *= 2
+cases.append({'id': 'ambiguous-night-links', 'specification': ambiguous})
+
 
 
 async def main():

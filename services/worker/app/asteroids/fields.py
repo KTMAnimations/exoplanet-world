@@ -1,7 +1,7 @@
 """Bounded public DECam single-exposure fields; no asteroid catalog inputs."""
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import math
 from pathlib import Path
 import re
@@ -22,6 +22,28 @@ from .storage import resolve, store, original_hash
 WIDTH_DEG = .1
 
 
+def calibration_pair(group):
+    """Select a unique numbered archive reduction with its exact matching mask.
+
+    Custom products (e.g. saneo) can coexist with the standard v1/v2 reduction.
+    Never mix their pixels or masks, nor silently choose between tied detectors.
+    """
+    images = [r for r in group if r['prodtype'] == 'image']
+    masks = {r['access_url']: r for r in group if r['prodtype'] == 'dqmask'}
+    pairs = []
+    for image in images:
+        mask = masks.get(image['access_url'].replace('_ooi_', '_ood_'))
+        if not mask: continue
+        name = parse_qs(urlsplit(image['access_url']).query).get('siaRef', [''])[0]
+        version = re.search(r'_ooi_[^/]+_v([0-9]+)\.fits(?:\.fz)?$', name)
+        pairs.append((int(version.group(1)) if version else -1, image, mask))
+    if not pairs: return None
+    best = max(pair[0] for pair in pairs)
+    chosen = [pair for pair in pairs if pair[0] == best]
+    if len(chosen) != 1 or (best < 0 and len(images) != 1): return None
+    return chosen[0][1:]
+
+
 def quality_mask(dq, version):
     """CP masks changed from bit flags to integer codes at V3.5.0.
 
@@ -29,13 +51,16 @@ def quality_mask(dq, version):
     be used as bad-pixel flags. The remaining flags stay conservative.
     https://www.rubin.community/t/decam-data-quality-masks/133 (CP team)
     """
-    match = re.fullmatch(r"[Vv]?(\d+)\.(\d+)\.(\d+)(?:[a-zA-Z0-9._-]*)?", str(version))
+    # CP also emits two-component versions, e.g. V4.10. Satellite code 8
+    # occurs in those real masks; retain it as bad, never as moving-source data.
+    # https://github.com/legacysurvey/legacypipe/blob/main/py/legacypipe/decam.py
+    match = re.fullmatch(r"[Vv]?(\d+)\.(\d+)(?:\.(\d+))?(?:[a-zA-Z][a-zA-Z0-9._-]*)?", str(version).strip())
     if not match or not np.isfinite(dq).all() or np.any(dq != np.floor(dq)) or np.any(dq < 0):
         raise ArchiveError("The quality-mask version or values are unsupported")
-    version_tuple = tuple(map(int,match.groups()))
+    version_tuple = tuple(int(part or 0) for part in match.groups())
     flags = dq.astype(np.int64)
     if version_tuple >= (3,5,0):
-        if np.any(flags > 7):raise ArchiveError("Unrecognized CP quality-mask code")
+        if np.any(flags > 8):raise ArchiveError("Unrecognized CP quality-mask code")
         return (flags != 0) & (flags != 7), int(np.count_nonzero(flags == 7))
     if np.any(flags & ~215):raise ArchiveError("Unrecognized legacy CP quality-mask flag")
     return (flags & ~128) != 0, int(np.count_nonzero(flags & 128))
@@ -50,20 +75,30 @@ def validate(search):
             raise ValueError()
     except (ValueError, KeyError, TypeError):
         raise ArchiveError("Choose a past UTC date since 2012, RA 0–360° and declination −75–75°") from None
-    return {"date": night.isoformat(), "ra": round(ra, 7), "dec": round(dec, 7), "width_arcmin": 6}
+    result = {"date": night.isoformat(), "ra": round(ra, 7), "dec": round(dec, 7), "width_arcmin": 6}
+    if search.get('start_utc') is not None:
+        try:
+            start = datetime.fromisoformat(search['start_utc'])
+            if start.tzinfo is not None or start.date() != night: raise ValueError()
+            result['start_utc'] = start.isoformat()
+        except (ValueError, TypeError): raise ArchiveError('The search window must begin on the selected UTC date') from None
+    return result
 
 
 def metadata(search, directory):
     search = validate(search)
     ra, dec = search["ra"], search["dec"]
     end = date.fromisoformat(search["date"]) + timedelta(days=1)
+    start = search.get('start_utc', search['date'])
+    if search.get('start_utc'):
+        end = min(datetime.fromisoformat(start)+timedelta(hours=2), datetime.combine(end, datetime.min.time())).isoformat()
     half_ra = 1.4 / math.cos(math.radians(dec))
     bounds = " or ".join(f"ra_j2000 between {r-half_ra:.9f} and {r+half_ra:.9f}" for r in (ra-360, ra, ra+360))
     # Exposure-level date search is indexed; querying all detector rows by date
     # alone can time out. Only exact exposure IDs enter the footprint lookup.
     rows, receipt = query("select obs_id,date_obs,filter from ivoa_nsa.exposure "
         "where instrument='DECam' and proctype='InstCal' and prodtype='image' "
-        f"and date_obs >= '{search['date']}' and date_obs < '{end}' and ({bounds}) "
+        f"and date_obs >= '{start}' and date_obs < '{end}' and ({bounds}) "
         f"and dec_j2000 between {dec-1.4:.9f} and {dec+1.4:.9f} order by date_obs,obs_id limit 257", directory)
     if len(rows) >= 257:
         raise ArchiveError("This night exceeds the bounded exposure search; choose another night")
@@ -71,13 +106,14 @@ def metadata(search, directory):
     if len(ids) < 4:
         raise ArchiveError("Fewer than four public DECam exposures cover this night and pointing")
     names = ",".join(f"'{i}'" for i in ids)
-    # Center coverage is only a prefilter. Full image coverage is verified from
-    # the FITS WCS, including the quality mask, before analyzing any pixels.
-    centers = " or ".join(f"(spat_lolimit1 <= {r:.9f} and spat_hilimit1 >= {r:.9f})" for r in (ra-360, ra, ra+360))
+    # Require the full cutout inside the metadata rectangle before downloading.
+    # Rotated footprints and the aligned mask still undergo the exact WCS check.
+    half_width = WIDTH_DEG / (2*math.cos(math.radians(dec)))
+    centers = " or ".join(f"(spat_lolimit1 <= {r-half_width:.9f} and spat_hilimit1 >= {r+half_width:.9f})" for r in (ra-360, ra, ra+360))
     products, product_receipt = query("select obs_id,access_url,date_obs,exptime,prodtype,obs_bandpass "
         "from ivoa_nsa.siav1 where instrument_name='DECam' and proctype='InstCal' "
         f"and prodtype in ('image','dqmask') and obs_id in ({names}) and ({centers}) "
-        f"and spat_lolimit2 <= {dec:.9f} and spat_hilimit2 >= {dec:.9f} "
+        f"and spat_lolimit2 <= {dec-WIDTH_DEG/2:.9f} and spat_hilimit2 >= {dec+WIDTH_DEG/2:.9f} "
         "order by date_obs,obs_id,access_url limit 1025", directory)
     if len(products) >= 1025:
         raise ArchiveError("Image metadata was truncated; no partial field was analyzed")
@@ -86,17 +122,19 @@ def metadata(search, directory):
         groups.setdefault(row["obs_id"], []).append(row)
     usable, excluded = [], []
     for identity, group in groups.items():
-        images = [r for r in group if r["prodtype"] == "image"]
-        masks = [r for r in group if r["prodtype"] == "dqmask"]
-        if len(images) != 1 or len(masks) != 1:
+        pair = calibration_pair(group)
+        if pair is None:
             excluded.append({"exposure": identity, "reason": "Missing or ambiguous calibrated image/quality mask"})
             continue
-        image, mask = images[0], masks[0]
+        image, mask = pair
         # Match the detector, calibration version and exposure, not just date.
         if mask["access_url"] != image["access_url"].replace("_ooi_", "_ood_"):
             excluded.append({"exposure": identity, "reason": "Image and quality-mask products differ"})
             continue
         usable.append({**image, "mask_url": mask["access_url"]})
+        if len(group) > 2:
+            excluded.append({'exposure': identity, 'reason': 'Selected unique numbered archive reduction; other reductions excluded',
+                'selected_image': image['access_url'], 'selected_mask': mask['access_url']})
     windows = []
     for start in usable:
         start_time = Time(start["date_obs"], scale="utc").mjd

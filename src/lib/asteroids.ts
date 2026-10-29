@@ -6,15 +6,20 @@ export type AsteroidImages = {
   message?: string;
   frames?: { index: number; marker: [number, number]; width: number; date_utc: string; scale_arcsec_pixel: number; sha256: string }[];
 };
+export type AsteroidFollowup = { state: "queued" | "running" | "ready" | "failed" | "cancelled"; message?: string; cursor: number;
+  fields: { date: string; ra: number; dec: number }[]; groups: { date: string; tracks: AsteroidTrack[] }[]; failures: { date: string; reason: string }[] };
 export type AsteroidTrack = {
   id: string; catalog_status: "catalog_match" | "unidentified" | "conflicting_labels" | "unmatched" | "unchecked" | "ambiguous"; catalog_id: string | null;
   rate_arcsec_hour: number; rms_arcsec: number; prediction_error_arcsec: number; span_minutes: number;
   observations: AsteroidObservation[]; images: AsteroidImages;
   review?: AsteroidReview;
+  followup?: AsteroidFollowup | null;
+  search_field?: { date: string; ra: number; dec: number };
 };
 export type AsteroidJob = {
   id: string; dataset: string; state: "queued" | "running" | "ready" | "failed" | "cancelled"; message: string; created_at: string;
   mode?: "images"; search?: { date: string; ra: number; dec: number; width_arcmin: number };
+  survey?: { cursor: number; searched: number; failed: number; known: number; unchecked: number; duplicates: number; total: number | null; batch: number };
   result?: { tracks: AsteroidTrack[]; detections: number; ambiguous_tracks: number; source: { sha256: string; retrieved_at: string }; scope: string; coordinate_frame?: string; time_scale?: string; observatory?: { mpc_code: string; telescope?: string } | string; known_object_failures?: { exposure: string; reason: string }[] } | null;
 };
 type Interval = { value: number; lower: number; upper: number; n: number } | null;

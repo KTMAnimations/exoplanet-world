@@ -1,4 +1,4 @@
-import type { AsteroidJob, AsteroidTrack, AsteroidReview } from "./asteroids";
+import type { AsteroidJob, AsteroidTrack, AsteroidReview, AsteroidFollowup } from "./asteroids";
 import { claimBackgroundComputation, watchForegroundComputation } from "./local-compute-budget";
 
 export type OrbitResult = {
@@ -9,13 +9,16 @@ export type OrbitResult = {
 };
 export function orbitSpecification(job: AsteroidJob, track: AsteroidTrack) {
   const observatory = job.result?.observatory;
+  const measured = (t: AsteroidTrack) => t.observations.map(o => ({ mjd_utc: o.mjd_utc, ra: o.ra, dec: o.dec, uncertainty_arcsec: o.uncertainty_arcsec }));
   return { coordinate_frame: job.result?.coordinate_frame, time_scale: job.result?.time_scale, observatory: typeof observatory === "string" ? observatory : observatory?.mpc_code,
-    observations: track.observations.map(o => ({ mjd_utc: o.mjd_utc, ra: o.ra, dec: o.dec, uncertainty_arcsec: o.uncertainty_arcsec })) };
+    observations: measured(track), ...(track.followup?.state === "ready" ? { followup_groups: track.followup.groups.map(group => ({ date: group.date,
+      tracks: group.tracks.map(t => ({ id: t.id, catalog_status: t.catalog_status, observations: measured(t) })) })) } : {}) };
 }
 export type LocalOrbit = {
   key: string; jobId: string; trackId: string; label: string; review: AsteroidReview;
   specification: ReturnType<typeof orbitSpecification>; signature: string;
   phase: "queued" | "loading" | "computing" | "done" | "error"; result?: OrbitResult; error?: string; workerVersion?: string;
+  followup?: AsteroidFollowup | null;
 };
 type Dependencies = {
   worker: (url: string) => Worker; bootstrap: () => Promise<string>; storage: () => Storage;
@@ -83,10 +86,12 @@ export class AsteroidOrbits {
     }
     const specification = orbitSpecification(job, track);
     const signature = JSON.stringify([specification, review.updated_at, review.observer_code, review.reviewer_id]);
-    if (this.items.get(key)?.signature === signature) return;
+    if (this.items.get(key)?.signature === signature) {
+      this.items.get(key)!.followup = track.followup; this.emit(); return;
+    }
     if (this.active?.key === key) this.stop();
-    this.items.set(key, { key, jobId: job.id, trackId: track.id, label: `${job.search?.date ?? ""} · ${track.id.slice(0, 8)}`,
-      review, specification, signature, phase: "queued" });
+    this.items.set(key, { key, jobId: job.id, trackId: track.id, label: `${track.search_field?.date ?? job.search?.date ?? track.observations[0]?.date_utc.slice(0, 10) ?? ""} · ${track.id.slice(0, 8)}`,
+      review, specification, signature, followup: track.followup, phase: "queued" });
     this.emit(); void this.pump();
   }
   removeJob(jobId: string) {
@@ -121,7 +126,7 @@ export class AsteroidOrbits {
       const version = await (this.version ??= this.dependencies.bootstrap());
       if (this.closed || this.items.get(item.key) !== item || this.foreground) return;
       const cached = this.stored().find(e => e.key === item.key && e.signature === item.signature && e.workerVersion === version && e.phase === "done" && e.result);
-      if (cached) { this.items.set(item.key, cached); this.emit(); return; }
+      if (cached) { this.items.set(item.key, { ...cached, followup: item.followup }); this.emit(); return; }
       const release = await this.dependencies.claim();
       if (this.closed || this.items.get(item.key) !== item || this.foreground) { release?.(); return; }
       if (!release) { clearTimeout(this.retryTimer); this.retryTimer = setTimeout(() => void this.pump(), 3000); return; }

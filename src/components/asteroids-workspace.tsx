@@ -34,6 +34,8 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const [loaded, setLoaded] = useState(false);
   const [jobs, setJobs] = useState<AsteroidJob[]>([]);
   const [selected, setSelected] = useState("");
+  const selection = useRef(selected);
+  useEffect(() => { selection.current = selected; }, [selected]);
   const [job, setJob] = useState<AsteroidJob | null>(null);
   const [field, setField] = useState({ date: "", ra: "", dec: "" });
   const [error, setError] = useState("");
@@ -48,22 +50,28 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const reviewed = (id: string, review: AsteroidReview) => {
     const track = job?.result?.tracks.find(t => t.id === id);
     if (job && track) orbitQueue.current?.update(job, track, review);
-    setJob(current => current?.result ? { ...current, result: { ...current.result, tracks: current.result.tracks.map(t => t.id === id ? { ...t, review } : t) } } : current);
+    setJob(current => current?.id === job?.id && current?.result ? { ...current, result: { ...current.result, tracks: current.result.tracks.map(t => t.id === id ? { ...t, review } : t) } } : current);
+    void refresh().catch(() => {});
   };
   const chooser = useRef<HTMLDetailsElement>(null);
   const mounted = useRef(true);
-  const selectionKey = `asteroids-selected-${userId}`;
+  // Migrate the old one-field default once; later explicit selections persist.
+  const selectionKey = `asteroids-selected-v2-${userId}`;
   const updating = !job || job.id !== selected || ["queued", "running"].includes(job.state)
-    || !!job.result?.tracks.some(track => ["queued", "loading"].includes(track.images.state));
+    || !!job.result?.tracks.some(track => ["queued", "loading"].includes(track.images.state) || ["queued", "running"].includes(track.followup?.state ?? ""));
   const load = useCallback(async () => {
     try {
       const saved = await api<{ items: AsteroidJob[] }>("jobs");
       const searches = saved.items.filter(item => item.mode === "images");
+      let started: AsteroidJob | null = null;
+      if (!searches.some(item => item.survey)) {
+        started = await api<AsteroidJob>("jobs", "POST", { survey: true }); searches.unshift(started);
+      }
       if (!mounted.current) return;
       setLoaded(true); setJobs(searches);
       let previous = "";
       try { previous = sessionStorage.getItem(selectionKey) ?? ""; } catch { /* Storage may be disabled. */ }
-      setSelected(value => value || searches.find(item => item.id === previous)?.id || searches[0]?.id || ""); setError("");
+      setSelected(value => started?.id || value || searches.find(item => item.id === previous)?.id || searches.find(item => item.survey)?.id || searches[0]?.id || ""); setError("");
     } catch (error) { if (mounted.current) setError(apiErrorMessage(error, "Could not load the archive list")); }
   }, [selectionKey]);
   useEffect(() => {
@@ -88,7 +96,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   }, [selected, updating]);
   const refresh = async () => {
     const next = await api<AsteroidJob>(`jobs/${selected}`);
-    if (mounted.current) setJob(next);
+    if (mounted.current && selection.current === next.id) setJob(next);
   };
   const create = async () => {
     setBusy(true); setError("");
@@ -96,7 +104,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     catch (error) { setError(apiErrorMessage(error, "Could not load this sequence")); }
     finally { setBusy(false); }
   };
-  const action = async (action: "retry" | "cancel") => {
+  const action = async (action: "retry" | "cancel" | "continue") => {
     setBusy(true);
     try { setJob(await api<AsteroidJob>(`jobs/${selected}`, "POST", { action })); setError(""); }
     catch (error) { setError(apiErrorMessage(error, "Could not update this sequence")); }
@@ -109,7 +117,16 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     finally { setBusy(false); }
   };
   const readyJob = job?.id === selected && job.mode === "images" ? job : null;
-  const label = (item: AsteroidJob) => `${item.search?.date} · ${item.search?.ra}°, ${item.search?.dec}°`;
+  const label = (item: AsteroidJob) => item.survey ? "Discovery search" : `${item.search?.date} · ${item.search?.ra}°, ${item.search?.dec}°`;
+  const hasCandidates = !!readyJob?.result?.tracks.some(t => t.catalog_status === "unmatched");
+  const more = () => {
+    if (readyJob?.survey) void action("continue");
+    else { const survey = jobs.find(item => item.survey); if (survey) { setSelected(survey.id); setJob(null); } }
+  };
+  const followupAction = async (item: LocalOrbit, action: "retry" | "cancel") => {
+    try { await api(`jobs/${item.jobId}/tracks/${item.trackId}/followup`, "POST", { action }); await refresh(); }
+    catch (error) { setError(apiErrorMessage(error, "Could not update the additional-night search")); }
+  };
   return <div className={styles.workspace}>
 
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button></p>}
@@ -125,12 +142,17 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
       {readyJob && <button className={`text-button ${styles.remove}`} disabled={busy || ["queued", "running"].includes(readyJob.state)} onClick={() => void remove()}>Remove saved sequence</button>}
     </details>}
     {selected && !readyJob && <p className={styles.wait} role="status"><LoaderCircle className="spin" size={18} /> Loading…</p>}
-    {readyJob && readyJob.state !== "ready" && <div className={styles.wait} role="status">
+    {readyJob && readyJob.state !== "ready" && <div className={hasCandidates ? styles.searchProgress : styles.wait} role="status">
       {["queued", "running"].includes(readyJob.state) && <LoaderCircle className="spin" size={22} />}<p>{readyJob.message}</p>
       {["failed", "cancelled"].includes(readyJob.state) ? <button className="secondary-button" disabled={busy} onClick={() => void action("retry")}><RefreshCw size={15} /> Retry</button> : <button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>}
     </div>}
-    {readyJob?.state === "ready" && readyJob.result && <Review key={readyJob.id} job={readyJob} onRefresh={refresh} onReviewed={reviewed} />}
-    <OrbitResults items={orbits} onRetry={key => orbitQueue.current?.retry(key)} />
+    {readyJob?.survey && <p className={styles.searchCounts}>{readyJob.survey.searched} fields searched · {readyJob.survey.known} known objects excluded{readyJob.survey.failed ? ` · ${readyJob.survey.failed} unavailable fields` : ""}{readyJob.survey.unchecked ? ` · ${readyJob.survey.unchecked} unresolved checks` : ""}</p>}
+    {readyJob && hasCandidates && <Review key={readyJob.id} job={readyJob} onRefresh={refresh} onReviewed={reviewed} onMore={more} />}
+    {readyJob?.state === "ready" && !hasCandidates && <div className={styles.empty}>
+      <p>{readyJob.survey?.failed && !readyJob.survey.searched ? "These fields could not be searched." : readyJob.result?.known_object_failures?.length ? "Known-object checks incomplete." : "No unmatched candidates in the searched fields."}</p>
+      <button className="primary-button" disabled={busy} onClick={more}>Search more fields <ArrowRight size={15} /></button>
+    </div>}
+    <OrbitResults items={orbits} onRetry={key => orbitQueue.current?.retry(key)} onFollowup={(item, action) => void followupAction(item, action)} />
     <Guide />
     <footer className={styles.links}>
       {readyJob && <a href={`/api/asteroids/jobs/${readyJob.id}/export`} download><Download size={14} /> Export</a>}
@@ -139,13 +161,16 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   </div>;
 }
 
-function Review({ job, onRefresh, onReviewed }: { job: AsteroidJob; onRefresh: () => Promise<void>; onReviewed: (id: string, review: AsteroidReview) => void }) {
-  const [index, setIndex] = useState(0);
+function Review({ job, onRefresh, onReviewed, onMore }: { job: AsteroidJob; onRefresh: () => Promise<void>; onReviewed: (id: string, review: AsteroidReview) => void; onMore: () => void }) {
+  const tracks = job.result!.tracks.filter(t => t.catalog_status === "unmatched");
+  const [index, setIndex] = useState(() => {
+    const first = tracks.findIndex(t => !t.review || t.review.decision === "unreviewed");
+    return first < 0 ? tracks.length : first;
+  });
   const [saving, setSaving] = useState(false);
   const [reviews, setReviews] = useState<Record<string, AsteroidReview>>({});
   // Stable ordering includes previous decisions, so Back always permits a revision.
   // Failed/ambiguous catalog checks cannot become discovery candidates.
-  const tracks = job.result!.tracks.filter(t => t.catalog_status === "unmatched");
   const current = tracks[index];
   const next = tracks[index + 1];
   const prefetched = useRef(new Set<string>());
@@ -165,15 +190,15 @@ function Review({ job, onRefresh, onReviewed }: { job: AsteroidJob; onRefresh: (
     <div className={styles.reviewHeading}><span className={styles.catalog}>Unmatched candidates · unconfirmed</span>
       <div className={styles.navigation}><button className="secondary-button" aria-label="Previous object" disabled={saving || !index} onClick={() => setIndex(i => i - 1)}><ArrowLeft size={16} /></button><span>{tracks.length ? Math.min(index + 1, tracks.length) : 0} / {tracks.length}</span><button className="secondary-button" aria-label="Next object" disabled={saving || index >= tracks.length - 1} onClick={() => setIndex(i => i + 1)}><ArrowRight size={16} /></button></div>
     </div>
-    {current ? <Track key={current.id} track={{ ...current, review: reviews[current.id] ?? current.review }} jobId={job.id} onRefresh={onRefresh} onSaved={saved} onSaving={setSaving} /> : <p className={styles.wait} role="status">{tracks.length ? "Review complete. Go back to change a decision." : job.result!.known_object_failures?.length ? "Known-object checks incomplete. Retry below." : "No unmatched candidates. Catalog matches are excluded; faint or fast objects may be missed."}</p>}
+    {current ? <Track key={current.id} track={{ ...current, review: reviews[current.id] ?? current.review }} jobId={job.id} onRefresh={onRefresh} onSaved={saved} onSaving={setSaving} /> : <div className={styles.empty} role="status"><p>{["queued", "running"].includes(job.state) ? "Searching for the next candidate…" : "Review complete. Go back to change a decision."}</p>{job.state === "ready" && <button className="primary-button" onClick={onMore}>Search more fields <ArrowRight size={15} /></button>}</div>}
   </section>;
 }
 
-function OrbitResults({ items, onRetry }: { items: LocalOrbit[]; onRetry: (key: string) => void }) {
+function OrbitResults({ items, onRetry, onFollowup }: { items: LocalOrbit[]; onRetry: (key: string) => void; onFollowup: (item: LocalOrbit, action: "retry" | "cancel") => void }) {
   if (!items.length) return null;
   const download = (item: LocalOrbit) => {
-    const { jobId, trackId, review, specification, result } = item;
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ jobId, trackId, review, specification, result }, null, 2)], { type: "application/json" }));
+    const { jobId, trackId, review, specification, result, workerVersion, followup } = item;
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ jobId, trackId, review, specification, result, workerVersion, followup }, null, 2)], { type: "application/json" }));
     const link = document.createElement("a"); link.href = url; link.download = `orbit-${trackId}.json`; link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
@@ -191,6 +216,10 @@ function OrbitResults({ items, onRetry }: { items: LocalOrbit[]; onRetry: (key: 
         <p>Epoch JD {item.result.epoch_jd_tdb?.toFixed(6)} TDB · ecliptic J2000. Uncertainties are formal estimates.</p>
       </>}
       {(item.result?.reason || item.error) && <p>{item.error ?? item.result?.reason}</p>}
+      {item.followup && <p>{["queued", "running"].includes(item.followup.state) ? `Searching additional nights · ${item.followup.cursor} / ${item.followup.fields.length}` : item.followup.state === "ready" ? `Additional nights searched: ${item.followup.cursor}. Nights with unmatched tracks: ${item.followup.groups.length}.` : item.followup.message}
+        {(["failed", "cancelled"].includes(item.followup.state)) && <> <button className="text-button" onClick={() => onFollowup(item, "retry")}>Retry search</button></>}
+        {["queued", "running"].includes(item.followup.state) && <> <button className="text-button" onClick={() => onFollowup(item, "cancel")}>Stop search</button></>}
+      </p>}
       {item.phase === "done" && <button className="text-button" onClick={() => download(item)}><Download size={13} /> Download orbit</button>}
       {item.phase === "error" && <button className="text-button" onClick={() => onRetry(item.key)}>Retry orbit</button>}
     </article>)}

@@ -117,7 +117,9 @@ def test_quality_masks_keep_transients_without_accepting_bad_pixels():
     assert mask.tolist()==[False,True,True,True,True,True,True,False] and count==1
     mask,count=fields.quality_mask(np.array([0,1,2,4,16,64,128,129],dtype=float),'V3.4.0')
     assert mask.tolist()==[False,True,True,True,True,True,False,True] and count==2
-    for values,version in (([8],'V3.9.1'),([256],'V3.4.0'),([0],'unknown'),([.5],'V3.9.1')):
+    mask,count=fields.quality_mask(np.array([0,7,8]),'V4.10')
+    assert mask.tolist()==[False,False,True] and count==1
+    for values,version in (([9],'V4.10'),([256],'V3.4.0'),([0],'unknown'),([.5],'V3.9.1')):
         with pytest.raises(ArchiveError):fields.quality_mask(np.array(values),version)
 
 

@@ -30,8 +30,8 @@ from .known import classify, cone
 from .linker import Limits, associate, project
 from ..rubin.storage import atomic_json, digest, file_hash, now
 
-VERSION = "decam-pixels-v1"
-SETTINGS = {"peak_sigma": 7.0, "min_snr": 10.0, "stationary_radius_arcsec": .8,
+VERSION = "decam-pixels-v2"
+SETTINGS = {"peak_sigma": 5.0, "min_snr": 7.0, "stationary_radius_arcsec": .8,
             "stationary_epochs": 3, "registration_p95_arcsec": .8, "min_registration_stars": 12,
             "astrometric_floor_arcsec": .3, "max_sources_per_frame": 2500,
             "min_motion_arcsec": 3.0, "min_exposures": 4, "max_candidates": 100}

@@ -10,10 +10,11 @@ import hashlib
 import json
 import math
 import warnings
+import itertools
 import numpy as np
 from scipy.optimize import least_squares
 
-VERSION = 'gauss-local-v1'
+VERSION = 'gauss-local-v2'
 MU = 0.0002959122082855911  # Sun GM, AU^3/day^2
 C = 173.144632674240       # speed of light, AU/day
 ARCSEC = 206264.80624709636
@@ -217,7 +218,7 @@ def solve(specification):
         observations = specification['observations']
         if specification.get('coordinate_frame') != 'ICRS' or specification.get('time_scale') != 'UTC':
             raise OrbitError('ICRS positions and UTC exposure midpoints are required')
-        if not 3 <= len(observations) <= 64: raise OrbitError('Supply 3–64 measured positions')
+        if not 3 <= len(observations) <= 128: raise OrbitError('Supply 3–128 measured positions')
         observations = sorted(observations, key=lambda o: o['mjd_utc'])
         raw = np.array([[o['mjd_utc'], o['ra'], o['dec'], o['uncertainty_arcsec']] for o in observations], dtype=float)
         if (not np.isfinite(raw).all() or np.any(np.diff(raw[:, 0]) <= 0) or np.ptp(raw[:, 0]) > 60
@@ -281,7 +282,49 @@ def solve(specification):
         return {**report, 'status': 'unavailable', 'message': 'Orbit could not be computed', 'reason': str(exc)}
 
 
+def solve_with_followup(specification):
+    """Test all bounded cross-night hypotheses locally; withhold ambiguous links."""
+    groups = specification.get('followup_groups')
+    if not groups: return solve(specification)
+    base = {key: value for key,value in specification.items() if key != 'followup_groups'}
+    report = solve(base)
+    if report['status'] == 'unavailable': return report
+    if not isinstance(groups, list) or len(groups) > 8:
+        return {**report, 'elements': None, 'status': 'unavailable', 'message': 'Additional-night data invalid'}
+    choices = []
+    for group in groups:
+        tracks = group.get('tracks', [])
+        if not isinstance(tracks, list) or any(t.get('catalog_status') != 'unmatched' or not t.get('observations') for t in tracks):
+            return {**report, 'elements': None, 'status': 'unavailable', 'message': 'Additional-night data invalid'}
+        if tracks: choices.append(tracks)
+    if len(choices) + report.get('nights', 0) < 4:
+        return {**report, 'elements': None, 'status': 'needs_more_nights', 'message': 'More nights needed',
+                'reason': 'The searched archive fields did not provide enough additional nights. No cross-night identity has been assumed.'}
+    trials = math.prod(len(group) for group in choices)
+    if trials > 32:
+        return {**report, 'elements': None, 'status': 'ambiguous', 'message': 'Associations need review',
+                'reason': 'More than 32 cross-night combinations remain; no subset was silently selected.'}
+    accepted = []
+    for combination in itertools.product(*choices):
+        observations = list(base['observations'])
+        for track in combination: observations.extend(track['observations'])
+        # Measurement IDs and timestamps must not be double counted across nights.
+        stamps = [o['mjd_utc'] for o in observations]
+        if len(set(stamps)) != len(stamps): continue
+        result = solve({**base, 'observations': observations})
+        if result['status'] == 'preliminary':
+            accepted.append({**result, 'matched_track_ids': [t['id'] for t in combination],
+                             'fit_observations': observations})
+    if len(accepted) != 1:
+        return {**report, 'elements': None, 'status': 'ambiguous' if accepted else 'failed_validation',
+                'message': 'Associations need review' if accepted else 'No validated cross-night link',
+                'tested_associations': trials,
+                'reason': 'Additional-night candidates did not yield one unique orbit passing the fit and withheld-night prediction checks.'}
+    return {**accepted[0], 'tested_associations': trials, 'association_status': 'provisional',
+            'search_input_sha256': hashlib.sha256(json.dumps(specification, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()}
+
+
 def solve_json(encoded):
     with warnings.catch_warnings():
         warnings.simplefilter('ignore', RuntimeWarning)
-        return json.dumps(solve(json.loads(encoded)), allow_nan=False)
+        return json.dumps(solve_with_followup(json.loads(encoded)), allow_nan=False)

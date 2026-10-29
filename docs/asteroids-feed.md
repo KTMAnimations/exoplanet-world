@@ -1,0 +1,76 @@
+# Asteroid discovery feed
+
+The tab starts one persistent, account-scoped **Discovery search**, selected from
+ordinary public DECam exposure metadata in NOIRLab's archive. This replaces the
+old default of one manually chosen six-arcminute field. These are archival images,
+not necessarily recently taken or previously unexamined. Only a moving track with
+complete, unmatched SkyBoT checks at every measured epoch enters review. Known,
+ambiguous and unchecked tracks remain in exported evidence, outside the queue.
+Nothing is submitted automatically to MPC or AAVSO.
+
+## Selection and operation
+
+`survey.py` inventories ordinary and broad-visible (VR) exposures independently,
+requires at least four same-filter visits within two hours, and ranks repeated
+pointings by opposition geometry and ecliptic latitude. It selects detector centers
+from science-image footprints. No asteroid detection list supplies targets.
+Independent inventory cursors prevent an older VR observation from skipping years
+of ordinary exposures. A plan contains up to 72 fields, processed six at a time
+with observation jobs taking priority. A buffer of 12 unreviewed candidates pauses
+refilling; reviewing it resumes the search. Search more fields advances the saved
+plan or requests older exposure metadata. Unavailable fields and unresolved catalog
+checks are counted explicitly, rather than presented as searched blank sky.
+
+The source loader pairs each standard numbered reduction with its exact detector
+mask, supports CP's two-component version names (including V4.10), and keeps code-8
+satellite pixels masked. Full-cutout metadata bounds prevent avoidable edge downloads;
+exact WCS and mask coverage checks remain mandatory. The selected two-hour window
+is saved with each field. Source URLs, original-byte checksums, selection receipts,
+calibration exclusions, failed exposures and algorithm hashes remain exportable.
+
+Only completed fields are published. Their real image frames exist before candidates
+appear. The browser preloads every frame before autoplay and classification, then
+advances after a successful attributed save. Back and Undo preserve review history.
+A changed session key migrates the old empty-field default once without preventing
+later custom-field selection. Empty searches have an action, not a 0/0 viewer.
+
+FITS cutouts remain losslessly compressed and checksum verified; small PNGs serve
+the UI. Restart checkpoints avoid downloading or counting a completed field twice.
+The per-search 2 GiB evidence limit and free-disk guard remain in force. Reaching
+that limit stops ingestion without deleting evidence. This is a bounded archive
+search, not an unlimited real-time survey. Rubin ingestion is not added by this
+change.
+
+## Yes and orbit estimates
+
+Yes saves the authenticated account's AAVSO observer code and queues adjacent-night
+pixel searches. Separate tracklet hypotheses are evaluated on the device using the
+corrected Gauss solver. Four night groups, a unique successful association and a
+withheld-night prediction check are required before displaying elements. See
+[local orbit estimates](asteroids-orbits.md) for uncertainty, coverage and model
+limits. AAVSO identification attributes the classification; it is not an MPC
+observatory code or an automatic discovery credit.
+
+## Validation
+
+The release is checked with native archive/queue/science tests, JavaScript state
+checks, actual browser-WASM parity against 16 frozen numerical controls, and
+isolated browser tests for empty-to-search-to-review transitions, loading errors,
+autoplay, Next, revisions, account attribution and narrow screens. UI fixtures are
+explicit controls and are never uploaded as discoveries.
+
+The detector now uses a 5-sigma source threshold and minimum S/N 7, retaining the
+same masking, registration, four-exposure, motion and catalog gates. The frozen
+48-injection development experiment in [the sensitivity receipt](asteroids-feed-sensitivity.json)
+uses real 2024 pixels, PSFs, photon noise, trailing, masked epochs and field exits.
+It recovers **10/48** injections; no extra tracks appeared in those cases, and eight
+timestamp-permutation controls produced zero tracks. This small experiment does
+**not** establish survey-wide precision or completeness. Faint and fast objects
+remain a substantial sensitivity limitation. Every miss is retained in the receipt;
+no claimed 90% recall or 99% precision is warranted.
+
+Primary mask reference: [Legacy Survey's DECam mask implementation](https://github.com/legacysurvey/legacypipe/blob/main/py/legacypipe/decam.py).
+Archive context: [NOIRLab DECam Asteroid Database](https://datalab.noirlab.edu/data/decam-asteroid-database).
+The latter's preselected detections were reported to MPC and are not the blind-feed
+input. An unmatched archive track is an unconfirmed candidate, not proof of a new
+object or a publishable discovery.
