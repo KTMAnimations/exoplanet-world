@@ -4,6 +4,8 @@ import Link from "next/link";
 import type { JobRecord } from "@/lib/jobs";
 import { localDeviceOffline, localWorkspaceUrl } from "@/lib/local-execution";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
+import { KeepRunningAction } from "./keep-running";
+import { reductionProgress } from "@/lib/reduction-progress";
 
 type Device = { id: string; name: string; port: number; last_seen_at: string };
 export function LocalComputers({ accountId }: { accountId: string }) {
@@ -71,6 +73,10 @@ export function LocalRunPanel({ job }: { job: JobRecord }) {
     {job.error && <p className="star-error" role="alert">{apiErrorMessage(new Error(job.error), "Local computation failed")}</p>}
     <p>{execution.runtime === "browser" ? "Keep the workspace open until the run finishes." : `Review frames and run EXOTIC on ${execution.deviceName}.`}</p>
     {offline && <p role="status">No recent update. The local run may still be active.</p>}
+    {execution.runtime !== "browser" && ["queued", "running"].includes(job.state) && <KeepRunningAction activity={{
+      id: `observation:${job.id}`, title: job.target || job.sourceName, runtime: "helper",
+      message: offline ? "Waiting for local helper…" : job.message, percent: offline ? null : reductionProgress(job.message)?.percent ?? null,
+    }} />}
     {url && <a className="primary-button" href={url} target="_blank" rel="noreferrer">Open local workspace</a>}
     <Link className="text-button" href="/settings#local-computers">Manage local computers</Link>
   </section>;

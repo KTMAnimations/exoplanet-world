@@ -8,6 +8,8 @@ import { ApiResponseError, apiErrorMessage, readApiResponse, scienceRuntimeNeeds
 import { browserSourceNeedsReconnect } from "@/lib/browser-source-recovery";
 import type { JobRecord } from "@/lib/jobs";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
+import { KeepRunningAction, useKeepRunningTasks } from "./keep-running";
+import { reductionProgress } from "@/lib/reduction-progress";
 
 /** Lives in the dashboard layout so changing tabs does not stop computation. */
 export function useBrowserWorkspace(user: BrowserUser | null) {
@@ -173,6 +175,9 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     window.addEventListener("beforeunload", leaving);
     return () => window.removeEventListener("beforeunload", leaving);
   }, []);
+  useKeepRunningTasks((owner === userId ? jobs : []).filter(job => !job.serverMode && ["queued", "running"].includes(job.state)).map(job => ({
+    id: `observation:${job.id}`, title: job.target || job.sourceName, message: job.message, percent: reductionProgress(job.message)?.percent ?? null,
+  })));
   return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, open, cancelOpening, stop, discard };
 }
 
@@ -228,7 +233,7 @@ export function BrowserObservationWorkspace({ workspace, job, error, requiresSer
   if (!workspace || !job || !workspace.jobs.has(job.id)) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : "Opening observation"}</h2>{error ? <><p role="alert">{requiresServer ? "Dataset too large for Local. Use Server." : error}</p>{requiresServer && onServer
     ? <button className="secondary-button" onClick={onServer}>Use Server</button>
     : scienceRuntimeNeedsReload(error) ? <button className="secondary-button" onClick={() => window.location.reload()}>Reload page</button>
-    : <button className="secondary-button" onClick={onRetry}>Try again</button>}</> : <><LoaderCircle className="spin" /><p>{openingMessage ?? "Opening browser storage…"}</p></>}</section>;
+    : <button className="secondary-button" onClick={onRetry}>Try again</button>}</> : <><LoaderCircle className="spin" /><p>{openingMessage ?? "Opening browser storage…"}</p><KeepRunningAction activity={{ title: "Opening observation", message: openingMessage ?? "Opening browser storage…", percent: null }} /></>}</section>;
   // Use the controller's mutable record for actions; render snapshots come from its onChange event.
   const record = workspace.jobs.get(job.id)!;
   return <ExecutionContext value="browser"><ObservationFetchContext value={workspace.fetch}><ObservationArtifactContext value={(id, path) => workspace.urls.get(`${id}/${path}`)}>

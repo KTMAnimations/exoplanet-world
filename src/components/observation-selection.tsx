@@ -37,6 +37,7 @@ import { CandidateParameters } from "@/components/candidate-parameters";
 import { candidateParametersRequired, isCandidate, validatePlanetParameters } from "@/lib/planet-parameters";
 
 type Props = {
+  localHelper?: boolean;
   job: JobRecord;
   connected: boolean;
   disabled: boolean;
@@ -54,7 +55,7 @@ function preferredMicroObservatoryReference(frames: ObservationReview["frames"],
     Math.abs(retained.indexOf(frame) - middle) < Math.abs(retained.indexOf(best) - middle) ? frame : best).path;
 }
 
-export function ObservationSelection({ job, connected, disabled, onConnect, onStart }: Props) {
+export function ObservationSelection({ job, connected, disabled, onConnect, onStart, localHelper = false }: Props) {
   const fetch = useObservationFetch();
   const execution = useContext(ExecutionContext);
   const loadingMessage = useContext(ObservationLoadingContext);
@@ -768,8 +769,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   return <section className="observation-review">
     {activity && createPortal(<div className="star-preparation" role="status" aria-live="polite">
       <LoaderCircle className="spin" aria-hidden="true" /><span>{activity.message}{progressSummary && <> {progressSummary}</>}</span>
-      {execution === "browser" && activity === frameActivity && <KeepRunningAction
-        activity={{ title: job.target || job.sourceName, message: activity.message, percent: progressPercent }} />}
+      {(execution === "browser" || localHelper) && <KeepRunningAction
+        activity={{ title: job.target || job.sourceName, message: activity.message, percent: progressPercent, runtime: localHelper ? "helper" : "browser" }} />}
       <div className="star-preparation__track" role="progressbar" aria-label={activityLabel} aria-valuetext={activity.message}
         {...(progressPercent !== null ? { "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(progressPercent) } : {})}>
         <i className={progressPercent === null ? "star-preparation__indeterminate" : undefined} style={progressPercent !== null ? { width: `${progressPercent}%` } : undefined} />

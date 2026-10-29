@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowRight, LoaderCircle, Pause, Play } from "lucide-react";
 import { BrowserContributor, type ContributionState } from "@/lib/discovery-contributor";
 import styles from "./discovery.module.css";
+import { KeepRunningAction } from "./keep-running";
 
 const initial: ContributionState = { phase: "idle", submitted: 0, message: "", progress: null, checks: null };
 const stopped = new Set(["idle", "error", "another-tab", "update-required"]);
@@ -33,6 +34,7 @@ export function DiscoveryContribute() {
         : state.phase === "update-required" ? <button className="primary-button" onClick={() => window.location.reload()}>Reload to continue<ArrowRight size={16} /></button>
         : <button className="primary-button" disabled={!ready} aria-describedby="discovery-contribution-usage" title={usage} onClick={start}><Play size={16} />{state.phase === "another-tab" ? "Move contribution here" : state.phase === "error" ? "Retry contribution" : "Contribute"}</button>}
       {state.submitted > 0 && <span className={styles.contributionCount} title="Completed searches">{state.submitted.toLocaleString()} {state.submitted === 1 ? "search" : "searches"}</span>}
+      <KeepRunningAction activity={active ? { title: "TESS Discovery", message: state.message || "Starting…", percent: state.progress } : null} />
     </div>
     {(state.message || !ready || active) && <p className={styles.contributionMessage} role={state.phase === "error" ? "alert" : "status"}>
       {active && <LoaderCircle size={14} aria-hidden="true" className={state.phase === "working" || state.phase === "loading" || state.phase === "preparing" ? "spin" : undefined} />}

@@ -884,6 +884,7 @@ test('returning to an observation while its source is opening reattaches its exi
   const source = ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx', import.meta.url), 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
   vm.runInNewContext(source, { exports, require: name => name === 'react' ? react
+    : name === './keep-running' ? { useKeepRunningTasks() {} }
     : name.includes('services/browser_runner/client') ? { BrowserWorkspace: Workspace }
     : name === '@/lib/api-response' ? { ApiResponseError, apiErrorMessage: error => error.message } : {} });
   const hook = exports.useBrowserWorkspace({ id: 'owner', observerCode: 'TEST' });
@@ -1620,13 +1621,14 @@ test('browser frame preparation is paced by worker messages that hidden tabs do 
   assert.equal(ran, true);
 });
 
-function progressWindowHarness({ active = true, supported = true, deferred = false, denied = false } = {}) {
+function progressWindowHarness({ active = true, supported = true, deferred = false, denied = false, blocked = false } = {}) {
   const pendingEffects=[],slots=[],windows=[];let cursor=0,requests=0,release;
   const activation={isActive:active};
   class Element {
-    children=[];style={};id='';textContent='';
+    children=[];style={};id='';textContent='';attributes={};
     append(...children){this.children.push(...children);}
-    setAttribute(){}
+    replaceChildren(...children){this.children=children;}
+    setAttribute(name,value){this.attributes[name]=value;}
   }
   const makeWindow=()=>{
     const head=new Element(),body=new Element(),listeners=new Map();
@@ -1636,14 +1638,17 @@ function progressWindowHarness({ active = true, supported = true, deferred = fal
     windows.push(win);return win;
   };
   const picture={requestWindow(){requests++;if(denied)return Promise.reject(new Error('User activation required'));if(deferred)return new Promise(resolve=>{release=()=>resolve(makeWindow());});return Promise.resolve(makeWindow());}};
+  const parentListeners=new Map();let popups=0;
+  const parent={...(supported?{documentPictureInPicture:picture}:{}),open(){popups++;return blocked?null:makeWindow();},addEventListener:(name,callback)=>parentListeners.set(name,callback),removeEventListener:name=>parentListeners.delete(name)};
   const exports={};
   const source=ts.transpileModule(readFileSync(new URL('../src/components/keep-running.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
-  vm.runInNewContext(source,{exports,navigator:{userActivation:activation},window:supported?{documentPictureInPicture:picture}:{},require:name=>name==='react'?{
+  vm.runInNewContext(source,{exports,navigator:{userActivation:activation},window:parent,require:name=>name==='react'?{
     useRef(value){const index=cursor++;return slots[index]??(slots[index]={current:value});},
     useSyncExternalStore(_subscribe,snapshot){cursor++;return snapshot();},
     useEffect(callback,deps){const index=cursor++,old=slots[index];if(!old||deps.some((value,i)=>!Object.is(value,old.deps[i])))pendingEffects.push(()=>{old?.cleanup?.();slots[index]={deps,cleanup:callback()};});},
   }:name==='react/jsx-runtime'?{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})}:{}});
-  return {api:exports,windows,activation,picture,requests:()=>requests,release:()=>release(),allow:()=>{denied=false;},
+  return {api:exports,windows,activation,picture,popups:()=>popups,leave:()=>parentListeners.get("pagehide")?.(),unblock:()=>{blocked=false;},unmount:()=>{slots.forEach(slot=>slot?.cleanup?.());},requests:()=>requests,release:()=>release(),allow:()=>{denied=false;},
+    async renderTasks(tasks){cursor=0;exports.useKeepRunningTasks(tasks);pendingEffects.splice(0).forEach(effect=>effect());await new Promise(resolve=>setImmediate(resolve));},
     async render(activity){cursor=0;const result=exports.useKeepRunning(activity);pendingEffects.splice(0).forEach(effect=>effect());await new Promise(resolve=>setImmediate(resolve));return result;}};
 }
 const pipActivity=percent=>({title:'Local reduction',message:'Measuring frames',percent});
@@ -1665,8 +1670,8 @@ test('closing automatic PiP opts out for that activity while allowing the next L
 test('automatic PiP honours browser activation and keeps the manual fallback',async()=>{
   const h=progressWindowHarness({active:false});await h.render(pipActivity(0));assert.equal(h.requests(),0);
   h.activation.isActive=true;await h.api.openProgressWindow();assert.equal(h.requests(),1);
-  const absent=progressWindowHarness({supported:false});const result=await absent.render(pipActivity(0));assert.equal(result.supported,false);
-  await absent.api.openProgressWindow();assert.equal(absent.requests(),0);
+  const absent=progressWindowHarness({supported:false});const result=await absent.render(pipActivity(0));assert.equal(result.supported,true);assert.equal(absent.popups(),0);
+  await absent.api.openProgressWindow();assert.equal(absent.requests(),0);assert.equal(absent.popups(),1);
 });
 
 test('a rejected automatic PiP request never interrupts computation or retries on every tick',async()=>{
@@ -1679,6 +1684,36 @@ test('concurrent PiP requests share one window and a completed task cannot leave
   const first=h.api.openProgressWindow(),second=h.api.openProgressWindow();assert.equal(first,second);assert.equal(h.requests(),1);
   await h.render(null);h.release();await first;
   assert.equal(h.windows[0].closed,true);assert.equal(h.requests(),1);
+});
+
+test('regular progress popups handle blocking, reuse, closing and opener navigation',async()=>{
+  const h=progressWindowHarness({supported:false,blocked:true});await h.render(pipActivity(10));
+  assert.equal(h.popups(),0,'Only a manual gesture opens the fallback');
+  await assert.rejects(h.api.openProgressWindow(),/Allow popups/);
+  h.unblock();await h.api.openProgressWindow();assert.equal(h.popups(),2);
+  await h.api.openProgressWindow();assert.equal(h.popups(),2);assert.equal(h.windows[0].focused,1);
+  h.windows[0].close();await h.render(pipActivity(90));assert.equal(h.popups(),2);
+  await h.api.openProgressWindow();assert.equal(h.windows[1].document.getElementById('message').textContent,'Measuring frames · 90%');
+  h.leave();assert.equal(h.windows[1].closed,true,'Never leave stale progress behind when the main tab closes');
+});
+
+test('all concurrent tasks stay visible; removing one leaves the others and cleanup clears progress',async()=>{
+  const h=progressWindowHarness();
+  const moon={id:'moon',title:'Exomoons',message:'Fitting orbit',percent:null,runtime:'helper'};
+  const discovery={id:'discovery',title:'Discovery',message:'Checking periods',percent:180};
+  await h.renderTasks([moon,discovery]);const page=h.windows[0].document;
+  assert.equal(page.getElementById('title').textContent,'Exomoons');assert.equal(page.getElementById('title-1').textContent,'Discovery');
+  assert.equal(page.getElementById('bar').style.width,undefined,'Unknown progress never pretends to be zero');
+  assert.equal(page.getElementById('bar-1').style.width,'100%');assert.equal(page.getElementById('hint').textContent,'Keep the main tab open.');
+  await h.renderTasks([moon]);assert.equal(page.getElementById('title-1'),undefined);assert.equal(page.getElementById('hint').textContent,'Local helper');
+  h.unmount();assert.equal(page.getElementById('title'),undefined);assert.equal(page.getElementById('hint').textContent,'No active tasks.');
+});
+
+test('task registration keeps dismissal through progress ticks and reopens for a new task only',async()=>{
+  const h=progressWindowHarness();const task={id:'one',...pipActivity(10)};
+  await h.renderTasks([task]);h.windows[0].close();await h.renderTasks([{...task,percent:50}]);assert.equal(h.requests(),1);
+  await h.renderTasks([{...task,id:'two'}]);assert.equal(h.requests(),2);
+  await h.renderTasks([]);assert.equal(h.windows[1].document.getElementById('hint').textContent,'No active tasks.');
 });
 
 test('switching during a local download suppresses late inspection and cancellation errors', async () => {
@@ -1703,6 +1738,7 @@ test('switching during a local download suppresses late inspection and cancellat
   const source = ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx', import.meta.url), 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
   vm.runInNewContext(source, { exports, require: name => name === 'react' ? react
+    : name === './keep-running' ? { useKeepRunningTasks() {} }
     : name.includes('services/browser_runner/client') ? { BrowserWorkspace: Workspace }
     : name === '@/lib/api-response' ? { ApiResponseError, apiErrorMessage: error => error.message } : {} });
   const hook = exports.useBrowserWorkspace({ id: 'owner', observerCode: 'TEST' });

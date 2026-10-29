@@ -11,6 +11,7 @@ import styles from "./moons.module.css";
 import { CurvePlot, TimingPlot } from "./moons-plots";
 import { CoveragePlots, MethodPlots, MethodControls } from "./moons-methods";
 import { moonTimeline } from "@/lib/moons-plot-data";
+import { ProgressWindowButton, useKeepRunning } from "./keep-running";
 
 function useData<T>(path: string | null, interval = 15000) {
   const [revision, setRevision] = useState(0);
@@ -69,6 +70,9 @@ const serverContributionSnapshot = () => initialMoonsContribution;
 
 export function MoonsActivity() {
   const state = useSyncExternalStore(subscribeContribution, contributionSnapshot, serverContributionSnapshot);
+  useKeepRunning(state.wanted || state.phase === "pausing" ? {
+    title: state.target ? `Exomoons · ${state.target}` : "Exomoons", message: state.message || "Starting…", percent: state.progress,
+  } : null);
   return state.wanted ? <span className={styles.navActivity} aria-label="Contribution running"> · running</span> : null;
 }
 
@@ -105,6 +109,7 @@ function Contribution({ userId, onSignIn }: { userId?: string; onSignIn: () => v
           {active ? <button className="primary-button" disabled={state.phase === "pausing"} onClick={() => void moonsContributor().pause()}><Pause size={15} />{state.phase === "pausing" ? "Pausing…" : "Pause contribution"}</button>
             : state.phase === "update-required" ? <button className="primary-button" onClick={() => window.location.reload()}>Reload tools <ArrowRight size={15} /></button>
             : <button className="primary-button" disabled={!ready} onClick={() => void moonsContributor().start(state.phase === "another-tab")}><Play size={15} />{state.phase === "another-tab" ? "Move contribution here" : state.phase === "error" ? "Retry contribution" : state.message.startsWith("Paused") ? "Resume contribution" : "Contribute"}</button>}
+          {active && <ProgressWindowButton />}
         </div>
         <details className={styles.resources}><summary>Resources</summary><div>
           <p>Orbital fits and recovery tests included.</p>

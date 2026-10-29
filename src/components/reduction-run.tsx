@@ -24,7 +24,7 @@ export function ReductionRun({ job, execution }: { job: JobRecord; execution?: "
     <h2>{job.message}</h2>
     <ActivityElapsed key={`${job.id}:${phase?.label ?? job.message}`} />
     <p>{job.target ? `${job.target} · ${job.telescope ?? "Unknown telescope"} · ${job.frameCount ?? "—"} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : job.sourceName}</p>
-    {runtime === "browser" && <KeepRunningNote activity={{ title: job.target || job.sourceName, message: job.message, percent: progress }} />}
+    {runtime === "browser" && <KeepRunningNote activity={{ id: `observation:${job.id}`, title: job.target || job.sourceName, message: job.message, percent: progress }} />}
     <div className="run-progress">
       {progress !== null && <div className="run-progress__label"><span>{phaseLabel}</span><span>{progress}%</span></div>}
       <div className={`run-meter${progress === null ? " run-meter--indeterminate" : ""}`} role="progressbar" aria-label={phaseLabel}

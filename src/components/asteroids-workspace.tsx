@@ -10,6 +10,7 @@ import { AsteroidFieldPreview } from "./asteroid-field-preview";
 import { AsteroidOrbits, type LocalOrbit } from "@/lib/asteroid-orbits";
 import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
 import styles from "./asteroids.module.css";
+import { KeepRunningTasks } from "./keep-running";
 
 async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   return readApiResponse<T>(await fetch(`/api/asteroids/${path}`, { method, cache: "no-store", signal: AbortSignal.timeout(35_000),
@@ -131,6 +132,13 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     catch (error) { setError(apiErrorMessage(error, "Could not update the additional-night search")); }
   };
   return <div className={styles.workspace}>
+    <KeepRunningTasks activities={[
+      ...(pixelState.busy ? [{ id: "asteroid-images", title: "Asteroid images", message: pixelState.message, percent: null }] : []),
+      ...orbits.filter(item => ["queued", "loading", "computing"].includes(item.phase)).map(item => ({
+        id: `orbit:${item.key}`, title: `Orbit · ${item.label}`, percent: null,
+        message: item.phase === "queued" ? "Queued" : item.phase === "loading" ? "Loading tools…" : "Fitting orbit…",
+      })),
+    ]} />
 
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button></p>}
     {!loaded && !error && <p role="status"><LoaderCircle size={16} className="spin" /> Loading…</p>}

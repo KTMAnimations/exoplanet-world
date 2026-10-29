@@ -179,12 +179,12 @@ test("reduction bars show phase progress separately from the weighted overall es
     useRef: () => ({ current: null }), useEffect: () => {} });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === "object"
     ? [tree, ...nodes(tree.props?.children)] : [];
-  const render = (message, overall = 31) => exports.RunStep({ job: { message, progress: overall, sourceName: "archive.zip" } });
+  const render = (message, overall = 31) => exports.RunStep({ job: { id: "local", message, progress: overall, sourceName: "archive.zip" } });
   const note = tree => nodes(tree).find(node => node.type === "small").props.children;
   executionContext.value = "browser";
   const browserTree = render("Registering frame 283 of 566");
   assert.deepEqual({ ...nodes(browserTree).find(node => node.type === KeepRunningNote).props.activity },
-    { title: "archive.zip", message: "Registering frame 283 of 566", percent: 50 }, "Local runs offer the background progress window");
+    { id: "observation:local", title: "archive.zip", message: "Registering frame 283 of 566", percent: 50 }, "Local runs offer the background progress window");
   assert.ok(!nodes(browserTree).some(node => node.type === "small"), "Local runs never say the page can be left");
   executionContext.value = "server";
   assert.match(note(render("Starting EXOTIC")), /You can leave this page/);

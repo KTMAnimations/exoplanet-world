@@ -8,6 +8,8 @@ import { ReportRefit } from "@/components/report-refit";
 import { PublicArchiveBrowser } from "@/components/public-archive-browser";
 import { QuickLookCurve } from "@/components/quick-look-curve";
 import { LcoFilterRefit } from "@/components/lco-filter-refit";
+import { KeepRunningTasks, type KeepRunningActivity } from "@/components/keep-running";
+import { reductionProgress } from "@/lib/reduction-progress";
 import { AstrometryAccountSettings } from "@/components/astrometry-account-settings";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { JobRecord } from "@/lib/jobs";
@@ -36,6 +38,7 @@ function Workspace() {
   const [selected, setSelected] = useState<string | null>(requestedJob);
   const [source, setSource] = useState<"upload" | "archive">("upload");
   const [error, setError] = useState("");
+  const [connectionError, setConnectionError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [logOpen, setLogOpen] = useState(false);
@@ -46,12 +49,12 @@ function Workspace() {
       readApiResponse<Account>(await fetch("/api/local/account"), "Could not load the local connection"),
       readApiResponse<{ jobs: LocalJob[] }>(await fetch("/api/jobs"), "Could not load local observations"),
     ]);
-    setAccount(a); setJobs(j.jobs);
+    setAccount(a); setJobs(j.jobs); setConnectionError(false);
   }, []);
   useEffect(() => {
     let active = true, pending = false;
     const refresh = async () => { if (pending) return; pending = true;
-      try { if (active) await reload(); } catch (reason) { if (active) setError(apiErrorMessage(reason, "The local helper stopped. Restart it to continue.")); }
+      try { if (active) await reload(); } catch (reason) { if (active) { setConnectionError(true); setError(apiErrorMessage(reason, "The local helper stopped. Restart it to continue.")); } }
       finally { pending = false; } };
     void refresh(); const timer = setInterval(refresh, 3000);
     const hash = () => setSelected(requestedJob()); window.addEventListener("hashchange", hash);
@@ -81,9 +84,19 @@ function Workspace() {
     await action(`/api/jobs/${job.id}/${refit ? "refit" : "run"}`, refit ? { settings: selection } : { selection });
   };
   const active = job && ["queued", "running"].includes(job.state);
+  const progressTasks: (KeepRunningActivity & { id: string })[] = [
+    ...jobs.filter(item => ["queued", "running"].includes(item.state)).map(item => ({
+      id: `observation:${item.id}`, title: item.target || item.sourceName, message: item.message, percent: reductionProgress(item.message)?.percent ?? null,
+    })),
+    ...(uploadProgress !== null ? [{ id: "upload", title: "Opening observation", message: "Reading file", percent: uploadProgress }] : []),
+    ...(account?.moons?.tasks ?? []).map(task => ({ id: `moon:${task.id}`, title: `Exomoons · ${task.name}`, message: task.message, percent: task.progress })),
+    ...(account?.moons?.enabled && !account.moons.tasks.length ? [{ id: "moons", title: "Exomoons", message: account.moons.message, percent: null }] : []),
+    ...(account?.discovery?.enabled || account?.discovery?.running ? [{ id: "discovery", title: "TESS Discovery", message: account.discovery.message, percent: null }] : []),
+  ].map(task => ({ ...task, runtime: "helper", ...(connectionError ? { message: "Helper disconnected. Reconnecting…", percent: null } : {}) }));
   return <InvestigationSiteContext value={account?.server || "https://exoplanet.world"}><div className="local-workspace">
     <header className="local-header"><a href="/" onClick={event => { event.preventDefault(); select(null); }}><strong>Exoplanet World</strong><span>On this computer</span></a>
       {account?.user && <span>Observer {account.user.observerCode}</span>}
+      <KeepRunningTasks activities={progressTasks} />
       <a className="text-button" href={account?.server || "https://exoplanet.world"} target="_blank" rel="noreferrer">Open website ↗</a></header>
     <main className="product-page">
       <header className="page-head"><div><span className="micro-label">LOCAL WORKSPACE</span><h1>{job ? job.target || job.sourceName : "Reduce an observation"}</h1></div>
@@ -149,7 +162,7 @@ function Workspace() {
         <p className="local-location">{job.sourceName}</p>
         {job.syncError && job.state !== "succeeded" && <p className="star-error" role="alert">Sync: {job.syncError}</p>}
         {job.state === "ready" && (job.sourceName.toLowerCase().endsWith(".txt") ? <ReportRefit job={job} observerCode={account?.user?.observerCode ?? null} disabled={busy} onStart={start} />
-          : <ObservationSelection key={`${job.id}:${job.state}`} job={job} connected={Boolean(account?.user)} disabled={busy} onConnect={() => {}} onStart={start} />)}
+          : <ObservationSelection key={`${job.id}:${job.state}`} localHelper job={job} connected={Boolean(account?.user)} disabled={busy} onConnect={() => {}} onStart={start} />)}
         {active && <section className="local-card" aria-live="polite"><h2>{job.message}</h2><progress max={100} value={job.progress} /><p>{job.progress}% · Running on this computer</p>
           {job.progress >= 19 && <QuickLookCurve jobId={job.id} />}
           <button className="secondary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/${job.progress >= 19 ? "stop-and-edit" : "cancel"}`).catch(() => {})}>{job.progress >= 19 ? "Stop and edit" : "Cancel inspection"}</button></section>}
