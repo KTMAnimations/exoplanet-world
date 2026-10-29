@@ -136,11 +136,13 @@ export function LiverpoolBrowser({ onImported }: { onImported: (job: JobRecord) 
     </li>)}</ul>
     {listing && !runs.length && <p className="archive-browser__empty">{mode === "recent" ? "No cached observations match these filters." : "No public calibrated images match this search."}</p>}
     {runs.length > limit && <button className="secondary-button" onClick={() => setLimit(previous => previous + 50)}>Show more</button>}
-    {mode === "recent" && listing && <div className="archive-browser__empty" role="status">
-      <p>{(listing.searched_hosts ?? 0).toLocaleString()} of {(listing.catalogue_hosts ?? 0).toLocaleString()} catalogue hosts searched so far.</p>
-      {listing.next_search_at && <p>Search resumes {new Date(listing.next_search_at * 1000).toLocaleString()}.</p>}
-      {listing.catalogue_date && <p>NASA catalogue updated {listing.catalogue_date}.</p>}
-    </div>}
-    <footer className="archive-browser__foot"><a href="https://telescope.livjm.ac.uk/cgi-bin/lt_search" target="_blank" rel="noreferrer">Open source archive <ArrowUpRight size={12} /></a></footer>
+    <footer className="archive-browser__foot">
+      {mode === "recent" && listing && <div role="status">
+        <p>{(listing.searched_hosts ?? 0).toLocaleString()} of {(listing.catalogue_hosts ?? 0).toLocaleString()} catalogue hosts searched so far.</p>
+        {listing.next_search_at && <p>Search resumes {new Date(listing.next_search_at * 1000).toLocaleString()}.</p>}
+        {listing.catalogue_date && <p>NASA catalogue updated {listing.catalogue_date}.</p>}
+      </div>}
+      <a href="https://telescope.livjm.ac.uk/cgi-bin/lt_search" target="_blank" rel="noreferrer">Open source archive <ArrowUpRight size={12} /></a>
+    </footer>
   </section>;
 }
