@@ -48,6 +48,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const [preview, setPreview] = useState<FieldPreview | null>(null);
   const [reviewTarget, setReviewTarget] = useState<{ jobId: string; trackId: string; revision: number } | null>(null);
   const pixelQueue = useRef<AsteroidPixels | null>(null);
+  const framesReady = useCallback((packetId: string) => pixelQueue.current?.framesReady(packetId), []);
   useEffect(() => {
     let active = true;
     const queue = new AsteroidPixels(state => { if (active) setPixelState(state); }, next => { if (active && selection.current === next.id) setJob(next); }, { preview: value => { if (active) setPreview(value); } });
@@ -168,14 +169,14 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
       {["queued", "running"].includes(readyJob.state) && <LoaderCircle className="spin" size={22} />}<p>{readyJob.message}</p>
       {["failed", "cancelled"].includes(readyJob.state) ? <button className="secondary-button" disabled={busy} onClick={() => void action("retry")}><RefreshCw size={15} /> Retry</button> : <button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>}
     </div>}
-    {readyJob?.execution === "browser" && ((!hasCandidates && !shownPreview) || pixelState.busy || (shownPreview && !pixelState.previewReady && !pixelState.busy && !shownPreview.complete)) && <div className={styles.searchProgress}>
+    {readyJob?.execution === "browser" && ((!hasCandidates && !shownPreview) || pixelState.busy || (shownPreview && !pixelState.busy && !shownPreview.complete)) && <div className={styles.searchProgress}>
       {pixelState.busy ? <><LoaderCircle className="spin" size={16} /><span role="status">{pixelState.message}</span><button className="text-button" onClick={() => pixelQueue.current?.stop()}>Stop</button></> : <>
         <button className="primary-button" disabled={busy} onClick={more}>{readyJob.device_work ? "Load images" : readyJob.result ? "Load next field" : "Load images"}</button><span>On this device</span>
         {(pixelState.error || readyJob.state === "failed") && readyJob.survey && <button className="text-button" onClick={() => void action("skip")}>Skip field</button>}
       </>}
     </div>}
     {pixelState.error && <p className={styles.error} role="alert">{pixelState.error}</p>}
-    {shownPreview && <AsteroidFieldPreview key={shownPreview.packetId} preview={shownPreview} busy={pixelState.busy} canAnalyze={!!pixelState.previewReady} onAnalyze={() => pixelQueue.current?.analyze()}
+    {shownPreview && <AsteroidFieldPreview key={shownPreview.packetId} preview={shownPreview} busy={pixelState.busy} canSkip={!!pixelState.canSkip} onFramesReady={framesReady}
       onBack={shownPreview.historical ? () => { setPreview(null); const main = jobs.find(j => j.survey && j.execution === "browser"); if (main) selectHistory(main.id); } : undefined}
       onNext={!shownPreview.historical && readyJob?.survey ? () => { void pixelQueue.current?.next(readyJob.id); } : undefined} />}
     {readyJob?.survey && (readyJob.survey.searched > 0 || !!readyJob.survey.skipped || readyJob.survey.failed > 0) && <p className={styles.searchCounts}>{readyJob.survey.searched} fields checked{readyJob.survey.skipped ? ` · ${readyJob.survey.skipped} viewed without analysis` : ""}{readyJob.survey.known ? ` · ${readyJob.survey.known} known objects` : ""}{readyJob.survey.failed ? ` · ${readyJob.survey.failed} unavailable fields` : ""}{readyJob.survey.unchecked ? ` · ${readyJob.survey.unchecked} unresolved checks` : ""}</p>}

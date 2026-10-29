@@ -13,8 +13,8 @@ const subscribe = (update: () => void) => {
   return () => media.removeEventListener("change", update);
 };
 
-export function AsteroidFieldPreview({ preview, busy, canAnalyze, onAnalyze, onNext, onBack }: {
-  preview: FieldPreview; busy: boolean; canAnalyze: boolean; onAnalyze: () => void; onNext?: () => void; onBack?: () => void;
+export function AsteroidFieldPreview({ preview, busy, canSkip, onFramesReady, onNext, onBack }: {
+  preview: FieldPreview; busy: boolean; canSkip: boolean; onFramesReady: (packetId: string) => void; onNext?: () => void; onBack?: () => void;
 }) {
   const [frame, setFrame] = useState(0), [play, setPlay] = useState<boolean | null>(null);
   const [loaded, setLoaded] = useState<Set<number>>(() => new Set());
@@ -25,6 +25,12 @@ export function AsteroidFieldPreview({ preview, busy, canAnalyze, onAnalyze, onN
   const playing = !failed && frames.length > 1 && (play ?? !reduceMotion);
   const index = frame % Math.max(frames.length, 1), shown = frames[index];
   useEffect(() => {
+    if (failed || preview.historical || preview.complete || !preview.total || frames.length !== preview.total) return;
+    let second = 0;
+    const first = requestAnimationFrame(() => { second = requestAnimationFrame(() => onFramesReady(preview.packetId)); });
+    return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
+  }, [failed, preview.historical, preview.complete, preview.total, preview.packetId, frames.length, onFramesReady]);
+  useEffect(() => {
     if (!playing) return;
     const timer = window.setInterval(() => { if (!document.hidden) setFrame(value => (value + 1) % frames.length); }, 650);
     return () => window.clearInterval(timer);
@@ -32,8 +38,7 @@ export function AsteroidFieldPreview({ preview, busy, canAnalyze, onAnalyze, onN
   const step = (delta: number) => { setPlay(false); setFrame(value => (value + frames.length + delta) % Math.max(frames.length, 1)); };
   return <section className={styles.fieldPreview} aria-label="Archive field preview" data-packet={preview.packetId}>
     <div className={styles.previewHeading}><span>{preview.historical ? "Saved field" : preview.complete ? "Field" : "Field preview"} · {preview.search.date}</span>
-      <div>{!preview.complete && !preview.historical && <button className="primary-button" disabled={!canAnalyze || failed} onClick={onAnalyze} title="Detect and circle candidates before classifying">Find candidates</button>}
-        {onNext && <button className="secondary-button" disabled={busy} onClick={onNext} title="Move on without recording a classification">{preview.complete ? "Next field" : "Skip field"} <ArrowRight size={15} /></button>}
+      <div>{onNext && <button className="secondary-button" disabled={busy && !canSkip} onClick={onNext} title={preview.complete ? "Load the next field" : "Return this unchecked field to the shared pool without recording a classification"}>{preview.complete ? "Next field" : "Skip field"} <ArrowRight size={15} /></button>}
         {onBack && <button className="secondary-button" onClick={onBack}>Back to current</button>}</div>
     </div>
     <div className={styles.image} tabIndex={0} role="group" aria-label="Field images. Space to play or pause; arrow keys change frames." onKeyDown={event => {

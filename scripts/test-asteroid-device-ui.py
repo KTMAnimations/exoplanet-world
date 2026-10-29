@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-image preview first, optional analysis, through isolated persistence."""
+"""Real-image preview first, automatic analysis, through isolated persistence."""
 import argparse,asyncio,json,shutil,time
 from pathlib import Path
 from urllib.parse import urlparse
@@ -42,12 +42,13 @@ async def main():
   await page.goto(a.base_url+'/asteroids',wait_until='domcontentloaded')
   await page.get_by_role('button',name='Load images',exact=True).wait_for()
   assert not source_gets and not saves
+  await page.evaluate("() => { window.scienceHeld=false; navigator.locks.request('exoplanet-background-science-v1',async()=>{window.scienceHeld=true;await new Promise(r=>window.releaseScience=r);}); }")
+  await page.wait_for_function('window.scienceHeld')
   started=time.monotonic();await page.get_by_role('button',name='Load images',exact=True).click()
   preview=page.get_by_role('region',name='Archive field preview')
   await preview.locator('img:visible').first.wait_for()
   first_frame_seconds=time.monotonic()-started
-  await page.get_by_role('button',name='Find candidates',exact=True).wait_for(state='visible')
-  await page.wait_for_function("[...document.querySelectorAll('button')].some(b=>b.textContent==='Find candidates'&&!b.disabled)")
+  await page.get_by_text('Waiting for other local analysis…',exact=True).wait_for()
   assert len(source_gets)==len(f['packet']['rows']) and all(int(path.rsplit('/',1)[1])%2==0 for path in source_gets)
   assert not known_gets and not saves and not science_downloads
   first=await preview.locator('img:visible').first.get_attribute('alt');await page.wait_for_timeout(800)
@@ -61,13 +62,13 @@ async def main():
   previous_packet=await preview.get_attribute('data-packet')
   await page.get_by_role('button',name='Skip field',exact=True).click()
   await page.wait_for_function("id=>document.querySelector('[aria-label=\"Archive field preview\"]')?.dataset.packet!==id",arg=previous_packet)
-  await page.wait_for_function("[...document.querySelectorAll('button')].some(b=>b.textContent==='Find candidates'&&!b.disabled)")
+  await page.get_by_text('Waiting for other local analysis…',exact=True).wait_for()
   response=await context.request.get(worker+'/jobs/'+job,headers=headers);viewed=await response.json()
   assert viewed['survey']['cursor']==1 and viewed['survey']['searched']==0 and viewed['survey']['skipped']==1
   assert len(source_gets)==len(f['packet']['rows'])  # The same real pixels in this navigation control use the device cache.
   assert not known_gets and not saves
   await page.set_viewport_size({'width':1440,'height':1100})
-  await page.get_by_role('button',name='Find candidates',exact=True).click()
+  await page.evaluate('window.releaseScience()')
   await page.wait_for_function("()=>document.body.textContent.includes('No unmatched candidates.')||[...document.querySelectorAll('[role=alert]')].some(e=>e.textContent.trim())",timeout=600000)
   alerts=[text for text in await page.get_by_role('alert').all_text_contents() if text.strip()]
   if alerts:

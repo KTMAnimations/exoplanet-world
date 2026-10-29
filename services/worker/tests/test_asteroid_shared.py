@@ -83,6 +83,23 @@ def test_viewed_field_returns_to_pool_without_negative_result(tmp_path):
     assert not registry(m)['fields'][first[1]['key']].get('complete')
 
 
+def test_skip_action_releases_to_another_account_and_fences_late_device_result(tmp_path):
+    m,owner,job,path,identity,submission=prepared(tmp_path)
+    work=read_json(path/'device-work.json');claim=m.shared.adopt(path,work)
+    work['shared_claim']=claim
+    atomic_json(path/'device-work.json',work);atomic_json(path/'device'/identity/'packet.json',work)
+    other=account(m)
+    m.action(owner,job,'next')
+    entry=registry(m)['fields'][claim['key']]
+    assert entry['lease'] is None and not entry.get('complete') and entry['viewed_by']==[owner]
+    allocated=m.shared.allocate(other[2],lambda:None)
+    assert allocated[0]==work['search'] and allocated[1]['token']!=claim['token']
+    with pytest.raises(ArchiveError):device.commit(m,path,identity,submission)
+    record=m.get(owner,job)
+    assert record['survey']['skipped']==1 and record['survey']['searched']==0 and record['result'] is None
+    assert not registry(m)['fields'][claim['key']].get('complete')
+
+
 def test_second_review_reuses_saved_frames_hides_votes_and_stops_after_two(tmp_path, monkeypatch):
     m,owner,job,path,identity,submission=prepared(tmp_path)
     device.commit(m,path,identity,submission)

@@ -51,8 +51,9 @@ async def main():
   started=time.monotonic();await page.get_by_role('button',name='Load images',exact=True).click()
   preview=page.get_by_role('region',name='Archive field preview')
   await preview.locator('img:visible').first.wait_for();first_frame=time.monotonic()-started
-  await page.get_by_role('button',name='Find candidates',exact=True).wait_for()
-  await page.wait_for_function("[...document.querySelectorAll('button')].some(b=>b.textContent==='Find candidates'&&!b.disabled)")
+  await page.get_by_text('Waiting for other local analysis…',exact=True).wait_for()
+  assert await page.get_by_role('button',name='Find candidates',exact=True).count()==0
+  assert await page.get_by_role('button',name='Skip field',exact=True).is_enabled()
   assert all(int(path.rsplit('/',1)[1])%2==0 for path in source_gets)
   assert not science and not analyses
   await page.get_by_role('button',name='Pause field frames',exact=True).wait_for()
@@ -60,14 +61,12 @@ async def main():
   assert await page.get_by_role('img',name='Detected candidate position').count()==0
   assert await other.evaluate('window.scienceHeld')
   await page.screenshot(path=str(a.output/'preview-during-reduction.png'),full_page=True)
-  await page.get_by_role('button',name='Find candidates',exact=True).click()
-  await page.get_by_text('Waiting for other local analysis…',exact=True).wait_for()
   await page.wait_for_timeout(1700);assert not science and not analyses
   await page.get_by_role('button',name='Stop',exact=True).click()
   await page.wait_for_function("![...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Stop')")
   await page.get_by_text('History',exact=True).click()
   fields=page.get_by_role('region',name='Field history');await fields.wait_for()
-  await fields.get_by_role('button').first.click()
+  await fields.locator('button:enabled').first.click()
   await preview.locator('img:visible').first.wait_for()
   await page.get_by_role('button',name='Back to current',exact=True).wait_for()
   assert await page.get_by_role('button',name='Find candidates',exact=True).count()==0
@@ -94,11 +93,41 @@ async def main():
   response=await context.request.get(worker+'/history',headers=headers);saved=await response.json()
   record=next(r for r in saved['reviews'] if r['track_id']==f['track'])
   assert record['review']['decision']=='unreviewed' and any(r['decision']=='unsure' for r in record['review']['history'])
-  assert not errors,errors
+  # Return to the current field. Detection must start without a second click
+  # when the other tab releases science, and Skip must cancel it mid-load.
+  await page.reload();await page.get_by_role('button',name='Load images',exact=True).click()
+  await page.get_by_text('Waiting for other local analysis…',exact=True).wait_for()
   await other.evaluate("clearInterval(window.pulse);window.foreground.postMessage({id:'isolated-observation-control',busy:false,until:0});window.releaseScience()")
+  for _ in range(240):
+   if science:break
+   await page.wait_for_timeout(250)
+  assert science,'Detection did not start automatically after the other analysis finished'
+  assert not analyses,'The cancellation control must run before a result is saved'
+  await other.evaluate("""() => {
+   window.scienceHeld=false;
+   navigator.locks.request('exoplanet-background-science-v1',async()=>{window.scienceHeld=true;await new Promise(r=>window.releaseNext=r);});
+  }""")
+  previous_packet=await preview.get_attribute('data-packet')
+  await page.get_by_role('button',name='Skip field',exact=True).click()
+  await page.wait_for_function("id=>document.querySelector('[aria-label=\"Archive field preview\"]')?.dataset.packet!==id",arg=previous_packet)
+  await preview.locator('img:visible').first.wait_for()
+  await page.get_by_text('Waiting for other local analysis…',exact=True).wait_for()
+  await page.get_by_role('button',name='Stop',exact=True).click()
+  response=await context.request.get(worker+'/jobs/'+f['job'],headers=headers);skipped=await response.json()
+  assert skipped['survey']['skipped']==1 and skipped['survey']['searched']==0 and not skipped.get('result')
+  second=worker.replace(f['owner'],f['second_owner'])
+  await context.request.post(second+'/jobs/'+f['second_job'],headers=headers,data={'action':'load','stream':True})
+  for _ in range(80):
+   response=await context.request.get(second+'/jobs/'+f['second_job'],headers=headers);other_job=await response.json()
+   if other_job.get('device_work'):break
+   await page.wait_for_timeout(250)
+  assert other_job['device_work']['search']==f['packet']['search'],'Skipped field did not return to another account'
+  assert not analyses and not errors,(analyses,errors)
+  await other.evaluate('window.releaseNext()')
   report={'first_frame_seconds_cached_archive':round(first_frame,3),'real_frames':len(f['packet']['rows']),
    'preview_while_observation_and_science_lock_active':True,'heavy_analysis_waits':True,'no_masks_catalog_or_science_before_analysis':True,
    'history_reopens_real_images_without_analysis_or_cursor_change':True,'classification_history_revision_and_undo':True,'candidate_marker_on_by_default':True,
+   'automatic_detection_after_frames_and_device_available':True,'skip_cancels_analysis_without_result':True,'skipped_field_reassigned_to_another_account':True,
    'mobile_no_overflow':True,'page_errors':errors,'fixture_only':True}
   (a.output/'report.json').write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
   await context.close();await browser.close()

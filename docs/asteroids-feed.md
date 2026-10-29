@@ -59,13 +59,17 @@ a time and autoplay as they become available. The viewer needs neither masks,
 source detection nor catalog queries. The server publishes metadata before
 downloading the sequence, then retrieves requested science files lazily.
 
-**Find candidates** separately loads quality masks and the source detector. It applies
+Once all preview frames have loaded and painted, detection automatically loads
+quality masks and the source detector on this device. It applies
 the unchanged WCS/mask, stationary-star, motion and catalog gates before exposing
 a candidate for classification. Catalog requests run with concurrency two. The
 raw viewer is labeled **Field preview**; it may contain known objects or artifacts.
 It is not a new-object classification. **Skip field** records a viewed, unanalysed
 field separately from successful searches and unavailable fields. No negative
-detection or completeness claim is inferred from skipping the analysis. No pixel
+detection or completeness claim is inferred from skipping the analysis. Skipping
+cancels any unfinished local detection and releases the field immediately to the
+site-wide pool for another account; the skipping account will not receive it again.
+Late results from the released reservation cannot be saved. No pixel
 analysis starts just by opening the tab. Loading another field advances the saved
 plan or requests older exposure metadata. A closed or locked workspace terminates local computation. A prepared
 field can be retried from checksum-verified cached source bytes. Unavailable fields and unresolved catalog
@@ -111,14 +115,17 @@ searches have an action, not a 0/0 viewer.
 FITS cutouts remain losslessly compressed and checksum verified; small PNGs serve
 the UI. Restart checkpoints avoid downloading or counting a completed field twice.
 The browser reuses the pinned NumPy/SciPy/Astropy runtime already shipped for
-photometry. The Photutils-containing bundle is deferred until Find candidates. Public source images use a checksum-verified device cache capped at 32 files /
+photometry. The Photutils-containing bundle is deferred until the preview is visible and the device is available. Public source images use a checksum-verified device cache capped at 32 files /
 160 MiB, so retries can reuse downloaded FITS. Input transfer is capped at 160 MiB per field;
 a single computation runs at a time and yields to foreground observation work.
 Image previews have a separate browser-wide slot, so an active observation or
 background scientific calculation cannot block the first images. At most one
-preview is prepared at a time. Find candidates still waits for the heavy-science
-slot and yields to foreground observations. An idle preview releases its slot; its full-resolution source pixels
-remain in that worker for Find candidates. Closing the workspace releases them.
+preview is prepared at a time. Automatic detection waits for the heavy-science
+slot and yields to foreground observations. The preview releases its slot after
+loading; its full-resolution source pixels remain in that worker for detection.
+Closing the workspace releases those pixels.
+Skip remains available while detection is queued or running, and is briefly disabled
+while a completed result is being saved. History replay never starts detection.
 The per-search 2 GiB server evidence limit and free-disk guard remain in force. Reaching
 that limit stops ingestion without deleting evidence. This is a bounded archive
 search, not an unlimited real-time survey. Rubin ingestion is not added by this

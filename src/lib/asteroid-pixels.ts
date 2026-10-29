@@ -2,7 +2,7 @@ import type { AsteroidJob, AsteroidDeviceWork } from './asteroids';
 import { readApiResponse, apiErrorMessage } from './api-response';
 import { claimBackgroundComputation, claimImagePreview, watchForegroundComputation } from './local-compute-budget';
 
-export type PixelState = { busy: boolean; message: string; error?: string; previewReady?: boolean };
+export type PixelState = { busy: boolean; message: string; error?: string; canSkip?: boolean };
 export type FieldPreview = { jobId: string; packetId: string; search: { date: string; ra: number; dec: number }; total: number; complete: boolean; historical?: boolean; frames: { index: number; date_utc: string; width: number; png: string }[] };
 type Options = {
   preview: (value: FieldPreview | null) => void;
@@ -38,6 +38,8 @@ export class AsteroidPixels {
   private activeTrack = "";
   private pending: { jobId: string; trackId: string }[] = [];
   private proceed: (() => void) | null = null;
+  private previewPacket: string | null = null;
+  private displayed = false;
   private finished: Promise<void> = Promise.resolve();
   private disposed = false;
   private advancing = false;
@@ -47,7 +49,7 @@ export class AsteroidPixels {
   }
   stop() { this.generation++; this.pending = []; this.abort?.abort(); this.worker?.terminate(); this.worker = null; }
   dispose() { this.disposed = true; this.stop(); }
-  analyze() { this.proceed?.(); }
+  framesReady(packetId: string) { if (packetId === this.previewPacket) { this.displayed = true; this.proceed?.(); } }
   async open(jobId: string) { const finished = this.finished; this.stop(); const generation = this.generation; await finished; if (generation === this.generation) await this.run(jobId); }
   async view(jobId: string, packetId: string) { const finished = this.finished; this.stop(); const generation = this.generation; await finished; if (generation === this.generation) await this.run(jobId, undefined, packetId); }
   async next(jobId: string) {
@@ -80,7 +82,8 @@ export class AsteroidPixels {
     if (!trackId) this.options.preview(null);
     const signal = controller.signal;
     const api = <T>(path: string, method = 'GET', body?: unknown) => this.options.api<T>(path, method, body, signal);
-    const progress = (message: string) => { if (!signal.aborted) this.changed({ busy: true, message }); };
+    let canSkip = false;
+    const progress = (message: string) => { if (!signal.aborted) this.changed({ busy: true, message, canSkip }); };
     const pause = (ms: number) => new Promise<void>((resolve, reject) => {
       if (signal.aborted) { reject(new Error('Stopped')); return; }
       const cancelled = () => { clearTimeout(timer); reject(new Error('Stopped')); };
@@ -123,10 +126,12 @@ export class AsteroidPixels {
           return;
         }
         if (!packet || packet.target.track !== trackId) throw new Error('This field is no longer selected. Load it again.');
+        canSkip = !trackId && !historyPacket;
         await claim(!trackId);
         const url = await this.options.bootstrap(signal);
         if (signal.aborted) throw new Error('Stopped');
         this.worker = this.options.worker(url);
+        this.previewPacket = !trackId ? packet.id : null; this.displayed = false;
         let preview: FieldPreview = { jobId, packetId: packet.id, search: packet.search, total: packet.rows.length, complete: false, historical: !!historyPacket, frames: [] };
         const phase = (expected: 'preview-ready' | 'result', message: unknown) => new Promise<unknown>((resolve, reject) => {
           const finish = (error?: Error, result?: unknown) => { clearTimeout(timer); signal.removeEventListener('abort', cancelled); if (error) reject(error); else resolve(result); };
@@ -161,11 +166,12 @@ export class AsteroidPixels {
             this.changed({ busy: false, message: 'Saved images' });
             return;
           }
-          this.changed({ busy: false, message: '', previewReady: true });
-          // An idle blink viewer holds no computation lock and has no deadline.
+          progress('Displaying frames…');
+          // Wait for the actual images to paint before starting scientific work.
           await new Promise<void>((resolve, reject) => {
             const cancelled = () => { this.proceed = null; reject(new Error('Stopped')); };
             if (signal.aborted) { cancelled(); return; }
+            if (this.displayed) { resolve(); return; }
             signal.addEventListener('abort', cancelled, { once: true });
             this.worker!.onerror = event => { signal.removeEventListener('abort', cancelled); this.proceed = null; reject(new Error(event.message || 'Reload the image viewer')); };
             this.proceed = () => { signal.removeEventListener('abort', cancelled); this.proceed = null; resolve(); };
@@ -174,6 +180,7 @@ export class AsteroidPixels {
           submission = await phase('result', { id: packet.id, action: 'analyze' });
         } else submission = await phase('result', { id: packet.id, jobId, packet, mode: 'analyze' });
         this.worker.terminate(); this.worker = null; free();
+        canSkip = false;
         progress('Saving measured results…');
         job = await api<AsteroidJob>(`jobs/${jobId}/device/${packet.id}/result`, 'POST', submission); this.updated(job);
         if (!trackId) this.options.preview({ ...preview, complete: true });
@@ -183,7 +190,7 @@ export class AsteroidPixels {
     } catch (error) {
       this.changed(signal.aborted ? { busy: false, message: 'Stopped on this device' } : { busy: false, message: '', error: apiErrorMessage(error, 'Device analysis failed. Retry this field.') });
     } finally {
-      this.worker?.terminate(); this.worker = null; this.proceed = null; free(); this.abort = null; this.activeTrack = ''; settled();
+      this.worker?.terminate(); this.worker = null; this.proceed = null; this.previewPacket = null; this.displayed = false; free(); this.abort = null; this.activeTrack = ''; settled();
       const next = this.pending.shift();
       if (next) void this.run(next.jobId, next.trackId);
     }
