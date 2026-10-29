@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Download, LoaderCircle, Trash2 } from "lucide-react";
 import { DiscoveryFigureViewer } from "./discovery-figure";
 import { discoveryApi, discoveryErrorText } from "@/lib/discovery-client";
-import { capitalized, checkLabel, checkResult, groupHelp, nextStep, outcomeText, withoutInvestigation, investigationActivity, investigationConsensus, investigationSource, knownAs, queueText, stateResult, type Investigation, type InvestigationGroup, type InvestigationScope, type Investigations } from "@/lib/investigations";
+import { capitalized, checkLabel, checkResult, nextStep, outcomeText, withoutInvestigation, investigationActivity, investigationConsensus, investigationSource, knownAs, queueText, stateResult, type Investigation, type Investigations } from "@/lib/investigations";
 import { plainFinding } from "@/lib/plain-findings";
 import { binaryCatalogText } from "@/lib/review-curve";
 import { supportUrl } from "@/lib/support";
@@ -28,15 +28,8 @@ export function InvestigateButton({ jobId, tic, rank, disabled }: { jobId: strin
       const item = await discoveryApi<Investigation>("investigations", "POST", { job_id: jobId, tic, rank });
       router.push(`/discover/investigations/${item.id}`);
     } catch (error) { setError(discoveryErrorText(error)); } finally { setBusy(false); }
-  }}>{busy ? <LoaderCircle size={14} className="spin" /> : <ArrowUpRight size={14} />} Investigate</button>{error && <small role="alert">{error}</small>}</span>;
+  }}>{busy ? <LoaderCircle size={14} className="spin" /> : <ArrowUpRight size={14} />} View report</button>{error && <small role="alert">{error}</small>}</span>;
 }
-
-const groups: [InvestigationGroup | "all", string][] = [["all", "All"], ["ready", "Ready"], ["followup", "Needs follow-up"], ["active", "Queue"], ["known", "Previously reported"]];
-const scopes: [InvestigationScope, string, string][] = [
-  ["mine", "Yours", "Investigations you started: a TOI search above, or Investigate on a Discover signal."],
-  ["automatic", "Automatic", "Signals selected automatically or by other reviewers from the shared survey."],
-];
-const SCOPE_KEY = "exoplanet-world:investigations-scope";
 
 /** Candidate reports rendered inside Discover's authenticated workspace. */
 export function InvestigationLibrary({ id, embedded = false }: { id?: string; embedded?: boolean }) {
@@ -44,8 +37,6 @@ export function InvestigationLibrary({ id, embedded = false }: { id?: string; em
   const [data, setData] = useState<Investigations | null>(null);
   const [selected, setSelected] = useState<Investigation | null>(null);
   const [page, setPage] = useState(1);
-  const [group, setGroup] = useState<InvestigationGroup | "all">("all");
-  const [scope, setScope] = useState<InvestigationScope>(() => { try { return localStorage.getItem(SCOPE_KEY) === "automatic" ? "automatic" : "mine"; } catch { return "mine"; } });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [removed, setRemoved] = useState<string | null>(null);
@@ -59,7 +50,7 @@ export function InvestigationLibrary({ id, embedded = false }: { id?: string; em
   const load = useCallback(async () => {
     if (mutating.current) return;
     const current = ++requestId.current;
-    const query = new URLSearchParams({ page: String(page), scope, ...(group !== "all" ? { group } : {}) });
+    const query = new URLSearchParams({ page: String(page) });
     try {
       const response = id ? await discoveryApi<Investigation>(`investigations/${id}`) : await discoveryApi<Investigations>(`investigations?${query}`);
       if (current !== requestId.current) return;
@@ -70,7 +61,7 @@ export function InvestigationLibrary({ id, embedded = false }: { id?: string; em
       }
       setError("");
     } catch (error) { if (current === requestId.current) setError(discoveryErrorText(error)); }
-  }, [id, page, group, scope]);
+  }, [id, page]);
   const active = id ? !!selected && ["queued", "running", "paused"].includes(selected.state) : true;
   const polling = useRef(active);
   useEffect(() => { polling.current = active; }, [active]);
@@ -102,7 +93,7 @@ export function InvestigationLibrary({ id, embedded = false }: { id?: string; em
       invalidate();
       if (!restore) setData(current => withoutInvestigation(current, itemId));
       setRemoved(restore ? null : itemId);
-      if (id && !restore) router.replace("/discover/investigations");
+      if (id && !restore) router.replace("/discover#discovery-results");
       else if (!id && !restore && data?.items.length === 1 && page > 1) setPage(page - 1);
     } catch (error) { setError(discoveryErrorText(error)); }
     finally { mutating.current = false; setBusy(false); if (succeeded && (!id || restore)) void load(); }
@@ -118,38 +109,38 @@ export function InvestigationLibrary({ id, embedded = false }: { id?: string; em
       invalidate();
       setData(current => withoutInvestigation(current, deleting.id));
       setDeleting(null); setRemoved(null);
-      if (id) router.replace("/discover/investigations");
+      if (id) router.replace("/discover#discovery-results");
       else if (data?.items.length === 1 && page > 1) setPage(page - 1);
     } catch (reason) { setError(discoveryErrorText(reason)); }
     finally { mutating.current = false; setBusy(false); if (succeeded && !id) void load(); }
   };
-  const count = (value: InvestigationGroup | "all") => value === "all" ? data?.total : data?.counts?.[value];
   return <>
-    {!id && (embedded ? <details className={styles.methods}><summary>Investigate a known candidate</summary><CandidateInvestigationStart /></details> : <CandidateInvestigationStart />)}
-    {(id ? selected : data) && !enabled && <p className={styles.note}>Processing is paused. <button className="text-button" disabled={busy} onClick={() => void action("survey", { action: "start" })}>Resume</button></p>}
+    {!id && !embedded && <CandidateInvestigationStart />}
+    {!embedded && (id ? selected : data) && !enabled && <p className={styles.note}>Discovery is paused. <button className="text-button" disabled={busy} onClick={() => void action("survey", { action: "start" })}>Resume</button></p>}
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button> <Link href="/contact">Contact support</Link></p>}
     {removed && !id && <p className={styles.caption} role="status">Removed. <button className="text-button" disabled={busy} onClick={() => void remove(removed, true)}>Undo</button></p>}
     {id ? selected ? <Detail item={selected} enabled={enabled} busy={busy} onRetry={() => void action(`investigations/${id}`)} onRemove={() => void remove(selected.id, selected.removed)} onDelete={() => { setError(""); setDeleting(selected); }} />
-        : <p className={styles.empty}>{error ? "Investigation unavailable." : <><LoaderCircle size={18} className="spin" /> Loading…</>}</p>
-      : !data ? <p className={styles.empty}>{error ? "Investigations unavailable." : <><LoaderCircle size={18} className="spin" /> Loading…</>}</p>
+        : <p className={styles.empty}>{error ? "Report unavailable." : <><LoaderCircle size={18} className="spin" /> Loading…</>}</p>
+      : !data ? <p className={styles.empty}>{error ? "Results unavailable." : <><LoaderCircle size={18} className="spin" /> Loading…</>}</p>
       : <>
-        <div className={styles.toolbar}>
-          <label className={styles.filter}>Reports<select value={scope} disabled={busy} onChange={event => { const value = event.target.value as InvestigationScope; setScope(value); setGroup("all"); setPage(1); try { localStorage.setItem(SCOPE_KEY, value); } catch { /* this visit only */ } }}>{scopes.map(([value, label]) => <option key={value} value={value}>{label} ({data.scopes?.[value] ?? "—"})</option>)}</select></label>
-          <label className={styles.filter}>Status<select value={group} disabled={busy} onChange={event => { setGroup(event.target.value as typeof group); setPage(1); }}>{groups.map(([value, label]) => <option key={value} value={value}>{label} ({count(value) ?? "—"})</option>)}</select></label>
-        </div>
-        {group !== "all" && <p className={styles.caption}>{groupHelp[group]}</p>}
-        {data.items.length ? <div className={styles.tableScroll}><table className={`${styles.table} ${styles.stacked}`}><thead><tr><th>Signal</th><th>Already known as</th><th>Period</th><th>Status</th><th /></tr></thead><tbody>{data.items.map(item => <tr key={item.id}>
-          <td><Link href={`/discover/investigations/${item.id}`}><strong>{item.catalog_candidate?.name ?? `TIC ${item.tic}`}</strong></Link><small>{investigationSource(item) ?? `Signal ${item.rank}`}</small></td>
-          <td data-label="Known as">{knownAs(item)}{item.binary_catalog && <small>{item.binary_catalog.catalog}: {binaryCatalogText(item.binary_catalog)}</small>}</td>
-          <td data-label="Period">{item.period_days != null ? `${item.period_days.toFixed(4)} d` : "—"}</td>
-          <td><span className={styles.outcome} data-result={stateResult(item.state)}>{queueText(item, data.enabled)}</span>{(item.state === "needs_followup" || item.wait_reason === "retry") && <small>{plainFinding(capitalized(item.message))}</small>}{item.wait_reason === "retry" && item.retry_at && <small><RetryTime at={item.retry_at} /></small>}{item.state === "running" && <progress aria-label={`TIC ${item.tic} progress`} max={100} value={item.progress} />}</td>
-          <td><div className={styles.rowActions}><button className="icon-button" title={item.source_type === "catalog" && !item.shared ? "Delete" : "Remove"} aria-label={item.source_type === "catalog" && !item.shared ? `Delete ${item.catalog_candidate?.name ?? `TIC ${item.tic}`} investigation` : `Remove TIC ${item.tic}, signal ${item.rank}`} disabled={busy} onClick={() => { if (item.source_type === "catalog" && !item.shared) { setError(""); setDeleting(item); } else void remove(item.id); }}><Trash2 size={15} /></button></div></td>
-        </tr>)}</tbody></table></div> : <p className={styles.empty}>{group === "all" && scope === "mine" ? "No reports yet. Choose Investigate while reviewing a repeating signal to start the automatic checks." : "No reports match these filters."}</p>}
+        <DiscoveryReports items={data.items} enabled={data.enabled} busy={busy} onRemove={item => { if (item.source_type === "catalog" && !item.shared) { setError(""); setDeleting(item); } else void remove(item.id); }} />
         {(page > 1 || data.has_more) && <div className={styles.pagination}><button className="secondary-button" disabled={busy || page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={busy || !data.has_more} onClick={() => setPage(p => p + 1)}>Next</button></div>}
         <Terms terms={TERMS} />
       </>}
     {deleting && <DeleteInvestigationConfirmation name={deleting.catalog_candidate?.name ?? `TIC ${deleting.tic}`} busy={busy} error={error} onCancel={() => { setDeleting(null); setError(""); }} onDelete={() => void deleteInvestigation()} />}
   </>;
+}
+
+/** One results list; report provenance never hides a completed automatic check. */
+export function DiscoveryReports({ items, enabled, busy, onRemove }: { items: Investigation[]; enabled: boolean; busy: boolean; onRemove: (item: Investigation) => void }) {
+  if (!items.length) return <p className={styles.empty}>No reports yet. Follow-up checks run automatically while discovery is running.</p>;
+  return <div className={styles.tableScroll}><table className={`${styles.table} ${styles.stacked}`}><thead><tr><th>Signal</th><th>Known as</th><th>Period</th><th>Result</th><th /></tr></thead><tbody>{items.map(item => <tr key={item.id}>
+    <td><Link href={`/discover/investigations/${item.id}`}><strong>{item.catalog_candidate?.name ?? `TIC ${item.tic}`}</strong></Link><small>{investigationSource(item) ?? `Signal ${item.rank}`}</small></td>
+    <td data-label="Known as">{knownAs(item)}{item.binary_catalog && <small>{item.binary_catalog.catalog}: {binaryCatalogText(item.binary_catalog)}</small>}</td>
+    <td data-label="Period">{item.period_days != null ? `${item.period_days.toFixed(4)} d` : "—"}</td>
+    <td><span className={styles.outcome} data-result={stateResult(item.state)}>{queueText(item, enabled)}</span>{(item.state === "needs_followup" || item.wait_reason === "retry") && <small>{plainFinding(capitalized(item.message))}</small>}{item.wait_reason === "retry" && item.retry_at && <small><RetryTime at={item.retry_at} /></small>}{item.state === "running" && <progress aria-label={`TIC ${item.tic} progress`} max={100} value={item.progress} />}</td>
+    <td><div className={styles.rowActions}><Link href={`/discover/investigations/${item.id}`}>View report <ArrowUpRight size={13} /></Link><button className="icon-button" title={item.source_type === "catalog" && !item.shared ? "Delete" : "Remove"} aria-label={item.source_type === "catalog" && !item.shared ? `Delete ${item.catalog_candidate?.name ?? `TIC ${item.tic}`} report` : `Remove TIC ${item.tic}, signal ${item.rank}`} disabled={busy} onClick={() => onRemove(item)}><Trash2 size={15} /></button></div></td>
+  </tr>)}</tbody></table></div>;
 }
 
 function Detail({ item, enabled, busy, onRetry, onRemove, onDelete }: { item: Investigation; enabled: boolean; busy: boolean; onRetry: () => void; onRemove: () => void; onDelete: () => void }) {
@@ -172,8 +163,8 @@ function Detail({ item, enabled, busy, onRetry, onRemove, onDelete }: { item: In
     item.period_days != null ? `P = ${item.period_days.toFixed(4)} d` : null].filter(Boolean).join(" · ");
   const provenance = item.catalog_candidate?.provenance;
   return <article className={styles.result}>
-    <Link className={styles.back} href="/discover/investigations"><ArrowLeft size={15} /> Investigations</Link>
-    <header className={`${styles.resultHead} ${styles.investigationHead}`}><div><h2>{name}</h2><p className={styles.knownAs}><strong>Known as</strong> · {investigationConsensus(item)}{item.binary_catalog && <> · <a href={item.binary_catalog.url} target="_blank" rel="noreferrer">{item.binary_catalog.catalog} entry</a></>}</p><p>{facts}{item.automatic ? " · Selected automatically" : ""}</p></div><div className={styles.rowActions}>{report && evidenceId && <a className="secondary-button" href={`/api/discovery/jobs/${evidenceId}/export`}><Download size={14} /> Export</a>}<button className="text-button" disabled={busy} onClick={onRemove}>{item.removed ? "Restore" : "Remove"}</button>{item.source_type === "catalog" && !item.shared && <button className="text-button" disabled={busy} onClick={onDelete}>Delete</button>}</div></header>
+    <Link className={styles.back} href="/discover#discovery-results"><ArrowLeft size={15} /> Results</Link>
+    <header className={`${styles.resultHead} ${styles.investigationHead}`}><div><h2>{name}</h2><p className={styles.knownAs}><strong>Known as</strong> · {investigationConsensus(item)}{item.binary_catalog && <> · <a href={item.binary_catalog.url} target="_blank" rel="noreferrer">{item.binary_catalog.catalog} entry</a></>}</p><p>{facts}</p></div><div className={styles.rowActions}>{report && evidenceId && <a className="secondary-button" href={`/api/discovery/jobs/${evidenceId}/export`}><Download size={14} /> Export</a>}<button className="text-button" disabled={busy} onClick={onRemove}>{item.removed ? "Restore" : "Remove"}</button>{item.source_type === "catalog" && !item.shared && <button className="text-button" disabled={busy} onClick={onDelete}>Delete</button>}</div></header>
     <section className={styles.verdict} aria-live="polite">
       <strong className={styles.outcome} data-result={stateResult(item.state)}>{active ? investigationActivity(item, enabled) : outcomeText({ state: item.state, science_state: item.science_state ?? report?.science_state })}</strong>
       {active ? <>

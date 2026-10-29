@@ -71,7 +71,8 @@ test("the survey review shows the same panels, flags and keys as Second look", (
   assert.match(loading, /TIC 123 · signal 1/);
   assert.match(loading, /Survey: 3\.2500 d · 1,200 ppm · 8 transits · sector 40/);
   assert.match(loading, /Loading TESS light curve/);
-  assert.match(loading, /Investigate<kbd>I<\/kbd>/);
+  assert.match(loading, /Keep<kbd>K<\/kbd>/);
+  assert.doesNotMatch(loading, /Investigate<kbd>/);
   assert.match(loading, /Dismiss<kbd>D<\/kbd>/);
   assert.doesNotMatch(loading, /flags against a planet/i, "Nothing is cleared before the curve is measured");
   const measured = { depth_ppm: 1200, depth_error_ppm: 40, snr: 30, odd_even_sigma: .5, secondary_sigma: 12, transits: 8, red_noise: 1 };

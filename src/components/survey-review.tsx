@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ArrowUpRight, LoaderCircle, Play, Search, Undo2 } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Check, LoaderCircle, Play, Undo2 } from "lucide-react";
 import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/discovery-client";
 import { discoveryDecision, type DiscoveryReview, type SurveyEntry, type SurveySignal } from "@/lib/discovery";
 import { secondLookDepth, secondLookFlags, secondLookReasons } from "@/lib/second-look";
@@ -25,7 +25,7 @@ const searchLink = ({ entry, signal }: SurveyRow) => `/discover/${entry.latest_r
 const decided = (review?: Partial<DiscoveryReview>) => review?.disposition === "follow-up" || review?.disposition === "rejected" ? review : null;
 const decisionText = (row: SurveyRow) => {
   const review = decided(row.signal.review);
-  return !review ? "" : review.disposition === "follow-up" ? "Investigated" : `Dismissed: ${secondLookReasons[review.reason ?? "other"] ?? "Other"}`;
+  return !review ? "" : review.disposition === "follow-up" ? "Kept" : `Dismissed: ${secondLookReasons[review.reason ?? "other"] ?? "Other"}`;
 };
 
 /** Investigate opens an investigation and keeps the signal; Dismiss records why. Both are this account's. */
@@ -66,7 +66,7 @@ function SurveyTableRow({ row, busy, onStart, onDecide }: { row: SurveyRow; busy
     <td className={local.tags}>{reason || "—"}</td>
     <td><div className={styles.rowActions}>
       {decided(signal.review) ? <><span className={styles.caption}>{decisionText(row)}</span>
-        {row.investigation && <Link href={`/discover/investigations/${row.investigation}`}>Investigation <ArrowUpRight size={14} /></Link>}
+        {row.investigation && <Link href={`/discover/investigations/${row.investigation}`}>Report <ArrowUpRight size={14} /></Link>}
         <button className="text-button" disabled={busy} onClick={() => onDecide("reset")}><Undo2 size={14} /> Undo</button></>
         : <button className="secondary-button" onClick={onStart}><Play size={14} /> Review</button>}
       <Link href={searchLink(row)}>Details <ArrowUpRight size={14} /></Link>
@@ -132,7 +132,7 @@ export function SurveyReview({ initial, start, onExit, onComplete, onDecision, o
       const open = current && !decided(current.signal.review);
       if (dismissing && /^[1-9]$/.test(key) && Number(key) <= reasons.length) { event.preventDefault(); void decide("dismiss", reasons[Number(key) - 1][0]); }
       else if (dismissing && key === "escape") { event.preventDefault(); setDismissing(false); }
-      else if (key === "i" && open) { event.preventDefault(); void decide("investigate"); }
+      else if ((key === "k" || key === "i") && open) { event.preventDefault(); void decide("investigate"); }
       else if (key === "d" && open) { event.preventDefault(); setDismissing(value => !value); }
       else if (key === "u" && current && decided(current.signal.review)) { event.preventDefault(); void decide("reset"); }
       else if (key === "arrowright" || key === "s") { event.preventDefault(); step(1); }
@@ -186,13 +186,13 @@ export function SurveySignalReview({ row, curve, busy, dismissing, first, onDeci
     </div>
     <div className={local.actions}>
       {review ? <>
-        <span>{decisionText(row)}{row.investigation && <> · <Link href={`/discover/investigations/${row.investigation}`}>Investigation <ArrowUpRight size={13} /></Link></>}</span>
+        <span>{decisionText(row)}{row.investigation && <> · <Link href={`/discover/investigations/${row.investigation}`}>Report <ArrowUpRight size={13} /></Link></>}</span>
         <button className="text-button" disabled={busy} onClick={() => onDecide("reset")}><Undo2 size={14} /> Undo<kbd>U</kbd></button>
       </> : dismissing ? <div className={local.reasons} role="group" aria-label="Dismiss reason">
         {reasons.map(([value, label], position) => <button key={value} className="secondary-button" disabled={busy} onClick={() => onDecide("dismiss", value)}>{label}<kbd>{position + 1}</kbd></button>)}
         <button className="text-button" onClick={() => onDismissing(false)}>Cancel</button>
       </div> : <>
-        <button className="primary-button" disabled={busy} onClick={() => onDecide("investigate")}>{busy ? <LoaderCircle className="spin" size={14} /> : <Search size={14} />} Investigate<kbd>I</kbd></button>
+        <button className="primary-button" disabled={busy} onClick={() => onDecide("investigate")}>{busy ? <LoaderCircle className="spin" size={14} /> : <Check size={14} />} Keep<kbd>K</kbd></button>
         <button className="secondary-button" disabled={busy} onClick={() => onDismissing(true)}>Dismiss<kbd>D</kbd></button>
       </>}
       <span className={local.steps}>

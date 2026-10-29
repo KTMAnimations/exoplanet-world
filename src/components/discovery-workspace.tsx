@@ -32,7 +32,7 @@ function Workspace({ userId, accountLoading, onSignIn }: WorkspaceProps) {
   const investigating = pathname.startsWith("/discover/investigations");
   const initialTool = query.get("source") === "rubin" ? "rubin" : query.get("tess");
   return <div className={`product-page ${styles.page}`}>
-    <header className={`page-head ${styles.pageHead}`}><div><h1>Discover</h1>{!discoveryId && !investigationId && !investigating && <p>From automatic searches to candidates worth observing. Review the signals; discovery takes care of the checks.</p>}</div><div className={styles.pageActions}>
+    <header className={`page-head ${styles.pageHead}`}><div><h1>Discover</h1></div><div className={styles.pageActions}>
       {!discoveryId && !investigationId && initialTool !== "rubin" && <DiscoveryContribute />}
       <PrivateWorkspaceLock />
     </div></header>
@@ -44,7 +44,7 @@ function DiscoveryContent({ userId, accountLoading, onSignIn, discoveryId, inves
   const controlSurvey = async (action: "start" | "pause") => { await api("survey", "POST", { action }); };
   return <section className={styles.resultsWorkspace} aria-label="Results workspace">
       <DiscoveryRestartNotice />
-      {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="discovery" onSignIn={onSignIn} /> : discoveryId ? <><SearchDetail key={discoveryId} id={discoveryId} /><Terms terms={["TIC", "TOI", "CTOI", "TCE", "SPOC", "Sector", "BTJD", "ppm", "SNR · MES · σ", "Odd · Even", "Centroid", "ExoFOP", "ADS"]} /></> : investigating ? <><Link href="/discover#discovery-results" className={styles.back}><ArrowLeft size={15} /> Back to discovery</Link><h2>Investigation reports</h2><InvestigationLibrary key={investigationId ?? "library"} id={investigationId} /></>
+      {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="discovery" onSignIn={onSignIn} /> : discoveryId ? <><SearchDetail key={discoveryId} id={discoveryId} /><Terms terms={["TIC", "TOI", "CTOI", "TCE", "SPOC", "Sector", "BTJD", "ppm", "SNR · MES · σ", "Odd · Even", "Centroid", "ExoFOP", "ADS"]} /></> : investigating ? <>{!investigationId && <><Link href="/discover#discovery-results" className={styles.back}><ArrowLeft size={15} /> Discover</Link><h2>Results</h2></>}<InvestigationLibrary key={investigationId ?? "library"} id={investigationId} /></>
         : <DiscoveryPipeline initialTool={initialTool} history={<Survey onControl={controlSurvey} />} />}
     </section>;
 }
@@ -123,7 +123,7 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
       {activity?.pauseAfterCurrent && " · Pausing after this star"}{!enabled && survey?.shared && ["running", "waiting"].includes(survey.state) && " · Running for other accounts"}
       {survey?.state === "waiting" && !!survey.next_check && ` · Next check ${new Date(survey.next_check * 1000).toLocaleString()}`}.{" "}
       <button className="text-button" disabled={busy || !survey} onClick={() => void control(enabled ? "pause" : "start")}>{busy ? <LoaderCircle className="spin" size={14} /> : enabled ? <Pause size={14} /> : <Play size={14} />} {enabled ? "Pause survey" : "Start survey"}</button>
-      {survey?.active_job && <> <Link href={survey.active_search?.investigation_id ? `/discover/investigations/${survey.active_search.investigation_id}` : `/discover/${survey.active_job}`}>{survey.active_search?.investigation_id ? "Investigation" : "Current search"} <ArrowUpRight size={12} /></Link></>}
+      {survey?.active_job && <> <Link href={survey.active_search?.investigation_id ? `/discover/investigations/${survey.active_search.investigation_id}` : `/discover/${survey.active_job}`}>{survey.active_search?.investigation_id ? "Report" : "Current search"} <ArrowUpRight size={12} /></Link></>}
       {survey && activity && (activity.state === "waiting_for_storage" || (activity.state === "waiting" && survey.wait_reason === "storage")) && <> <Support id={survey.active_job} /></>}</p>
     {!!survey?.incomplete_searches && view !== "history" && <p className={styles.caption}>{survey.incomplete_searches} search{survey.incomplete_searches === 1 ? "" : "es"} did not finish. Ones stopped by a temporary archive error retry automatically. <button className="text-button" onClick={() => selectView("history")}>View history</button></p>}
     {!ready ? <p className={styles.empty}>{error ? "Results unavailable." : <LoaderCircle size={18} className="spin" />}</p> : view === "history" ? <div className={styles.history}>{survey?.entries.length ? survey.entries.map(entry => <Link className={styles.historyRow} key={entry.job_id} href={`/discover/${entry.latest_recheck ?? entry.job_id}`}><span><strong>TIC {entry.tic}</strong><small>Sector {entry.sector} · {entry.state === "complete" ? "Saved" : entry.state === "cancelled" ? "Stopped" : "Incomplete"} · {entry.signals.length} signal{entry.signals.length === 1 ? "" : "s"}</small></span><span>{entry.message}</span><ArrowUpRight size={16} /></Link>) : <p className={styles.empty}>No completed searches yet.</p>}</div>

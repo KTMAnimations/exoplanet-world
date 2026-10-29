@@ -1,8 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
+import * as investigationLib from "../src/lib/investigations.ts";
+import { plainFinding } from "../src/lib/plain-findings.ts";
+import { binaryCatalogText } from "../src/lib/review-curve.ts";
 
 const observation = '11111111-1111-4111-8111-111111111111';
 function route({ access = true, owned = true, origin = true } = {}) {
@@ -89,7 +93,8 @@ test('removed Second look endpoints and invalid discovery routes never reach the
 
 function deletionHarness({ fail = false } = {}) {
   const source = readFileSync(new URL('../src/components/investigations-workspace.tsx', import.meta.url), 'utf8');
-  const body = source.slice(source.indexOf('  const deleteInvestigation ='), source.indexOf('  const count ='));
+  const start = source.indexOf('  const deleteInvestigation =');
+  const body = source.slice(start, source.indexOf('\n  return <>', start));
   const state = { busy: false, error: '', deleting: { id: observation }, data: { items: [{ id: observation }] }, refreshes: 0, requests: 0 };
   let resolve;
   const pending = new Promise(done => { resolve = done; });
@@ -131,16 +136,17 @@ test('confirmed removal updates only its state count and is idempotent', async (
  test('polling pauses during mutations and ignores responses started before deletion', async () => {
   const source = readFileSync(new URL('../src/components/investigations-workspace.tsx', import.meta.url), 'utf8');
   const body = source.slice(source.indexOf('  const load = useCallback'), source.indexOf('  useEffect(() => {', source.indexOf('  const load = useCallback')));
-  let calls = 0, resolve, applied = 0;
+  let calls = 0, resolve, applied = 0, requestedPath;
   const pending = new Promise(done => { resolve = done; });
   const context = { mutating: { current: true }, requestId: { current: 0 }, shown: { current: '' }, selected: null, page: 1, group: 'all', scope: 'mine', id: undefined,
-    useCallback: fn => fn, useRef: current => ({ current }), URLSearchParams, JSON, discoveryApi: async () => { calls++; return pending; },
+    useCallback: fn => fn, useRef: current => ({ current }), URLSearchParams, JSON, discoveryApi: async path => { calls++; requestedPath = path; return pending; },
     setData: () => { applied++; }, setSelected() {}, setError() {}, discoveryErrorText: error => error.message };
   vm.createContext(context);
   vm.runInContext(ts.transpileModule(body + '\nglobalThis.load = load;', {}).outputText, context);
   await context.load(); assert.equal(calls, 0);
   context.mutating.current = false;
   const old = context.load(); assert.equal(calls, 1);
+  assert.equal(requestedPath, 'investigations?page=1', 'The main results query includes automatic and requested reports without a scope filter');
   context.mutating.current = true; context.requestId.current++;
   resolve({ items: [{ id: observation }] }); await old;
   assert.equal(applied, 0, 'A pre-delete response cannot restore the row');
@@ -148,4 +154,46 @@ test('confirmed removal updates only its state count and is idempotent', async (
   context.discoveryApi = async () => ({ items: [{ id: observation }] });
   await context.load(); await context.load();
   assert.equal(applied, 1, 'An unchanged response is not rendered again');
+});
+
+function reportsComponent() {
+  const require = createRequire(import.meta.url);
+  const React = require('react');
+  const exports = {};
+  const classes = new Proxy({}, { get: (_, name) => String(name) });
+  const mocks = {
+    react: React, 'react/jsx-runtime': require('react/jsx-runtime'), 'lucide-react': require('lucide-react'),
+    'next/link': { __esModule: true, default: ({ href, children, ...props }) => React.createElement('a', { href, ...props }, children) },
+    'next/navigation': { useRouter: () => ({}) },
+    '@/lib/investigations': investigationLib, '@/lib/plain-findings': { plainFinding }, '@/lib/review-curve': { binaryCatalogText },
+    '@/lib/discovery-client': {}, '@/lib/support': {},
+    './discovery.module.css': { __esModule: true, default: classes },
+    ...Object.fromEntries(['./discovery-figure', './candidate-investigation-start', './delete-investigation-confirmation', './investigation-archive', './terms'].map(name => [name, {}])),
+  };
+  const code = ts.transpileModule(readFileSync(new URL('../src/components/investigations-workspace.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  }).outputText;
+  vm.runInNewContext(code, { exports, require: name => mocks[name] ?? require(name), Date, Math, Intl });
+  return { Reports: exports.DiscoveryReports, React, render: require('react-dom/server').renderToStaticMarkup };
+}
+
+test('automatic and requested checks appear together as directly linked reports', () => {
+  const { Reports, React, render } = reportsComponent();
+  const base = { tic: '123', rank: 1, period_days: 3.2, catalog_class: 'unmatched', message: '', progress: 0, updated_at: 1, history: [] };
+  const html = render(React.createElement(Reports, { items: [
+    { ...base, id: 'automatic-report', automatic: true, shared: true, state: 'ready' },
+    { ...base, id: 'requested-report', automatic: false, shared: false, state: 'running' },
+  ], enabled: true, busy: false, onRemove() {} }));
+  assert.match(html, /href="\/discover\/investigations\/automatic-report"/);
+  assert.match(html, /href="\/discover\/investigations\/requested-report"/);
+  assert.equal((html.match(/>View report /g) ?? []).length, 2);
+  assert.match(html, /Ready for review/);
+  assert.doesNotMatch(html, /Yours|Automatic|<select|Investigate<|investigation</);
+});
+
+test('empty results explain the automatic stage without asking for a separate action', () => {
+  const { Reports, React, render } = reportsComponent();
+  const html = render(React.createElement(Reports, { items: [], enabled: true, busy: false, onRemove() {} }));
+  assert.match(html, /Follow-up checks run automatically/);
+  assert.doesNotMatch(html, /Choose Investigate|<button|<select/);
 });

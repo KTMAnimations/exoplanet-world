@@ -87,7 +87,7 @@ function Row({ item, view, open, onOpen }: { item: FollowupTarget; view: View; o
       <td data-label="Timing">±{hours(item.timing_sigma_hours)}<small>Observe {hours(item.window_hours)}</small></td>
     </> : <td><button className="secondary-button" aria-expanded={open} onClick={onOpen}>{open ? "Hide periods" : "Check periods"}</button></td>}
     <td><div className={styles.rowActions}>
-      <a href={`/discover/investigations?${new URLSearchParams({ candidate: `TOI-${item.toi}` })}`}>Investigate</a>
+      <a href={`/discover/investigations?${new URLSearchParams({ candidate: `TOI-${item.toi}` })}`}>Check target</a>
       <a href={item.links.exofop} target="_blank" rel="noreferrer">ExoFOP <ArrowUpRight size={13} /></a>
     </div></td>
   </tr>;

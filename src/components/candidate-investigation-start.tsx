@@ -35,14 +35,14 @@ export function CandidateInvestigationStart() {
     return () => { clearTimeout(timer); invalidate(); };
   }, [load, invalidate]);
   const candidate = choices.find(choice => choice.name === selected);
-  return <section className={styles.candidateStart} aria-label="Investigate a TOI or TIC">
+  return <section className={styles.candidateStart} aria-label="Check a TOI or TIC">
     <form className={styles.candidateForm} onSubmit={event => { event.preventDefault(); void load(name); }}>
-      <input required maxLength={80} aria-label="TOI or TIC" placeholder="Investigate a TOI (TOI-7094.01) or star (TIC 123456789)" value={name} disabled={starting} onChange={event => {
+      <input required maxLength={80} aria-label="TOI or TIC" placeholder="TOI-7094.01 or TIC 123456789" value={name} disabled={starting} onChange={event => {
         generation.current++; setLoading(false); setName(event.target.value); setChoices([]); setSelected(""); setError(""); setObservation(null);
       }} />
       <button className="secondary-button" disabled={loading || starting || name.trim().length < 3}>{loading && <LoaderCircle size={14} className="spin" />}Find</button>
     </form>
-    {choices.length > 1 && <select aria-label="Candidate to investigate" value={selected} disabled={starting} onChange={event => setSelected(event.target.value)}><option value="">Choose a candidate</option>{choices.map(choice => <option key={choice.name} value={choice.name}>{choice.name} · TIC {choice.tic}</option>)}</select>}
+    {choices.length > 1 && <select aria-label="Candidate" value={selected} disabled={starting} onChange={event => setSelected(event.target.value)}><option value="">Choose a candidate</option>{choices.map(choice => <option key={choice.name} value={choice.name}>{choice.name} · TIC {choice.tic}</option>)}</select>}
     {candidate && <div className={styles.candidateChoice}><p><strong>{candidate.name}</strong> · TIC {candidate.tic}{candidate.period_days != null && <> · {candidate.period_days.toFixed(5)} d</>}{candidate.missing.length > 0 && <> · timing incomplete</>}</p>
       <button className="primary-button" disabled={starting || loading} onClick={async () => {
         setStarting(true); setError("");
@@ -51,7 +51,7 @@ export function CandidateInvestigationStart() {
           router.push(`/discover/investigations/${item.id}`);
         } catch (reason) { setError(discoveryErrorText(reason)); }
         finally { setStarting(false); }
-      }}>{starting && <LoaderCircle size={14} className="spin" />}{starting ? "Starting…" : "Investigate"}</button>
+      }}>{starting && <LoaderCircle size={14} className="spin" />}{starting ? "Starting…" : "Check target"}</button>
     </div>}
     {error && <p className={styles.error} role="alert">{error}</p>}
   </section>;
