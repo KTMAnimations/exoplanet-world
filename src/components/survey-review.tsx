@@ -175,7 +175,7 @@ export function SurveySignalReview({ row, curve, busy, dismissing, first, onDeci
     <div className={local.reviewTitle}>
       <div>
         <h3>TIC {signal.tic} · signal {signal.rank}</h3>
-        <p className={local.known}><strong>Known as</strong> · {consensusLine(signal.catalog_class ?? "unmatched", { binary: curve?.state === "ready" ? curve.binary_catalog : null, uncategorized: "found by this site's search; no catalog lists it" })}</p>
+        <p className={local.known}><strong>Known as</strong> · {consensusLine(signal.catalog_class ?? "unmatched", { binary: curve?.state === "ready" ? curve.binary_catalog : null, uncategorized: "found by this site's search; no match in checked catalogs" })}</p>
         <p className={local.facts}>Survey: {signal.period_days.toFixed(4)} d · {secondLookDepth(signal.depth_ppm)} · {signal.transits} transit{signal.transits === 1 ? "" : "s"} · sector {entry.sector}</p>
         {reason && <p className={local.reviewTags}>{reason}</p>}
         {(flags.length > 0 || curve?.state === "ready") && <p className={local.flags}>{flags.length ? <><strong>Against a planet</strong> · {flags.join(" · ")}</> : "No flags against a planet."}</p>}

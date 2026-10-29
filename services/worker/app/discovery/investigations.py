@@ -286,12 +286,22 @@ def requested(owner, record):
     return (root() / 'surveys' / identifier(owner) / 'investigation-contributions' / f'{record["id"]}.json').exists()
 
 
-def listing(manager, owner, page=1, group=None, scope=None):
+def listing(manager, owner, page=1, group=None, scope=None, novel=False):
     """One page of investigations; ``scope`` 'mine' or 'automatic' splits this account's requests from the rest."""
     from .survey import enabled
     # Records are replaced atomically, so reading them needs no lock; holding the
     # supervisor's lock here made every list wait on the worker pool and maintenance.
     rows = [r for r in visible(owner) if not removal_path(owner, r['id']).exists()]
+    catalog_pending = 0
+    if novel:
+        from .reported_signals import catalog_index, snapshot
+        index = catalog_index(snapshot())
+        catalog_pending = sum(not index.checked(row['tic']) for row in rows)
+        rows = [row for row in rows if row['state'] != 'reported'
+                and row.get('catalog_class') not in {'confirmed', 'rejected', 'binary'}
+                and not row.get('catalog_match')
+                and (row.get('catalog_class') != 'unresolved' or ('catalog_match' in row and row['catalog_match'] is None))
+                and index.checked(row['tic']) and not index.period_association(row['tic'], row.get('period_days'))]
     mine = {r['id'] for r in rows if requested(owner, r)}
     scopes = {'mine': len(mine), 'automatic': len(rows) - len(mine)}
     if scope:
@@ -310,7 +320,7 @@ def listing(manager, owner, page=1, group=None, scope=None):
                        **({'science_state': row.get('science_state') or _science_state(manager, owner, row)} if row['state'] in {'ready', 'needs_followup', 'reported'} else {})}
                       for row in rows[start:start + 20]],
             'page': page, 'has_more': start + 20 < len(rows), 'enabled': enabled(), 'counts': counts, 'total': total,
-            'scopes': scopes}
+            'scopes': scopes, **({'catalog_pending': catalog_pending} if novel else {})}
 
 
 def source_result(manager, owner, job_id, tic):

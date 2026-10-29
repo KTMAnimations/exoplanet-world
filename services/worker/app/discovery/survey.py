@@ -210,6 +210,15 @@ def status(owner, page=1, view="all"):
     state = read(owner)
     summary = ledger.entry_page(owner, page, view)
     rows = [read_entry(path, owner) for path in summary.pop('paths')]
+    if view == 'pending':
+        from .reported_signals import catalog_index, snapshot
+        index = catalog_index(snapshot())
+        # An entry can contain both a known period and a distinct new signal.
+        # Filter its signals as well as its page identity and global count.
+        for entry in rows:
+            entry['signals'] = [signal for signal in entry.get('signals', [])
+                if signal_group(signal) == 'shortlist' and signal.get('review', {}).get('disposition', 'unreviewed') == 'unreviewed'
+                and index.checked(entry['tic']) and not index.period_association(entry['tic'], signal.get('period_days'))]
     state['screened'] = summary.pop('screened')
     summary['incomplete_searches'] = summary.pop('incomplete')
     return {**{k: v for k,v in state.items() if k not in {'pending','seen_page'}}, **summary,

@@ -6,7 +6,7 @@ import { ArrowRight, Check, Download, LoaderCircle, Pause, Play } from "lucide-r
 import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/discovery-client";
 import { discoveryActivity, type DiscoveryJob, type DiscoverySurvey } from "@/lib/discovery";
 import { discoveryInbox, type DipPage, type ReviewItem } from "@/lib/discovery-pipeline";
-import { huntKind, type HuntDip } from "@/lib/hunt";
+import { huntKind, newDiscoveryDip, type HuntDip } from "@/lib/hunt";
 import { secondLookDepth } from "@/lib/second-look";
 import { reviewParam, rememberReview } from "@/lib/review-url";
 import { Hunt, HuntReview } from "./hunt-review";
@@ -50,8 +50,8 @@ export function DiscoveryPipeline({ history, initialTool }: { history: ReactNode
     const id = ++request.current;
     const responses = await Promise.allSettled([
       api<DiscoverySurvey>(`survey?view=pending&page=${page}`),
-      api<DipPage>(`hunt/dips?campaign=systems&review=open&page=${page}`),
-      api<DipPage>(`hunt/dips?campaign=binaries&review=open&page=${page}`),
+      api<DipPage>(`hunt/dips?campaign=systems&review=open&novel=true&page=${page}`),
+      api<DipPage>(`hunt/dips?campaign=binaries&review=open&novel=true&page=${page}`),
     ]);
     if (id !== request.current) return;
     const keys = ["survey", "systems", "binaries"] as const;
@@ -85,17 +85,17 @@ export function DiscoveryPipeline({ history, initialTool }: { history: ReactNode
       if (!item) {
         if (key.includes(":")) {
           const [jobId, rank] = key.split(":");
-          const job = await api<DiscoveryJob>(`jobs/${encodeURIComponent(jobId)}`);
+          const job = await api<DiscoveryJob>(`jobs/${encodeURIComponent(jobId)}?novel=true`);
           const result = job.results?.find(result => result.screening_summary?.some(signal => signal.rank === Number(rank)));
           const signal = result?.screening_summary?.find(signal => signal.rank === Number(rank));
-          if (result && signal) item = { kind: "survey", key, signal, entry: { job_id: jobId, tic: result.tic, sector: job.sectors[0], state: job.state, signals: [signal], message: job.message, completed_at: 0, errors: {} } };
+          if (result && signal?.review_eligible) item = { kind: "survey", key, signal, entry: { job_id: jobId, tic: result.tic, sector: job.sectors[0], state: job.state, signals: [signal], message: job.message, completed_at: 0, errors: {} } };
         } else {
           const dip = await api<HuntDip>(`hunt/dips/${encodeURIComponent(key)}`);
-          item = { kind: "dip", key, dip };
+          if (newDiscoveryDip(dip)) item = { kind: "dip", key, dip };
         }
       }
       if (!stopped && item) { reviewing.current = true; setSession([item, ...inbox.filter(candidate => candidate.key !== key)]); setPosition(0); }
-      else if (!stopped) { reviewing.current = false; rememberReview(null); setErrors(previous => [...previous, "This saved review could not be reopened. Choose a candidate below."]); }
+      else if (!stopped) { reviewing.current = false; rememberReview(null); }
     };
     void reopen().catch(reason => { if (!stopped) { reviewing.current = false; rememberReview(null); setErrors(previous => [...previous, errorText(reason)]); } });
     return () => { stopped = true; };
@@ -121,11 +121,12 @@ export function DiscoveryPipeline({ history, initialTool }: { history: ReactNode
   const total = survey && data.systems && data.binaries && !errors.length
     ? (survey.pending_count ?? 0) + data.systems.total + data.binaries.total : null;
   const hasMore = survey?.has_more || data.systems?.has_more || data.binaries?.has_more;
+  const catalogPending = (survey?.catalog_pending ?? 0) + (data.systems?.catalog_pending ?? 0) + (data.binaries?.catalog_pending ?? 0);
   const current = session[position];
   if (current) return <section className={flow.focus} aria-label="Review candidates">
     <header className={flow.focusHeading}><h2>Review candidate</h2><span>{position + 1} / {session.length}</span></header>
     {current.kind === "survey" ? <SurveyReview key={current.key} initial={[{ entry: current.entry, signal: current.signal, investigation: current.investigation }]} start={0} onExit={exit} onComplete={advance} onDecision={saveSignal} onPrevious={position > 0 ? previous : undefined} />
-      : <HuntReview key={current.key} initial={[current.dip]} start={0} hasMore={false} campaign={current.dip.campaign} hidden={false} onExit={exit} onComplete={advance} onDecision={saveDip} onPrevious={position > 0 ? previous : undefined} />}
+      : <HuntReview key={current.key} initial={[current.dip]} start={0} hasMore={false} campaign={current.dip.campaign} hidden={false} novelOnly onExit={exit} onComplete={advance} onDecision={saveDip} onPrevious={position > 0 ? previous : undefined} />}
   </section>;
   return <>
     <section id="discovery-search" className={flow.search} aria-labelledby="search-title">
@@ -146,7 +147,8 @@ export function DiscoveryPipeline({ history, initialTool }: { history: ReactNode
       {!!errors.length && <div className={styles.error} role="alert"><strong>Could not refresh candidates.</strong>{errors.map((error, index) => <p key={index}>{error}</p>)}<button className="text-button" onClick={() => void load()}>Retry</button></div>}
       {finished && <p className={flow.saved} role="status"><Check size={16} /> Decisions saved.</p>}
       {loading ? <p className={styles.empty}><LoaderCircle size={18} className="spin" /> Loading…</p> : inbox.length ? <Inbox items={inbox} onStart={start} />
-        : <div className={flow.empty}><p>{errors.length ? "Candidates unavailable." : page > 1 ? "No candidates on this page." : "No candidates to review."}</p></div>}
+        : <div className={flow.empty}><p>{errors.length ? "Candidates unavailable." : catalogPending ? "Catalog checks in progress." : page > 1 ? "No candidates on this page." : "No candidates to review."}</p></div>}
+      {!!catalogPending && !!inbox.length && <p className={styles.caption}>Catalog checks pending for {catalogPending.toLocaleString()} signals.</p>}
       {(page > 1 || hasMore) && <div className={styles.pagination}><button className="secondary-button" disabled={page === 1} onClick={() => { setPage(value => value - 1); setData(empty); setLoading(true); }}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={!hasMore} onClick={() => { setPage(value => value + 1); setData(empty); setLoading(true); }}>Next candidates</button></div>}
       {!!survey?.counts.incomplete && <p className={styles.caption}>{survey.counts.incomplete.toLocaleString()} awaiting evidence.</p>}
     </section>

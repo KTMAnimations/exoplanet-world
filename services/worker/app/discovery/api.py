@@ -127,9 +127,9 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
 
     @api.get('/hunt/dips')
     def hunt_dips(owner: UUID, campaign: Literal['systems', 'binaries'] = 'systems', review: Literal['open', 'kept', 'dismissed'] = 'open',
-                  hidden: bool = False, after: UUID | None = None, page: int = Query(default=1, ge=1, le=100000)):
+                  hidden: bool = False, after: UUID | None = None, page: int = Query(default=1, ge=1, le=100000), novel: bool = False):
         from . import hunt
-        return execute(lambda: hunt.listing(owner, campaign, review, hidden, after, page))
+        return execute(lambda: hunt.listing(owner, campaign, review, hidden, after, page, novel))
 
     @api.get('/hunt/dips/{dip_id}')
     def hunt_dip(owner: UUID, dip_id: UUID):
@@ -155,9 +155,9 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
     @api.get('/investigations')
     def investigations(owner: UUID, page: int = Query(default=1, ge=1, le=100000),
                        group: Literal['ready', 'followup', 'active', 'known'] | None = None,
-                       scope: Literal['mine', 'automatic'] | None = None):
+                       scope: Literal['mine', 'automatic'] | None = None, novel: bool = False):
         from .investigations import listing
-        return execute(lambda: listing(manager, owner, page, group, scope))
+        return execute(lambda: listing(manager, owner, page, group, scope, novel))
 
     @api.post('/investigations')
     def investigate(owner: UUID, request: InvestigationRequest):
@@ -274,13 +274,21 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
         return execute(lambda: manager.create(owner, request.model_dump()))
 
     @api.get("/jobs/{job_id}")
-    def status(owner: UUID, job_id: UUID, summary: bool = False):
+    def status(owner: UUID, job_id: UUID, summary: bool = False, novel: bool = False):
         def read():
             job = manager.status(owner, job_id, detail=not summary)
             from .hunt import catalogued_binary
             # The page compares each signal's period with the star's catalogued binary.
             for result in job.get('results', []) if not summary else []:
                 result['binary_catalog'] = catalogued_binary(result.get('tic'))
+                if novel:
+                    from .reported_signals import catalog_index, snapshot
+                    index = catalog_index(snapshot())
+                    for signal in result.get('screening_summary', []):
+                        signal['review_eligible'] = bool(signal.get('status') != 'known'
+                            and signal.get('catalog_class', 'unmatched') == 'unmatched'
+                            and index.checked(result['tic'])
+                            and not index.period_association(result['tic'], signal.get('period_days')))
             return job
         return execute(read)
 

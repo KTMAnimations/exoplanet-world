@@ -10,6 +10,14 @@
 
 History, previous decisions, Rubin experiments and connected computers are in **Search history & specialist tools**. Closed tools do not poll until opened. Specialist source and review-state choices use filters inside the relevant tool. A manual **Check a specific target** tool is available there; it is separate from automatic report generation. Existing search, investigation and specialist query links remain supported. Shared goals across sessions: [discovery-plan.md](discovery-plan.md).
 
+## Previously reported signals
+
+The default candidate queue and Results list exclude matches to confirmed planets, TOIs, CTOIs, Kepler KOIs (including rejected signals), K2 candidates, catalogued TESS eclipses, and available indexed publication tables. A known host is still searched: a separate event sequence or different orbital period can remain eligible, including a possible additional planet around an eclipsing binary.
+
+The display filter checks retained results against current shared catalog snapshots without rerunning detection or changing saved scientific files and personal decisions. Matches are removed before pagination and counts. Dip associations compare event timing as well as period; coordinate-only Kepler records are matched within two arcseconds of the target. Period-only associations remain pending when timing cannot distinguish them. Survey summaries without event epochs conservatively withhold matching periods and simple aliases.
+
+Catalog refreshes run in the background with existing shared caches and outage backoff. Incomplete or stale standard-catalog coverage does not establish a new signal; retained positive matches still exclude previously reported signals. Missing optional publication coverage remains explicit in the snapshot. “No match in checked catalogs” is limited to those catalogs and does not establish novelty or planet validation. History, saved decisions and direct evidence links remain accessible. Reopening an old review link applies the current filter.
+
 ## Scientific implementation
 
 The survey discovers ordinary sectors (1–999) from MAST's published light-curve bulk-download index, newest first, then paginates SPOC, TESS-SPOC and QLP separately. Versioned product manifests preserve URIs and metadata through scheduling. Completion keys include product identity and science configuration, so corrected inputs remain eligible. The preferred available extraction is SPOC, then TESS-SPOC, then QLP; alternative extractions never count as independent observations. The sector inventory's URL, timestamp and content hash are saved. A full sweep restarts daily after completion; this does not mean the entire archive can be processed in a day.
