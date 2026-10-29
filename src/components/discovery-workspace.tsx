@@ -60,7 +60,7 @@ function Workspace({ userId, accountLoading, onSignIn }: WorkspaceProps) {
     window.history.pushState(null, "", url);
   };
   return <div className={`product-page ${styles.page}`}>
-    <header className={`page-head ${styles.pageHead}`}><div><h1>Discover</h1>{!discoveryId && <p className={styles.caption}>Find transit signals, review the evidence, and investigate promising candidates in one place.</p>}</div><PrivateWorkspaceLock /></header>
+    <header className={`page-head ${styles.pageHead}`}><div><h1>Discover</h1></div><PrivateWorkspaceLock /></header>
     {!discoveryId && <div className="record-tabs" aria-label="Discovery data source"><button className={source === "tess" ? "active" : ""} aria-pressed={source === "tess"} onClick={() => changeSource("tess")}>TESS</button><button className={source === "rubin" ? "active" : ""} aria-pressed={source === "rubin"} onClick={() => changeSource("rubin")}>Rubin</button></div>}
     {!discoveryId && !investigationId && source === "tess" && <DiscoveryContribute />}
     <DiscoveryContent key={userId ?? "signed-out"} source={source} tessView={tessView} onTessView={changeTessView} discoveryId={discoveryId} investigationId={investigationId} userId={userId} accountLoading={accountLoading} onSignIn={onSignIn} />
@@ -74,7 +74,6 @@ function DiscoveryContent({ userId, accountLoading, onSignIn, discoveryId, inves
       <DiscoveryRestartNotice />
       {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="results" onSignIn={onSignIn} /> : discoveryId ? <><SearchDetail key={discoveryId} id={discoveryId} /><Terms terms={["TIC", "TOI", "CTOI", "TCE", "SPOC", "Sector", "BTJD", "ppm", "SNR · MES · σ", "Odd · Even", "Centroid", "ExoFOP", "ADS"]} /></> : source === "rubin" ? <RubinWorkspace /> : <>
         <div className="record-tabs" aria-label="TESS workspace"><button className={tessView === "dips" ? "active" : ""} aria-pressed={tessView === "dips"} onClick={() => onTessView("dips")}>Dips</button><button className={tessView === "survey" ? "active" : ""} aria-pressed={tessView === "survey"} onClick={() => onTessView("survey")}>Survey</button><button className={tessView === "followup" ? "active" : ""} aria-pressed={tessView === "followup"} onClick={() => onTessView("followup")}>Follow-up</button><button className={tessView === "investigations" ? "active" : ""} aria-pressed={tessView === "investigations"} onClick={() => onTessView("investigations")}>Investigations</button></div>
-        {!investigationId && <p className={styles.caption}>{tessPurpose[tessView]}</p>}
         {tessView === "investigations" ? <InvestigationLibrary key={investigationId ?? "library"} id={investigationId} /> : <>
           {tessView === "dips" ? <Hunt /> : tessView === "followup" ? <ToiFollowup /> : <Survey onControl={controlSurvey} />}
           <Terms terms={tessTerms[tessView]} />
@@ -97,14 +96,6 @@ const tessTerms: Record<Exclude<TessView, "investigations">, Term[]> = {
   dips: ["TIC", "TOI", "BTJD", "T", "Sector", "ppm", "SNR · MES · σ", "PDCSAP · SAP", "ExoFOP"],
   survey: ["TIC", "TOI", "TESS EB catalog", "Sector", "ppm", "SNR · MES · σ", "β", "Odd · Even", "Phase 0.5", "Centroid", "ExoFOP"],
   followup: ["TOI", "TIC", "T", "ppm", "Ephemeris", "BTJD", "ExoFOP"],
-};
-
-/** What each TESS tab holds and what a reviewer decides there. */
-const tessPurpose: Record<TessView, string> = {
-  dips: "Dips left around known planets and eclipsing binaries once their catalogued transits and eclipses are removed: possible unknown planets around known stars. Keep the ones that look like transits.",
-  survey: "This site's own search of TESS stars for repeating transits. Ready to inspect holds signals no catalog has categorized; known ones are under Catalog matches. Tabs count signals; one search can find several.",
-  followup: "Known TESS candidates, not yet confirmed or ruled out, whose transit times or periods need new observations.",
-  investigations: "A closer look at candidates selected here: prior reports, transit checks, and which star is dimming. Start with a TOI below or choose Investigate while reviewing signals.",
 };
 
 function GroupHelp({ group }: { group?: DiscoveryGroup }) {

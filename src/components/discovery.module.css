@@ -182,7 +182,6 @@
 /* The public contribution desk stays independent of the private evidence desk. */
 .contribute { display: grid; grid-template-columns: minmax(0, 1fr) minmax(170px, auto); align-items: center; gap: 28px; padding: 18px 22px; background: #f1f7f3; border-top: 3px solid var(--discovery-accent); margin-bottom: 36px; }
 .contribute h2 { font-size: 18px; font-weight: 600; line-height: 1.2; letter-spacing: -.02em; margin: 0 0 4px; }
-.contributeIntro > p { color: #52635a; line-height: 1.5; font-size: 13px; margin: 0; max-width: 620px; }
 .contributeActions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; margin-top: 12px; }
 .contributeActions > span { font-size: 11px; color: #52635a; }
 .contributeDetails { font-size: 11px; color: #52635a; line-height: 1.6; margin-top: 8px; max-width: 620px; }

@@ -88,8 +88,7 @@ export function HuntView({ status, campaign, review, hidden, items, hasMore, pag
       <label className={local.toggle}><input type="checkbox" checked={hidden} onChange={event => onHidden(event.target.checked)} /> Hidden</label>
       {review === "open" && !!items?.length && <button className={`primary-button ${local.start}`} onClick={() => onStart(0)}><Play size={14} /> Start review</button>}
     </div>
-    {progress && <p className={styles.caption}>{progress.searched.toLocaleString()} of {progress.targets?.toLocaleString() ?? "—"} stars searched{status?.running?.campaign === campaign ? ` · searching TIC ${status.running.tic}` : ""}.
-      {campaign === "systems" ? " Known transits masked." : " Eclipses and the binary's light curve shape removed."}</p>}
+    {progress && <p className={styles.caption}>{progress.searched.toLocaleString()} of {progress.targets?.toLocaleString() ?? "—"} stars searched{status?.running?.campaign === campaign ? ` · searching TIC ${status.running.tic}` : ""}.</p>}
     {!items ? <p className={styles.empty}><LoaderCircle size={18} className="spin" /></p> : !items.length ? <p className={styles.empty}>{review === "open" ? "None yet." : "None."}</p> :
       <div className={styles.tableScroll}><table className={`${styles.table} ${local.queue}`}><thead><tr><th>Dip</th><th>Depth</th><th>Duration</th><th>Notes</th><th /></tr></thead>
         <tbody>{items.map((item, index) => <tr key={item.id}>

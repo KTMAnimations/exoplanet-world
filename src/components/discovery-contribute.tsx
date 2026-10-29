@@ -26,15 +26,14 @@ export function DiscoveryContribute() {
     void client.start(state.phase === "another-tab");
   };
   return <section className={styles.contribute} aria-labelledby="contribute-title">
-    <div className={styles.contributeIntro}>
+    <div>
       <h2 id="contribute-title">Contribute</h2>
-      <p>Process TESS light curves while this page is open. Missing investigation data takes priority over new searches.</p>
       <div className={styles.contributeActions}>
         {active ? <button className="secondary-button" onClick={() => controller.current?.pause()}><Pause size={16} />Pause contribution</button>
           : state.phase === "update-required" ? <button className="primary-button" onClick={() => window.location.reload()}>Reload to continue<ArrowRight size={16} /></button>
           : <button className="primary-button" disabled={!ready} onClick={start}><Play size={16} />{state.phase === "another-tab" ? "Move contribution here" : state.phase === "error" ? "Retry contribution" : "Contribute"}</button>}
       </div>
-      <p className={styles.contributeDetails}>Uses this device&apos;s CPU, memory and data. Results are vetted before they appear.</p>
+      <p className={styles.contributeDetails}>Uses this device&apos;s CPU and data. Keep this page open.</p>
     </div>
     <div className={styles.contributeSession}>
       {active && <div className={styles.sessionLabel}><LoaderCircle size={16} className={state.phase === "working" || state.phase === "loading" || state.phase === "preparing" ? "spin" : undefined} /><span>Contributing</span></div>}

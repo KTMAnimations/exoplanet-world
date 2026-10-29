@@ -70,14 +70,14 @@ test("the dip list shows campaigns, progress, one row per group and Start review
   ] })));
   assert.match(html, /Known systems<span class="count">8<\/span>/);
   assert.match(html, /Eclipsing binaries<span class="count">6<\/span>/);
-  assert.match(html, /12 of 8,461 stars searched · searching TIC 123\. Known transits masked\./);
+  assert.match(html, /12 of 8,461 stars searched · searching TIC 123\./);
   assert.match(html, /5 dips every 225\.1030 d/);
   assert.match(html, /Flagged dip<small>Baseline on one side only · Near a data gap<\/small>/);
   assert.match(html, /Kept/);
   assert.match(html, /Start review/);
   assert.match(html, /<button class="name">TIC 260128333 · BTJD 3085\.417<\/button>/);
   const binaries = renderToStaticMarkup(React.createElement(HuntView, viewProps({ campaign: "binaries" })));
-  assert.match(binaries, /Eclipses and the binary&#x27;s light curve shape removed\./);
+  assert.match(binaries, /10 of 2,756 stars searched\./);
   const kept = renderToStaticMarkup(React.createElement(HuntView, viewProps({ review: "kept", items: [] })));
   assert.match(kept, /None\./);
   assert.doesNotMatch(kept, /Start review/);
