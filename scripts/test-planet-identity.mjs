@@ -217,13 +217,36 @@ test('TOI-4600 b is selected for its real LCO egress, using NASA rows labelled B
   const times=fixture.times.map(time=>`${time}Z`);
   const answer=matchTransitWindow(['TOI-4600 b','TOI-4600 c'],fixture.rows,times);
   assert.equal(answer.planet,'TOI-4600 b');
-  assert.deepEqual(answer.candidates.map(c=>[c.status,c.windows.length]),[['overlap',2],['outside',0]]);
-  // Both published ephemerides of b put the midpoint before the first frame.
+  assert.deepEqual(answer.candidates.map(c=>[c.status,c.windows.length]),[['overlap',1],['outside',0]]);
+  // The more precise ephemeris, which the other agrees with, puts the midpoint before the first frame.
   const first=Date.parse(times[0])/86400000+2440587.5;
   assert.ok(answer.candidates[0].windows.every(([start,end])=>(start+end)/2<first));
   const siblings=siblingTransits(answer,'TOI-4600 b',times.map((time,i)=>({path:`frame-${i}`,time})));
   assert.deepEqual(siblings,{frames:{},coincident:[],unknown:[],separable:true});
   assert.equal(siblingSummary(siblings,'TOI-4600 b',[]),'');
+});
+
+test('a prediction contradicting another keeps its planet from being ruled out, even when it is incomplete',()=>{
+  // Kepler-603 b and TOI-5788 c: an incomplete row places the transit in the
+  // frames, while a complete one rules it out. c's TTVs leave its timing unknown.
+  const c={...timingRow('System c'),ttv_flag:1};
+  for(const incomplete of [{pl_trandur:null},{pl_tsystemref:'JD'},{pl_tranmiderr1:null,pl_tranmiderr2:null}]){
+    const answer=matchTransitWindow(['System b','System c'],[timingRow('System b',observingEpoch+1),{...timingRow('System b'),...incomplete},c],frameTimes);
+    assert.equal(answer.planet,null,JSON.stringify(incomplete));
+    assert.equal(answer.candidates[0].status,'uncertain');assert.match(answer.candidates[0].reason,/disagree/);
+  }
+  // Agreeing incomplete rows do not.
+  assert.equal(matchTransitWindow(['System b','System c'],[timingRow('System b'),{...timingRow('System b',observingEpoch+400),pl_trandur:null},timingRow('System c',observingEpoch+1)],frameTimes).planet,'System b');
+});
+
+test('the most precise prediction decides when looser ones agree, and one allowing every phase is ignored',()=>{
+  const loose=(name,epoch)=>({...timingRow(name,epoch-2000),pl_orbpererr1:0.0002,pl_orbpererr2:-0.0002});
+  // c is precisely predicted at 11:12, after the frames end; a looser paper allows 04:00.
+  const answer=matchTransitWindow(['System b','System c'],[timingRow('System b'),loose('System b',observingEpoch),timingRow('System c',observingEpoch+0.3),loose('System c',observingEpoch+0.3)],frameTimes);
+  assert.equal(answer.planet,'System b');assert.match(answer.reason,/only planet certain to transit/);
+  assert.deepEqual(answer.candidates.map(c=>[c.status,c.windows.length]),[['overlap',1],['outside',0]]);
+  const anyPhase={...timingRow('System c',observingEpoch-2000),pl_orbpererr1:0.01,pl_orbpererr2:-0.01};
+  assert.equal(matchTransitWindow(['System b','System c'],[timingRow('System b'),timingRow('System c',observingEpoch+1),anyPhase],frameTimes).planet,'System b');
 });
 
 test('55 Cnc e, its only planet with a published transit, is selected for real LCO frames that miss the transit',()=>{

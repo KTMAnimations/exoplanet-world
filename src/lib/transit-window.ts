@@ -87,26 +87,28 @@ export function matchTransitWindow(names: string[], rows: TransitRow[], times: s
     if (records.length && records.every(row => row.tran_flag === 0)) {
       result.candidates.push({ name, status: "outside", reason: "No transit has been published.", windows: [] }); continue;
     }
-    const assessments: { status: TransitCandidate["status"]; windows: [number, number][] }[] = [];
+    const predictions: { complete: boolean; period: number; epoch: number; timing: number; status: TransitCandidate["status"]; windows: [number, number][] }[] = [];
+    const longest = Math.max(0, ...records.filter(row => row.pl_trandurlim === 0 && positive(row.pl_trandur)).map(row => row.pl_trandur as number));
     for (const row of records) {
       const period = row.pl_orbper, epoch = row.pl_tranmid, duration = row.pl_trandur;
       const periodError = error(row, "pl_orbper"), epochError = error(row, "pl_tranmid"), durationError = error(row, "pl_trandur");
+      if (row.tran_flag !== 1 || !positive(period) || !positive(epoch) || epoch < 2400000 || epoch > 2500000
+        || row.pl_orbperlim !== 0 || row.pl_tranmidlim !== 0) continue;
       // Each PS row is one publication. Never combine an epoch from one paper
-      // with a period from another or interpret limits as measurements.
-      if (row.tran_flag !== 1 || row.ttv_flag !== 0 || !TIME_SYSTEM.test(String(row.pl_tsystemref))
-        || !positive(period) || !positive(epoch) || (epoch < 2400000 || epoch > 2500000) || !positive(duration)
-        || periodError === null || epochError === null || durationError === null || 3 * durationError >= duration
-        || ["pl_orbperlim", "pl_tranmidlim", "pl_trandurlim"].some(key => row[key] !== 0)
-        || duration / 24 >= period / 2 || periodError >= period / 100) continue;
+      // with a period from another or interpret limits as measurements. An
+      // incomplete row cannot place a transit, but it can contradict one.
+      const complete = row.ttv_flag === 0 && TIME_SYSTEM.test(String(row.pl_tsystemref)) && positive(duration) && periodError !== null && epochError !== null
+        && durationError !== null && 3 * durationError < duration && row.pl_trandurlim === 0 && duration / 24 < period / 2 && periodError < period / 100;
       const farCycle = Math.max(Math.abs((start - epoch) / period), Math.abs((end - epoch) / period)) + 2 + Math.ceil(CLOCK_ALLOWANCE_DAYS / period);
       // Linear uncertainty sum is conservative even when epoch/period covariance
       // is unknown. Three sigma is an inference policy, not an identity proof.
-      const timing = 3 * (epochError + farCycle * periodError);
-      if (timing >= duration / 24 / 2) continue;
+      const timing = 3 * ((epochError ?? 0) + farCycle * (periodError ?? 0));
       // Any part of the transit may fall within `possible` of a predicted
       // midpoint; the planet is in transit throughout `certain` of it.
-      const possible = (duration + 3 * durationError) / 48 + timing + CLOCK_ALLOWANCE_DAYS;
-      const certain = (duration - 3 * durationError) / 48 - timing - CLOCK_ALLOWANCE_DAYS;
+      const possible = (complete ? duration + 3 * durationError! : longest) / 48 + timing + CLOCK_ALLOWANCE_DAYS;
+      const certain = complete ? (duration - 3 * durationError!) / 48 - timing - CLOCK_ALLOWANCE_DAYS : 0;
+      // A prediction allowing every orbital phase carries no timing information.
+      if (!longest || possible >= period / 2) continue;
       const first = Math.floor((start - epoch - possible) / period), last = Math.ceil((end - epoch + possible) / period);
       if (last - first > 10000) continue;
       const touching: [number, number][] = [];
@@ -118,16 +120,22 @@ export function matchTransitWindow(names: string[], rows: TransitRow[], times: s
         // miss the midpoint; a padded overlap alone cannot select a planet.
         if (certain > 0 && below(points, mid + certain + 1e-9) - below(points, mid - certain) >= 3) transiting = true;
       }
-      assessments.push({ status: transiting ? "overlap" : touching.length ? "uncertain" : "outside", windows: touching });
+      predictions.push({ complete, period, epoch, timing, status: transiting ? "overlap" : touching.length ? "uncertain" : "outside", windows: touching });
     }
-    if (assessments.length) {
-      // Complete published predictions must agree. Conflicting ephemerides
-      // stay a manual decision, while every window any of them allows is kept.
-      const statuses = new Set(assessments.map(value => value.status));
-      const allowed = assessments.flatMap(value => value.windows).sort((a, b) => a[0] - b[0]);
-      if (statuses.size === 1) candidate = { name, status: assessments[0].status, windows: allowed,
-        reason: assessments[0].status === "overlap" ? "Predicted transit overlaps the observed frames." : assessments[0].status === "outside" ? "Predicted transits fall outside the observed frames." : "Only a partial or uncertain timing overlap is available." };
-      else candidate = { ...candidate, windows: allowed, reason: "Published transit predictions disagree for this observing window." };
+    const precise = predictions.filter(value => value.complete).sort((a, b) => a.timing - b.timing)[0];
+    if (precise) {
+      // The most precise complete prediction decides when every other published
+      // prediction puts its transits around these frames within their combined
+      // uncertainty. A conflict stays a manual decision, keeping every window.
+      const mids: number[] = [];
+      for (let cycle = Math.ceil((start - precise.period / 2 - precise.epoch) / precise.period); precise.epoch + cycle * precise.period <= end + precise.period / 2; cycle++) mids.push(precise.epoch + cycle * precise.period);
+      const consistent = predictions.every(other => mids.every(mid => {
+        const nearest = other.epoch + Math.round((mid - other.epoch) / other.period) * other.period;
+        return Math.abs(nearest - mid) <= precise.timing + other.timing + CLOCK_ALLOWANCE_DAYS;
+      }));
+      candidate = !consistent ? { ...candidate, windows: predictions.flatMap(value => value.windows).sort((a, b) => a[0] - b[0]), reason: "Published transit predictions disagree for this observing window." }
+        : { name, status: precise.status, windows: precise.windows, reason: precise.status === "overlap" ? "Predicted transit overlaps the observed frames."
+          : precise.status === "outside" ? "Predicted transits fall outside the observed frames." : "Only a partial or uncertain timing overlap is available." };
     }
     result.candidates.push(candidate);
   }

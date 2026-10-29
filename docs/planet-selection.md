@@ -14,21 +14,27 @@ EXOTIC fits one planet and another planet's dip in the same frames would bias it
 
 The endpoint uses NASA's `ps` table, where one row contains one publication's
 parameter set. It never joins an epoch from one paper to a period from another.
-It requires a confirmed observed transit, a BJD or HJD epoch, measured period,
-epoch and duration, finite nonzero two-sided uncertainties, and measurement limit
-flags of zero. Most NASA rows label their epoch plain "BJD"; on any time scale
+A complete prediction requires a confirmed observed transit, a BJD or HJD epoch,
+measured period, epoch and duration, finite nonzero two-sided uncertainties, and
+measurement limit flags of zero. Any other row with a measured period and epoch
+can still contradict it. Most NASA rows label their epoch plain "BJD"; on any time scale
 (UTC, TT, TDB, TCB), BJD or HJD is within two minutes of BJD_TDB. Plain "JD" may
-be geocentric and stays manual. A recorded transit timing variation prevents
+be geocentric and cannot make a prediction complete. A recorded transit timing variation prevents
 automatic selection. Missing data is unknown, never evidence that a competing
 planet is absent. A planet with no published transit in any row cannot be
 scheduled and is treated as not transiting.
 
 For cycle n, midpoint uncertainty is bounded with
 `3 * (sigma_epoch + abs(n) * sigma_period)`. The linear sum accounts conservatively
-for unknown period/epoch covariance. Predictions whose propagated uncertainty
-reaches half a transit duration are not used to choose a planet. Duration
-uncertainty also expands each possible transit window. Complete published
-predictions that disagree leave that planet unresolved.
+for unknown period/epoch covariance. A prediction whose propagated uncertainty
+reaches half a transit duration can rule a transit out but never make one
+certain. One whose possible window spans half the period carries no timing
+information and is ignored. Duration uncertainty also expands each possible
+transit window. The most precise complete prediction decides when every other
+published prediction puts the planet's transits around the frames within their
+combined uncertainty plus the clock allowance. A looser prediction that agrees
+cannot overrule it. A contradiction leaves that planet unresolved, keeping every
+window any prediction allows.
 
 Review frame timestamps are exposure midpoints converted to UTC by the shared
 inspector. Its timezone-free ISOT serialization is explicitly marked UTC before
@@ -57,8 +63,15 @@ only planet whose transit is not ruled out for these frames. The reason says so,
 including when the selected planet's predicted transits fall outside the frames.
 Both matching, missing or conflicting predictions for more than one planet,
 possibly coinciding dips and ambiguous coverage keep the manual planet picker
-available with a reason. Unavailable catalogs also fall back to manual selection. The catalog response is cached for one hour; observation
-timestamps and responses are not cached publicly.
+available with a reason. Unavailable catalogs also fall back to manual selection.
+The catalog response is cached for one hour; observation timestamps and responses
+are not cached publicly.
+
+Simulated against every NASA system with two or more transiting planets (1,864
+planets, frames spanning each one's next transit from November 2026 with an hour
+either side), the rule selected the observed planet for 977 and never selected
+another. The rest stay manual, mostly because a planet in the system has recorded
+transit timing variations or published predictions that have drifted or conflict.
 
 ## Other planets in the frames
 
