@@ -186,7 +186,7 @@ The SSH receiver is root-owned `/usr/local/sbin/exoplanet-world-deploy`, install
 from reviewed `scripts/deploy-release.py`. The dedicated SSH key accepts only
 `deploy/verify <commit SHA> <archive SHA256>` or `probe`; no shell or forwarding.
 The receiver checksum-checks and bounds archives, rejects private files and links,
-checks the frontend SHA/architecture, waits for idle work, restarts only changed
+checks the frontend SHA/architecture, waits for work affected by the changed services, restarts only changed
 services, and restores previous service configuration on a failed health check.
 Changes to this privileged receiver require operator installation; normal pushes
 never overwrite it. Native PostgreSQL/schema changes also require operator review.
@@ -202,9 +202,14 @@ have time limits. Do not enable automatic push/PR jobs without an explicit reque
 - Actions → **Deploy production** → **Run workflow** → `verify_only` validates
   packaging/SSH without changing services. Manual runs require successful CI for
   the current main revision. Older commits are ignored once newer main exists.
-- Deployments serialize and wait up to 30 minutes for uploads, reductions, plate
-  solves and submissions. The idle check isn't a maintenance lock; a request
-  arriving in the restart window may need retrying.
+- Deployments serialize and wait up to 30 minutes for work belonging to services
+  being restarted. Web-only changes wait for uploads and AAVSO submissions, not
+  worker reductions or plate solves. Worker changes wait for uploads, queued or
+  running reductions and plate solves; submission changes wait for submissions.
+  This service-aware behavior requires explicit operator review and installation
+  of the updated receiver; a normal application release does not install it.
+  The idle check is not a maintenance lock; a request arriving in the restart
+  window may need retrying.
 - Restarting the submission service ends active human verification screens. Verified
   cookie sessions can be restored; completed submission outcomes are kept privately
   under `runtime/submission-cache/submission-outcomes`. Reopening observations

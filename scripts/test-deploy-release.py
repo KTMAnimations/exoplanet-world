@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import sqlite3
 from pathlib import Path
 import tarfile
 import tempfile
@@ -59,6 +60,58 @@ class DeploymentTests(unittest.TestCase):
         with patch.object(deploy, 'active_jobs', side_effect=[1, 0]), patch.object(deploy.time, 'sleep') as sleep:
             deploy.wait_until_idle()
             sleep.assert_called_once_with(20)
+
+    def test_frontend_ignores_worker_reductions_and_plate_solves(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            work = root/'runtime/work'; work.mkdir(parents=True)
+            with sqlite3.connect(work/'jobs.sqlite3') as database:
+                database.execute('CREATE TABLE jobs (state TEXT)')
+                database.execute("INSERT INTO jobs VALUES ('running')")
+            solve = work/'observation'; solve.mkdir()
+            (solve/'plate-solve.json').write_text(json.dumps({'state':'solving'}))
+            queries = []
+            def query(*args, **kwargs):
+                queries.append(args[-1]); return '0'
+            with patch.object(deploy, 'APP', root), patch.object(deploy, 'run', side_effect=query):
+                self.assertEqual(deploy.active_jobs(['web']), 0)
+                self.assertNotIn('running', queries[-1])
+                self.assertIn("state = 'uploading'", queries[-1])
+                self.assertIn("submission->>'state' = 'submitting'", queries[-1])
+                self.assertEqual(deploy.active_jobs(['worker']), 2)
+                self.assertIn("'queued','running'", queries[-1])
+                self.assertEqual(deploy.active_jobs(['web','worker']), 2)
+                self.assertEqual(deploy.active_jobs(['submission']), 0)
+                self.assertNotIn('uploading', queries[-1])
+                self.assertNotIn('running', queries[-1])
+
+    def test_web_waits_for_active_upload_or_submission(self):
+        with patch.object(deploy, 'active_jobs', side_effect=[1, 0]) as jobs, \
+             patch.object(deploy.time, 'sleep') as sleep:
+            deploy.wait_until_idle(['web'])
+        self.assertEqual(jobs.call_args_list[0].args, (['web'],))
+        sleep.assert_called_once_with(20)
+
+    def test_deploy_passes_only_changed_services_to_wait(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old, new = root/('b'*40), root/('a'*40)
+            old.mkdir(); new.mkdir()
+            (old/'native-runtime.json').write_text('{}')
+            (root/'current').symlink_to(old)
+            def signature(path, service):
+                return 'new' if path == new and service == 'web' else 'unchanged'
+            with patch.object(deploy, 'RELEASES', root), patch.object(deploy, 'SYSTEMD', root/'units'), \
+                 patch.object(deploy, 'prepare_release', return_value={}), \
+                 patch.object(deploy, 'service_signature', side_effect=signature), \
+                 patch.object(deploy, 'wait_until_idle') as wait, \
+                 patch.object(deploy, 'configure_service') as configure, \
+                 patch.object(deploy, 'run') as run, patch.object(deploy, 'wait_healthy'), \
+                 patch.object(deploy, 'prune_releases'):
+                deploy.deploy(new, 'a'*40)
+            wait.assert_called_once_with(['web'])
+            configure.assert_called_once_with(new, 'web', {})
+            self.assertEqual(run.call_args.args, ('systemctl', 'restart', 'exoplanet-world-web.service'))
 
     def test_per_frame_solve_supersedes_stale_legacy_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:

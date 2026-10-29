@@ -82,25 +82,43 @@ def active_plate_solves(root: Path) -> int:
     return count
 
 
-def active_jobs() -> int:
-    query = "SELECT count(*) FROM jobs WHERE state IN ('uploading','queued','running') OR submission->>'state' = 'submitting'"
+def active_jobs(services=SERVICES) -> int:
+    services = set(services)
+    if not services.issubset(SERVICES):
+        raise ValueError('Unknown service in deployment wait')
+    clauses = []
+    if 'worker' in services:
+        clauses.append("state IN ('uploading','queued','running')")
+    elif 'web' in services:
+        clauses.append("state = 'uploading'")
+    if services & {'web', 'submission'}:
+        # Web requests await the submitter and finalize the database receipt.
+        clauses.append("submission->>'state' = 'submitting'")
+    if not clauses:
+        return 0
+    query = 'SELECT count(*) FROM jobs WHERE ' + ' OR '.join(clauses)
     count = int(run('runuser', '-u', 'postgres', '--', '/usr/bin/psql', '-d', 'exorelay', '-Atc', query,
                     capture=True, timeout=15))
     database = APP / 'runtime/work/jobs.sqlite3'
-    if database.exists():
+    if 'worker' in services and database.exists():
         with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as connection:
             count += connection.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
-    # Don't cut off private plate-solving status polling either.
-    count += active_plate_solves(APP / 'runtime/work')
+    # Solves live in the worker; a frontend restart only reconnects their polling.
+    if 'worker' in services:
+        count += active_plate_solves(APP / 'runtime/work')
     return count
 
 
-def wait_until_idle() -> None:
+def wait_until_idle(services=SERVICES) -> None:
     deadline = time.monotonic() + 30 * 60
-    while active_jobs():
+    while active_jobs(services):
         if time.monotonic() >= deadline:
             raise RuntimeError('Users are still processing data. Deployment deferred; rerun after their jobs finish.')
-        print('Waiting for active uploads, reductions, plate solves or submissions.', flush=True)
+        work = []
+        if set(services) & {'web', 'worker'}: work.append('uploads')
+        if 'worker' in services: work.extend(['reductions', 'plate solves'])
+        if set(services) & {'web', 'submission'}: work.append('AAVSO submissions')
+        print(f'Waiting for active {", ".join(work)} before restarting {", ".join(services)}.', flush=True)
         time.sleep(20)
 
 
@@ -212,7 +230,7 @@ def deploy(directory: Path, sha: str) -> None:
     saved = {service: (SYSTEMD / f'exoplanet-world-{service}.service.d/release.conf').read_text()
              for service in changed if (SYSTEMD / f'exoplanet-world-{service}.service.d/release.conf').exists()}
     if changed:
-        wait_until_idle()
+        wait_until_idle(changed)
         for service in changed:
             configure_service(directory, service, runtime)
         run('systemctl', 'daemon-reload')
