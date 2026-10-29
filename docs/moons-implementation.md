@@ -423,6 +423,13 @@ Input admission scales to one quarter of that budget, so multi-campaign jobs
 are not rejected by the former fixed 64 MiB input allowance. This is admission
 capacity, not memory allocated in advance. One ordered coordinator session
 renews both leases; each worker keeps its own progress, checkpoints and result.
+The page, helper and pop-out show measured transit/orbit counts or open-ended
+planet-model evaluation counts, plus elapsed time. After 15 seconds without a
+changed stage or counter, they show the age of the last update. Heartbeats and
+repeated archive-wait replies do not reset that age. Loading libraries and
+prerequisite results have their own counters; elapsed time never creates a
+percentage or an estimated finish time. This presentation preserves the
+scientific source identity and existing checkpoints.
 A single Web Lock prevents a second tab from starting another pool. Pausing
 waits for pending result uploads before releasing both assignments.
 

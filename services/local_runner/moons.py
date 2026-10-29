@@ -41,6 +41,9 @@ class Task:
         self.progress = None
         self.count = None
         self.message = 'Loading light curves'
+        self.evaluations = None
+        self.started_at = self.updated_at = time.time() * 1000
+        self.input_label = 'light curve'
         self.path = owner.scratch / assignment['id']
         self.path.mkdir(parents=True, exist_ok=True)
         self.thread = Thread(target=self.run, name='moons-' + assignment['id'][:8], daemon=True)
@@ -50,6 +53,13 @@ class Task:
         self.pins = []
         self.last_pin = 0.
         self.error = ''
+
+    def update_progress(self, message, progress=None, count=None, evaluations=None):
+        previous = (self.message, self.progress, self.count, self.evaluations)
+        current = (message, progress, count, evaluations)
+        if current != previous:
+            self.updated_at = time.time() * 1000
+        self.message, self.progress, self.count, self.evaluations = current
 
     def alive(self):
         if self.stop.is_set() or self.owner.stop_event.is_set():
@@ -93,8 +103,7 @@ class Task:
                 if response.status_code != 202:
                     yield response
                     return
-            self.message = 'Waiting for archive light curve…'
-            self.progress, self.count = None, None
+            self.update_progress(f'Waiting for archive {self.input_label}…')
             if time.monotonic() > deadline:
                 raise CloudError('The archive is taking too long. Retrying this light curve.')
             if self.stop.wait(2):
@@ -119,8 +128,8 @@ class Task:
                         self.alive()
                         self.renew_inputs()
                         offset += len(chunk)
-                        self.progress = 100*offset/total if total else None
-                        self.count = {'completed': offset, 'total': total, 'unit': 'bytes'} if total else None
+                        self.update_progress(f'Downloading {self.input_label}', 100*offset/total if total else None,
+                                             {'completed': offset, 'total': total, 'unit': 'bytes'})
                         yield chunk
                     return
             except CloudError as error:
@@ -133,8 +142,8 @@ class Task:
         paths, used = {}, 0
         inputs=self.assignment['specification']['inputs']
         for index,identifier in enumerate(inputs):
-            self.message=f'Loading light curve {index+1}/{len(inputs)}'
-            self.progress,self.count=None,None
+            self.input_label = f'light curve {index+1}/{len(inputs)}'
+            self.update_progress(f'Loading {self.input_label}')
             while True:
                 self.alive()
                 self.renew_inputs()
@@ -184,10 +193,15 @@ class Task:
                 if not result:
                     paths = self.inputs(stack)
                     context = {}
-                    for parent in self.assignment['specification']['dependencies']:
+                    dependencies = self.assignment['specification']['dependencies']
+                    for index, parent in enumerate(dependencies):
                         self.alive()
                         self.renew_inputs()
+                        self.update_progress('Loading previous results', 100*index/len(dependencies),
+                                             {'completed': index, 'total': len(dependencies), 'unit': 'results'})
                         context[parent] = self.owner.cloud.request('GET', self.endpoint('context/' + parent), params=self.fence())
+                        self.update_progress('Loading previous results', 100*(index+1)/len(dependencies),
+                                             {'completed': index+1, 'total': len(dependencies), 'unit': 'results'})
                     if sum(len(json.dumps(value, separators=(',', ':')).encode()) for value in context.values()) > 64*MIB:
                         raise ValueError('This task needs a larger prerequisite allowance; its inputs and saved science remain on the website.')
                     self.alive()
@@ -205,16 +219,16 @@ class Task:
                     with (self.path / 'worker.log').open('w') as output:
                         self.process = subprocess.Popen([sys.executable, '-m', 'local_runner.moons_worker', str(self.path / 'job.json')],
                             env=env, stdout=output, stderr=output)
-                    self.message = 'Preparing analysis'
-                    self.progress,self.count=None,None
+                    self.update_progress('Preparing analysis')
                     last_save = 0.
                     while self.process.poll() is None:
                         self.alive()
                         update = read_json(self.path / 'progress.json', {})
                         value=update.get('progress')
-                        self.progress=max(0.,min(100.,float(value))) if isinstance(value,(int,float)) else None
-                        self.count={key:update[key] for key in ('completed','total','unit')} if update.get('total',0)>0 else None
-                        self.message = str(update.get('message') or self.message)[:200]
+                        self.update_progress(str(update.get('message') or self.message)[:200],
+                            max(0.,min(100.,float(value))) if isinstance(value,(int,float)) else None,
+                            {key:update[key] for key in ('completed','total','unit')} if update.get('total',0)>0 else None,
+                            update.get('evaluations'))
                         rss = resources.process_rss_bytes(self.process.pid)
                         if rss and rss > self.owner.memory_per_worker:
                             raise ValueError('This fit reached this computer’s RAM budget. Its progress is saved for a larger computer.'
@@ -232,7 +246,7 @@ class Task:
                     if not result:
                         raise ValueError(read_json(self.path / 'failure.json', {}).get('error', 'Analysis stopped. Retrying…'))
                 self.alive()
-                self.message, self.progress, self.count = 'Uploading result', None, None
+                self.update_progress('Uploading result')
                 # Save the final cursor before publishing so a lost result
                 # response does not require repeating a completed fit.
                 self.send_checkpoint()
@@ -345,7 +359,8 @@ class MoonsPool:
             'submitted': self.submitted, 'recent': self.recent, 'cache': self.cache.summary(), 'tasks': [
                 {'id': task.assignment['id'], 'target': task.assignment['specification']['target'],
                  'name': task.assignment['specification']['configuration']['target']['name'],
-                 'progress': task.progress, 'count': task.count, 'message': task.message} for task in tasks if not task.done.is_set()]}
+                 'progress': task.progress, 'count': task.count, 'message': task.message,
+                 'evaluations': task.evaluations, 'startedAt': task.started_at, 'updatedAt': task.updated_at} for task in tasks if not task.done.is_set()]}
 
     def start(self):
         if sys.platform not in ('darwin', 'linux'):

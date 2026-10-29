@@ -45,7 +45,25 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const [busy, setBusy] = useState(false);
   const [orbits, setOrbits] = useState<LocalOrbit[]>([]);
   const [pixelState, setPixelState] = useState<PixelState>({ busy: false, message: "" });
+  useEffect(() => {
+    if (!pixelState.running || !navigator.wakeLock) return;
+    let active = true, pending = false;
+    let lock: WakeLockSentinel | null = null;
+    const acquire = async () => {
+      if (!active || pending || lock || document.hidden) return;
+      pending = true;
+      try {
+        const next = await navigator.wakeLock.request("screen");
+        if (!active) { await next.release(); return; }
+        lock = next; next.addEventListener("release", () => { if (lock === next) lock = null; });
+      } catch { /* The browser or battery policy may require the user to keep the device awake. */ }
+      finally { pending = false; }
+    };
+    void acquire(); document.addEventListener("visibilitychange", acquire);
+    return () => { active = false; document.removeEventListener("visibilitychange", acquire); void lock?.release().catch(() => {}); };
+  }, [pixelState.running]);
   const [preview, setPreview] = useState<FieldPreview | null>(null);
+  const [reviewing, setReviewing] = useState(false);
   const [reviewTarget, setReviewTarget] = useState<{ jobId: string; trackId: string; revision: number } | null>(null);
   const pixelQueue = useRef<AsteroidPixels | null>(null);
   const framesReady = useCallback((packetId: string) => pixelQueue.current?.framesReady(packetId), []);
@@ -133,13 +151,14 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   };
   const readyJob = job?.id === selected && job.mode === "images" ? job : null;
   const hasCandidates = !!readyJob?.result?.tracks.some(t => t.catalog_status === "unmatched");
-  const shownPreview = preview?.jobId === selected && (preview.historical || !preview.complete || !hasCandidates) ? preview : null;
+  const candidateCount = readyJob?.result?.tracks.filter(t => t.catalog_status === "unmatched").length ?? 0;
+  const shownPreview = !reviewing && preview?.jobId === selected && (preview.historical || !preview.complete || !hasCandidates) ? preview : null;
   const selectHistory = (jobId: string) => { pixelQueue.current?.stop(); setPreview(null); selection.current = jobId; setSelected(jobId); if (jobId !== selected) setJob(null); };
   const more = () => {
     if (readyJob?.execution === "browser") {
       const target = !readyJob.survey && readyJob.result ? jobs.find(item => item.survey) ?? readyJob : readyJob;
       if (target.id !== selected) { setSelected(target.id); setJob(null); }
-      void pixelQueue.current?.open(target.id);
+      void pixelQueue.current?.open(target.id, !!target.survey);
     }
     else if (readyJob?.survey) void action("continue");
     else { const survey = jobs.find(item => item.survey); if (survey) { setSelected(survey.id); setJob(null); } }
@@ -152,8 +171,8 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   };
   return <div className={styles.workspace}>
     <AsteroidHistory key={`${selected}:${readyJob?.survey?.cursor}:${readyJob?.result?.tracks.map(t => `${t.review?.decision}:${t.review?.updated_at}`).join(",")}`} busy={pixelState.busy}
-      onReview={entry => { selectHistory(entry.job_id); setReviewTarget(value => ({ jobId: entry.job_id, trackId: entry.track_id, revision: (value?.revision ?? 0) + 1 })); }}
-      onField={entry => { if (entry.packet_id) { selectHistory(entry.job_id); void pixelQueue.current?.view(entry.job_id, entry.packet_id); } }} />
+      onReview={entry => { selectHistory(entry.job_id); setReviewing(true); setReviewTarget(value => ({ jobId: entry.job_id, trackId: entry.track_id, revision: (value?.revision ?? 0) + 1 })); }}
+      onField={entry => { if (entry.packet_id) { selectHistory(entry.job_id); setReviewing(false); void pixelQueue.current?.view(entry.job_id, entry.packet_id); } }} />
     <KeepRunningTasks activities={[
       ...(pixelState.busy ? [{ id: "asteroid-images", title: "Asteroid images", message: pixelState.message, percent: null }] : []),
       ...orbits.filter(item => ["queued", "loading", "computing"].includes(item.phase)).map(item => ({
@@ -169,18 +188,19 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
       {["queued", "running"].includes(readyJob.state) && <LoaderCircle className="spin" size={22} />}<p>{readyJob.message}</p>
       {["failed", "cancelled"].includes(readyJob.state) ? <button className="secondary-button" disabled={busy} onClick={() => void action("retry")}><RefreshCw size={15} /> Retry</button> : <button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>}
     </div>}
-    {readyJob?.execution === "browser" && ((!hasCandidates && !shownPreview) || pixelState.busy || (shownPreview && !pixelState.busy && !shownPreview.complete)) && <div className={styles.searchProgress}>
+    {readyJob?.execution === "browser" && !shownPreview?.historical && <div className={styles.searchProgress}>
       {pixelState.busy ? <><LoaderCircle className="spin" size={16} /><span role="status">{pixelState.message}</span><button className="text-button" onClick={() => pixelQueue.current?.stop()}>Stop</button></> : <>
         <button className="primary-button" disabled={busy} onClick={more}>{readyJob.device_work ? "Load images" : readyJob.result ? "Load next field" : "Load images"}</button><span>On this device</span>
         {(pixelState.error || readyJob.state === "failed") && readyJob.survey && <button className="text-button" onClick={() => void action("skip")}>Skip field</button>}
       </>}
     </div>}
+    {hasCandidates && <button className="text-button" onClick={() => setReviewing(value => !value)}>{reviewing ? "Show field" : `Candidates · ${candidateCount}`}</button>}
     {pixelState.error && <p className={styles.error} role="alert">{pixelState.error}</p>}
     {shownPreview && <AsteroidFieldPreview key={shownPreview.packetId} preview={shownPreview} busy={pixelState.busy} canSkip={!!pixelState.canSkip} onFramesReady={framesReady}
       onBack={shownPreview.historical ? () => { setPreview(null); const main = jobs.find(j => j.survey && j.execution === "browser"); if (main) selectHistory(main.id); } : undefined}
       onNext={!shownPreview.historical && readyJob?.survey ? () => { void pixelQueue.current?.next(readyJob.id); } : undefined} />}
     {readyJob?.survey && (readyJob.survey.searched > 0 || !!readyJob.survey.skipped || readyJob.survey.failed > 0) && <p className={styles.searchCounts}>{readyJob.survey.searched} fields checked{readyJob.survey.skipped ? ` · ${readyJob.survey.skipped} viewed without analysis` : ""}{readyJob.survey.known ? ` · ${readyJob.survey.known} known objects` : ""}{readyJob.survey.failed ? ` · ${readyJob.survey.failed} unavailable fields` : ""}{readyJob.survey.unchecked ? ` · ${readyJob.survey.unchecked} unresolved checks` : ""}</p>}
-    {readyJob && hasCandidates && !shownPreview && <Review key={`${readyJob.id}:${reviewTarget?.revision ?? 0}`} job={readyJob} initialTrack={reviewTarget?.jobId === readyJob.id ? reviewTarget.trackId : undefined} onRefresh={refresh} onReviewed={reviewed} onMore={more} />}
+    {readyJob && hasCandidates && (reviewing || (!pixelState.running && !shownPreview)) && <Review key={`${readyJob.id}:${reviewTarget?.revision ?? 0}`} job={readyJob} running={!!pixelState.running} initialTrack={reviewTarget?.jobId === readyJob.id ? reviewTarget.trackId : undefined} onRefresh={refresh} onReviewed={reviewed} onMore={more} />}
     {readyJob?.state === "ready" && !!readyJob.result && !hasCandidates && !pixelState.busy && !shownPreview?.historical && (!shownPreview || shownPreview.complete) && (!readyJob.survey || readyJob.survey.cursor > 0) && <div className={styles.empty}>
       <p>{readyJob.survey?.failed && !readyJob.survey.searched ? "Fields unavailable." : readyJob.result?.known_object_failures?.length ? "Known-object checks incomplete." : "No unmatched candidates."}</p>
       {readyJob.execution !== "browser" && <button className="primary-button" disabled={busy || pixelState.busy} onClick={more}>Search more fields <ArrowRight size={15} /></button>}
@@ -194,7 +214,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   </div>;
 }
 
-function Review({ job, initialTrack, onRefresh, onReviewed, onMore }: { job: AsteroidJob; initialTrack?: string; onRefresh: () => Promise<void>; onReviewed: (id: string, review: AsteroidReview) => void; onMore: () => void }) {
+function Review({ job, running, initialTrack, onRefresh, onReviewed, onMore }: { job: AsteroidJob; running: boolean; initialTrack?: string; onRefresh: () => Promise<void>; onReviewed: (id: string, review: AsteroidReview) => void; onMore: () => void }) {
   const tracks = job.result!.tracks.filter(t => t.catalog_status === "unmatched");
   const [index, setIndex] = useState(() => {
     const selected = tracks.findIndex(t => t.id === initialTrack);
@@ -225,7 +245,7 @@ function Review({ job, initialTrack, onRefresh, onReviewed, onMore }: { job: Ast
     <div className={styles.reviewHeading}><span className={styles.catalog}>{current?.shared_review?.role === "independent" ? "Independent review · unconfirmed" : "Unmatched candidates · unconfirmed"}</span>
       <div className={styles.navigation}><button className="secondary-button" aria-label="Previous object" disabled={saving || !index} onClick={() => setIndex(i => i - 1)}><ArrowLeft size={16} /></button><span>{tracks.length ? Math.min(index + 1, tracks.length) : 0} / {tracks.length}</span><button className="secondary-button" aria-label="Next object" disabled={saving || index >= tracks.length - 1} onClick={() => setIndex(i => i + 1)}><ArrowRight size={16} /></button></div>
     </div>
-    {current ? <Track key={current.id} track={{ ...current, review: reviews[current.id] ?? current.review }} jobId={job.id} onRefresh={onRefresh} onSaved={saved} onSaving={setSaving} /> : <div className={styles.empty} role="status"><p>{["queued", "running"].includes(job.state) ? "Searching for the next candidate…" : "Review complete."}</p>{job.state === "ready" && <button className="primary-button" onClick={onMore}>Search more fields <ArrowRight size={15} /></button>}</div>}
+    {current ? <Track key={current.id} track={{ ...current, review: reviews[current.id] ?? current.review }} jobId={job.id} onRefresh={onRefresh} onSaved={saved} onSaving={setSaving} /> : <div className={styles.empty} role="status"><p>{running || ["queued", "running"].includes(job.state) ? "Searching for the next candidate…" : "Review complete."}</p>{!running && job.state === "ready" && <button className="primary-button" onClick={onMore}>Search more fields <ArrowRight size={15} /></button>}</div>}
   </section>;
 }
 
@@ -335,7 +355,8 @@ function Track({ track, jobId, onRefresh, onSaved, onSaving }: { track: Asteroid
         <h2>Moving object?</h2>
         <div className={styles.decisions}>{([
           ["keep", "Yes", Check], ["artifact", "Artifact", X], ["unsure", "Unsure", HelpCircle],
-        ] as const).map(([decision, label, Icon]) => <button key={decision} disabled={busy} aria-pressed={track.review?.decision === decision} onClick={() => void decide(decision)}><Icon size={17} />{label}</button>)}</div>
+        ] as const).map(([decision, label, Icon]) => <button key={decision} disabled={busy || track.shared_review?.available === false} aria-pressed={track.review?.decision === decision} onClick={() => void decide(decision)}><Icon size={17} />{label}</button>)}</div>
+        {track.shared_review?.available === false && <p className={styles.savedDecision}>Review already assigned or completed.</p>}
         <p className={styles.savedDecision} role="status">{busy ? "Saving…" : track.review && track.review.decision !== "unreviewed" ? <>Saved{track.review.observer_code ? ` · ${track.review.observer_code}` : " · unattributed"}. <button disabled={busy} className="text-button" onClick={() => void decide("unreviewed")}>Undo</button></> : null}</p>
       </aside>}
     </div> : <div className={styles.wait} role="status">

@@ -38,6 +38,7 @@ class Action(Strict):
     action: Literal["cancel", "retry", "continue", "load", "skip", "next", "heartbeat"]
     reason: str | None = Field(default=None,max_length=500)
     stream: bool = False
+    discovery: bool = False
 
 
 class FollowupAction(Strict):
@@ -107,7 +108,7 @@ def router(manager, authorize):
 
     @api.post("/jobs/{job}")
     def action(owner: UUID, job: UUID, request: Action):
-        return call(lambda: manager.action(str(owner), str(job), request.action,request.reason,stream=request.stream))
+        return call(lambda: manager.action(str(owner), str(job), request.action,request.reason,stream=request.stream,discovery=request.discovery))
 
     @api.delete("/jobs/{job}")
     def delete(owner: UUID, job: UUID):

@@ -4,6 +4,18 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { MoonsContributor, automaticMoonsCapacity } from '../src/lib/moons-contributor.ts';
+import { moonWorkText, moonTimingText, moonActivityText } from '../src/lib/moons-progress.ts';
+
+test('elapsed time and quiet periods never imply completed work or an invented percentage', () => {
+  const task={message:'Fitting planet orbit',progress:null,evaluations:320,startedAt:1000,updatedAt:61000};
+  assert.equal(moonWorkText(task),'320 model evaluations');
+  assert.equal(moonTimingText(task,81000),'1m 20s elapsed · last update 20s ago');
+  assert.doesNotMatch(moonActivityText(task,81000), /%|stalled|remaining/i);
+  assert.equal(moonTimingText(task,62000),'1m 1s elapsed');
+  assert.equal(moonWorkText({progress:25,count:{completed:2048,total:8192,unit:'configurations'}}),'2,048 / 8,192 configurations · 25%');
+  assert.equal(moonWorkText({download:{received:1048576,total:0},progress:null}),'1.0 MiB');
+  assert.equal(moonTimingText({},81000),'');
+});
 
 test('the Exomoons pop-out receives each parallel task and its own measured progress', () => {
   const state={wanted:true,phase:'working',message:'2 tasks running',tasks:[
@@ -15,6 +27,8 @@ test('the Exomoons pop-out receives each parallel task and its own measured prog
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022},
   }).outputText;
   vm.runInNewContext(source,{exports,require:name=>name==='react'?{useSyncExternalStore:()=>state}
+    :name==='./use-progress-clock'?{useProgressClock:()=>81000}
+    :name==='@/lib/moons-progress'?{moonWorkText,moonTimingText,moonActivityText}
     :name==='./keep-running'?{useKeepRunningTasks:tasks=>{shown=JSON.parse(JSON.stringify(tasks));}}
     :name.endsWith('.css')?{default:{}}
     :name==='react/jsx-runtime'?{jsxs:()=>null,jsx:()=>null}: {}});
@@ -43,6 +57,8 @@ test('progress tracks the current measured stage, clears unknown totals and reta
   const old = new Map();
   const replace = (name, value) => { old.set(name, Object.getOwnPropertyDescriptor(globalThis, name)); Object.defineProperty(globalThis, name, { value, configurable: true, writable: true }); };
   const timers = new Map(), instances = []; let serial = 0, worker;
+  let clock=100000;
+  replace('Date',class extends Date { static now(){return clock;} });
   const completed = { id: 'a'.repeat(64), target: 'b'.repeat(64), name: 'Test b', stage: 'measure', completed_at: 1, sector: 1, outcome: 'measurements' };
   const assignment = { id: completed.id, attempt: crypto.randomUUID(), input_bytes: 1024, checkpoint: null,
     specification: { target: completed.target, stage: 'measure', configuration: { target: { name: completed.name } } } };
@@ -75,8 +91,19 @@ test('progress tracks the current measured stage, clears unknown totals and reta
   worker.emit({ event: 'download', file: 1, files: 2, received: 25, total: 100 });
   assert.equal(client.snapshot().progress, 25);
   assert.equal(client.snapshot().message, 'Downloading light curve 1/2');
+  clock+=1000;
+  worker.emit({event:'progress',stage:'planet-fit',message:'Fitting planet orbit',evaluations:32,progress:null});
+  const firstUpdate=client.snapshot().updatedAt;
+  assert.equal(client.snapshot().evaluations,32);assert.equal(client.snapshot().progress,null);
+  clock+=20000;
+  worker.emit({event:'progress',stage:'planet-fit',message:'Fitting planet orbit',evaluations:32,progress:null});
+  assert.equal(client.snapshot().updatedAt,firstUpdate,'duplicate status must not masquerade as progress');
+  await client.status();assert.equal(client.snapshot().updatedAt,firstUpdate,'server heartbeat must not reset scientific update age');
+  worker.emit({event:'progress',stage:'planet-fit',message:'Fitting planet orbit',evaluations:64,progress:null});
+  assert.equal(client.snapshot().updatedAt,clock);
   worker.emit({ event: 'progress', stage: 'measure-1', message: 'Measuring transits · pass 1/2', progress: 100, completed: 8, total: 8, unit: 'transits' });
   assert.equal(client.snapshot().count.completed, 8);
+  assert.equal(client.snapshot().evaluations,null,'a new stage must clear the previous stage’s model count');
   worker.emit({ event: 'progress', stage: 'shape', message: 'Refining transit shape', progress: null });
   assert.equal(client.snapshot().progress, null); assert.equal(client.snapshot().count, null);
   worker.emit({ event: 'progress', stage: 'measure-2', message: 'Refining transits · pass 2/2', progress: 25, completed: 2, total: 8, unit: 'transits' });

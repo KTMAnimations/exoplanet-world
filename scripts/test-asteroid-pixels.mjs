@@ -7,12 +7,12 @@ const tick=()=>new Promise(r=>setImmediate(r));
 function harness(followup=false,options={}){
  const calls=[],workers=[],states=[],updates=[],previews=[];let releases=0,watch;
  const packet={id:'packet',rows:[{obs_id:'a'}],search:{date:'2024-03-04',ra:150,dec:3},target:{kind:followup?'followup':'survey',...(followup?{track:'track'}:{})}};
- const job={id:'job',state:'ready',device_work:packet,result:{tracks:followup?[{id:'track',followup:{state:'ready'}}]:[]}};
+ const job={id:'job',state:'ready',survey:{cursor:0},device_work:packet,result:{tracks:followup?[{id:'track',followup:{state:'ready'}}]:[]}};
  const queue=new AsteroidPixels(s=>states.push(s),j=>updates.push(j),{
   preview:p=>previews.push(p),
-  api:async(path,method,body)=>{calls.push({path,method,body});if(path.includes('/tracks/')&&body?.action==='load'){packet.target.track=path.split('/')[3];job.result.tracks=[{id:packet.target.track,followup:{state:'ready'}}];}return job;},
+  api:async(path,method,body)=>{calls.push({path,method,body});if(path.includes('/tracks/')&&body?.action==='load'){packet.target.track=path.split('/')[3];job.result.tracks=[{id:packet.target.track,followup:{state:'ready'}}];}if(path==='jobs/job'&&body?.action==='load')delete packet.target.track;return job;},
   bootstrap:async()=>'/worker.js',claim:async()=>()=>{releases++;},claimPreview:async()=>()=>{releases++;},watch:fn=>{watch=fn;return()=>{};},
-  worker:()=>{const w={postMessage(v){this.input=v;},terminate(){this.stopped=true;},reply(event,extra={}){this.onmessage({data:{id:'packet',event,...extra}});}};workers.push(w);return w;},...options
+  worker:()=>{const w={postMessage(v){this.input=v;},terminate(){this.stopped=true;},reply(event,extra={}){this.onmessage({data:{id:this.input.id,event,...extra}});}};workers.push(w);return w;},...options
  });
  return{queue,calls,workers,states,updates,previews,get releases(){return releases;},busy:v=>watch?.(v)};
 }
@@ -150,4 +150,77 @@ test('history only previews cached packet images without claiming or saving scie
  await viewing;queue.framesReady('past');await tick();
  assert.equal(previews.at(-1).historical,true);assert.equal(previews.at(-1).complete,true);
  assert.equal(worker.stopped,true);assert.ok(calls.every(c=>c.method==='GET'));assert.equal(states.at(-1).busy,false);
+});
+
+const until = async condition => { for(let i=0;i<300;i++){ if(condition())return; await new Promise(r=>setTimeout(r,10)); } throw Error('Queue did not advance'); };
+test('continuous search advances past empty and candidate fields without display callbacks or votes',async()=>{
+ const calls=[],saved=[];let cursor=0;
+ const record=()=>({id:'job',state:'ready',survey:{cursor},shared:true,result:{tracks:[...saved]},device_work:{id:'packet-'+cursor,rows:[{}],search:{date:'2024-03-04'},target:{kind:'survey',index:cursor}}});
+ const h=harness(false,{api:async(path,method,body)=>{calls.push({path,body});if(path.endsWith('/result')){saved.push(...body.result.tracks);cursor++;}return record();}});
+ const started=h.queue.open('job',true);
+ for(let index=0;index<2;index++){
+  await until(()=>h.workers.length===index+1);const w=h.workers[index];w.reply('preview-ready');
+  await until(()=>w.input.action==='analyze');
+  w.reply('result',{submission:{result:{tracks:index?[{id:'found',catalog_status:'unmatched'}]:[]}}});
+ }
+ await started;await until(()=>h.workers.length===3);
+ assert.equal(saved.length,1);assert.equal(h.updates.at(-1).result.tracks[0].id,'found');
+ assert.ok(calls.filter(c=>c.body?.action==='load').every(c=>c.body.discovery===true));
+ assert.equal(calls.filter(c=>c.path.endsWith('/review')).length,0);
+ assert.equal(h.states.at(-1).running,true);
+ h.queue.stop();await tick();assert.equal(h.workers[2].stopped,true);
+ assert.equal(calls.filter(c=>c.path.endsWith('/result')).length,2);assert.equal(h.states.at(-1).running,false);
+});
+test('continuous search waits for the shared pool and Stop prevents further allocation',async()=>{
+ let loads=0;
+ const h=harness(false,{idleWait:20,api:async(path,method,body)=>{if(body?.action==='load')loads++;return {id:'job',state:'failed',message:'All available fields are reserved or completed. Try again shortly.'};}});
+ const running=h.queue.open('job',true);await until(()=>loads>=2);
+ assert.equal(h.workers.length,0);assert.equal(h.states.at(-1).message,'Waiting for available fields…');
+ h.queue.stop();await running;const final=loads;await new Promise(r=>setTimeout(r,50));assert.equal(loads,final);
+});
+test('continuous search preserves saved results and stops on an actual failure',async()=>{
+ const h=harness(false,{api:async()=>({id:'job',state:'failed',message:'Image retrieval paused at the storage limit; existing evidence is retained'})});
+ await h.queue.open('job',true);
+ assert.match(h.states.at(-1).error,/storage limit/);assert.equal(h.states.at(-1).running,false);assert.equal(h.workers.length,0);
+});
+
+test('continuous Skip stays running and queued follow-up gets a turn between fields',async()=>{
+ const h=harness();const first=h.queue.open('job',true);await until(()=>h.workers.length===1);
+ h.workers[0].reply('preview-ready');await until(()=>h.workers[0].input.action==='analyze');
+ await h.queue.next('job');await first;await until(()=>h.workers.length===2);
+ assert.equal(h.states.at(-1).running,true);
+ h.workers[1].reply('preview-ready');await until(()=>h.workers[1].input.action==='analyze');
+ await h.queue.run('job','accepted');h.workers[1].reply('result',{submission:{result:{tracks:[]}}});
+ await until(()=>h.workers.length===3);assert.equal(h.workers[2].input.mode,'analyze');
+ h.workers[2].reply('result',{submission:{result:{tracks:[]}}});await until(()=>h.workers.length===4);
+ assert.equal(h.workers[3].input.mode,'preview');h.queue.stop();await tick();
+});
+test('foreground interruption preserves continuous intent and retries without another click',async()=>{
+ let occupied=false;
+ const h=harness(false,{claim:async()=>occupied?null:()=>{}});const first=h.queue.open('job',true);
+ await until(()=>h.workers.length===1);h.workers[0].reply('preview-ready');await until(()=>h.workers[0].input.action==='analyze');
+ occupied=true;h.busy(true);await first;await until(()=>h.workers.length===2);
+ assert.equal(h.workers[0].stopped,true);h.workers[1].reply('preview-ready');
+ await until(()=>h.states.at(-1).message==='Waiting for other local analysis…');
+ assert.equal(h.states.at(-1).running,true);assert.equal(h.calls.filter(c=>c.path.endsWith('/result')).length,0);
+ occupied=false;await until(()=>h.workers[1].input.action==='analyze');h.queue.stop();await tick();
+});
+
+test('Stop during Skip cancellation cannot restart continuous allocation',async()=>{
+ let release;const gate=new Promise(resolve=>release=resolve);let calls=0;
+ const h=harness(false,{api:async()=>{calls++;await gate;return {id:'job',state:'ready',survey:{cursor:0}};}});
+ const opening=h.queue.open('job',true);await tick();const skipping=h.queue.next('job');h.queue.stop();
+ assert.equal(h.states.at(-1).busy,false);release();await opening;await skipping;await tick();
+ assert.equal(calls,2);assert.equal(h.workers.length,0);assert.equal(h.states.at(-1).running,false);
+});
+
+test('revising an active follow-up resumes continuous field processing',async()=>{
+ const h=harness();const started=h.queue.open('job',true);await until(()=>h.workers.length===1);
+ h.workers[0].reply('preview-ready');await until(()=>h.workers[0].input.action==='analyze');
+ await h.queue.run('job','accepted');h.workers[0].reply('result',{submission:{result:{tracks:[]}}});await started;
+ await until(()=>h.workers.length===2);assert.equal(h.workers[1].input.mode,'analyze');
+ h.queue.revise('job','accepted');await until(()=>h.workers.length===3);
+ assert.equal(h.workers[1].stopped,true);assert.equal(h.workers[2].input.mode,'preview');
+ assert.equal(h.states.at(-1).running,true);assert.equal(h.calls.filter(c=>c.path.endsWith('/result')).length,1);
+ h.queue.stop();await tick();
 });

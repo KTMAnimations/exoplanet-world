@@ -12,6 +12,8 @@ import { KeepRunningTasks, type KeepRunningActivity } from "@/components/keep-ru
 import { reductionProgress } from "@/lib/reduction-progress";
 import { AstrometryAccountSettings } from "@/components/astrometry-account-settings";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
+import { moonActivityText, moonTimingText, moonWorkText, type MoonProgress } from "@/lib/moons-progress";
+import { useProgressClock } from "@/components/use-progress-clock";
 import type { JobRecord } from "@/lib/jobs";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 import "@/app/globals.css";
@@ -22,7 +24,7 @@ type Account = { server: string; user: { id: string; observerCode: string } | nu
   verificationUrl: string | null; revoked: boolean; error: string;
   moons?: { enabled: boolean; automatic: boolean; workers: number; max_workers: number; memory_mib: number; max_memory_mib: number;
     running_count: number; message: string; error: string; submitted: number;
-    cache: { stored_bytes: number; limit_bytes: number }; tasks: { id: string; target: string; name: string; progress: number | null; count: { completed: number; total: number; unit: string } | null; message: string }[]; recent: { id: string; target: string; name: string; stage: string }[] };
+    cache: { stored_bytes: number; limit_bytes: number }; tasks: (MoonProgress & { id: string; target: string; name: string; progress: number | null; message: string })[]; recent: { id: string; target: string; name: string; stage: string }[] };
   discovery?: { enabled: boolean; running: boolean; message: string; error: string;
     worker_count?: number; running_count?: number; synced_count?: number } };
 const requestedJob = () => new URLSearchParams(location.hash.slice(1)).get("job");
@@ -34,6 +36,7 @@ async function post(path: string, body?: unknown) {
 
 function Workspace() {
   const [account, setAccount] = useState<Account | null>(null);
+  const progressNow = useProgressClock(!!account?.moons?.enabled);
   const [jobs, setJobs] = useState<LocalJob[]>([]);
   const [selected, setSelected] = useState<string | null>(requestedJob);
   const [source, setSource] = useState<"upload" | "archive">("upload");
@@ -89,7 +92,7 @@ function Workspace() {
       id: `observation:${item.id}`, title: item.target || item.sourceName, message: item.message, percent: reductionProgress(item.message)?.percent ?? null,
     })),
     ...(uploadProgress !== null ? [{ id: "upload", title: "Opening observation", message: "Reading file", percent: uploadProgress }] : []),
-    ...(account?.moons?.tasks ?? []).map(task => ({ id: `moon:${task.id}`, title: `Exomoons · ${task.name}`, message: task.message, percent: task.progress })),
+    ...(account?.moons?.tasks ?? []).map(task => ({ id: `moon:${task.id}`, title: `Exomoons · ${task.name}`, message: moonActivityText(task, progressNow), percent: task.progress, showPercent: false })),
     ...(account?.moons?.enabled && !account.moons.tasks.length ? [{ id: "moons", title: "Exomoons", message: account.moons.message, percent: null }] : []),
     ...(account?.discovery?.enabled || account?.discovery?.running ? [{ id: "discovery", title: "TESS Discovery", message: account.discovery.message, percent: null }] : []),
   ].map(task => ({ ...task, runtime: "helper", ...(connectionError ? { message: "Helper disconnected. Reconnecting…", percent: null } : {}) }));
@@ -122,7 +125,8 @@ function Workspace() {
         {account.moons.tasks.map(task => <div className="local-moons-task" key={task.id}>
           <a href={`${account.server}/moons/${task.target}`} target="_blank" rel="noreferrer">{task.name} ↗</a>
           <span>{task.message}</span><progress max={100} value={task.progress ?? undefined} aria-label={`${task.name}: ${task.message}`} />
-          {task.count && <small>{task.count.unit === "bytes" ? `${(task.count.completed / 1024 ** 2).toFixed(1)} / ${(task.count.total / 1024 ** 2).toFixed(1)} MiB` : `${task.count.completed.toLocaleString()} / ${task.count.total.toLocaleString()} ${task.count.unit}`} · {Math.floor(task.progress ?? 0)}%</small>}
+          {moonWorkText(task) && <small>{moonWorkText(task)}</small>}
+          {moonTimingText(task, progressNow) && <small>{moonTimingText(task, progressNow)}</small>}
         </div>)}
         {account.moons.error && <p className="star-error" role="alert">{account.moons.error}</p>}
         <details><summary>Resource settings</summary>

@@ -234,3 +234,47 @@ def test_review_refills_saved_candidates_for_automatic_next(tmp_path):
     tracks=m.get(owner,job)['result']['tracks']
     assert len(tracks)==2 and tracks[1]['shared_id']==second['id'] and not tracks[1].get('review')
     assert tracks[1]['images']['state']=='ready' and not m.get(owner,job)['device_work']
+
+
+def test_discovery_load_continues_with_unreviewed_candidates_saved(tmp_path,monkeypatch):
+    m,owner,job,path,identity,submission=prepared(tmp_path)
+    device.commit(m,path,identity,submission)
+    original=m.get(owner,job)['result']['tracks'][0]
+    search={'date':'2024-03-05','ra':151.,'dec':3.}
+    with m.shared.transaction() as state:m.shared._field(state,search)
+    rows=[{'obs_id':str(i),'access_url':f'image{i}','mask_url':f'mask{i}'} for i in range(4)]
+    monkeypatch.setattr(fields,'metadata',lambda *a:(rows,{}))
+    m.action(owner,job,'load',stream=True,discovery=True);m._run(path)
+    record=m.get(owner,job)
+    assert record['device_work']['search']==search
+    assert record['device_work']['target']['index']==1
+    assert record['result']['tracks'][0]['id']==original['id']
+    assert record['result']['tracks'][0]['images']['state']=='ready'
+    assert not record['result']['tracks'][0].get('review') and not (path/'reviews.json').exists()
+
+
+def test_saved_candidate_survives_idle_lease_and_can_be_reviewed_later(tmp_path):
+    m,owner,job,path,identity,submission=prepared(tmp_path);device.commit(m,path,identity,submission)
+    with m.shared.transaction() as state:
+        c=next(iter(state['candidates'].values()));c['assignments'][owner]['expires']=0
+    track=m.get(owner,job)['result']['tracks'][0]
+    assert track['shared_review']['available'] and track['images']['state']=='ready'
+    assert 'reviews' not in track['shared_review']
+    m.review(owner,job,track['id'],'artifact',observer_code='LATER',reviewer_id=owner)
+    assert m.get(owner,job)['result']['tracks'][0]['review']['decision']=='artifact'
+
+
+def test_saved_candidate_does_not_displace_other_reviewers_after_lease_expires(tmp_path):
+    m,owner,job,path,identity,submission=prepared(tmp_path);device.commit(m,path,identity,submission)
+    with m.shared.transaction() as state:
+        c=next(iter(state['candidates'].values()));c['assignments'][owner]['expires']=0
+    for code in ['SECOND','THIRD']:
+        other,other_job,other_path=account(m)
+        assert m.shared.allocate(other_path,lambda:None) is None
+        track=m.get(other,other_job)['result']['tracks'][0]
+        m.review(other,other_job,track['id'],'artifact',observer_code=code,reviewer_id=other)
+    track=m.get(owner,job)['result']['tracks'][0]
+    assert track['images']['state']=='ready' and not track['shared_review']['available']
+    assert 'reviews' not in track['shared_review']
+    with pytest.raises(ArchiveError,match='already assigned or reviewed'):
+        m.review(owner,job,track['id'],'keep',observer_code='FIRST',reviewer_id=owner)

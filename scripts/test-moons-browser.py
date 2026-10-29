@@ -125,6 +125,8 @@ self.onmessage = async event => {
             await page.wait_for_function("events.some(e=>e.event==='ready'||e.event==='error')",timeout=180000)
             status=await page.evaluate('events');assert not [e for e in status if e['event']=='error'],status
             assert next(e['science'] for e in status if e['event']=='ready')==fixture.manager.science
+            assert {'tools','python','libraries','code','verify'}.issubset({e.get('stage') for e in status}), status
+            assert any(e.get('unit')=='libraries' and e.get('total')==3 for e in status),status
             print('Actual Chromium loaded the pinned portable Moons source',flush=True)
             planet=fixture_module.fixture.PLANET;moon=fixture_module.fixture.MOON
             times=np.linspace(99.8,100.2,601)

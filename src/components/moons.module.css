@@ -11,6 +11,7 @@
 .parallelTasks { grid-column: 1 / -1; display: grid; gap: 16px; margin-top: 12px; }
 .parallelTasks > div { display: grid; gap: 6px; font-size: 13px; }
 .parallelTasks progress { width: 100%; }
+.progressTiming { color: var(--muted); font-variant-numeric: tabular-nums; }
 .contributionStatus { padding: 0 0 20px 24px; border-left: 1px solid var(--line); display: flex; flex-direction: column; align-items: flex-start; font-size: 12px; }
 .total { display: block; margin-top: 14px; padding: 0; border: 0; background: none; cursor: pointer; color: var(--ink); font: inherit; font-size: 28px; line-height: 1.1; letter-spacing: -.05em; font-variant-numeric: tabular-nums; font-weight: 500; }
 .completedToggle { margin-top: 18px; font-size: 12px; }

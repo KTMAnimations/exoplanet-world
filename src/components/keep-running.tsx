@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 // Progress observes the existing task; opening or closing it never owns compute.
-export type KeepRunningActivity = { id?: string; title: string; message: string; percent: number | null; runtime?: "browser" | "helper" };
+export type KeepRunningActivity = { id?: string; title: string; message: string; percent: number | null; showPercent?: boolean; runtime?: "browser" | "helper" };
 type PictureInPicture = { requestWindow(options?: { width?: number; height?: number; preferInitialWindowPlacement?: boolean }): Promise<Window> };
 type ProgressRow = { row: HTMLElement; title: HTMLElement; message: HTMLElement; track: HTMLElement; bar: HTMLElement };
 type ProgressView = { tasks: HTMLElement; hint: HTMLElement; rows: Map<symbol | string, ProgressRow> };
@@ -36,7 +36,7 @@ const STYLE = `:root{color-scheme:light dark;--text:#16181d;--muted:#5b6170;--tr
 body{box-sizing:border-box;height:100vh;margin:0;padding:14px 16px;background:var(--surface);color:var(--text);font:13px/1.4 system-ui,-apple-system,sans-serif;display:flex;flex-direction:column}
 #tasks{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable}
 strong{display:block;margin:0 0 4px;font-size:15px}section+section{margin-top:16px}strong,p{overflow-wrap:anywhere}
-p{margin:0 0 8px}.track{height:6px;border-radius:3px;background:var(--track);overflow:hidden}
+p{margin:0 0 8px;white-space:pre-line}.track{height:6px;border-radius:3px;background:var(--track);overflow:hidden}
 .track i{display:block;height:100%;background:var(--fill)}.indeterminate i{width:35%;animation:scan 1.5s ease-in-out infinite alternate}
 @keyframes scan{to{transform:translateX(185%)}}@media(prefers-reduced-motion:reduce){.indeterminate i{animation:none}}
 .hint{flex:none;margin:12px 0 0;color:var(--muted);font-size:12px}`;
@@ -73,7 +73,7 @@ function draw() {
     if (title.textContent !== activity.title) title.textContent = activity.title;
     const percent = activity.percent !== null && Number.isFinite(activity.percent) ? Math.min(100, Math.max(0, activity.percent)) : null;
     message.id = index ? `message-${index}` : "message";
-    const text = activity.message + (percent === null ? "" : ` · ${Math.round(percent)}%`);
+    const text = activity.message + (percent === null || activity.showPercent === false ? "" : ` · ${Math.round(percent)}%`);
     if (message.textContent !== text) message.textContent = text;
     const className = `track${percent === null ? " indeterminate" : ""}`;
     if (track.className !== className) track.className = className;
@@ -157,15 +157,15 @@ export function useKeepRunning(activity: KeepRunningActivity | null) {
   const key = useRef(Symbol("activity"));
   const supported = useSyncExternalStore(subscribe, () => typeof window !== "undefined", () => false);
   const open = useSyncExternalStore(subscribe, () => Boolean(progressWindow), () => false);
-  const title = activity?.title, message = activity?.message, percent = activity?.percent, runtime = activity?.runtime, activityId = activity?.id;
+  const title = activity?.title, message = activity?.message, percent = activity?.percent, showPercent = activity?.showPercent, runtime = activity?.runtime, activityId = activity?.id;
   useEffect(() => {
     const id = key.current;
     if (title === undefined || message === undefined || percent === undefined) {
       activities.delete(id); attempted.delete(id); dismissed.delete(id);
-    } else activities.set(id, { id: activityId, title, message, percent, runtime });
+    } else activities.set(id, { id: activityId, title, message, percent, showPercent, runtime });
     changed();
     autoOpenProgressWindow();
-  }, [title, message, percent, runtime, activityId]);
+  }, [title, message, percent, showPercent, runtime, activityId]);
   useEffect(() => {
     const id = key.current;
     return () => { activities.delete(id); attempted.delete(id); dismissed.delete(id); changed(); };

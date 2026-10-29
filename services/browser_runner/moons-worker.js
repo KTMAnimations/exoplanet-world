@@ -19,17 +19,26 @@ async function response(url, options = {}) {
 }
 
 async function initialize() {
-  send({ event: "loading", stage: "tools", message: "Loading tools…" });
+  send({ event: "loading", stage: "tools", message: "Checking analysis tools…" });
   const manifest = await (await response(globalThis.moonsRuntimeManifestURL)).json();
   const base = new URL(manifest.indexURL, self.location.origin).href;
+  send({ event: "loading", stage: "python", message: "Loading Python runtime…" });
   globalThis.importScripts(`${base}pyodide.js`);
   python = await globalThis.loadPyodide({ indexURL: base, stdout: () => {}, stderr: () => {} });
-  await python.loadPackage(["numpy", "scipy", "astropy"], { checkIntegrity: true, messageCallback: () => {} });
+  const libraries = ["numpy", "scipy", "astropy"], loaded = new Set();
+  send({ event: "loading", stage: "libraries", message: "Loading analysis libraries…", completed: 0, total: libraries.length, unit: "libraries" });
+  await python.loadPackage(libraries, { checkIntegrity: true, messageCallback: text => {
+    if (!/^Loaded\b/.test(text)) return;
+    for (const name of libraries) if (new RegExp(`\\b${name}\\b`).test(text)) loaded.add(name);
+    send({ event: "loading", stage: "libraries", message: "Loading analysis libraries…", completed: loaded.size, total: libraries.length, unit: "libraries" });
+  } });
+  send({ event: "loading", stage: "code", message: "Loading exomoon analysis…" });
   const url = `/browser/moons-python.zip?sha256=${manifest.moonsPythonSha256}`;
   const cache = await globalThis.caches?.open("exoplanet-moons-science-v1").catch(() => null);
   const saved = await cache?.match(url).catch(() => null);
   let bytes = saved ? new Uint8Array(await saved.arrayBuffer()) : null;
   if (!bytes || await hash(bytes) !== manifest.moonsPythonSha256) {
+    send({ event: "loading", stage: "code", message: "Downloading exomoon analysis…" });
     bytes = new Uint8Array(await (await response(url)).arrayBuffer());
     if (await hash(bytes) !== manifest.moonsPythonSha256) throw new Error("The analysis tools failed their integrity check. Reload to retry.");
     if (cache) {
@@ -37,6 +46,7 @@ async function initialize() {
       await cache.put(url, new Response(bytes)).catch(() => {});
     }
   }
+  send({ event: "loading", stage: "verify", message: "Checking analysis files…" });
   python.FS.mkdirTree("/moons-science"); python.FS.mkdirTree("/moons-inputs");
   python.unpackArchive(bytes, "zip", { extractDir: "/moons-science" });
   python.runPython("import sys,os; sys.path.insert(0,'/moons-science'); os.environ['EXOPLANET_WORLD_MOONS_PORTABLE']='1'");
@@ -117,9 +127,13 @@ self.onmessage = async ({ data: message }) => {
     const base = `/api/moons/contribute/tasks/${assignment.id}`;
     const query = `?instance=${encodeURIComponent(message.instance)}&attempt=${encodeURIComponent(assignment.attempt)}`;
     const context = {}, paths = {};
+    let parents = 0;
     for (const parent of assignment.specification.dependencies) {
       if (!/^[a-f0-9]{64}$/.test(parent)) throw new Error("Invalid prerequisite identity.");
+      send({ event: "loading", stage: "context", message: "Loading previous results…", completed: parents, total: assignment.specification.dependencies.length, unit: "results" });
       context[parent] = await (await response(`${base}/context/${parent}${query}`)).json();
+      parents++;
+      send({ event: "loading", stage: "context", message: "Loading previous results…", completed: parents, total: assignment.specification.dependencies.length, unit: "results" });
     }
     let used = 0;
     for (const identifier of assignment.specification.inputs) {

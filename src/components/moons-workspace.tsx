@@ -13,6 +13,8 @@ import { CoveragePlots, MethodPlots, MethodControls } from "./moons-methods";
 import { moonTimeline } from "@/lib/moons-plot-data";
 import { ProgressWindowButton, useKeepRunningTasks } from "./keep-running";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
+import { moonActivityText, moonTimingText, moonWorkText } from "@/lib/moons-progress";
+import { useProgressClock } from "./use-progress-clock";
 
 function useData<T>(path: string | null, interval = 15000) {
   const [revision, setRevision] = useState(0);
@@ -69,9 +71,10 @@ const serverContributionSnapshot = () => initialMoonsContribution;
 
 export function MoonsActivity() {
   const state = useSyncExternalStore(subscribeContribution, contributionSnapshot, serverContributionSnapshot);
+  const now = useProgressClock(state.wanted || state.phase === "pausing");
   useKeepRunningTasks(state.wanted || state.phase === "pausing" ? state.tasks.length ? state.tasks.map(task => ({
-    id: `exomoon:${task.id}`, title: task.target ? `Exomoons · ${task.target}` : "Exomoons", message: task.message, percent: task.progress,
-  })) : [{ id: "exomoons-starting", title: "Exomoons", message: state.message || "Starting…", percent: state.progress }] : []);
+    id: `exomoon:${task.id}`, title: task.target ? `Exomoons · ${task.target}` : "Exomoons", message: moonActivityText(task, now), percent: task.progress, showPercent: false,
+  })) : [{ id: "exomoons-starting", title: "Exomoons", message: moonActivityText(state, now), percent: state.progress, showPercent: false }] : []);
   return state.wanted ? <span className={styles.navActivity} aria-label="Contribution running"> · running</span> : null;
 }
 
@@ -95,6 +98,7 @@ function Contribution({ userId, onSignIn }: { userId?: string; onSignIn: () => v
   const helperActive = devices.data?.devices.filter(device => device.moons?.active).length ?? 0;
   const recent = mode === "browser" ? showHistory ? state.previous : state.recent : (devices.data?.devices.flatMap(device => (showHistory ? device.moons?.previous : device.moons?.recent) ?? []) ?? []).sort((a, b) => b.completed_at - a.completed_at).slice(0, 10);
   const active = state.wanted || state.phase === "pausing";
+  const now = useProgressClock(active && mode === "browser");
   async function choose(value: "browser" | "helper") { if (value === "helper" && state.wanted) await moonsContributor().pause(); setMode(value); }
   return <><section className={styles.contribute} aria-labelledby="moons-contribute-heading">
     <div className={styles.contributeMain}>
@@ -134,14 +138,15 @@ function Contribution({ userId, onSignIn }: { userId?: string; onSignIn: () => v
       {state.tasks.length > 1 && mode === "browser" && <div className={styles.parallelTasks}>{state.tasks.map(task => <div key={task.id}>
         <Link href={`/moons/${task.targetId}`} className={styles.currentTarget}>{task.target}</Link>
         <span>{task.message}</span><progress aria-label={`${task.target}: ${task.message}`} max={100} value={task.progress ?? undefined} />
-        {task.download ? <small>{moonBytes(task.download.received)} / {moonBytes(task.download.total)}</small> : task.count && <small>{task.count.completed.toLocaleString()} / {task.count.total.toLocaleString()} {task.count.unit}</small>}
+        {moonWorkText(task) && <small>{moonWorkText(task)}</small>}
+        {moonTimingText(task, now) && <small className={styles.progressTiming}>{moonTimingText(task, now)}</small>}
       </div>)}</div>}
       {state.tasks.length <= 1 && state.target && mode === "browser" && <Link href={`/moons/${state.targetId}`} className={styles.currentTarget}>{state.target}</Link>}
       {state.tasks.length <= 1 && active && mode === "browser" && ["loading", "downloading", "working", "publishing", "pausing"].includes(state.phase) && <>
         <progress aria-label={state.message} max={100} value={state.progress ?? undefined} />
-        {state.download ? <small>{moonBytes(state.download.received)} / {moonBytes(state.download.total)} · {Math.floor(state.progress ?? 0)}%</small>
-          : state.count && <small>{state.count.completed.toLocaleString()} / {state.count.total.toLocaleString()} {state.count.unit} · {Math.floor(state.progress ?? 0)}%</small>}
+        {moonWorkText(state) && <small>{moonWorkText(state)}</small>}
       </>}
+      {state.tasks.length <= 1 && active && mode === "browser" && moonTimingText(state, now) && <small className={styles.progressTiming}>{moonTimingText(state, now)}</small>}
       <button className={`text-button ${styles.completedToggle}`} aria-expanded={showCompleted && !showHistory} aria-controls="moons-completed" onClick={() => { setShowCompleted(value => showHistory || !value); setShowHistory(false); }}>{showCompleted && !showHistory ? "Hide completed tasks" : "View completed tasks"}</button>
     </div>
   </section>

@@ -233,7 +233,7 @@ class SharedQueue:
                 existing = {c['id'] for c in state['candidates'].values()
                             if any(o['job'] == self.identity(path) for o in c['origins'])}
 
-    def allocate(self, path, check):
+    def allocate(self, path, check, *, reviews=True):
         self.bootstrap()
         # Archive planning has its own lock, so slow archive I/O never blocks
         # classification, heartbeat or result transactions.
@@ -242,7 +242,7 @@ class SharedQueue:
             for attempt in range(2):
                 with self.transaction() as state:
                     self._recover_commits(state)
-                    if self._assign_review(state, path): return None
+                    if reviews and self._assign_review(state, path): return None
                     available = [(key, f) for key, f in state['fields'].items() if not f.get('complete')
                         and not self.alive(f.get('lease')) and f.get('retry_after', 0) <= time.time()
                         and path.parent.name not in f.get('viewed_by', [])]
@@ -340,7 +340,11 @@ class SharedQueue:
             lease = c['assignments'].get(owner)
             retained_vote = previous and previous['decision'] != 'unreviewed'
             if not retained_vote and (not self.alive(lease) or lease['holder'] != self.identity(path)):
-                raise ArchiveError('This review reservation expired. Load another candidate.')
+                if self.alive(lease) or len(self._occupied(c) - {owner}) >= REVIEWERS:
+                    raise ArchiveError('This candidate is already assigned or reviewed by other observers.')
+                # Saved findings remain reviewable after returning from an idle
+                # session, provided another independent review slot is available.
+                c['assignments'][owner] = {**self.lease(path), 'role': 'independent' if self._occupied(c) - {owner} else 'first'}
             if any(o != owner and r.get('observer_code') == review['observer_code'] and r['decision'] != 'unreviewed'
                    for o, r in c['reviews'].items()):
                 raise ArchiveError('This observer code has already reviewed this candidate')
@@ -360,12 +364,12 @@ class SharedQueue:
             if not c: output.append(track); continue
             own = c['reviews'].get(path.parent.name)
             lease = c['assignments'].get(path.parent.name)
-            if not own and (not self.alive(lease) or lease['holder'] != self.identity(path)): continue
+            available = bool(own and own['decision'] != 'unreviewed') or (self.alive(lease) and lease['holder'] == self.identity(path)) or (not self.alive(lease) and len(self._occupied(c) - {path.parent.name}) < REVIEWERS)
             votes = [r for r in c['reviews'].values() if r['decision'] != 'unreviewed']
             status = 'awaiting_review'
             if len(votes) >= REVIEWERS:
                 status = 'needs_review' if any(r['decision'] == 'unsure' for r in votes) else 'agreement' if len({r['decision'] for r in votes}) == 1 else 'disagreement'
-            summary = {'role': (lease or {}).get('role', 'first'), 'state': status if own and own['decision'] != 'unreviewed' else 'awaiting_review'}
+            summary = {'role': (lease or {}).get('role', 'first'), 'state': status if own and own['decision'] != 'unreviewed' else 'awaiting_review', 'available': available}
             if own and own['decision'] != 'unreviewed':
                 summary['reviews'] = [{k: r[k] for k in ('observer_code', 'decision', 'updated_at') if k in r} for r in votes]
             track = {**track, 'shared_id': c['id'], 'shared_review': summary}

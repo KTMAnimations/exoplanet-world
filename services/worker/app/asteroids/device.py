@@ -36,7 +36,7 @@ def migrate(manager, path):
         if state['state'] in {'queued','running'}: atomic_json(p,{**state,'state':'pending','message':'Additional nights ready to search on this device'})
 
 
-def request(manager, path, track=None, *, stream=False):
+def request(manager, path, track=None, *, stream=False, discovery=False):
     migrate(manager,path)
     record = read_json(path/'job.json')
     if record['state'] in {'queued','running'}: return
@@ -68,7 +68,7 @@ def request(manager, path, track=None, *, stream=False):
     else:
         target = {'kind':'survey' if record.get('survey') else 'field', 'index':record.get('survey',{}).get('cursor',0)}
     if pending: atomic_json(path/'device-work.json',{**pending,'superseded':True})
-    manager._update(path,state='queued',device_target=target,device_stream=stream,message='Finding public images for this device')
+    manager._update(path,state='queued',device_target=target,device_stream=stream,device_discovery=bool(discovery),message='Finding public images for this device')
 
 
 def prepare(manager, path):
@@ -79,7 +79,7 @@ def prepare(manager, path):
         if read_json(path/'reviews.json',{}).get(target['track'],{}).get('decision') != 'keep': raise ArchiveError('Classification revised')
         search = state['fields'][index]; directory = path/target['track']/'nights'/f'{index:02d}'
     elif target['kind'] == 'survey':
-        allocation = manager.shared.allocate(path, check)
+        allocation = manager.shared.allocate(path, check, reviews=not record.get('device_discovery', False))
         if allocation is None: return
         search, claim = allocation
         inventory = read_json(path/'search-plan.json', {'fields': [], 'sources': []})

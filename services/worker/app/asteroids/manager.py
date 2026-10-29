@@ -119,7 +119,7 @@ class AsteroidManager:
     def _update(self, path, **values):
         atomic_json(path / "job.json", {**read_json(path / "job.json"), **values, "updated_at": now()})
 
-    def action(self, owner, job, action, reason=None, *, stream=False):
+    def action(self, owner, job, action, reason=None, *, stream=False, discovery=False):
         with self.lock:
             record = self.get(owner, job)
             path = self.directory(owner, job)
@@ -127,7 +127,7 @@ class AsteroidManager:
                 self.shared.heartbeat(path)
             elif action == 'load':
                 from .device import request
-                request(self,path,stream=stream)
+                request(self,path,stream=stream,discovery=discovery)
             elif action in {'skip','next'}:
                 from .device import skip
                 skip(self,path,'Viewed without scientific analysis' if action=='next' else reason,viewed=action=='next')

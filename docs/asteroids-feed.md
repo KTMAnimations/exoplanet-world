@@ -59,7 +59,7 @@ a time and autoplay as they become available. The viewer needs neither masks,
 source detection nor catalog queries. The server publishes metadata before
 downloading the sequence, then retrieves requested science files lazily.
 
-Once all preview frames have loaded and painted, detection automatically loads
+After preparing the preview frames, detection automatically loads
 quality masks and the source detector on this device. It applies
 the unchanged WCS/mask, stationary-star, motion and catalog gates before exposing
 a candidate for classification. Catalog requests run with concurrency two. The
@@ -69,7 +69,21 @@ field separately from successful searches and unavailable fields. No negative
 detection or completeness claim is inferred from skipping the analysis. Skipping
 cancels any unfinished local detection and releases the field immediately to the
 site-wide pool for another account; the skipping account will not receive it again.
-Late results from the released reservation cannot be saved. No pixel
+Late results from the released reservation cannot be saved.
+
+Load starts a continuous, serial search. Each completed field is saved before
+requesting another; empty fields and newly found candidates both advance. A separate
+**Candidates** view retains images and measurements for later human classification,
+and can be opened while the next field is processed. Discovery allocation bypasses
+the human-review queue, so awaiting labels cannot stall contributed compute. Closing
+the tab or pressing Stop ends the run; the device must remain awake. While running,
+the visible tab requests a screen wake lock when supported, releases it on Stop,
+and reacquires it on returning to the tab if the browser permits. The queue waits
+when all fields are reserved and resumes when capacity is available. Foreground
+observations pause the local detector; the search resumes afterward. Actual errors
+and existing storage limits stop with their real message, never a negative result.
+Saved candidate images stay visible after reservation expiry, while submitting a
+late review must still claim an available independent-review slot. No pixel
 analysis starts just by opening the tab. Loading another field advances the saved
 plan or requests older exposure metadata. A closed or locked workspace terminates local computation. A prepared
 field can be retried from checksum-verified cached source bytes. Unavailable fields and unresolved catalog
@@ -115,7 +129,7 @@ searches have an action, not a 0/0 viewer.
 FITS cutouts remain losslessly compressed and checksum verified; small PNGs serve
 the UI. Restart checkpoints avoid downloading or counting a completed field twice.
 The browser reuses the pinned NumPy/SciPy/Astropy runtime already shipped for
-photometry. The Photutils-containing bundle is deferred until the preview is visible and the device is available. Public source images use a checksum-verified device cache capped at 32 files /
+photometry. The Photutils-containing bundle is deferred until preview preparation and device availability. Public source images use a checksum-verified device cache capped at 32 files /
 160 MiB, so retries can reuse downloaded FITS. Input transfer is capped at 160 MiB per field;
 a single computation runs at a time and yields to foreground observation work.
 Image previews have a separate browser-wide slot, so an active observation or
@@ -123,6 +137,8 @@ background scientific calculation cannot block the first images. At most one
 preview is prepared at a time. Automatic detection waits for the heavy-science
 slot and yields to foreground observations. The preview releases its slot after
 loading; its full-resolution source pixels remain in that worker for detection.
+Continuous processing does not wait for animation frames or visible image callbacks,
+so viewing candidates or leaving the tab in the background does not gate the queue.
 Closing the workspace releases those pixels.
 Skip remains available while detection is queued or running, and is briefly disabled
 while a completed result is being saved. History replay never starts detection.
@@ -174,3 +190,11 @@ Archive context: [NOIRLab DECam Asteroid Database](https://datalab.noirlab.edu/d
 The latter's preselected detections were reported to MPC and are not the blind-feed
 input. An unmatched archive track is an unconfirmed candidate, not proof of a new
 object or a publishable discovery.
+
+
+Continuous browser regression: `scripts/test-asteroid-continuous-browser.py`
+processes two cached real DECam fields without Next, keeps a clearly marked
+private candidate control open while the second field runs, and verifies zero
+automatic votes, persisted results and Stop/wake-lock release. It uses the same
+isolated fixture preparation as the contention/history regression. No test
+classifications or candidate controls enter production data.

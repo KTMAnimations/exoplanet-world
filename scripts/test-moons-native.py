@@ -19,7 +19,7 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'services'), str(ROOT / 'services/worker')]
 from local_runner.cloud import CloudConnection, CloudError
-from local_runner.moons import MoonsPool, MIB, GIB
+from local_runner.moons import MoonsPool, Task, MIB, GIB
 from app.moons.store import Store
 
 
@@ -82,6 +82,24 @@ class FixtureCloud(CloudConnection):
 
 
 class Resources(unittest.TestCase):
+    def test_progress_distinguishes_new_evaluations_from_repeated_reads(self):
+        with tempfile.TemporaryDirectory(prefix='moons-progress-') as directory, \
+             patch('local_runner.moons.time.time', return_value=100) as clock:
+            task=Task(SimpleNamespace(scratch=Path(directory)), {'id':'a'*64})
+            clock.return_value=101
+            task.update_progress('Fitting planet orbit', evaluations=32)
+            self.assertEqual(task.updated_at,101000)
+            clock.return_value=121
+            task.update_progress('Fitting planet orbit', evaluations=32)
+            self.assertEqual(task.updated_at,101000)
+            task.update_progress('Fitting planet orbit', evaluations=64)
+            self.assertEqual(task.updated_at,121000)
+            self.assertIsNone(task.progress)
+            task.update_progress('Testing exomoon orbits',25,{'completed':2048,'total':8192,'unit':'configurations'})
+            self.assertIsNone(task.evaluations)
+            self.assertEqual(task.count['completed'],2048)
+            self.assertEqual(task.started_at,100000)
+
     def test_auto_pool_shares_memory_and_accounts_for_unallocated_inputs(self):
         with tempfile.TemporaryDirectory(prefix='moons-resources-') as directory, \
                 patch('local_runner.moons.resources.cpu_count', return_value=12), \

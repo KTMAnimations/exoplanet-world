@@ -17,16 +17,17 @@ export type MoonsAssignment = { id: string; attempt: string; expires: number; me
 export type MoonsCompleted = { id: string; target: string; name: string; stage: string; completed_at: number; sector: number | null; outcome: string | null };
 type Phase = "idle" | "loading" | "waiting" | "downloading" | "working" | "publishing" | "pausing" | "reconnecting" | "another-tab" | "error" | "update-required";
 export type MoonsContribution = { phase: Phase; wanted: boolean; submitted: number; currentSubmitted: number | null; previous: MoonsCompleted[]; message: string; progress: number | null;
+  startedAt: number | null; updatedAt: number | null; evaluations: number | null;
   target: string | null; targetId: string | null; stage: string | null; count: { completed: number; total: number; unit: string } | null; recent: MoonsCompleted[]; download: { received: number; total: number } | null; capacity: MoonsCapacity; tasks: MoonsTaskProgress[] };
-export type MoonsTaskProgress = Pick<MoonsContribution, "phase" | "message" | "progress" | "count" | "download" | "target" | "targetId" | "stage"> & { id: string };
+export type MoonsTaskProgress = Pick<MoonsContribution, "phase" | "message" | "progress" | "count" | "download" | "target" | "targetId" | "stage" | "startedAt" | "updatedAt" | "evaluations"> & { id: string };
 type Slot = { worker: Worker | null; science: string | null; assignment: MoonsAssignment | null; completed: Record<string, unknown> | null;
   latestCheckpoint: Record<string, unknown> | null; checkpointRevision: number; saving: Promise<void> | null; busy: boolean; retiring: boolean; state: MoonsTaskProgress };
-const idleProgress = (): MoonsTaskProgress => ({ id: "", phase: "loading", message: "Loading tools…", progress: null, count: null, download: null, target: null, targetId: null, stage: null });
+const idleProgress = (): MoonsTaskProgress => ({ id: "", phase: "loading", message: "Loading tools…", progress: null, count: null, download: null, target: null, targetId: null, stage: null, startedAt: null, updatedAt: null, evaluations: null });
 const newSlot = (): Slot => ({ worker: null, science: null, assignment: null, completed: null, latestCheckpoint: null, checkpointRevision: 0, saving: null, busy: false, retiring: false, state: idleProgress() });
 type Reply = { recent?: MoonsCompleted[]; previous?: MoonsCompleted[]; peer: { submitted: number; current_submitted?: number; active: boolean }; assignment?: MoonsAssignment | null; science?: string;
   assignments?: { id: string; attempt: string }[] };
 export const initialMoonsContribution: MoonsContribution = { phase: "idle", wanted: false, submitted: 0, currentSubmitted: null, previous: [],
-  message: "Ready", progress: null, target: null, targetId: null, stage: null, count: null, recent: [], download: null, tasks: [],
+  message: "Ready", progress: null, target: null, targetId: null, stage: null, count: null, recent: [], download: null, tasks: [], startedAt: null, updatedAt: null, evaluations: null,
   capacity: automaticMoonsCapacity() };
 
 export class MoonsContributor {
@@ -68,7 +69,7 @@ export class MoonsContributor {
   }
   snapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
-  private update(value: Partial<MoonsContribution>) { this.state = { ...this.state, ...(value.phase && value.phase !== this.state.phase ? { progress: null, count: null, download: null } : {}), ...value, wanted: this.wanted }; this.listeners.forEach(listener => listener()); }
+  private update(value: Partial<MoonsContribution>) { this.state = { ...this.state, ...(value.phase && value.phase !== this.state.phase ? { progress: null, count: null, download: null, evaluations: null, updatedAt: Date.now() } : {}), ...value, wanted: this.wanted }; this.listeners.forEach(listener => listener()); }
   private async request(path: string, body?: Record<string, unknown>): Promise<Reply> {
     const response = await fetch(`/api/moons/contribute/${path}`, { method: body ? "POST" : "GET", cache: "no-store",
       headers: body ? { "Content-Type": "application/json" } : undefined, body: body ? JSON.stringify(body) : undefined,
@@ -92,7 +93,12 @@ export class MoonsContributor {
   }
   private clearSlot(slot: Slot) { slot.assignment = null; slot.completed = null; slot.latestCheckpoint = null; slot.retiring = false; slot.state = idleProgress(); }
   private updateSlot(slot: Slot, value: Partial<MoonsTaskProgress>) {
-    slot.state = { ...slot.state, ...(value.phase && value.phase !== slot.state.phase ? { progress: null, count: null, download: null } : {}), ...value };
+    const previous = slot.state;
+    const next = { ...previous, ...(value.phase && value.phase !== previous.phase ? { progress: null, count: null, download: null, evaluations: null } : {}), ...value };
+    // Heartbeats and repeated archive-wait replies are not numerical progress.
+    if (["phase", "stage", "message", "progress", "count", "download", "evaluations"].some(key => JSON.stringify(next[key as keyof MoonsTaskProgress]) !== JSON.stringify(previous[key as keyof MoonsTaskProgress]))) next.updatedAt = Date.now();
+    if (previous.startedAt == null || next.id !== previous.id) next.startedAt = next.updatedAt = Date.now();
+    slot.state = next;
     const active = this.slots.filter(item => item.assignment).map(item => item.state);
     const first = active[0] ?? slot.state;
     this.update({ ...first, tasks: active, message: active.length > 1 ? `${active.length} tasks running` : first.message });
@@ -104,11 +110,12 @@ export class MoonsContributor {
   async start(takeover = false) {
     if (this.wanted || this.state.phase === "pausing") return;
     this.wanted = true; this.takeover = takeover; this.started = false; ++this.generation;
-    this.update({ phase: "loading", message: "Preparing…", progress: null });
+    this.update({ phase: "loading", message: "Preparing…", progress: null, startedAt: Date.now() });
     await this.tick();
   }
   private async initialize(slot: Slot) {
     if (slot.worker || !this.wanted) return;
+    this.updateSlot(slot, { phase: "loading", stage: "tools", message: "Checking analysis tools…" });
     const generation = this.generation;
     if (!this.bootstrap) {
       const result = await fetch("/browser/moons-bootstrap.json", { cache: "no-store", signal: AbortSignal.timeout(20_000) });
@@ -121,10 +128,10 @@ export class MoonsContributor {
     const worker = new Worker(this.bootstrap!); slot.worker = worker;
     worker.onmessage = ({ data: message }) => {
       if (worker !== slot.worker || generation !== this.generation || !this.wanted) return;
-      if (message.event === "ready") { slot.science = message.science; this.schedule(0); }
-      else if (message.event === "loading") this.updateSlot(slot, { phase: message.stage === "download" ? "downloading" : message.stage === "compute" ? "working" : "loading", message: message.message, progress: null, count: null, download: null });
-      else if (message.event === "download") this.updateSlot(slot, { phase: "downloading", message: `Downloading light curve ${message.file ?? 1}/${message.files ?? 1}`, progress: message.total > 0 ? 100 * message.received / message.total : null, count: null, download: { received: message.received, total: message.total } });
-      else if (message.event === "progress") this.updateSlot(slot, { phase: "working", message: message.message || "Analysing…", stage: message.stage, progress: Number.isFinite(message.progress) ? Math.max(0, Math.min(100, message.progress)) : null, count: Number.isFinite(message.completed) && message.total > 0 ? { completed: message.completed, total: message.total, unit: message.unit } : null, download: null });
+      if (message.event === "ready") { slot.science = message.science; this.updateSlot(slot, { phase: "waiting", message: "Requesting a task…" }); this.schedule(0); }
+      else if (message.event === "loading") this.updateSlot(slot, { phase: message.stage === "download" ? "downloading" : message.stage === "compute" ? "working" : "loading", stage: message.stage, message: message.message, progress: message.total > 0 ? 100 * message.completed / message.total : null, count: message.total > 0 ? { completed: message.completed, total: message.total, unit: message.unit } : null, download: null, evaluations: null });
+      else if (message.event === "download") this.updateSlot(slot, { phase: message.stage === "tools" ? "loading" : "downloading", stage: message.stage ?? "download", message: message.message ?? `Downloading light curve ${message.file ?? 1}/${message.files ?? 1}`, progress: message.total > 0 ? 100 * message.received / message.total : null, count: null, evaluations: null, download: { received: message.received, total: message.total } });
+      else if (message.event === "progress") this.updateSlot(slot, { phase: "working", message: message.message || "Analysing…", stage: message.stage, progress: Number.isFinite(message.progress) ? Math.max(0, Math.min(100, message.progress)) : null, count: Number.isFinite(message.completed) && message.total > 0 ? { completed: message.completed, total: message.total, unit: message.unit } : null, evaluations: Number.isFinite(message.evaluations) ? message.evaluations : null, download: null });
       else if (message.event === "checkpoint" && slot.assignment) { slot.latestCheckpoint = message.checkpoint; void this.flushCheckpoint(slot); }
       else if (message.event === "result" && slot.assignment) {
         slot.completed = message.result; slot.busy = false;

@@ -14,7 +14,7 @@ export type AsteroidTrack = {
   observations: AsteroidObservation[]; images: AsteroidImages;
   review?: AsteroidReview;
   shared_id?: string;
-  shared_review?: { role: "first" | "independent"; state: "awaiting_review" | "agreement" | "disagreement" | "needs_review";
+  shared_review?: { role: "first" | "independent"; state: "awaiting_review" | "agreement" | "disagreement" | "needs_review"; available?: boolean;
     reviews?: Pick<AsteroidReview, "observer_code" | "decision" | "updated_at">[] };
   followup?: AsteroidFollowup | null;
   search_field?: { date: string; ra: number; dec: number };
