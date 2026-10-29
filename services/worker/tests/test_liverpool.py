@@ -19,7 +19,7 @@ from app import liverpool
 from app.browser_lco_inputs import directory_source, input_file
 from app.lco_downloads import DownloadCache
 from app.liverpool_inputs import directory_members
-from app.liverpool_metadata import filter_profile, validate_header, validate_selection, equipment_from_metadata, metadata
+from app.liverpool_metadata import FILTERS, filter_profile, validate_header, validate_selection, equipment_from_metadata, metadata
 from app.observation_settings import settings_from_header
 from app.exposure_timing import exposure_midpoint
 from app.models import ReductionRequest
@@ -106,6 +106,11 @@ class LiverpoolTests(unittest.TestCase):
             with self.subTest(html=html[:80]), self.assertRaises(ValueError):
                 liverpool.parse_listing(html, SEARCH)
 
+    def test_archive_storage_outage_has_a_specific_provider_error(self):
+        html = 'Failed to create user directory: /data/archive/scratch/123<BR>No space left on device (28, ENOSPC)'
+        with self.assertRaisesRegex(liverpool.ArchiveUnavailable, "Liverpool's archive is out of temporary storage"):
+            liverpool.parse_listing(html, SEARCH)
+
     def test_filter_site_equipment_and_exposure_midpoint(self):
         header = fits.Header(HEADER)
         validate_header(header)
@@ -130,7 +135,7 @@ class LiverpoolTests(unittest.TestCase):
             validate_selection(header, selection)
 
     def test_unverified_filters_hardware_calibration_and_short_exposures_stop(self):
-        changes = [{"INSTRUME": "RISE", "FILTER1": "og515+kg5"}, {"FILTER1": "SDSS-Z"}, {"FILTER2": "ND1.5"},
+        changes = [{"INSTRUME": "RISE", "FILTER1": "og515+kg5"}, {"FILTER1": "unknown"}, {"FILTER2": "ND1.5"},
                    {"FILTER3": "ND3"}, {"DATE-OBS": "2012-01-01"}, {"L1STATFL": -1}, {"L1ZERO": ""},
                    {"NAXIS2": 2048}, {"CCDYBIN": 1}, {"PIXSCALE": .6}, {"GAIN": float("nan")},
                    {"DETECTOR": "Fairchild"}, {"EXPTIME": 1.}, {"READNOIS": -1}]
@@ -138,6 +143,44 @@ class LiverpoolTests(unittest.TestCase):
             with self.subTest(change=changed), self.assertRaises(ValueError):
                 validate_header({**HEADER, **changed})
         self.assertIsNone(filter_profile({**HEADER, "FILTER2": "ND3"}))
+
+    def test_sdss_z_response_includes_detector_and_window_and_preserves_other_filters(self):
+        reference = Path(__file__).with_name("fixtures") / "ioo_filter_throughput_and_qe.txt.gz"
+        original = gzip.decompress(reference.read_bytes())
+        self.assertEqual(hashlib.sha256(original).hexdigest(), FILTERS["SDSS-Z"][2])
+        values = np.loadtxt(io.BytesIO(original))
+        wavelength = values[:, 0] / 10  # Original Angstrom table, EXOTIC uses nm.
+        response = np.nan_to_num(values[:, 5] * values[:, 8] * values[:, 9] / 1e6)
+        half = response.max() / 2
+        inside = np.flatnonzero(response >= half)
+        first, last = inside[0], inside[-1]
+        lower = np.interp(half, response[first-1:first+1], wavelength[first-1:first+1])
+        upper = np.interp(half, response[last:last+2][::-1], wavelength[last:last+2][::-1])
+        np.testing.assert_allclose(FILTERS["SDSS-Z"][:2], [lower, upper], atol=.0005, rtol=0)
+        fixture = json.loads((reference.parent / "ioo-z-header.json").read_text())
+        header = fits.Header(fixture["header"])
+        validate_header(header)
+        settings, sources, _ = settings_from_header(header)
+        self.assertEqual(settings["filter_name"], "Liverpool IO:O SDSS-Z")
+        self.assertEqual((settings["filter_min_nm"], settings["filter_max_nm"]), (834.707, 938.448))
+        self.assertIn("4659466.v1", sources["filter_min_nm"]["url"])
+        validate_selection(header, SimpleNamespace(**settings))
+        expected = [(313.795, 381.876), (402.818, 552.669), (552.946, 682.800),
+                    (695.694, 834.847), (385.170, 480.406), (490.498, 577.064)]
+        self.assertEqual([v[:2] for k, v in FILTERS.items() if k != "SDSS-Z"], expected)
+
+    def test_catalog_alias_search_uses_documented_or_operator(self):
+        with patch("app.liverpool.requests.post") as post:
+            response = post.return_value.__enter__.return_value
+            response.status_code = 200
+            response.iter_content.return_value = [listing().encode()]
+            rows, capped = liverpool.Archive().scan("IO:O", "2019-01-25", "2019-01-26", targets=["WASP-12", "WASP12"])
+            self.assertEqual(len(rows), 12)
+            self.assertFalse(capped)
+            self.assertEqual(post.call_args.kwargs["data"]["targname"], "WASP-12|WASP12")
+        for aliases in ([], ["WASP-12|anything"], ["https://example.test"], ["WASP-12"] * 65):
+            with self.subTest(aliases=aliases), self.assertRaises(ValueError):
+                liverpool.Archive().scan("IO:O", "2019-01-25", "2019-01-26", targets=aliases)
 
     def test_archive_source_cannot_mix_providers_or_skip_review(self):
         valid = dict(job_id="test-job", archive_path="test-job/input.zip", inspect_only=True,

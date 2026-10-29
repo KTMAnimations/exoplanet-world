@@ -10,6 +10,8 @@ export type LiverpoolListing = {
   updating?: boolean;
   catalogue_hosts?: number;
   catalogue_date?: string;
+  searched_hosts?: number;
+  next_search_at?: number | null;
   unavailable_reason?: string | null;
 };
 

@@ -65,6 +65,22 @@ class LiverpoolSubmissionTests(unittest.TestCase):
                     with self.assertRaises(SubmissionError):
                         validate_report(self.metadata, report)
 
+    def test_sdss_z_report_and_equipment_use_the_verified_instrument_response(self):
+        setup = copy.deepcopy(self.metadata)
+        setup["liverpool"]["FILTER1"] = "SDSS-Z"
+        self.assertEqual(setup_from_metadata(setup)["filters"], "SDSS-Z")
+        with tempfile.TemporaryDirectory() as temporary:
+            report = Path(temporary) / "AAVSO.txt"
+            for code, bounds, accepted in [("N/A", [834.707, 938.448], True),
+                                           ("SZ", [834.707, 938.448], False), ("N/A", [820., 1000.], False)]:
+                report.write_text("#FILTER-XC=" + json.dumps({"name": code, "desc": "Custom",
+                    "fwhm": [{"value": value, "units": "nm"} for value in bounds]}))
+                if accepted:
+                    validate_report(setup, report)
+                else:
+                    with self.assertRaises(SubmissionError):
+                        validate_report(setup, report)
+
 
 if __name__ == "__main__":
     unittest.main()

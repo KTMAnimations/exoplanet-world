@@ -30,6 +30,10 @@ MAX_FILE = 96 * 1024**2
 LOCK = Lock()
 
 
+class ArchiveUnavailable(ValueError):
+    """Temporary provider failure; pause shared indexing, preserve saved rows."""
+
+
 def query(target, night, instrument):
     target = target.strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+'()\-]{2,79}", target):
@@ -79,21 +83,23 @@ class Results(HTMLParser):
 
 
 def parse_listing(html, search, *, limit=MAX_FRAMES):
+    if "No space left on device" in html or "ENOSPC" in html:
+        raise ArchiveUnavailable("Liverpool's archive is out of temporary storage. Try again later.")
     count = re.search(r"Search returned\s+(\d+)\s+frames", html, re.I)
     if not count:
         if "The search criteria provided did not match any LT observations." in html:
             return [], False
-        raise ValueError("Liverpool returned an unreadable search. Try again.")
+        raise ArchiveUnavailable("Liverpool search is unavailable. Try again later.")
     parser = Results()
     parser.feed(html)
     # Private or malformed rows must never turn a partial night into a complete one.
     if len(parser.rows) != int(count[1]):
-        raise ValueError("Liverpool returned an incomplete frame list. Try again.")
+        raise ArchiveUnavailable("Liverpool returned an incomplete frame list. Try again later.")
     frames = []
     for link, line in parser.rows:
         # Broad indexing also encounters archive engineering quick-look frames.
         # They are never part of an importable final science sequence.
-        if not search.get("night") and not search.get("target") and re.fullmatch(r"/archive/scratch/[0-9]+/[A-Za-z0-9_-]+/Pub/h_q_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?", link):
+        if not search.get("night") and re.fullmatch(r"/archive/scratch/[0-9]+/[A-Za-z0-9_-]+/Pub/h_q_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?", link):
             continue
         url, proposal, filename = public_url(link)
         match = re.fullmatch(r"(\S+)\s+(Rise|IO:O)\s+1\s+([0-9.]+)\s+(\S+)\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s+(.+)", line)
@@ -175,11 +181,17 @@ class Archive:
                 self.cache.popitem(last=False)
         return result
 
-    def scan(self, instrument, start, end, *, target="", limit=1000):
+    def scan(self, instrument, start, end, *, target="", targets=None, limit=1000):
         if instrument not in {"IO:O", "RISE"} or not date(2004, 1, 1) <= date.fromisoformat(start) < date.fromisoformat(end) <= date(2101, 1, 1):
             raise ValueError("Invalid Liverpool search window.")
         if target:
             query(target, start, instrument)
+        if targets is not None:
+            if target or not isinstance(targets, list) or not 1 <= len(targets) <= 64:
+                raise ValueError("Invalid Liverpool host aliases.")
+            # The archive documents | as OR. Validate each catalog alias with
+            # the same rules as a manual target; never accept query syntax.
+            target = "|".join(query(name, start, instrument)["target"] for name in targets)
         if type(limit) is not int or not 1 <= limit <= MAX_FRAMES:
             raise ValueError("Invalid Liverpool result limit.")
         payload = {"telescope": "lt", "targname": target, "instrument": "Rise" if instrument == "RISE" else instrument,
@@ -191,7 +203,7 @@ class Archive:
             with requests.post(SEARCH, data=payload, stream=True, timeout=(10, 60), allow_redirects=False) as response:
                 html = read_response(response, 16 * 1024**2).decode("utf-8")
         except (requests.RequestException, UnicodeError) as error:
-            raise ValueError("Liverpool search is unavailable. Try again shortly.") from error
+            raise ArchiveUnavailable("Liverpool search is unavailable. Try again later.") from error
         return parse_listing(html, {"instrument": instrument, "start": start, "end": end, "target": target}, limit=limit)
 
     def select(self, run_id, search, *, fresh=False):

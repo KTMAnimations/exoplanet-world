@@ -1,4 +1,4 @@
-"""Small, resumable archive index. Only metadata is cached, never FITS or URLs."""
+"""Resumable host searches; cache sequence metadata, never FITS or scratch URLs."""
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
@@ -9,10 +9,11 @@ import re
 from threading import Event, Lock, Thread
 import time
 
-from .liverpool import archive, query
-from .lco_host_catalog import archive_host, archive_target, catalog
+from .liverpool import ArchiveUnavailable, archive, query
+from .liverpool_metadata import listing_filter_error
+from .lco_host_catalog import archive_host, archive_target, catalog, source_names
 
-VERSION = 1
+VERSION = 2
 DAILY_REQUESTS = 240
 RECHECK = 7 * 86400
 FIELDS = ("id", "provider", "target", "night", "telescope", "site", "camera", "filter", "exposure", "dataset_scope",
@@ -20,7 +21,6 @@ FIELDS = ("id", "provider", "target", "night", "telescope", "site", "camera", "f
 
 
 def identity(target):
-    # These explicit archive suffixes describe the pointing, not another star.
     name = re.sub(r"(?:[_ ]field[_ ]cent(?:er|re)|[_ ]fld\d+)$", "", target, flags=re.I)
     key = archive_host(name)
     if key is None:
@@ -36,18 +36,33 @@ def public_run(run):
     search = query(**run["query"])
     if run.get("provider") != "liverpool" or not re.fullmatch(r"[a-f0-9]{64}", run["id"]):
         raise ValueError("Invalid Liverpool index record")
-    return {**{key: run[key] for key in FIELDS}, **host, "query": search}
+    # Only complete nights enter this cache. Re-evaluate filter eligibility so
+    # newly reviewed profiles take effect without another archive request.
+    return {**{key: run[key] for key in FIELDS}, **host, "query": search,
+            "import_error": listing_filter_error(run["camera"], run["filter"], run["night"])}
 
 
 def search_key(search):
     return hashlib.sha256(json.dumps(search, sort_keys=True).encode()).hexdigest()
 
 
+def host_names(host):
+    names = source_names(host)
+    # Archive matching is case-insensitive substring matching. A host name
+    # already covers its planet suffix; retain distinct TIC/TOI/format aliases.
+    return sorted(name for name in names if not any(
+        other.casefold() in name.casefold() and (len(other), other) < (len(name), name) for other in names))
+
+
 def initial_windows(today=None):
-    today = today or datetime.now(timezone.utc).date()
-    return [{"instrument": instrument, "start": f"{year}-01-01", "end": f"{year + 1}-01-01", "checked": 0}
-            for year in range(today.year, 2007, -1) for instrument in ("IO:O", "RISE")
-            if instrument == "RISE" or year >= 2012]
+    end = ((today or datetime.now(timezone.utc).date()) + timedelta(days=1)).isoformat()
+    return [{"instrument": instrument, "start": start, "end": end}
+            for instrument, start in (("IO:O", "2012-07-01"), ("RISE", "2008-03-01"))]
+
+
+def seed_entries():
+    seed = Path(__file__).with_name("liverpool-sequences.json")
+    return json.loads(seed.read_text())["sequences"] if seed.is_file() else []
 
 
 class RecentTargets:
@@ -57,30 +72,39 @@ class RecentTargets:
         self.lock, self.stopping = Lock(), Event()
         self.thread = None
         self.loaded = False
-        self.state = {"version": VERSION, "windows": [], "queries": {}, "requests": [], "error": None}
+        self.state = {"version": VERSION, "hosts": {}, "queries": {}, "requests": [], "error": None}
+        self.hosts = None
 
     def _path(self):
         return self.path or Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "runtime/work"))) / "liverpool-index.json"
 
     def _load(self):
-        if self.loaded:
-            return
-        path = self._path()
-        if path.exists():
-            if path.stat().st_size > 12 * 1024**2:
-                raise ValueError("Liverpool index needs maintenance; saved progress was preserved.")
-            state = json.loads(path.read_text())
-            if state.get("version") != VERSION or not isinstance(state.get("windows"), list) or not isinstance(state.get("queries"), dict):
-                raise ValueError("Liverpool index needs maintenance; saved progress was preserved.")
-            self.state = state
-        else:
-            seed = Path(__file__).with_name("liverpool-sequences.json")
-            if seed.is_file():
-                for entry in json.loads(seed.read_text())["sequences"]:
-                    self.state["queries"][search_key(entry["query"])] = entry
-        known = {(w["instrument"], w["start"], w["end"]) for w in self.state["windows"]}
-        self.state["windows"] += [w for w in initial_windows() if (w["instrument"], w["start"], w["end"]) not in known]
-        self.loaded = True
+        if not self.loaded:
+            path = self._path()
+            if path.exists():
+                if path.stat().st_size > 12 * 1024**2:
+                    raise ValueError("Liverpool index needs maintenance; saved progress was preserved.")
+                state = json.loads(path.read_text())
+                if state.get("version") not in (1, VERSION) or not isinstance(state.get("queries"), dict):
+                    raise ValueError("Liverpool index needs maintenance; saved progress was preserved.")
+                if state["version"] == 1:
+                    # Keep every verified night and the request budget. The old
+                    # broad time windows did not measure catalog host coverage.
+                    state = {**state, "version": VERSION, "hosts": {}}
+                    state.pop("windows", None)
+                if not isinstance(state.get("hosts"), dict):
+                    raise ValueError("Liverpool index needs maintenance; saved progress was preserved.")
+                self.state = state
+            for entry in seed_entries():
+                self.state["queries"].setdefault(search_key(entry["query"]), entry)
+            self.loaded = True
+        hosts = catalog()[1]
+        if hosts is not self.hosts:
+            # A refreshed catalog must not reset completed unchanged hosts.
+            for key, entry in self.state["hosts"].items():
+                if key in hosts and entry["names"] != host_names(hosts[key]):
+                    entry.update(names=host_names(hosts[key]), windows=initial_windows(), checked=0)
+            self.hosts = hosts
 
     def _save(self):
         path = self._path()
@@ -93,26 +117,44 @@ class RecentTargets:
         temporary.replace(path)
 
     def _next_work(self, now):
-        if sum(stamp > now - 86400 for stamp in self.state["requests"]) >= DAILY_REQUESTS:
-            return None, None
+        if self.state.get("retry_after", 0) > now or sum(stamp > now - 86400 for stamp in self.state["requests"]) >= DAILY_REQUESTS:
+            return None, None, None
         pending = next((item for item in self.state["queries"].values()
-                        if item.get("retry_after", 0) <= now and item["checked"] < now - RECHECK), None)
-        window = None
-        if pending is None:
-            window = next((w for w in self.state["windows"] if not w.get("done") and w.get("retry_after", 0) <= now), None)
-            if window is None:
-                window = next((w for w in self.state["windows"] if not w.get("split") and w.get("checked", 0) < now - RECHECK and w.get("retry_after", 0) <= now), None)
-        return pending, window
+                        if not item["checked"] and item.get("retry_after", 0) <= now), None)
+        if pending is not None:
+            return pending, None, None
+        for key, host in self.state["hosts"].items():
+            if key in self.hosts:
+                window = next((w for w in host["windows"] if w.get("retry_after", 0) <= now), None)
+                if window is not None:
+                    return None, key, window
+        known = {archive_host(item["query"]["target"]) for item in self.state["queries"].values()}
+        candidates = sorted(self.hosts, key=lambda key: (key not in known,
+            self.hosts[key]["status"] != "confirmed", not self.hosts[key]["name"].startswith(("WASP-", "HAT-", "TrES-")), key))
+        for key in candidates:
+            if key not in self.state["hosts"]:
+                return None, key, None
+        # Finish the first catalog pass before repeating completed host searches.
+        stale = [(host["checked"], key) for key, host in self.state["hosts"].items()
+                 if key in self.hosts and not host["windows"] and host["checked"] < now - RECHECK]
+        if stale:
+            return None, min(stale)[1], None
+        pending = next((item for item in self.state["queries"].values()
+                        if item["checked"] < now - RECHECK and item.get("retry_after", 0) <= now), None)
+        return pending, None, None
 
     def step(self, now=None):
         now = time.time() if now is None else now
         with self.lock:
             self._load()
             self.state["requests"] = [stamp for stamp in self.state["requests"] if stamp > now - 86400]
-            # Verify discovered nights promptly. Failed refreshes preserve the old rows.
-            pending, window = self._next_work(now)
-            if pending is None and window is None:
+            pending, key, window = self._next_work(now)
+            if pending is None and key is None:
                 return False
+            if key is not None and window is None:
+                host = self.state["hosts"].setdefault(key, {"checked": 0})
+                host.update(names=host_names(self.hosts[key]), windows=initial_windows())
+                window = host["windows"][0]
             item = pending if pending is not None else window
             self.state["requests"].append(now)
             self._save()  # A restart cannot reset the archive request budget.
@@ -127,7 +169,8 @@ class RecentTargets:
             else:
                 start, end = date.fromisoformat(window["start"]), date.fromisoformat(window["end"])
                 limit = 10000 if (end - start).days == 1 else 1000
-                frames, truncated = self.client.scan(window["instrument"], window["start"], window["end"], limit=limit)
+                frames, truncated = self.client.scan(window["instrument"], window["start"], window["end"],
+                    targets=self.state["hosts"][key]["names"], limit=limit)
                 with self.lock:
                     for frame in frames:
                         if not identity(frame["target"]):
@@ -137,48 +180,70 @@ class RecentTargets:
                         except ValueError:
                             continue
                         self.state["queries"].setdefault(search_key(search), {"query": search, "checked": 0, "runs": []})
-                    window.update(checked=now, done=True, retry_after=0, incomplete=truncated)
-                    if truncated and (end - start).days > 1:
-                        middle = start + (end - start) // 2
-                        keys = {(w["instrument"], w["start"], w["end"]) for w in self.state["windows"]}
-                        for first, last in ((middle, end), (start, middle)):
-                            child = {"instrument": window["instrument"], "start": first.isoformat(), "end": last.isoformat(), "checked": 0}
-                            if (child["instrument"], child["start"], child["end"]) not in keys:
-                                self.state["windows"].append(child)
-                        window["split"] = True
+                    host = self.state["hosts"][key]
+                    if truncated and (end - start).days == 1:
+                        raise ValueError("A Liverpool night exceeds the complete-list limit.")
+                    host["windows"].remove(window)
+                    if truncated:
+                        if frames:
+                            # Isolate a populated night immediately instead of
+                            # repeatedly bisecting years around the same frames.
+                            # Still check both remaining intervals: completeness
+                            # must not depend on the archive's sorting behavior.
+                            night = date.fromisoformat(max(frame["night"] for frame in frames))
+                            after = night + timedelta(days=1)
+                            intervals = [(night, after), (start, night), (after, end)]
+                        else:
+                            middle = start + (end - start) // 2
+                            intervals = [(middle, end), (start, middle)]
+                        host["windows"][:0] = [{"instrument": window["instrument"], "start": a.isoformat(), "end": b.isoformat()}
+                                               for a, b in intervals if a < b]
+                    if not host["windows"]:
+                        host["checked"] = now
             with self.lock:
                 self.state["error"] = None
-        except Exception:
+        except Exception as error:
             logging.getLogger(__name__).exception("Liverpool metadata refresh failed; retaining saved matches")
             with self.lock:
                 item["retry_after"] = now + 3600
-                item["error"] = "Could not refresh Liverpool. Saved observations are still available."
+                item["error"] = str(error) if isinstance(error, ArchiveUnavailable) else "Could not refresh Liverpool. Saved observations are still available."
+                if isinstance(error, ArchiveUnavailable):
+                    self.state["retry_after"] = now + 3600
                 self.state["error"] = item["error"]
         with self.lock:
             self._save()
         return True
 
     def _run(self):
-        try:
-            for _ in range(24):
-                if self.stopping.is_set() or not self.step() or self.stopping.wait(2):
-                    break
-        except Exception:
-            logging.getLogger(__name__).exception("Liverpool metadata index unavailable")
+        while not self.stopping.is_set():
+            try:
+                worked = self.step()
+            except Exception:
+                logging.getLogger(__name__).exception("Liverpool metadata index unavailable")
+                worked = False
+            # Remain resumable without an open browser, including after the
+            # daily request allowance or a temporary archive failure clears.
+            if self.stopping.wait(2 if worked else 60):
+                break
 
     def listing(self, *, background=True):
         with self.lock:
             self._load()
-            work_due = any(item is not None for item in self._next_work(time.time()))
-            if background and work_due and (not self.thread or not self.thread.is_alive()) and not self.stopping.is_set():
+            now = time.time()
+            work_due = any(item is not None for item in self._next_work(now))
+            if background and (not self.thread or not self.thread.is_alive()) and not self.stopping.is_set():
                 self.thread = Thread(target=self._run, daemon=True, name="liverpool-index")
                 self.thread.start()
             runs = {run["id"]: public_run(run) for item in self.state["queries"].values() for run in item["runs"]}
             runs = sorted((r for r in runs.values() if r), key=lambda r: (r["night"], r["start"]), reverse=True)
-            return {"runs": runs, "truncated": False, "updating": bool(self.thread and self.thread.is_alive()),
-                    "catalogue_hosts": len(catalog()[1]), "catalogue_date": catalog()[0]["retrieved"],
-                    "checked_windows": sum(bool(w.get("checked")) for w in self.state["windows"]),
-                    "pending_windows": sum(not w.get("done") for w in self.state["windows"]),
+            recent = sorted(stamp for stamp in self.state["requests"] if stamp > now - 86400)
+            resume = max(recent[-DAILY_REQUESTS] + 86400 if len(recent) >= DAILY_REQUESTS else 0,
+                         self.state.get("retry_after", 0))
+            return {"runs": runs, "truncated": False,
+                    "updating": bool(work_due and self.thread and self.thread.is_alive()),
+                    "catalogue_hosts": len(self.hosts), "catalogue_date": catalog()[0]["retrieved"],
+                    "searched_hosts": sum(bool(host["checked"]) for key, host in self.state["hosts"].items() if key in self.hosts),
+                    "next_search_at": resume if resume > now else None,
                     "unavailable_reason": self.state["error"]}
 
     def close(self):

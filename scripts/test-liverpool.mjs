@@ -23,7 +23,7 @@ function routes({ access = true, sameOrigin = true, active = false, truncated = 
     "@/lib/jobs": { serializeJob: job => job },
     "@/lib/liverpool": { liverpoolQuery },
     "@/lib/worker": { browseLiverpool: async query => { calls.push({ browse: query }); return { runs: [{ ...run, import_error: importError }], truncated }; },
-      browseRecentLiverpool: async () => { calls.push({ recent: true }); return { runs: [{ ...run, host: "WASP-12", host_status: "confirmed" }], truncated: false, updating: true }; },
+      browseRecentLiverpool: async () => { calls.push({ recent: true }); return { runs: [{ ...run, host: "WASP-12", host_status: "confirmed" }], truncated: false, updating: true, searched_hosts: 42, catalogue_hosts: 8717, catalogue_date: "2026-10-29", next_search_at: null }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerFailure) throw new Response("Liverpool unavailable", { status: 502 }); } },
     "@/lib/archive-flags": { archiveDatasetKey, flagArchiveDataset: async (owner, dataset, bad) => calls.push({ flag: { owner, dataset, bad } }), rememberArchiveImport: async (owner, id, run) => calls.push({ receipt: { owner, id, run } }),
       badArchiveDatasets: async owner => { calls.push({ flags: owner }); return new Set(); }, isBadArchiveDataset: () => false },
@@ -115,6 +115,9 @@ test("Cached Liverpool listing loads without a target, retains exact import quer
   assert.equal(result.body.runs[0].files, undefined);
   assert.equal(result.body.runs[0].science_files, undefined);
   assert.equal(r.calls.some(c => c.recent), true);
+  assert.equal(result.body.searched_hosts, 42);
+  assert.equal(result.body.catalogue_hosts, 8717);
+  assert.equal(result.body.catalogue_date, "2026-10-29");
   assert.equal(r.calls.some(c => c.browse || c.worker || c.observer || c.history), false);
 });
 

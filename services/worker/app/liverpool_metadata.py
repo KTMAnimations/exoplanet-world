@@ -19,13 +19,16 @@ RISE_FILTER_SOURCE = "https://www.schott.com/en-se/products/optical-filter-glass
 RISE_KG5_BOUNDS = (514.979, 691.048)
 # FWHM crossings, linearly interpolated from the observatory's measured filter
 # transmission, in nm. These are explicit EXOTIC custom bounds, never aliases
-# to generic Sloan/Johnson bands. SDSS-Z is open-ended in the published curve;
-# it requires a detector response before an upper bound can be defined.
+# to generic Sloan/Johnson bands. For long-pass SDSS-Z, multiply the measured
+# filter, CCD QE and cryostat window from LT Technical Note 1's data table.
+# Its detector defines the red cutoff; preserve the other six existing bands.
+IOO_RESPONSE_SOURCE = "https://doi.org/10.6084/m9.figshare.4659466.v1"
 FILTERS = {
     "SDSS-U": (313.795, 381.876, "bf766fa4cff9a1ba7e73847923f965e4b598ca726b132d33c3ee13aa44dd51a5"),
     "SDSS-G": (402.818, 552.669, "efaba5109fadf9c4d87d9cdeeb5d4edcf9f096140af53704661abd6f64717c75"),
     "SDSS-R": (552.946, 682.800, "e7a08e7f07a4279be5b96c27f5aba7444899aff4942547648ce894cb28d1af51"),
     "SDSS-I": (695.694, 834.847, "bc8a58ef080a94c77c71a29694fcc6aa57577107431562c26bb7bb2b116697a9"),
+    "SDSS-Z": (834.707, 938.448, "763ad5968373ad767ee1368cbd1db7ff529aef48023fad9df31bcdfd17f07f10"),
     "BESSELL-B": (385.170, 480.406, "42ee23ac7bc8895cd6d10d2f7e956bec948d05d3b863e233e51b3bdd0bc3bb7a"),
     "BESSELL-V": (490.498, 577.064, "5a9c84ab8759f72878b0fe084d0ae5a7db1b48817581b9a117da02a94eee6749"),
 }
@@ -37,9 +40,9 @@ KEYS = ("ORIGIN", "TELESCOP", "INSTRUME", "DETECTOR", "DATE-OBS", "EXPTIME", "RE
 
 def rise_filter_error(band, night):
     if "2017-07-26" <= night < "2020-01-14":
-        return "RISE I+Z response is not verified yet."
+        return "RISE IR720 (I+Z) needs a measured response curve."
     if night >= "2020-01-14":
-        return "RISE's newer filter needs its FITS label confirmed."
+        return "RISE filter documentation conflicts with its FITS label."
     if not "2008-03-01" <= night < "2017-07-26" or band.strip().lower() != "og515+kg5":
         return "This RISE filter and date do not match the verified configuration."
     return None
@@ -77,8 +80,9 @@ def filter_profile(header):
     lower, upper, checksum = FILTERS[band]
     filename = band if band.startswith("SDSS") else band.replace("BESSELL", "Bessell")
     return {"name": "Liverpool IO:O " + filename, "bounds_nm": [lower, upper],
-            "source": SOURCE + "IOO_" + filename + ".txt", "sha256": checksum,
-            "basis": "FWHM of Liverpool's measured filter transmission"}
+            "source": IOO_RESPONSE_SOURCE if band == "SDSS-Z" else SOURCE + "IOO_" + filename + ".txt", "sha256": checksum,
+            "basis": "FWHM of Liverpool's SDSS-Z transmission × CCD QE × cryostat window" if band == "SDSS-Z"
+            else "FWHM of Liverpool's measured filter transmission"}
 
 
 def number(header, key, low, high):
