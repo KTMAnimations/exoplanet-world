@@ -13,7 +13,7 @@ export type ArchiveRun = {
   darks: number;
   science_files?: string[];
   badData?: boolean;
-  provider?: "microobservatory" | "lco";
+  provider?: "microobservatory" | "lco" | "liverpool";
   dataset_scope?: string;
   request_ids?: string[];
   calibrated?: boolean;

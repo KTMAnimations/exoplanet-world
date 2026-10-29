@@ -1,4 +1,4 @@
-"""Keep verified originals across retries; publish only a complete LCO dataset."""
+"""Keep verified originals across retries; publish only a complete archive dataset."""
 import hashlib
 import json
 import os
@@ -11,47 +11,52 @@ from .storage import require_space
 from .file_integrity_receipts import VerifiedInputs, identity
 
 
-def regular_file(path):
+def regular_file(path, label="LCO"):
     if path.is_symlink() or path.exists() and not path.is_file():
-        raise ValueError("Invalid saved LCO download. Start a new import.")
+        raise ValueError(f"Invalid saved {label} download. Start a new import.")
 
 
 class DownloadCache:
-    def __init__(self, root: Path, manifest: dict):
+    def __init__(self, root: Path, manifest: dict, *, provider="lco"):
+        if provider not in {"lco", "liverpool"}:
+            raise ValueError("Unsupported archive provider")
+        self.provider = provider
+        label = self.label = "LCO" if provider == "lco" else "Liverpool"
         identity = manifest["id"]
         if not re.fullmatch(r"[a-f0-9]{64}", identity):
-            raise ValueError("Invalid LCO sequence identity.")
+            raise ValueError("Invalid archive sequence identity.")
         self.root = root
-        self.staging = root / (".lco-downloading-" + identity)
+        self.staging = root / (f".{provider}-downloading-" + identity)
         self.science = self.staging / "science"
-        self.checksums = root / (".lco-checksums-" + identity)
+        self.checksums = root / (f".{provider}-checksums-" + identity)
         self.names = {frame["filename"] for frame in manifest["files"]}
         if len(self.names) != len(manifest["files"]):
-            raise ValueError("This LCO sequence contains duplicate filenames.")
+            raise ValueError("This archive sequence contains duplicate filenames.")
         self.verified = {}
         self.lock = Lock()
-        if any(not re.fullmatch(r"[a-z0-9]+-[a-z0-9]+-\d{8}-\d+-e91\.fits\.fz", name, re.I) for name in self.names):
-            raise ValueError("Invalid LCO frame filename.")
+        pattern = r"[a-z0-9]+-[a-z0-9]+-\d{8}-\d+-e91\.fits\.fz" if provider == "lco" else r"[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits\.gz"
+        if any(not re.fullmatch(pattern, name, re.I) for name in self.names):
+            raise ValueError("Invalid archive frame filename.")
         for path in (self.staging, self.science, self.checksums):
             if path.is_symlink() or path.exists() and not path.is_dir():
-                raise ValueError("Invalid saved LCO download. Start a new import.")
+                raise ValueError(f"Invalid saved {label} download. Start a new import.")
             path.mkdir(exist_ok=True)
-        if any(path.name not in {"science", "lco-provenance.json"} for path in self.staging.iterdir()):
-            raise ValueError("Saved LCO downloads contain unexpected files.")
+        if any(path.name not in {"science", f"{provider}-provenance.json"} for path in self.staging.iterdir()):
+            raise ValueError("Saved archive downloads contain unexpected files.")
         self.written_bytes = 0
         for path in self.science.iterdir():
-            regular_file(path)
+            regular_file(path, self.label)
             if path.name not in self.names:
-                raise ValueError("Saved LCO downloads differ from the selected sequence.")
+                raise ValueError("Saved archive downloads differ from the selected sequence.")
             self.written_bytes += path.stat().st_size
 
     def paths(self, frame):
         name = frame["filename"]
         if name not in self.names:
-            raise ValueError("Unexpected LCO frame.")
+            raise ValueError("Unexpected archive frame.")
         image, checksum = self.science / name, self.checksums / (name + ".sha256")
-        regular_file(image)
-        regular_file(checksum)
+        regular_file(image, self.label)
+        regular_file(checksum, self.label)
         return image, checksum
 
     def read_verified(self, frame, limit):
@@ -84,7 +89,7 @@ class DownloadCache:
         require_space(self.root, len(data))
         previous = image.stat().st_size if image.exists() else 0
         temporary = self.checksums / (frame["filename"] + ".part")
-        regular_file(temporary)
+        regular_file(temporary, self.label)
         # The importer computed this digest from these exact downloaded bytes.
         # Retain the descriptor through publication so its receipt identifies
         # the completed private write, including the rename's change time.
@@ -94,7 +99,7 @@ class DownloadCache:
             temporary.replace(image)
             info = os.fstat(output.fileno())
             if info.st_size != len(data):
-                raise OSError('The complete LCO image could not be written')
+                raise OSError('The complete archive image could not be written')
             with self.lock:
                 self.verified[frame['filename']] = (identity(info), digest)
         temporary.write_text(digest, encoding="ascii")
@@ -103,11 +108,11 @@ class DownloadCache:
 
     def publish(self, manifest):
         if {path.name for path in self.science.iterdir()} != self.names:
-            raise ValueError("The complete LCO sequence has not been downloaded.")
-        metadata = self.staging / "lco-provenance.json"
+            raise ValueError("The complete archive sequence has not been downloaded.")
+        metadata = self.staging / f"{self.provider}-provenance.json"
         temporary = self.checksums / "manifest.part"
-        regular_file(metadata)
-        regular_file(temporary)
+        regular_file(metadata, self.label)
+        regular_file(temporary, self.label)
         temporary.write_text(json.dumps(manifest, indent=2))
         temporary.replace(metadata)
         self.staging.replace(self.root / "dataset")

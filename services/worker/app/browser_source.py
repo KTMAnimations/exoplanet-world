@@ -20,7 +20,7 @@ def source_inputs(root: Path, data: Path):
     dataset = root / "dataset"
     if dataset.is_symlink():
         raise ValueError("An observation input has an unsafe path.")
-    files = [path for path in sorted(dataset.rglob("*")) if path.is_file() and path.suffix.lower() in {".fits", ".fit", ".fts", ".fz", ".json"}]
+    files = [path for path in sorted(dataset.rglob("*")) if path.is_file() and (path.suffix.lower() in {".fits", ".fit", ".fts", ".fz", ".json"} or path.name.lower().endswith((".fits.gz", ".fit.gz", ".fts.gz")))]
     if not files:
         raise SourceUnavailableError("Original inputs are unavailable. Choose the original file again.")
     for path in files:

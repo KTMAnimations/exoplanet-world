@@ -129,10 +129,11 @@ def calibration_inventory(dataset: Path, reference: dict | None = None, *, sessi
         files = session.files
     else:
         from .lco_archive import native_dataset
-        # The private importer has verified these BANZAI science-only datasets.
+        from .liverpool_inputs import native_dataset as liverpool_dataset
+        # The archive importers have verified these calibrated science datasets.
         # Raw previews need the same fast inventory as calibrated previews; do
         # not reopen every science header to search for raw darks/flats.
-        files = [] if native_dataset(dataset) else sorted(dataset.rglob("*"))
+        files = [] if native_dataset(dataset) or liverpool_dataset(dataset) else sorted(dataset.rglob("*"))
     for file in files:
         if not file.is_file() or not file.name.lower().endswith((*FITS_SUFFIXES, ".fits.fz")):
             continue
@@ -183,9 +184,10 @@ class CalibrationSession:
     def __init__(self, dataset: Path):
         self.dataset = dataset
         from .lco_archive import native_dataset
-        # Native imports contain only verified BANZAI science images. Scanning
+        from .liverpool_inputs import native_dataset as liverpool_dataset
+        # Native imports contain only verified calibrated science images. Scanning
         # all science headers for darks/flats on every preview is unnecessary.
-        self.files = [] if native_dataset(dataset) else [file for file in sorted(dataset.rglob("*")) if file.is_file()
+        self.files = [] if native_dataset(dataset) or liverpool_dataset(dataset) else [file for file in sorted(dataset.rglob("*")) if file.is_file()
                       and file.name.lower().endswith((*FITS_SUFFIXES, ".fits.fz")) and _kind(file, dataset)[0]]
         self.header = lru_cache(maxsize=1024)(_image_header)
         self.read = lru_cache(maxsize=4)(read_image)
@@ -237,6 +239,13 @@ def _calibrate(session: CalibrationSession, data, header, inventory):
 
 def _calibrate_stored(session: CalibrationSession, data, header, inventory, images):
     import ccdproc
+    from .liverpool_metadata import is_liverpool, validate_header
+    if is_liverpool(header):
+        validate_header(header)
+        inventory.update(applied=[], existing_calibration=True, existing_steps=["bias", "trim", "flat"],
+                         full_calibration=False, resampled=False, smoothed=False)
+        inventory["warnings"] = ["Liverpool pipeline calibration preserved."]
+        return data, inventory, {}
     if str(header.get("ORIGIN", "")).upper() == "LCOGT" and header.get("RLEVEL") == 91:
         from .lco_pixels import banzai_pixels
         with fits.open(session.dataset / inventory["reference_file"], memmap=False) as hdus:

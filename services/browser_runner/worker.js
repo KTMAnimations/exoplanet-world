@@ -168,24 +168,26 @@ async function execute(message) {
       // Outputs, review choices and settings remain on the disk-backed filesystem.
       if (!diskStore) throw new Error('Saved browser results need local disk storage. Reload this observation.');
     } else if (message.directory) {
-      if (!diskStore || message.directory.kind !== 'lco-directory' || message.directory.version !== 1
+      if (!diskStore || !['lco-directory', 'liverpool-directory'].includes(message.directory.kind) || message.directory.version !== 1
         || !Array.isArray(message.directoryFiles) || !message.directoryFiles.length
         || message.directoryFiles.length !== message.directory.files?.length || message.directoryFiles.length > 10000) {
         throw new Error('Invalid disk-backed original sequence');
       }
+      const provider = message.directory.kind === 'liverpool-directory' ? 'liverpool' : 'lco';
+      const framePattern = provider === 'lco' ? /^science\/[A-Za-z0-9-]+-e91\.fits\.fz$/i : /^science\/[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits\.gz$/;
       const fs = python.FS;
       fs.mkdirTree(`${root}/dataset/science`);
       try { fs.unmount(`${root}/dataset/science`); } catch { /* First mount. */ }
       const blobs = message.directory.files.map((frame, index) => {
-        if (!/^science\/[A-Za-z0-9-]+-e91\.fits\.fz$/i.test(frame.path)
+        if (!framePattern.test(frame.path)
           || !(message.directoryFiles[index] instanceof Blob) || message.directoryFiles[index].size !== frame.bytes) {
           throw new Error('An original frame is unavailable. Download the observation again.');
         }
         return { name: frame.path.slice(8), data: message.directoryFiles[index] };
       });
       fs.mount(fs.filesystems.WORKERFS, { blobs }, `${root}/dataset/science`);
-      fs.writeFile(`${root}/lco-source.json`, message.directory.manifest_json);
-      fs.writeFile(`${root}/dataset/lco-provenance.json`, message.directory.provenance_json);
+      fs.writeFile(`${root}/${provider}-source.json`, message.directory.manifest_json);
+      fs.writeFile(`${root}/dataset/${provider}-provenance.json`, message.directory.provenance_json);
     } else {
       await mountFileSource(message, root);
     }

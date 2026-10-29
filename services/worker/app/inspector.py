@@ -135,7 +135,8 @@ def _science_files(root: Path) -> list[Path]:
 def _calibration_files(root: Path, cancelled: Event | None = None) -> dict[str, list[Path]]:
     files = {kind: [] for kind in CALIBRATION_FOLDERS}
     from .lco_archive import native_dataset
-    if native_dataset(root):
+    from .liverpool_inputs import native_dataset as liverpool_dataset
+    if native_dataset(root) or liverpool_dataset(root):
         return files
     for candidate in sorted(root.rglob("*")):
         check_cancelled(cancelled)
@@ -259,11 +260,12 @@ def prepare_observation(
 ) -> ObservationMetadata:
     check_cancelled(cancelled)
     from .lco_archive import directory_members, is_lco_archive
-    native = is_lco_archive(archive, dataset)
+    from .liverpool_inputs import directory_members as liverpool_members, native_dataset as liverpool_dataset
+    native = is_lco_archive(archive, dataset) or liverpool_dataset(dataset)
     def verified(completed, total):
         if inspection_progress:
             inspection_progress(.4 * (completed / total), f"Verifying imported FITS {completed} of {total}")
-    if not directory_members(archive, dataset, cancelled, progress=verified):
+    if not directory_members(archive, dataset, cancelled, progress=verified) and not liverpool_members(archive, dataset, cancelled, progress=verified):
         _safe_extract(archive, dataset, cancelled, progress=lambda completed, total:
                       inspection_progress(.4 * completed / total, f"Extracting files {completed} of {total}")
                       if inspection_progress else None)
@@ -300,7 +302,7 @@ def prepare_observation(
                            # Full-frame LCO pixel checks run once in background
                            # review, with counts, rather than blocking import or
                            # repeating the whole scan before EXOTIC can start.
-                           "warning": None if is_banzai(header) else frame_warning(image),
+                           "warning": None if native or is_banzai(header) else frame_warning(image),
                            **({"bayer_pattern": pattern} if pattern else {})})
         except (OSError, ValueError, KeyError) as exc:
             reason = str(exc)
@@ -329,8 +331,16 @@ def prepare_observation(
              "filter": filter_name, "width": readable["width"], "height": readable["height"]}
     from .observing_setup import lco_metadata
     setup.update(lco_metadata(header))
+    from .liverpool_metadata import metadata as liverpool_metadata
+    setup.update(liverpool_metadata(header))
     from .lco_equipment import equipment_readiness
     submission_setup = equipment_readiness(setup)
+    if setup.get("instrument") == "liverpool":
+        from .liverpool_metadata import equipment_from_metadata
+        try:
+            submission_setup = {"status": "automatic", "camera": equipment_from_metadata(setup)["camera"]}
+        except ValueError as error:
+            submission_setup = {"status": "manual", "message": str(error)}
     (output.parent / "observing-setup.json").write_text(json.dumps(setup, indent=2), encoding="utf-8")
     (output.parent / "observation-review.json").write_text(
         json.dumps({"frames": frames, "frame_checks_version": FRAME_CHECKS_VERSION, "color_review_version": 1,
@@ -355,6 +365,10 @@ def prepare_observation(
         calibration_files = validate_calibration_inputs(dataset, included, cancelled, skipped=skipped_calibrations)
         calibration_report = {"counts": {kind: len(files) for kind, files in calibration_files.items()}, "skipped": skipped_calibrations}
         reference = headers[selection.reference_frame]
+        from .liverpool_metadata import is_liverpool, validate_selection as validate_liverpool
+        for frame in included:
+            if is_liverpool(headers[frame["path"]]):
+                validate_liverpool(headers[frame["path"]], selection)
         from .color_camera import bayer_pattern
         patterns = {bayer_pattern(headers[frame["path"]]) for frame in included}
         if len(patterns) != 1:
@@ -461,6 +475,11 @@ def prepare_observation(
             if selection.planetary_parameter_sources:
                 initialization["exoplanet_world_parameter_sources"] = selection.model_dump(mode="json", exclude_none=True)["planetary_parameter_sources"]
                 initialization["user_info"]["Observing Notes"] += " Public catalog sources are retained in the initialization JSON."
+        if is_liverpool(reference):
+            initialization["user_info"]["Observing Notes"] += (
+                f" Public Liverpool Telescope archive; pipeline calibration preserved. Proposal {reference.get('PROPID', 'unknown')};"
+                f" {reference.get('INSTRUME')}; original filters {reference.get('FILTER1')}/{reference.get('FILTER2')}/{reference.get('FILTER3')}."
+            )
         if str(reference.get("ORIGIN", "")).upper() == "LCOGT":
             initialization["user_info"]["Observing Notes"] += (
                 f" Public LCO archival data; BANZAI calibration preserved. Proposal {reference.get('PROPID', 'not recorded')};"

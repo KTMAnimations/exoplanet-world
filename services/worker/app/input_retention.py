@@ -13,7 +13,7 @@ from .storage import JOB_ID, tree_size
 
 IDLE_SECONDS = 86400
 MARKER = "input-retention.json"
-MANIFESTS = ("lco-source.json", "microobservatory-source.json")
+MANIFESTS = ("lco-source.json", "microobservatory-source.json", "liverpool-source.json")
 DIRECTORIES = ("dataset", "science-input", "calibration-input", "preview-calibration")
 
 
@@ -94,17 +94,17 @@ def expire(root, *, now=None):
             refresh_lco_setup(root)  # Preserve verified hardware for later submission.
         write(root / "input-restore-setup.json", json.loads(setup.read_text()))
     provenance = root / "input-provenance.json"
-    for name in ("lco-provenance.json", "microobservatory-provenance.json"):
+    for name in ("lco-provenance.json", "microobservatory-provenance.json", "liverpool-provenance.json"):
         original = root / "dataset" / name
         if not saved.get("expired_at") and original.is_file() and not original.is_symlink():
             write(provenance, json.loads(original.read_text()))
     saved.update(version=1, last_used_at=used, expired_at=saved.get("expired_at", now))
     write(root / MARKER, saved)  # Recovery is visible even after interrupted deletion.
     removed = 0
-    for directory in [*(root / name for name in DIRECTORIES), *root.glob(".lco-downloading-*"), *root.glob(".lco-checksums-*")]:
+    for directory in [*(root / name for name in DIRECTORIES), *root.glob(".lco-downloading-*"), *root.glob(".lco-checksums-*"), *root.glob(".liverpool-downloading-*"), *root.glob(".liverpool-checksums-*")]:
         if directory.is_symlink() or not directory.is_dir():
             continue
-        if directory.name.startswith(".lco-") and not re.fullmatch(r"\.lco-(?:downloading|checksums)-(?:[a-f0-9]{64}|[a-z0-9_]{8})", directory.name):
+        if directory.name.startswith((".lco-", ".liverpool-")) and not re.fullmatch(r"\.(?:lco|liverpool)-(?:downloading|checksums)-(?:[a-f0-9]{64}|[a-z0-9_]{8})", directory.name):
             continue
         removed += tree_size(directory)
         shutil.rmtree(directory)

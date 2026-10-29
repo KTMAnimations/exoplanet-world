@@ -1,0 +1,90 @@
+import { randomUUID } from "node:crypto";
+import { NextResponse } from "next/server";
+import { requireDiscovery, discoveryBody } from "@/lib/discovery-access";
+import { assertSameOrigin } from "@/lib/session";
+import { query } from "@/lib/db";
+import { serializeJob, type JobRow } from "@/lib/jobs";
+import { liverpoolQuery } from "@/lib/liverpool";
+import { browseLiverpool, createWorkerJob } from "@/lib/worker";
+import { archiveDatasetKey, flagArchiveDataset, rememberArchiveImport, badArchiveDatasets, isBadArchiveDataset } from "@/lib/archive-flags";
+import { aavsoObservations } from "@/lib/aavso-observations";
+import { archiveImportHistory } from "@/lib/observation-history";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+const headers = { "Cache-Control": "private, no-store" };
+
+async function failure(error: unknown, fallback: string) {
+  if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status, headers });
+  if (error instanceof SyntaxError) return NextResponse.json({ error: "Invalid Liverpool request." }, { status: 422, headers });
+  console.error(fallback, error);
+  return NextResponse.json({ error: fallback }, { status: 502, headers });
+}
+
+export async function GET(request: Request) {
+  try {
+    const user = await requireDiscovery("Liverpool");
+    const search = liverpoolQuery(Object.fromEntries(new URL(request.url).searchParams));
+    const [listing, history, bad, submissions] = await Promise.all([browseLiverpool(search), archiveImportHistory(user.id), badArchiveDatasets(user.id),
+      aavsoObservations(user.observerCode).catch(() => null)]);
+    return NextResponse.json({ ...listing, runs: listing.runs.map(run => {
+      const { files: _files, science_files: _names, ...visible } = run;
+      void _files; void _names;
+      const owned = history.get(archiveDatasetKey(run)) ?? [];
+      const receipts = new Set(owned.map(item => item.receiptId).filter(Boolean));
+      return { ...visible, history: owned, submissions: submissions?.filter(item => receipts.has(item.id)) ?? [], badData: isBadArchiveDataset(run, bad) };
+    }) }, { headers });
+  } catch (error) { return failure(error, "Could not search Liverpool. Try again."); }
+}
+
+export async function POST(request: Request) {
+  try {
+    assertSameOrigin(request);
+    const user = await requireDiscovery("Liverpool");
+    const body = await discoveryBody(request, 1024);
+    const search = liverpoolQuery(body?.query);
+    if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId))
+      throw new Response("Choose a Liverpool sequence from the results.", { status: 422 });
+    const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 1", [user.id]);
+    if (active.rows.length) throw new Response("Wait for your current import to finish.", { status: 409 });
+    const listing = await browseLiverpool(search);
+    const run = listing.runs.find(item => item.id === body.runId);
+    if (!run) throw new Response("This Liverpool sequence changed. Search again.", { status: 409 });
+    if (listing.truncated || run.import_error) throw new Response(run.import_error || "The complete sequence could not be verified.", { status: 422 });
+    if (isBadArchiveDataset(run, await badArchiveDatasets(user.id))) throw new Response("You marked this dataset as bad. Undo its flag before importing.", { status: 409 });
+    const history = await archiveImportHistory(user.id);
+    if (history.get(archiveDatasetKey(run))?.length && body.confirmImport !== true)
+      return NextResponse.json({ confirmationRequired: true }, { status: 409, headers });
+    const id = randomUUID();
+    await query(`INSERT INTO jobs (id, user_id, source_name, state, progress, message, target, telescope, frame_count)
+      VALUES ($1, $2, $3, 'queued', 1, 'Queued for Liverpool import', $4, $5, $6)`,
+    [id, user.id, `Liverpool-${run.target}-${run.night}.zip`, run.target, run.telescope, run.frames]);
+    try {
+      await rememberArchiveImport(user.id, id, run);
+      await createWorkerJob({ jobId: id, archivePath: `${id}/input.zip`, observerCode: user.observerCode,
+        inspectOnly: true, liverpoolRun: run.id, liverpoolQuery: search });
+    } catch (error) {
+      const message = error instanceof Response ? await error.text() : "Could not start the Liverpool import. Try again.";
+      await query("UPDATE jobs SET state = 'failed', error = $2, message = 'Import could not start' WHERE id = $1", [id, message]);
+      throw new Response(message, { status: 502 });
+    }
+    const saved = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
+    return NextResponse.json({ job: serializeJob(saved.rows[0]) }, { status: 202, headers });
+  } catch (error) { return failure(error, "Could not import this Liverpool sequence. Try again."); }
+}
+
+export async function PUT(request: Request) {
+  try {
+    assertSameOrigin(request);
+    const user = await requireDiscovery("Liverpool");
+    const body = await discoveryBody(request, 1024);
+    const search = liverpoolQuery(body?.query);
+    if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId) || typeof body?.bad !== "boolean")
+      throw new Response("Choose a Liverpool dataset to flag.", { status: 422 });
+    const listing = await browseLiverpool(search);
+    const run = listing.runs.find(item => item.id === body.runId);
+    if (!run) throw new Response("This Liverpool sequence changed. Search again.", { status: 409 });
+    await flagArchiveDataset(user.id, run, body.bad);
+    return NextResponse.json({ badData: body.bad }, { headers });
+  } catch (error) { return failure(error, "Could not save your flag. Try again."); }
+}

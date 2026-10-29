@@ -141,11 +141,20 @@ class ReductionRequest(BaseModel):
     microobservatory_run: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     lco_run: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     lco_query: dict[str, str] | None = None
+    liverpool_run: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    liverpool_query: dict[str, str] | None = None
     selection: ReductionSelection | None = None
     refit: dict | None = None
 
     @model_validator(mode="after")
     def archive_source(self):
+        if self.liverpool_run:
+            if self.lco_run or self.microobservatory_run or not self.inspect_only or not self.liverpool_query or set(self.liverpool_query) != {"target", "night", "instrument"}:
+                raise ValueError("Choose one archive source and review it before reduction")
+            from .liverpool import query
+            self.liverpool_query = query(**self.liverpool_query)
+        elif self.liverpool_query is not None:
+            raise ValueError("Select a Liverpool sequence before importing")
         if self.lco_run:
             if (self.microobservatory_run or not self.inspect_only or not self.lco_query
                     or not {"target", "start", "end"} <= set(self.lco_query)

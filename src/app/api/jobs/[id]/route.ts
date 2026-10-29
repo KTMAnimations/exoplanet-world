@@ -55,7 +55,7 @@ export async function DELETE(request: Request, context: Context) {
     const job = existing.rows[0];
     if (!job) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
     const markBadData = new URL(request.url).searchParams.get("badData") === "true";
-    if (markBadData && !/^(MicroObservatory|LCO)-/.test(job.source_name ?? "")) {
+    if (markBadData && !/^(MicroObservatory|LCO|Liverpool)-/.test(job.source_name ?? "")) {
       return NextResponse.json({ error: "Only archive imports can be marked as bad here." }, { status: 422 });
     }
     if (job.state === "deleting") return NextResponse.json({ error: "This run is already being deleted." }, { status: 409 });

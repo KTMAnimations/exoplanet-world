@@ -420,6 +420,10 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
                     if request.verify_only:
                         return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="No AAVSO record confirmed. Check again later; this upload has not been retried.")
                     observing_setup = setup_for_job(work_root, request.job_id)
+                    if observing_setup.get("instrument") == "liverpool":
+                        from .liverpool_setup import validate_report as validate_liverpool_report
+                        metadata = json.loads((work_root / str(request.job_id) / "observing-setup.json").read_text())
+                        validate_liverpool_report(metadata, report)
                     if observing_setup.get("instrument") == "lco":
                         from .lco_setup import validate_report
                         metadata = json.loads((work_root / str(request.job_id) / "observing-setup.json").read_text())

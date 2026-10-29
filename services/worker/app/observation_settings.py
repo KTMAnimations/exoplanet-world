@@ -6,7 +6,7 @@ from .image_scale import image_scale
 
 NASA_PARAMETERS = "https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/how-to-submit-your-data/"
 EXOTIC_FILTERS = "https://github.com/rzellem/EXOTIC/blob/main/exotic/api/filters.py"
-SETTINGS_VERSION = 6
+SETTINGS_VERSION = 7
 
 
 def settings_from_header(header):
@@ -102,4 +102,16 @@ def settings_from_header(header):
             assign("filter_name", "MObs CV", "assumed", f"FITS {key}: {value}; mapped to EXOTIC MObs CV", EXOTIC_FILTERS)
         else:
             assign("filter_name", str(value), "header", f"FITS {key}")
+    from .liverpool_metadata import is_liverpool, filter_profile, SITE_SOURCE
+    if is_liverpool(header):
+        for name, value in (("latitude", 28.7624), ("longitude", -17.8792), ("elevation", 2363)):
+            assign(name, value, "assumed", "Liverpool Telescope WGS84 site; confirm for this dataset", SITE_SOURCE)
+        profile = filter_profile(header)
+        if profile:
+            assign("filter_name", profile["name"], "header", "FITS FILTER1; both neutral-density slides clear", profile["source"])
+            for name, bound in zip(("filter_min_nm", "filter_max_nm"), profile["bounds_nm"]):
+                assign(name, bound, "assumed", profile["basis"] + "; confirm for this dataset", profile["source"])
+        else:
+            assign("filter_name", str(header.get("FILTER1", "")), "missing", "This Liverpool filter configuration is not verified yet")
+        return settings, sources, "liverpool"
     return settings, sources, "micro" if micro else "table" if luke else None

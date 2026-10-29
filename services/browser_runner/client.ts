@@ -684,7 +684,7 @@ export class BrowserWorkspace {
       let refreshed: LocalDirectory | undefined;
       if (directory && !usingCachedOriginal && response.headers.get('content-type')?.includes('application/json')) {
         const descriptor = await readApiResponse<LocalDirectoryDescriptor>(response, 'Could not verify the restored original sequence');
-        if (descriptor.version !== 1 || descriptor.kind !== 'lco-directory' || descriptor.source_size !== saved.sourceSize
+        if (descriptor.version !== 1 || !['lco-directory', 'liverpool-directory'].includes(descriptor.kind) || descriptor.source_size !== saved.sourceSize
           || !/^[a-f0-9]{64}$/.test(descriptor.source_sha256) || !Array.isArray(descriptor.files)
           || descriptor.files.length !== directory.descriptor.files.length || descriptor.files.some((frame, index) => {
             const old = directory.descriptor.files[index];
@@ -733,7 +733,7 @@ export class BrowserWorkspace {
     catch (error) { await response.body?.cancel(); throw error; }
     if (directoryTransfer) {
       const descriptor = await readApiResponse<LocalDirectoryDescriptor>(response, "Could not transfer the original frame manifest");
-      if (descriptor.version !== 1 || descriptor.kind !== "lco-directory" || descriptor.source_size !== size
+      if (descriptor.version !== 1 || !["lco-directory", "liverpool-directory"].includes(descriptor.kind) || descriptor.source_size !== size
         || !/^[a-f0-9]{64}$/.test(descriptor.source_sha256) || !Array.isArray(descriptor.files)
         || !descriptor.files.length || descriptor.files.length > 10_000) throw new Error("Invalid original frame manifest");
       if (previousDirectory && (descriptor.files.length !== previousDirectory.descriptor.files.length || descriptor.files.some((frame, index) => {

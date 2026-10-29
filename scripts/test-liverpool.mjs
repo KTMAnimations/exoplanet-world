@@ -1,0 +1,104 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import ts from "typescript";
+import { liverpoolQuery } from "../src/lib/liverpool.ts";
+import { archiveDatasetKey } from "../src/lib/archive-flags.ts";
+
+const search = { target: "WASP-12", night: "2019-01-25", instrument: "IO:O" };
+const run = { id: "a".repeat(64), provider: "liverpool", target: "WASP-12", night: search.night,
+  telescope: "Liverpool Telescope", site: "ORM", camera: "IO:O", filter: "clear,sdss-i", exposure: 40,
+  dataset_scope: "PL19A22:44", frames: 286, files: [{ url: "private transport" }], science_files: ["original.fits.gz"] };
+
+function routes({ access = true, sameOrigin = true, active = false, truncated = false, importError = null,
+  history = [], submissions = [], workerFailure = false } = {}) {
+  const calls = [];
+  const mocks = {
+    "node:crypto": { randomUUID: () => "new-job" },
+    "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
+    "@/lib/discovery-access": { discoveryBody: async request => request.json(), requireDiscovery: async label => { calls.push({ gate: label }); if (!access) throw new Response("Coming soon", { status: 403 }); return { id: "owner", observerCode: "TEST" }; } },
+    "@/lib/session": { assertSameOrigin: () => { if (!sameOrigin) throw new Response("Wrong origin", { status: 403 }); } },
+    "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "active" }] : [] : [{ id: "new-job" }] }; } },
+    "@/lib/jobs": { serializeJob: job => job },
+    "@/lib/liverpool": { liverpoolQuery },
+    "@/lib/worker": { browseLiverpool: async query => { calls.push({ browse: query }); return { runs: [{ ...run, import_error: importError }], truncated }; },
+      createWorkerJob: async input => { calls.push({ worker: input }); if (workerFailure) throw new Response("Liverpool unavailable", { status: 502 }); } },
+    "@/lib/archive-flags": { archiveDatasetKey, flagArchiveDataset: async (owner, dataset, bad) => calls.push({ flag: { owner, dataset, bad } }), rememberArchiveImport: async (owner, id, run) => calls.push({ receipt: { owner, id, run } }),
+      badArchiveDatasets: async owner => { calls.push({ flags: owner }); return new Set(); }, isBadArchiveDataset: () => false },
+    "@/lib/observation-history": { archiveImportHistory: async owner => { calls.push({ history: owner }); return new Map([[archiveDatasetKey(run), history]]); } },
+    "@/lib/aavso-observations": { aavsoObservations: async code => { calls.push({ observer: code }); return submissions; } },
+  };
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/app/api/liverpool/route.ts", import.meta.url), "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports, require: key => mocks[key], Response, URL, Set, console });
+  return { calls, flag: body => exports.PUT(new Request("https://example.test/api/liverpool", { method: "PUT", body: JSON.stringify(body) })), get: () => exports.GET(new Request("https://example.test/api/liverpool?" + new URLSearchParams(search))),
+    post: (body = { runId: run.id, query: search }) => exports.POST(new Request("https://example.test/api/liverpool", { method: "POST", body: JSON.stringify(body) })) };
+}
+
+test("Liverpool query only accepts explicit supported instruments and a real night", () => {
+  assert.deepEqual(liverpoolQuery(search), search);
+  for (const change of [{ target: "../secret" }, { target: "" }, { night: "2026-02-30" }, { night: "1999-01-01" }, { instrument: "SPRAT" }, { instrument: undefined }])
+    assert.throws(() => liverpoolQuery({ ...search, ...change }));
+});
+
+test("Liverpool access wall protects both search and import before archive or account I/O", async () => {
+  const r = routes({ access: false });
+  assert.equal((await r.get()).status, 403);
+  assert.equal((await r.post()).status, 403);
+  assert.deepEqual(r.calls, [{ gate: "Liverpool" }, { gate: "Liverpool" }]);
+  const crossOrigin = routes({ sameOrigin: false });
+  assert.equal((await crossOrigin.post()).status, 403);
+  assert.deepEqual(crossOrigin.calls, []);
+});
+
+test("Liverpool history is account-specific and submissions require that exact dataset receipt", async () => {
+  const r = routes({ history: [{ id: "mine", receiptId: "42" }], submissions: [{ id: "42" }, { id: "43" }] });
+  const result = await r.get();
+  assert.equal(result.status, 200);
+  assert.equal(result.headers["Cache-Control"], "private, no-store");
+  assert.deepEqual(result.body.runs[0].submissions, [{ id: "42" }]);
+  assert.equal(result.body.runs[0].files, undefined);
+  assert.equal(result.body.runs[0].science_files, undefined);
+  assert.equal(r.calls.find(c => c.history).history, "owner");
+  assert.equal(r.calls.find(c => c.observer).observer, "TEST");
+  for (const change of [{ filter: "clear,sdss-r" }, { camera: "RISE" }, { dataset_scope: "OTHER:44" }, { exposure: 20 }, { provider: "lco" }])
+    assert.notEqual(archiveDatasetKey(run), archiveDatasetKey({ ...run, ...change }));
+});
+
+test("Incomplete, unverified, active and duplicate imports do not queue work", async () => {
+  for (const options of [{ truncated: true }, { importError: "Filter needs review" }, { active: true }, { history: [{ id: "mine" }] }]) {
+    const r = routes(options), response = await r.post();
+    assert.ok([409, 422].includes(response.status));
+    assert.equal(r.calls.some(c => c.worker || c.receipt), false);
+  }
+});
+
+test("Confirmed import saves exact dataset provenance and uses inspection only", async () => {
+  const r = routes({ history: [{ id: "mine" }] });
+  assert.equal((await r.post({ runId: run.id, query: search, confirmImport: true })).status, 202);
+  const worker = r.calls.find(c => c.worker).worker;
+  assert.equal(worker.inspectOnly, true);
+  assert.equal(worker.liverpoolRun, run.id);
+  assert.equal(worker.observerCode, "TEST");
+  assert.deepEqual(worker.liverpoolQuery, search);
+  assert.ok(r.calls.findIndex(c => c.receipt) < r.calls.findIndex(c => c.worker));
+});
+
+test("Failed worker dispatch becomes a failed import with a specific message", async () => {
+  const r = routes({ workerFailure: true });
+  assert.equal((await r.post()).status, 502);
+  const update = r.calls.find(c => c.sql?.startsWith("UPDATE jobs"));
+  assert.equal(update.values[1], "Liverpool unavailable");
+});
+
+test("Liverpool flags stay with the owner and exact dataset", async () => {
+  const r = routes();
+  assert.equal((await r.flag({runId:run.id,query:search,bad:true})).status,200);
+  assert.equal(r.calls.find(c=>c.flag).flag.owner,"owner");
+  assert.equal(r.calls.find(c=>c.flag).flag.dataset.id,run.id);
+  assert.equal((await r.flag({runId:run.id,query:search,bad:"yes"})).status,422);
+  const locked=routes({access:false});
+  assert.equal((await locked.flag({runId:run.id,query:search,bad:false})).status,403);
+  assert.equal(locked.calls.some(c=>c.flag || c.browse),false);
+});

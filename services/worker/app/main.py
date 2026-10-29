@@ -44,6 +44,7 @@ from .microobservatory import MANIFEST, archive as microobservatory, import_arch
 from .lco import MANIFEST as LCO_MANIFEST, archive as lco, import_archive as import_lco
 from .transit_model import nasa_parameters, saved_result, report_result, curve_from_text
 from .lco_recent import recent_targets
+from .liverpool import MANIFEST as LIVERPOOL_MANIFEST, archive as liverpool, import_archive as import_liverpool
 from .models import PublishedTransitRequest
 from .discovery.manager import DiscoveryManager
 from .discovery.api import router as discovery_router
@@ -344,21 +345,22 @@ def export_browser_source(job_id: UUID, _auth: Auth, disk: bool = False, frame: 
                 raise HTTPException(status_code=409, detail="Stop server star analysis before moving this observation to the browser.")
     data = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))).resolve(), str(job_id))
     try:
-        if disk and (root / 'lco-source.json').is_file() and (root / 'dataset/lco-provenance.json').is_file():
+        provider = "liverpool" if (root / LIVERPOOL_MANIFEST).is_file() else "lco"
+        if disk and (root / f"{provider}-source.json").is_file() and (root / f"dataset/{provider}-provenance.json").is_file():
             from .browser_lco_inputs import directory_source, input_file
             input_retention.touch(root)
             if frame is not None:
-                original, record = input_file(root, frame, source_sha256 or '')
+                original, record = input_file(root, frame, source_sha256 or '', provider=provider)
                 return FileResponse(original, media_type='application/fits', stat_result=original.stat(),
                     headers={'X-Browser-Source-Sha256': record['sha256'], 'Cache-Control': 'private, no-store'})
-            descriptor = directory_source(root)
+            descriptor = directory_source(root, provider=provider)
             return JSONResponse(descriptor, headers={'X-Browser-Source-Sha256': descriptor['source_sha256'],
                 'X-Browser-Source-Size': str(descriptor['source_size']), 'Cache-Control': 'private, no-store'})
         if frame is not None:
             raise ValueError('This observation does not have individually downloadable originals.')
         source, checksum, temporary = browser_source(root, data)
     except SourceUnavailableError as error:
-        if any((root / name).is_file() for name in (MANIFEST, LCO_MANIFEST)):
+        if any((root / name).is_file() for name in (MANIFEST, LCO_MANIFEST, LIVERPOOL_MANIFEST)):
             reason = job.error or "The archive import did not finish."
             raise HTTPException(status_code=409, detail=f"{reason} Retry the archive import to download its original frames.") from error
         raise HTTPException(status_code=409, detail=str(error)) from error
@@ -546,7 +548,8 @@ def get_review(job_id: UUID, _: Auth, prepare: bool = True) -> dict:
         preparation = frame_preparation.start(root / "dataset", review, revision)
         review = frame_preparation.enrich(review, preparation)
     from .lco_archive import native_dataset
-    review["on_demand_calibration"] = native_dataset(root / "dataset")
+    from .liverpool_inputs import native_dataset as liverpool_dataset
+    review["on_demand_calibration"] = native_dataset(root / "dataset") or liverpool_dataset(root / "dataset")
     review["excluded_frames"] = load_exclusions(root, review, revision)
     retained = [frame for frame in review["frames"] if frame["path"] not in review["excluded_frames"] and not frame["error"]]
     review["calibration_review"] = calibration_review(root / "dataset", retained)
@@ -617,7 +620,8 @@ def get_frame(job_id: UUID, index: int, _: Auth, view: Literal["uploaded", "cali
                 status = frame_preparation.status(root / "dataset", context["revision"], reference_file=frame["path"])
                 info = status.get("frames", {}).get(frame["path"])
                 from .lco_archive import native_dataset
-                if not info and not native_dataset(root / "dataset"):
+                from .liverpool_inputs import native_dataset as liverpool_dataset
+                if not info and not (native_dataset(root / "dataset") or liverpool_dataset(root / "dataset")):
                     raise HTTPException(status_code=409, detail="This frame is still being prepared.")
                 if not info:
                     payload = calibrated_selection_preview(root / "dataset", context, **preview_options)
@@ -859,7 +863,8 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
             input_retention.touch(root)
         import_archive(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
         import_lco(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
-        if (root / MANIFEST).is_file() or (root / LCO_MANIFEST).is_file():
+        import_liverpool(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
+        if (root / MANIFEST).is_file() or (root / LCO_MANIFEST).is_file() or (root / LIVERPOOL_MANIFEST).is_file():
             store.update(request.job_id, progress=16, message="Inspecting imported FITS")
         def inspection_progress(fraction, message):
             check_cancelled(cancelled)
@@ -956,6 +961,14 @@ def browse_microobservatory(_: Auth):
         from .microobservatory import DIRECTORY
         return {"available": False, "runs": [], "fetched_at": None,
                 "source_url": DIRECTORY, "unavailable_reason": str(exc)}
+
+
+@app.get("/liverpool")
+def browse_liverpool(_: Auth, target: str, night: str, instrument: str):
+    try:
+        return liverpool.listing(target, night, instrument)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @app.get("/lco")
@@ -1131,20 +1144,20 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
         message="Queued",
     )
     manifest = None
-    manifest_name = LCO_MANIFEST if request.lco_run else MANIFEST
-    if (request.microobservatory_run is not None or request.lco_run is not None) and store.get(request.job_id) is None:
+    manifest_name = LIVERPOOL_MANIFEST if request.liverpool_run else LCO_MANIFEST if request.lco_run else MANIFEST
+    if (request.microobservatory_run is not None or request.lco_run is not None or request.liverpool_run is not None) and store.get(request.job_id) is None:
         if not request.inspect_only:
             raise HTTPException(status_code=422, detail="Review the imported observation before running EXOTIC.")
         if executions.count() >= 5:
             raise HTTPException(status_code=409, detail="The worker queue is full. Try importing in a moment.")
         # Directory I/O must not hold the lock used by reduction/cancel controls.
         try:
-            manifest = lco.select(request.lco_run, request.lco_query) if request.lco_run else microobservatory.select(request.microobservatory_run)
+            manifest = liverpool.select(request.liverpool_run, request.liverpool_query) if request.liverpool_run else lco.select(request.lco_run, request.lco_query) if request.lco_run else microobservatory.select(request.microobservatory_run)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     with job_lock:
         root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), request.job_id)
-        importing = request.microobservatory_run is not None or request.lco_run is not None or (root / MANIFEST).is_file() or (root / LCO_MANIFEST).is_file()
+        importing = request.microobservatory_run is not None or request.lco_run is not None or request.liverpool_run is not None or any((root / name).is_file() for name in input_retention.MANIFESTS)
         if importing and store.get(request.job_id) is None:
             if executions.count() >= 5:
                 raise HTTPException(status_code=409, detail="The worker queue is full. Try importing in a moment.")

@@ -73,7 +73,7 @@ def _artifacts(job_path: Path) -> list[Artifact]:
         and not path.name.startswith("quick-look.")
         and not path.name.startswith("fit-trials.")
         and not path.name.startswith("photometry-progress.")
-        and path.name not in {"microobservatory-source.json", "microobservatory.zip"}
+        and path.name not in {"microobservatory-source.json", "microobservatory.zip", "liverpool-source.json"}
         and not path.name.startswith("plate-solve-")
         and not path.name.startswith("input-restore-")
         and path.name not in {"input-retention.json", "input-provenance.json", "results.zip", "results-storage.json"}
@@ -131,7 +131,8 @@ def _create_submission_package(output: Path) -> None:
                 missing.append(pattern)
             else:
                 optional.append(file)
-        for name in ("lco-provenance.json", "selection.json"):
+        provider = json.loads(extra["observing-setup.json"])["instrument"]
+        for name in (f"{provider}-provenance.json", "selection.json"):
             if name not in extra:
                 missing.append(name)
     try:
@@ -246,6 +247,8 @@ def inspect_observation(
     job_path = _safe_child(work_root, request.job_id)
     if (job_path / "microobservatory-source.json").is_file():
         archive = job_path / "microobservatory.zip"
+    elif (job_path / "liverpool-source.json").is_file():
+        archive = job_path / "dataset/liverpool-provenance.json"
     elif (job_path / "lco-source.json").is_file():
         archive = job_path / "lco.zip" if (job_path / "lco.zip").is_file() else job_path / "dataset" / "lco-provenance.json"
     dataset = job_path / "dataset"

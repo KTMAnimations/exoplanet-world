@@ -52,7 +52,7 @@ def setup_for_job(work_root: Path, job_id: UUID) -> dict:
             "telescope": "MicroObservatory" if "MOBS" in secondary else "",
         }
     instrument = metadata.get("instrument")
-    if instrument not in {"micro", "table", "lco"}:
+    if instrument not in {"micro", "table", "lco", "liverpool"}:
         raise SubmissionError(
             SubmissionStatus.SETUP_MISMATCH,
             "This ZIP uses an unrecognized instrument. Review its hardware specifications in AAVSO account settings.",
@@ -65,6 +65,9 @@ def setup_for_job(work_root: Path, job_id: UUID) -> dict:
         if not math.isfinite(value) or not low <= value <= high:
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH,
                 f"The observation has no valid {key}. Confirm observation settings before submitting; no AAVSO site was created.")
+    if instrument == "liverpool":
+        from .liverpool_setup import setup_from_metadata
+        return setup_from_metadata(metadata)
     if instrument == "lco":
         from .lco_setup import setup_from_metadata
         return setup_from_metadata(metadata)

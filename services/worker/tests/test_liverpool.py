@@ -1,0 +1,253 @@
+import copy
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+from threading import Event
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import numpy as np
+from astropy.io import fits
+
+from app import liverpool
+from app.browser_lco_inputs import directory_source, input_file
+from app.lco_downloads import DownloadCache
+from app.liverpool_inputs import directory_members
+from app.liverpool_metadata import filter_profile, validate_header, validate_selection, equipment_from_metadata, metadata
+from app.observation_settings import settings_from_header
+from app.exposure_timing import exposure_midpoint
+from app.models import ReductionRequest
+
+
+# Public file h_e_20190125_44_286_1_1.fits.gz, proposal PL19A22.
+# Only factual header values needed by the adapter are retained here.
+HEADER = {"TELESCOP": "Liverpool Telescope", "ORIGIN": "Liverpool JMU", "INSTRUME": "IO:O",
+          "DETECTOR": "E2V CCD231-84-5-E24 S/N 08443-21-01", "OBJECT": "WASP-12", "PROPID": "PL19A22",
+          "EXPID": "h_e_20190125_44_286_1_0", "DATE-OBS": "2019-01-26T04:16:42.679", "EXPTIME": 40.,
+          "FILTER1": "SDSS-I", "FILTER2": "clear", "FILTER3": "clear", "CCDXBIN": 2, "CCDYBIN": 2,
+          "NAXIS1": 2048, "NAXIS2": 2056, "PIXSCALE": .3037, "GAIN": 1.62, "READNOIS": 8.,
+          "L1STATZE": 1, "L1STATTR": 1, "L1STATFL": 1, "L1ZERO": "DUMMY_AMP_HDU1",
+          "L1FLAT": "h_SDSS-I-02_Clear-02_Clear-02_Clear_2.fits.20190123", "L1DATE": "2019-01-26 08:38:21 GMT"}
+SEARCH = {"target": "WASP-12", "night": "2019-01-25", "instrument": "IO:O"}
+
+
+def listing(count=12, *, token="1234", band="clear,sdss-i"):
+    rows = []
+    for index in range(count):
+        name = f"h_e_20190125_44_{index + 1}_1_1"
+        rows.append(f"<pre><a href='/archive/scratch/{token}/PL19A22/Pub/{name}.fits.gz'>{name}</a> IO:O 1 40.0 {band} 2019-01-26 04:16:{index:02d} WASP-12</pre>")
+    return f"Search returned {count} frames" + "".join(rows)
+
+
+class LiverpoolTests(unittest.TestCase):
+    def test_query_rejects_urls_instruments_and_invalid_dates(self):
+        self.assertEqual(liverpool.query(**SEARCH), SEARCH)
+        for key, values in (("target", ["../x", "https://x", "", "x" * 81]),
+                            ("night", ["2025-02-30", "2025-1-1", "1999-01-01"]), ("instrument", ["SPRAT", "RATCam"])):
+            for value in values:
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    liverpool.query(**{**SEARCH, key: value})
+
+    def test_public_final_imaging_only(self):
+        url = "/archive/scratch/1234/PL19A22/Pub/h_e_20190125_44_1_1_1.fits.gz"
+        self.assertTrue(liverpool.public_url(url)[0].startswith(liverpool.SOURCE))
+        for bad in [url.replace("Pub", "Priv"), url.replace("_1.fits", "_9.fits"), url.replace("_1.fits", "_0.fits"),
+                    url.replace("h_e", "v_e"), "https://evil.test" + url, "//evil.test" + url, url + "?redirect=x", url + "#x"]:
+            with self.subTest(url=bad), self.assertRaises(ValueError):
+                liverpool.public_url(bad)
+
+    def test_expiring_urls_do_not_change_identity_and_groups_do_not_merge(self):
+        a, _ = liverpool.parse_listing(listing(), SEARCH)
+        b, _ = liverpool.parse_listing(listing(token="999"), SEARCH)
+        first = liverpool.group_runs(a, SEARCH)[0]
+        self.assertEqual(first["id"], liverpool.group_runs(b, SEARCH)[0]["id"])
+        self.assertIsNone(first["import_error"])
+        for key, value in (("proposal", "OTHER"), ("filter", "clear,sdss-r"), ("exposure", 20.), ("target", "WASP-13")):
+            changed = copy.deepcopy(a)
+            changed[0][key] = value
+            self.assertEqual(len(liverpool.group_runs(changed, SEARCH)), 2)
+        self.assertNotEqual(first["id"], liverpool.group_runs(a[:-1], SEARCH)[0]["id"])
+        self.assertTrue(liverpool.group_runs(a, SEARCH, truncated=True)[0]["import_error"])
+
+    def test_incomplete_duplicate_private_or_wrong_night_lists_fail(self):
+        self.assertEqual(liverpool.parse_listing("The search criteria provided did not match any LT observations.", SEARCH), ([], False))
+        for html in [listing().replace("12 frames", "13 frames"), listing().replace("_2_1_1", "_1_1_1"),
+                     listing().replace("/Pub/", "/Priv/"), listing().replace("20190125", "20190124"),
+                     "Service unavailable", listing().replace("IO:O 1", "SPRAT 1")]:
+            with self.subTest(html=html[:80]), self.assertRaises(ValueError):
+                liverpool.parse_listing(html, SEARCH)
+
+    def test_filter_site_equipment_and_exposure_midpoint(self):
+        header = fits.Header(HEADER)
+        validate_header(header)
+        settings, sources, instrument = settings_from_header(header)
+        self.assertEqual(instrument, "liverpool")
+        self.assertEqual(settings["filter_name"], "Liverpool IO:O SDSS-I")
+        self.assertEqual([settings["filter_min_nm"], settings["filter_max_nm"]], [695.694, 834.847])
+        self.assertTrue(sources["filter_min_nm"]["url"].endswith("IOO_SDSS-I.txt"))
+        self.assertEqual(settings["longitude"], -17.8792)
+        self.assertEqual(settings["elevation"], 2363)
+        timing = exposure_midpoint(header)
+        self.assertEqual(timing.offset_seconds, 20.)
+        self.assertEqual(timing.time.utc.isot, "2019-01-26T04:17:02.679")
+        selection = SimpleNamespace(**settings)
+        validate_selection(header, selection)
+        setup = equipment_from_metadata({**metadata(header), **settings})
+        self.assertEqual(setup["camera"], "IO:O e2v CCD 231-84")
+        self.assertEqual(setup["gain"], "1.62")
+        self.assertEqual(setup["equipment_name"], "Liverpool IO:O SDSS-I 2x2")
+        selection.filter_min_nm = 690.
+        with self.assertRaisesRegex(ValueError, "wavelength"):
+            validate_selection(header, selection)
+
+    def test_unverified_filters_hardware_calibration_and_short_exposures_stop(self):
+        changes = [{"INSTRUME": "RISE", "FILTER1": "og515+kg5"}, {"FILTER1": "SDSS-Z"}, {"FILTER2": "ND1.5"},
+                   {"FILTER3": "ND3"}, {"DATE-OBS": "2012-01-01"}, {"L1STATFL": -1}, {"L1ZERO": ""},
+                   {"NAXIS2": 2048}, {"CCDYBIN": 1}, {"PIXSCALE": .6}, {"GAIN": float("nan")},
+                   {"DETECTOR": "Fairchild"}, {"EXPTIME": 1.}, {"READNOIS": -1}]
+        for changed in changes:
+            with self.subTest(change=changed), self.assertRaises(ValueError):
+                validate_header({**HEADER, **changed})
+        self.assertIsNone(filter_profile({**HEADER, "FILTER2": "ND3"}))
+
+    def test_archive_source_cannot_mix_providers_or_skip_review(self):
+        valid = dict(job_id="test-job", archive_path="test-job/input.zip", inspect_only=True,
+                     liverpool_run="a" * 64, liverpool_query=SEARCH)
+        ReductionRequest(**valid)
+        for change in [{"inspect_only": False}, {"lco_run": "b" * 64}, {"microobservatory_run": "b" * 64},
+                       {"liverpool_query": {**SEARCH, "url": "https://evil.test"}}, {"liverpool_run": None}]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                ReductionRequest(**{**valid, **change})
+
+    def test_native_download_resume_integrity_and_browser_transport(self):
+        frames, _ = liverpool.parse_listing(listing(), SEARCH)
+        run = liverpool.group_runs(frames, SEARCH)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / liverpool.MANIFEST).write_text(json.dumps(run))
+            cache = DownloadCache(root, run, provider="liverpool")
+            received = []
+            for index, frame in enumerate(run["files"]):
+                data = b"unchanged original " + str(index).encode()
+                digest = hashlib.sha256(data).hexdigest()
+                cache.write(frame, data, digest)
+                received.append({**frame, "path": "science/" + frame["filename"], "bytes": len(data), "sha256": digest})
+            resumed = DownloadCache(root, run, provider="liverpool")
+            self.assertEqual(resumed.read_verified(run["files"][0], 1000)[0], b"unchanged original 0")
+            resumed.publish({**run, "files": received})
+            descriptor = directory_source(root, provider="liverpool")
+            self.assertEqual(descriptor["kind"], "liverpool-directory")
+            self.assertEqual(len(descriptor["files"]), 12)
+            self.assertTrue(directory_members(root / "dataset/liverpool-provenance.json", root / "dataset"))
+            original, record = input_file(root, 0, descriptor["source_sha256"], provider="liverpool")
+            self.assertEqual(hashlib.sha256(original.read_bytes()).hexdigest(), record["sha256"])
+            original.write_bytes(b"different original!")
+            with self.assertRaises(ValueError):
+                directory_members(root / "dataset/liverpool-provenance.json", root / "dataset")
+
+    def test_interrupted_import_never_publishes_a_partial_sequence_and_retry_reuses_originals(self):
+        frames, _ = liverpool.parse_listing(listing(), SEARCH)
+        run = liverpool.group_runs(frames, SEARCH)[0]
+        fetched = []
+        class Session:
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def get(self, url, **_):
+                fetched.append(url)
+                if len(fetched) == 4:
+                    raise liverpool.requests.ConnectionError("interrupted")
+                return self
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / liverpool.MANIFEST).write_text(json.dumps(run))
+            with patch.object(liverpool.archive, "select", return_value=run), patch.object(liverpool.requests, "Session", Session), \
+                    patch.object(liverpool, "read_response", return_value=b"verified original"), \
+                    patch.object(liverpool, "validate_image", return_value=HEADER), \
+                    patch("app.lco_resources.check_memory"), patch("app.lco_resources.check_import_space", return_value={"additional_disk_bytes": 0}), \
+                    patch("app.storage.require_space"):
+                with self.assertRaisesRegex(ValueError, "completed frames are saved"):
+                    liverpool.import_archive(root, lambda *_: None, Event())
+                self.assertFalse((root / "dataset").exists())
+                self.assertEqual(len(list(root.glob(".liverpool-downloading-*/science/*"))), 3)
+                liverpool.import_archive(root, lambda *_: None, Event())
+                self.assertEqual(len(fetched), 13)  # 12 originals plus one failed request, no repeated successes.
+                self.assertTrue(directory_members(root / "dataset/liverpool-provenance.json", root / "dataset"))
+
+    def test_pipeline_calibration_preserves_every_float64_pixel(self):
+        from app.calibration import _calibrate_stored
+        data = np.array([[0., -5.125, 2.**40, np.nan]], dtype=np.float64)
+        original = data.tobytes()
+        inventory = {"warnings": []}
+        result, review, masters = _calibrate_stored(None, data, HEADER, inventory, None)
+        self.assertEqual(result.tobytes(), original)
+        self.assertEqual(review["applied"], [])
+        self.assertEqual(masters, {})
+
+    def test_native_preview_does_not_wait_for_or_rescan_the_complete_sequence(self):
+        from app.calibration import CalibrationSession, calibration_inventory
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            job = uuid4()
+            dataset = root / str(job) / "dataset"
+            dataset.mkdir(parents=True)
+            (dataset / "liverpool-provenance.json").write_text("{}")
+            (dataset.parent / "liverpool-source.json").write_text("{}")
+            reference = {"reference_file": "science/original.fits.gz", "revision": "revision"}
+            with patch.object(Path, "rglob", side_effect=AssertionError("Preview scanned every original")), \
+                    patch("app.calibration._image_header", return_value=HEADER):
+                session = CalibrationSession(dataset)
+                self.assertEqual(session.files, [])
+                self.assertEqual(calibration_inventory(dataset, reference)["counts"], {"bias": 0, "dark": 0, "flat": 0})
+            with patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": str(root), "EXORELAY_WORK_ROOT": str(root),
+                                         "EXOPLANET_WORLD_DATA_ROOT": str(root / "data"), "EXORELAY_DATA_ROOT": str(root / "data")}):
+                from app import main
+                with patch.object(main, "observation_review", return_value={"frames": [{"path": reference["reference_file"], "error": None}]}), \
+                        patch.object(main, "reference_context", return_value=reference), \
+                        patch.object(main.frame_preparation, "status", return_value={"frames": {}, "state": "running"}), \
+                        patch.object(main, "calibrated_selection_preview", return_value={"pixels": [1.0]}) as preview:
+                    response = main.get_frame(job, 0, None, view="calibrated")
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(json.loads(response.body)["pixels"], [1.0])
+                    preview.assert_called_once()
+
+    def test_damaged_compressed_or_truncated_fits_images_fail_before_publication(self):
+        frame = {"camera": "IO:O", "proposal": HEADER["PROPID"], "target": HEADER["OBJECT"],
+                 "filename": "h_e_20190125_44_286_1_1.fits.gz", "exposure": 40.,
+                 "observed_at": "2019-01-26T04:16:42Z", "filter": "clear,sdss-i"}
+        header = fits.Header({key: value for key, value in HEADER.items() if not key.startswith("NAXIS")})
+        image = fits.PrimaryHDU(np.zeros((2056, 2048), dtype=np.int16), header=header)
+        output = io.BytesIO()
+        image.writeto(output)
+        raw = output.getvalue()
+        self.assertEqual(liverpool.validate_image(gzip.compress(raw), frame)["EXPTIME"], 40.)
+        for broken in (b"bad gzip", gzip.compress(b"bad FITS"), gzip.compress(raw[:-100_000])):
+            with self.subTest(size=len(broken)), self.assertRaisesRegex(ValueError, "Liverpool returned"):
+                liverpool.validate_image(broken, frame)
+
+    def test_package_and_local_sync_keep_liverpool_provenance_without_lco_claims(self):
+        from app.lco_package import supplemental_files, manifest
+        from app.local_results import safe_result_path
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings, _, _ = settings_from_header(fits.Header(HEADER))
+            (root / "observing-setup.json").write_text(json.dumps({**metadata(HEADER), **settings, "filter": settings["filter_name"]}))
+            (root / "dataset").mkdir()
+            (root / "dataset/liverpool-provenance.json").write_text(json.dumps({"id": "a" * 64, "files": []}))
+            files = supplemental_files(root)
+            self.assertEqual(json.loads(files["equipment.json"])["status"], "automatic")
+            self.assertEqual(manifest(files)["provider"], "liverpool")
+            self.assertIn("liverpool-provenance.json", files)
+            self.assertNotIn("lco-provenance.json", files)
+            self.assertNotIn(b"BANZAI", files["README.txt"])
+            self.assertTrue(safe_result_path("liverpool-provenance.json"))
+            self.assertFalse(safe_result_path("liverpool-source.json"))
+
+
+if __name__ == "__main__":
+    unittest.main()

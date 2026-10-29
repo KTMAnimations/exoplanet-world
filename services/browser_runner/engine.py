@@ -105,9 +105,10 @@ def inspect(root, request):
     from app.models import ReductionRequest
     from app.runner import inspect_observation
     source = root / "source" / ("input.txt" if request.get("report") else "input.zip")
-    directory = disk_backed and (root / 'lco-source.json').is_file()
+    provider = 'liverpool' if (root / 'liverpool-source.json').is_file() else 'lco'
+    directory = disk_backed and (root / f'{provider}-source.json').is_file()
     if directory:
-        source = root / 'dataset/lco-provenance.json'
+        source = root / f'dataset/{provider}-provenance.json'
     if not source.is_file():
         raise ValueError("Reopen the original observation file to continue")
     if source.suffix == ".zip":
@@ -139,7 +140,7 @@ def inspect(root, request):
         # previews calibrate on demand; the full reduction calibrates independently.
     if directory:
         from app.browser_lco_inputs import directory_source
-        checksum = directory_source(root)['source_sha256']
+        checksum = directory_source(root, provider=provider)['source_sha256']
     else:
         from browser_storage import open_source
         with open_source(source) as file:

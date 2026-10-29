@@ -145,6 +145,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .single-task--upload { min-height: 540px; justify-content: flex-start; }
 .archive-browser { border: 1px solid var(--line); border-radius: 14px; background: white; overflow: hidden; }
 .archive-providers { margin-bottom: 18px; flex-wrap: wrap; }
+.archive-browser--liverpool .archive-browser__filters { padding-top: 24px; flex-wrap: wrap; }
 .archive-browser__filters:has(.archive-lco-dates) { flex-wrap: wrap; }
 .archive-find { font-size: 12px; white-space: nowrap; }
 .archive-find svg { width: 15px; height: 15px; }

@@ -1,0 +1,282 @@
+"""Public, final-calibrated Liverpool imaging sequences; no private credentials.
+
+Archive interface: https://telescope.livjm.ac.uk/archive/searchformhelp.html
+Membership is rechecked before download. Scratch URLs are never dataset IDs.
+"""
+from collections import OrderedDict
+from datetime import date, datetime, timedelta, timezone
+from html.parser import HTMLParser
+import hashlib
+import io
+import json
+import math
+from pathlib import Path
+import re
+from threading import Lock
+import time
+from urllib.parse import urljoin, urlparse
+
+import requests
+from astropy.io import fits
+
+from .executions import check_cancelled
+
+SOURCE = "https://telescope.livjm.ac.uk"
+SEARCH = SOURCE + "/archive/cgi-bin/lt_search"
+MANIFEST = "liverpool-source.json"
+NAME = re.compile(r"[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits\.gz")
+MAX_FRAMES = 10_000
+MAX_FILE = 96 * 1024**2
+LOCK = Lock()
+
+
+def query(target, night, instrument):
+    target = target.strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+'()\-]{2,79}", target):
+        raise ValueError("Enter a planet or host star.")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", night) or not 2004 <= date.fromisoformat(night).year <= 2100:
+        raise ValueError("Choose a valid observing night.")
+    if instrument not in {"RISE", "IO:O"}:
+        raise ValueError("Choose RISE or IO:O.")
+    return {"target": target, "night": night, "instrument": instrument}
+
+
+def public_url(url):
+    absolute = urljoin(SOURCE, url)
+    parsed = urlparse(absolute)
+    match = re.fullmatch(r"/archive/scratch/[0-9]+/([A-Za-z0-9_-]+)/Pub/([^/]+)", parsed.path)
+    if (parsed.scheme != "https" or parsed.netloc != "telescope.livjm.ac.uk" or parsed.query or parsed.fragment
+            or not match or not NAME.fullmatch(match[2])):
+        raise ValueError("Liverpool returned an invalid public image link.")
+    return absolute, match[1], match[2]
+
+
+class Results(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.pre = False
+        self.text = []
+        self.link = None
+        self.rows = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "pre":
+            self.pre, self.text, self.link = True, [], None
+        if self.pre and tag == "a":
+            href = dict(attrs).get("href", "")
+            if href.endswith(".fits.gz"):
+                self.link = href
+
+    def handle_data(self, data):
+        if self.pre:
+            self.text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "pre":
+            if self.link:
+                self.rows.append((self.link, "".join(self.text).strip()))
+            self.pre = False
+
+
+def parse_listing(html, search):
+    count = re.search(r"Search returned\s+(\d+)\s+frames", html, re.I)
+    if not count:
+        if "The search criteria provided did not match any LT observations." in html:
+            return [], False
+        raise ValueError("Liverpool returned an unreadable search. Try again.")
+    parser = Results()
+    parser.feed(html)
+    # Private or malformed rows must never turn a partial night into a complete one.
+    if len(parser.rows) != int(count[1]):
+        raise ValueError("Liverpool returned an incomplete frame list. Try again.")
+    frames = []
+    for link, line in parser.rows:
+        url, proposal, filename = public_url(link)
+        match = re.fullmatch(r"(\S+)\s+(Rise|IO:O)\s+1\s+([0-9.]+)\s+(\S+)\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s+(.+)", line)
+        if not match or match[1] + ".fits.gz" != filename:
+            raise ValueError("Liverpool returned an unreadable frame list.")
+        _, camera, exposure, band, day, clock, target = match.groups()
+        night = datetime.strptime(filename.split("_")[2], "%Y%m%d").date().isoformat()
+        camera = camera.upper()
+        exposure = float(exposure)
+        if night != search["night"] or camera != search["instrument"] or not math.isfinite(exposure) or exposure <= 0:
+            raise ValueError("Liverpool returned frames outside the selected night or instrument.")
+        frames.append({"id": filename, "filename": filename, "url": url, "proposal": proposal,
+                       "night": night, "camera": camera, "exposure": exposure, "filter": band,
+                       "observed_at": day + "T" + clock + "Z", "target": target.strip()})
+    if len({f["filename"] for f in frames}) != len(frames):
+        raise ValueError("Liverpool returned duplicate frames. Try again.")
+    return frames, len(frames) >= MAX_FRAMES
+
+
+def group_runs(frames, search, truncated=False):
+    groups = {}
+    for frame in frames:
+        # Different proposals, filters, integration times and MULTRUNs are not
+        # interchangeable, even when they target the same star on the same night.
+        scope = frame["proposal"] + ":" + frame["filename"].split("_")[3]
+        key = (frame["target"], frame["camera"], frame["filter"], frame["exposure"], scope)
+        groups.setdefault(key, []).append(frame)
+    runs = []
+    for (target, camera, band, exposure, scope), files in groups.items():
+        files.sort(key=lambda f: (f["observed_at"], f["filename"]))
+        stable = [{k: v for k, v in f.items() if k != "url"} for f in files]
+        identity = hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest()
+        from .liverpool_metadata import listing_filter_error
+        error = "Too many frames. Use the source archive for this night." if truncated else listing_filter_error(camera, band, search["night"])
+        if len(files) < 10:
+            error = "Fewer than 10 frames in this sequence."
+        runs.append({"id": identity, "provider": "liverpool", "target": target, "night": search["night"],
+                     "telescope": "Liverpool Telescope", "site": "ORM", "camera": camera, "filter": band,
+                     "exposure": exposure, "dataset_scope": scope, "frames": len(files), "darks": 0,
+                     "calibrated": True, "start": files[0]["observed_at"], "end": files[-1]["observed_at"],
+                     "science_files": [f["filename"] for f in files], "files": files, "import_error": error,
+                     "query": search})
+    return sorted(runs, key=lambda r: (r["start"], r["camera"], r["filter"]), reverse=True)
+
+
+def read_response(response, limit, cancelled=None):
+    response.raise_for_status()
+    if response.status_code != 200:
+        raise ValueError("Liverpool did not return the requested data.")
+    content, total, started = [], 0, time.monotonic()
+    for chunk in response.iter_content(256 * 1024):
+        check_cancelled(cancelled)
+        total += len(chunk)
+        if total > limit or time.monotonic() - started > 90:
+            raise ValueError("Liverpool response exceeded the download limit.")
+        content.append(chunk)
+    return b"".join(content)
+
+
+class Archive:
+    def __init__(self):
+        self.cache, self.lock = OrderedDict(), Lock()
+
+    def listing(self, target, night, instrument, *, fresh=False):
+        search = query(target, night, instrument)
+        key = tuple(search.values())
+        with self.lock:
+            saved = self.cache.get(key)
+            if not fresh and saved and time.monotonic() - saved[0] < 120:
+                return saved[1]
+        payload = {"telescope": "lt", "targname": target, "instrument": "Rise" if instrument == "RISE" else instrument,
+                   "obstype": "expose", "redlevel": "1", "date": f">{night} 12:00:00 <{(date.fromisoformat(night) + timedelta(days=1)).isoformat()} 12:00:00", "datetype": "date",
+                   "max_rows": str(MAX_FRAMES), "sortby1": "date", "boxtype": "none", "equinox": "j2000",
+                   "co1type": "equ", "co2type": "equ",
+                   **{key: "on" for key in ("x_targname", "x_instrum", "x_date", "x_exptime", "x_imfilter", "x_public", "x_redlevel")}}
+        try:
+            with requests.post(SEARCH, data=payload, stream=True, timeout=(10, 60), allow_redirects=False) as response:
+                html = read_response(response, 16 * 1024**2).decode("utf-8")
+        except (requests.RequestException, UnicodeError) as error:
+            raise ValueError("Liverpool search is unavailable. Try again shortly.") from error
+        frames, truncated = parse_listing(html, search)
+        result = {"runs": group_runs(frames, search, truncated), "truncated": truncated, "query": search,
+                  "source_url": SOURCE + "/DataProd/", "fetched_at": datetime.now(timezone.utc).isoformat()}
+        with self.lock:
+            self.cache[key] = (time.monotonic(), result)
+            while len(self.cache) > 8:
+                self.cache.popitem(last=False)
+        return result
+
+    def select(self, run_id, search, *, fresh=False):
+        run = next((r for r in self.listing(**search, fresh=fresh)["runs"] if r["id"] == run_id), None)
+        if not run:
+            raise ValueError("This Liverpool sequence changed. Search again.")
+        if run["import_error"]:
+            raise ValueError(run["import_error"])
+        return run
+
+
+archive = Archive()
+
+
+def validate_image(data, expected):
+    from .liverpool_metadata import validate_header
+    # Check the gzip expansion before Astropy can allocate the decoded image.
+    import gzip
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as source:
+            raw = source.read(MAX_FILE + 1)
+    except (OSError, EOFError) as error:
+        raise ValueError("Liverpool returned a damaged image. Retry the import.") from error
+    if len(raw) > MAX_FILE:
+        raise ValueError("Liverpool image exceeds the supported size.")
+    try:
+        hdus = fits.open(io.BytesIO(raw), memmap=False)
+    except (OSError, ValueError) as error:
+        raise ValueError("Liverpool returned an unreadable FITS image. Retry the import.") from error
+    with hdus:
+        if len(hdus) != 1 or hdus[0].header.get("NAXIS") != 2:
+            raise ValueError("Choose final calibrated Liverpool imaging data.")
+        layout = hdus[0].fileinfo()
+        if len(raw) < layout["datLoc"] + layout["datSpan"]:
+            raise ValueError("Liverpool returned an incomplete image. Retry the import.")
+        header = hdus[0].header
+        validate_header(header)
+        expected_filters = {band.upper() for band in expected["filter"].split(",")}
+        actual_filters = {str(header.get(key, "")).strip().upper() for key in ("FILTER1", "FILTER2", "FILTER3")}
+        if expected_filters != actual_filters:
+            raise ValueError("A Liverpool image has a different filter configuration.")
+        if (str(header.get("INSTRUME", "")).strip().upper() != expected["camera"]
+                or str(header.get("PROPID", "")).strip() != expected["proposal"]
+                or str(header.get("OBJECT", "")).strip() != expected["target"]
+                or str(header.get("EXPID", "")) != expected["filename"].removesuffix("_1.fits.gz") + "_0"
+                or abs(float(header["EXPTIME"]) - expected["exposure"]) > .051
+                or abs((datetime.fromisoformat(header["DATE-OBS"]).replace(tzinfo=timezone.utc)
+                       - datetime.fromisoformat(expected["observed_at"].replace("Z", "+00:00"))).total_seconds()) >= 1):
+            raise ValueError("A Liverpool image does not match the selected sequence.")
+        return header
+
+
+def import_archive(root: Path, progress, cancelled):
+    if not (root / MANIFEST).is_file() or (root / "dataset/liverpool-provenance.json").is_file():
+        return
+    while not LOCK.acquire(timeout=.25):
+        check_cancelled(cancelled)
+        progress(3, "Waiting for another Liverpool import")
+    try:
+        manifest = json.loads((root / MANIFEST).read_text())
+        progress(3, "Checking the complete Liverpool sequence")
+        fresh = archive.select(manifest["id"], manifest["query"], fresh=True)
+        from .lco_downloads import DownloadCache
+        from .lco_resources import check_memory, check_import_space
+        cache = DownloadCache(root, manifest, provider="liverpool")
+        provenance, total, shape, setup = [], 0, None, None
+        with requests.Session() as session:
+            for index, frame in enumerate(fresh["files"]):
+                check_cancelled(cancelled)
+                progress(3 + int(12 * index / len(fresh["files"])), f"Downloading Liverpool FITS {index + 1} of {len(fresh['files'])}")
+                saved = cache.read_verified(frame, MAX_FILE)
+                if saved:
+                    data, digest = saved
+                else:
+                    url, _, _ = public_url(frame["url"])
+                    try:
+                        with session.get(url, stream=True, timeout=(10, 30), allow_redirects=False) as response:
+                            data = read_response(response, MAX_FILE, cancelled)
+                    except requests.RequestException as error:
+                        raise ValueError("Liverpool download failed. Retry; completed frames are saved.") from error
+                    digest = hashlib.sha256(data).hexdigest()
+                header = validate_image(data, frame)
+                dimensions = (header["NAXIS1"], header["NAXIS2"])
+                signature = tuple(header.get(k) for k in ("INSTRUME", "DETECTOR", "FILTER1", "FILTER2", "FILTER3", "CCDXBIN", "CCDYBIN"))
+                if shape and (shape != dimensions or setup != signature):
+                    raise ValueError("Liverpool sequence mixes detector configurations. No frames were skipped.")
+                shape, setup = dimensions, signature
+                check_memory(len(fresh["files"]), *shape)
+                total += len(data)
+                # Generic staging uses float64 FITS; budget for all private copies.
+                from .storage import require_space
+                resources = check_import_space(root, len(fresh["files"]), *shape, downloaded=index + 1,
+                                               total_bytes=total, written_bytes=cache.written_bytes)
+                require_space(root, len(fresh["files"]) * shape[0] * shape[1] * 8 + resources["additional_disk_bytes"])
+                if not saved:
+                    cache.write(frame, data, digest)
+                provenance.append({**{k: v for k, v in frame.items() if k != "url"},
+                                   "path": "science/" + frame["filename"], "bytes": len(data), "sha256": digest})
+        check_cancelled(cancelled)
+        cache.publish({**{k: v for k, v in manifest.items() if k != "files"}, "files": provenance,
+                       "imported_at": datetime.now(timezone.utc).isoformat()})
+    finally:
+        LOCK.release()

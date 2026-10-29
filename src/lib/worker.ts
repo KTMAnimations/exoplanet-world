@@ -145,6 +145,8 @@ export async function createWorkerJob(input: {
   inspectOnly?: boolean;
   microObservatoryRun?: string;
   lcoRun?: string;
+  liverpoolRun?: string;
+  liverpoolQuery?: import("@/lib/liverpool").LiverpoolQuery;
   lcoQuery?: import("@/lib/lco").LcoQuery;
 }) {
   const response = await workerFetch("/jobs", {
@@ -156,14 +158,15 @@ export async function createWorkerJob(input: {
       observer_code: input.observerCode ?? "",
       inspect_only: input.inspectOnly ?? false,
       ...(input.microObservatoryRun ? { microobservatory_run: input.microObservatoryRun } : {}),
+      ...(input.liverpoolRun ? { liverpool_run: input.liverpoolRun, liverpool_query: input.liverpoolQuery } : {}),
       ...(input.lcoRun ? { lco_run: input.lcoRun, lco_query: input.lcoQuery } : {}),
     }),
     cache: "no-store",
-  }, 3, input.lcoRun ? 90_000 : 15_000);
+  }, 3, (input.lcoRun || input.liverpoolRun) ? 90_000 : 15_000);
   const payload = (await workerPayload(response, "Could not read the worker response")) as WorkerStatus | { detail?: string } | null;
   if (!response.ok) {
     const detail = payload && "detail" in payload ? payload.detail : null;
-    if (input.microObservatoryRun || input.lcoRun) throw new Response(detail || "Could not start the archive import.", { status: response.status < 500 ? response.status : 502 });
+    if (input.microObservatoryRun || input.lcoRun || input.liverpoolRun) throw new Response(detail || "Could not start the archive import.", { status: response.status < 500 ? response.status : 502 });
     throw new Error(detail || `EXOTIC worker returned ${response.status}.`);
   }
   return payload as WorkerStatus;
@@ -338,4 +341,11 @@ export async function workerWorkspace(jobId: string, body?: Record<string, unkno
   const payload = await workerPayload(response, "Could not load the worker response");
   if (!response.ok) throw new Response(typeof payload.detail === "string" ? payload.detail : "Could not transfer the observation workspace.", { status: response.status < 500 ? response.status : 502 });
   return payload as { busy: boolean; source_available: boolean; source_restore?: "archive" | "upload" | null; workspace: Record<string, unknown> | null; status?: WorkerStatus };
+}
+
+export async function browseLiverpool(search: import("@/lib/liverpool").LiverpoolQuery) {
+  const response = await workerFetch(`/liverpool?${new URLSearchParams(search)}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
+  const payload = await workerPayload(response, "Could not read Liverpool search results.");
+  if (!response.ok) throw new Response(payload.detail ?? "Could not search Liverpool.", { status: response.status < 500 ? response.status : 502 });
+  return payload as { runs: (import("@/lib/microobservatory").ArchiveRun & { files?: unknown })[]; truncated: boolean };
 }
