@@ -61,6 +61,23 @@ class MoonsArchive(unittest.TestCase):
         self.store=Store(Path(self.temp.name)/'moons')
         self.cache=Cache(self.store,budget_bytes=64*1024**2,free_bytes=0)
 
+    def test_unusable_photometry_is_remembered_without_repeated_downloads(self):
+        with fits.open(io.BytesIO(fixture())) as hdus:
+            hdus[1].data['QUALITY'][:]=1
+            output=io.BytesIO();hdus.writeto(output)
+        item=archive.select_products([product()],'1')[0]
+        self.cache.install(self.cache.reserve(item['product_key'],len(output.getvalue())),[output.getvalue()])
+        from app.discovery.science import load_curve
+        with patch('app.discovery.science.load_curve',wraps=load_curve) as decode:
+            for _ in range(2):
+                with self.assertRaises(archive.ArchiveError) as rejected:archive.prepare_product(self.cache,item)
+                self.assertEqual(rejected.exception.failure_kind,'data_quality')
+            self.assertEqual(decode.call_count,1)
+        recorded=self.store.get_meta('input-rejection:'+archive.normalised_key(item))
+        self.assertEqual(len(recorded['raw_sha256']),64)
+        self.assertEqual(recorded['product_key'],item['product_key'])
+        self.assertEqual(self.cache.summary()['reserved_bytes'],0)
+
     def test_complete_sector_inventory_prefers_pipeline_version_and_short_cadence(self):
         rows=[product(sector=i) for i in range(1,31)]
         rows += [product(exposure=20),product(pipeline='QLP'),product(pipeline='TESS-SPOC')]

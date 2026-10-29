@@ -96,6 +96,58 @@ class Workflow(unittest.TestCase):
         self.assertLess(self.cache.summary()['stored_bytes'],1024**2)
         json.dumps(self.manager.detail(self.target['id']),allow_nan=False)
 
+    def test_failed_campaign_does_not_block_good_measurements_or_count_as_completed(self):
+        peer,instance=self.peers[0]
+        good=self.manager.claim(peer,instance);self.execute(good,peer,instance)
+        bad={**self.product,'sequence_number':2,'dataURL':'mast:TESS/product/unusable_lc.fits','product_key':identity('bad')}
+        self.store.patch_target(self.target['id'],coverage={'state':'available','products':[self.product,bad]})
+        self.manager.reconcile(self.target['id'])
+        # Acquire the failing measurement directly; existing follow-up tasks
+        # from the earlier inventory are irrelevant to this input transition.
+        bad_task=next(row for row in self.store.target_tasks(self.target['id']) if row['stage']=='measure' and row['id']!=good['id'])
+        with self.store.connection(write=True) as db:db.execute('UPDATE tasks SET priority=1000 WHERE id=?',(bad_task['id'],))
+        assignment=self.store.claim(peer,instance,science=self.manager.science)
+        self.assertEqual(assignment['id'],bad_task['id'])
+        bad_input=normalised_key(bad)
+        self.store.set_meta('input-rejection:'+bad_input,{'reason':'Fewer than 200 usable cadences remain.','raw_sha256':'a'*64})
+        with self.assertRaises(Conflict):self.manager.input(assignment['id'],peer,instance,assignment['attempt'],bad_input)
+        self.assertEqual(self.store.task(bad_task['id'])['state'],'unusable')
+        self.assertIsNone(self.store.result(bad_task['id']))
+        self.assertEqual(self.store.summary()['completed_contributions'],1)
+        assessment=self.store.target(self.target['id'])['assessment']
+        self.assertEqual(assessment['measured_sectors'],1)
+        self.assertEqual(assessment['available_sectors'],2)
+        self.assertEqual(len(assessment['excluded_campaigns']),1)
+        following=self.manager.claim(peer,instance)
+        self.assertEqual(following['specification']['stage'],'diagnostics')
+        self.assertEqual(following['specification']['inputs'],[self.input])
+        self.execute(following,peer,instance)
+        # A late heartbeat for the rejected campaign must preserve other slots.
+        self.store.heartbeat(peer,instance,sequence=1,work=[{'id':assignment['id'],'attempt':assignment['attempt']}])
+
+    def test_unusable_primary_uses_a_verified_alternative_before_excluding_campaign(self):
+        alternate={**self.product,'dataURL':'mast:TESS/product/alternate_lc.fits','t_exptime':20}
+        primary={**self.product,'alternatives':[alternate]}
+        self.store.patch_target(self.target['id'],coverage={'state':'available','products':[primary]})
+        self.store.set_meta('input-rejection:'+self.input,{'reason':'No usable photometry.'})
+        self.manager.reconcile(self.target['id'])
+        assignment=self.manager.claim(*self.peers[0])
+        selected=assignment['specification']['configuration']['products'][0]
+        self.assertEqual(selected['product']['dataURL'],alternate['dataURL'])
+        self.assertNotEqual(selected['input'],self.input)
+        self.assertFalse(self.store.target(self.target['id'])['assessment']['excluded_campaigns'])
+
+    def test_controls_are_not_starved_by_new_planets(self):
+        peer,instance=self.peers[0]
+        for _ in range(3):self.execute(self.manager.claim(peer,instance),peer,instance)
+        unrelated={**self.target,'id':identity('later-target'),'name':'Later b','host':'Other star'}
+        self.store.upsert_targets([unrelated])
+        self.store.enqueue(target=unrelated['id'],stage='measure',science=self.manager.science,
+                           configuration={},capability=CAPABILITY,priority=20)
+        assignment=self.manager.claim(peer,instance)
+        self.assertEqual(assignment['specification']['stage'],'control-measure')
+        self.assertEqual(assignment['specification']['target'],self.target['id'])
+
     def test_restarted_runner_resumes_and_receipt_is_idempotent(self):
         peer,instance=self.peers[0]
         assignment=self.manager.claim(peer,instance)

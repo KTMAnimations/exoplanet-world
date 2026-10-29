@@ -287,6 +287,8 @@ class Store:
                 (identifier, target, stage, encoded, capability, memory_bytes, input_bytes, priority,
                  now, now, uuid(exclude_peer) if exclude_peer else None))
             db.executemany('INSERT OR IGNORE INTO dependencies VALUES(?,?)', [(identifier,p) for p in dependencies])
+            # Scheduling policy is not part of immutable scientific identity.
+            db.execute("UPDATE tasks SET priority=? WHERE id=? AND state='queued'",(priority,identifier))
             db.executemany('INSERT OR IGNORE INTO task_inputs VALUES(?,?)', [(identifier,p) for p in specification['inputs']])
             db.execute("UPDATE tasks SET state='queued',updated=? WHERE id=? AND state='superseded'",(now,identifier))
         return identifier
@@ -526,7 +528,8 @@ class Store:
                     # do not cancel the runner's other valid slots for that race.
                     accepted=db.execute('SELECT 1 FROM results WHERE task=? AND peer=? AND instance=? AND attempt=?',
                         (key(item['id']),peer,instance,uuid(item['attempt']))).fetchone()
-                    if accepted:continue
+                    unusable=db.execute("SELECT 1 FROM tasks WHERE id=? AND state='unusable'",(key(item['id']),)).fetchone()
+                    if accepted or unusable:continue
                     raise
                 db.execute('UPDATE leases SET expires=?,progress=MAX(progress,?) WHERE task=?',
                            (now+LEASE_SECONDS,progress,item['id']))
@@ -563,6 +566,16 @@ class Store:
             db.execute('DELETE FROM leases WHERE task=?', (task,))
             db.execute('DELETE FROM checkpoints WHERE task=?', (task,))
         return {'accepted':True, 'duplicate':False, 'sha256':digest}
+
+    def reject_measurement(self, task, peer, instance, attempt, reason):
+        """Record a server-verified unusable input without inventing a result/credit."""
+        with self.connection(write=True) as db:
+            self._owns(db,task,peer,instance,attempt)
+            row=db.execute('SELECT stage FROM tasks WHERE id=?',(task,)).fetchone()
+            if row['stage']!='measure':raise ValueError('Only an input measurement can be excluded.')
+            db.execute("UPDATE tasks SET state='unusable',updated=?,error=? WHERE id=?",
+                       (self.clock(),str(reason)[:1000],task))
+            db.execute('DELETE FROM leases WHERE task=?',(task,))
 
     def release(self, task, peer, instance, attempt, *, error='', retry_after=0):
         if not math.isfinite(retry_after) or not 0 <= retry_after <= 86400:

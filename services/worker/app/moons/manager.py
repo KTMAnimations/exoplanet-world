@@ -155,10 +155,30 @@ class Manager:
             capability=CAPABILITY if stage in ('measure','control-measure','diagnostics','control-diagnostics') else JOINT_CAPABILITY,
             priority=priority,exclude_peer=exclude_peer,**required)
 
+    def measurement_products(self,target):
+        chosen=[];excluded=[]
+        for primary in target.get('coverage',{}).get('products',[]):
+            candidates=[primary]
+            for alternative in primary.get('alternatives',[]):
+                candidate={**primary,**alternative}
+                candidate['product_key']=identity({name:candidate.get(name) for name in
+                    ('dataURL','obsid','sequence_number','provenance_name','t_exptime')})
+                if archive.valid_product(candidate,archive.tic(primary['target_name'])):
+                    candidates.append(candidate)
+            for candidate in candidates:
+                rejected=self.store.get_meta('input-rejection:'+archive.normalised_key(candidate))
+                if not rejected:
+                    chosen.append(candidate)
+                    break
+            else:
+                excluded.append({'sector':primary['sequence_number'],'reason':rejected['reason'],
+                    'products_checked':len(candidates)})
+        return product_manifest(chosen),excluded
+
     def reconcile(self,identifier):
         """Idempotent task graph expansion from immutable accepted results."""
         target,generation=self.store.target(identifier,with_generation=True)
-        target={**target,'_generation':generation};products=product_manifest(target.get('coverage',{}).get('products',[]))
+        target={**target,'_generation':generation};products,excluded=self.measurement_products(target)
         preliminary=selection.prescreen(target)
         if preliminary['state']!='screening':
             self._record_eligibility(target,preliminary)
@@ -168,16 +188,19 @@ class Manager:
         wanted={item['input'] for item in products}
         companions=[compact(t) for t in self.store.companions(identifier) if t['id']!=identifier]
         companions.sort(key=lambda value:value['id'])
-        measurement_ids=[self._enqueue(target,'measure',{'target':compact(target),'companions':companions,'products':[item]},priority=20)
+        underway=any(row['stage']=='measure' and row['state']=='complete' and row['specification']['science']==self.science
+            and row['specification']['configuration'].get('generation','initial')==generation
+            for row in self.store.target_tasks(identifier))
+        measurement_ids=[self._enqueue(target,'measure',{'target':compact(target),'companions':companions,'products':[item]},priority=28 if underway else 20)
                          for item in products]
         measurements=[self.store.task(task) for task in measurement_ids if task]
         complete=[row for row in measurements if row['state']=='complete']
-        base_assessment={'measured_sectors':len(complete),'available_sectors':len(products),'science':self.science,
-                         'generation':generation}
+        base_assessment={'measured_sectors':len(complete),'available_sectors':len(products)+len(excluded),
+                         'excluded_campaigns':excluded,'science':self.science,'generation':generation}
         finished={value for row in complete for value in row['specification']['inputs']}==wanted
         signature=identity({'inputs':sorted(wanted),'completed':sorted(row['id'] for row in complete),
                             'parameters':target.get('parameter_sha256'),'science':self.science,'policy':selection.POLICY,
-                            'generation':base_assessment['generation']})
+                            'generation':base_assessment['generation'],'excluded':excluded})
         eligibility=target.get('eligibility',{})
         if eligibility.get('signature')!=signature:
             eligibility=self._record_eligibility(target,{**selection.assess(target,
@@ -307,13 +330,13 @@ class Manager:
                 config={**base,'products':[item],'control':control,'original_measurements':[measurement],
                         'reference':reference}
                 dependencies.append(self._enqueue(target,'control-measure',config,depends=[measurement,reference],
-                                                  shard=index,priority=5))
+                                                  shard=index,priority=25))
             config={**base,'budget':fit['budget'],'seed':fit['seed'],'control':control,
                 'original_measurements':base['measurements'],'measurements':dependencies,'reference':reference}
             self._enqueue(target,'control-joint',config,depends=[*base['measurements'],*dependencies,reference],
-                          shard=index,priority=6)
+                          shard=index,priority=26)
             self._enqueue(target,'control-diagnostics',config,depends=[*base['measurements'],*dependencies,reference],
-                          shard=index,priority=7)
+                          shard=index,priority=27)
 
     def claim(self,peer,instance,*,maximum_task_memory=None):
         for _ in range(16):
@@ -321,6 +344,11 @@ class Manager:
             if not assignment:self.wake.set();return None
             spec=assignment['specification'];target=self.store.target(spec['target'])
             if spec['stage']=='measure':
+                rejected=self.store.get_meta('input-rejection:'+spec['inputs'][0])
+                if rejected:
+                    self.store.reject_measurement(assignment['id'],peer,instance,assignment['attempt'],rejected['reason'])
+                    self.reconcile(spec['target'])
+                    continue
                 allowed=selection.prescreen(target)['state']=='screening'
             else:
                 self.reconcile(spec['target']);target=self.store.target(spec['target'])
@@ -347,7 +375,15 @@ class Manager:
         spec=self.store.task(task)['specification']
         if key(identifier) not in spec['inputs']:raise ValueError('This input is not assigned to this task.')
         item=next(item for item in spec['configuration']['products'] if item['input']==identifier)
-        prepared=self.inputs.request(item['product']) if background else archive.prepare_product(self.cache,item['product'])
+        try:
+            rejected=self.store.get_meta('input-rejection:'+identifier)
+            if rejected:raise archive.ArchiveError(rejected['reason'],failure_kind='data_quality')
+            prepared=self.inputs.request(item['product']) if background else archive.prepare_product(self.cache,item['product'])
+        except archive.ArchiveError as error:
+            if error.failure_kind!='data_quality' or spec['stage']!='measure':raise
+            self.store.reject_measurement(task,peer,instance,attempt,str(error))
+            self.reconcile(spec['target']);self.wake.set()
+            raise Conflict('This campaign has no usable data. Continuing with available work.') from error
         if prepared['state']=='preparing':return prepared
         if prepared['state']=='waiting':raise Conflict('Another transfer is preparing this light curve. Retry shortly.')
         self.store.set_meta('input-bound:'+identifier,min(16*1024**2,prepared['bytes']+1024**2))

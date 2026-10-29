@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { transitPlotData, timingPlotData, transitPlotCsv } from "../src/lib/moons-plot-data.ts";
-import { moonPendingOutputs } from "../src/lib/moons.ts";
+import { moonPendingOutputs, moonCampaignProgress } from "../src/lib/moons.ts";
+
+test('a rejected campaign is visible and does not leave later outputs waiting for it', () => {
+  const target = { assessment: { measured_sectors: 5, available_sectors: 6, excluded_campaigns: [{sector:45,reason:'No usable data.'}] }, coverage: {} };
+  assert.equal(moonCampaignProgress(target), '5 / 6 campaigns measured · 1 unusable');
+  assert.match(moonPendingOutputs({target,tasks:[{stage:'diagnostics',state:'queued'}],results:[]}).searches, /^Searches queued/);
+});
 
 test('missing search outputs identify the unmet stage rather than implying a result exists', () => {
   const detail = { target: { assessment: { measured_sectors: 2, available_sectors: 6 }, coverage: {} }, tasks: [], results: [] };

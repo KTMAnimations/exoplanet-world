@@ -94,3 +94,64 @@ test('pausing during a pending browser lock releases the late grant', async t =>
   assert.equal(client.snapshot().wanted, false);
   assert.equal(client.snapshot().phase, 'idle');
 });
+
+test('parallel browser slots share ordered leases and preserve the other fit when one input is rejected', async t => {
+  const old = new Map(), timers = new Map(), workers = [], polls = [], writes = [];
+  let serial = 0, cursor = 0, finishUpload;
+  const replace = (name, value) => { old.set(name, Object.getOwnPropertyDescriptor(globalThis, name)); Object.defineProperty(globalThis, name, { value, configurable: true, writable: true }); };
+  replace('window', { addEventListener() {} }); replace('navigator', { deviceMemory: 8, hardwareConcurrency: 8 });
+  replace('BroadcastChannel', undefined); replace('setInterval', () => 1);
+  replace('setTimeout', (callback, delay) => { const id = ++serial; timers.set(id, {callback,delay}); return id; });
+  replace('clearTimeout', id => timers.delete(id));
+  replace('Worker', class {
+    messages = []; stopped = false;
+    constructor() { workers.push(this); }
+    postMessage(value) { this.messages.push(value); }
+    terminate() { this.stopped = true; }
+    emit(data) { this.onmessage({data}); }
+  });
+  const jobs = ['a','b','c'].map((letter, index) => ({id:letter.repeat(64),attempt:crypto.randomUUID(),checkpoint:null,
+    specification:{target:letter.repeat(64),stage:'measure',configuration:{target:{name:`Planet ${index}`}}}}));
+  replace('fetch', async (url, options = {}) => {
+    const body = JSON.parse(options.body ?? '{}'); writes.push({url,body});
+    if (url.includes('bootstrap')) return Response.json({worker:`/browser/moons-worker-${'a'.repeat(16)}.js`});
+    if (url.endsWith('/results')) return new Promise(resolve => { finishUpload = () => resolve(Response.json({accepted:true})); });
+    if (url.endsWith('/poll')) {
+      polls.push(body);
+      return Response.json({peer:{submitted:0,current_submitted:0},assignment:body.ready ? jobs[cursor++] ?? null : null});
+    }
+    return Response.json({peer:{submitted:0,current_submitted:0}});
+  });
+  const client = new MoonsContributor();
+  t.after(async () => { await client.pause(); for (const [name,descriptor] of old) { if (descriptor) Object.defineProperty(globalThis,name,descriptor); else delete globalThis[name]; } });
+  const tick = async () => { const [id,timer] = timers.entries().next().value; timers.delete(id); timer.callback(); await new Promise(resolve => setImmediate(resolve)); };
+  await client.start(); assert.equal(workers.length,2);
+  workers.forEach(worker => worker.emit({event:'ready',science:'d'.repeat(64)})); await tick();
+  assert.equal(client.snapshot().tasks.length,2);
+  assert.equal(polls[0].capacity.slots,2);
+  assert.equal(polls[0].capacity.memory_bytes,4*1024**3);
+  assert.equal(polls[0].capacity.task_memory_bytes,2*1024**3);
+  workers[1].emit({event:'progress',stage:'moon-fit',message:'Fitting moon orbits',progress:45,completed:45,total:100,unit:'orbits'});
+  await tick();
+  assert.equal(polls.at(-1).work.length,2,'one heartbeat renews every live slot');
+  workers[0].emit({event:'error',status:409,message:'Unusable campaign'});
+  await new Promise(resolve => setImmediate(resolve)); await tick();
+  assert.equal(workers.length,2,'reuse the rejected-input runtime');
+  assert.equal(workers[1].stopped,false,'the other orbital fit must continue');
+  assert.equal(client.snapshot().tasks.find(task=>task.id===jobs[1].id).progress,45);
+  assert.deepEqual(workers.flatMap(worker=>worker.messages.filter(m=>m.action==='run').map(m=>m.assignment.id)).sort(),jobs.map(j=>j.id).sort());
+  workers.forEach((worker,index)=>worker.emit({event:'checkpoint',checkpoint:{test:index}}));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(new Set(writes.filter(r=>r.url.endsWith('/checkpoint')).map(r=>r.url)).size,2);
+  assert.equal(polls[0].action,'start'); assert.ok(polls.slice(1).every(p=>p.action==='heartbeat'));
+  assert.ok(polls.every((p,index)=>index===0||p.sequence>polls[index-1].sequence));
+  workers[0].emit({event:'result',result:{state:'complete'}}); await tick();
+  assert.equal(typeof finishUpload,'function');
+  const pausing = client.pause(); await new Promise(resolve=>setImmediate(resolve));
+  assert.notEqual(polls.at(-1).action,'pause','do not revoke a lease while its completed result is uploading');
+  finishUpload(); await pausing;
+  assert.equal(polls.at(-1).action,'pause');
+  assert.ok(workers.every(worker=>worker.stopped)); assert.deepEqual(client.snapshot().tasks,[]);
+  workers[1].emit({event:'result',result:{state:'complete'}});
+  assert.equal(client.snapshot().phase,'idle','late results cannot revive a paused contribution');
+});

@@ -212,6 +212,9 @@ def prepare_product(cache, product):
     from astropy.io import fits
     from ..discovery.science import load_curve
     normalized = normalised_key(product)
+    rejected = cache.store.get_meta('input-rejection:'+normalized)
+    if rejected:
+        raise ArchiveError(rejected['reason'], failure_kind='data_quality')
     ready = cached_product(cache,normalized)
     if ready:return ready
     raw = download(cache,product)
@@ -245,8 +248,13 @@ def prepare_product(cache, product):
             np.savez_compressed(output,**arrays)
             view = output.getbuffer()
             return cache.install(prepared,(view[i:i+128*1024] for i in range(0,len(view),128*1024)))
-        except BaseException:
+        except BaseException as error:
             cache.abandon(prepared)
+            if isinstance(error, ArchiveError) and error.failure_kind == 'data_quality':
+                cache.store.set_meta('input-rejection:'+normalized, {
+                    'reason':str(error)[:500], 'raw_sha256':metadata['sha256'],
+                    'product_key':product['product_key'], 'decoder':DECODER_VERSION,
+                    'at':cache.store.clock()})
             raise
 
 

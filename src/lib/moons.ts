@@ -22,7 +22,7 @@ export type MoonTarget = { id: string; name: string; host: string; tic: string |
   eligibility?: { state: string; reason: string; usable_transits?: number; policy: string };
   coverage: { state: string; sectors?: number; products?: { sequence_number: number; provenance_name: string; dataURL: string; t_exptime: number; mission?: string; quarter?: number }[]; reason?: string };
   assessment: { state: string; reason?: string; score?: number | null; independent_score?: number | null;
-    measured_sectors?: number; available_sectors?: number; controls_completed?: number; controls_planned?: number;
+    measured_sectors?: number; available_sectors?: number; excluded_campaigns?: { sector: number; reason: string; products_checked: number }[]; controls_completed?: number; controls_planned?: number;
     current_result_task?: string; reference_task?: string; independent_task?: string; calibration?: MoonCalibration; method_calibration?: MoonMethodCalibration; updated?: number } };
 export type MoonFit = { state: string; reason?: string; delta_chi2?: number; delta_bic?: number; evaluations?: number; budget?: number;
   planet?: Record<string, number>; moon?: Record<string, number>; assumptions?: string[]; interpretation?: string;
@@ -51,7 +51,13 @@ export function moonStatus(state: string) {
     "limited-search": "Search incomplete", "awaiting-independent-check": "Awaiting independent check", "signal-under-review": "Signal under review",
     "data-needed": "More data needed", "data-unusable": "Data could not be fitted", "physical-priors-needed": "Planet constraints needed",
     "insufficient-transits": "Too few transits", "larger-allocation-needed": "Larger computer needed",
-    "no-admissible-model-sampled": "Orbital search incomplete" } as Record<string, string>)[state] ?? state.replaceAll("-", " ");
+    "no-admissible-model-sampled": "No admissible orbit found" } as Record<string, string>)[state] ?? state.replaceAll("-", " ");
+}
+export function moonCampaignProgress(target: MoonTarget) {
+  const measured = target.assessment.measured_sectors ?? 0;
+  const excluded = target.assessment.excluded_campaigns?.length ?? 0;
+  const total = target.assessment.available_sectors ?? target.coverage.products?.length ?? 0;
+  return `${measured} / ${total} campaigns measured${excluded ? ` · ${excluded} unusable` : ""}`;
 }
 export function moonNumber(value: unknown, digits = 2) { return typeof value === "number" && Number.isFinite(value) ? value.toLocaleString(undefined, { maximumFractionDigits: digits }) : "—"; }
 export function moonSegment(sector: number) { return sector < 0 ? `Kepler Q${-sector - 1}` : `TESS sector ${sector}`; }
@@ -60,13 +66,14 @@ export function moonPendingOutputs(detail?: MoonDetail | null) {
   const { target, tasks, results } = detail;
   const complete = target.assessment.measured_sectors ?? results.filter(item => item.stage === "measure").length;
   const total = target.assessment.available_sectors ?? target.coverage.products?.length ?? target.coverage.sectors ?? 0;
+  const excluded = target.assessment.excluded_campaigns?.length ?? 0;
   if (detail.historical) return { searches: "This earlier analysis has no search outputs.", sensitivity: "This earlier analysis has no recovery tests." };
   if (target.assessment.state === "not-selected") {
     const reason = target.eligibility?.reason ?? target.assessment.reason ?? "Insufficient usable data.";
     return { searches: `Search not scheduled: ${reason}`, sensitivity: `Recovery tests not scheduled: ${reason}` };
   }
-  if (complete < total) return {
-    searches: `${complete} of ${total} campaigns measured. Waiting for ${total - complete} more before running these searches.`,
+  if (complete + excluded < total) return {
+    searches: `${complete} of ${total} campaigns measured.${excluded ? ` ${excluded} unusable.` : ""} Waiting for ${total - complete - excluded} more before running these searches.`,
     sensitivity: `Waiting for transit measurements (${complete}/${total} campaigns), then orbital fits.`,
   };
   const diagnostic = tasks.find(item => item.stage === "diagnostics");

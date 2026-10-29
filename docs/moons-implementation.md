@@ -415,12 +415,16 @@ Structural validation is not proof that an untrusted contributor performed a fit
 Contributions include orbital fits and recovery tests automatically; the task
 graph still waits for measurements and quality checks before scheduling them.
 The browser no longer restores the old opt-out or fixed 512 MiB default. It
-selects half the reported device RAM, up to the bundled Pyodide 0.26.4 heap's
-2 GiB maximum (1 GiB fallback if the browser withholds the memory estimate).
+selects half the reported device RAM, up to 4 GiB across two workers when the
+browser reports at least 8 GiB and four CPU threads. Smaller devices run one
+worker (1 GiB fallback if the browser withholds the memory estimate). Each
+worker stays within the bundled Pyodide 0.26.4 heap's 2 GiB maximum.
 Input admission scales to one quarter of that budget, so multi-campaign jobs
 are not rejected by the former fixed 64 MiB input allowance. This is admission
-capacity, not memory allocated in advance; browser execution remains one task
-at a time.
+capacity, not memory allocated in advance. One ordered coordinator session
+renews both leases; each worker keeps its own progress, checkpoints and result.
+A single Web Lock prevents a second tab from starting another pool. Pausing
+waits for pending result uploads before releasing both assignments.
 
 The native helper defaults to automatic CPU and memory selection. It admits up
 to eight tasks, leaving one CPU available when possible. Memory is shared
@@ -439,6 +443,20 @@ and helper desktop/mobile Start/Pause, foreground priority and resource controls
 The 8-core, 16 GiB test computer selected seven CPU slots and a 14 GiB shared
 ceiling; actual admission was constrained by available RAM. Numerical science
 and accepted results are unchanged.
+
+Permanently unusable archive products are recorded with their raw-file checksum
+and decoder version. A verified alternative product is tried before excluding
+its campaign. Excluded campaigns remain visible with the reason and do not
+block searches using the remaining observations; the same ten-transit and
+precision checks still apply. Transient download failures remain retryable.
+Unusable inputs receive no completed-task credit. Remaining campaigns for a
+partially measured planet and ready sensitivity controls take priority over
+new planets. Independent replication still requires a different contributor.
+
+`scripts/test-moons-parallel-ui.py` exercises two actual Pyodide workers against
+the fixture API: unique assignments, shared heartbeats, accepted results,
+second-tab exclusion, pause and desktop/mobile layouts. Archive and workflow
+tests cover unusable campaigns, alternative products and follow-up priority.
 
 For local UI validation, run `scripts/fixtures/moons-api.py` with a unique
 `MOONS_TEST_ROOT` through uvicorn on 127.0.0.1:8811. Point an isolated Next server

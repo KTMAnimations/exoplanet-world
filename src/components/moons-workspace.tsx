@@ -6,7 +6,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronLeft, ChevronRight, Download, LoaderCircle, Pause, Play, Search } from "lucide-react";
 import { initialMoonsContribution, moonsContributor, type MoonsCompleted } from "@/lib/moons-contributor";
-import { moonBytes, moonNumber, moonStatus, moonSegment, moonPendingOutputs, type MoonDetail, type MoonsSummary, type MoonTarget, type MoonCurveResponse } from "@/lib/moons";
+import { moonBytes, moonNumber, moonStatus, moonSegment, moonPendingOutputs, moonCampaignProgress, type MoonDetail, type MoonsSummary, type MoonTarget, type MoonCurveResponse } from "@/lib/moons";
 import styles from "./moons.module.css";
 import { CurvePlot, TimingPlot } from "./moons-plots";
 import { CoveragePlots, MethodPlots, MethodControls } from "./moons-methods";
@@ -71,7 +71,7 @@ const serverContributionSnapshot = () => initialMoonsContribution;
 export function MoonsActivity() {
   const state = useSyncExternalStore(subscribeContribution, contributionSnapshot, serverContributionSnapshot);
   useKeepRunning(state.wanted || state.phase === "pausing" ? {
-    title: state.target ? `Exomoons · ${state.target}` : "Exomoons", message: state.message || "Starting…", percent: state.progress,
+    title: state.tasks.length < 2 && state.target ? `Exomoons · ${state.target}` : "Exomoons", message: state.message || "Starting…", percent: state.tasks.length > 1 ? null : state.progress,
   } : null);
   return state.wanted ? <span className={styles.navActivity} aria-label="Contribution running"> · running</span> : null;
 }
@@ -113,8 +113,8 @@ function Contribution({ userId, onSignIn }: { userId?: string; onSignIn: () => v
         </div>
         <details className={styles.resources}><summary>Resources</summary><div>
           <p>Orbital fits and recovery tests included.</p>
-          <p>Automatic memory · up to {moonBytes(state.capacity.memory_bytes)} in this browser.</p>
-          <p className={styles.small}>Use the local helper for parallel tasks and larger datasets.</p>
+          <p>Up to {state.capacity.slots} {state.capacity.slots === 1 ? "task" : "parallel tasks"} · {moonBytes(state.capacity.memory_bytes)} total memory budget.</p>
+          <p className={styles.small}>Use the local helper for more parallel tasks and larger datasets.</p>
         </div></details>
       </> : <div className={styles.helper}>
         <p>Open <strong>Exomoons</strong> in the helper to run with this tab closed.</p>
@@ -132,8 +132,13 @@ function Contribution({ userId, onSignIn }: { userId?: string; onSignIn: () => v
         {active && mode === "browser" && <LoaderCircle size={15} className={state.phase === "working" || state.phase === "loading" ? "spin" : undefined} />}
         <span>{mode === "helper" ? !userId ? "Sign in to see your computers." : devices.error ? "Computer status unavailable." : !devices.data ? "Checking your computers…" : helperActive ? `${helperActive} ${helperActive === 1 ? "computer is" : "computers are"} contributing.` : "Start Exomoons in the helper." : state.message}</span>
       </div>
-      {state.target && mode === "browser" && <Link href={`/moons/${state.targetId}`} className={styles.currentTarget}>{state.target}</Link>}
-      {active && mode === "browser" && ["loading", "downloading", "working", "publishing", "pausing"].includes(state.phase) && <>
+      {state.tasks.length > 1 && mode === "browser" && <div className={styles.parallelTasks}>{state.tasks.map(task => <div key={task.id}>
+        <Link href={`/moons/${task.targetId}`} className={styles.currentTarget}>{task.target}</Link>
+        <span>{task.message}</span><progress aria-label={`${task.target}: ${task.message}`} max={100} value={task.progress ?? undefined} />
+        {task.download ? <small>{moonBytes(task.download.received)} / {moonBytes(task.download.total)}</small> : task.count && <small>{task.count.completed.toLocaleString()} / {task.count.total.toLocaleString()} {task.count.unit}</small>}
+      </div>)}</div>}
+      {state.tasks.length <= 1 && state.target && mode === "browser" && <Link href={`/moons/${state.targetId}`} className={styles.currentTarget}>{state.target}</Link>}
+      {state.tasks.length <= 1 && active && mode === "browser" && ["loading", "downloading", "working", "publishing", "pausing"].includes(state.phase) && <>
         <progress aria-label={state.message} max={100} value={state.progress ?? undefined} />
         {state.download ? <small>{moonBytes(state.download.received)} / {moonBytes(state.download.total)} · {Math.floor(state.progress ?? 0)}%</small>
           : state.count && <small>{state.count.completed.toLocaleString()} / {state.count.total.toLocaleString()} {state.count.unit} · {Math.floor(state.progress ?? 0)}%</small>}
@@ -187,7 +192,7 @@ function Catalogue() {
     <ErrorNote error={page.error} retry={page.refresh} />
     {page.data?.targets.length ? <div className={styles.tableScroll}><table className={`${styles.table} ${styles.catalogueTable}`}><thead><tr><th>Planet</th><th>Orbital period</th><th>Coverage</th><th>Search status</th><th><span className={styles.srOnly}>Inspect</span></th></tr></thead><tbody>
       {page.data.targets.map(target => <tr key={target.id}><td><Link href={`/moons/${target.id}`}><strong>{target.name}</strong></Link><small>{[target.tic ? `TIC ${target.tic}` : "", target.kepid ? `KIC ${target.kepid}` : ""].filter(Boolean).join(" · ") || target.host}</small></td><td data-label="Orbit">{moonNumber(target.parameters.pl_orbper, 3)} days</td>
-        <td data-label="Coverage">{target.eligibility?.usable_transits ?? 0} usable transits<small>{target.coverage.products?.length ?? target.coverage.sectors ?? 0} campaigns</small></td>
+        <td data-label="Coverage">{target.eligibility?.usable_transits ?? 0} usable transits<small>{moonCampaignProgress(target)}</small></td>
         <td><span className={styles.status} data-signal={(target.assessment.score ?? 0) >= 10}>{moonStatus(target.assessment.state)}</span></td><td><Link className={styles.inspect} href={`/moons/${target.id}`} aria-label={`Inspect ${target.name}`}><ArrowRight size={17} /></Link></td></tr>)}
     </tbody></table></div> : <div className={styles.empty}>{page.data ? query ? "No matching planets with sufficient data." : "No planets with sufficient data yet." : !page.error ? <><LoaderCircle size={18} className="spin" />Loading planets…</> : "Catalogue unavailable."}</div>}
     {page.data && page.data.total > 30 && <div className={styles.pagination}><span>{offset + 1}–{Math.min(offset + 30, page.data.total)} of {page.data.total.toLocaleString()}</span><div><button aria-label="Previous planets" disabled={offset === 0} onClick={() => setOffset(value => Math.max(0, value - 30))}><ChevronLeft size={16} />Previous</button><button disabled={offset + 30 >= page.data.total} onClick={() => setOffset(value => value + 30)}>Next<ChevronRight size={16} /></button></div></div>}
@@ -259,8 +264,9 @@ function TargetDetail({ id, run }: { id: string; run?: string }) {
       {run && !selected && <p role="alert">Run unavailable.</p>}
       {selected && <p className={styles.small}>{selected.stage === "diagnostics" ? "Complementary searches" : selected.stage === "measure" ? "Transit measurements" : selected.stage === "independent" ? "Independent orbital fit" : "Orbital fit"} · Run {selected.id.slice(0, 8)}</p>}
       {!run && <><div className={styles.verdict}><span className={styles.status} data-signal={(target.assessment.score ?? 0) >= 10}>{moonStatus(target.assessment.state)}</span><p>{exomoonCopy(target.assessment.reason) || "Awaiting measurements."}</p><small>Exomoon hypotheses require follow-up.</small></div>
-      <div className={styles.pipeline} aria-label="Search progress">{[["Coverage", target.coverage.state === "available"], ["Transit measurements", (target.assessment.available_sectors ?? 0) > 0 && target.assessment.measured_sectors === target.assessment.available_sectors], ["Orbital search", !!fit], ["Independent check", detail.data?.results.some(item => item.stage === "independent")], ["Calibration", (target.assessment.controls_planned ?? 0) > 0 && target.assessment.controls_completed === target.assessment.controls_planned]].map(([label, done]) => <span key={String(label)} data-done={!!done}>{done ? <Check size={14} /> : <i />}{label}</span>)}</div>
-      <div className={styles.actions}><button className="secondary-button" disabled={requesting} onClick={() => void prioritize()}>{requesting ? <LoaderCircle size={14} className="spin" /> : <Search size={14} />}Check latest coverage</button><span>{target.assessment.measured_sectors ?? 0} / {target.assessment.available_sectors ?? target.coverage.products?.length ?? 0} campaigns measured</span></div>
+      <div className={styles.pipeline} aria-label="Search progress">{[["Coverage", target.coverage.state === "available"], ["Transit measurements", (target.assessment.available_sectors ?? 0) > 0 && (target.assessment.measured_sectors ?? 0) + (target.assessment.excluded_campaigns?.length ?? 0) === target.assessment.available_sectors], ["Orbital search", !!fit], ["Independent check", detail.data?.results.some(item => item.stage === "independent")], ["Calibration", (target.assessment.controls_planned ?? 0) > 0 && target.assessment.controls_completed === target.assessment.controls_planned]].map(([label, done]) => <span key={String(label)} data-done={!!done}>{done ? <Check size={14} /> : <i />}{label}</span>)}</div>
+      <div className={styles.actions}><button className="secondary-button" disabled={requesting} onClick={() => void prioritize()}>{requesting ? <LoaderCircle size={14} className="spin" /> : <Search size={14} />}Check latest coverage</button><span>{moonCampaignProgress(target)}</span></div>
+      {!!target.assessment.excluded_campaigns?.length && <details className={styles.provenance}><summary>Unusable campaigns ({target.assessment.excluded_campaigns.length})</summary>{target.assessment.excluded_campaigns.map(item => <p key={item.sector}>{moonSegment(item.sector)}: {item.reason}</p>)}</details>}
       {requestMessage && <p className={styles.small} role="status">{requestMessage}</p>}</>}
       {fit && <section id="orbit" className={styles.evidenceSection}><div className={styles.sectionHead}><div><h3>Orbital fit</h3><p>{exomoonCopy(fit.reason || fit.interpretation)}</p></div></div><div className={styles.metrics}>
         <div><span>Configurations evaluated</span><strong>{moonNumber(fit.evaluations, 0)}</strong><small>of {moonNumber(fit.budget, 0)} in this search</small></div>
