@@ -194,6 +194,6 @@ test('automatic and requested checks appear together as directly linked reports'
 test('empty results explain the automatic stage without asking for a separate action', () => {
   const { Reports, React, render } = reportsComponent();
   const html = render(React.createElement(Reports, { items: [], enabled: true, busy: false, onRemove() {} }));
-  assert.match(html, /Follow-up checks run automatically/);
+  assert.match(html, /No reports yet\./);
   assert.doesNotMatch(html, /Choose Investigate|<button|<select/);
 });

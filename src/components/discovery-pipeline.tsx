@@ -128,33 +128,27 @@ export function DiscoveryPipeline({ history, initialTool }: { history: ReactNode
       : <HuntReview key={current.key} initial={[current.dip]} start={0} hasMore={false} campaign={current.dip.campaign} hidden={false} onExit={exit} onComplete={advance} onDecision={saveDip} onPrevious={position > 0 ? previous : undefined} />}
   </section>;
   return <>
-    <ol className={flow.steps} aria-label="Discovery pipeline">
-      <li><a href="#discovery-search"><span>1</span><strong>Search & checks</strong></a></li>
-      <li><a href="#discovery-review"><span>2</span><strong>Review</strong></a></li>
-      <li><a href="#discovery-results"><span>3</span><strong>Results</strong></a></li>
-    </ol>
     <section id="discovery-search" className={flow.search} aria-labelledby="search-title">
-      <div><h2 id="search-title">{activity?.title ?? "Loading search status…"}</h2>
-        <p>Search and follow-up checks run automatically. Reports appear in Results.</p>
+      <div><h2 id="search-title">{activity?.title ?? "Loading…"}</h2>
         {activity?.detail && <p className={styles.caption}>{activity.detail}</p>}
-        {(activity?.state === "waiting_for_storage" || survey?.wait_reason === "storage") && <p><Link href="/contact">Contact support to resume discovery</Link></p>}
+        {(activity?.state === "waiting_for_storage" || survey?.wait_reason === "storage") && <p><Link href="/contact">Contact support</Link></p>}
         {activity?.pauseAfterCurrent && <p className={styles.caption}>Pausing after the current star.</p>}
         {activity?.progress != null && <progress className={flow.searchProgress} aria-label="Current star progress" max={100} value={activity.progress} />}
       </div>
-      <div className={flow.searchActions}><button className="secondary-button" disabled={busy || !survey} onClick={() => void control()}>
-        {busy ? <LoaderCircle size={15} className="spin" /> : enabled ? <Pause size={15} /> : <Play size={15} />}{enabled ? "Pause discovery" : "Start discovery"}</button>
-        <small>{survey ? `${survey.screened.toLocaleString()} star / sector searches saved` : "Loading…"}</small><small>Shared search · changes apply to everyone</small>
+      <div className={flow.searchActions}><button className="secondary-button" title="Controls the shared search for everyone" disabled={busy || !survey} onClick={() => void control()}>
+        {busy ? <LoaderCircle size={15} className="spin" /> : enabled ? <Pause size={15} /> : <Play size={15} />}{enabled ? "Pause search" : "Start search"}</button>
+        <small>{survey ? `${survey.screened.toLocaleString()} searches` : "Loading…"}</small><small>Shared search</small>
       </div>
     </section>
     <section id="discovery-review" className={flow.section} aria-labelledby="review-title">
-      <header className={flow.sectionHeading}><h2 id="review-title">Review candidates{total != null && <span className={flow.badge}>{total.toLocaleString()}</span>}</h2>
+      <header className={flow.sectionHeading}><h2 id="review-title">Review{total != null && <span className={flow.badge}>{total.toLocaleString()}</span>}</h2>
         <button className="primary-button" disabled={loading || !inbox.length} onClick={() => start(0)}><Play size={15} /> Review next</button></header>
-      {!!errors.length && <div className={styles.error} role="alert"><strong>Some discovery data could not be refreshed.</strong>{errors.map((error, index) => <p key={index}>{error}</p>)}<button className="text-button" onClick={() => void load()}>Retry</button></div>}
+      {!!errors.length && <div className={styles.error} role="alert"><strong>Could not refresh candidates.</strong>{errors.map((error, index) => <p key={index}>{error}</p>)}<button className="text-button" onClick={() => void load()}>Retry</button></div>}
       {finished && <p className={flow.saved} role="status"><Check size={16} /> Decisions saved.</p>}
-      {loading ? <p className={styles.empty}><LoaderCircle size={18} className="spin" /> Loading candidates…</p> : inbox.length ? <Inbox items={inbox} onStart={start} />
-        : <div className={flow.empty}><p>{errors.length ? "Some candidates could not be loaded. Retry above." : page > 1 ? "No candidates on this page. Return to the previous page." : "No candidates to review. Results are available below."}</p></div>}
+      {loading ? <p className={styles.empty}><LoaderCircle size={18} className="spin" /> Loading…</p> : inbox.length ? <Inbox items={inbox} onStart={start} />
+        : <div className={flow.empty}><p>{errors.length ? "Candidates unavailable." : page > 1 ? "No candidates on this page." : "No candidates to review."}</p></div>}
       {(page > 1 || hasMore) && <div className={styles.pagination}><button className="secondary-button" disabled={page === 1} onClick={() => { setPage(value => value - 1); setData(empty); setLoading(true); }}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={!hasMore} onClick={() => { setPage(value => value + 1); setData(empty); setLoading(true); }}>Next candidates</button></div>}
-      {!!survey?.counts.incomplete && <p className={styles.caption}>{survey.counts.incomplete.toLocaleString()} signals are awaiting evidence. Unfinished checks retry automatically while discovery runs.</p>}
+      {!!survey?.counts.incomplete && <p className={styles.caption}>{survey.counts.incomplete.toLocaleString()} awaiting evidence.</p>}
     </section>
     <section id="discovery-results" className={flow.section} aria-labelledby="results-title">
       <header className={flow.sectionHeading}><h2 id="results-title">Results</h2>{!!survey?.total && <a className="secondary-button" href="/api/discovery/survey/export" download><Download size={14} /> Search log</a>}</header>
@@ -162,9 +156,9 @@ export function DiscoveryPipeline({ history, initialTool }: { history: ReactNode
       <DiscoveryDisclosure title="Kept dips"><Hunt initialReview="kept" /></DiscoveryDisclosure>
       <DiscoveryDisclosure title="Observation targets" initialOpen={initialTool === "followup"}><ToiFollowup /></DiscoveryDisclosure>
     </section>
-    <DiscoveryDisclosure title="Search history & specialist tools" initialOpen={initialTool === "rubin" || initialTool === "survey" || initialTool === "dips"}>
-      <DiscoveryDisclosure title="Search history & all screening outcomes" initialOpen={initialTool === "survey"}>{history}</DiscoveryDisclosure>
-      <DiscoveryDisclosure title="All dips & previous decisions" initialOpen={initialTool === "dips"}><Hunt /></DiscoveryDisclosure>
+    <DiscoveryDisclosure title="More" initialOpen={initialTool === "rubin" || initialTool === "survey" || initialTool === "dips"}>
+      <DiscoveryDisclosure title="Search history" initialOpen={initialTool === "survey"}>{history}</DiscoveryDisclosure>
+      <DiscoveryDisclosure title="All dips" initialOpen={initialTool === "dips"}><Hunt /></DiscoveryDisclosure>
       <DiscoveryDisclosure title="Rubin experiments" initialOpen={initialTool === "rubin"}><RubinWorkspace /></DiscoveryDisclosure>
       <DiscoveryDisclosure title="Check a specific target"><CandidateInvestigationStart /></DiscoveryDisclosure>
       <DiscoveryDisclosure title="Connected computers"><DiscoveryComputers /></DiscoveryDisclosure>
@@ -180,5 +174,5 @@ export function Inbox({ items, onStart }: { items: ReviewItem[]; onStart: (index
     return <tr key={item.key}><td><button className={flow.candidate} onClick={() => onStart(index)}>TIC {signal.tic}</button><small>{item.kind === "survey" ? `Repeating signal · sector ${item.entry.sector}` : item.dip.campaign === "binaries" ? "Dip around a binary star" : "Dip around a known system"}</small></td>
       <td data-label="Signal">{item.kind === "survey" ? `${item.signal.period_days.toFixed(4)} d · ${item.signal.transits} transits` : huntKind(item.dip)}</td><td data-label="Depth">{secondLookDepth(signal.depth_ppm)}</td>
       <td><button className="text-button" onClick={() => onStart(index)}>Review <ArrowRight size={14} /></button></td></tr>;
-  })}</tbody></table></div>{items.length > shown && <button className={`text-button ${flow.showMore}`} onClick={() => setShown(value => value + 12)}>Show more candidates</button>}</>;
+  })}</tbody></table></div>{items.length > shown && <button className={`text-button ${flow.showMore}`} onClick={() => setShown(value => value + 12)}>Show more</button>}</>;
 }

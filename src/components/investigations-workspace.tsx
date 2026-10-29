@@ -133,7 +133,7 @@ export function InvestigationLibrary({ id, embedded = false }: { id?: string; em
 
 /** One results list; report provenance never hides a completed automatic check. */
 export function DiscoveryReports({ items, enabled, busy, onRemove }: { items: Investigation[]; enabled: boolean; busy: boolean; onRemove: (item: Investigation) => void }) {
-  if (!items.length) return <p className={styles.empty}>No reports yet. Follow-up checks run automatically while discovery is running.</p>;
+  if (!items.length) return <p className={styles.empty}>No reports yet.</p>;
   return <div className={styles.tableScroll}><table className={`${styles.table} ${styles.stacked}`}><thead><tr><th>Signal</th><th>Known as</th><th>Period</th><th>Result</th><th /></tr></thead><tbody>{items.map(item => <tr key={item.id}>
     <td><Link href={`/discover/investigations/${item.id}`}><strong>{item.catalog_candidate?.name ?? `TIC ${item.tic}`}</strong></Link><small>{investigationSource(item) ?? `Signal ${item.rank}`}</small></td>
     <td data-label="Known as">{knownAs(item)}{item.binary_catalog && <small>{item.binary_catalog.catalog}: {binaryCatalogText(item.binary_catalog)}</small>}</td>
