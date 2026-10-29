@@ -40,6 +40,6 @@ export function CitisensStatus({ receiptUrl, snapshot, link = true }: { receiptU
   const title = match ? `CITISENS processed this observation on ${match.processedAt.slice(0, 10)}. ${match.includedInEphemeris ? "Included in" : "Not included in"} this Exoplanet Watch ephemeris calculation.`
     : "No match in this published CITISENS set. Processing status is unknown.";
   const className = `citisens-status citisens-status--${match?.includedInEphemeris ? "included" : match ? "processed" : "unknown"}`;
-  return link && match ? <a className={className} title={title} href={match.url} target="_blank" rel="noreferrer">{label} ↗</a>
+  return link && match ? <a className={className} title={title} href={match.url} target="_blank" rel="noreferrer">{label}</a>
     : <span className={className} title={title}>{label}</span>;
 }

@@ -22,7 +22,7 @@ export function AsteroidsPage(props: { userId?: string; accountLoading: boolean;
 function PrivateAsteroids({ userId, accountLoading, onSignIn }: { userId?: string; accountLoading: boolean; onSignIn: () => void }) {
   const access = usePrivateWorkspaceAccess();
   return <div className={`product-page ${styles.page}`}>
-    <header className={`page-head ${styles.pageHead}`}><div><h1>Asteroids</h1><p className={styles.source}><a href="https://datalab.noirlab.edu/docs/manual/UsingAstroDataLab/DataAccessInterfaces/SimpleImageAccessSIA/SimpleImageAccessSIA.html" target="_blank" rel="noreferrer">DECam / NOIRLab ↗</a><span>Public archive</span></p></div>
+    <header className={`page-head ${styles.pageHead}`}><div><h1>Asteroids</h1><p className={styles.source}><span>DECam / NOIRLab</span><span>Public archive</span></p></div>
       {userId && access.unlocked && <button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock</button>}
     </header>
     {access.unlocked && access.error && <p className={styles.error} role="alert">{access.error}</p>}
@@ -135,7 +135,6 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     <footer className={styles.links}>
       {readyJob && <a href={`/api/asteroids/jobs/${readyJob.id}/export`} download><Download size={14} /> Export</a>}
       {readyJob?.state === "ready" && !!readyJob.result?.known_object_failures?.length && <button className="text-button" disabled={busy} onClick={() => void action("retry")}>Retry known-object checks</button>}
-      <a href="https://github.com/KTMAnimations/exoplanet-world/blob/main/docs/asteroids-benchmark.md" target="_blank" rel="noreferrer">Accuracy benchmark ↗</a>
     </footer>
   </div>;
 }

@@ -53,7 +53,7 @@ export function LocalComputers({ accountId }: { accountId: string }) {
         <button className="primary-button" disabled={busy || enabled !== true || !/^[a-f0-9]{10}$/i.test(code.replace(/[-–\s]/g, ""))}>Approve this computer</button>
       </form>
       {devices.map(device => <div className="local-device" key={device.id}><div><strong>{device.name}</strong><p className="settings-note">Last connected {new Date(device.last_seen_at).toLocaleString()}</p></div>
-        {Number.isInteger(device.port) && device.port >= 1024 && device.port <= 65535 && <a className="text-button" href={`http://127.0.0.1:${device.port}/`} target="_blank" rel="noreferrer">Open on this computer ↗</a>}
+        {Number.isInteger(device.port) && device.port >= 1024 && device.port <= 65535 && <a className="text-button" href={`http://127.0.0.1:${device.port}/`} target="_blank" rel="noreferrer">Open on this computer</a>}
         <button className="text-button" disabled={busy} onClick={() => void change("DELETE", { id: device.id })}>Disconnect</button></div>)}
     </>}
     {loadError && <p className="settings-note" role="alert">{loadError}</p>}
@@ -71,7 +71,7 @@ export function LocalRunPanel({ job }: { job: JobRecord }) {
     {job.error && <p className="star-error" role="alert">{apiErrorMessage(new Error(job.error), "Local computation failed")}</p>}
     <p>{execution.runtime === "browser" ? "Keep the workspace open until the run finishes." : `Review frames and run EXOTIC on ${execution.deviceName}.`}</p>
     {offline && <p role="status">No recent update. The local run may still be active.</p>}
-    {url && <a className="primary-button" href={url} target="_blank" rel="noreferrer">Open local workspace ↗</a>}
+    {url && <a className="primary-button" href={url} target="_blank" rel="noreferrer">Open local workspace</a>}
     <Link className="text-button" href="/settings#local-computers">Manage local computers</Link>
   </section>;
 }

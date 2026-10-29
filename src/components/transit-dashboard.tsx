@@ -964,9 +964,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         </nav>
         <div className="header-actions">
           <a className="icon-button" href="https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/" target="_blank" rel="noreferrer" aria-label="NASA Exoplanet Watch help"><CircleHelp /></a>
-          {user ? <Link className="account-button account-button--active" href="/settings"><UserRound />{user.observerCode ?? "Account"}</Link>
-            : <button className="account-button" onClick={openSignIn}><LogIn />Sign in</button>}
-          <Link className="primary-button primary-button--compact header-new" href="/observations/new" aria-label="New reduction" onNavigate={prepareNew}><span>New reduction</span><ArrowRight /></Link>
+          {user ? <Link className="account-button account-button--active" href="/settings">{user.observerCode ?? "Account"}</Link>
+            : <button className="account-button" onClick={openSignIn}>Sign in</button>}
+          <Link className="primary-button primary-button--compact header-new" href="/observations/new" aria-label="New reduction" onNavigate={prepareNew}><span>New reduction</span></Link>
         </div>
       </header>
 
@@ -974,16 +974,16 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         <div className="mobile-drawer">
           <div className="mobile-drawer__head"><Wordmark /><button onClick={() => setMobileNav(false)} aria-label="Close navigation"><X /></button></div>
           <nav aria-label="Mobile navigation">
-            <Link href="/observations" onNavigate={() => setMobileNav(false)}>Observations <span>01</span></Link>
-            <Link href="/observations/new" onNavigate={prepareNew}>New reduction <span>02</span></Link>
-            <Link href="/gallery" onNavigate={() => setMobileNav(false)}>Gallery <span>03</span></Link>
-            <Link href="/discover" onNavigate={() => setMobileNav(false)}>Discover <span>04</span></Link>
-            <Link href="/asteroids" onNavigate={() => setMobileNav(false)}>Asteroids <span>05</span></Link>
-            <Link href="/moons" onNavigate={() => setMobileNav(false)}>Exomoons <span>06</span></Link>
-            <Link href="/settings" onNavigate={() => setMobileNav(false)}>Settings <span>07</span></Link>
+            <Link href="/observations" onNavigate={() => setMobileNav(false)}>Observations</Link>
+            <Link href="/observations/new" onNavigate={prepareNew}>New reduction</Link>
+            <Link href="/gallery" onNavigate={() => setMobileNav(false)}>Gallery</Link>
+            <Link href="/discover" onNavigate={() => setMobileNav(false)}>Discover</Link>
+            <Link href="/asteroids" onNavigate={() => setMobileNav(false)}>Asteroids</Link>
+            <Link href="/moons" onNavigate={() => setMobileNav(false)}>Exomoons</Link>
+            <Link href="/settings" onNavigate={() => setMobileNav(false)}>Settings</Link>
           </nav>
-          {user ? <Link className="mobile-account" href="/settings" onNavigate={() => setMobileNav(false)}><UserRound />Account</Link>
-            : <button className="mobile-account" onClick={() => { setMobileNav(false); openSignIn(); }}><LogIn />Sign in</button>}
+          {user ? <Link className="mobile-account" href="/settings" onNavigate={() => setMobileNav(false)}>Account</Link>
+            : <button className="mobile-account" onClick={() => { setMobileNav(false); openSignIn(); }}>Sign in</button>}
         </div>
       )}
 
@@ -1074,7 +1074,7 @@ function Workbench({ inputRecovery, displayedExecution, browserView, operationBu
     <div className="product-page task-page page-enter">
       <header className="task-head"><h1>{job?.state === "succeeded" ? "Submit to AAVSO" : archiveView && !job ? "Public archive" : "New reduction"}</h1>{reductionStep > 0 && <span>{job?.state === "cancelled" ? "Cancelled" : `Step ${reductionStep} of 4`}</span>}</header>
       {executionControl}
-      {job?.execution?.kind === "local" && job.execution.runtime !== "browser" && <p className="local-provenance">{job.execution.runtime === "browser" ? "Reduced in your browser" : `Reduced on ${job.execution.deviceName}`} · <a href={localWorkspaceUrl(job.execution, job.id) ?? "#"} target="_blank" rel="noreferrer">Open local workspace ↗</a></p>}
+      {job?.execution?.kind === "local" && job.execution.runtime !== "browser" && <p className="local-provenance">{job.execution.runtime === "browser" ? "Reduced in your browser" : `Reduced on ${job.execution.deviceName}`} · <a href={localWorkspaceUrl(job.execution, job.id) ?? "#"} target="_blank" rel="noreferrer">Open local workspace</a></p>}
       {reductionStep > 0 && job?.state !== "cancelled" && <div className="task-progress" aria-label={`Step ${reductionStep} of 4`}><i style={{ width: `${(reductionStep / 4) * 100}%` }} /></div>}
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your AAVSO account</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
       {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data</Link><PublicArchiveBrowser key={user?.id} onImported={onImported} /></> : <RequestStep key={user?.id} execution={execution} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
