@@ -59,10 +59,7 @@ export function ToiFollowupView({ view, reach, unobserved, page, list, error, op
   return <>
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
     <div className={`${styles.toolbar} ${local.filters}`}>
-      <div className={styles.tabs} aria-label="Follow-up list">
-        <button aria-pressed={view === "lost"} onClick={() => onView("lost")}>Timing lost{list && <span className={styles.count}>{list.counts.lost.toLocaleString()}</span>}</button>
-        <button aria-pressed={view === "gaps"} onClick={() => onView("gaps")}>Two transits{list && <span className={styles.count}>{list.counts.gaps.toLocaleString()}</span>}</button>
-      </div>
+      <label className={styles.filter}>Observation goal<select value={view} onChange={event => onView(event.target.value as View)}><option value="lost">Recover uncertain timing{list ? ` (${list.counts.lost.toLocaleString()})` : ""}</option><option value="gaps">Resolve a two-transit period{list ? ` (${list.counts.gaps.toLocaleString()})` : ""}</option></select></label>
       <label className={local.toggle}><input type="checkbox" checked={unobserved} onChange={event => onUnobserved(event.target.checked)} /> No ground light curves</label>
       <label className={local.filter}>Telescope<select value={reach} onChange={event => onReach(event.target.value)}>{followupReach.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
     </div>

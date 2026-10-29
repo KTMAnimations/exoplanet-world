@@ -1,8 +1,14 @@
 # Shared TESS survey
 
-`/discover` offers public, opt-in browser computation above a private automated screening workspace. Anyone can choose **Contribute compute** without an account or installation. Results and shared-survey controls require an AAVSO-linked site session plus the shared Discover/LCO password unlock. It enumerates targets; users do not need to choose a TIC ID, sector or period search configuration. Observation reductions remain higher priority. It does not acquire telescope time, publish candidates, or submit TESS photometry to AAVSO. See [browser contribution execution and recovery](discovery-contribution.md).
+`/discover` presents one pipeline: automatic search, candidate review, and saved results. Optional browser computation is available through the compact **Contribute** control in the page header. Anyone can choose **Contribute compute** without an account or installation. Results and shared-survey controls require an AAVSO-linked site session plus the shared Discover/LCO password unlock. It enumerates targets; users do not need to choose a TIC ID, sector or period search configuration. Observation reductions remain higher priority. It does not acquire telescope time, publish candidates, or submit TESS photometry to AAVSO. See [browser contribution execution and recovery](discovery-contribution.md).
 
-Discover → TESS tabs: [Dips](hunt.md) (single dips, pairs and trains in known systems and eclipsing binaries), Survey (below) and [Follow-up](toi-followup.md) (lost transit timing and two-transit periods). Shared goals across sessions: [discovery-plan.md](discovery-plan.md).
+## User workflow
+
+1. **Search:** start discovery once. The shared server chooses targets and runs search, catalog screening and follow-up checks in the background. Pause/resume affects everyone using the shared search. Current-star progress and actionable waits stay visible.
+2. **Review:** **Review next** opens one queue interleaving repeating survey signals with [dips](hunt.md) in known systems and binary stars. Decisions save before advancing across search methods. Back reopens earlier evidence and its saved decision; Undo restores it. The address keeps the current review so reload can resume it. The queue excludes this account's existing decisions and incomplete checks before pagination; another account's choices do not hide work.
+3. **Results:** investigation reports, kept dips and [targets for the next observation](toi-followup.md) are together below the queue. Investigate on a repeating signal starts the remaining checks automatically. Kept dips retain their evidence and possible periods; keeping a dip does not initiate a periodic-signal investigation. Reports include downloadable evidence and next steps. Observation targets identify uncertain timing and unresolved two-transit periods.
+
+History, previous decisions, Rubin experiments and connected computers are in **Search history & specialist tools**. Closed tools do not poll until opened. Source, review-state and report-scope choices use filters in the relevant tool instead of stacked tab bars. Existing search, investigation and specialist query links remain supported. Shared goals across sessions: [discovery-plan.md](discovery-plan.md).
 
 ## Scientific implementation
 
@@ -68,17 +74,12 @@ The custom SVG chart renderer has been removed. Native package-generated PNGs ar
 
 Plots are rendered on demand in an immutable child job, using saved numerical metrics without rerunning vetting. Generated plots open at full size and are included in the evidence ZIP. Cadences are stored as lossless float64 NPZ with schema and hash sidecars; CSVs are generated at native precision for export. Exports also include reference/expanded lane inputs, held-out measurements, settings, input hashes, package versions, per-test metrics and thresholds, private notes, retained catalog and source evidence, and verified shared wrapper-source bundles. `python replot.py` regenerates plots and flux metrics offline after installing the recorded package versions. `python replot_combined.py` repeats combined fits and figures using retained inputs and recorded follow-up code. `python replot_source.py` recomputes local source diagnostics from hash-verified retained pixels and the saved Gaia query without archive requests. Full detection can be rerun from hashed archive FITS inputs. Earlier searches remain readable/exportable and are not relabelled as having used newer methods.
 
-The paginated audit ledger retains every screening outcome. The Candidates tab contains unmatched signals with clear flux tests and completed catalog checks, plus signals explicitly kept by the user. Monitoring shows unresolved signals awaiting further checks or observations; candidates can appear in both tabs. History retains every search, including catalog matches and screened-out signals. The Needs checks badge includes unresolved published detections and unfinished flux/catalog checks; Screened out contains failed flux checks or user exclusions; Catalog matches contains resolved/ineligible catalog matches or user-marked reports. Group counts cover all pages. Manual assessments override grouping without changing the recorded automated evidence; restoring automatic screening reverses the override. Older ledgers read catalog status from their original result files without rewriting scientific measurements. None of these groups establishes a planet or novelty. No results or existing observations are auto-deleted.
+The paginated audit ledger retains every screening outcome under **Search history & all screening outcomes**. Its filter exposes ready signals, signals awaiting evidence, flagged signals, catalog matches and all searches. Counts cover all pages. Personal assessments override grouping without changing automated scientific evidence, and Undo restores automatic grouping. None of these groups establishes a planet or novelty. No results or observations are deleted by the workflow.
 
-The Survey tab follows the Second look and Dips screens. Group tabs carry counts beside
-**Start review**, and one status line holds the survey control. **Start review** shows
-one signal at a time with the same Transit, Odd · Even, Phase 0.5 and Sectors panels,
-"Against a planet" line, guide and keys. These are built by `review_curve.survey` at
-the search's own period, epoch and duration
-(`GET /discovery/<owner>/survey/signals/<job>/<rank>/curve`).
+**Review next** shows one signal with Transit, Odd · Even, Phase 0.5 and Sectors panels, the "Against a planet" line, guide and keys. These are built by `review_curve.survey` at the search's own period, epoch and duration (`GET /discovery/<owner>/survey/signals/<job>/<rank>/curve`). The inbox's `survey?view=pending` applies account-specific decisions before selecting each page and returns `pending_count` as a signal count. It uses existing ledger tables without a schema change. Dip listings include the total for the chosen campaign and review filter.
 
 Decisions are this account's assessments:
-- **Investigate** opens an investigation and saves "follow-up".
+- **Investigate** queues an investigation, saves "follow-up", and advances the review. Its report appears under Results.
 - **Dismiss** saves "rejected" with a Second look reason, moving the signal to Flagged.
 - **Undo** restores automatic grouping.
 

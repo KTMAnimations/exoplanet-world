@@ -1,5 +1,4 @@
 "use client";
-import { DiscoveryComputers } from "./discovery-computers";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -12,16 +11,13 @@ import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/disc
 import { DiscoveryFigureViewer as Figure } from "./discovery-figure";
 import { InvestigateButton, InvestigationLibrary } from "./investigations-workspace";
 import { DiscoveryContribute } from "./discovery-contribute";
-import { RubinWorkspace } from "./rubin-workspace";
-import { ToiFollowup } from "./toi-followup";
-import { Hunt } from "./hunt-review";
+import { DiscoveryPipeline } from "./discovery-pipeline";
 import { decideSurvey, StartReview, SurveyReview, SurveyTable, surveyKey, type SurveyRow } from "./survey-review";
 import { reviewParam, rememberReview } from "@/lib/review-url";
-import { Terms, type Term } from "./terms";
+import { Terms } from "./terms";
 import { showResults } from "./second-look-review";
 import local from "./second-look.module.css";
 
-type TessView = "dips" | "survey" | "followup" | "investigations";
 function Support({ id }: { id?: string }) { return id ? <a href={supportUrl(id, "discovery")}>Contact support <ArrowUpRight size={13} /></a> : <Link href="/contact">Contact support <ArrowUpRight size={13} /></Link>; }
 const external = { target: "_blank", rel: "noreferrer" };
 
@@ -33,54 +29,23 @@ function Workspace({ userId, accountLoading, onSignIn }: WorkspaceProps) {
   const { discoveryId, investigationId } = useParams<{ discoveryId?: string; investigationId?: string }>();
   const pathname = usePathname();
   const query = useSearchParams();
-  const router = useRouter();
   const investigating = pathname.startsWith("/discover/investigations");
-  const source = !investigating && query.get("source") === "rubin" ? "rubin" : "tess";
-  const requestedView = query.get("tess");
-  const tessView: TessView = investigating ? "investigations" : requestedView === "survey" || requestedView === "followup" || requestedView === "dips" ? requestedView : "dips";
-  useEffect(() => {
-    if (requestedView !== "second-look") return;
-    const url = new URL(window.location.href);
-    url.searchParams.set("tess", "dips");
-    url.searchParams.delete("review"); url.searchParams.delete("group");
-    window.history.replaceState(window.history.state, "", url);
-  }, [requestedView]);
-  const changeSource = (next: "tess" | "rubin") => {
-    if (investigating) { router.push(`/discover?source=${next}`, { scroll: false }); return; }
-    const url = new URL(window.location.href);
-    url.searchParams.set("source", next);
-    window.history.pushState(null, "", url);
-  };
-  const changeTessView = (next: TessView) => {
-    if (next === "investigations") { router.push("/discover/investigations", { scroll: false }); return; }
-    if (investigating) { router.push(`/discover?tess=${next}`, { scroll: false }); return; }
-    const url = new URL(window.location.href);
-    url.searchParams.set("tess", next);
-    url.searchParams.delete("review"); url.searchParams.delete("group");
-    window.history.pushState(null, "", url);
-  };
+  const initialTool = query.get("source") === "rubin" ? "rubin" : query.get("tess");
   return <div className={`product-page ${styles.page}`}>
-    <header className={`page-head ${styles.pageHead}`}><div><h1>Discover</h1></div><div className={styles.pageActions}>
-      {!discoveryId && !investigationId && source === "tess" && <DiscoveryContribute />}
+    <header className={`page-head ${styles.pageHead}`}><div><h1>Discover</h1>{!discoveryId && !investigationId && !investigating && <p>From automatic searches to candidates worth observing. Review the signals; discovery takes care of the checks.</p>}</div><div className={styles.pageActions}>
+      {!discoveryId && !investigationId && initialTool !== "rubin" && <DiscoveryContribute />}
       <PrivateWorkspaceLock />
     </div></header>
-    {!discoveryId && <div className="record-tabs" aria-label="Discovery data source"><button className={source === "tess" ? "active" : ""} aria-pressed={source === "tess"} onClick={() => changeSource("tess")}>TESS</button><button className={source === "rubin" ? "active" : ""} aria-pressed={source === "rubin"} onClick={() => changeSource("rubin")}>Rubin</button></div>}
-    <DiscoveryContent key={userId ?? "signed-out"} source={source} tessView={tessView} onTessView={changeTessView} discoveryId={discoveryId} investigationId={investigationId} userId={userId} accountLoading={accountLoading} onSignIn={onSignIn} />
+    <DiscoveryContent key={userId ?? "signed-out"} investigating={investigating} initialTool={initialTool} discoveryId={discoveryId} investigationId={investigationId} userId={userId} accountLoading={accountLoading} onSignIn={onSignIn} />
   </div>;
 }
-function DiscoveryContent({ userId, accountLoading, onSignIn, discoveryId, investigationId, source, tessView, onTessView }: { userId?: string; accountLoading: boolean; onSignIn: () => void; discoveryId?: string; investigationId?: string; source: "tess" | "rubin"; tessView: TessView; onTessView: (view: TessView) => void }) {
+function DiscoveryContent({ userId, accountLoading, onSignIn, discoveryId, investigationId, investigating, initialTool }: WorkspaceProps & { discoveryId?: string; investigationId?: string; investigating: boolean; initialTool: string | null }) {
   const access = usePrivateWorkspaceAccess();
   const controlSurvey = async (action: "start" | "pause") => { await api("survey", "POST", { action }); };
   return <section className={styles.resultsWorkspace} aria-label="Results workspace">
-      {!discoveryId && <header className={styles.workspaceHeading}><div><h2>Results</h2></div></header>}
       <DiscoveryRestartNotice />
-      {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="results" onSignIn={onSignIn} /> : discoveryId ? <><SearchDetail key={discoveryId} id={discoveryId} /><Terms terms={["TIC", "TOI", "CTOI", "TCE", "SPOC", "Sector", "BTJD", "ppm", "SNR · MES · σ", "Odd · Even", "Centroid", "ExoFOP", "ADS"]} /></> : source === "rubin" ? <RubinWorkspace /> : <>
-        <div className="record-tabs" aria-label="TESS workspace"><button className={tessView === "dips" ? "active" : ""} aria-pressed={tessView === "dips"} onClick={() => onTessView("dips")}>Dips</button><button className={tessView === "survey" ? "active" : ""} aria-pressed={tessView === "survey"} onClick={() => onTessView("survey")}>Survey</button><button className={tessView === "followup" ? "active" : ""} aria-pressed={tessView === "followup"} onClick={() => onTessView("followup")}>Follow-up</button><button className={tessView === "investigations" ? "active" : ""} aria-pressed={tessView === "investigations"} onClick={() => onTessView("investigations")}>Investigations</button></div>
-        {tessView === "investigations" ? <InvestigationLibrary key={investigationId ?? "library"} id={investigationId} /> : <>
-          {tessView === "dips" ? <Hunt /> : tessView === "followup" ? <ToiFollowup /> : <Survey onControl={controlSurvey} />}
-          <Terms terms={tessTerms[tessView]} />
-        </>}
-      </>}
+      {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="discovery" onSignIn={onSignIn} /> : discoveryId ? <><SearchDetail key={discoveryId} id={discoveryId} /><Terms terms={["TIC", "TOI", "CTOI", "TCE", "SPOC", "Sector", "BTJD", "ppm", "SNR · MES · σ", "Odd · Even", "Centroid", "ExoFOP", "ADS"]} /></> : investigating ? <><Link href="/discover#discovery-results" className={styles.back}><ArrowLeft size={15} /> Back to discovery</Link><h2>Investigation reports</h2><InvestigationLibrary key={investigationId ?? "library"} id={investigationId} /></>
+        : <DiscoveryPipeline initialTool={initialTool} history={<Survey onControl={controlSurvey} />} />}
     </section>;
 }
 
@@ -91,13 +56,6 @@ const matchMeaning: Record<string, string> = {
   ambiguous_harmonic: "Lines up at half or twice the period; which is real is unclear.",
   period_only: "Same period; transit times could not be compared.",
   single_event_association: "A single catalogued transit overlaps one of these.",
-};
-
-/** The names each TESS tab shows. */
-const tessTerms: Record<Exclude<TessView, "investigations">, Term[]> = {
-  dips: ["TIC", "TOI", "BTJD", "T", "Sector", "ppm", "SNR · MES · σ", "PDCSAP · SAP", "ExoFOP"],
-  survey: ["TIC", "TOI", "TESS EB catalog", "Sector", "ppm", "SNR · MES · σ", "β", "Odd · Even", "Phase 0.5", "Centroid", "ExoFOP"],
-  followup: ["TOI", "TIC", "T", "ppm", "Ephemeris", "BTJD", "ExoFOP"],
 };
 
 function GroupHelp({ group }: { group?: DiscoveryGroup }) {
@@ -113,7 +71,7 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
   const [page, setPage] = useState(1);
   const [view, setView] = useState<DiscoveryGroup | "history">(() => {
     const saved = reviewParam("group");
-    return saved === "incomplete" || saved === "screened" || saved === "reported" || saved === "history" ? saved : "shortlist";
+    return saved === "incomplete" || saved === "screened" || saved === "reported" || saved === "shortlist" ? saved : "history";
   });
   const [loaded, setLoaded] = useState("");
   const latestLoad = useRef(0);
@@ -157,7 +115,7 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
   return <>
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button> <Support /></p>}
     <div className={`${styles.toolbar} ${local.filters}`}>
-      <div className={styles.tabs} aria-label="Signal groups">{groups.map(([value, label, count]) => <button key={value} aria-pressed={view === value} onClick={() => selectView(value)}>{label}<span className={styles.count}>{count?.toLocaleString() ?? "—"}</span></button>)}</div>
+      <label className={styles.filter}>Show<select value={view} onChange={event => selectView(event.target.value as typeof view)}>{groups.map(([value, label, count]) => <option key={value} value={value}>{label} ({count?.toLocaleString() ?? "—"})</option>)}</select></label>
       {view !== "history" && view !== "reported" && !!rows.length && <StartReview onStart={() => { setReviewing(0); showResults(); }} />}
     </div>
     <p className={styles.caption} aria-live="polite">{survey ? `${survey.screened.toLocaleString()} stars screened. ` : ""}{error && survey ? "Status unavailable" : activity?.title ?? "Loading…"}
@@ -173,7 +131,6 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
       : <p className={styles.empty}>{view === "shortlist" ? "No signals ready to inspect yet." : view === "screened" ? "No flagged signals." : view === "reported" ? "No catalog matches yet." : "No signals awaiting evidence."}</p>}
     {(page > 1 || survey?.has_more) && <div className={styles.pagination}><button className="secondary-button" disabled={page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={!ready || !survey?.has_more} onClick={() => setPage(p => p + 1)}>Next</button></div>}
     {view !== "history" && <GroupHelp group={view} />}
-    <details className={styles.methods}><summary>Your computers</summary><DiscoveryComputers /></details>
     {!!survey?.total && <a href="/api/discovery/survey/export" download><Download size={14} /> Export audit log</a>}
   </>;
 }

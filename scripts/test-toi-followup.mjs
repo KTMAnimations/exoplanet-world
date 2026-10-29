@@ -57,8 +57,8 @@ test("formatting: UTC times, hours and duration fit", () => {
 test("lost timing rows give the next transit, its uncertainty and the time to cover", () => {
   const { ToiFollowupView } = load();
   const html = renderToStaticMarkup(React.createElement(ToiFollowupView, props()));
-  assert.match(html, /Timing lost<span class="count">931<\/span>/);
-  assert.match(html, /Two transits<span class="count">83<\/span>/);
+  assert.match(html, /<label class="filter">Observation goal<select><option value="lost" selected="">Recover uncertain timing \(931\)<\/option><option value="gaps">Resolve a two-transit period \(83\)<\/option>/);
+  assert.doesNotMatch(html, /aria-pressed/);
   assert.match(html, /TOI-1638\.01/);
   assert.match(html, /TIC 312862941 · T 12\.1/);
   assert.match(html, /4,305 ppm/);

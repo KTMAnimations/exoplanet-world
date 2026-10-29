@@ -75,7 +75,7 @@ function SurveyTableRow({ row, busy, onStart, onDecide }: { row: SurveyRow; busy
 }
 
 /** One survey signal per screen, drawn and decided like a Second look signal. */
-export function SurveyReview({ initial, start, onExit }: { initial: SurveyRow[]; start: number; onExit: () => void }) {
+export function SurveyReview({ initial, start, onExit, onComplete, onDecision, onPrevious }: { initial: SurveyRow[]; start: number; onExit: () => void; onComplete?: () => void; onDecision?: (row: SurveyRow) => void; onPrevious?: () => void }) {
   const [guideOpen, toggleGuide] = useFieldGuide();
   const [queue, setQueue] = useState(initial);
   const [index, setIndex] = useState(start);
@@ -87,6 +87,7 @@ export function SurveyReview({ initial, start, onExit }: { initial: SurveyRow[];
   useEffect(() => { known.current = curves; }, [curves]);
   const current = queue[index] ?? null;
   const following = queue[index + 1] ?? null;
+  useEffect(() => { if (!current && !busy) onComplete?.(); }, [current, busy, onComplete]);
   const currentKey = current ? surveyKey(current) : null;
   useEffect(() => { rememberReview(currentKey); }, [currentKey]);
   useEffect(() => () => rememberReview(null), []);
@@ -116,11 +117,12 @@ export function SurveyReview({ initial, start, onExit }: { initial: SurveyRow[];
     setBusy(true); setDismissing(false); setError("");
     try {
       const updated = await decideSurvey(current, action, reason);
+      onDecision?.(updated);
       setQueue(list => list.map(row => surveyKey(row) === surveyKey(updated) ? updated : row));
       if (action !== "reset") setIndex(position => position + 1);
     } catch (reason) { setError(errorText(reason)); } finally { setBusy(false); }
-  }, [current, busy]);
-  const step = useCallback((delta: number) => { setDismissing(false); setIndex(position => Math.max(0, Math.min(queue.length, position + delta))); }, [queue.length]);
+  }, [current, busy, onDecision]);
+  const step = useCallback((delta: number) => { setDismissing(false); if (delta < 0 && index === 0 && onPrevious) onPrevious(); else setIndex(position => Math.max(0, Math.min(queue.length, position + delta))); }, [queue.length, index, onPrevious]);
 
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
@@ -144,12 +146,12 @@ export function SurveyReview({ initial, start, onExit }: { initial: SurveyRow[];
     <div className={local.reviewHead}>
       <button className="text-button" onClick={onExit}><ArrowLeft size={14} /> List</button>
       {!guideOpen && <FieldGuideButton open={false} onToggle={toggleGuide} />}
-      <span>{Math.min(index + 1, queue.length)} of {queue.length}</span>
+      {!onComplete && <span>{Math.min(index + 1, queue.length)} of {queue.length}</span>}
     </div>
     <div className={guideOpen ? local.withGuide : undefined}>
       <div className={local.reviewBody}>
         {error && <p className={styles.error} role="alert">{error}</p>}
-        {current ? <SurveySignalReview row={current} curve={curves[surveyKey(current)] ?? null} busy={busy} dismissing={dismissing} first={index === 0}
+        {current ? <SurveySignalReview row={current} curve={curves[surveyKey(current)] ?? null} busy={busy} dismissing={dismissing} first={index === 0 && !onPrevious}
           onDecide={(action, reason) => void decide(action, reason)} onDismissing={setDismissing} onStep={step} />
           : <p className={styles.empty}>All signals on this page are reviewed. <button className="text-button" onClick={onExit}>Back to list</button></p>}
       </div>

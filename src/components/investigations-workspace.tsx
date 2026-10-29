@@ -39,7 +39,7 @@ const scopes: [InvestigationScope, string, string][] = [
 const SCOPE_KEY = "exoplanet-world:investigations-scope";
 
 /** Candidate reports rendered inside Discover's authenticated workspace. */
-export function InvestigationLibrary({ id }: { id?: string }) {
+export function InvestigationLibrary({ id, embedded = false }: { id?: string; embedded?: boolean }) {
   const router = useRouter();
   const [data, setData] = useState<Investigations | null>(null);
   const [selected, setSelected] = useState<Investigation | null>(null);
@@ -125,7 +125,7 @@ export function InvestigationLibrary({ id }: { id?: string }) {
   };
   const count = (value: InvestigationGroup | "all") => value === "all" ? data?.total : data?.counts?.[value];
   return <>
-    {!id && <CandidateInvestigationStart />}
+    {!id && (embedded ? <details className={styles.methods}><summary>Investigate a known candidate</summary><CandidateInvestigationStart /></details> : <CandidateInvestigationStart />)}
     {(id ? selected : data) && !enabled && <p className={styles.note}>Processing is paused. <button className="text-button" disabled={busy} onClick={() => void action("survey", { action: "start" })}>Resume</button></p>}
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button> <Link href="/contact">Contact support</Link></p>}
     {removed && !id && <p className={styles.caption} role="status">Removed. <button className="text-button" disabled={busy} onClick={() => void remove(removed, true)}>Undo</button></p>}
@@ -133,9 +133,10 @@ export function InvestigationLibrary({ id }: { id?: string }) {
         : <p className={styles.empty}>{error ? "Investigation unavailable." : <><LoaderCircle size={18} className="spin" /> Loading…</>}</p>
       : !data ? <p className={styles.empty}>{error ? "Investigations unavailable." : <><LoaderCircle size={18} className="spin" /> Loading…</>}</p>
       : <>
-        <div className="record-tabs" aria-label="Who started them">{scopes.map(([value, label]) => <button key={value} className={scope === value ? "active" : ""} aria-pressed={scope === value} disabled={busy} onClick={() => { setScope(value); setGroup("all"); setPage(1); try { localStorage.setItem(SCOPE_KEY, value); } catch { /* this visit only */ } }}>{label}<span className={styles.count}>{data.scopes?.[value] ?? "—"}</span></button>)}</div>
-        <p className={styles.caption}>{scopes.find(([value]) => value === scope)?.[2]}</p>
-        <div className={styles.tabs} aria-label="Investigation state">{groups.map(([value, label]) => <button key={value} disabled={busy} aria-pressed={group === value} onClick={() => { setGroup(value); setPage(1); }}>{label}<span className={styles.count}>{count(value) ?? "—"}</span></button>)}</div>
+        <div className={styles.toolbar}>
+          <label className={styles.filter}>Reports<select value={scope} disabled={busy} onChange={event => { const value = event.target.value as InvestigationScope; setScope(value); setGroup("all"); setPage(1); try { localStorage.setItem(SCOPE_KEY, value); } catch { /* this visit only */ } }}>{scopes.map(([value, label]) => <option key={value} value={value}>{label} ({data.scopes?.[value] ?? "—"})</option>)}</select></label>
+          <label className={styles.filter}>Status<select value={group} disabled={busy} onChange={event => { setGroup(event.target.value as typeof group); setPage(1); }}>{groups.map(([value, label]) => <option key={value} value={value}>{label} ({count(value) ?? "—"})</option>)}</select></label>
+        </div>
         {group !== "all" && <p className={styles.caption}>{groupHelp[group]}</p>}
         {data.items.length ? <div className={styles.tableScroll}><table className={`${styles.table} ${styles.stacked}`}><thead><tr><th>Signal</th><th>Already known as</th><th>Period</th><th>Status</th><th /></tr></thead><tbody>{data.items.map(item => <tr key={item.id}>
           <td><Link href={`/discover/investigations/${item.id}`}><strong>{item.catalog_candidate?.name ?? `TIC ${item.tic}`}</strong></Link><small>{investigationSource(item) ?? `Signal ${item.rank}`}</small></td>
@@ -143,7 +144,7 @@ export function InvestigationLibrary({ id }: { id?: string }) {
           <td data-label="Period">{item.period_days != null ? `${item.period_days.toFixed(4)} d` : "—"}</td>
           <td><span className={styles.outcome} data-result={stateResult(item.state)}>{queueText(item, data.enabled)}</span>{(item.state === "needs_followup" || item.wait_reason === "retry") && <small>{plainFinding(capitalized(item.message))}</small>}{item.wait_reason === "retry" && item.retry_at && <small><RetryTime at={item.retry_at} /></small>}{item.state === "running" && <progress aria-label={`TIC ${item.tic} progress`} max={100} value={item.progress} />}</td>
           <td><div className={styles.rowActions}><button className="icon-button" title={item.source_type === "catalog" && !item.shared ? "Delete" : "Remove"} aria-label={item.source_type === "catalog" && !item.shared ? `Delete ${item.catalog_candidate?.name ?? `TIC ${item.tic}`} investigation` : `Remove TIC ${item.tic}, signal ${item.rank}`} disabled={busy} onClick={() => { if (item.source_type === "catalog" && !item.shared) { setError(""); setDeleting(item); } else void remove(item.id); }}><Trash2 size={15} /></button></div></td>
-        </tr>)}</tbody></table></div> : <p className={styles.empty}>{group === "all" && scope === "mine" ? "None yet." : "None."}</p>}
+        </tr>)}</tbody></table></div> : <p className={styles.empty}>{group === "all" && scope === "mine" ? "No reports yet. Choose Investigate while reviewing a repeating signal to start the automatic checks." : "No reports match these filters."}</p>}
         {(page > 1 || data.has_more) && <div className={styles.pagination}><button className="secondary-button" disabled={busy || page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={busy || !data.has_more} onClick={() => setPage(p => p + 1)}>Next</button></div>}
         <Terms terms={TERMS} />
       </>}
