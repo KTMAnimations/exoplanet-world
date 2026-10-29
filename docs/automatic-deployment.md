@@ -72,6 +72,21 @@ and report build-stage timings. The first build primes these caches.
 Only four completed archives and two versions of each build-stage cache are kept;
 these are disposable operator-owned build files, never runtime observations.
 
+Validation on the Linux ARM64 operator host (2026-10-29), with a subsequent UI
+revision exercising cache reuse:
+
+| Stage | Cold cache | Warm cache |
+| --- | ---: | ---: |
+| Science bundles and bytecode index | 92.0 s | Cache hit; generation skipped |
+| Next.js build, including type checking and page generation | 71.9 s | 23.0 s |
+
+A second concurrent `release` request waited for the coordinator, confirmed the
+live revision and health, and returned without another build or deployment.
+Both verify and deploy used the archive retained on the operator host, avoiding
+two additional uploads of the approximately 100 MB archive. These timings are
+one measured run, not a release-time guarantee; packaging, transfer, queue time
+and waiting for active observations are additional.
+
 After deployment, check the release and services:
 
 ```sh

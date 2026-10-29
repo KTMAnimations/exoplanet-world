@@ -215,7 +215,10 @@ class ManualReleaseTests(unittest.TestCase):
             elif command == ['node','scripts/build-browser-runner.mjs','--science-only']:
                 target=cwd/'public/browser/runtime.json';target.parent.mkdir(parents=True);target.write_text('{}')
             elif command == ['node','node_modules/next/dist/bin/next','build']:
-                target=cwd/'.next/cache/warm';target.parent.mkdir(parents=True,exist_ok=True);target.write_text('warm')
+                target=cwd/'.next/cache/warm'
+                if commands.count(['node','node_modules/next/dist/bin/next','build']) > 1:
+                    self.assertEqual(target.read_text(), 'warm')
+                target.parent.mkdir(parents=True,exist_ok=True);target.write_text('warm')
                 self.assertTrue((cwd/'services/browser_runner/wheels/fixture.whl').is_file())
                 (cwd/'.env').write_text('must not enter release')
             elif command[:2] == ['node','scripts/package-native-web.mjs']:
