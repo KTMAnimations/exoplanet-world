@@ -162,6 +162,9 @@ write_bundle(discovery_destination, discovery_files)
 moons_files = {name: data for name,data in files.items() if name.startswith("app/moons/") or name == "app/__init__.py"}
 for name in ("licenses/exoplanet-world/LICENSE", "licenses/exoplanet-world/THIRD_PARTY_NOTICES.md"):
     moons_files[name] = files[name]
+asteroid_source = (ROOT / "services/worker/app/asteroids/orbits.py").read_bytes()
+asteroid_destination = destination.with_name("asteroids-python.zip")
+write_bundle(asteroid_destination, {"asteroid_orbits.py": asteroid_source, "LICENSE": (ROOT / "LICENSE").read_bytes()})
 moons_destination = destination.with_name("moons-python.zip")
 write_bundle(moons_destination, moons_files)
 (destination.parent / "runtime.json").write_text(json.dumps({
@@ -172,6 +175,8 @@ write_bundle(moons_destination, moons_files)
     "dependencies": json.loads((SOURCE / "dependencies.lock.json").read_text()),
     "compiledDependencies": wheel_lock,
     "discoverySourceSha256": browser_discovery_sources.source_sha256(discovery_sources),
+    "asteroidsPythonSha256": hashlib.sha256(asteroid_destination.read_bytes()).hexdigest(),
+    "asteroidsSourceSha256": hashlib.sha256(asteroid_source).hexdigest(),
     "moonsPythonSha256": hashlib.sha256(moons_destination.read_bytes()).hexdigest(),
     "moonsSourceSha256": moons_sha256,
 }, indent=2) + "\n")

@@ -42,6 +42,8 @@ async def main():
 
         async def routes(route):
             path = urlparse(route.request.url).path
+            if path.startswith('/api/browser/runtime/'):
+                return await route.continue_()
             if path == '/api/auth/session':
                 return await route.fulfill(json={'user': {'id': OWNER, 'email': 'fixture@example.invalid', 'observerCode': 'TEST', 'aavsoProfile': None}})
             if path == '/api/jobs': return await route.fulfill(json={'jobs': []})
@@ -70,6 +72,10 @@ async def main():
                     # Neither known, unchecked nor ambiguous tracks are reviewable.
                     tracks += [{**tracks[0], 'id': f'{i:020x}', 'catalog_status': status} for i, status in enumerate(['catalog_match', 'unchecked', 'ambiguous'])]
                     data['result']['tracks'] = tracks
+                    # Explicit orbit-test metadata; legacy catalog rows have no centroid errors.
+                    data['result'].update(coordinate_frame='ICRS', time_scale='UTC', observatory={'mpc_code': 'W84'})
+                    for t in tracks:
+                        for o in t['observations']: o['uncertainty_arcsec'] = .3
                     return await route.fulfill(json=data)
                 return await route.fulfill(response=response)
             if path.startswith('/api/'): return await route.fulfill(json={})
@@ -86,7 +92,7 @@ async def main():
         await images.first.wait_for(state='attached', timeout=30000)
         await page.wait_for_timeout(700)
         assert await page.get_by_role('button', name='Play frames', exact=True).is_disabled()
-        assert await page.get_by_role('button', name='Keep', exact=True).count() == 0
+        assert await page.get_by_role('button', name='Yes', exact=True).count() == 0
         release_frame.set()
         await page.get_by_role('button', name='Pause frames', exact=True).wait_for()
         slider = page.get_by_role('slider', name='Exposure frame')
@@ -96,15 +102,19 @@ async def main():
         paused = await slider.input_value(); await page.wait_for_timeout(800)
         assert await slider.input_value() == paused
         nav = page.get_by_role('region', name='Asteroid review')
-        await page.get_by_role('button', name='Keep', exact=True).click()
+        await page.get_by_role('button', name='Yes', exact=True).click()
         await nav.get_by_text('2 / 3', exact=True).wait_for()
         await page.get_by_role('button', name='Pause frames', exact=True).wait_for()
+        await page.get_by_text('Orbit results ·', exact=False).click()
+        await page.get_by_text('More nights needed', exact=True).first.wait_for(timeout=180000)
+        await page.screenshot(path=str(args.output/'local-orbit-result.png'), full_page=True)
         await page.get_by_role('button', name='Previous object', exact=True).click()
-        await page.get_by_role('button', name='Keep', exact=True).wait_for()
-        assert await page.get_by_role('button', name='Keep', exact=True).get_attribute('aria-pressed') == 'true'
+        await page.get_by_role('button', name='Yes', exact=True).wait_for()
+        assert await page.get_by_role('button', name='Yes', exact=True).get_attribute('aria-pressed') == 'true'
         await page.get_by_text('Saved · TEST.', exact=False).wait_for()
         await page.get_by_role('button', name='Artifact', exact=True).click()
         await nav.get_by_text('2 / 3', exact=True).wait_for()
+        assert await page.get_by_text('Orbit results ·', exact=False).count() == 0
         await page.get_by_role('button', name='Unsure', exact=True).wait_for()
         state['fail_save'] = True
         await page.get_by_role('button', name='Unsure', exact=True).click()
@@ -113,15 +123,15 @@ async def main():
         state['fail_save'] = False
         await page.get_by_role('button', name='Unsure', exact=True).click()
         await nav.get_by_text('3 / 3', exact=True).wait_for()
-        await page.get_by_role('button', name='Keep', exact=True).wait_for()
+        await page.get_by_role('button', name='Yes', exact=True).wait_for()
         # Two synchronous clicks must issue one write and advance only once.
         before = state['saves']
-        await page.get_by_role('button', name='Keep', exact=True).evaluate('(b)=>{b.click();b.click()}')
+        await page.get_by_role('button', name='Yes', exact=True).evaluate('(b)=>{b.click();b.click()}')
         await page.get_by_text('Review complete. Go back to change a decision.', exact=True).wait_for()
         assert state['saves'] == before + 1
         await page.get_by_role('button', name='Previous object', exact=True).click()
-        await page.get_by_role('button', name='Keep', exact=True).wait_for()
-        assert await page.get_by_role('button', name='Keep', exact=True).get_attribute('aria-pressed') == 'true'
+        await page.get_by_role('button', name='Yes', exact=True).wait_for()
+        assert await page.get_by_role('button', name='Yes', exact=True).get_attribute('aria-pressed') == 'true'
         await page.get_by_role('button', name='Undo', exact=True).click()
         await page.wait_for_function('document.querySelector(\'button[aria-pressed="true"]\')===null')
         assert await nav.get_by_text('3 / 3', exact=True).is_visible()
@@ -143,12 +153,12 @@ async def main():
         assert await slider.input_value() == initial
         state['unavailable'] = True; await page.reload(wait_until='domcontentloaded')
         await page.get_by_text('Images unavailable.', exact=True).wait_for()
-        assert await page.get_by_role('button', name='Keep', exact=True).count() == 0
+        assert await page.get_by_role('button', name='Yes', exact=True).count() == 0
         assert await images.count() == 0
         state['unavailable'] = False; state['catalog_only'] = True
         await page.reload(wait_until='domcontentloaded')
         await page.get_by_text('No unmatched candidates.', exact=False).wait_for()
-        assert await page.get_by_role('button', name='Keep', exact=True).count() == 0
+        assert await page.get_by_role('button', name='Yes', exact=True).count() == 0
         await page.get_by_text('What to look for', exact=True).click()
         guide = page.get_by_alt_text('Known asteroid marked by a circle moving between five real DECam exposures')
         assert await guide.get_attribute('src') == '/asteroids/guide.png'
@@ -158,7 +168,7 @@ async def main():
         await page.get_by_role('button', name='Lock', exact=True).click()
         await page.get_by_role('heading', name='Coming soon', exact=True).wait_for()
         assert not errors, errors
-        report = {'real_archive_frames': True, 'UI_status_fixture_only': True, 'auto_next_all_three': True, 'back_revision_and_undo': True, 'save_failure_stays_put': True, 'double_click_single_write': True, 'session_code_persisted_and_exported': True, 'revision_history_preserved': True, 'catalog_uncertain_and_legacy_excluded': True, 'autoplay_complete_images_only': True, 'reduced_motion': True, 'mobile_no_overflow': True, 'known_guide': True, 'page_errors': errors}
+        report = {'real_archive_frames': True, 'UI_status_fixture_only': True, 'auto_next_all_three': True, 'back_revision_and_undo': True, 'save_failure_stays_put': True, 'double_click_single_write': True, 'session_code_persisted_and_exported': True, 'revision_history_preserved': True, 'catalog_uncertain_and_legacy_excluded': True, 'autoplay_complete_images_only': True, 'reduced_motion': True, 'mobile_no_overflow': True, 'known_guide': True, 'local_orbit_after_yes': True, 'orbit_removed_on_revision': True, 'page_errors': errors}
         (args.output/'report.json').write_text(json.dumps(report, indent=2)+'\n')
         print(json.dumps(report, indent=2))
         await context.close(); await browser.close()

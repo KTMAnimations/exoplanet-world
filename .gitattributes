@@ -15,3 +15,7 @@ scripts/test-* export-ignore
 scripts/fixtures export-ignore
 # Preserve the journal fixtures byte for byte, including publisher whitespace.
 services/worker/tests/fixtures/leo-publication/*.txt -whitespace
+
+# Frozen asteroid orbit controls and receipts are tests, not runtime inputs.
+services/worker/tests/fixtures/asteroid-orbits export-ignore
+docs/asteroids-*.json export-ignore

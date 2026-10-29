@@ -5,6 +5,7 @@ import Image from "next/image";
 import { ArrowLeft, ArrowRight, Check, Download, LoaderCircle, Pause, Play, RefreshCw, X, HelpCircle, LockKeyhole } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { type AsteroidDecision, type AsteroidJob, type AsteroidTrack, type AsteroidReview } from "@/lib/asteroids";
+import { AsteroidOrbits, type LocalOrbit } from "@/lib/asteroid-orbits";
 import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
 import styles from "./asteroids.module.css";
 
@@ -37,6 +38,18 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const [field, setField] = useState({ date: "", ra: "", dec: "" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [orbits, setOrbits] = useState<LocalOrbit[]>([]);
+  const orbitQueue = useRef<AsteroidOrbits | null>(null);
+  useEffect(() => {
+    const queue = new AsteroidOrbits(userId, setOrbits); orbitQueue.current = queue;
+    return () => { queue.dispose(); orbitQueue.current = null; };
+  }, [userId]);
+  useEffect(() => { if (job) for (const track of job.result?.tracks ?? []) orbitQueue.current?.update(job, track); }, [job]);
+  const reviewed = (id: string, review: AsteroidReview) => {
+    const track = job?.result?.tracks.find(t => t.id === id);
+    if (job && track) orbitQueue.current?.update(job, track, review);
+    setJob(current => current?.result ? { ...current, result: { ...current.result, tracks: current.result.tracks.map(t => t.id === id ? { ...t, review } : t) } } : current);
+  };
   const chooser = useRef<HTMLDetailsElement>(null);
   const mounted = useRef(true);
   const selectionKey = `asteroids-selected-${userId}`;
@@ -91,7 +104,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   };
   const remove = async () => {
     setBusy(true);
-    try { await api(`jobs/${selected}`, "DELETE"); setSelected(""); setJob(null); await load(); }
+    try { await api(`jobs/${selected}`, "DELETE"); orbitQueue.current?.removeJob(selected); setSelected(""); setJob(null); await load(); }
     catch (error) { setError(apiErrorMessage(error, "Could not remove this sequence")); }
     finally { setBusy(false); }
   };
@@ -116,7 +129,8 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
       {["queued", "running"].includes(readyJob.state) && <LoaderCircle className="spin" size={22} />}<p>{readyJob.message}</p>
       {["failed", "cancelled"].includes(readyJob.state) ? <button className="secondary-button" disabled={busy} onClick={() => void action("retry")}><RefreshCw size={15} /> Retry</button> : <button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>}
     </div>}
-    {readyJob?.state === "ready" && readyJob.result && <Review key={readyJob.id} job={readyJob} onRefresh={refresh} />}
+    {readyJob?.state === "ready" && readyJob.result && <Review key={readyJob.id} job={readyJob} onRefresh={refresh} onReviewed={reviewed} />}
+    <OrbitResults items={orbits} onRetry={key => orbitQueue.current?.retry(key)} />
     <Guide />
     <footer className={styles.links}>
       {readyJob && <a href={`/api/asteroids/jobs/${readyJob.id}/export`} download><Download size={14} /> Export</a>}
@@ -126,7 +140,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   </div>;
 }
 
-function Review({ job, onRefresh }: { job: AsteroidJob; onRefresh: () => Promise<void> }) {
+function Review({ job, onRefresh, onReviewed }: { job: AsteroidJob; onRefresh: () => Promise<void>; onReviewed: (id: string, review: AsteroidReview) => void }) {
   const [index, setIndex] = useState(0);
   const [saving, setSaving] = useState(false);
   const [reviews, setReviews] = useState<Record<string, AsteroidReview>>({});
@@ -145,6 +159,7 @@ function Review({ job, onRefresh }: { job: AsteroidJob; onRefresh: () => Promise
   }, [current?.images.state, next, job.id, onRefresh]);
   const saved = (id: string, review: AsteroidReview) => {
     setReviews(previous => ({ ...previous, [id]: review }));
+    onReviewed(id, review);
     if (review.decision !== "unreviewed") setIndex(i => tracks[i]?.id === id ? i + 1 : i);
   };
   return <section aria-label="Asteroid review">
@@ -153,6 +168,34 @@ function Review({ job, onRefresh }: { job: AsteroidJob; onRefresh: () => Promise
     </div>
     {current ? <Track key={current.id} track={{ ...current, review: reviews[current.id] ?? current.review }} jobId={job.id} onRefresh={onRefresh} onSaved={saved} onSaving={setSaving} /> : <p className={styles.wait} role="status">{tracks.length ? "Review complete. Go back to change a decision." : job.result!.known_object_failures?.length ? "Known-object checks incomplete. Retry below." : "No unmatched candidates. Catalog matches are excluded; faint or fast objects may be missed."}</p>}
   </section>;
+}
+
+function OrbitResults({ items, onRetry }: { items: LocalOrbit[]; onRetry: (key: string) => void }) {
+  if (!items.length) return null;
+  const download = (item: LocalOrbit) => {
+    const { jobId, trackId, review, specification, result } = item;
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ jobId, trackId, review, specification, result }, null, 2)], { type: "application/json" }));
+    const link = document.createElement("a"); link.href = url; link.download = `orbit-${trackId}.json`; link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  return <details className={styles.orbits}>
+    <summary>Orbit results · {items.length}<span>On this device</span></summary>
+    {items.map(item => <article key={item.key} aria-label={`Orbit ${item.trackId}`}>
+      <div className={styles.orbitHeading}><span>{item.label}{item.review.observer_code ? ` · ${item.review.observer_code}` : ""}</span>
+        <span role="status">{item.phase === "done" ? item.result?.message : item.phase === "error" ? "Could not compute" : item.phase === "queued" ? "Queued" : item.phase === "loading" ? "Loading tools…" : "Computing…"}</span></div>
+      {item.result?.elements && <>
+        <dl>{([
+          ["a_au", "Semi-major axis", "AU"], ["e", "Eccentricity", ""], ["i_deg", "Inclination", "°"],
+          ["node_deg", "Ascending node", "°"], ["perihelion_deg", "Argument of perihelion", "°"], ["mean_anomaly_deg", "Mean anomaly", "°"],
+        ] as const).map(([key, label, unit]) => { const value = item.result!.elements![key], sigma = item.result?.formal_element_sigma?.[key];
+          return <div key={key}><dt>{label}</dt><dd>{value === null ? "Undefined" : `${value.toFixed(key === "a_au" || key === "e" ? 4 : 2)}${sigma != null ? ` ± ${sigma.toPrecision(2)}` : ""} ${unit}`}</dd></div>; })}</dl>
+        <p>Epoch JD {item.result.epoch_jd_tdb?.toFixed(6)} TDB · ecliptic J2000. Uncertainties are formal estimates.</p>
+      </>}
+      {(item.result?.reason || item.error) && <p>{item.error ?? item.result?.reason}</p>}
+      {item.phase === "done" && <button className="text-button" onClick={() => download(item)}><Download size={13} /> Download orbit</button>}
+      {item.phase === "error" && <button className="text-button" onClick={() => onRetry(item.key)}>Retry orbit</button>}
+    </article>)}
+  </details>;
 }
 
 function Guide() {
@@ -227,7 +270,7 @@ function Track({ track, jobId, onRefresh, onSaved, onSaving }: { track: Asteroid
       {canPlay && <aside className={styles.assessment}>
         <h2>Moving object?</h2>
         <div className={styles.decisions}>{([
-          ["keep", "Keep", Check], ["artifact", "Artifact", X], ["unsure", "Unsure", HelpCircle],
+          ["keep", "Yes", Check], ["artifact", "Artifact", X], ["unsure", "Unsure", HelpCircle],
         ] as const).map(([decision, label, Icon]) => <button key={decision} disabled={busy} aria-pressed={track.review?.decision === decision} onClick={() => void decide(decision)}><Icon size={17} />{label}</button>)}</div>
         <p className={styles.savedDecision} role="status">{busy ? "Saving…" : track.review && track.review.decision !== "unreviewed" ? <>Saved{track.review.observer_code ? ` · ${track.review.observer_code}` : " · unattributed"}. <button disabled={busy} className="text-button" onClick={() => void decide("unreviewed")}>Undo</button></> : null}</p>
       </aside>}

@@ -1,6 +1,6 @@
 export type AsteroidReview = { decision: AsteroidDecision; updated_at: string; observer_code?: string; reviewer_id?: string; history?: Omit<AsteroidReview, "history">[] };
 export type AsteroidDecision = "keep" | "artifact" | "unsure" | "unreviewed";
-export type AsteroidObservation = { id: string; exposure: string; ra: number; dec: number; mjd_utc: number; date_utc: string; exptime: number; catalog_id: string; expname: string };
+export type AsteroidObservation = { id: string; exposure: string; ra: number; dec: number; mjd_utc: number; uncertainty_arcsec?: number; date_utc: string; exptime: number; catalog_id: string; expname: string };
 export type AsteroidImages = {
   state: "not_loaded" | "queued" | "loading" | "ready" | "unavailable";
   message?: string;
@@ -15,7 +15,7 @@ export type AsteroidTrack = {
 export type AsteroidJob = {
   id: string; dataset: string; state: "queued" | "running" | "ready" | "failed" | "cancelled"; message: string; created_at: string;
   mode?: "images"; search?: { date: string; ra: number; dec: number; width_arcmin: number };
-  result?: { tracks: AsteroidTrack[]; detections: number; ambiguous_tracks: number; source: { sha256: string; retrieved_at: string }; scope: string; known_object_failures?: { exposure: string; reason: string }[] } | null;
+  result?: { tracks: AsteroidTrack[]; detections: number; ambiguous_tracks: number; source: { sha256: string; retrieved_at: string }; scope: string; coordinate_frame?: string; time_scale?: string; observatory?: { mpc_code: string; telescope?: string } | string; known_object_failures?: { exposure: string; reason: string }[] } | null;
 };
 type Interval = { value: number; lower: number; upper: number; n: number } | null;
 export type AsteroidBenchmark = {

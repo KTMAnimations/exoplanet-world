@@ -1,0 +1,89 @@
+{
+  "date": "2026-10-28",
+  "source_sha256": "9a86cc61676ca1a65b58a77a631b7af45138c8d1172662249d222ec89c48edb2",
+  "scope": "Four frozen JPL ephemerides plus noise, wrong-night and invalid-input controls; not real-image precision/recall.",
+  "native_unit_tests": 8,
+  "browser_cases": 14,
+  "browser_parity_tolerances": {
+    "a_au": 1e-06,
+    "e": 1e-06,
+    "i_deg": 0.0001,
+    "node_deg": 0.0001,
+    "perihelion_deg": 0.0001,
+    "mean_anomaly_deg": 0.0001,
+    "period_days": 0.001
+  },
+  "same_origin_get_only": true,
+  "reference_files": {
+    "ceres.json": "bf706501249883cea38bb75db7ee4d0aba7a1b1c878781a6daa868d7cd6dc17f",
+    "eros.json": "86a2046b38f86e8308920f2fd13d6cbff4961fc05af0981cd83e9dc7e36ce401",
+    "pallas.json": "50c29b498349f31ea2c6dacd37a0ba3e9b61b90c44c605922e7342cfcee64093",
+    "vesta.json": "132b2e437e026bbb7a291fdcddc57921018eb8c6efceba5628d6f101f45fb9ca"
+  },
+  "controls": {
+    "ceres": {
+      "status": "preliminary",
+      "reference_difference": {
+        "a_au": -3.995858219418835e-06,
+        "e": 1.8532014231173455e-05,
+        "i_deg": -0.00010000993040648609,
+        "node_deg": 0.0006388390343374795,
+        "perihelion_deg": -0.01268491163423846,
+        "mean_anomaly_deg": 0.009360242096988713,
+        "period_days": -0.003641693787130862
+      },
+      "withheld_night_max_arcsec": 0.0003468048497016098,
+      "noise_status": "preliminary",
+      "noise_withheld_night_max_arcsec": 0.6384749681472531,
+      "wrong_night_status": "failed_validation"
+    },
+    "eros": {
+      "status": "preliminary",
+      "reference_difference": {
+        "a_au": 0.00021367501920233067,
+        "e": -1.332132386228091e-05,
+        "i_deg": 3.071657147302176e-05,
+        "node_deg": 0.005291082266239755,
+        "perihelion_deg": 0.02438187462081487,
+        "mean_anomaly_deg": -0.03258195088119464,
+        "period_days": 0.14136152160858728
+      },
+      "withheld_night_max_arcsec": 0.008586740554464243,
+      "noise_status": "preliminary",
+      "noise_withheld_night_max_arcsec": 0.4187930747775748,
+      "wrong_night_status": "failed_validation"
+    },
+    "pallas": {
+      "status": "preliminary",
+      "reference_difference": {
+        "a_au": 0.0003124055710617135,
+        "e": 7.025970958560168e-05,
+        "i_deg": 0.0013149663814715495,
+        "node_deg": -0.0008424607848667165,
+        "perihelion_deg": 0.003310226939788663,
+        "mean_anomaly_deg": -0.0067663220302449645,
+        "period_days": 0.2849731180663184
+      },
+      "withheld_night_max_arcsec": 0.000948207423594071,
+      "noise_status": "preliminary",
+      "noise_withheld_night_max_arcsec": 0.5577848558620783,
+      "wrong_night_status": "failed_validation"
+    },
+    "vesta": {
+      "status": "preliminary",
+      "reference_difference": {
+        "a_au": -1.0412514451552113e-05,
+        "e": -1.3989673114028767e-05,
+        "i_deg": -2.3967549225289986e-06,
+        "node_deg": 0.0005139149679962429,
+        "perihelion_deg": -0.0048403502164831025,
+        "mean_anomaly_deg": 0.0027080673052637394,
+        "period_days": -0.008766625077441859
+      },
+      "withheld_night_max_arcsec": 0.0005922058063816321,
+      "noise_status": "preliminary",
+      "noise_withheld_night_max_arcsec": 0.6369161268041474,
+      "wrong_night_status": "failed_validation"
+    }
+  }
+}
