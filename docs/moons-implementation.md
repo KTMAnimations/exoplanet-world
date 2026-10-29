@@ -115,7 +115,7 @@ fence old leases and select new per-target generations. It targets only planets
 with accepted contributions. Results and credit are retained; prior run links
 remain readable. `--restore` selects the prior generations without deleting later
 results. Apply/restore are idempotent and unavailable through public HTTP routes.
-Fresh tasks for reset planets receive priority. Source upgrades rebuild other
+Among untouched planets, fresh tasks for reset planets receive priority. Source upgrades rebuild other
 cached-coverage queues in bounded metadata-free batches.
 
 Release/reset verification is still required before this revision is reported
@@ -451,7 +451,12 @@ block searches using the remaining observations; the same ten-transit and
 precision checks still apply. Transient download failures remain retryable.
 Unusable inputs receive no completed-task credit. Remaining campaigns for a
 partially measured planet and ready sensitivity controls take priority over
-new planets. Independent replication still requires a different contributor.
+new planets. Assignment first resumes saved computation, then chooses runnable
+work for the earliest planet already started in the current science/generation.
+Stage priority applies within that planet, so a newer orbital fit cannot jump
+ahead of an older planet's control trials. Active fits are never preempted.
+Unavailable dependencies, retry delays and resource limits are skipped; independent
+replication still requires a different contributor and does not hold other work idle.
 
 `scripts/test-moons-parallel-ui.py` exercises two actual Pyodide workers against
 the fixture API: unique assignments, shared heartbeats, accepted results,

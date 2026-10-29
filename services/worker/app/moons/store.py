@@ -463,16 +463,46 @@ class Store:
             capabilities = json.loads(runner['capabilities'])
             if not capabilities:
                 return None
-            row = db.execute(f'''SELECT t.* FROM tasks t WHERE t.state='queued' AND t.not_before<=?
+            # Resume saved computation first, then finish runnable stages for
+            # the earliest planet already under way. Stage priority only sorts
+            # work within that planet; it must not promote a fresh planet's fit
+            # over an earlier planet's controls. Match science and generation so
+            # historical results cannot give a reset analysis a head start.
+            ready=f'''t.state='queued' AND t.not_before<=?
                 AND t.capability IN ({','.join('?' for _ in capabilities)})
                 AND (? IS NULL OR json_extract(t.specification,'$.science')=?)
                 AND t.memory_bytes<=? AND t.input_bytes<=? AND (t.exclude_peer IS NULL OR t.exclude_peer!=?)
                 AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN tasks p ON d.parent=p.id
-                  WHERE d.task=t.id AND p.state!='complete')
-                ORDER BY t.priority DESC,t.created,t.id LIMIT 1''',
-                (now,*capabilities,science,science,min(max(0,runner['memory_bytes']-used[1]),
-                    runner['memory_bytes'] if maximum_task_memory is None else max(0,int(maximum_task_memory))),
-                    max(0,runner['input_bytes']-used[2]),peer)).fetchone()
+                  WHERE d.task=t.id AND p.state!='complete')'''
+            parameters=(now,*capabilities,science,science,min(max(0,runner['memory_bytes']-used[1]),
+                runner['memory_bytes'] if maximum_task_memory is None else max(0,int(maximum_task_memory))),
+                max(0,runner['input_bytes']-used[2]),peer)
+            order='ORDER BY t.priority DESC,t.created,t.id LIMIT 1'
+            row=db.execute(f'''SELECT t.* FROM checkpoints saved CROSS JOIN tasks t ON t.id=saved.task
+                WHERE {ready} {order}''',parameters).fetchone()
+            if row is None:
+                started=db.execute('''SELECT s.target,json_extract(s.specification,'$.science') AS science,
+                    COALESCE(json_extract(s.specification,'$.configuration.generation'),'initial') AS generation,
+                    MIN(e.started_at) AS since
+                    FROM (
+                        SELECT task,created AS started_at FROM results
+                        UNION ALL SELECT task,updated FROM checkpoints
+                        UNION ALL SELECT l.task,a.updated FROM leases l CROSS JOIN tasks a ON a.id=l.task
+                    ) e CROSS JOIN tasks s ON s.id=e.task
+                    WHERE (? IS NULL OR json_extract(s.specification,'$.science')=?)
+                    GROUP BY s.target,science,generation ORDER BY since,s.target,science,generation''',
+                    (science,science)).fetchall()
+                # Look within each started planet's small indexed task list,
+                # instead of sorting every untouched archive task on each poll.
+                for target in started:
+                    row=db.execute(f'''SELECT t.* FROM tasks t INDEXED BY tasks_target
+                        WHERE t.target=? AND json_extract(t.specification,'$.science')=?
+                        AND COALESCE(json_extract(t.specification,'$.configuration.generation'),'initial')=?
+                        AND {ready} {order}''',
+                        (target['target'],target['science'],target['generation'],*parameters)).fetchone()
+                    if row is not None:break
+            if row is None:
+                row=db.execute(f'SELECT t.* FROM tasks t WHERE {ready} {order}',parameters).fetchone()
             if not row:
                 return None
             attempt = str(uuid4())

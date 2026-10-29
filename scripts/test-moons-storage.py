@@ -49,6 +49,81 @@ class MoonsStorage(unittest.TestCase):
         self.cache.install(reservation,[content])
         return identifier
 
+    def another_target(self, name):
+        identifier=identity(name)
+        self.store.upsert_targets([{'id':identifier,'name':name,'host':name}])
+        return identifier
+
+    def test_finish_earlier_planet_controls_before_newer_planet_orbits(self):
+        peer=self.peer();first=self.task()
+        assignment=self.store.claim(*peer)
+        self.store.complete(first,*peer,assignment['attempt'],{'done':True})
+        self.clock.advance(10)
+        newer=self.another_target('Newer b');second=self.task(target=newer)
+        assignment=self.store.claim(*peer)
+        self.store.complete(second,*peer,assignment['attempt'],{'done':True})
+        control=self.task(stage='control-measure',depends=[first],priority=25)
+        orbit=self.task(target=newer,stage='joint',depends=[second],priority=80)
+        independent=self.task(stage='independent',depends=[first],priority=100,exclude_peer=peer[0])
+        assignment=self.store.claim(*peer)
+        self.assertEqual(assignment['id'],control,'A later orbital stage cannot jump ahead of older controls')
+        self.store.complete(control,*peer,assignment['attempt'],{'done':True})
+        self.assertEqual(self.store.claim(*peer)['id'],orbit,'An independent check cannot block its original contributor')
+        self.assertEqual(self.store.claim(*self.peer())['id'],independent,'Another contributor still takes the older independent check')
+
+    def test_parallel_slot_finishes_an_active_planet_before_starting_another(self):
+        peer=self.peer(slots=2)
+        first=self.task();active=self.store.claim(*peer)
+        self.assertEqual(active['id'],first)
+        remaining=self.task(shard=1)
+        fresh=self.task(target=self.another_target('Fresh b'),priority=100)
+        second=self.store.claim(*peer)
+        self.assertEqual(second['id'],remaining)
+        self.assertEqual(self.store.task(fresh)['state'],'queued')
+        self.assertEqual({row['id'] for row in self.store.assignments(*peer)},{first,remaining})
+
+    def test_saved_fit_resumes_before_other_planets_pending_controls(self):
+        peer=self.peer();first=self.task();assignment=self.store.claim(*peer)
+        self.store.complete(first,*peer,assignment['attempt'],{'done':True})
+        self.clock.advance(10)
+        interrupted=self.task(target=self.another_target('Interrupted b'),stage='joint')
+        assignment=self.store.claim(*peer)
+        self.store.checkpoint(interrupted,*peer,assignment['attempt'],revision=2,data={'step':448})
+        self.store.release(interrupted,*peer,assignment['attempt'])
+        control=self.task(stage='control-measure',depends=[first],priority=100)
+        resumed=self.store.claim(*peer)
+        self.assertEqual(resumed['id'],interrupted)
+        self.assertEqual(resumed['checkpoint']['data'],{'step':448})
+        self.assertEqual(self.store.task(control)['state'],'queued')
+
+    def test_historical_science_and_generation_do_not_promote_fresh_work(self):
+        peer=self.peer();first=self.task();assignment=self.store.claim(*peer)
+        self.store.complete(first,*peer,assignment['attempt'],{'done':True})
+        for index,changes in enumerate(({'science':identity('updated-science')}, {'configuration':{'generation':identity('new-generation')}})):
+            with self.subTest(changes=changes):
+                fresh_target=self.another_target(f'Fresh {index}')
+                if 'configuration' in changes:
+                    for target in (self.target,fresh_target):
+                        self.store.set_meta('run-generation:'+target,changes['configuration']['generation'])
+                old_target_new_run=self.task(priority=0,**changes)
+                fresh=self.task(target=fresh_target,priority=20,**changes)
+                assignment=self.store.claim(*peer,science=changes.get('science',self.science))
+                self.assertEqual(assignment['id'],fresh)
+                self.store.complete(fresh,*peer,assignment['attempt'],{'done':True})
+                self.assertEqual(self.store.task(old_target_new_run)['state'],'queued')
+
+    def test_unavailable_older_work_does_not_hold_new_work_idle(self):
+        peer=self.peer(memory=150);first=self.task();assignment=self.store.claim(*peer)
+        self.store.complete(first,*peer,assignment['attempt'],{'done':True})
+        self.task(stage='joint',memory_bytes=200)
+        prerequisite=self.task(stage='independent',exclude_peer=peer[0])
+        self.task(stage='control-joint',depends=[prerequisite])
+        delayed=self.task(shard=1);assignment=self.store.claim(*peer)
+        self.assertEqual(assignment['id'],delayed)
+        self.store.release(delayed,*peer,assignment['attempt'],retry_after=60)
+        fresh=self.task(target=self.another_target('Runnable b'),priority=-1)
+        self.assertEqual(self.store.claim(*peer)['id'],fresh)
+
     def test_atomic_claims_across_independent_connections(self):
         tasks = {self.task(shard=i) for i in range(12)}
         peers = [self.peer() for _ in range(32)]

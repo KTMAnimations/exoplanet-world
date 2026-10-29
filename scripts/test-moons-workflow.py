@@ -143,7 +143,7 @@ class Workflow(unittest.TestCase):
         unrelated={**self.target,'id':identity('later-target'),'name':'Later b','host':'Other star'}
         self.store.upsert_targets([unrelated])
         self.store.enqueue(target=unrelated['id'],stage='measure',science=self.manager.science,
-                           configuration={},capability=CAPABILITY,priority=20)
+                           configuration={},capability=CAPABILITY,priority=1000)
         assignment=self.manager.claim(peer,instance)
         self.assertEqual(assignment['specification']['stage'],'control-measure')
         self.assertEqual(assignment['specification']['target'],self.target['id'])
