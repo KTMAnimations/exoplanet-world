@@ -235,6 +235,9 @@ class SharedQueue:
 
     def allocate(self, path, check, *, reviews=True):
         self.bootstrap()
+        # Make saved independent reviews available alongside contributed compute,
+        # without letting an unclassified candidate replace the next field.
+        if not reviews: self.refill_reviews(path)
         # Archive planning has its own lock, so slow archive I/O never blocks
         # classification, heartbeat or result transactions.
         with (self.root / '.planning.lock').open('a') as lock:

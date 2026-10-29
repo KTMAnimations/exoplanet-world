@@ -75,7 +75,9 @@ Load starts a continuous, serial search. Each completed field is saved before
 requesting another; empty fields and newly found candidates both advance. A separate
 **Candidates** view retains images and measurements for later human classification,
 and can be opened while the next field is processed. Discovery allocation bypasses
-the human-review queue, so awaiting labels cannot stall contributed compute. Closing
+the human-review queue, so awaiting labels cannot stall contributed compute. Up to
+three pending saved reviews from the shared pool are also supplied alongside each
+allocation, preserving independent review without replacing the next field. Closing
 the tab or pressing Stop ends the run; the device must remain awake. While running,
 the visible tab requests a screen wake lock when supported, releases it on Stop,
 and reacquires it on returning to the tab if the browser permits. The queue waits

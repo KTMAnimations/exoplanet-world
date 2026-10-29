@@ -264,6 +264,21 @@ def test_saved_candidate_survives_idle_lease_and_can_be_reviewed_later(tmp_path)
     assert m.get(owner,job)['result']['tracks'][0]['review']['decision']=='artifact'
 
 
+def test_continuous_discovery_supplies_independent_reviews_without_stopping_fields(tmp_path):
+    m,owner,job,path,identity,submission=prepared(tmp_path);device.commit(m,path,identity,submission)
+    m.review(owner,job,'c'*20,'artifact',observer_code='FIRST',reviewer_id=owner)
+    other,other_job,other_path=account(m)
+    search={'date':'2024-03-05','ra':151.,'dec':3.}
+    with m.shared.transaction() as state:m.shared._field(state,search)
+    allocation=m.shared.allocate(other_path,lambda:None,reviews=False)
+    assert allocation[0]==search
+    track=m.get(other,other_job)['result']['tracks'][0]
+    assert track['images']['state']=='ready' and not track.get('review')
+    assert track['shared_review']['role']=='independent' and track['shared_review']['available']
+    assert 'reviews' not in track['shared_review']
+    assert m.shared.validate(other_path,allocation[1])
+
+
 def test_saved_candidate_does_not_displace_other_reviewers_after_lease_expires(tmp_path):
     m,owner,job,path,identity,submission=prepared(tmp_path);device.commit(m,path,identity,submission)
     with m.shared.transaction() as state:
