@@ -36,10 +36,10 @@ def seed(index):
         'host':f'Synthetic validation {index}','tic':str(123+index),'catalogue':{'provider':'SYNTHETIC LOCAL VALIDATION','checked_at':store.clock()},
         'parameter_sha256':identity(fixture.TARGET['parameters']),'assessment':{'state':'not-searched'}}
     product={'target_name':target['tic'],'sequence_number':1,'provenance_name':'SPOC','t_exptime':300,
-        'obsid':index+1,'t_min':99,'t_max':206,'dataURL':f'mast:TESS/product/moons-fixture-{index}_lc.fits'}
+        'obsid':index+1,'t_min':99,'t_max':266,'dataURL':f'mast:TESS/product/moons-fixture-{index}_lc.fits'}
     product['product_key']=identity({k:product.get(k) for k in ('dataURL','obsid','sequence_number','provenance_name','t_exptime')})
     target['coverage']={'state':'available','products':[product],'checked_at':store.clock()}
-    curve=fixture.physical_fixture(moon=index==3,seed=36+index);curve['metadata']['product']=product
+    curve=fixture.physical_fixture(moon=index==3,seed=36+index,events=12);curve['metadata']['product']=product
     output=io.BytesIO();np.savez_compressed(output,**{k:v for k,v in curve.items() if k!='metadata'},metadata=np.asarray(json.dumps(curve['metadata'])))
     reservation=cache.reserve(normalised_key(product),1024**2)
     if reservation['state']=='download':cache.install(reservation,[output.getvalue()])

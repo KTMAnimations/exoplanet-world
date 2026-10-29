@@ -16,12 +16,12 @@ export function CoveragePlots({ coverage }: { coverage: MoonCoverage[] }) {
   const missing = coverage.flatMap(item => item.expected.filter(event => event.state !== "measured").map(event => ({ ...event, sector: item.sector })));
   const counts = coverage.reduce((sum, item) => [sum[0] + item.observed_points, sum[1] + item.usable_points], [0, 0]);
   return <section className={styles.evidenceSection} id="coverage"><h3>Observing coverage</h3>
-    <p className={styles.small}>{counts[1].toLocaleString()} of {counts[0].toLocaleString()} timestamped samples retained. Gaps between campaigns contain no observations.</p>
+    <p className={styles.small}>{counts[1].toLocaleString()} of {counts[0].toLocaleString()} samples used. Height shows the sampling rate, not brightness.</p>
     <DataPlot title="Archive sampling" xLabel="Time (BTJD)" yLabel="Samples per day" series={coverage.flatMap(item => [
       { label: `${moonSegment(item.sector)} · observed`, x: item.bins.map(row => (row[0] + row[1]) / 2), y: item.bins.map(row => row[2] / (row[1] - row[0])), line: true, color: "#8c959e" },
       { label: `${moonSegment(item.sector)} · retained`, x: item.bins.map(row => (row[0] + row[1]) / 2), y: item.bins.map(row => row[3] / (row[1] - row[0])), line: true, color: "#0072b2" },
     ])} />
-    <p className={styles.small}>Grey: timestamped samples. Blue: samples used in fitting. Counts are binned; transit checks below use exact timestamps.</p>
+    <p className={styles.small}>Grey: all samples. Blue: used in fitting. Gaps between campaigns contain no observations.</p>
     <details className={styles.provenance}><summary>Unmeasured or flagged transits ({missing.length})</summary>
       <p className={styles.small}>Predicted from each campaign’s planet ephemeris. Only times within downloaded campaigns are listed.</p>
       <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Campaign</th><th>Predicted BTJD</th><th>Observed / usable samples</th><th>Status</th></tr></thead>
@@ -42,13 +42,13 @@ function PeriodPlots({ scan, name, unit }: { scan?: MoonIndicatorScan; name: str
 }
 
 const methods = ["Timing", "Duration", "Depth", "Sampling aliases", "Extra dips", "Transit Origami", "Residual stack"] as const;
-export function MethodPlots({ result, pending }: { result?: MoonResult["result"]; pending?: boolean }) {
+export function MethodPlots({ result, pending }: { result?: MoonResult["result"]; pending: string }) {
   const [method, setMethod] = useState<typeof methods[number]>("Timing");
   const indicators = result?.indicators, origami = result?.origami;
   const shadows = result?.shadows?.peaks ?? [];
   return <section id="methods" className={styles.evidenceSection}><div className={styles.sectionHead}><div><h3>Search outputs</h3><p>Scores require matching noise and injection controls.</p></div>
-    <label className={styles.filter}>Method<select aria-label="Search method" value={method} onChange={event => setMethod(event.target.value as typeof method)}>{methods.map(value => <option key={value}>{value}</option>)}</select></label></div>
-    {!result ? <p>{pending ? "Complementary searches queued." : "Search outputs will appear after transit measurements finish."}</p> : <>
+    <label className={styles.filter}>Method<select aria-label="Search method" disabled={!result} value={method} onChange={event => setMethod(event.target.value as typeof method)}>{methods.map(value => <option key={value}>{value}</option>)}</select></label></div>
+    {!result ? <p role="status">{pending}</p> : <>
       {method === "Timing" && <PeriodPlots scan={indicators?.timing} name="Timing" unit="seconds" />}
       {method === "Duration" && <PeriodPlots scan={indicators?.duration} name="Duration" unit="hours" />}
       {method === "Depth" && <PeriodPlots scan={indicators?.depth} name="Depth" unit="ppm" />}

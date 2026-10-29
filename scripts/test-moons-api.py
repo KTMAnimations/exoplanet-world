@@ -2,6 +2,9 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import threading
+import time
+from uuid import uuid4
 from unittest.mock import patch
 
 from fastapi import FastAPI,Header,HTTPException
@@ -17,6 +20,7 @@ class MoonsAPI(unittest.TestCase):
     def setUp(self):
         self.fixture=fixture.Workflow();self.fixture.setUp();self.addCleanup(self.fixture.doCleanups)
         self.manager=self.fixture.manager
+        self.addCleanup(self.manager.stop)
         def authorize(authorization:str|None=Header(default=None)):
             if authorization!='Bearer test-only':raise HTTPException(401)
         app=FastAPI();app.include_router(router(self.manager,authorize))
@@ -69,6 +73,55 @@ class MoonsAPI(unittest.TestCase):
         with self.fixture.store.connection() as db:self.assertEqual(db.execute('SELECT COUNT(*) FROM cache_pins').fetchone()[0],0)
         self.fixture.store.pause(self.peer,self.instance,sequence=2)
         self.assertEqual(self.client.get(endpoint,params=params,headers=self.headers).status_code,409)
+
+    def test_slow_archive_preparation_keeps_the_task_and_deduplicates_downloads(self):
+        assignment=self.assignment();task=assignment['id']
+        endpoint=self.base+f'/tasks/{task}/inputs/{self.fixture.input}'
+        params={'instance':self.instance,'attempt':assignment['attempt'],'prepare':'async'}
+        saved=self.fixture.cache.path(self.fixture.input).read_bytes()
+        with self.fixture.store.connection(write=True) as db:
+            self.fixture.cache._remove(db,db.execute('SELECT * FROM cache WHERE key=?',(self.fixture.input,)).fetchone())
+        started=threading.Event();finish=threading.Event()
+        def prepare(cache,product):
+            started.set()
+            if not finish.wait(10):raise TimeoutError('The HTTP request blocked on archive preparation')
+            return cache.install(cache.reserve(self.fixture.input,1024**2),[saved])
+        with patch('app.moons.inputs.archive.prepare_product',side_effect=prepare) as fetch:
+            try:
+                response=self.client.get(endpoint,params=params,headers=self.headers)
+                self.assertEqual(response.status_code,202,response.text)
+                self.assertEqual(response.headers['retry-after'],'2')
+                self.assertTrue(started.wait(1))
+                self.assertEqual(self.client.get(endpoint,params=params,headers=self.headers).status_code,202)
+                self.assertEqual(fetch.call_count,1)
+                self.assertEqual(self.client.get(endpoint,params={**params,'attempt':str(uuid4())},headers=self.headers).status_code,409)
+                self.assertEqual(self.fixture.store.assignments(self.peer,self.instance)[0]['attempt'],assignment['attempt'])
+            finally:finish.set()
+            for _ in range(100):
+                response=self.client.get(endpoint,params=params,headers=self.headers)
+                if response.status_code!=202:break
+                time.sleep(.01)
+            self.assertEqual(response.status_code,200,response.text[:100])
+            self.assertEqual(response.content,saved)
+            self.assertEqual(fetch.call_count,1)
+        self.fixture.store.pause(self.peer,self.instance,sequence=2)
+        self.assertEqual(self.client.get(endpoint,params=params,headers=self.headers).status_code,409)
+
+    def test_preparation_has_two_slots_and_no_waiting_job_queue(self):
+        from app.moons.inputs import Inputs
+        inputs=Inputs(self.fixture.cache);finish=threading.Event()
+        products=[{**self.fixture.product,'product_key':str(index)*64} for index in range(1,4)]
+        def prepare(*_):
+            if not finish.wait(10):raise TimeoutError()
+            return {'state':'waiting'}
+        try:
+            with patch('app.moons.inputs.archive.prepare_product',side_effect=prepare):
+                for product in products:self.assertEqual(inputs.request(product)['state'],'preparing')
+                self.assertEqual(len(inputs.jobs),2)
+                self.assertEqual(inputs.request(products[0])['state'],'preparing')
+                self.assertEqual(len(inputs.jobs),2)
+        finally:
+            finish.set();inputs.close()
 
     def test_authentication_start_pause_and_catalogue(self):
         self.assertEqual(self.client.get('/moons/summary').status_code,401)

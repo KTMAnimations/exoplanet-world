@@ -60,12 +60,22 @@ def _moons_run(specification, paths, context, checkpoint):
 
 async function download(url, path, allowance, fileIndex, fileCount) {
   let received = 0, etag = null, checksum = null, total = null;
+  const preparationDeadline = performance.now() + 10 * 60_000;
   let file = python.FS.open(path, "w+");
   try {
     for (let retry = 0; retry < 5; retry++) {
       let reader;
       try {
         const res = await response(url, { headers: received ? { Range: `bytes=${received}-`, "If-Range": etag } : {} });
+        if (res.status === 202) {
+          await res.body?.cancel();
+          if (performance.now() > preparationDeadline) throw Object.assign(new Error("The archive is taking too long. Retrying this light curve."), { retryable: true });
+          send({ event: "loading", stage: "download", message: `Waiting for archive light curve ${fileIndex}/${fileCount}…` });
+          const seconds = Math.max(1, Math.min(10, Number(res.headers.get("retry-after")) || 2));
+          await sleep(seconds * 1000);
+          retry--;
+          continue;
+        }
         const length = Number(res.headers.get("content-length"));
         const nextChecksum = res.headers.get("x-moons-sha256"), nextTag = res.headers.get("etag");
         if (!Number.isSafeInteger(length) || length < 1 || !/^[a-f0-9]{64}$/.test(nextChecksum || "") || !nextTag) throw new Error("The input is missing its size or integrity information.");
@@ -116,7 +126,7 @@ self.onmessage = async ({ data: message }) => {
       if (!/^[a-f0-9]{64}$/.test(identifier)) throw new Error("Invalid input identity.");
       const path = `/moons-inputs/${identifier}.npz`; files.push(path);
       send({ event: "loading", stage: "download", message: `Downloading light curve ${files.length}/${assignment.specification.inputs.length}` });
-      used += await download(`${base}/inputs/${identifier}${query}`, path, assignment.input_bytes - used, files.length, assignment.specification.inputs.length); paths[identifier] = path;
+      used += await download(`${base}/inputs/${identifier}${query}&prepare=async`, path, assignment.input_bytes - used, files.length, assignment.specification.inputs.length); paths[identifier] = path;
     }
     send({ event: "loading", stage: "compute", message: "Preparing analysis…" });
     lastProgress = lastCheckpoint = 0; lastStage = null;

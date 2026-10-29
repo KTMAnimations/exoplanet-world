@@ -67,6 +67,10 @@ export async function forwardMoons(request: Request, parts: string[], peer?: str
   const headers = new Headers({ Authorization: `Bearer ${process.env.EXOPLANET_WORLD_WORKER_TOKEN ?? process.env.EXORELAY_WORKER_TOKEN ?? ""}` });
   if (body) headers.set("Content-Type", "application/json");
   const input = parts[0] === "tasks" && parts[2] === "inputs";
+  if (input && incoming.searchParams.has("prepare")) {
+    if (incoming.searchParams.get("prepare") !== "async") throw new Response("Invalid input preparation mode.", { status: 422 });
+    url.searchParams.set("prepare", "async");
+  }
   if (input) for (const name of ["Range", "If-Range"]) {
     const value = request.headers.get(name); if (value && value.length < 150) headers.set(name, value);
   }

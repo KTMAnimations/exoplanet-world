@@ -5,6 +5,8 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -149,6 +151,25 @@ class MoonsArchive(unittest.TestCase):
                         archive.prepare_product(cache,chosen)
                     self.assertEqual(cache.summary()['reserved_bytes'],0)
                     self.assertFalse(cache.path(archive.normalised_key(chosen)).exists())
+
+    def test_network_queue_wait_does_not_expire_input_reservations(self):
+        now=[1000.]
+        self.store.clock=lambda:now[0]
+        selected=archive.select_products([product()],'1')[0]
+        data=fixture()
+        @contextmanager
+        def queued_slot():
+            self.assertEqual(self.cache.summary()['reserved_bytes'],0)
+            now[0]+=240  # Longer than the cache reservation lifetime.
+            yield
+        @contextmanager
+        def get(*args,**kwargs):
+            yield SimpleNamespace(status_code=200,headers={'Content-Length':str(len(data))},iter_content=lambda _:iter([data]))
+        with patch.object(archive,'network_slot',queued_slot),patch.object(archive,'session',return_value=SimpleNamespace(get=get)):
+            prepared=archive.prepare_product(self.cache,selected)
+        self.assertEqual(prepared['state'],'ready')
+        self.assertEqual(self.cache.summary()['reserved_bytes'],0)
+        self.assertGreater(prepared['bytes'],0)
 
 
 if __name__=='__main__':

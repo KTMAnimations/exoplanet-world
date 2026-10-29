@@ -165,6 +165,14 @@ def coverage(store, expected_tic, *, force=False):
     return result
 
 
+def cached_product(cache, identifier):
+    try:
+        with cache.open(identifier) as (_, metadata, _):
+            return {'state':'ready','key':identifier,'bytes':metadata['bytes'],'sha256':metadata['sha256']}
+    except FileNotFoundError:
+        return None
+
+
 def download(cache, product):
     expected_tic = tic(product.get('target_name'))
     if not expected_tic or not valid_product(product,expected_tic):
@@ -173,14 +181,14 @@ def download(cache, product):
         ('dataURL','obsid','sequence_number','provenance_name','t_exptime')})
     if product.get('product_key') not in (None,identifier):
         raise ArchiveError('Product identity changed.')
-    reservation = cache.reserve(identifier,MAX_PRODUCT_BYTES)
-    if reservation['state']!='download':
-        return reservation
-    try:
-        # Coordinate with the existing archive request budget, but keep all
-        # large bytes in Moons' independently accounted cache.
-        with network_slot():
-            cache.renew(reservation)
+    ready = cached_product(cache,identifier)
+    if ready:return ready
+    # Waiting for the shared network allowance must not consume a cache lease.
+    # Reserve only once a transfer can begin, then recheck concurrent downloads.
+    with network_slot():
+        reservation = cache.reserve(identifier,MAX_PRODUCT_BYTES)
+        if reservation['state']!='download':return reservation
+        try:
             with session().get(DOWNLOAD_URL,params={'uri':product['dataURL']},stream=True,
                                timeout=(8,35),headers={'User-Agent':'ExoplanetWorld/1.0 (Moons survey)'}) as response:
                 if response.status_code>=400:
@@ -189,9 +197,9 @@ def download(cache, product):
                 if length and int(length)>MAX_PRODUCT_BYTES:
                     raise ArchiveError('This light curve exceeds the per-product download budget.')
                 return cache.install(reservation,response.iter_content(128*1024))
-    except BaseException:
-        cache.abandon(reservation)
-        raise
+        except BaseException:
+            cache.abandon(reservation)
+            raise
 
 
 def normalised_key(product):
@@ -204,15 +212,16 @@ def prepare_product(cache, product):
     from astropy.io import fits
     from ..discovery.science import load_curve
     normalized = normalised_key(product)
-    prepared = cache.reserve(normalized,16*1024**2)
-    if prepared['state']!='download':
-        return prepared
-    try:
-        raw = download(cache,product)
-        if raw['state']=='waiting':
-            cache.abandon(prepared)
-            return {'state':'waiting','key':normalized,'retry_after':2}
-        with cache.open(raw['key']) as (_,metadata,_renew):
+    ready = cached_product(cache,normalized)
+    if ready:return ready
+    raw = download(cache,product)
+    if raw['state']=='waiting':return {'state':'waiting','key':normalized,'retry_after':2}
+    # Pin the FITS file before reserving decoding space. No normalized-input
+    # reservation can expire while a long upstream network wait is in progress.
+    with cache.open(raw['key']) as (_,metadata,_renew):
+        prepared = cache.reserve(normalized,16*1024**2)
+        if prepared['state']!='download':return prepared
+        try:
             if product.get('mission') == 'Kepler':
                 from .kepler import decode
                 curve = decode(cache.path(raw['key']), product)
@@ -236,9 +245,9 @@ def prepare_product(cache, product):
             np.savez_compressed(output,**arrays)
             view = output.getbuffer()
             return cache.install(prepared,(view[i:i+128*1024] for i in range(0,len(view),128*1024)))
-    except BaseException:
-        cache.abandon(prepared)
-        raise
+        except BaseException:
+            cache.abandon(prepared)
+            raise
 
 
 def product_url(product):

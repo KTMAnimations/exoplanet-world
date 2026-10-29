@@ -55,4 +55,29 @@ export function moonStatus(state: string) {
 }
 export function moonNumber(value: unknown, digits = 2) { return typeof value === "number" && Number.isFinite(value) ? value.toLocaleString(undefined, { maximumFractionDigits: digits }) : "—"; }
 export function moonSegment(sector: number) { return sector < 0 ? `Kepler Q${-sector - 1}` : `TESS sector ${sector}`; }
+export function moonPendingOutputs(detail?: MoonDetail | null) {
+  if (!detail) return { searches: "Loading search status…", sensitivity: "Loading search status…" };
+  const { target, tasks, results } = detail;
+  const complete = target.assessment.measured_sectors ?? results.filter(item => item.stage === "measure").length;
+  const total = target.assessment.available_sectors ?? target.coverage.products?.length ?? target.coverage.sectors ?? 0;
+  if (detail.historical) return { searches: "This earlier analysis has no search outputs.", sensitivity: "This earlier analysis has no recovery tests." };
+  if (target.assessment.state === "not-selected") {
+    const reason = target.eligibility?.reason ?? target.assessment.reason ?? "Insufficient usable data.";
+    return { searches: `Search not scheduled: ${reason}`, sensitivity: `Recovery tests not scheduled: ${reason}` };
+  }
+  if (complete < total) return {
+    searches: `${complete} of ${total} campaigns measured. Waiting for ${total - complete} more before running these searches.`,
+    sensitivity: `Waiting for transit measurements (${complete}/${total} campaigns), then orbital fits.`,
+  };
+  const diagnostic = tasks.find(item => item.stage === "diagnostics");
+  const orbital = tasks.find(item => item.stage === "joint");
+  return {
+    searches: diagnostic?.state === "leased" ? "Running timing, duration, depth and residual searches…"
+      : diagnostic ? "Searches queued. Browser contributions can run this step." : "Waiting for transit measurements.",
+    sensitivity: results.some(item => item.stage === "joint")
+      ? tasks.some(item => item.stage === "control-joint" && item.state === "leased") ? "Running injected-moon and noise tests…" : "Injected-moon and noise tests queued."
+      : orbital?.state === "leased" ? "Fitting moon orbits before recovery tests."
+      : "Waiting for orbital fits. Enable Fit moon orbits in Resources, or use a local helper.",
+  };
+}
 export function moonBytes(value: number) { return value >= 1024 ** 3 ? `${moonNumber(value / 1024 ** 3, 2)} GiB` : value >= 1024 ** 2 ? `${moonNumber(value / 1024 ** 2, 1)} MiB` : value >= 1024 ? `${moonNumber(value / 1024, 1)} KiB` : `${value} B`; }

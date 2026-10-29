@@ -6,7 +6,7 @@ directories are cleaned; accepted evidence lives in the website's ledger.
 """
 from __future__ import annotations
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import logging
@@ -81,7 +81,26 @@ class Task:
         self.checksum = digest
         self.pending_checkpoint = None
 
-    def chunks(self, identifier, expected):
+    @contextmanager
+    def input_stream(self, identifier, headers, reservation):
+        deadline = time.monotonic() + 600
+        while True:
+            self.alive()
+            self.renew_inputs()
+            self.owner.cache.renew(reservation)
+            with self.owner.cloud.stream(self.endpoint('inputs/' + identifier), headers=headers,
+                    params={**self.fence(), 'prepare': 'async'}) as response:
+                if response.status_code != 202:
+                    yield response
+                    return
+            self.message = 'Waiting for archive light curve…'
+            self.progress, self.count = None, None
+            if time.monotonic() > deadline:
+                raise CloudError('The archive is taking too long. Retrying this light curve.')
+            if self.stop.wait(2):
+                raise Interrupted()
+
+    def chunks(self, identifier, expected, reservation):
         """Keep the same cache reservation across short transport interruptions."""
         offset = 0
         for attempt in range(5):
@@ -89,8 +108,7 @@ class Task:
             self.renew_inputs()
             try:
                 headers = {'Range': f'bytes={offset}-', 'If-Range': '"' + expected + '"'} if offset else {}
-                with self.owner.cloud.stream(self.endpoint('inputs/' + identifier), headers=headers,
-                                             params=self.fence()) as response:
+                with self.input_stream(identifier, headers, reservation) as response:
                     if response.headers.get('x-moons-sha256') != expected:
                         raise ValueError('The light-curve checksum changed during transfer.')
                     if offset and (response.status_code != 206 or
@@ -128,12 +146,11 @@ class Task:
                     try:
                         # Obtain immutable checksum/size before streaming. The
                         # first request fetches only one byte and releases its pin.
-                        with self.owner.cloud.stream(self.endpoint('inputs/' + identifier),
-                                headers={'Range': 'bytes=0-0'}, params=self.fence()) as response:
+                        with self.input_stream(identifier, {'Range': 'bytes=0-0'}, reservation) as response:
                             checksum = response.headers.get('x-moons-sha256', '')
                             if not re.fullmatch(r'[a-f0-9]{64}', checksum):
                                 raise ValueError('Missing light-curve integrity metadata.')
-                        self.owner.cache.install(reservation, self.chunks(identifier, checksum), expected_sha256=checksum)
+                        self.owner.cache.install(reservation, self.chunks(identifier, checksum, reservation), expected_sha256=checksum)
                     except BaseException:
                         self.owner.cache.abandon(reservation)
                         raise

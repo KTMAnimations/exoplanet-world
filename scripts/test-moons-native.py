@@ -40,6 +40,7 @@ class FixtureCloud(CloudConnection):
         self.resumes = 0
         self.replayed = 0
         self.downloads = []
+        self.archive_waits = 0
 
     def translate(self, path):
         return '/moons/contribute/' + self.peer + path.removeprefix('/api/local/moons')
@@ -55,6 +56,11 @@ class FixtureCloud(CloudConnection):
 
     @contextmanager
     def stream(self, path, **options):
+        if self.archive_waits < 2:
+            self.archive_waits += 1
+            self.assert_async = options.get('params',{}).get('prepare')=='async'
+            yield httpx.Response(202,json={'state':'preparing'},headers={'Retry-After':'2'})
+            return
         with super().stream(self.translate(path), **options) as response:
             range_header = (options.get('headers') or {}).get('Range', '')
             self.resumes += bool(range_header and range_header != 'bytes=0-0')
@@ -111,6 +117,8 @@ class Native(unittest.TestCase):
         try:
             until(lambda: self.store.peer_summary(cloud.peer)['submitted'] >= 4, 100)
             self.assertGreaterEqual(cloud.resumes, 1)
+            self.assertEqual(cloud.archive_waits,2)
+            self.assertTrue(cloud.assert_async)
             self.assertEqual(cloud.replayed, 1)
             self.assertEqual(len(cloud.downloads), len(set(cloud.downloads)))
             def checkpoint():

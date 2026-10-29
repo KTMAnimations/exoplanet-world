@@ -1,5 +1,25 @@
 # Moons survey implementation and completion evidence
 
+## Archive waits and pending outputs
+
+Browser and native contributors opt into `prepare=async` on input requests.
+The coordinator returns HTTP 202 with `Retry-After` while at most two archive
+preparations run; there is no unbounded background queue. Requests for the same
+input share that preparation. Every poll checks task ownership, and ready inputs
+retain checksum verification, byte ranges and transfer pins. Older clients keep
+the synchronous protocol. Cache reservations begin after network admission, so
+waiting for the shared archive allowance cannot expire a not-yet-started transfer.
+
+Contributors display the archive wait and retain their scientific runtime rather
+than interpreting preparation as a stale task. Slow preparation and interrupted
+streams are exercised by the actual Chromium/Pyodide and native-helper tests.
+Pause during Web Lock acquisition releases a late grant.
+
+Search outputs show the remaining campaign count, then queued/running diagnostics.
+Sensitivity identifies the orbital-fit prerequisite. The optional **Fit moon
+orbits** setting enables the heavier planet–moon fits and recovery tests; transit
+measurements and complementary diagnostic searches run without it.
+
 ## Current target selection and full reset
 
 The working catalogue contains **only planets whose measured light curves pass

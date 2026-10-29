@@ -24,6 +24,13 @@ async def main():
     peer,instance=fixture.peers[0]
     assignment=fixture.manager.claim(peer,instance)
     bootstrap=json.loads((ROOT/'public/browser/moons-bootstrap.json').read_text())
+    # Other local work may rebuild content-addressed assets during this test.
+    # Serve the captured worker/manifest pair for the lifetime of this browser.
+    worker_source=(ROOT/'public'/bootstrap['worker'].lstrip('/')).read_bytes()
+    manifest_url=json.loads(worker_source.decode().splitlines()[0].split('=',1)[1].strip().rstrip(';'))
+    pinned={bootstrap['worker']:(worker_source,'text/javascript'),
+            manifest_url:((ROOT/'public'/manifest_url.lstrip('/')).read_bytes(),'application/json'),
+            '/browser/moons-python.zip':((ROOT/'public/browser/moons-python.zip').read_bytes(),'application/zip')}
     expected=run(assignment['specification'],{fixture.input:fixture.cache.path(fixture.input)},{})
     def checkpoint_on_native(assignment,context):
         saved=[]
@@ -36,7 +43,7 @@ async def main():
         fixture.store.checkpoint(assignment['id'],peer,instance,assignment['attempt'],revision=1,data=saved[-1])
         return fixture.store.assignments(peer,instance)[0]
     assignment=checkpoint_on_native(assignment,{})
-    errors=[];requests=[];interrupted_inputs=[];range_resumes=[]
+    errors=[];requests=[];interrupted_inputs=[];range_resumes=[];archive_waits=[]
     class Handler(http.server.SimpleHTTPRequestHandler):
         def __init__(self,*args,**kwargs):super().__init__(*args,directory=str(ROOT/'public'),**kwargs)
         def log_message(self,*_args):pass
@@ -50,6 +57,8 @@ async def main():
             except (BrokenPipeError,ConnectionResetError):pass
         def do_GET(self):
             url=urlparse(self.path);requests.append(url.path)
+            if url.path in pinned:
+                data,kind=pinned[url.path];return self.reply(data,content_type=kind)
             if url.path=='/':return self.reply(b'<!doctype html><title>Moons browser validation</title><p>Local isolated scientific validation.</p>',content_type='text/html')
             if url.path=='/test-worker.js':
                 source=f"importScripts({json.dumps(bootstrap['worker'])});\n"+'''
@@ -70,6 +79,10 @@ self.onmessage = async event => {
                 parts=url.path.split('/');task,kind,identifier=parts[-3:];query=parse_qs(url.query)
                 try:
                     if kind=='context':return self.reply(fixture.manager.context(task,peer,query['instance'][0],query['attempt'][0],identifier))
+                    assert query.get('prepare')==['async']
+                    if len(archive_waits)<2:
+                        archive_waits.append(identifier)
+                        return self.reply({'state':'preparing','retry_after':1},status=202,headers={'Retry-After':'1'})
                     fixture.manager.input(task,peer,query['instance'][0],query['attempt'][0],identifier)
                     data=fixture.cache.path(identifier).read_bytes();checksum=hashlib.sha256(data).hexdigest()
                     headers={'ETag':'"'+checksum+'"','X-Moons-SHA256':checksum}
@@ -135,10 +148,13 @@ self.onmessage = async event => {
             b=np.asarray([e['midpoint_btjd'] for e in expected['measurement']['events']])
             deviation=float(np.max(np.abs(a-b))*86400);assert deviation<1.,deviation
             assert range_resumes and range_resumes[0]>0,range_resumes
+            assert len(archive_waits)==2
+            assert len([event for event in events if event['event']=='ready'])==1,'Archive waits must not reload the scientific runtime'
+            assert any(event.get('message','').startswith('Waiting for archive light curve') for event in events)
             report.update(measurement_seconds=time.perf_counter()-start,maximum_midpoint_difference_seconds=deviation,
                 events=len(a),accepted_by_coordinator=True,scientific_source=fixture.manager.science,
                 streamed_inputs=len([url for url in requests if '/inputs/' in url]),page_errors=errors,
-                partial_transfer_resumed_at_bytes=range_resumes)
+                partial_transfer_resumed_at_bytes=range_resumes,archive_wait_responses=len(archive_waits),runtime_initializations=1)
             print('Browser resumed native measurement checkpoint and published its result',flush=True)
             assignment=fixture.manager.claim(peer,instance)
             assert assignment['specification']['stage']=='diagnostics'

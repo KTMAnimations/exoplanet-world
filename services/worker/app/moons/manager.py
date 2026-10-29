@@ -11,6 +11,7 @@ from . import archive
 from .engine import science_identity,CAPABILITY,JOINT_CAPABILITY,VERSION
 from .calibration import selection_score,summarize,summarize_diagnostics,SELECTION
 from .plots import Plots
+from .inputs import Inputs
 from . import selection
 
 DEFAULT_BUDGET=8192
@@ -48,6 +49,7 @@ class Manager:
         self.science=science_identity();self.budget=budget;self.followup_budget=followup_budget
         self.lock=threading.Lock();self.wake=threading.Event();self.stopped=threading.Event();self.thread=None
         self.plots=Plots(self.store,self.cache)
+        self.inputs=Inputs(self.cache)
 
     def start(self):
         if self.thread and self.thread.is_alive():return
@@ -56,6 +58,7 @@ class Manager:
     def stop(self):
         self.stopped.set();self.wake.set()
         self.plots.close()
+        self.inputs.close()
 
     def _loop(self):
         while not self.stopped.is_set():
@@ -339,12 +342,13 @@ class Manager:
         if value is None:raise Conflict('The prerequisite is not complete.')
         return value
 
-    def input(self,task,peer,instance,attempt,identifier):
+    def input(self,task,peer,instance,attempt,identifier,*,background=False):
         self.store.authorize(task,peer,instance,attempt)
         spec=self.store.task(task)['specification']
         if key(identifier) not in spec['inputs']:raise ValueError('This input is not assigned to this task.')
         item=next(item for item in spec['configuration']['products'] if item['input']==identifier)
-        prepared=archive.prepare_product(self.cache,item['product'])
+        prepared=self.inputs.request(item['product']) if background else archive.prepare_product(self.cache,item['product'])
+        if prepared['state']=='preparing':return prepared
         if prepared['state']=='waiting':raise Conflict('Another transfer is preparing this light curve. Retry shortly.')
         self.store.set_meta('input-bound:'+identifier,min(16*1024**2,prepared['bytes']+1024**2))
         return prepared

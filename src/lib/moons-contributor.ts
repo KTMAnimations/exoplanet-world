@@ -116,7 +116,7 @@ export class MoonsContributor {
       } else if (message.event === "error") {
         this.busy = false;
         if (message.status === 409) void this.recover();
-        else if (message.retryable) void this.retryAssignment(message.message);
+        else if (message.retryable) void this.retryAssignment(message.message, true);
         else void this.fail(message.message || "Analysis stopped. Retry to continue.");
       }
     };
@@ -139,10 +139,12 @@ export class MoonsContributor {
     await this.status();
     this.update({ phase: "reconnecting", message: "Reconnecting…", progress: null }); this.schedule(2000);
   }
-  private async retryAssignment(message: string) {
-    const task = this.assignment;
-    this.stopWorker(); await this.flushCheckpoint();
+  private async retryAssignment(message: string, reuseWorker = false) {
+    const task = this.assignment, generation = this.generation;
+    if (!reuseWorker || !this.science || !task) this.stopWorker();
+    await this.flushCheckpoint();
     if (task) await this.request(`tasks/${task.id}/release`, { instance: this.instance, attempt: task.attempt, error: message, retry_after: 10 }).catch(() => {});
+    if (!this.wanted || generation !== this.generation) return;
     this.assignment = null; this.latestCheckpoint = null; this.completed = null;
     this.update({ phase: "reconnecting", message: "Reconnecting…" }); this.schedule(5000);
   }
@@ -153,7 +155,9 @@ export class MoonsContributor {
     try {
       if (this.foreground) { this.update({ phase: "waiting", message: "Waiting for your observation…" }); return; }
       if (!this.releaseBudget) {
-        this.releaseBudget = await claimBackgroundComputation();
+        const release = await claimBackgroundComputation();
+        if (!this.wanted || generation !== this.generation) { release?.(); return; }
+        this.releaseBudget = release;
         if (!this.releaseBudget) { this.update({ phase: "waiting", message: "Waiting for another tab…" }); return; }
       }
       if (!this.worker) { this.update({ phase: "loading", message: "Loading tools…" }); await this.initialize(); return; }

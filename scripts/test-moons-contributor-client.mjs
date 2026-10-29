@@ -40,6 +40,11 @@ test('progress tracks the current measured stage, clears unknown totals and reta
   assert.equal(client.snapshot().progress, null); assert.equal(client.snapshot().count, null);
   worker.emit({ event: 'progress', stage: 'measure-2', message: 'Refining transits · pass 2/2', progress: 25, completed: 2, total: 8, unit: 'transits' });
   assert.equal(client.snapshot().progress, 25);
+  worker.emit({ event: 'error', message: 'Archive temporarily unavailable', retryable: true });
+  await new Promise(resolve => setImmediate(resolve));
+  await tick();
+  assert.equal(instances.length, 1, 'a retryable download failure must reuse the loaded scientific runtime');
+  assert.equal(client.snapshot().target, completed.name);
   worker.emit({ event: 'result', result: { state: 'complete' } });
   assert.equal(client.snapshot().phase, 'publishing'); assert.equal(client.snapshot().progress, null); assert.equal(client.snapshot().count, null);
   await tick();
@@ -51,4 +56,25 @@ test('progress tracks the current measured stage, clears unknown totals and reta
   assert.equal(client.snapshot().submitted, 1, 'lifetime credit survives the reset');
   assert.deepEqual(client.snapshot().recent, []);
   assert.deepEqual(client.snapshot().previous, [completed]);
+});
+
+test('pausing during a pending browser lock releases the late grant', async t => {
+  const old = new Map();
+  const replace = (name, value) => { old.set(name, Object.getOwnPropertyDescriptor(globalThis, name)); Object.defineProperty(globalThis, name, { value, configurable: true, writable: true }); };
+  let grant, released = false;
+  replace('window', { addEventListener() {} }); replace('localStorage', { getItem() { return null; } });
+  replace('navigator', { locks: { request(_name, _options, callback) {
+    return new Promise(resolve => { grant = async () => { await callback({}); released = true; resolve(); }; });
+  } } });
+  replace('fetch', async () => { throw new Error('A paused attempt must not start loading science'); });
+  const client = new MoonsContributor();
+  t.after(async () => { await client.pause(); for (const [name, descriptor] of old) { if (descriptor) Object.defineProperty(globalThis, name, descriptor); else delete globalThis[name]; } });
+  const starting = client.start();
+  assert.equal(typeof grant, 'function');
+  await client.pause();
+  const granting = grant();
+  await starting; await granting;
+  assert.equal(released, true, 'no abandoned Web Lock may block the next contribution');
+  assert.equal(client.snapshot().wanted, false);
+  assert.equal(client.snapshot().phase, 'idle');
 });

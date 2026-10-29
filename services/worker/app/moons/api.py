@@ -191,8 +191,12 @@ def router(manager,authorize):
         return call(lambda:manager.context(key(task),str(peer),str(instance),str(attempt),key(parent)))
 
     @api.get('/contribute/{peer}/tasks/{task}/inputs/{identifier}')
-    def inputs(request:Request,peer:UUID,task:str,identifier:str,instance:UUID,attempt:UUID):
-        call(lambda:manager.input(key(task),str(peer),str(instance),str(attempt),key(identifier)))
+    def inputs(request:Request,response:Response,peer:UUID,task:str,identifier:str,instance:UUID,attempt:UUID,prepare:Literal['async']|None=None):
+        prepared=call(lambda:manager.input(key(task),str(peer),str(instance),str(attempt),key(identifier),background=prepare=='async'))
+        if prepared['state']=='preparing':
+            response.status_code=202
+            response.headers['Retry-After']=str(prepared['retry_after'])
+            return prepared
         context=manager.cache.open(identifier)
         source,metadata,renew=call(context.__enter__)
         try:

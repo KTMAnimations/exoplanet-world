@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { transitPlotData, timingPlotData, transitPlotCsv } from "../src/lib/moons-plot-data.ts";
+import { moonPendingOutputs } from "../src/lib/moons.ts";
+
+test('missing search outputs identify the unmet stage rather than implying a result exists', () => {
+  const detail = { target: { assessment: { measured_sectors: 2, available_sectors: 6 }, coverage: {} }, tasks: [], results: [] };
+  assert.match(moonPendingOutputs(detail).searches, /2 of 6 campaigns.*4 more/);
+  detail.target.assessment.measured_sectors = 6;
+  detail.tasks = [{ stage: 'diagnostics', state: 'queued' }, { stage: 'joint', state: 'queued' }];
+  assert.match(moonPendingOutputs(detail).searches, /queued.*Browser contributions/);
+  assert.match(moonPendingOutputs(detail).sensitivity, /Enable Fit moon orbits/);
+  detail.tasks[0].state = 'leased';
+  assert.match(moonPendingOutputs(detail).searches, /^Running/);
+  detail.target.assessment.state = 'not-selected';
+  detail.target.eligibility = { reason: 'Only 3 usable transits.' };
+  assert.match(moonPendingOutputs(detail).searches, /not scheduled.*3 usable/);
+});
 
 test("transit plotting preserves measurements, uncertainties and model differences", () => {
   const curve = { center_btjd: 100, points: [[100.125, .99, .992, .991, .0001, 8], [100, 1, 1, 1, .0002, 4], [101, NaN, 1, 1, 0, 1]] };
