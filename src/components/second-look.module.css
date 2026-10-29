@@ -98,7 +98,8 @@
 .withGuide { --pair: min(calc(100vw - 64px), 1760px); display: grid; width: var(--pair); margin-left: calc(50% - var(--pair) / 2);
   grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
 .withGuide > :first-child { min-width: 0; }
-.guideSide { position: sticky; top: calc(var(--site-header-height) + 12px); max-height: calc(100vh - var(--site-header-height) - 24px); overflow-y: auto; overscroll-behavior: contain; }
+.guideSide { display: grid; gap: 10px; justify-items: start; position: sticky; top: calc(var(--site-header-height) + 12px); max-height: calc(100vh - var(--site-header-height) - 24px); overflow-y: auto; overscroll-behavior: contain; }
+.guideSide > section { width: 100%; min-width: 0; }
 @media (max-width: 1279px) {
   .withGuide { width: auto; margin-left: 0; grid-template-columns: minmax(0, 1fr); }
   .guideSide { position: static; max-height: none; order: -1; }

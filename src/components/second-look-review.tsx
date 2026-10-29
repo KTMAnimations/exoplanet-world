@@ -132,7 +132,7 @@ export function SecondLookReview({ initial, start, hasMore, tag, hidden, rules, 
   return <div className={local.review}>
     <div className={local.reviewHead}>
       <button className="text-button" onClick={onExit}><ArrowLeft size={14} /> List</button>
-      <FieldGuideButton open={guideOpen} onToggle={toggleGuide} />
+      {!guideOpen && <FieldGuideButton open={false} onToggle={toggleGuide} />}
       <span>{position}</span>
     </div>
     <div className={guideOpen ? local.withGuide : undefined}>
@@ -143,7 +143,7 @@ export function SecondLookReview({ initial, start, hasMore, tag, hidden, rules, 
           onStep={step} onStatistics={() => void loadStatistics()} />
           : <p className={styles.empty}>{more ? <LoaderCircle size={18} className="spin" /> : <>All signals with these filters are reviewed. <button className="text-button" onClick={onExit}>Back to list</button></>}</p>}
       </div>
-      {guideOpen && <aside className={local.guideSide}><FieldGuide screen="secondLook" /></aside>}
+      {guideOpen && <aside className={local.guideSide}><FieldGuideButton open={true} onToggle={toggleGuide} /><FieldGuide screen="secondLook" /></aside>}
     </div>
   </div>;
 }

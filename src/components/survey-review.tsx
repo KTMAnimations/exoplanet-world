@@ -143,7 +143,7 @@ export function SurveyReview({ initial, start, onExit }: { initial: SurveyRow[];
   return <div className={local.review}>
     <div className={local.reviewHead}>
       <button className="text-button" onClick={onExit}><ArrowLeft size={14} /> List</button>
-      <FieldGuideButton open={guideOpen} onToggle={toggleGuide} />
+      {!guideOpen && <FieldGuideButton open={false} onToggle={toggleGuide} />}
       <span>{Math.min(index + 1, queue.length)} of {queue.length}</span>
     </div>
     <div className={guideOpen ? local.withGuide : undefined}>
@@ -153,7 +153,7 @@ export function SurveyReview({ initial, start, onExit }: { initial: SurveyRow[];
           onDecide={(action, reason) => void decide(action, reason)} onDismissing={setDismissing} onStep={step} />
           : <p className={styles.empty}>All signals on this page are reviewed. <button className="text-button" onClick={onExit}>Back to list</button></p>}
       </div>
-      {guideOpen && <aside className={local.guideSide}><FieldGuide screen="secondLook" /></aside>}
+      {guideOpen && <aside className={local.guideSide}><FieldGuideButton open={true} onToggle={toggleGuide} /><FieldGuide screen="secondLook" /></aside>}
     </div>
   </div>;
 }
