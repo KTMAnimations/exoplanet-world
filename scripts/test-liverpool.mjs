@@ -9,7 +9,7 @@ import { archiveDatasetKey } from "../src/lib/archive-flags.ts";
 const search = { target: "WASP-12", night: "2019-01-25", instrument: "IO:O" };
 const run = { id: "a".repeat(64), provider: "liverpool", target: "WASP-12", night: search.night,
   telescope: "Liverpool Telescope", site: "ORM", camera: "IO:O", filter: "clear,sdss-i", exposure: 40,
-  dataset_scope: "PL19A22:44", frames: 286, files: [{ url: "private transport" }], science_files: ["original.fits.gz"] };
+  dataset_scope: "PL19A22:44", frames: 286, query: search, files: [{ url: "private transport" }], science_files: ["original.fits.gz"] };
 
 function routes({ access = true, sameOrigin = true, active = false, truncated = false, importError = null,
   history = [], submissions = [], workerFailure = false } = {}) {
@@ -23,6 +23,7 @@ function routes({ access = true, sameOrigin = true, active = false, truncated = 
     "@/lib/jobs": { serializeJob: job => job },
     "@/lib/liverpool": { liverpoolQuery },
     "@/lib/worker": { browseLiverpool: async query => { calls.push({ browse: query }); return { runs: [{ ...run, import_error: importError }], truncated }; },
+      browseRecentLiverpool: async () => { calls.push({ recent: true }); return { runs: [{ ...run, host: "WASP-12", host_status: "confirmed" }], truncated: false, updating: true }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerFailure) throw new Response("Liverpool unavailable", { status: 502 }); } },
     "@/lib/archive-flags": { archiveDatasetKey, flagArchiveDataset: async (owner, dataset, bad) => calls.push({ flag: { owner, dataset, bad } }), rememberArchiveImport: async (owner, id, run) => calls.push({ receipt: { owner, id, run } }),
       badArchiveDatasets: async owner => { calls.push({ flags: owner }); return new Set(); }, isBadArchiveDataset: () => false },
@@ -32,7 +33,7 @@ function routes({ access = true, sameOrigin = true, active = false, truncated = 
   const exports = {};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/app/api/liverpool/route.ts", import.meta.url), "utf8"),
     { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports, require: key => mocks[key], Response, URL, Set, console });
-  return { calls, flag: body => exports.PUT(new Request("https://example.test/api/liverpool", { method: "PUT", body: JSON.stringify(body) })), get: () => exports.GET(new Request("https://example.test/api/liverpool?" + new URLSearchParams(search))),
+  return { calls, flag: body => exports.PUT(new Request("https://example.test/api/liverpool", { method: "PUT", body: JSON.stringify(body) })), get: (recent = false) => exports.GET(new Request("https://example.test/api/liverpool" + (recent ? "" : "?" + new URLSearchParams(search)))),
     post: (body = { runId: run.id, query: search }) => exports.POST(new Request("https://example.test/api/liverpool", { method: "POST", body: JSON.stringify(body) })) };
 }
 
@@ -46,7 +47,8 @@ test("Liverpool access wall protects both search and import before archive or ac
   const r = routes({ access: false });
   assert.equal((await r.get()).status, 403);
   assert.equal((await r.post()).status, 403);
-  assert.deepEqual(r.calls, [{ gate: "Liverpool" }, { gate: "Liverpool" }]);
+  assert.equal((await r.get(true)).status, 403);
+  assert.deepEqual(r.calls, [{ gate: "Liverpool" }, { gate: "Liverpool" }, { gate: "Liverpool" }]);
   const crossOrigin = routes({ sameOrigin: false });
   assert.equal((await crossOrigin.post()).status, 403);
   assert.deepEqual(crossOrigin.calls, []);
@@ -101,4 +103,17 @@ test("Liverpool flags stay with the owner and exact dataset", async () => {
   const locked=routes({access:false});
   assert.equal((await locked.flag({runId:run.id,query:search,bad:false})).status,403);
   assert.equal(locked.calls.some(c=>c.flag || c.browse),false);
+});
+
+
+test("Cached Liverpool listing loads without a target, retains exact import queries and strips transport", async () => {
+  const r = routes();
+  const result = await r.get(true);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.runs[0].host_status, "confirmed");
+  assert.deepEqual(result.body.runs[0].query, search);
+  assert.equal(result.body.runs[0].files, undefined);
+  assert.equal(result.body.runs[0].science_files, undefined);
+  assert.equal(r.calls.some(c => c.recent), true);
+  assert.equal(r.calls.some(c => c.browse || c.worker), false);
 });

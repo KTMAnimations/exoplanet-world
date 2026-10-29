@@ -108,7 +108,7 @@ def settings_from_header(header):
             assign(name, value, "assumed", "Liverpool Telescope WGS84 site; confirm for this dataset", SITE_SOURCE)
         profile = filter_profile(header)
         if profile:
-            assign("filter_name", profile["name"], "header", "FITS FILTER1; both neutral-density slides clear", profile["source"])
+            assign("filter_name", profile["name"], "header", "FITS filter configuration and verified instrument era", profile["source"])
             for name, bound in zip(("filter_min_nm", "filter_max_nm"), profile["bounds_nm"]):
                 assign(name, bound, "assumed", profile["basis"] + "; confirm for this dataset", profile["source"])
         else:

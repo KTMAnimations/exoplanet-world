@@ -347,5 +347,12 @@ export async function browseLiverpool(search: import("@/lib/liverpool").Liverpoo
   const response = await workerFetch(`/liverpool?${new URLSearchParams(search)}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
   const payload = await workerPayload(response, "Could not read Liverpool search results.");
   if (!response.ok) throw new Response(payload.detail ?? "Could not search Liverpool.", { status: response.status < 500 ? response.status : 502 });
-  return payload as { runs: (import("@/lib/microobservatory").ArchiveRun & { files?: unknown })[]; truncated: boolean };
+  return payload as import("@/lib/liverpool").LiverpoolListing;
+}
+
+export async function browseRecentLiverpool() {
+  const response = await workerFetch("/liverpool/recent", { headers: headers(), cache: "no-store" }, 1, 15_000);
+  const payload = await workerPayload(response, "Could not load Liverpool observations.");
+  if (!response.ok) throw new Response(payload.detail ?? "Could not load Liverpool observations.", { status: 502 });
+  return payload as import("@/lib/liverpool").LiverpoolListing;
 }

@@ -58,7 +58,7 @@ def directory_source(root: Path, *, check_files: bool = True, provider="lco") ->
     """
     if provider not in {"lco", "liverpool"}:
         raise ValueError("Unsupported archive provider")
-    name_pattern = NAME if provider == "lco" else re.compile(r"[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits\.gz")
+    name_pattern = NAME if provider == "lco" else re.compile(r"[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?")
     root = Path(root)
     if root.is_symlink() or not root.is_dir():
         raise ValueError("The observation inputs are unavailable.")

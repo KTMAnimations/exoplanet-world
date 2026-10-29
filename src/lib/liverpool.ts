@@ -1,4 +1,17 @@
 export type LiverpoolQuery = { target: string; night: string; instrument: "RISE" | "IO:O" };
+export type LiverpoolRun = Omit<import("./microobservatory").ArchiveRun, "query"> & {
+  query: LiverpoolQuery;
+  host_status?: "confirmed" | "candidate";
+  files?: unknown;
+};
+export type LiverpoolListing = {
+  runs: LiverpoolRun[];
+  truncated: boolean;
+  updating?: boolean;
+  catalogue_hosts?: number;
+  catalogue_date?: string;
+  unavailable_reason?: string | null;
+};
 
 export function liverpoolQuery(value: unknown): LiverpoolQuery {
   const input = value as Partial<LiverpoolQuery> | null;

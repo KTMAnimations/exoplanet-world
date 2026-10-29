@@ -480,6 +480,12 @@ def prepare_observation(
                 f" Public Liverpool Telescope archive; pipeline calibration preserved. Proposal {reference.get('PROPID', 'unknown')};"
                 f" {reference.get('INSTRUME')}; original filters {reference.get('FILTER1')}/{reference.get('FILTER2')}/{reference.get('FILTER3')}."
             )
+            if str(reference.get("INSTRUME", "")).upper() == "RISE":
+                initialization["user_info"]["Observing Notes"] += (
+                    " Original RISE OG515+KG5 filter; custom FWHM from SCHOTT reference transmissions."
+                    " Original FITS UTC timestamps and nominal EXPTIME retained; published RISE integration excess is 18 ms"
+                    " and individual timestamps have approximately 90 ms accuracy. No time interpolation applied."
+                )
         if str(reference.get("ORIGIN", "")).upper() == "LCOGT":
             initialization["user_info"]["Observing Notes"] += (
                 f" Public LCO archival data; BANZAI calibration preserved. Proposal {reference.get('PROPID', 'not recorded')};"

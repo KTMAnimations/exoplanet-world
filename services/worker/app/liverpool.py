@@ -24,7 +24,7 @@ from .executions import check_cancelled
 SOURCE = "https://telescope.livjm.ac.uk"
 SEARCH = SOURCE + "/archive/cgi-bin/lt_search"
 MANIFEST = "liverpool-source.json"
-NAME = re.compile(r"[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits\.gz")
+NAME = re.compile(r"[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?")
 MAX_FRAMES = 10_000
 MAX_FILE = 96 * 1024**2
 LOCK = Lock()
@@ -64,7 +64,7 @@ class Results(HTMLParser):
             self.pre, self.text, self.link = True, [], None
         if self.pre and tag == "a":
             href = dict(attrs).get("href", "")
-            if href.endswith(".fits.gz"):
+            if href.endswith((".fits", ".fits.gz")):
                 self.link = href
 
     def handle_data(self, data):
@@ -78,7 +78,7 @@ class Results(HTMLParser):
             self.pre = False
 
 
-def parse_listing(html, search):
+def parse_listing(html, search, *, limit=MAX_FRAMES):
     count = re.search(r"Search returned\s+(\d+)\s+frames", html, re.I)
     if not count:
         if "The search criteria provided did not match any LT observations." in html:
@@ -91,22 +91,28 @@ def parse_listing(html, search):
         raise ValueError("Liverpool returned an incomplete frame list. Try again.")
     frames = []
     for link, line in parser.rows:
+        # Broad indexing also encounters archive engineering quick-look frames.
+        # They are never part of an importable final science sequence.
+        if not search.get("night") and not search.get("target") and re.fullmatch(r"/archive/scratch/[0-9]+/[A-Za-z0-9_-]+/Pub/h_q_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?", link):
+            continue
         url, proposal, filename = public_url(link)
         match = re.fullmatch(r"(\S+)\s+(Rise|IO:O)\s+1\s+([0-9.]+)\s+(\S+)\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s+(.+)", line)
-        if not match or match[1] + ".fits.gz" != filename:
+        if not match or match[1] + ".fits" != filename.removesuffix(".gz"):
             raise ValueError("Liverpool returned an unreadable frame list.")
         _, camera, exposure, band, day, clock, target = match.groups()
         night = datetime.strptime(filename.split("_")[2], "%Y%m%d").date().isoformat()
         camera = camera.upper()
         exposure = float(exposure)
-        if night != search["night"] or camera != search["instrument"] or not math.isfinite(exposure) or exposure <= 0:
+        if (search.get("night") and night != search["night"] or camera != search["instrument"]
+                or search.get("start") and not search["start"] <= night < search["end"]
+                or not math.isfinite(exposure) or exposure <= 0):
             raise ValueError("Liverpool returned frames outside the selected night or instrument.")
         frames.append({"id": filename, "filename": filename, "url": url, "proposal": proposal,
                        "night": night, "camera": camera, "exposure": exposure, "filter": band,
                        "observed_at": day + "T" + clock + "Z", "target": target.strip()})
     if len({f["filename"] for f in frames}) != len(frames):
         raise ValueError("Liverpool returned duplicate frames. Try again.")
-    return frames, len(frames) >= MAX_FRAMES
+    return frames, len(parser.rows) >= limit
 
 
 def group_runs(frames, search, truncated=False):
@@ -115,23 +121,23 @@ def group_runs(frames, search, truncated=False):
         # Different proposals, filters, integration times and MULTRUNs are not
         # interchangeable, even when they target the same star on the same night.
         scope = frame["proposal"] + ":" + frame["filename"].split("_")[3]
-        key = (frame["target"], frame["camera"], frame["filter"], frame["exposure"], scope)
+        key = (frame["target"], frame["night"], frame["camera"], frame["filter"], frame["exposure"], scope)
         groups.setdefault(key, []).append(frame)
     runs = []
-    for (target, camera, band, exposure, scope), files in groups.items():
+    for (target, night, camera, band, exposure, scope), files in groups.items():
         files.sort(key=lambda f: (f["observed_at"], f["filename"]))
         stable = [{k: v for k, v in f.items() if k != "url"} for f in files]
         identity = hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest()
         from .liverpool_metadata import listing_filter_error
-        error = "Too many frames. Use the source archive for this night." if truncated else listing_filter_error(camera, band, search["night"])
+        error = "Too many frames. Use the source archive for this night." if truncated else listing_filter_error(camera, band, night)
         if len(files) < 10:
             error = "Fewer than 10 frames in this sequence."
-        runs.append({"id": identity, "provider": "liverpool", "target": target, "night": search["night"],
+        runs.append({"id": identity, "provider": "liverpool", "target": target, "night": night,
                      "telescope": "Liverpool Telescope", "site": "ORM", "camera": camera, "filter": band,
                      "exposure": exposure, "dataset_scope": scope, "frames": len(files), "darks": 0,
                      "calibrated": True, "start": files[0]["observed_at"], "end": files[-1]["observed_at"],
                      "science_files": [f["filename"] for f in files], "files": files, "import_error": error,
-                     "query": search})
+                     "query": {"target": target, "night": night, "instrument": camera}})
     return sorted(runs, key=lambda r: (r["start"], r["camera"], r["filter"]), reverse=True)
 
 
@@ -160,17 +166,7 @@ class Archive:
             saved = self.cache.get(key)
             if not fresh and saved and time.monotonic() - saved[0] < 120:
                 return saved[1]
-        payload = {"telescope": "lt", "targname": target, "instrument": "Rise" if instrument == "RISE" else instrument,
-                   "obstype": "expose", "redlevel": "1", "date": f">{night} 12:00:00 <{(date.fromisoformat(night) + timedelta(days=1)).isoformat()} 12:00:00", "datetype": "date",
-                   "max_rows": str(MAX_FRAMES), "sortby1": "date", "boxtype": "none", "equinox": "j2000",
-                   "co1type": "equ", "co2type": "equ",
-                   **{key: "on" for key in ("x_targname", "x_instrum", "x_date", "x_exptime", "x_imfilter", "x_public", "x_redlevel")}}
-        try:
-            with requests.post(SEARCH, data=payload, stream=True, timeout=(10, 60), allow_redirects=False) as response:
-                html = read_response(response, 16 * 1024**2).decode("utf-8")
-        except (requests.RequestException, UnicodeError) as error:
-            raise ValueError("Liverpool search is unavailable. Try again shortly.") from error
-        frames, truncated = parse_listing(html, search)
+        frames, truncated = self.scan(instrument, night, (date.fromisoformat(night) + timedelta(days=1)).isoformat(), target=target, limit=MAX_FRAMES)
         result = {"runs": group_runs(frames, search, truncated), "truncated": truncated, "query": search,
                   "source_url": SOURCE + "/DataProd/", "fetched_at": datetime.now(timezone.utc).isoformat()}
         with self.lock:
@@ -178,6 +174,25 @@ class Archive:
             while len(self.cache) > 8:
                 self.cache.popitem(last=False)
         return result
+
+    def scan(self, instrument, start, end, *, target="", limit=1000):
+        if instrument not in {"IO:O", "RISE"} or not date(2004, 1, 1) <= date.fromisoformat(start) < date.fromisoformat(end) <= date(2101, 1, 1):
+            raise ValueError("Invalid Liverpool search window.")
+        if target:
+            query(target, start, instrument)
+        if type(limit) is not int or not 1 <= limit <= MAX_FRAMES:
+            raise ValueError("Invalid Liverpool result limit.")
+        payload = {"telescope": "lt", "targname": target, "instrument": "Rise" if instrument == "RISE" else instrument,
+                   "obstype": "expose", "redlevel": "1", "date": f">{start} 12:00:00 <{end} 12:00:00", "datetype": "date",
+                   "max_rows": str(limit), "sortby1": "date", "boxtype": "none", "equinox": "j2000",
+                   "co1type": "equ", "co2type": "equ",
+                   **{key: "on" for key in ("x_targname", "x_instrum", "x_date", "x_exptime", "x_imfilter", "x_public", "x_redlevel")}}
+        try:
+            with requests.post(SEARCH, data=payload, stream=True, timeout=(10, 60), allow_redirects=False) as response:
+                html = read_response(response, 16 * 1024**2).decode("utf-8")
+        except (requests.RequestException, UnicodeError) as error:
+            raise ValueError("Liverpool search is unavailable. Try again shortly.") from error
+        return parse_listing(html, {"instrument": instrument, "start": start, "end": end, "target": target}, limit=limit)
 
     def select(self, run_id, search, *, fresh=False):
         run = next((r for r in self.listing(**search, fresh=fresh)["runs"] if r["id"] == run_id), None)
@@ -196,8 +211,11 @@ def validate_image(data, expected):
     # Check the gzip expansion before Astropy can allocate the decoded image.
     import gzip
     try:
-        with gzip.GzipFile(fileobj=io.BytesIO(data)) as source:
-            raw = source.read(MAX_FILE + 1)
+        if expected["filename"].endswith(".gz"):
+            with gzip.GzipFile(fileobj=io.BytesIO(data)) as source:
+                raw = source.read(MAX_FILE + 1)
+        else:
+            raw = data
     except (OSError, EOFError) as error:
         raise ValueError("Liverpool returned a damaged image. Retry the import.") from error
     if len(raw) > MAX_FILE:
@@ -215,13 +233,14 @@ def validate_image(data, expected):
         header = hdus[0].header
         validate_header(header)
         expected_filters = {band.upper() for band in expected["filter"].split(",")}
-        actual_filters = {str(header.get(key, "")).strip().upper() for key in ("FILTER1", "FILTER2", "FILTER3")}
+        actual_filters = {str(header.get(key, "")).strip().upper() for key in ("FILTER1", "FILTER2", "FILTER3") if str(header.get(key, "")).strip() and str(header.get(key, "")).strip().upper() != "DUMMY"}
+        expected_filters.discard("DUMMY")
         if expected_filters != actual_filters:
             raise ValueError("A Liverpool image has a different filter configuration.")
         if (str(header.get("INSTRUME", "")).strip().upper() != expected["camera"]
                 or str(header.get("PROPID", "")).strip() != expected["proposal"]
                 or str(header.get("OBJECT", "")).strip() != expected["target"]
-                or str(header.get("EXPID", "")) != expected["filename"].removesuffix("_1.fits.gz") + "_0"
+                or str(header.get("EXPID", "")) != expected["filename"].removesuffix(".gz").removesuffix("_1.fits") + "_0"
                 or abs(float(header["EXPTIME"]) - expected["exposure"]) > .051
                 or abs((datetime.fromisoformat(header["DATE-OBS"]).replace(tzinfo=timezone.utc)
                        - datetime.fromisoformat(expected["observed_at"].replace("Z", "+00:00"))).total_seconds()) >= 1):

@@ -30,6 +30,24 @@ class LiverpoolSubmissionTests(unittest.TestCase):
         with self.assertRaises(SubmissionError):
             setup_from_metadata(changed)
 
+    def test_rise_equipment_and_report_use_the_original_kg5_custom_band(self):
+        fixture = Path(__file__).resolve().parents[2] / "worker/tests/fixtures/rise-2013-header.json"
+        header = json.loads(fixture.read_text())["header"]
+        setup = {**_profiles.metadata(header), "latitude": 28.7624, "longitude": -17.8792, "elevation": 2363}
+        equipment = setup_from_metadata(setup)
+        self.assertEqual(equipment["equipment_name"], "Liverpool RISE og515+kg5 2x2")
+        self.assertEqual(equipment["pixel_width"], "13")
+        with tempfile.TemporaryDirectory() as temporary:
+            report = Path(temporary) / "AAVSO.txt"
+            for bounds, accepted in [([514.979, 691.048], True), ([515.158, 700.690], False)]:
+                report.write_text("#FILTER-XC=" + json.dumps({"name": "N/A", "desc": "Custom",
+                    "fwhm": [{"value": value, "units": "nm"} for value in bounds]}))
+                if accepted:
+                    validate_report(setup, report)
+                else:
+                    with self.assertRaises(SubmissionError):
+                        validate_report(setup, report)
+
     def test_report_requires_exact_custom_passband_and_rejects_generic_alias(self):
         with tempfile.TemporaryDirectory() as temporary:
             report = Path(temporary) / "AAVSO.txt"

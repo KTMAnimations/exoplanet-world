@@ -9,6 +9,14 @@ import math
 
 SOURCE = "https://telescope.livjm.ac.uk/TelInst/Inst/IOO/"
 SITE_SOURCE = "https://telescope.livjm.ac.uk/TelInst/Spec/"
+RISE_SOURCE = "https://telescope.livjm.ac.uk/TelInst/Inst/RISE/"
+RISE_DESIGN = "https://arxiv.org/abs/0809.3351"
+RISE_FILTER_SOURCE = "https://www.schott.com/en-se/products/optical-filter-glass/-/media/project/onex/products/o/optical-filter-glass/downloads/schott-datasheet-collection-filter-en_112019.pdf"
+# Original RISE: Steele et al. (2008), 3 mm OG515 + 2 mm KG5. Product of
+# SCHOTT's reference-thickness tables (pp. 84/136), then linear FWHM crossings.
+# This is NOT the current observatory KG3 curve (515.158–700.690 nm with CCD QE).
+# The archived 10 nm samples and independent calculation are retained in tests.
+RISE_KG5_BOUNDS = (514.979, 691.048)
 # FWHM crossings, linearly interpolated from the observatory's measured filter
 # transmission, in nm. These are explicit EXOTIC custom bounds, never aliases
 # to generic Sloan/Johnson bands. SDSS-Z is open-ended in the published curve;
@@ -24,7 +32,17 @@ FILTERS = {
 KEYS = ("ORIGIN", "TELESCOP", "INSTRUME", "DETECTOR", "DATE-OBS", "EXPTIME", "REQEXP", "NTPERROR",
         "FILTER1", "FILTER2", "FILTER3", "CCDXBIN", "CCDYBIN", "NAXIS1", "NAXIS2", "PIXSCALE",
         "GAIN", "READNOIS", "PROPID", "GROUPID", "OBSID", "RUNNUM", "EXPTOTAL", "EXPID", "L1DATE",
-        "L1STATZE", "L1STATFL", "L1STATTR", "L1STATDA", "L1STATFR", "L1ZERO", "L1FLAT", "L1DARK")
+        "L1STATZE", "L1STATFL", "L1STATTR", "L1STATDA", "L1STATDM", "L1DARKSC", "L1STATFR", "L1ZERO", "L1FLAT", "L1DARK")
+
+
+def rise_filter_error(band, night):
+    if "2017-07-26" <= night < "2020-01-14":
+        return "RISE I+Z response is not verified yet."
+    if night >= "2020-01-14":
+        return "RISE's newer filter needs its FITS label confirmed."
+    if not "2008-03-01" <= night < "2017-07-26" or band.strip().lower() != "og515+kg5":
+        return "This RISE filter and date do not match the verified configuration."
+    return None
 
 
 def is_liverpool(header):
@@ -33,7 +51,7 @@ def is_liverpool(header):
 
 def listing_filter_error(camera, band, night):
     if camera == "RISE":
-        return "RISE filter history needs verification before import."
+        return rise_filter_error(band, night)
     bands = [x.strip().upper() for x in band.split(",") if x.strip().upper() != "CLEAR"]
     if camera != "IO:O" or night < "2012-07-01" or len(bands) != 1 or bands[0] not in FILTERS:
         return "This Liverpool filter configuration is not verified yet."
@@ -41,7 +59,16 @@ def listing_filter_error(camera, band, night):
 
 
 def filter_profile(header):
-    if not is_liverpool(header) or str(header.get("INSTRUME", "")).strip().upper() != "IO:O":
+    if not is_liverpool(header):
+        return None
+    if str(header.get("INSTRUME", "")).strip().upper() == "RISE":
+        if (rise_filter_error(str(header.get("FILTER1", "")), str(header.get("DATE-OBS", ""))[:10])
+                or str(header.get("FILTER2", "")).lower() != "dummy" or header.get("FILTER3") not in (None, "", "Dummy")):
+            return None
+        return {"name": "Liverpool RISE OG515+KG5", "bounds_nm": list(RISE_KG5_BOUNDS),
+                "source": RISE_FILTER_SOURCE, "instrument_source": RISE_DESIGN,
+                "basis": "FWHM of SCHOTT OG515 (3 mm) × KG5 (2 mm), the original RISE filter"}
+    if str(header.get("INSTRUME", "")).strip().upper() != "IO:O":
         return None
     band = str(header.get("FILTER1", "")).strip().upper()
     if (band not in FILTERS or str(header.get("DATE-OBS", "")) < "2012-07-01"
@@ -67,20 +94,30 @@ def number(header, key, low, high):
 def validate_header(header):
     if not filter_profile(header):
         raise ValueError("This Liverpool filter configuration is not verified yet.")
-    if "CCD231" not in str(header.get("DETECTOR", "")).upper().replace(" ", ""):
+    rise = str(header.get("INSTRUME", "")).upper() == "RISE"
+    detector = str(header.get("DETECTOR", "")).upper().replace(" ", "")
+    if (rise and detector != "EEV1024X1024ANDOR") or (not rise and "CCD231" not in detector):
         raise ValueError("This Liverpool detector is not verified yet.")
     if any(header.get(k) != 1 for k in ("L1STATZE", "L1STATTR", "L1STATFL")) or not all(header.get(k) for k in ("L1ZERO", "L1FLAT", "L1DATE")):
         raise ValueError("Liverpool bias, trim or flat calibration is incomplete.")
     bx, by = (number(header, k, 1, 2) for k in ("CCDXBIN", "CCDYBIN"))
-    if bx != by or bx not in {1, 2} or header.get("NAXIS1") != 4096 // bx or header.get("NAXIS2") != 4112 // by:
+    geometry = ((header.get("NAXIS1"), header.get("NAXIS2")) == (513, 513) and bx == by == 2) if rise else (
+        bx == by and bx in {1, 2} and header.get("NAXIS1") == 4096 // bx and header.get("NAXIS2") == 4112 // by)
+    if not geometry:
         raise ValueError("This Liverpool image geometry is not verified yet.")
     scale = number(header, "PIXSCALE", .01, 5)
-    if not .95 <= scale / (.15 * bx) <= 1.05:
+    if not .95 <= scale / ((.54 if rise else .15) * bx) <= 1.05:
         raise ValueError("Liverpool pixel scale disagrees with its detector.")
     exposure = number(header, "EXPTIME", .001, 10000)
     # The iris shutter was replaced in March 2022. Keep the transition month
     # conservative until the exact commissioning boundary is validated.
-    if str(header["DATE-OBS"]) < "2022-04-01" and exposure < 20:
+    if rise:
+        if header.get("L1STATDA") != 1 or not (header.get("L1DARK") or header.get("L1STATDM") == 1 and number(header, "L1DARKSC", 0, 1000) > 0):
+            raise ValueError("RISE dark calibration is incomplete.")
+        if exposure < .6:
+            raise ValueError("This RISE exposure is below the verified timing range.")
+        number(header, "NTPERROR", 0, 1000)
+    elif str(header["DATE-OBS"]) < "2022-04-01" and exposure < 20:
         raise ValueError("Short IO:O exposures need shutter correction review.")
     number(header, "GAIN", .001, 1000)
     number(header, "READNOIS", 0, 1000)
@@ -112,13 +149,15 @@ def equipment_from_metadata(setup):
         if abs(number(setup, key, -500, 10000) - expected) > .001:
             raise ValueError("Use the verified Liverpool observing site.")
     band, bx = str(header["FILTER1"]).strip(), int(header["CCDXBIN"])
-    name = f"Liverpool IO:O {band} {bx}x{bx}"
+    rise = str(header["INSTRUME"]).upper() == "RISE"
+    instrument, pitch, width, height = ("RISE", 13, "1024", "1024") if rise else ("IO:O", 15, "4096", "4112")
+    name = f"Liverpool {instrument} {band} {bx}x{bx}"
     return {"instrument": "liverpool", "site_name": "Liverpool Telescope (ORM)", "equipment_name": name,
             "latitude": str(setup["latitude"]), "longitude": str(setup["longitude"]), "altitude": str(setup["elevation"]),
             "telescope": "Liverpool Telescope", "aperture": "2000",
-            "focal_length": str(round(206.264806247 * 15 * bx / float(header["PIXSCALE"]))),
-            "camera": "IO:O e2v CCD 231-84", "gain": str(header["GAIN"]), "readout_noise": str(header["READNOIS"]),
-            "dark_current": "", "linearity": "", "width": "4096", "height": "4112",
-            "pixel_width": "15", "pixel_height": "15", "filters": band, "source": SOURCE,
+            "focal_length": str(round(206.264806247 * pitch * bx / float(header["PIXSCALE"]))),
+            "camera": "RISE Andor / e2v CCD47-20" if rise else "IO:O e2v CCD 231-84", "gain": str(header["GAIN"]), "readout_noise": str(header["READNOIS"]),
+            "dark_current": "", "linearity": "", "width": width, "height": height,
+            "pixel_width": str(pitch), "pixel_height": str(pitch), "filters": band, "source": RISE_DESIGN if rise else SOURCE,
             "program": "Public Liverpool Telescope archival data; pipeline calibration preserved",
-            "extra_comments": f"{name}; 15 micron pixels; focal length from FITS PIXSCALE; gain/read noise from original FITS. {SOURCE}"}
+            "extra_comments": f"{name}; {pitch} micron pixels; focal length from FITS PIXSCALE; gain/read noise from original FITS. {RISE_DESIGN if rise else SOURCE}"}

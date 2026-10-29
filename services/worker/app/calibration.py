@@ -242,7 +242,8 @@ def _calibrate_stored(session: CalibrationSession, data, header, inventory, imag
     from .liverpool_metadata import is_liverpool, validate_header
     if is_liverpool(header):
         validate_header(header)
-        inventory.update(applied=[], existing_calibration=True, existing_steps=["bias", "trim", "flat"],
+        steps = ["bias", "dark", "trim", "flat"] if str(header.get("INSTRUME", "")).upper() == "RISE" else ["bias", "trim", "flat"]
+        inventory.update(applied=[], existing_calibration=True, existing_steps=steps,
                          full_calibration=False, resampled=False, smoothed=False)
         inventory["warnings"] = ["Liverpool pipeline calibration preserved."]
         return data, inventory, {}

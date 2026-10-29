@@ -34,7 +34,7 @@ class DownloadCache:
             raise ValueError("This archive sequence contains duplicate filenames.")
         self.verified = {}
         self.lock = Lock()
-        pattern = r"[a-z0-9]+-[a-z0-9]+-\d{8}-\d+-e91\.fits\.fz" if provider == "lco" else r"[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits\.gz"
+        pattern = r"[a-z0-9]+-[a-z0-9]+-\d{8}-\d+-e91\.fits\.fz" if provider == "lco" else r"[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?"
         if any(not re.fullmatch(pattern, name, re.I) for name in self.names):
             raise ValueError("Invalid archive frame filename.")
         for path in (self.staging, self.science, self.checksums):

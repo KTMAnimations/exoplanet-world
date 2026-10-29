@@ -5,7 +5,7 @@ import { assertSameOrigin } from "@/lib/session";
 import { query } from "@/lib/db";
 import { serializeJob, type JobRow } from "@/lib/jobs";
 import { liverpoolQuery } from "@/lib/liverpool";
-import { browseLiverpool, createWorkerJob } from "@/lib/worker";
+import { browseLiverpool, browseRecentLiverpool, createWorkerJob } from "@/lib/worker";
 import { archiveDatasetKey, flagArchiveDataset, rememberArchiveImport, badArchiveDatasets, isBadArchiveDataset } from "@/lib/archive-flags";
 import { aavsoObservations } from "@/lib/aavso-observations";
 import { archiveImportHistory } from "@/lib/observation-history";
@@ -24,8 +24,9 @@ async function failure(error: unknown, fallback: string) {
 export async function GET(request: Request) {
   try {
     const user = await requireDiscovery("Liverpool");
-    const search = liverpoolQuery(Object.fromEntries(new URL(request.url).searchParams));
-    const [listing, history, bad, submissions] = await Promise.all([browseLiverpool(search), archiveImportHistory(user.id), badArchiveDatasets(user.id),
+    const params = new URL(request.url).searchParams;
+    const listingRequest = params.size ? browseLiverpool(liverpoolQuery(Object.fromEntries(params))) : browseRecentLiverpool();
+    const [listing, history, bad, submissions] = await Promise.all([listingRequest, archiveImportHistory(user.id), badArchiveDatasets(user.id),
       aavsoObservations(user.observerCode).catch(() => null)]);
     return NextResponse.json({ ...listing, runs: listing.runs.map(run => {
       const { files: _files, science_files: _names, ...visible } = run;

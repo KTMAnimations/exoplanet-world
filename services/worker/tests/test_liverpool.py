@@ -62,6 +62,29 @@ class LiverpoolTests(unittest.TestCase):
             with self.subTest(url=bad), self.assertRaises(ValueError):
                 liverpool.public_url(bad)
 
+    def test_uncompressed_archive_frames_keep_their_original_names_and_pixels(self):
+        rows, capped = liverpool.parse_listing(listing().replace(".fits.gz", ".fits"), SEARCH)
+        self.assertFalse(capped)
+        self.assertTrue(all(row["filename"].endswith(".fits") for row in rows))
+        frame = {**rows[0], "filename": "h_e_20190125_44_286_1_1.fits", "observed_at": "2019-01-26T04:16:42Z"}
+        raw = io.BytesIO()
+        fits.PrimaryHDU(np.zeros((2056, 2048), dtype=np.int16),
+                        fits.Header({k: v for k, v in HEADER.items() if not k.startswith("NAXIS")})).writeto(raw)
+        self.assertEqual(liverpool.validate_image(raw.getvalue(), frame)["EXPID"], HEADER["EXPID"])
+        run = liverpool.group_runs(rows, SEARCH)[0]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / liverpool.MANIFEST).write_text(json.dumps(run))
+            cache = DownloadCache(root, run, provider="liverpool")
+            published = []
+            for item in rows:
+                digest = hashlib.sha256(raw.getvalue()).hexdigest()
+                cache.write(item, raw.getvalue(), digest)
+                published.append({**item, "path": "science/" + item["filename"], "bytes": len(raw.getvalue()), "sha256": digest})
+            cache.publish({**run, "files": published})
+            descriptor = directory_source(root, provider="liverpool")
+            self.assertTrue(all(item["path"].endswith(".fits") for item in descriptor["files"]))
+
     def test_expiring_urls_do_not_change_identity_and_groups_do_not_merge(self):
         a, _ = liverpool.parse_listing(listing(), SEARCH)
         b, _ = liverpool.parse_listing(listing(token="999"), SEARCH)

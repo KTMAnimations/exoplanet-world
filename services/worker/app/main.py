@@ -45,6 +45,7 @@ from .lco import MANIFEST as LCO_MANIFEST, archive as lco, import_archive as imp
 from .transit_model import nasa_parameters, saved_result, report_result, curve_from_text
 from .lco_recent import recent_targets
 from .liverpool import MANIFEST as LIVERPOOL_MANIFEST, archive as liverpool, import_archive as import_liverpool
+from .liverpool_recent import recent_targets as liverpool_recent
 from .models import PublishedTransitRequest
 from .discovery.manager import DiscoveryManager
 from .discovery.api import router as discovery_router
@@ -101,6 +102,7 @@ async def lifespan(_app):
         yield
     finally:
         stopping.set()
+        liverpool_recent.close()
         if startup is not None:
             # Do not cancel a live to_thread scan and race stop() against it.
             await startup
@@ -969,6 +971,14 @@ def browse_liverpool(_: Auth, target: str, night: str, instrument: str):
         return liverpool.listing(target, night, instrument)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.get("/liverpool/recent")
+def browse_recent_liverpool(_: Auth):
+    try:
+        return liverpool_recent.listing()
+    except ValueError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
 
 
 @app.get("/lco")
