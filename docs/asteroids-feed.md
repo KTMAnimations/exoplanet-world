@@ -29,6 +29,8 @@ arcsecond share one registry identity. This deduplicates overlapping cutouts;
 it does not assert identity across separate nights without an orbit association.
 Each candidate has two independent review slots. The second reviewer receives
 the saved PNG frames and measurements, with no FITS download or detector run.
+Saving a vote refills up to three saved candidates for automatic Next, without
+starting another archive download or pixel analysis.
 Previous decisions remain hidden until that reviewer votes. Each vote retains
 its authenticated account, AAVSO observer code and revision history; the same
 observer code cannot count twice. Agreement, disagreement and unsure outcomes

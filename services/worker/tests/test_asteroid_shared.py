@@ -202,3 +202,18 @@ def test_allocation_recovers_completed_commit_before_reassigning(tmp_path):
     assert m.shared.allocate(path2,lambda:None) is None  # Gets saved review, not pixel work.
     assert registry(m)['fields'][claim['key']]['complete']
     assert m.get(other,job2)['result']['tracks'][0]['images']['state']=='ready'
+
+
+def test_review_refills_saved_candidates_for_automatic_next(tmp_path):
+    m,owner,job,path,identity,submission=prepared(tmp_path);device.commit(m,path,identity,submission)
+    with m.shared.transaction() as state:
+        original=next(iter(state['candidates'].values()))
+        track=copy.deepcopy(original['track']);track['id']='d'*20
+        for o in track['observations']:o['ra']+=.01
+        second=m.shared._candidate(state,path,track,path/('c'*20))
+        # This evidence came from a different account's field.
+        second['origins']=[]
+    m.review(owner,job,'c'*20,'artifact',observer_code='FIRST',reviewer_id=owner)
+    tracks=m.get(owner,job)['result']['tracks']
+    assert len(tracks)==2 and tracks[1]['shared_id']==second['id'] and not tracks[1].get('review')
+    assert tracks[1]['images']['state']=='ready' and not m.get(owner,job)['device_work']

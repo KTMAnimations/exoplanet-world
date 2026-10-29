@@ -188,9 +188,10 @@ class SharedQueue:
         return set(o for o, r in candidate['reviews'].items() if r['decision'] != 'unreviewed') | set(
             o for o, lease in candidate['assignments'].items() if self.alive(lease))
 
-    def _assign_review(self, state, path):
+    def _assign_review(self, state, path, exclude=(), *, finish=True):
         owner = path.parent.name
         for candidate in state['candidates'].values():
+            if candidate['id'] in exclude: continue
             # Prior labels stay hidden until this reviewer has made a decision.
             occupied = self._occupied(candidate)
             if owner in candidate['reviews'] and candidate['reviews'][owner]['decision'] != 'unreviewed': continue
@@ -214,9 +215,23 @@ class SharedQueue:
                 'scope': 'Shared device-computed evidence; independent human review is not independent pixel replication.'}
             if not any(t['id'] == track['id'] for t in result['tracks']): result['tracks'].append(track)
             atomic_json(path / 'result.json', result)
-            self.manager._update(path, state='ready', shared=True, message='Candidate ready for independent review')
+            self.manager._update(path, shared=True, **({'state': 'ready', 'message': 'Candidate ready for independent review'} if finish else {}))
             return True
         return False
+
+    def refill_reviews(self, path):
+        """Keep automatic Next supplied from saved images; never start pixel work."""
+        with self.transaction() as state:
+            result = read_json(path / 'result.json', {})
+            existing = {c['id'] for c in state['candidates'].values()
+                        if any(o['job'] == self.identity(path) for o in c['origins'])}
+            reviews = read_json(path / 'reviews.json', {})
+            waiting = sum(reviews.get(t['id'], {}).get('decision', 'unreviewed') == 'unreviewed'
+                          for t in result.get('tracks', []))
+            for _ in range(max(0, 3 - waiting)):
+                if not self._assign_review(state, path, existing, finish=False): break
+                existing = {c['id'] for c in state['candidates'].values()
+                            if any(o['job'] == self.identity(path) for o in c['origins'])}
 
     def allocate(self, path, check):
         self.bootstrap()

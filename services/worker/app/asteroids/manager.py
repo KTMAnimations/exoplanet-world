@@ -189,6 +189,8 @@ class AsteroidManager:
             elif followup.exists():
                 atomic_json(followup, {**read_json(followup), 'state': 'cancelled', 'message': 'Classification revised'})
             record = read_json(path.parent/'job.json')
+            if record.get('survey') and record.get('execution') == 'browser' and decision != 'unreviewed':
+                self.shared.refill_reviews(path.parent)
             if record.get('survey') and record['state'] == 'ready' and record.get('execution') != 'browser':
                 waiting = sum(reviews.get(t['id'], {}).get('decision', 'unreviewed') == 'unreviewed' for t in result['tracks'])
                 if waiting < 3 and record['survey']['cursor'] < (record['survey'].get('total') or 0):
