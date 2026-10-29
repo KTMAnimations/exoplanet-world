@@ -11,7 +11,7 @@ import styles from "./moons.module.css";
 import { CurvePlot, TimingPlot } from "./moons-plots";
 import { CoveragePlots, MethodPlots, MethodControls } from "./moons-methods";
 import { moonTimeline } from "@/lib/moons-plot-data";
-import { ProgressWindowButton, useKeepRunning } from "./keep-running";
+import { ProgressWindowButton, useKeepRunningTasks } from "./keep-running";
 
 function useData<T>(path: string | null, interval = 15000) {
   const [revision, setRevision] = useState(0);
@@ -70,9 +70,9 @@ const serverContributionSnapshot = () => initialMoonsContribution;
 
 export function MoonsActivity() {
   const state = useSyncExternalStore(subscribeContribution, contributionSnapshot, serverContributionSnapshot);
-  useKeepRunning(state.wanted || state.phase === "pausing" ? {
-    title: state.tasks.length < 2 && state.target ? `Exomoons · ${state.target}` : "Exomoons", message: state.message || "Starting…", percent: state.tasks.length > 1 ? null : state.progress,
-  } : null);
+  useKeepRunningTasks(state.wanted || state.phase === "pausing" ? state.tasks.length ? state.tasks.map(task => ({
+    id: `exomoon:${task.id}`, title: task.target ? `Exomoons · ${task.target}` : "Exomoons", message: task.message, percent: task.progress,
+  })) : [{ id: "exomoons-starting", title: "Exomoons", message: state.message || "Starting…", percent: state.progress }] : []);
   return state.wanted ? <span className={styles.navActivity} aria-label="Contribution running"> · running</span> : null;
 }
 

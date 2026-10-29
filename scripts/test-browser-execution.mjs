@@ -1625,10 +1625,13 @@ function progressWindowHarness({ active = true, supported = true, deferred = fal
   const pendingEffects=[],slots=[],windows=[];let cursor=0,requests=0,release;
   const activation={isActive:active};
   class Element {
-    children=[];style={};id='';textContent='';attributes={};
-    append(...children){this.children.push(...children);}
-    replaceChildren(...children){this.children=children;}
+    children=[];style={};id='';textContent='';attributes={};parent=null;
+    append(...children){for(const child of children){child.remove();child.parent=this;this.children.push(child);}}
+    replaceChildren(...children){for(const child of [...this.children])child.remove();this.append(...children);}
+    insertBefore(child,before){child.remove();child.parent=this;this.children.splice(before?this.children.indexOf(before):this.children.length,0,child);}
+    remove(){if(this.parent){this.parent.children=this.parent.children.filter(child=>child!==this);this.parent=null;}}
     setAttribute(name,value){this.attributes[name]=value;}
+    removeAttribute(name){delete this.attributes[name];}
   }
   const makeWindow=()=>{
     const head=new Element(),body=new Element(),listeners=new Map();
@@ -1637,7 +1640,7 @@ function progressWindowHarness({ active = true, supported = true, deferred = fal
       addEventListener:(name,callback)=>listeners.set(name,callback),focus(){this.focused++;},close(){this.closed=true;listeners.get('pagehide')?.();}};
     windows.push(win);return win;
   };
-  const picture={requestWindow(){requests++;if(denied)return Promise.reject(new Error('User activation required'));if(deferred)return new Promise(resolve=>{release=()=>resolve(makeWindow());});return Promise.resolve(makeWindow());}};
+  const picture={requestWindow(options){this.options=options;requests++;if(denied)return Promise.reject(new Error('User activation required'));if(deferred)return new Promise(resolve=>{release=()=>resolve(makeWindow());});return Promise.resolve(makeWindow());}};
   const parentListeners=new Map();let popups=0;
   const parent={...(supported?{documentPictureInPicture:picture}:{}),open(){popups++;return blocked?null:makeWindow();},addEventListener:(name,callback)=>parentListeners.set(name,callback),removeEventListener:name=>parentListeners.delete(name)};
   const exports={};
@@ -1703,7 +1706,7 @@ test('all concurrent tasks stay visible; removing one leaves the others and clea
   const discovery={id:'discovery',title:'Discovery',message:'Checking periods',percent:180};
   await h.renderTasks([moon,discovery]);const page=h.windows[0].document;
   assert.equal(page.getElementById('title').textContent,'Exomoons');assert.equal(page.getElementById('title-1').textContent,'Discovery');
-  assert.equal(page.getElementById('bar').style.width,undefined,'Unknown progress never pretends to be zero');
+  assert.equal(page.getElementById('bar').style.width,'','Unknown progress never pretends to be zero');
   assert.equal(page.getElementById('bar-1').style.width,'100%');assert.equal(page.getElementById('hint').textContent,'Keep the main tab open.');
   await h.renderTasks([moon]);assert.equal(page.getElementById('title-1'),undefined);assert.equal(page.getElementById('hint').textContent,'Local helper');
   h.unmount();assert.equal(page.getElementById('title'),undefined);assert.equal(page.getElementById('hint').textContent,'No active tasks.');
@@ -1714,6 +1717,28 @@ test('task registration keeps dismissal through progress ticks and reopens for a
   await h.renderTasks([task]);h.windows[0].close();await h.renderTasks([{...task,percent:50}]);assert.equal(h.requests(),1);
   await h.renderTasks([{...task,id:'two'}]);assert.equal(h.requests(),2);
   await h.renderTasks([]);assert.equal(h.windows[1].document.getElementById('hint').textContent,'No active tasks.');
+});
+
+test('adding and updating a second task preserves the first progress animation and scroll position',async()=>{
+  const h=progressWindowHarness();
+  const first={id:'one',title:'First fit',message:'Fitting orbit',percent:null};
+  const second={id:'two',title:'Second fit',message:'Searching',percent:25};
+  await h.renderTasks([first]);const page=h.windows[0].document;
+  const bar=page.getElementById('bar'), row=page.getElementById('tasks').children[0];
+  assert.ok(h.picture.options.height>=260,'The initial window must have room for a second task');
+  await h.renderTasks([first,second]);const otherBar=page.getElementById('bar-1');
+  page.getElementById('tasks').scrollTop=40;
+  for(let percent=26;percent<=50;percent++)await h.renderTasks([first,{...second,percent}]);
+  assert.equal(h.requests(),1);
+  assert.equal(page.getElementById('tasks').children[0],row,'Do not rebuild another task on progress ticks');
+  assert.equal(page.getElementById('bar'),bar,'The indeterminate animation keeps its existing node');
+  assert.equal(page.getElementById('bar-1'),otherBar);
+  assert.equal(otherBar.style.width,'50%');assert.equal(page.getElementById('tasks').scrollTop,40);
+  await h.renderTasks([{...second,percent:null}]);
+  assert.equal(page.getElementById('bar'),otherBar,'Completing one task must retain the other');
+  assert.equal(otherBar.style.width,'');
+  assert.equal(otherBar.parent.attributes['aria-valuenow'],undefined,'Unknown progress removes stale percentages');
+  assert.equal(page.getElementById('title').textContent,'Second fit');
 });
 
 test('switching during a local download suppresses late inspection and cancellation errors', async () => {

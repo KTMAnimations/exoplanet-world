@@ -1,6 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
 import { MoonsContributor, automaticMoonsCapacity } from '../src/lib/moons-contributor.ts';
+
+test('the Exomoons pop-out receives each parallel task and its own measured progress', () => {
+  const state={wanted:true,phase:'working',message:'2 tasks running',tasks:[
+    {id:'a',target:'First planet',message:'Fitting orbit',progress:null},
+    {id:'b',target:'Second planet',message:'Testing orbits',progress:42},
+  ]};
+  const exports={};let shown;
+  const source=ts.transpileModule(readFileSync(new URL('../src/components/moons-workspace.tsx',import.meta.url),'utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022},
+  }).outputText;
+  vm.runInNewContext(source,{exports,require:name=>name==='react'?{useSyncExternalStore:()=>state}
+    :name==='./keep-running'?{useKeepRunningTasks:tasks=>{shown=JSON.parse(JSON.stringify(tasks));}}
+    :name.endsWith('.css')?{default:{}}
+    :name==='react/jsx-runtime'?{jsxs:()=>null,jsx:()=>null}: {}});
+  exports.MoonsActivity();
+  assert.deepEqual(shown.map(task=>[task.id,task.title,task.percent]),[
+    ['exomoon:a','Exomoons · First planet',null],['exomoon:b','Exomoons · Second planet',42],
+  ]);
+  state.tasks.shift();state.tasks[0].progress=60;exports.MoonsActivity();
+  assert.equal(shown.length,1);assert.equal(shown[0].id,'exomoon:b');assert.equal(shown[0].percent,60);
+  state.wanted=false;state.phase='idle';exports.MoonsActivity();assert.deepEqual(shown,[]);
+});
 
 test('automatic browser admission includes orbital fits and multi-campaign inputs within the runtime heap', () => {
   const gib = 1024 ** 3;
