@@ -1,4 +1,4 @@
-"""One persistent, bounded archive queue. Reviews are isolated by account."""
+"""Account workspaces backed by platform-wide discovery allocation."""
 from __future__ import annotations
 
 import fcntl
@@ -31,6 +31,8 @@ class AsteroidManager:
         self.stopping = threading.Event()
         self.thread, self.lease = None, None
         self.active_paths = set()
+        from .shared import SharedQueue
+        self.shared = SharedQueue(self)
 
     def directory(self, owner, job=None):
         base = self.root / str(UUID(str(owner)))
@@ -56,8 +58,10 @@ class AsteroidManager:
             result = {**result, "tracks": [{**t, "review": reviews.get(t["id"]),
                 "images": self._image_state(path / t["id"]),
                 "followup": read_json(path / t["id"] / "followup.json")} for t in result["tracks"]]}
+            result["tracks"] = self.shared.decorate(path, result["tracks"])
         work = read_json(path/'device-work.json') if record.get('execution') == 'browser' else None
-        return {**record, "result": result, "field_manifest": read_json(path / "field-manifest.json"),
+        return {**record, "shared": bool(record.get('survey') and (self.shared.root/'registry.json').exists()),
+                "result": result, "field_manifest": read_json(path / "field-manifest.json"),
                 "device_work": work if work and not work.get('committed') and not work.get('superseded') else None}
 
     @staticmethod
@@ -119,7 +123,9 @@ class AsteroidManager:
         with self.lock:
             record = self.get(owner, job)
             path = self.directory(owner, job)
-            if action == 'load':
+            if action == 'heartbeat':
+                self.shared.heartbeat(path)
+            elif action == 'load':
                 from .device import request
                 request(self,path,stream=stream)
             elif action in {'skip','next'}:
@@ -128,13 +134,20 @@ class AsteroidManager:
             elif action == 'continue':
                 if not record.get('survey') or record['state'] in {'running','queued'}:
                     raise ArchiveError('Only a completed or stopped archive search can continue')
-                self._update(path, state='queued', message='Searching more archive fields')
+                if record.get('execution') == 'browser':
+                    from .device import request
+                    request(self, path, stream=stream)
+                else: self._update(path, state='queued', message='Searching more archive fields')
             elif action == "retry":
                 incomplete_check = record.get("mode") == "images" and record["state"] == "ready" and bool((record.get("result") or {}).get("known_object_failures"))
                 if record["state"] not in {"failed", "cancelled"} and not incomplete_check:
                     raise ArchiveError("Only an interrupted or failed sequence can be retried")
-                self._update(path, state="queued", message="Waiting to retry archive retrieval")
+                if record.get('execution') == 'browser':
+                    from .device import request
+                    request(self, path, stream=stream)
+                else: self._update(path, state="queued", message="Waiting to retry archive retrieval")
             elif action == "cancel":
+                self.shared.release(path)
                 self._update(path, state="cancelled", message="Stopped; saved evidence is retained")
             return self.get(owner, job)
 
@@ -149,16 +162,18 @@ class AsteroidManager:
                 raise ArchiveError("Reviewer must be the authenticated account")
             if not re.fullmatch(r"[A-Z0-9]{1,10}", observer_code):
                 raise ArchiveError("A valid AAVSO observer code is required")
-            previous = reviews.get(track)
+            candidate = next(t for t in result['tracks'] if t['id'] == track)
+            previous = candidate.get('review') or reviews.get(track)
             current = {"decision": decision, "observer_code": observer_code, "reviewer_id": reviewer_id}
             if previous and all(previous.get(key) == value for key, value in current.items()):
-                return previous
-            history = list((previous or {}).get("history", []))
-            if previous:
-                history.append({key: value for key, value in previous.items() if key != "history"})
-            reviews[track] = {**current, "updated_at": now(), "history": history}
+                reviews[track] = previous
+            else:
+                history = list((previous or {}).get("history", []))
+                if previous:
+                    history.append({key: value for key, value in previous.items() if key != "history"})
+                reviews[track] = {**current, "updated_at": now(), "history": history}
+            self.shared.review(path.parent, track, reviews[track])
             atomic_json(path, reviews)
-            candidate = next(t for t in result['tracks'] if t['id'] == track)
             followup = path.parent / track / 'followup.json'
             if decision == 'keep' and candidate.get('catalog_status') == 'unmatched':
                 existing = read_json(followup, {})
@@ -198,6 +213,7 @@ class AsteroidManager:
             record = self.get(owner, job)
             if self.directory(owner, job) in self.active_paths or record["state"] in {"running", "queued"} or any(t.get("images", {}).get("state") in {"queued", "loading"} for t in (record.get("result") or {}).get("tracks", [])):
                 raise ArchiveError("Wait for archive retrieval to finish before removing this sequence")
+            self.shared.release(self.directory(owner, job))
             shutil.rmtree(self.directory(owner, job))
             return {"removed": True}
 
@@ -212,9 +228,10 @@ class AsteroidManager:
             except BlockingIOError:
                 self.lease.close(); self.lease = None
                 return
+            self.shared.bootstrap()
             for path in self.root.glob("*/*/job.json"):
                 record = read_json(path)
-                if record.get('mode') == 'images' and not record.get('execution'):
+                if record.get('mode') == 'images' and (not record.get('execution') or record.get('survey')):
                     from .device import migrate
                     migrate(self,path.parent)
                 if read_json(path)["state"] == "running":
@@ -362,6 +379,7 @@ class AsteroidManager:
             if self.stopping.is_set() and read_json(path / "job.json")["state"] != "cancelled":
                 self._update(path, state="queued", message="Waiting to resume")
         except Exception as exc:
+            self.shared.release(path, failed=True)
             message = str(exc) if isinstance(exc, (ArchiveError, ValueError)) else "Archive analysis failed; retry this saved sequence"
             failures = read_json(path / "field-manifest.json", {}).get("failed_exposures", [])
             if failures and "Fewer than four" in message:

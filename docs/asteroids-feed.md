@@ -1,12 +1,48 @@
 # Asteroid discovery feed
 
-The tab keeps one persistent, account-scoped queue, selected from
+The tab uses one shared platform queue, selected from
 ordinary public DECam exposure metadata in NOIRLab's archive. This replaces the
 old default of one manually chosen six-arcminute field. These are archival images,
 not necessarily recently taken or previously unexamined. Only a moving track with
 complete, unmatched SkyBoT checks at every measured epoch enters review. Known,
 ambiguous and unchecked tracks remain in exported evidence, outside the queue.
 Nothing is submitted automatically to MPC or AAVSO.
+
+## Shared allocation and review
+
+`shared.py` reserves each field for one account workspace for twenty minutes;
+an open workspace renews the reservation every minute. An expired reservation
+can be reassigned, and its old token cannot publish a result. The registry uses
+an OS file lock and atomic records, including across separate API processes and
+restarts. Existing completed evidence and attributed reviews are indexed without
+deleting or rewriting the original account records. Scientific code changes
+produce a new field identity, so obsolete computations are not silently reused.
+
+Load first offers saved candidates needing review, then an available field from
+the shared plan. Completed fields are not recomputed for another account. A
+skipped preview is available to another account and is never a negative result.
+Unavailable fields have a one-hour retry delay. Unattempted fields retain the
+planner's scientific ordering; interrupted fields return behind fresh work.
+
+Candidates with at least two common exposures and positions agreeing within one
+arcsecond share one registry identity. This deduplicates overlapping cutouts;
+it does not assert identity across separate nights without an orbit association.
+Each candidate has two independent review slots. The second reviewer receives
+the saved PNG frames and measurements, with no FITS download or detector run.
+Previous decisions remain hidden until that reviewer votes. Each vote retains
+its authenticated account, AAVSO observer code and revision history; the same
+observer code cannot count twice. Agreement, disagreement and unsure outcomes
+remain unconfirmed, are included in Export after review, and never trigger MPC
+submission. Conflicts stop automatic review allocation pending further review.
+
+Additional-night searches also have one renewable device reservation. Another
+accepted reviewer reuses saved progress and results instead of starting a second
+search. Local orbit fitting remains local. Shared source bytes are checksum
+verified and hard-linked where possible, and thumbnails are retained separately
+so removal of a personal workspace does not destroy shared scientific evidence.
+The registry shares scientific contributions, not account credentials or other
+private workspaces. Historical custom-field experiments remain separate from the
+default platform survey.
 
 ## Selection and operation
 

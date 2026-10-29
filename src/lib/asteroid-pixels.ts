@@ -111,6 +111,11 @@ export class AsteroidPixels {
           continue;
         }
         const packet = job.device_work;
+        if (!packet && ((!trackId && job.shared && job.result?.tracks.some(t => t.catalog_status === 'unmatched' && (!t.review || t.review.decision === 'unreviewed')))
+          || (trackId && ['ready', 'shared'].includes(job.result?.tracks.find(t => t.id === trackId)?.followup?.state ?? '')))) {
+          this.changed({ busy: false, message: trackId ? 'Using shared search results' : 'Ready for review' });
+          return;
+        }
         if (!packet || packet.target.track !== trackId) throw new Error('This field is no longer selected. Load it again.');
         await claim();
         const url = await this.options.bootstrap(signal);

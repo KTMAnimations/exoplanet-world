@@ -35,7 +35,7 @@ class Create(Strict):
 
 
 class Action(Strict):
-    action: Literal["cancel", "retry", "continue", "load", "skip", "next"]
+    action: Literal["cancel", "retry", "continue", "load", "skip", "next", "heartbeat"]
     reason: str | None = Field(default=None,max_length=500)
     stream: bool = False
 
@@ -89,7 +89,7 @@ def router(manager, authorize):
 
     @api.post("/jobs")
     def create(owner: UUID, request: Create):
-        return call(lambda: manager.create(str(owner), request.dataset, search=request.search.model_dump() if request.search else None, survey=bool(request.survey), execution=request.execution))
+        return call(lambda: manager.create(str(owner), request.dataset, search=request.search.model_dump() if request.search else None, survey=bool(request.survey), execution='browser' if request.survey else request.execution))
 
     @api.get("/jobs/{job}")
     def get(owner: UUID, job: UUID):

@@ -74,3 +74,19 @@ test('accepted tracks run serially after the current device calculation',async()
  h.workers[1].reply('result',{submission:{result:{tracks:[]}}});await tick();
  assert.equal(h.releases,2);assert.equal(h.states.at(-1).busy,false);
 });
+test('shared review opens saved images without starting a computation worker',async()=>{
+ const states=[],updates=[];let downloads=0;
+ const job={id:'job',state:'ready',shared:true,device_work:null,result:{tracks:[{id:'candidate',catalog_status:'unmatched'}]}};
+ const queue=new AsteroidPixels(s=>states.push(s),j=>updates.push(j),{
+  api:async()=>job,bootstrap:async()=>{downloads++;throw Error('Unexpected science download');},
+  claim:async()=>{throw Error('Unexpected compute claim');},worker:()=>{throw Error('Unexpected worker');}
+ });
+ await queue.open('job');assert.equal(downloads,0);assert.equal(states.at(-1).error,undefined);assert.equal(updates.at(-1),job);
+});
+test('shared or completed follow-up does not repeat another device’s work',async()=>{
+ for(const state of ['shared','ready']){
+  const states=[];const job={id:'job',state:'ready',shared:true,device_work:null,result:{tracks:[{id:'candidate',followup:{state}}]}};
+  const queue=new AsteroidPixels(s=>states.push(s),()=>{}, {api:async()=>job,bootstrap:async()=>{throw Error('Unexpected science download');}});
+  await queue.run('job','candidate');assert.equal(states.at(-1).error,undefined);
+ }
+});

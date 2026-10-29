@@ -41,6 +41,18 @@ def request(manager, path, track=None, *, stream=False):
     record = read_json(path/'job.json')
     if record['state'] in {'queued','running'}: return
     pending = read_json(path/'device-work.json')
+    if pending and pending.get('target', {}).get('kind') == 'survey' and not pending.get('committed') and not pending.get('superseded'):
+        try:
+            if pending.get('shared_claim'): manager.shared.validate(path, pending['shared_claim'])
+            else: manager.shared.adopt(path, pending)
+        except ArchiveError:
+            atomic_json(path/'device-work.json', {**pending, 'superseded': True})
+            pending = None
+    if pending and pending.get('target', {}).get('kind') == 'followup' and not pending.get('committed') and not pending.get('superseded'):
+        try: manager.shared.validate_followup(path, pending['target']['track'], pending.get('shared_followup'))
+        except ArchiveError:
+            atomic_json(path/'device-work.json', {**pending, 'superseded': True})
+            pending = None
     if pending and not pending.get('committed') and not pending.get('superseded') and pending.get('target',{}).get('track') == track:
         if pending.get('lazy_sources') and not stream: raise ArchiveError('Reload this tab to open the new image viewer')
         manager._update(path,state='ready',device_target=pending['target'],message='Ready to analyze on this device'); return
@@ -50,6 +62,8 @@ def request(manager, path, track=None, *, stream=False):
         state = read_json(path/track/'followup.json')
         if review.get('decision') != 'keep' or not state or state['cursor'] >= len(state['fields']):
             raise ArchiveError('No pending additional nights for this accepted candidate')
+        if not manager.shared.followup(path, track): return
+        state = read_json(path/track/'followup.json')
         target = {'kind':'followup','track':track,'index':state['cursor']}
     else:
         target = {'kind':'survey' if record.get('survey') else 'field', 'index':record.get('survey',{}).get('cursor',0)}
@@ -65,19 +79,14 @@ def prepare(manager, path):
         if read_json(path/'reviews.json',{}).get(target['track'],{}).get('decision') != 'keep': raise ArchiveError('Classification revised')
         search = state['fields'][index]; directory = path/target['track']/'nights'/f'{index:02d}'
     elif target['kind'] == 'survey':
-        from .survey import plan
-        inventory = read_json(path/'search-plan.json')
-        if not inventory: inventory = plan(path/'planning',check)
-        if index >= len(inventory['fields']):
-            older = plan(path/'planning',check,before=inventory.get('inventory_cursor'))
-            old = {(f['date'],f['ra'],f['dec']) for f in inventory['fields']}
-            extra = [f for f in older['fields'] if (f['date'],f['ra'],f['dec']) not in old]
-            if not extra: raise ArchiveError('No additional repeated fields in this inventory')
-            inventory['fields'] += extra; inventory['sources'] += older['sources']; inventory['inventory_cursor'] = older['inventory_cursor']
-            inventory['sha256'] = digest([inventory['fields'],inventory['sources']])
-        atomic_json(path/'search-plan.json',inventory)
-        status = record['survey']; status['total'] = len(inventory['fields']); manager._update(path,survey=status)
-        search = inventory['fields'][index]; directory = path/'fields'/f'{index:04d}'
+        allocation = manager.shared.allocate(path, check)
+        if allocation is None: return
+        search, claim = allocation
+        inventory = read_json(path/'search-plan.json', {'fields': [], 'sources': []})
+        if index < len(inventory['fields']): inventory['fields'][index] = search
+        else: inventory['fields'].append(search)
+        atomic_json(path/'search-plan.json', inventory)
+        directory = path/'fields'/f'{index:04d}'
     else: search = record['search']; directory = path
     check(); rows,selection = fields.metadata(search,directory/'metadata')
     # Publish metadata first. The device requests image bytes as needed; masks
@@ -93,6 +102,8 @@ def prepare(manager, path):
     check()
     packet = {'id':uuid4().hex[:20],'target':target,'search':search,'rows':rows,'selection':selection,'files':files,
               'implementation_sha256':source_hashes(),'prepared_at':now(),'lazy_sources':streaming}
+    if target['kind'] == 'survey': packet['shared_claim'] = claim
+    if target['kind'] == 'followup': packet['shared_followup'] = manager.shared.followup_token(path, target['track'])
     packet['sha256'] = digest(packet)
     atomic_json(path/'device'/packet['id']/'packet.json',packet)
     atomic_json(path/'device-work.json',packet)
@@ -119,6 +130,7 @@ def asset(path, identity, slot):
 
 def source(manager, path, identity, slot):
     work = packet(path,identity)
+    if work.get('shared_claim'): manager.shared.validate(path, work['shared_claim'])
     if not 0 <= slot < len(work['files']): raise ArchiveError('Source image not found')
     if not work.get('lazy_sources'):
         asset(path,identity,slot)
@@ -154,6 +166,34 @@ def catalog(path, identity, row):
 
 
 def commit(manager, path, identity, submission):
+    work = packet(path, identity)
+    if work['target']['kind'] not in {'survey', 'followup'}:
+        return _commit(manager, path, identity, submission)
+    with manager.shared.transaction():
+        receipt = read_json(path/'device'/identity/'committed.json')
+        target = work['target']
+        directory = path/target['track']/'nights'/f"{target['index']:02d}" if target['kind']=='followup' else path/'fields'/f"{target['index']:04d}"
+        intent = read_json(path/'device'/identity/'committing.json', {})
+        saved = read_json(directory/'result.json', {})
+        checkpoint = read_json(path/target['track']/'followup.json', {}) if target['kind']=='followup' else read_json(path/'result.json', {}).get('survey_checkpoint', {})
+        recovering = (intent.get('sha256') == digest(submission) and saved.get('device_packet_sha256') == work['sha256']
+                      and checkpoint.get('cursor', 0) > target['index'])
+        if not receipt and not recovering:
+            if work['target']['kind'] == 'survey':
+                claim = work.get('shared_claim') or manager.shared.adopt(path, work)
+                manager.shared.validate(path, claim)
+            else: manager.shared.validate_followup(path, work['target']['track'], work.get('shared_followup'))
+        _commit(manager, path, identity, submission)
+        # Repair a crash after the private result/receipt was written but before
+        # the global registry transaction became durable.
+        if target['kind'] == 'survey':
+            from .shared import field_key
+            with manager.shared.transaction() as state:
+                if not state['fields'].get(field_key(work['search']), {}).get('complete'):
+                    manager.shared.publish(path, work, read_json(directory/'result.json'), directory)
+
+
+def _commit(manager, path, identity, submission):
     work = packet(path,identity); result = submission.get('result'); images = submission.get('images',{})
     receipt_path = path/'device'/identity/'committed.json'
     checksum = digest(submission); receipt = read_json(receipt_path)
@@ -234,6 +274,7 @@ def commit(manager, path, identity, submission):
     result = {**result,'tracks':sanitized,'known_object_queries':receipts,'execution':'browser','source_files':source_files,
               'device_packet_sha256':work['sha256'],'device_validation':'Source, bounds, timestamps, catalog and image-format checks; device pixel measurements are not independently replicated.'}
     atomic_json(directory/'result.json',result)
+    shared_tracks = manager.shared.publish(path, work, result, directory) if target['kind']=='survey' else sanitized
     if target['kind']=='followup':
         state_path = path/target['track']/'followup.json'; state = read_json(state_path)
         if state['cursor'] != index: raise ArchiveError('The additional-night search has advanced')
@@ -243,16 +284,19 @@ def commit(manager, path, identity, submission):
         state['cursor'] += 1; state['state'] = 'ready' if state['cursor'] == len(state['fields']) else 'pending'
         state['message'] = 'Additional-night search complete' if state['state']=='ready' else 'Additional nights ready to search on this device'
         atomic_json(state_path,state)
+        manager.shared.publish_followup(path, target['track'])
     elif target['kind']=='survey':
         from .survey import duplicate
         aggregate = read_json(path/'result.json') or {**result,'tracks':[],'fields':[],'detections':0}
         status = aggregate.get('survey_checkpoint', record['survey'])
         if status['cursor'] != index: raise ArchiveError('The archive search has advanced')
         new = 0
+        shared_ids = {t['id']: t for t in shared_tracks}
         for t in sanitized:
             if t['catalog_status']=='catalog_match': status['known']+=1; continue
             if t['catalog_status']!='unmatched': status['unchecked']+=1; continue
-            if any(duplicate(t,old) for old in aggregate['tracks']): status['duplicates']+=1; continue
+            if t['id'] not in shared_ids or any(duplicate(t,old) for old in aggregate['tracks']): status['duplicates']+=1; continue
+            t = shared_ids[t['id']]
             (path/t['id']).mkdir(exist_ok=True)
             for f in (directory/t['id']).glob('*'):
                 if f.suffix=='.png' or f.name=='images.json': shutil.copyfile(f,path/t['id']/f.name)
@@ -278,8 +322,11 @@ def skip(manager,path,reason, *, viewed=False):
         p=path/target['track']/'followup.json'; state=read_json(p)
         if state['cursor']!=index: raise ArchiveError('This additional night was already processed')
         state['failures'].append({'date':state['fields'][index]['date'],'reason':reason})
+        manager.shared.validate_followup(path, target['track'], work.get('shared_followup'))
         state['cursor']+=1; state['state']='ready' if state['cursor']==len(state['fields']) else 'pending'; atomic_json(p,state)
+        manager.shared.publish_followup(path, target['track'])
     elif target['kind']=='survey':
+        manager.shared.release(path, viewed=viewed, failed=not viewed)
         inventory=read_json(path/'search-plan.json')
         if not inventory or index>=len(inventory['fields']): raise ArchiveError('No field was selected; retry archive planning')
         status=record['survey']

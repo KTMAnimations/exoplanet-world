@@ -103,6 +103,21 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     const timer = updating ? window.setInterval(() => { if (!document.hidden) void poll(); }, 3000) : undefined;
     return () => { stopped = true; window.clearInterval(timer); window.removeEventListener("focus", focus); };
   }, [selected, updating]);
+  useEffect(() => {
+    if (!selected || !job?.shared) return;
+    let active = true;
+    let failures = 0;
+    const timer = window.setInterval(() => {
+      void api<AsteroidJob>(`jobs/${selected}`, "POST", { action: "heartbeat" }).then(next => {
+        failures = 0;
+        if (active && selection.current === next.id) setJob(next);
+      }).catch(error => {
+        const message = apiErrorMessage(error, "Could not renew this reservation. Load again.");
+        if (active && (++failures >= 3 || message.includes("reservation expired"))) { pixelQueue.current?.stop(); setError(message); }
+      });
+    }, 60_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [selected, job?.shared]);
   const refresh = async () => {
     const next = await api<AsteroidJob>(`jobs/${selected}`);
     if (mounted.current && selection.current === next.id) setJob(next);
@@ -196,7 +211,7 @@ function Review({ job, onRefresh, onReviewed, onMore }: { job: AsteroidJob; onRe
     if (review.decision !== "unreviewed") setIndex(i => tracks[i]?.id === id ? i + 1 : i);
   };
   return <section aria-label="Asteroid review">
-    <div className={styles.reviewHeading}><span className={styles.catalog}>Unmatched candidates · unconfirmed</span>
+    <div className={styles.reviewHeading}><span className={styles.catalog}>{current?.shared_review?.role === "independent" ? "Independent review · unconfirmed" : "Unmatched candidates · unconfirmed"}</span>
       <div className={styles.navigation}><button className="secondary-button" aria-label="Previous object" disabled={saving || !index} onClick={() => setIndex(i => i - 1)}><ArrowLeft size={16} /></button><span>{tracks.length ? Math.min(index + 1, tracks.length) : 0} / {tracks.length}</span><button className="secondary-button" aria-label="Next object" disabled={saving || index >= tracks.length - 1} onClick={() => setIndex(i => i + 1)}><ArrowRight size={16} /></button></div>
     </div>
     {current ? <Track key={current.id} track={{ ...current, review: reviews[current.id] ?? current.review }} jobId={job.id} onRefresh={onRefresh} onSaved={saved} onSaving={setSaving} /> : <div className={styles.empty} role="status"><p>{["queued", "running"].includes(job.state) ? "Searching for the next candidate…" : "Review complete."}</p>{job.state === "ready" && <button className="primary-button" onClick={onMore}>Search more fields <ArrowRight size={15} /></button>}</div>}
