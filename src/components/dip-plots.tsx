@@ -15,12 +15,13 @@ export function DipPlots({ detail, compact }: { detail: HuntFigures; compact?: b
   const series = useMemo(() => [{ bins: bins(cutout.dip) }], [cutout.dip]);
   const group = detail.groups.find(item => item.fold?.length);
   const folded = useMemo(() => group ? [{ bins: bins(group.fold) }] : [], [group]);
+  const foldRange = useMemo(() => dipRange(group?.fold ?? [], group?.depth_ppm ?? 0), [group]);
   const foldHalf = group ? Math.max(...group.fold.map(point => Math.abs(point[0])), group.duration_hours) : 0;
   return <div className={`${local.plots} ${group ? "" : local.single} ${compact ? local.compact : ""}`}>
     <Fold className={local.transit} title="Dip" note={detail.sap_ratio != null ? `SAP depth ${Math.round(detail.sap_ratio * 100)}% of PDCSAP` : ""}
       series={series} half={half} hours={detail.duration_hours} range={range} label="Hours from mid-dip" />
     {group && <Fold title={`Folded at ${days(group.best_period_days)}`} note={`${group.members.length} dips`}
-      series={folded} half={foldHalf} hours={group.duration_hours} range={range} label="Hours from mid-dip" />}
+      series={folded} half={foldHalf} hours={group.duration_hours} range={foldRange} label="Hours from mid-dip" />}
     <Fold title={<><span className={local.oddKey}>PDCSAP</span> · <span className={local.evenKey}>SAP</span></>} note="Not detrended"
       series={raw} half={24} hours={detail.duration_hours} range={rawRange} label="Hours from mid-dip" />
     <SectorFigure detail={detail} />

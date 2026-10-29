@@ -33,7 +33,7 @@ export function dipCloseupChoices(detail: HuntDetail) {
 
 /** What a dip's review panels draw. */
 export type HuntFigures = Pick<HuntDetail, "cutout" | "duration_hours" | "depth_ppm" | "sap_ratio" | "sector" | "mid_btjd"> & {
-  groups: Pick<HuntGroup, "fold" | "best_period_days" | "members" | "duration_hours">[];
+  groups: (Pick<HuntGroup, "fold" | "best_period_days" | "members" | "duration_hours"> & { depth_ppm?: number })[];
 };
 export type HuntStatus = {
   campaigns: Record<HuntCampaign, { label: string; targets: number | null; searched: number; dips: number; review: number }>;

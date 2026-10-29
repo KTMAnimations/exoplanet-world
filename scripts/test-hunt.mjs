@@ -177,3 +177,28 @@ test("switching dips keeps plots tied to the selection and ignores a late respon
   nodes = render(); assert.equal(plot(nodes), undefined, "missing close-up must not reuse another dip");
   assert.ok(nodes.some(n => typeof n.props?.children === "string" && n.props.children.includes("No saved close-up")));
 });
+
+test("the folded plot keeps its data and axes when the individual dip changes", () => {
+  const exports = {};
+  const mocks = {
+    react: { ...React, useMemo: calculate => calculate() }, "react/jsx-runtime": require("react/jsx-runtime"),
+    "@/lib/toi-followup": followup, "@/lib/hunt": hunt,
+    "./second-look-review": { Fold: () => null, useCanvas: () => [] },
+    "./second-look.module.css": { __esModule: true, default: {} },
+  };
+  const source = ts.transpileModule(readFileSync(new URL("../src/components/dip-plots.tsx", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  }).outputText;
+  vm.runInNewContext(source, { exports, require: name => mocks[name] ?? require(name) });
+  const group = { fold: [[-2, 1], [-1, .999], [0, .998], [1, .999], [2, 1]], depth_ppm: 2000,
+    best_period_days: 5, duration_hours: 2, members: [10, 15] };
+  const detail = { duration_hours: 2, depth_ppm: 2000, sap_ratio: 1, sector: 4, mid_btjd: 10,
+    cutout: { dip: [[-2, 1], [0, .998], [2, 1]], raw: [[0, .998, .998]], sector: [[10, .998]] }, groups: [group] };
+  const plots = value => React.Children.toArray(exports.DipPlots({ detail: value }).props.children);
+  const first = plots(detail);
+  const next = plots({ ...detail, depth_ppm: 20000, duration_hours: 6,
+    cutout: { ...detail.cutout, dip: [[-5, 1.01], [0, .98], [5, 1.005]] } });
+  const fold = rows => rows.find(row => typeof row.props.title === "string" && row.props.title.startsWith("Folded at"));
+  assert.notDeepEqual(first[0].props.range, next[0].props.range, "individual dip rescales to its own data");
+  assert.deepEqual(fold(first).props, fold(next).props, "combined data, axes, duration and labels stay fixed");
+});
