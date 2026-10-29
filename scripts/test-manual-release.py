@@ -109,6 +109,30 @@ class ManualReleaseTests(unittest.TestCase):
                 release.send(args)
         run.assert_not_called()
 
+    def test_browser_packaging_keeps_exact_loaded_assets_and_stable_worker(self):
+        browser = self.root/'public/browser'; browser.mkdir(parents=True)
+        hashed = {'js': 'workspace-' + 'a'*16 + '.js', 'css': 'workspace-' + 'b'*16 + '.css'}
+        for extension, name in hashed.items():
+            data = ('unchanged ' + extension).encode()
+            (browser/('workspace.' + extension)).write_bytes(data)
+            (browser/name).write_bytes(data)
+        (browser/'worker.js').write_text('stable worker remains available')
+        html = f'<link href="/browser/{hashed["css"]}"><script src="/browser/{hashed["js"]}"></script>'
+        (browser/'index.html').write_text(html)
+        (browser/hashed['css']).write_text('mismatched output')
+        with self.assertRaisesRegex(ValueError, 'identical hashed'):
+            release.omit_browser_build_intermediates(self.root)
+        self.assertTrue((browser/'workspace.js').exists())
+        self.assertTrue((browser/'workspace.css').exists())
+        (browser/hashed['css']).write_bytes((browser/'workspace.css').read_bytes())
+        release.omit_browser_build_intermediates(self.root)
+        self.assertFalse((browser/'workspace.js').exists())
+        self.assertFalse((browser/'workspace.css').exists())
+        for extension, name in hashed.items():
+            self.assertEqual((browser/name).read_bytes(), ('unchanged ' + extension).encode())
+        self.assertEqual((browser/'index.html').read_text(), html)
+        self.assertTrue((browser/'worker.js').is_file())
+
     def test_main_advancing_before_build_never_exports_or_overwrites_archive(self):
         archive = self.archive()
         original = archive.read_bytes()

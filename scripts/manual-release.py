@@ -273,6 +273,30 @@ def omit_duplicate_public_assets(release, frontend):
     shutil.rmtree(original)
 
 
+def omit_browser_build_intermediates(frontend):
+    """The workspace HTML loads the hashed copies, not these build outputs."""
+    browser = frontend/'public/browser'
+    index = browser/'index.html'
+    if not index.is_file():
+        return
+    html = index.read_text()
+    verified = []
+    for extension in ('js', 'css'):
+        original = browser/('workspace.' + extension)
+        if not original.is_file():
+            continue
+        match = re.search(r'/browser/(workspace-[a-f0-9]{16}\.' + extension + r')["\']', html)
+        target = browser/match[1] if match else None
+        if (not target or not target.is_file() or '/browser/' + original.name in html
+                or digest(original) != digest(target)):
+            raise ValueError('The browser workspace does not load an identical hashed build output')
+        verified.append(original)
+    saved = sum(file.stat().st_size for file in verified)
+    for file in verified:
+        file.unlink()
+    print(f'Omitted {saved:,} bytes of duplicate browser build outputs', file=sys.stderr, flush=True)
+
+
 def native_build(sha, source_archive):
     archive = native_build_archive(sha, source_archive)
     # Release the build lock before transferring bytes, so slow clients cannot
@@ -358,6 +382,7 @@ def native_build_archive(sha, source_archive):
             for wheel in (directory/'services/browser_runner/wheels').glob('*.whl'):
                 wheel.unlink()
         omit_duplicate_public_assets(release, frontend)
+        omit_browser_build_intermediates(frontend)
         archive = work/'release.tar.gz'
         with tarfile.open(archive, 'w:gz', dereference=True) as bundle:
             bundle.add(release, arcname='.')
