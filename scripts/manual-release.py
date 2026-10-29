@@ -97,6 +97,8 @@ def digest(file):
 
 def build(args):
     sha = latest_main()
+    if getattr(args, 'expected_sha', sha) != sha:
+        raise MainAdvanced('Main advanced before the build started')
     destination = Path(args.output).expanduser().resolve()
     if destination.exists():
         if release_identity(destination) == sha:
@@ -221,10 +223,10 @@ def coordinated_release(args):
                 print(f'Release {sha} was already deployed by the preceding release request.')
                 return
             archive = cache/(sha+'.tar.gz')
-            build_args = argparse.Namespace(**vars(args), output=str(archive))
-            built = build(build_args)
+            build_args = argparse.Namespace(**vars(args), output=str(archive), expected_sha=sha)
             operation = argparse.Namespace(host=args.host, identity=args.identity, archive=str(archive))
             try:
+                built = build(build_args)
                 operation.command = 'verify'; send(operation)
                 operation.command = 'deploy'; send(operation)
             except MainAdvanced:
@@ -323,7 +325,10 @@ def native_build_archive(sha, source_archive):
             'scripts/package-local-runner.py', 'docs/local-execution.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md'], dependency_key)
         cached_stage(source, cache/'helper', helper_key, ['public/downloads/exoplanet-world-local.zip'],
                      lambda: execute(['node','scripts/build-local-runner.mjs']))
-        science_key = inputs_digest(source, ['services/browser_runner', 'services/worker/app', 'scripts'], dependency_key)
+        science_key = inputs_digest(source, ['services/browser_runner', 'services/worker/app',
+            'scripts/build-browser-runner.mjs', 'scripts/package-browser-python.py',
+            'scripts/browser_discovery_sources.py', 'scripts/browser_moons_sources.py',
+            'scripts/generate-alignment-median.py', 'scripts/build-science-bytecode.mjs'], dependency_key)
         cached_stage(source, cache/'science', science_key, ['public/browser'],
                      lambda: execute(['node','scripts/build-browser-runner.mjs','--science-only']))
         execute(['node','scripts/build-browser-runner.mjs','--assets-only'])

@@ -109,6 +109,15 @@ class ManualReleaseTests(unittest.TestCase):
                 release.send(args)
         run.assert_not_called()
 
+    def test_main_advancing_before_build_never_exports_or_overwrites_archive(self):
+        archive = self.archive()
+        original = archive.read_bytes()
+        args = argparse.Namespace(output=str(archive), expected_sha=self.sha)
+        with patch.object(release, 'latest_main', return_value='b'*40), patch.object(release, 'export_source') as export:
+            with self.assertRaises(release.MainAdvanced): release.build(args)
+        export.assert_not_called()
+        self.assertEqual(archive.read_bytes(), original)
+
     def test_verify_uses_the_existing_receiver_with_host_checks_and_exact_archive(self):
         args = argparse.Namespace(archive=str(self.archive()), command='verify', host='ubuntu@host', identity=str(self.key))
         with patch.object(release, 'latest_main', return_value=self.sha), patch.object(release, 'run') as run:
