@@ -243,13 +243,15 @@ export function DipReview({ dip, detail, busy, dismissing, first, onDecide, onDi
 
 /** Browsing a group's evidence never changes the group being kept or dismissed. */
 export function DipCloseups({ detail }: { detail: HuntDetail }) {
-  const choices = dipCloseupChoices(detail);
-  const [selected, setSelected] = useState(detail.id);
+  const allChoices = dipCloseupChoices(detail);
+  const [requested, setSelected] = useState(allChoices.find(choice => choice.id === detail.id)?.id ?? allChoices[0]?.id ?? "");
   const [loaded, setLoaded] = useState<Record<string, HuntDetail | { error: string }>>({});
   const [attempt, setAttempt] = useState(0);
+  const choices = allChoices.filter(choice => { const result = loaded[choice.id]; return !result || "error" in result || !!result.cutout?.dip.length; });
+  const selected = choices.find(choice => choice.id === requested)?.id ?? choices[0]?.id ?? "";
   const cached = loaded[selected];
   useEffect(() => {
-    if (selected === detail.id || cached) return;
+    if (!selected || selected === detail.id || cached) return;
     let disposed = false;
     api<HuntDetail>(`hunt/dips/${selected}`)
       .then(result => { if (!disposed) setLoaded(previous => ({ ...previous, [selected]: result })); })
@@ -264,9 +266,9 @@ export function DipCloseups({ detail }: { detail: HuntDetail }) {
       <button className="secondary-button" disabled={index <= 0} onClick={() => setSelected(choices[index - 1].id)}>Previous dip</button>
       <button className="secondary-button" disabled={index >= choices.length - 1} onClick={() => setSelected(choices[index + 1].id)}>Next dip</button>
     </div>}
-    <DipPlots detail={detail} selectedDip={shown && !("error" in shown) ? shown : null} dipMessage={!shown ? <span role="status">Loading the selected dip…</span>
+    <DipPlots detail={detail} selectedEvent={choices[index] ?? null} selectedDip={shown && !("error" in shown) ? shown : null} dipMessage={!choices.length ? <span>No saved dip close-ups.</span> : !shown ? <span role="status">Loading the selected dip…</span>
       : "error" in shown ? <div role="alert">Light curve unavailable: {shown.error} <button className="text-button" onClick={() => { setLoaded(previous => { const next = { ...previous }; delete next[selected]; return next; }); setAttempt(value => value + 1); }}>Retry</button></div>
-      : !shown.cutout ? <div>No saved close-up for this dip. This search retained close-ups for only the first six unflagged dips on the star.</div>
+      : !shown.cutout ? <span>Loading the next dip…</span>
       : undefined} />
   </>;
 }

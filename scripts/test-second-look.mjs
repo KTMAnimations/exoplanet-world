@@ -28,6 +28,7 @@ function load(file, extra = {}) {
     "./discovery.module.css": { __esModule: true, default: classes }, "./second-look.module.css": { __esModule: true, default: classes },
     "./field-guide.module.css": { __esModule: true, default: classes },
     "./field-guide": { FieldGuide: () => null, FieldGuideButton: () => null, useFieldGuide: () => [false, () => {}] },
+    "./dip-overview": { DipOverview: () => null },
     ...extra,
   };
   const source = ts.transpileModule(readFileSync(new URL(`../src/components/${file}`, import.meta.url), "utf8"), {

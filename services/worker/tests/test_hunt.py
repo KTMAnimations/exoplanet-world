@@ -196,6 +196,22 @@ class CampaignTests(unittest.TestCase):
         model = box(t, 1005.3, 6., 3000e-6) if dip else np.ones(len(t))
         return [{'time': t[s == n], 'flux': (f * model)[s == n], 'raw': (raw * model)[s == n], 'sector': s[s == n]} for n in (40, 41)]
 
+    def test_detail_reports_saved_closeups_and_deduplicated_sector_overview(self):
+        from uuid import uuid4
+        base = {'mid_btjd': 10., 'duration_hours': 2., 'depth_ppm': 2000., 'snr': 10.,
+                'flags': [], 'category': 2, 'grouped': None, 'sector': 4}
+        first = {'dip': [[0, .998]], 'sector': [[5, 1.], [15, 1.]]}
+        second = {'dip': [[0, .999]], 'sector': [[100, 1.], [110, 1.]]}
+        dips = [{**base, 'id': 'a', 'cutout': first}, {**base, 'id': 'b'},
+                {**base, 'id': 'c', 'mid_btjd': 105., 'sector': 31, 'cutout': second},
+                {**base, 'id': 'd', 'cutout': {'dip': [], 'sector': first['sector']}}]
+        hunt.save({'version': hunt.VERSION, 'tic': '5', 'campaign': 'systems', 'state': 'done',
+                   'checked_at': time.time(), 'dips': dips})
+        shown = hunt.detail(uuid4(), 'a')
+        self.assertEqual({d['id']: d['has_cutout'] for d in shown['others']}, {'b': False, 'c': True, 'd': False})
+        self.assertEqual(shown['overview'], [{'sector': 4, 'points': first['sector']}, {'sector': 31, 'points': second['sector']}])
+        self.assertEqual(next(d for d in shown['others'] if d['id'] == 'c')['sector'], 31)
+
     def test_a_star_is_saved_indexed_and_reloaded(self):
         result = hunt.run('5', 'systems', star={'tmag': 10.5, 'radius': 1., 'logg': 4.4, 'ra': 1., 'dec': 2.}, curves=self.curves())
         self.assertEqual(result['state'], 'done')

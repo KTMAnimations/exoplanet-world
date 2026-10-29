@@ -1,12 +1,13 @@
 "use client";
 import { useMemo, type ReactNode } from "react";
 import { days } from "@/lib/toi-followup";
-import { bins, dipRange, sectorPlot, type HuntFigures } from "@/lib/hunt";
+import { bins, dipRange, sectorPlot, type HuntFigures, type DipPosition } from "@/lib/hunt";
 import { Fold, useCanvas } from "./second-look-review";
+import { DipOverview } from "./dip-overview";
 import local from "./second-look.module.css";
 
 /** A dip's review panels: the dip, its repeats folded, raw PDCSAP and SAP flux, and its sector. Compact puts them in one shorter row for the guide. */
-export function DipPlots({ detail, compact, selectedDip = detail, dipMessage }: { detail: HuntFigures; compact?: boolean; selectedDip?: HuntFigures | null; dipMessage?: ReactNode }) {
+export function DipPlots({ detail, compact, selectedDip = detail, dipMessage, selectedEvent = selectedDip }: { detail: HuntFigures; compact?: boolean; selectedDip?: HuntFigures | null; dipMessage?: ReactNode; selectedEvent?: DipPosition | null }) {
   const cutout = detail.cutout;
   const raw = useMemo(() => [{ bins: bins((cutout?.raw ?? []).map(([h, f]) => [h, f])) }, { bins: bins((cutout?.raw ?? []).map(([h, , r]) => [h, r])) }], [cutout]);
   const rawRange = useMemo(() => dipRange((cutout?.raw ?? []).map(([h, f]) => [h, f] as [number, number]), detail.depth_ppm), [cutout, detail.depth_ppm]);
@@ -20,7 +21,7 @@ export function DipPlots({ detail, compact, selectedDip = detail, dipMessage }: 
       series={folded} half={foldHalf} hours={group.duration_hours} range={foldRange} label="Hours from mid-dip" />}
     {cutout && <Fold title={<><span className={local.oddKey}>PDCSAP</span> · <span className={local.evenKey}>SAP</span></>} note="Not detrended"
       series={raw} half={24} hours={detail.duration_hours} range={rawRange} label="Hours from mid-dip" />}
-    {cutout && <SectorFigure detail={detail} />}
+    {detail.overview?.length ? <DipOverview sectors={detail.overview} selected={selectedEvent} /> : cutout && <SectorFigure detail={detail} />}
   </div>;
 }
 

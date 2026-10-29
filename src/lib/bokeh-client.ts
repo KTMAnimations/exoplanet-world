@@ -15,7 +15,7 @@ type Constructor<T = BokehModel> = new (properties: Properties) => T;
 export type BokehLibrary = {
   version: string; documents: { clear(): void }[];
   ColumnDataSource: Constructor<BokehSource>; Range1d: Constructor; Span: Constructor;
-  HoverTool: Constructor; TapTool: Constructor; NumeralTickFormatter: Constructor; BasicTicker: Constructor;
+  HoverTool: Constructor; TapTool: Constructor; NumeralTickFormatter: Constructor; BasicTicker: Constructor; FixedTicker: Constructor;
   Plotting: { figure(options: Properties): BokehFigure; gridplot(figures: BokehFigure[][], options: Properties): BokehModel;
     show(model: BokehModel, element: HTMLElement): Promise<BokehView> };
 };

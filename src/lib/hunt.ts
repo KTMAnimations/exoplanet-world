@@ -22,17 +22,46 @@ export type HuntDetail = HuntDip & {
   sectors: number[]; masked: { name: string; kind: "transit" | "eclipse"; period_days: number | null }[];
   unmasked?: { name: string; period_days: number | null }[];
   binary: { period_days: number } | null; groups: HuntGroup[];
-  others: { id: string; mid_btjd: number; duration_hours: number; depth_ppm: number; snr: number; flags: string[]; category: number }[];
+  overview?: DipOverviewSector[];
+  others: { id: string; has_cutout?: boolean; sector?: number | null; mid_btjd: number; duration_hours: number; depth_ppm: number; snr: number; flags: string[]; category: number }[];
 };
 /** Only members of this reviewed group; unrelated dips remain separate decisions. */
 export function dipCloseupChoices(detail: HuntDetail) {
   const members = detail.groups.flatMap(group => group.members);
-  return [detail, ...detail.others.filter(other => members.some(mid => Math.abs(mid - other.mid_btjd) < .01))]
+  return [...(detail.cutout?.dip.length ? [detail] : []), ...detail.others.filter(other => other.has_cutout === true && members.some(mid => Math.abs(mid - other.mid_btjd) < .01))]
     .sort((a, b) => a.mid_btjd - b.mid_btjd);
+}
+
+export type DipOverviewSector = { sector: number; points: [number, number][] };
+export type DipPosition = { mid_btjd: number; sector?: number | null };
+
+/** Join saved sectors with explicit breaks; retain real times for hover labels. */
+export function dipOverviewData(sectors: DipOverviewSector[]) {
+  const blocks = sectors.filter(s => s.points.length).map(s => ({ sector: s.sector,
+    start: Math.min(...s.points.map(p => p[0])), end: Math.max(...s.points.map(p => p[0])), offset: 0, points: s.points,
+  })).sort((a, b) => a.start - b.start);
+  const gap = Math.max(.05, blocks.reduce((sum, s) => sum + s.end - s.start, 0) * .035);
+  let offset = 0;
+  const x: number[] = [], flux: number[] = [], time: number[] = [], sector: number[] = [];
+  const ticks: number[] = [], labels: Record<string, string> = {};
+  for (const block of blocks) {
+    block.offset = offset;
+    for (const [t, f] of block.points) { x.push(offset + t - block.start); flux.push((f - 1) * 1e6); time.push(t); sector.push(block.sector); }
+    const center = offset + (block.end - block.start) / 2;
+    ticks.push(center); labels[String(center)] = `S${block.sector}`;
+    offset += Math.max(block.end - block.start, .01) + gap;
+  }
+  return { x, flux, time, sector, ticks, labels, blocks, end: Math.max(.01, offset - gap) };
+}
+export function dipOverviewPosition(data: ReturnType<typeof dipOverviewData>, dip?: DipPosition | null) {
+  if (!dip) return null;
+  const block = data.blocks.find(b => (dip.sector == null || b.sector === dip.sector) && dip.mid_btjd >= b.start && dip.mid_btjd <= b.end);
+  return block ? block.offset + dip.mid_btjd - block.start : null;
 }
 
 /** What a dip's review panels draw. */
 export type HuntFigures = Pick<HuntDetail, "cutout" | "duration_hours" | "depth_ppm" | "sap_ratio" | "sector" | "mid_btjd"> & {
+  overview?: DipOverviewSector[];
   groups: (Pick<HuntGroup, "fold" | "best_period_days" | "members" | "duration_hours"> & { depth_ppm?: number })[];
 };
 export type HuntStatus = {

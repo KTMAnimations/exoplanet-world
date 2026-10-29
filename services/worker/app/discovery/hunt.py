@@ -1210,6 +1210,17 @@ def listing(owner, campaign='systems', review='open', hidden=False, after=None, 
     return {'items': selected[start:start + PAGE_SIZE], 'page': number, 'has_more': len(selected) > start + PAGE_SIZE, 'total': len(selected)}
 
 
+def saved_overview(star):
+    """Reuse retained sector samples without fetching or rerunning the search."""
+    sectors = {}
+    for dip in star.get('dips', []):
+        sector = dip.get('sector')
+        points = (dip.get('cutout') or {}).get('sector')
+        if sector is not None and points and sector not in sectors:
+            sectors[sector] = points
+    return [{'sector': sector, 'points': sectors[sector]} for sector in sorted(sectors)]
+
+
 def detail(owner, identifier):
     with _index() as db:
         row = db.execute(f'select {COLUMNS} {CURRENT} where d.id = ? and s.version = ?', (str(identifier), VERSION)).fetchone()
@@ -1224,6 +1235,7 @@ def detail(owner, identifier):
     related = [g for g in star.get('groups', []) if g.get('id') == dip.get('group_id')] or \
         [g for g in star.get('groups', []) if any(abs(m - mid) < .01 for m in g.get('members', []))]
     others = [{key: d[key] for key in ('id', 'mid_btjd', 'duration_hours', 'depth_ppm', 'snr', 'flags', 'category')}
+              | {'has_cutout': bool((d.get('cutout') or {}).get('dip')), 'sector': d.get('sector')}
               for d in star['dips'] if d['id'] != item['id']]
     # Saved searches may lack the group's own period, and their next transits age; both are set when read.
     moment = _now_btjd()
@@ -1231,7 +1243,7 @@ def detail(owner, identifier):
         group['periods'] = [describe_period(row, group, star.get('star') or {}, moment) for row in lead_with_best(group, group.get('periods') or [])]
         group['best_transits'] = group['periods'][0]['transits_seen']
     return {**item, 'depth_error_ppm': dip.get('depth_error_ppm'), 'sector': dip.get('sector'), 'sap_ratio': dip.get('sap_ratio'),
-            'cutout': dip.get('cutout'), 'star': star.get('star'), 'sectors': star.get('sectors'), 'masked': star.get('masked'),
+            'cutout': dip.get('cutout'), 'overview': saved_overview(star), 'star': star.get('star'), 'sectors': star.get('sectors'), 'masked': star.get('masked'),
             'unmasked': star.get('unmasked', []),
             'binary': star.get('binary'), 'groups': related, 'others': others, 'checked_at': star.get('checked_at')}
 

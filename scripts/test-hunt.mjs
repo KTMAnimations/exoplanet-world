@@ -103,7 +103,7 @@ test("the review screen states what was masked, the keys and the periods still p
   const ready = renderToStaticMarkup(React.createElement(DipReview, { ...base, dip: dip("a"), detail }));
   assert.match(ready, /S65/);
   assert.match(ready, /Masked: eclipses \(P = 14\.6086 d\)/);
-  assert.match(ready, /No saved close-up for this dip/);
+  assert.match(ready, /No saved dip close-ups/);
   assert.match(ready, /Two dips 847\.4 d apart: 1 of 844 periods remain/);
   assert.match(ready, /Other dips on this star \(1\)/);
   const menu = renderToStaticMarkup(React.createElement(DipReview, { ...base, dismissing: true, dip: dip("a"), detail: null }));
@@ -137,8 +137,8 @@ test("a dip says what its star is and whether the dip itself is catalogued", () 
 
 
 test("close-up choices include this group chronologically, never unrelated dips", () => {
-  const original = { ...dip("a"), mid_btjd: 20, groups: [{ members: [10, 20, 30] }], others: [
-    { id: "unrelated", mid_btjd: 21 }, { id: "c", mid_btjd: 30 }, { id: "b", mid_btjd: 10 },
+  const original = { ...dip("a"), mid_btjd: 20, cutout: { dip: [[0, 1]] }, groups: [{ members: [10, 20, 30] }], others: [
+    { id: "unrelated", mid_btjd: 21 }, { id: "c", mid_btjd: 30, has_cutout: true }, { id: "b", mid_btjd: 10, has_cutout: true },
   ] };
   assert.deepEqual(hunt.dipCloseupChoices(original).map(d => d.id), ["b", "a", "c"]);
   assert.deepEqual(hunt.dipCloseupChoices({ ...original, groups: [] }).map(d => d.id), ["a"]);
@@ -156,7 +156,7 @@ test("switching dips keeps plots tied to the selection and ignores a late respon
     discoveryApi: path => new Promise((resolve, reject) => requests.push({ path, resolve, reject })), discoveryErrorText: String,
   } });
   const group = { members: [10, 20, 30] };
-  const detail = { ...dip("a"), mid_btjd: 10, cutout: { dip: [[0, 1]] }, groups: [group], others: [{ id: "b", mid_btjd: 20 }, { id: "c", mid_btjd: 30 }] };
+  const detail = { ...dip("a"), mid_btjd: 10, cutout: { dip: [[0, 1]] }, groups: [group], others: [{ id: "b", mid_btjd: 20, has_cutout: true }, { id: "c", mid_btjd: 30, has_cutout: true }] };
   const walk = node => !node || typeof node !== "object" ? [] : [node, ...React.Children.toArray(node.props?.children).flatMap(walk)];
   const render = () => { cursor = effectCursor = 0; return walk(DipCloseups({ detail })); };
   const select = (nodes, id) => nodes.find(n => n.type === "select").props.onChange({ target: { value: id } });
@@ -176,9 +176,10 @@ test("switching dips keeps plots tied to the selection and ignores a late respon
   select(nodes, "a"); nodes = render(); assert.equal(plot(nodes).props.selectedDip.id, "a");
   assert.equal(requests.length, 2, "the original close-up needs no new request");
   select(nodes, "b"); render(); requests[2].resolve({ ...detail, id: "b", cutout: null }); await Promise.resolve();
-  nodes = render(); assert.equal(plot(nodes).props.selectedDip.cutout, null, "missing close-up must not reuse another dip");
+  nodes = render(); assert.equal(plot(nodes).props.selectedDip.id, "a", "a missing close-up is removed and the selector falls back to an available dip");
   assert.equal(plot(nodes).props.detail, detail);
-  assert.match(plot(nodes).props.dipMessage.props.children, /No saved close-up/);
+  assert.equal(plot(nodes).props.dipMessage, undefined);
+  assert.ok(!JSON.stringify(nodes.find(n => n.type === "select").props.children).includes("BTJD 20.000"));
 });
 
 test("only the individual dip panel changes, including while loading or unavailable", () => {
@@ -188,6 +189,7 @@ test("only the individual dip panel changes, including while loading or unavaila
     "@/lib/toi-followup": followup, "@/lib/hunt": hunt,
     "./second-look-review": { Fold: () => null, useCanvas: () => [] },
     "./second-look.module.css": { __esModule: true, default: {} },
+    "./dip-overview": { DipOverview: () => null },
   };
   const source = ts.transpileModule(readFileSync(new URL("../src/components/dip-plots.tsx", import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
@@ -207,4 +209,19 @@ test("only the individual dip panel changes, including while loading or unavaila
   for (const shown of [next, plots(null), plots({ ...detail, cutout: null })]) {
     assert.deepEqual(first.slice(1), shown.slice(1), "every surrounding panel retains its type, key and props");
   }
+});
+
+
+test("missing close-ups are excluded and overview markers map across saved sectors", () => {
+  const detail = { ...dip("a"), mid_btjd: 10, cutout: null, groups: [{ members: [10, 20, 30, 40] }], others: [
+    { id: "b", mid_btjd: 20, has_cutout: false }, { id: "c", mid_btjd: 30, has_cutout: true }, { id: "d", mid_btjd: 40 },
+  ] };
+  assert.deepEqual(hunt.dipCloseupChoices(detail).map(d => d.id), ["c"]);
+  const data = hunt.dipOverviewData([{ sector: 31, points: [[100, 1], [110, .999]] }, { sector: 4, points: [[5, 1], [15, .998]] }]);
+  assert.deepEqual(data.labels, { "5": "S4", "15.7": "S31" });
+  assert.equal(hunt.dipOverviewPosition(data, { mid_btjd: 10, sector: 4 }), 5);
+  assert.ok(Math.abs(hunt.dipOverviewPosition(data, { mid_btjd: 105, sector: 31 }) - 15.7) < 1e-10);
+  assert.equal(hunt.dipOverviewPosition(data, { mid_btjd: 105, sector: 4 }), null, "never mark a different sector");
+  assert.equal(hunt.dipOverviewPosition(data, { mid_btjd: 50 }), null, "never fabricate a point in a data gap");
+  assert.deepEqual(data.time, [5, 15, 100, 110]);
 });
