@@ -155,7 +155,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     return () => { stopped = true; window.clearInterval(timer); window.removeEventListener("focus", focus); };
   }, [selected, updating]);
   useEffect(() => {
-    if (!selected || !job?.shared) return;
+    if (!selected || !job?.shared || job.state === "failed" || !preview || preview.jobId !== job.id || preview.packetId !== job.device_work?.id) return;
     let active = true;
     let failures = 0;
     const timer = window.setInterval(() => {
@@ -168,7 +168,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
       });
     }, 60_000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [selected, job?.shared]);
+  }, [selected, job?.shared, job?.id, job?.state, job?.device_work?.id, preview]);
   const refresh = async () => {
     const next = await api<AsteroidJob>(`jobs/${selected}`);
     if (mounted.current && selection.current === next.id) setJob(next);
