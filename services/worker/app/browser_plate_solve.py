@@ -37,6 +37,7 @@ class BrowserSolveRequest(BaseModel):
     planet_name: PlanetName
     calibrated: bool = False
     solver: Literal["auto", "astap", "local-astrometry.net"] = "auto"
+    request_id: UUID | None = None
     force: bool = False
     hints: dict[str, float] = Field(default_factory=dict, max_length=8)
 
@@ -79,13 +80,21 @@ def status(job_id: UUID, request: BrowserSolveRequest) -> dict:
 def cancel(job_id: UUID, request: BrowserSolveRequest) -> dict:
     path = solve_path(job_id, request)
     with plate_solver.lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.loads(path.read_text()) if path.is_file() else {**_base(request), "state": "idle"}
+        if request.request_id:
+            # Remember Stop even when it beats the image upload to this service.
+            cancelled = payload.get("cancelled_requests", [])
+            payload["cancelled_requests"] = list(dict.fromkeys([*cancelled, str(request.request_id)]))[-64:]
+            if payload.get("request_id") and payload["request_id"] != str(request.request_id):
+                plate_solver._write(path, payload)
+                return {**payload, **capabilities()}
         if event := plate_solver.tasks.get(path):
             event.set()
-        payload = json.loads(path.read_text()) if path.is_file() else _base(request)
         # Leave a completed WCS usable; cancelling a stale request cannot erase it.
         if payload.get("state") != "succeeded":
             payload.update(state="cancelled", message="Server plate solve stopped. Manual selection remains available.")
-            plate_solver._write(path, payload)
+        plate_solver._write(path, payload)
     return {**payload, **capabilities()}
 
 
@@ -123,6 +132,10 @@ def start(job_id: UUID, request: BrowserSolveRequest, content: bytes) -> dict:
     path = solve_path(job_id, request)
     event = Event()
     with plate_solver.lock:
+        previous = json.loads(path.read_text()) if path.is_file() else {}
+        cancelled = previous.get("cancelled_requests", [])
+        if request.request_id and str(request.request_id) in cancelled:
+            return {**_base(request), **ready, "state": "cancelled", "message": "Plate solving stopped."}
         if path in plate_solver.tasks:
             return {**json.loads(path.read_text()), **ready}
         if len(plate_solver.tasks) >= 4:
@@ -142,6 +155,8 @@ def start(job_id: UUID, request: BrowserSolveRequest, content: bytes) -> dict:
                 old_path.unlink(missing_ok=True)
         engine = "astap" if ready["astap_configured"] and request.solver != "local-astrometry.net" and (request.solver == "astap" or height >= astap.MIN_AUTO_HEIGHT or not ready["local_astrometry_configured"]) else "local-astrometry.net"
         payload = {**_base(request), "state": "queued", "solver": engine,
+                   "request_id": str(request.request_id) if request.request_id else None,
+                   "cancelled_requests": cancelled,
                    "requested_solver": request.solver, "width": width, "height": height,
                    "geometry_preserved": True, "started_at": time.time(),
                    "message": "Plate solving the reference frame on the server…"}
@@ -162,6 +177,9 @@ def _run(path, payload, content, request, event):
         with plate_solver.lock:
             if event.is_set():
                 raise InterruptedError
+            # A Stop for a different in-flight upload must survive log updates.
+            latest = json.loads(path.read_text()) if path.is_file() else {}
+            payload["cancelled_requests"] = latest.get("cancelled_requests", [])
             payload.update(changes, last_checked_at=time.time())
             plate_solver._write(path, payload)
 

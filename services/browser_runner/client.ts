@@ -13,6 +13,7 @@ declare const __BROWSER_WORKER_URL__: string;
 const workerUrl = typeof __BROWSER_WORKER_URL__ === "undefined" ? "/browser/worker.js" : __BROWSER_WORKER_URL__;
 
 type Json = Record<string, unknown>;
+type LocalPlateSolve = { jobId: string; controller: AbortController; status: Json; requestId: string; generation?: number; assisted: boolean };
 export type BrowserJob = JobRecord & { attempt: string; recoveryKey: string; metadata?: Json;
   synced: boolean; syncError: string; registered: boolean; sequence: number; previousAttempt?: string; pixelScale?: number | null; pixelScaleSource?: "header" | "solved" | "manual";
   pendingInspection?: boolean; adoptReceipt?: string; serverMode?: boolean; handoff?: Json | null; sourceUnavailable?: boolean; storageKey?: string;
@@ -271,6 +272,7 @@ export class BrowserWorkspace {
   private registering = new Map<string, Promise<void>>();
   private artifactLoads = new Map<string, Promise<void>>();
   private importing = new Map<string, AbortController>();
+  private localPlates = new Map<string, LocalPlateSolve>();
   private plateOperations = new Map<string, Promise<Json>>();
   private plateCancellations = new Map<string, Set<AbortController>>();
   private syncing = new Set<string>();
@@ -501,6 +503,11 @@ export class BrowserWorkspace {
               ...(data.completed !== undefined ? { completed_frames: data.completed } : {}),
               ...(data.total !== undefined ? { total_frames: data.total } : {}) });
           }
+          for (const plate of this.localPlates.values()) {
+            if (current?.id === plate.jobId && plate.generation === this.operation && !plate.controller.signal.aborted) {
+              this.plateProgress(plate, data.message, data.log);
+            }
+          }
           if (current && data.quickLook) this.quickLooks.set(current.id, data.quickLook);
           if (current) this.changed(current, { ...(data.message ? { message: data.message } : {}),
             ...(data.progress !== undefined ? { progress: data.progress } : {}),
@@ -526,12 +533,13 @@ export class BrowserWorkspace {
     });
   }
 
-  private mount(job: BrowserJob, restoreDataset = job.state !== "succeeded"): Promise<void> {
+  private mount(job: BrowserJob, restoreDataset = job.state !== "succeeded", signal?: AbortSignal | null): Promise<void> {
+    signal?.throwIfAborted();
     if (["failed", "cancelled"].includes(job.state)) return Promise.reject(new Error("Restore this observation before opening its review or reconnect the original file."));
     const needsDataset = restoreDataset && !job.sourceName.toLowerCase().endsWith(".txt");
     if (job.originalsReleased && needsDataset) return Promise.reject(new Error(originalsReleasedMessage));
     if (this.mounted === job.id && (!needsDataset || this.inspected === job.id)) return Promise.resolve();
-    if (this.mounting?.id === job.id) return this.mounting.promise.then(() => this.mount(job, restoreDataset));
+    if (this.mounting?.id === job.id) return this.mounting.promise.then(() => this.mount(job, restoreDataset, signal));
     if (this.mounting) return Promise.reject(new Error("Another browser observation is opening. Wait a moment and retry."));
     if (this.active && this.active !== job.id) throw new Error("Wait for the active browser calculation to finish or stop it.");
     const promise = (async () => {
@@ -543,17 +551,20 @@ export class BrowserWorkspace {
           if (this.sources.has(job.id)) this.files.set(job.id, await readLocalSource(this.sources.get(job.id)!));
           const directory = this.directories.get(job.id);
           const directoryFiles = directory ? await Promise.all(directory.files.map(readLocalSource)) : undefined;
+          signal?.throwIfAborted();
           await this.rpc("mount", job, { file: this.files.get(job.id), storageKey: job.storageKey,
             directory: directory?.descriptor, directoryFiles,
             expectedSha256: job.checksumSha256,
             report: job.sourceName.toLowerCase().endsWith(".txt"), snapshot: this.snapshots.get(job.id) });
         }
+        signal?.throwIfAborted();
         this.mounted = job.id;
       }
       // A mounted ZIP supplies bytes; inspection creates the dataset and review.
       // A server handoff may have neither a local review nor a saved snapshot.
       if (needsDataset && this.inspected !== job.id) {
         await this.rpc("inspect", job, { observerCode: this.user.observerCode, restore: this.snapshots.has(job.id) });
+        signal?.throwIfAborted();
         this.inspected = job.id;
       }
     })().finally(() => { if (this.mounting?.promise === promise) { this.mounting = null; this.onChange(); } });
@@ -1094,13 +1105,63 @@ export class BrowserWorkspace {
     this.artifactLoads.set(job.id, promise); return promise;
   }
 
+  private plateProgress(plate: LocalPlateSolve, message?: string, log?: string) {
+    const now = Date.now() / 1000;
+    const progress = (plate.status.progress ?? []) as { at: number; message: string }[];
+    plate.status = { ...plate.status, last_checked_at: now,
+      ...(message ? { message, progress: [...progress, { at: now, message }].slice(-80) } : {}),
+      ...(log ? { solver_log: `${plate.status.solver_log ?? ""}${log}\n`.slice(-16000), log_updated_at: now } : {}) };
+  }
+
+  private interruptPlate(key: string, plate: LocalPlateSolve) {
+    if (this.localPlates.get(key) !== plate) return;
+    if (plate.generation !== undefined && plate.generation === this.operation && this.active === plate.jobId) {
+      this.operation++;
+      this.stopWorker(new Error("Plate solving stopped."));
+      this.active = null;
+      const job = this.jobs.get(plate.jobId);
+      if (job) this.changed(job, { message: "Plate solving stopped." });
+    }
+    plate.status = { ...plate.status, state: "cancelled", message: "Plate solving stopped.", last_checked_at: Date.now() / 1000 };
+    this.cache.set(key, plate.status);
+    this.onChange();
+  }
+
   private plateSolve(job: BrowserJob, method: string, request: Json, signal?: AbortSignal | null): Promise<Json> {
     const context = { reference_file: request.reference_file, revision: request.revision,
       planet_name: request.planet_name, calibrated: request.calibrated === true, attempt: job.attempt,
       solver: request.solver ?? "auto" };
     const key = `${job.id}/plate:${canonical({ ...context, solver: undefined })}`;
+    const pendingPlate = this.localPlates.get(key);
+    // Status and Stop must bypass the awaited Python/WASM computation.
+    if (pendingPlate && method === "GET") return Promise.resolve({ ...pendingPlate.status, last_checked_at: Date.now() / 1000 });
+    if (pendingPlate && method === "POST") return Promise.reject(new Error("Plate solving is already in progress."));
+    if (pendingPlate && method === "DELETE") {
+      pendingPlate.controller.abort();
+      this.interruptPlate(key, pendingPlate);
+      if (!pendingPlate.assisted) return Promise.resolve(pendingPlate.status);
+      const search = new URLSearchParams({ context: JSON.stringify({ ...context, request_id: pendingPlate.requestId }) });
+      return this.network(`/api/browser/jobs/${job.id}/solve?${search}`, {
+        method: "DELETE", credentials: "same-origin", headers: { "x-browser-device": this.deviceId }, signal,
+      }).then(response => readApiResponse<Json>(response, "Could not stop plate solving")).then(result => {
+        this.assistedSolves.delete(job.id); this.cache.set(key, result); this.onChange(); return result;
+      }).catch(error => {
+        // The browser stopped, but assistance may still be running. Resume
+        // server status checks rather than claiming that cancellation succeeded.
+        this.cache.set(key, { ...pendingPlate.status, state: "solving", message: "Checking server plate-solving status…" });
+        throw error;
+      });
+    }
     const previous = this.plateOperations.get(key) ?? Promise.resolve({});
     const externalSignal = signal, controller = new AbortController();
+    const plate: LocalPlateSolve | undefined = method === "POST" ? { jobId: job.id, controller, assisted: false, requestId: crypto.randomUUID(),
+      status: { ...context, frame_review_revision: context.revision, state: "queued", configured: true,
+        solver: context.solver === "auto" ? "gaia-pattern" : context.solver, started_at: Date.now() / 1000,
+        message: "Preparing reference frame…", progress: [] } } : undefined;
+    if (plate) {
+      this.localPlates.set(key, plate);
+      controller.signal.addEventListener("abort", () => this.interruptPlate(key, plate), { once: true });
+    }
     const abort = () => controller.abort();
     if (externalSignal?.aborted) controller.abort(); else externalSignal?.addEventListener("abort", abort, { once: true });
     signal = controller.signal;
@@ -1111,10 +1172,12 @@ export class BrowserWorkspace {
       const cached = this.cache.get(key) as Json | undefined;
       if (method === "GET" && cached && !["queued", "uploading", "solving"].includes(String(cached.state))) return cached;
       if (method === "POST") {
-        await this.stopAnalysis(job.id);
+        await this.stopAnalysis(job.id, undefined, signal);
+        signal?.throwIfAborted();
         if (this.active) throw new Error("Wait for the current calculation to finish before plate solving.");
         if (job.state !== "ready") throw new Error("Plate solve the reference frame before starting EXOTIC.");
         const generation = ++this.operation;
+        plate!.generation = generation;
         this.active = job.id;
         try {
           await this.register(job);
@@ -1122,7 +1185,8 @@ export class BrowserWorkspace {
           await readApiResponse(await this.server(`jobs/${job.id}/status`, this.statusBody(job)), "Could not sync browser readiness");
           signal?.throwIfAborted();
           if (generation !== this.operation) throw new Error("Reference-frame upload stopped.");
-          await this.mount(job);
+          await this.mount(job, true, signal);
+          signal?.throwIfAborted();
           const requestedScale = request.pixel_scale;
           const scale = typeof requestedScale === "number" && Number.isFinite(requestedScale) && requestedScale > 0 && requestedScale < 1000
             ? requestedScale : job.pixelScale && Number.isFinite(job.pixelScale) && job.pixelScale > 0 && job.pixelScale < 1000 ? job.pixelScale : null;
@@ -1131,12 +1195,14 @@ export class BrowserWorkspace {
           const nativeHeaderSolve = cached?.solver === "header" && (cached.astap_configured || cached.local_astrometry_configured);
           if (context.solver === "auto" && !nativeHeaderSolve) {
             try {
+              plate!.status = { ...plate!.status, state: "solving" };
               const solved = await this.rpc<Json>("solve-local", job, { ...context, force: request.force === true,
                 ...(scale ? { pixel_scale: scale } : {}) });
               signal?.throwIfAborted();
               if (generation !== this.operation) throw new Error("Plate solving stopped.");
               if (solved.state === "succeeded") {
-                this.cache.set(key, solved); await this.checkpoint(job); return solved;
+                const result = { ...plate!.status, ...solved, last_checked_at: Date.now() / 1000 };
+                this.cache.set(key, result); await this.checkpoint(job); signal?.throwIfAborted(); return result;
               }
             } catch (error) {
               signal?.throwIfAborted();
@@ -1145,18 +1211,22 @@ export class BrowserWorkspace {
               // are unavailable. Retain the approved one-frame fallback.
             }
           }
+          this.plateProgress(plate!, "Preparing image for installed solver…");
           const exported = await this.rpc<{ image: Uint8Array<ArrayBuffer>; hints: Json }>("solve-export", job, context);
           const image = browserReferenceImage(exported);
           const hints = { ...exported.hints };
           if (scale) { delete hints.scale_lower; delete hints.scale_upper; hints.scale_est = scale; hints.scale_err = 25; }
           signal?.throwIfAborted();
           if (generation !== this.operation) throw new Error("Reference-frame upload stopped.");
-          const search = new URLSearchParams({ context: JSON.stringify({ ...context, force: request.force === true, hints }) });
+          const search = new URLSearchParams({ context: JSON.stringify({ ...context, request_id: plate!.requestId, force: request.force === true, hints }) });
+          plate!.assisted = true;
+          plate!.status = { ...plate!.status, state: "uploading", message: "Sending reference frame to solver…" };
           this.assistedSolves.add(job.id); this.onChange();
           const result = await readApiResponse<Json>(await this.network(`/api/browser/jobs/${job.id}/solve?${search}`, {
             method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/fits", "x-browser-device": this.deviceId },
             body: new Blob([image], { type: "application/fits" }), signal,
           }), "Could not start plate solving");
+          signal?.throwIfAborted();
           if (generation !== this.operation) throw new Error("Plate solving stopped.");
           this.cache.set(key, result); return result;
         } catch (error) {
@@ -1194,7 +1264,13 @@ export class BrowserWorkspace {
       }
       if (remote) for (const flag of ["configured", "astap_configured", "local_astrometry_configured", "nova_configured"]) result[flag] = remote[flag];
       this.cache.set(key, result); return result;
+    }).catch(error => {
+      if (plate && !controller.signal.aborted && this.localPlates.get(key) === plate) {
+        this.cache.set(key, { ...plate.status, state: "failed", message: detail(error), last_checked_at: Date.now() / 1000 });
+      }
+      throw error;
     }).finally(() => {
+      if (this.localPlates.get(key) === plate) this.localPlates.delete(key);
       externalSignal?.removeEventListener("abort", abort); controllers.delete(controller);
       if (!controllers.size) this.plateCancellations.delete(key);
       if (this.plateOperations.get(key) === operation) this.plateOperations.delete(key);

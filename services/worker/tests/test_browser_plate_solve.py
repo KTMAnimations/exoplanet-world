@@ -71,6 +71,40 @@ class BrowserPlateSolveTests(unittest.TestCase):
             time.sleep(.01)
         self.fail("Plate-solving task did not finish")
 
+    def test_stop_before_upload_arrives_prevents_start_and_allows_a_new_request(self):
+        request = solver.BrowserSolveRequest(**self.context, request_id=uuid4())
+        solver.cancel(self.job, request)
+        with patch.object(solver.astap, "configuration", return_value=None), \
+                patch.object(solver.local_astrometry, "configuration", return_value=(Path("/solver"), self.root)), \
+                patch.object(solver.local_astrometry, "solve", return_value=solution_bytes()) as native:
+            self.assertEqual(solver.start(self.job, request, image_bytes())["state"], "cancelled")
+            native.assert_not_called()
+            retry = request.model_copy(update={"request_id": uuid4()})
+            solver.start(self.job, retry, image_bytes())
+            self.assertEqual(self.wait(retry)["state"], "succeeded")
+            self.assertEqual(solver.cancel(self.job, request)["state"], "succeeded")
+            native.assert_called_once()
+
+    def test_stale_stop_does_not_interrupt_a_newer_running_request(self):
+        from threading import Event
+        started, release = Event(), Event()
+        request = solver.BrowserSolveRequest(**self.context, request_id=uuid4())
+        def native(*args, **kwargs):
+            started.set()
+            release.wait(2)
+            return solution_bytes()
+        with patch.object(solver.astap, "configuration", return_value=None), \
+                patch.object(solver.local_astrometry, "configuration", return_value=(Path("/solver"), self.root)), \
+                patch.object(solver.local_astrometry, "solve", side_effect=native):
+            solver.start(self.job, request, image_bytes())
+            self.assertTrue(started.wait(2))
+            stale = request.model_copy(update={"request_id": uuid4()})
+            self.assertEqual(solver.cancel(self.job, stale)["state"], "solving")
+            self.assertFalse(plate_solver.tasks[solver.solve_path(self.job, request)].is_set())
+            release.set()
+            self.assertEqual(self.wait(request)["state"], "succeeded")
+            self.assertEqual(solver.start(self.job, stale, image_bytes())["state"], "cancelled")
+
     def test_pixels_keep_geometry_and_headers_are_stripped_before_native_solving(self):
         request = solver.BrowserSolveRequest(**self.context)
         captured = []

@@ -36,6 +36,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const [restoring, setRestoring] = useState(false);
   const [solution, setSolution] = useState<PlateSolution | null>(null);
   const [starting, setStarting] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [solver, setSolver] = useState<PlateSolverName>("auto");
   const [error, setError] = useState<ActionError | null>(null);
   const [statusError, setStatusError] = useState("");
@@ -69,7 +70,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const targetX = target?.[0], targetY = target?.[1];
 
   const remoteActive = !!currentSolution && plateSolveActive(currentSolution.state);
-  const active = starting || remoteActive && statusAttempts < 6;
+  const active = starting || stopping || remoteActive && statusAttempts < 6;
   const solveMessage = currentSolution?.state === "failed" ? apiErrorMessage(new Error(currentSolution.message), "Plate solving failed")
     : currentSolution ? plateSolutionMessage(currentSolution, showCalibrated, visibleGuideCount ?? currentSolution.markers?.length ?? 0) : "";
 
@@ -118,7 +119,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   }, [fetch, jobId, previewKey, reference, onPreview, autoStart, disabled, preparedPreview, calibrationAvailable]);
 
   useEffect(() => {
-    if (starting || !catalogHost(planetName)) return;
+    if (stopping || starting && !browser || !catalogHost(planetName)) return;
     const generation = solveGeneration.current;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -159,7 +160,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
             })();
           }
         }
-        if (plateSolveActive(next.state) || next.catalog_state === "pending") timer = setTimeout(poll, 3000);
+        if (starting || plateSolveActive(next.state) || next.catalog_state === "pending") timer = setTimeout(poll, 3000);
         else if (next.state === "failed" && next.submission_id && ["submission_status", "job_status", "wcs_download"].includes(next.error_stage ?? "")) timer = setTimeout(poll, 5000);
         else if (next.state === "succeeded" && (next.catalog_retry_at || !next.chart_projection_version)) timer = setTimeout(poll, 5000);
       } catch (reason) {
@@ -172,7 +173,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     };
     void poll();
     return () => { abort.abort(); clearTimeout(timer); };
-  }, [fetch, jobId, reference, planetName, onSolution, onPreview, starting, retryVersion, calibrationAvailable, browser, showCalibrated]);
+  }, [fetch, jobId, reference, planetName, onSolution, onPreview, starting, stopping, retryVersion, calibrationAvailable, browser, showCalibrated]);
 
   useEffect(() => {
     if (disabled || calibrating || starting || !onApplyTarget || solvedX === undefined || solvedY === undefined
@@ -214,7 +215,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     finally { setCalibrating(false); }
   };
   const solve = useCallback(async (selectedSolver: PlateSolverName = solver, force = true, keepCurrent = false) => {
-    solveGeneration.current += 1;
+    const generation = ++solveGeneration.current;
     // Relabeling a reusable solution keeps it on screen instead of showing a new solve.
     if (!keepCurrent) { setSolution(null); onSolution(null); setStarting(true); }
     setError(current => current?.action === "solve" || current?.action === "stop" ? null : current); setKeyError(false); setStatusError(""); setStatusAttempts(0);
@@ -222,19 +223,20 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
       const next = await send<PlateSolution>("solve", "POST", { reference_file: reference.reference_file, revision: reference.frame_review_revision,
         calibrated: showCalibrated, planet_name: planetName, solver: selectedSolver, force,
         ...(browser && pixelScale && Number.isFinite(pixelScale) && pixelScale > 0 && pixelScale < 1000 ? { pixel_scale: pixelScale } : {}) });
+      if (generation !== solveGeneration.current) return;
       setSolution(next); onSolution(next);
-    } catch (reason) { const message = apiErrorMessage(reason, "Could not start plate solving"); setError({ action: "solve", message }); setKeyError(needsAstrometryKey(message)); }
+    } catch (reason) { if (generation !== solveGeneration.current) return; const message = apiErrorMessage(reason, "Could not start plate solving"); setError({ action: "solve", message }); setKeyError(needsAstrometryKey(message)); }
     finally {
-      setStarting(false);
+      if (generation === solveGeneration.current) setStarting(false);
       // Resume status checks for the new request, in case the server had to solve again.
-      if (keepCurrent) setRetryVersion(value => value + 1);
+      if (keepCurrent && generation === solveGeneration.current) setRetryVersion(value => value + 1);
     }
   }, [solver, reference, showCalibrated, planetName, send, onSolution, browser, pixelScale]);
   const needsSolve = currentSolution?.state === "idle" || currentSolution?.solver === "header" || currentSolution?.superseded === true
     || !!currentSolution && Boolean(currentSolution.calibrated) !== showCalibrated;
   useEffect(() => {
     // Restore status first, then solve only when it does not match the displayed preview.
-    if (!autoStart || disabled || !calibrationSettled.current || calibrating || starting || !needsSolve || !currentSolution?.configured) return;
+    if (!autoStart || disabled || !calibrationSettled.current || calibrating || starting || stopping || !needsSolve || !currentSolution?.configured) return;
     const identity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated, solver]);
     const timer = setTimeout(() => {
       if (automaticAttempt.current === identity) return;
@@ -242,11 +244,13 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
       void solve(solver, false, reusable);
     }, 500);
     return () => clearTimeout(timer);
-  }, [browser, autoStart, disabled, calibrating, starting, solver, currentSolution, jobId, reference, planetName, showCalibrated, solve, needsSolve, reusable]);
+  }, [browser, autoStart, disabled, calibrating, starting, stopping, solver, currentSolution, jobId, reference, planetName, showCalibrated, solve, needsSolve, reusable]);
   const stop = async () => {
-    setKeyError(false);
+    solveGeneration.current += 1;
+    setKeyError(false); setStopping(true); setStarting(false);
     try { const next = await send<PlateSolution>("solve", "DELETE"); setSolution(next); onSolution(next); setError(current => current?.action === "stop" ? null : current); }
     catch (reason) { setError({ action: "stop", message: apiErrorMessage(reason, "Could not stop plate solving") }); }
+    finally { setStopping(false); setRetryVersion(value => value + 1); }
   };
   const retryCatalog = async () => {
     setCatalogStarting(true); setError(current => current?.action === "catalog" ? null : current);
@@ -270,14 +274,14 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const applied = report.applied?.map((step) => `${step[0].toUpperCase()}${step.slice(1)} corrected`).join(" · ");
   return <div className="reference-aids">
     <div className="reference-aid-buttons">
-      {!calibrated ? <button className="secondary-button" disabled={disabled || calibrating || !calibrationAvailable} title={!calibrationAvailable ? "No compatible calibration available" : undefined} onClick={calibrate}>{calibrating ? <LoaderCircle className="spin" /> : <SlidersHorizontal />}{restoring ? "Restoring preview…" : calibrating ? "Calibrating…" : "Calibrate preview"}</button>
-        : <div className="record-tabs" role="group" aria-label="Reference image calibration"><button disabled={disabled} className={!showCalibrated ? "active" : ""} aria-pressed={!showCalibrated} onClick={() => { setShowCalibrated(false); onPreview(null); rememberPreview(false); }}>Raw</button><button disabled={disabled || !calibrationAvailable} className={showCalibrated ? "active" : ""} aria-pressed={showCalibrated} onClick={() => { setShowCalibrated(true); onPreview(calibrated); rememberPreview(true); }}>Calibrated</button></div>}
+      {!calibrated ? <button className="secondary-button" disabled={disabled || active || calibrating || !calibrationAvailable} title={!calibrationAvailable ? "No compatible calibration available" : undefined} onClick={calibrate}>{calibrating ? <LoaderCircle className="spin" /> : <SlidersHorizontal />}{restoring ? "Restoring preview…" : calibrating ? "Calibrating…" : "Calibrate preview"}</button>
+        : <div className="record-tabs" role="group" aria-label="Reference image calibration"><button disabled={disabled || active} className={!showCalibrated ? "active" : ""} aria-pressed={!showCalibrated} onClick={() => { setShowCalibrated(false); onPreview(null); rememberPreview(false); }}>Raw</button><button disabled={disabled || active || !calibrationAvailable} className={showCalibrated ? "active" : ""} aria-pressed={showCalibrated} onClick={() => { setShowCalibrated(true); onPreview(calibrated); rememberPreview(true); }}>Calibrated</button></div>}
       <label>Plate solver <select value={solver} disabled={disabled || active} onChange={(event) => setSolver(event.target.value as PlateSolverName)}>
         <option value="auto">Automatic</option><option value="astap" disabled={currentSolution?.astap_configured === false}>ASTAP (installed)</option><option value="local-astrometry.net" disabled={currentSolution?.local_astrometry_configured === false}>Astrometry.net (installed)</option><option value="astrometry.net" disabled={browser}>Astrometry.net (online)</option>
       </select></label>
       <button className="secondary-button" disabled={disabled || calibrating || active || !host} onClick={() => void solve()}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? "Plate solving…" : currentSolution?.state === "succeeded" && currentSolution.solver !== "header" ? "Plate solve again" : "Plate solve"}</button>
 
-      {remoteActive && <button data-review-ui className="text-button" disabled={disabled} onClick={stop}>Stop</button>}
+      {(remoteActive || browser && starting || stopping) && <button data-review-ui className="text-button" disabled={disabled || stopping} onClick={stop}>{stopping ? "Stopping…" : "Stop"}</button>}
     </div>
     {showCalibrated && applied && <p className="reference-aid-note">{applied}{!report.applied?.includes("flat") && !report.existing_steps?.includes("flat") ? " · No flat correction" : ""}{report.approximate ? " · Temperature mismatch" : ""}</p>}
     {!host && <p className="reference-aid-note"><a href="#observation-planet-name">Enter the full planet name</a> to start plate solving and load catalog guides.</p>}
@@ -298,8 +302,8 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
       <ol>{currentSolution.progress?.map((entry, index) => <li key={index}><time>{new Date(entry.at * 1000).toLocaleTimeString()}</time> {entry.message}</li>)}</ol>
       {currentSolution.astap_log && <details><summary>ASTAP output before fallback</summary><pre tabIndex={0}>{currentSolution.astap_log}</pre></details>}
       {currentSolution.local_astrometry_log && <details><summary>Local Astrometry.net output before fallback</summary><pre tabIndex={0}>{currentSolution.local_astrometry_log}</pre></details>}
-      {currentSolution.solver_log ? <><p className="reference-aid-note">{currentSolution.solver === "astap" ? "ASTAP" : "Astrometry.net"} output{currentSolution.log_job_id && ` · Job ${currentSolution.log_job_id}`}{currentSolution.log_updated_at && ` · Updated ${new Date(currentSolution.log_updated_at * 1000).toLocaleTimeString()}`}</p><pre tabIndex={0} aria-label="Plate solver log">{currentSolution.solver_log}</pre></>
-        : <p className="reference-aid-note">{currentSolution.solver === "astap" ? "Waiting for ASTAP solver output…" : currentSolution.solver === "local-astrometry.net" ? "Waiting for local Astrometry.net solver output…" : "Waiting for Astrometry.net output…"}</p>}
+      {currentSolution.solver_log ? <><p className="reference-aid-note">{currentSolution.solver === "gaia-pattern" ? "Browser solver" : currentSolution.solver === "astap" ? "ASTAP" : "Astrometry.net"} output{currentSolution.log_job_id && ` · Job ${currentSolution.log_job_id}`}{currentSolution.log_updated_at && ` · Updated ${new Date(currentSolution.log_updated_at * 1000).toLocaleTimeString()}`}</p><pre tabIndex={0} aria-label="Plate solver log">{currentSolution.solver_log}</pre></>
+        : currentSolution.solver !== "gaia-pattern" && <p className="reference-aid-note">{currentSolution.solver === "astap" ? "Waiting for ASTAP solver output…" : currentSolution.solver === "local-astrometry.net" ? "Waiting for local Astrometry.net solver output…" : "Waiting for Astrometry.net output…"}</p>}
     </details>}
     {statusError && <div className="star-error" role="alert"><p>{statusError} {statusAttempts < 6 ? "Retrying automatically." : "Automatic retries stopped."}</p><button className="secondary-button" onClick={() => { setStatusAttempts(0); setStatusError(""); setRetryVersion((value) => value + 1); }}>Retry status</button></div>}
     {currentSolution?.state === "failed" && needsAstrometryKey(currentSolution.message) && <p className="reference-aid-note"><Link href="/settings#astrometry-settings">Configure Astrometry.net key</Link></p>}

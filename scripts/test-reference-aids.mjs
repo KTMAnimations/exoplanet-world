@@ -1328,3 +1328,26 @@ test('a verified solution stays shown when the calibrated preview replaces the u
   assert.equal(solutions.at(-1).calibrated, true);
   assert.ok(!activities.some(activity => activity?.message === 'Plate solving reference frame…'), shown);
 });
+
+test('browser plate solving shows live output and Stop before POST finishes, and ignores its late reply', async () => {
+  let finish, posted = false, stopped = false; const applied = [], methods = [];
+  const h = hookHarness('../src/components/reference-aids.tsx', { ...aidProps, autoStart: false, onSolution: value => applied.push(value) }, async (_url, options) => {
+    methods.push(options?.method ?? 'GET');
+    if (options?.method === 'POST') { posted = true; return new Promise(resolve => { finish = () => resolve(Response.json(solution('succeeded'))); }); }
+    if (options?.method === 'DELETE') { stopped = true; return Response.json(solution('cancelled')); }
+    return Response.json({ ...solution(stopped ? 'cancelled' : posted ? 'solving' : 'idle'),
+      ...(posted ? { started_at: 1, last_checked_at: 5, solver: 'gaia-pattern', solver_log: 'Matching stars live' } : {}) });
+  }, { '@/lib/execution-context': { ExecutionContext: { value: 'browser' } } });
+  const initial = await h.settle();
+  const post = nodes(initial).find(n => n.type === 'button' && JSON.stringify(n.props.children).includes('Plate solve')).props.onClick();
+  const running = await h.settle();
+  assert.ok(methods.slice(methods.indexOf('POST') + 1).includes('GET'));
+  assert.ok(nodes(running).some(n => n.type === 'pre' && n.props.children === 'Matching stars live'));
+  const stop = nodes(running).find(n => n.type === 'button' && n.props.children === 'Stop');
+  assert.ok(stop && !stop.props.disabled);
+  await stop.props.onClick(); await h.settle();
+  finish(); await post; await h.settle();
+  assert.equal(applied.at(-1).state, 'cancelled');
+  assert.equal(methods.filter(method => method === 'POST').length, 1);
+  h.cleanup();
+});

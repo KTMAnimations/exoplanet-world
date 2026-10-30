@@ -37,7 +37,14 @@ def test_solves_rotated_and_mirrored_image_without_modifying_pixels(mirrored):
     image, header, hints, catalog, points, coordinates = field(mirrored)
     original = image.copy()
     with patch('app.comparison_stars.query_gaia', side_effect=AssertionError('fixture must not use network')):
-        result, metrics = solve(image, header, '', hints=hints, catalog=catalog)
+        progress = []
+        result, metrics = solve(image, header, '', hints=hints, catalog=catalog, progress=progress.append)
+        unchanged, unchanged_metrics = solve(image, header, '', hints=hints, catalog=catalog)
+    assert result.tostring() == unchanged.tostring()
+    assert metrics == unchanged_metrics
+    assert progress[0] == 'Detecting reference stars…'
+    assert any('Verifying' in message for message in progress)
+    assert progress[-1].startswith('Verified solution:')
     predicted = np.column_stack(WCS(result).world_to_pixel(coordinates))
     assert np.max(np.linalg.norm(predicted-points, axis=1)) < .03
     assert metrics['matched_stars'] >= 25

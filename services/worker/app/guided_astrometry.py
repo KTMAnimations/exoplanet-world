@@ -18,7 +18,7 @@ class NoGuidedSolution(ValueError):
     pass
 
 
-def match_field(points, coordinates, initial, width, height, event):
+def match_field(points, coordinates, initial, width, height, event, progress=lambda message: None):
     import astroalign
     from scipy.spatial import cKDTree
     projected = np.column_stack(initial.world_to_pixel(coordinates))
@@ -31,6 +31,7 @@ def match_field(points, coordinates, initial, width, height, event):
         for mirrored in (False, True):
             if event.is_set():
                 raise InterruptedError
+            progress("Matching mirrored star patterns…" if mirrored else "Matching star patterns…")
             catalog = projected.copy()
             if mirrored:
                 catalog[:, 0] = width-1-catalog[:, 0]
@@ -42,6 +43,7 @@ def match_field(points, coordinates, initial, width, height, event):
                     continue
                 if np.ptp(pixels[:, 0]) < width*.35 or np.ptp(pixels[:, 1]) < height*.35:
                     continue
+                progress(f"Verifying {len(pixels)} matched stars…")
                 sky = coordinates[indices]
                 train = np.arange(len(pixels)) % 3 != 0
                 candidate = fit_wcs_from_points((pixels[train, 0], pixels[train, 1]), sky[train], projection=initial)
@@ -64,7 +66,7 @@ def match_field(points, coordinates, initial, width, height, event):
     raise NoGuidedSolution('No independently verified catalog pattern was found.')
 
 
-def solve(data, header, planet_name, event=None, *, hints=None, catalog=None):
+def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, progress=lambda message: None):
     import sep
     from .image_scale import image_scale
     from .comparison_stars import number, query_gaia
@@ -75,6 +77,7 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None):
     scale = image_scale(header) or hints.get('scale_est') or hints.get('scale_upper')
     if not scale or not np.isfinite(scale) or not 0 < scale < 1000:
         raise NoGuidedSolution('A verified image-scale hint is needed for catalog-guided astrometry.')
+    progress("Detecting reference stars…")
     height, width = data.shape
     pixels = np.array(data, dtype=np.float64, order="C", copy=True)
     mask = ~np.isfinite(pixels)
@@ -90,6 +93,7 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None):
     points = np.column_stack([objects['x'], objects['y']])
     if len(points) < 12:
         raise NoGuidedSolution('Too few detected stars for independently verified astrometry.')
+    progress(f"Detected {len(points)} reference stars. Loading catalog…")
     if 'center_ra' in hints:
         position = {'ra': hints['center_ra'], 'dec': hints['center_dec']}
     else:
@@ -135,7 +139,9 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None):
         sky = sky.apply_space_motion(new_obstime=timestamp)
     if event.is_set():
         raise InterruptedError
-    wcs, metrics = match_field(points, sky, initial, width, height, event)
+    progress(f"Matching {len(points)} image stars to {len(rows)} catalog stars…")
+    wcs, metrics = match_field(points, sky, initial, width, height, event, progress)
+    progress(f"Verified solution: {metrics['matched_stars']} stars; validation RMS {metrics['validation_rms_pixels']:.3f} pixels.")
     result = wcs.to_header()
     result['IMAGEW'], result['IMAGEH'] = width, height
     return result, metrics

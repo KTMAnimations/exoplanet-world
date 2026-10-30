@@ -346,8 +346,10 @@ def solve_local(root, request):
         hints = {key: value for key, value in hints.items() if key not in ('scale_lower', 'scale_upper')}
         hints.update(scale_est=float(scale), scale_err=25)
     try:
-        solved, metrics = guided_solve(data, header, request['planet_name'], hints=hints)
-    except NoGuidedSolution:
+        solved, metrics = guided_solve(data, header, request['planet_name'], hints=hints,
+            progress=lambda message: emit(message=message))
+    except NoGuidedSolution as error:
+        emit(message=str(error))
         return {'state': 'idle', 'message': 'No verified plate solution is available yet.'}
     text = solved.tostring()
     solution = {**metrics, 'state': 'succeeded', 'solver': 'gaia-pattern', 'geometry_preserved': True,

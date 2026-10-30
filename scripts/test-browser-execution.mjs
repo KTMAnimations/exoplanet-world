@@ -209,7 +209,7 @@ test('a pinned science manifest stays available after its deployment files are r
   assert.equal(requests.length, 2, 'Missing retired assets need a reload, not repeated download attempts');
 });
 
-function browserAdapter({ diagnosticsStatus = { state: "idle" }, timers = { setTimeout, clearTimeout }, channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdMount = false, requireReview = false, networkOverride, targetCheckResult = { state: 'clear' }, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
+function browserAdapter({ diagnosticsStatus = { state: "idle" }, timers = { setTimeout, clearTimeout }, channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdLocalSolve = false, holdMount = false, requireReview = false, networkOverride, targetCheckResult = { state: 'clear' }, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
   const exports = {}, workers = [], commands = [], networkCalls = [];
   let releaseSolve, solveStarted = false;
   const solveGate = new Promise(resolve => { releaseSolve = resolve; });
@@ -222,7 +222,7 @@ function browserAdapter({ diagnosticsStatus = { state: "idle" }, timers = { setT
         queueMicrotask(() => this.onmessage({ data: { id: request.id, error: 'FileNotFoundError: observation-review.json' } }));
         return;
       }
-      if (['diagnostics', 'suggestions', 'reduce'].includes(request.command) || holdMount && request.command === 'mount') { this.pending = request; return; }
+      if (['diagnostics', 'suggestions', 'reduce'].includes(request.command) || holdLocalSolve && request.command === 'solve-local' || holdMount && request.command === 'mount') { this.pending = request; return; }
       if (request.command === 'mount' && (failFirstMount && workers.indexOf(this) === 0 || rejectReplacement && request.expectedSha256)) {
         const fatal = failFirstMount && workers.indexOf(this) === 0;
         queueMicrotask(() => this.onmessage({ data: { id: request.id, error: fatal ? 'Science bundle not found' : 'This file does not match the original observation', fatal } }));
@@ -1974,4 +1974,98 @@ test('invalid manifest members or totals reject before starting any transfers', 
     await assert.rejects(downloadDirectoryFrames(h.options), /Invalid original frame manifest/);
     assert.equal(downloads, 0);
   }
+});
+
+const plateRequest = { reference_file: 'frame.fits', revision: 'rev', planet_name: 'WASP-33 b', calibrated: false };
+const plateUrl = '/api/jobs/job/selection/solve?' + new URLSearchParams({ ...plateRequest, calibrated: 'false' });
+const startPlate = (h, signal) => h.workspace.fetch(plateUrl, { method: 'POST', body: JSON.stringify(plateRequest), signal });
+async function waitForLocalPlate(h) {
+  for (let i = 0; i < 30; i++) {
+    const worker = h.workers.at(-1);
+    if (!worker?.terminated && worker?.pending?.command === 'solve-local') return worker;
+    await new Promise(setImmediate);
+  }
+  assert.fail('Local plate solve did not start');
+}
+
+test('local plate-solving status streams while WASM is busy, and Stop preserves review and rejects late output', async () => {
+  const h = browserAdapter({ holdLocalSolve: true });
+  const snapshot = new Blob([new Uint8Array([5, 6, 7])]); h.workspace.snapshots.set('job', snapshot);
+  const post = startPlate(h), worker = await waitForLocalPlate(h);
+  worker.onmessage({ data: { event: 'progress', message: 'Matching 35 image stars to 42 catalog stars…' } });
+  worker.onmessage({ data: { event: 'progress', log: 'Verifying held-out stars' } });
+  const live = await (await h.workspace.fetch(plateUrl)).json();
+  assert.equal(live.state, 'solving'); assert.equal(live.frame_review_revision, 'rev');
+  assert.match(live.progress.at(-1).message, /35 image stars/);
+  assert.match(live.solver_log, /held-out stars/); assert.ok(live.started_at && live.last_checked_at);
+  const stopped = await (await h.workspace.fetch(plateUrl, { method: 'DELETE' })).json();
+  assert.equal(stopped.state, 'cancelled'); assert.equal(worker.terminated, true);
+  assert.equal(h.job.state, 'ready'); assert.equal(h.workspace.files.get('job'), h.file);
+  assert.equal(h.workspace.snapshots.get('job'), snapshot);
+  assert.equal((await post).status, 422);
+  worker.onmessage({ data: { id: worker.pending.id, result: { ...plateRequest, state: 'succeeded' } } });
+  worker.onmessage({ data: { event: 'progress', log: 'stale message' } });
+  assert.equal((await (await h.workspace.fetch(plateUrl)).json()).state, 'cancelled');
+  assert.equal(h.networkCalls.filter(call => call.url.includes('/solve?')).length, 0);
+  const retry = startPlate(h), replacement = await waitForLocalPlate(h);
+  assert.notEqual(replacement, worker);
+  const remount = h.commands.find(command => command.worker === 1 && command.command === 'mount');
+  assert.equal(remount.snapshot, snapshot);
+  replacement.onmessage({ data: { event: 'progress', message: 'Verified solution' } });
+  replacement.onmessage({ data: { id: replacement.pending.id, result: { ...plateRequest, frame_review_revision: 'rev', state: 'succeeded', solver: 'gaia-pattern' } } });
+  const result = await (await retry).json();
+  assert.equal(result.state, 'succeeded'); assert.match(result.progress.at(-1).message, /Verified/);
+  assert.equal(h.job.state, 'ready'); h.workspace.dispose();
+});
+
+test('aborting a local solve interrupts the worker instead of leaving invisible computation running', async () => {
+  const h = browserAdapter({ holdLocalSolve: true }), controller = new AbortController();
+  const post = startPlate(h, controller.signal), worker = await waitForLocalPlate(h);
+  controller.abort();
+  assert.equal((await post).status, 422); assert.equal(worker.terminated, true);
+  assert.equal(h.workspace.active, null); assert.equal(h.job.state, 'ready');
+  assert.equal((await (await h.workspace.fetch(plateUrl)).json()).state, 'cancelled');
+  h.workspace.dispose();
+});
+
+test('Stop during solver preparation prevents a later mount or solve', async () => {
+  let releaseStatus;
+  const h = browserAdapter({ networkOverride: (url) => url.endsWith('/status') ? new Promise(resolve => { releaseStatus = () => resolve(Response.json({})); }) : undefined });
+  const post = startPlate(h);
+  for (let i = 0; i < 30 && !releaseStatus; i++) await new Promise(setImmediate);
+  assert.ok(releaseStatus);
+  assert.equal((await (await h.workspace.fetch(plateUrl)).json()).state, 'queued');
+  assert.equal((await (await h.workspace.fetch(plateUrl, { method: 'DELETE' })).json()).state, 'cancelled');
+  releaseStatus(); assert.equal((await post).status, 422);
+  assert.equal(h.workers.length, 0); assert.equal(h.job.state, 'ready'); h.workspace.dispose();
+});
+
+test('Stop bypasses an assisted upload and aborts its request before cancelling the remote solver', async () => {
+  const h = browserAdapter({ networkOverride: (url, init) => url.includes('/solve?') && init.method === 'DELETE'
+    ? Response.json({ ...plateRequest, frame_review_revision: 'rev', state: 'cancelled' }) : undefined });
+  const post = startPlate(h); await h.waitForSolve();
+  assert.equal((await (await h.workspace.fetch(plateUrl)).json()).state, 'uploading');
+  const stopped = await (await h.workspace.fetch(plateUrl, { method: 'DELETE' })).json();
+  assert.equal(stopped.state, 'cancelled');
+  const upload = h.networkCalls.find(call => call.url.includes('/solve?') && call.init.method === 'POST');
+  assert.equal(upload.init.signal.aborted, true);
+  const cancel = h.networkCalls.find(call => call.url.includes('/solve?') && call.init.method === 'DELETE');
+  const uploadContext = JSON.parse(new URL(upload.url, 'https://example.test').searchParams.get('context'));
+  const cancelContext = JSON.parse(new URL(cancel.url, 'https://example.test').searchParams.get('context'));
+  assert.ok(uploadContext.request_id); assert.equal(uploadContext.request_id, cancelContext.request_id);
+  assert.equal(h.job.state, 'ready');
+  h.releaseSolve(); assert.equal((await post).status, 422);
+  assert.equal((await (await h.workspace.fetch(plateUrl)).json()).state, 'cancelled');
+  h.workspace.dispose();
+});
+
+test('Stop during the reference mount terminates it and permits a clean retry', async () => {
+  const h = browserAdapter({ holdMount: true });
+  const post = startPlate(h);
+  for (let i = 0; i < 30 && !h.workers.at(-1)?.pending; i++) await new Promise(setImmediate);
+  const worker = h.workers.at(-1); assert.equal(worker.pending.command, 'mount');
+  assert.equal((await (await h.workspace.fetch(plateUrl, { method: 'DELETE' })).json()).state, 'cancelled');
+  assert.equal((await post).status, 422); assert.equal(worker.terminated, true);
+  assert.equal(h.workspace.mounting, null); assert.equal(h.workspace.mounted, null);
+  assert.equal(h.job.state, 'ready'); h.workspace.dispose();
 });
