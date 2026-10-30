@@ -33,7 +33,6 @@ The application status and HCB information link are omitted from the public page
 - Real EXOTIC plots, reports, field images, logs, submission packages, and parsed quality metrics.
 - Supported Bayer green-channel processing, existing EXOTIC report refitting, and an illustrative transit geometry visualizer.
 - A public gallery containing verified records only; people are identified by AAVSO observer code, never by private profile details.
-- Dated CITISENS processing and transit-prediction inclusion on gallery cards, submitted observations, and their results.
 - One-click AAVSO submission through an isolated, short-lived browser session.
 
 ## Run it
@@ -75,12 +74,6 @@ Stop local processes with Ctrl-C. Production is managed with the `exoplanet-worl
 Users sign into AAVSO through a native form. The private submitter authenticates in a headless browser, reads the observer code, prepares site/equipment from the uploaded ZIP, uploads the real EXOTIC report and images when the user submits, and records the receipt. Verified session cookies are saved in private runtime storage and restored after service restarts. With “Remember my AAVSO login for submissions” enabled, account-bound credentials are encrypted using a key derived from the private submission-service token and used for automatic reauthentication. Credentials never enter the database or logs. Sessions last up to four idle hours or twelve total hours; sign-out removes the saved login and cookies. CAPTCHA/additional verification pauses automation and opens the account's existing verification screen.
 
 ## Production configuration
-
-CITISENS tracking reads the [official published JSON](https://epw.ipac.caltech.edu/results/datasets/exoplanet_watch_results.json).
-A shared index in `EXOPLANET_WORLD_DATA_ROOT/.citisens/snapshot.json` persists across releases.
-Viewing the tracker triggers at most one conditional source check per day; failures retry after an hour and retain the last good set.
-Only exact AAVSO record IDs establish matches. Missing records mean unknown coverage, and ephemeris inclusion does not establish publication or coauthor credit.
-The UI shows the dataset's publication date; a successful check does not change that date. No database migration or additional scheduled service is needed.
 
 Before exposing the app to the internet:
 

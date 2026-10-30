@@ -29,7 +29,6 @@ vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.observat
     if (name === "@/lib/observation-inputs") return { inputExpiryLabel };
     if (name === "@/lib/gallery") return gallery;
     if (name === "@/lib/reduction-failure") return { reductionFailure };
-    if (name === "@/components/citisens-status") return { useCitisens: () => ({ snapshot: null, loading: false }), CitisensStatus: noop, CitisensSource: noop };
     return new Proxy({}, { get: () => noop });
   },
 });

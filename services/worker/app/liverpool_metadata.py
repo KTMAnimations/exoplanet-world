@@ -42,7 +42,9 @@ def rise_filter_error(band, night):
     if "2017-07-26" <= night < "2020-01-14":
         return "RISE IR720 (I+Z) needs a measured response curve."
     if night >= "2020-01-14":
-        return "RISE filter documentation conflicts with its FITS label."
+        if band.strip().lower() == "og515+kg5":
+            return "RISE filter unverified: archive says KG5; documentation says KG3."
+        return "This RISE filter configuration is not verified yet."
     if not "2008-03-01" <= night < "2017-07-26" or band.strip().lower() != "og515+kg5":
         return "This RISE filter and date do not match the verified configuration."
     return None

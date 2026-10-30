@@ -509,7 +509,6 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },
     '@/components/result-plot': { ResultPlot: 'ResultPlot' },
     '@/components/observation-inputs': { useObservationInputs: () => windowMocks.inputs ?? ({ checking: false }), ObservationInputRecovery: 'ObservationInputRecovery' },
-    '@/components/citisens-status': { useCitisens: () => ({ snapshot: null, loading: false }), CitisensSource: 'CitisensSource', CitisensStatus: 'CitisensStatus' },
     '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: windowMocks.browserJobs ?? [], workspace: windowMocks.workspace ?? null, error: '', cancelOpening: windowMocks.cancelOpening ?? (async () => windowMocks.workspace ?? null), open: windowMocks.openBrowser ?? (async () => {}) }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
     '@/lib/gallery': { publicGraphs: () => [] },
     '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),
@@ -554,7 +553,7 @@ test('submitted observations refresh on the 30-second timer and returning to the
   const removed = { ...job, submission: { state: 'removed', message: 'Removed from AAVSO. Your reduction and downloads are still saved.' } };
   const d = dashboard({ loading: false, activeJob: job, user: { id: 'owner' } }, async url => {
     requests.push(url);
-    return Response.json(url === '/api/jobs' ? { jobs: [removed] } : { contributions: [] });
+    return Response.json((url === '/api/jobs' || url === '/api/jobs?snapshot=1') ? { jobs: [removed] } : { contributions: [] });
   }, {
     setInterval: (callback, delay) => { callbacks.set(delay, callback); return delay; }, clearInterval() {},
     addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener() {},
@@ -885,23 +884,27 @@ test("failure recording a check cannot make an existing uncertain upload retryab
 
 function reloadDashboard(savedJobs, { openJobId, verification = false, reconnect = false, resultState = 'uncertain', resultMessage = 'Checking saved report' } = {}) {
   const requests = [];
+  let serverJobs = [...savedJobs];
   const user = { id: 'owner', observerCode: 'REAL' };
   const d = dashboard({ pathname: openJobId ? `/observations/${openJobId}` : '/observations' }, async (url, options) => {
     const method = options?.method ?? 'GET';
     requests.push({ url, method, body: options?.body && JSON.parse(options.body) });
     if (url === '/api/auth/session') return Response.json({ user });
-    if (url === '/api/jobs') return Response.json({ jobs: savedJobs });
+    if (url === '/api/jobs' || url === '/api/jobs?snapshot=1') return Response.json({ jobs: serverJobs });
     if (url === '/api/gallery') return Response.json({ contributions: [] });
     if (url === '/api/health') return Response.json({ checks: {} });
     const id = url.split('/')[3];
-    const job = savedJobs.find(item => item.id === id);
+    const job = serverJobs.find(item => item.id === id);
     if (method === 'GET' && !url.endsWith('/submit')) return Response.json({ job });
     if (method === 'POST') {
       if (reconnect) return Response.json({ reconnect: true, error: 'Sign in again' }, { status: 428 });
       return Response.json({ job: { ...job, submission: { state: 'submitting', checking: true } } }, { status: 202 });
     }
     const state = verification ? 'submitting' : resultState;
-    return Response.json({ job: { ...job, submission: { state, checking: true, message: resultMessage } }, progress: { percent: 8, interaction_required: verification } });
+    const checked = { ...job, submission: { state, checking: true, message: resultMessage } };
+    // Submission checks persist their outcome before subsequent account polls.
+    serverJobs = serverJobs.map(item => item.id === id ? checked : item);
+    return Response.json({ job: checked, progress: { percent: 8, interaction_required: verification } });
   });
   const tick = async () => { d.render(); d.flushEffects(); await new Promise(resolve => setImmediate(resolve)); };
   return { d, requests, tick };
@@ -1132,7 +1135,7 @@ test('a waiting local-only result discovers its uploaded server copy without acq
   const d = dashboard({ loading: false, pathname: '/observations/' + local.id, user, jobs: [],
     executionChoices: { [local.id]: 'browser' } }, async url => {
     if (url === '/api/auth/session') return Response.json({ user });
-    if (url === '/api/jobs') return Response.json({ jobs: uploaded ? [server] : [] });
+    if ((url === '/api/jobs' || url === '/api/jobs?snapshot=1')) return Response.json({ jobs: uploaded ? [server] : [] });
     return uploaded ? Response.json({ job: server }) : Response.json({ error: 'Not yet uploaded' }, { status: 404 });
   }, { browserJobs: [local], openBrowser: async () => { opens++; },
     setInterval: (callback, delay) => { intervals.set(delay, callback); return delay; } });
@@ -1227,7 +1230,7 @@ test('connecting for an explicitly requested submission resumes it once without 
   const user={id:'owner',observerCode:'REAL'};let connected=false;const posts=[];
   const d=dashboard({loading:false,activeJob:job,user},async(url,options)=>{
     if(url==='/api/auth/session')return Response.json({user});
-    if(url==='/api/jobs')return Response.json({jobs:[job]});
+    if((url==='/api/jobs'||url==='/api/jobs?snapshot=1'))return Response.json({jobs:[job]});
     if(url==='/api/aavso/connection')return Response.json(connected?{state:'connected',connected:true}:{state:'verification',connected:false});
     if(options?.method==='POST'){posts.push(url);return Response.json({job:{...job,submission:{state:'submitting'}}},{status:202});}
     return Response.json({});
@@ -1248,7 +1251,7 @@ test('reconnecting never resumes an upload whose status or owning account change
     const user={id:'owner',observerCode:'REAL'};const posts=[];
     const d=dashboard({loading:false,activeJob:job,user},async(url,options)=>{
       if(url==='/api/auth/session')return Response.json({user:changed==='other-account'?{id:'other',observerCode:'OTHER'}:user});
-      if(url==='/api/jobs')return Response.json({jobs:changed==='other-account'?[]:[{...job,submission:{state:changed}}]});
+      if((url==='/api/jobs'||url==='/api/jobs?snapshot=1'))return Response.json({jobs:changed==='other-account'?[]:[{...job,submission:{state:changed}}]});
       if(options?.method==='POST')posts.push(url);
       return Response.json({state:'verification',connected:false});
     },{workspace:{jobs:new Map([['job',job]])}});
@@ -1261,7 +1264,7 @@ test('reconnecting never resumes an upload whose status or owning account change
  test('account originals wait for an explicit run location and Server avoids a local download', async () => {
   const job = { id: 'archive', state: 'ready', sourceName: 'LCO-night.zip', artifacts: [] };
   const opened = [], cancelled = [];
-  const d = dashboard({ loading: false, pathname: '/observations/archive', jobs: [job], user: { id: 'owner' } }, async url => Response.json(url === '/api/auth/session' ? { user: { id: 'owner' } } : url === '/api/jobs' ? { jobs: [job] } : { job }), {
+  const d = dashboard({ loading: false, pathname: '/observations/archive', jobs: [job], user: { id: 'owner' } }, async url => Response.json(url === '/api/auth/session' ? { user: { id: 'owner' } } : (url === '/api/jobs' || url === '/api/jobs?snapshot=1') ? { jobs: [job] } : { job }), {
     openBrowser: async id => opened.push(id), cancelOpening: async id => { cancelled.push(id); return null; },
     location: { pathname: '/observations/archive', href: 'https://example.test/observations/archive', search: '' }, history: { replaceState() {} },
   });

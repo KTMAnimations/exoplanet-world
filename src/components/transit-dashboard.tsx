@@ -68,8 +68,6 @@ import { DeleteObservationOptions } from "@/components/delete-observation-option
 import { ReportRefit } from "@/components/report-refit";
 import { GalleryPlots } from "@/components/gallery-plots";
 import { TransitVisualizer } from "@/components/transit-visualizer";
-import { CitisensSource, CitisensStatus, useCitisens } from "@/components/citisens-status";
-import type { CitisensLookup } from "@/lib/citisens";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 
 type View = "observations" | "workbench" | "gallery" | "settings" | "discover" | "asteroids" | "moons";
@@ -1180,7 +1178,6 @@ function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClear
   const quality = job.quality;
   const aavso = job.submission;
   const submitted = aavso?.state === "submitted";
-  const citisens = useCitisens(submitted ? [aavso.receiptUrl] : []);
   const submissionFailed = aavso?.state === "failed";
   const inProgress = aavso?.state === "submitting" || checkingSubmission && submissionJobId === job.id;
   const needsReview = aavso?.state === "uncertain" && !inProgress;
@@ -1191,7 +1188,7 @@ function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClear
       {graphs.length > 1 && <div className="record-tabs" role="group" aria-label="Result plots">{graphs.map(graph => <button type="button" key={graph.key} className={activeGraph?.key === graph.key ? "active" : ""} aria-pressed={activeGraph?.key === graph.key} onClick={() => setSelectedGraph(graph.key)}>{graph.label}</button>)}</div>}
       {activeGraph ? <ResultPlot key={activeGraph.url} url={activeGraph.url} label={activeGraph.label} target={job.target ?? "observation"} /> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}
     </div></div>
-    <div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><dl><div><dt>SNR</dt><dd>{fitSnr(quality)?.toFixed(1) ?? "—"}</dd></div>{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar.match(/^#\d+/)?.[0] ?? quality.comparisonStar}</dd></div>}<div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{submission && <a className="secondary-button result-download" href={resultUrl(submission)}><Download /> Download package</a>}{connected && !submitted && !inProgress && !needsReview && <p className="result-sharing-note">Submitting shares this observation under the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</p>}{aavso && <p className={submissionFailed ? "submission-state submission-state--error" : needsReview ? "submission-state submission-state--warning" : "submission-state"} role={submissionFailed ? "alert" : undefined}>{aavso.message}</p>}{job.execution?.kind !== "local" && job.sourceName.startsWith("LCO-") && !submitted && !inProgress && !needsReview && <LcoFilterRefit jobId={job.id} previousError={job.error} />}{needsReview ? <><button className="primary-button result-submit" disabled={checkingSubmission} onClick={onCheckSubmission}>{checkingSubmission ? <LoaderCircle className="spin" /> : <RefreshCw />} Check AAVSO</button><a className="text-button submission-record" href={searchUrl} target="_blank" rel="noreferrer">Open AAVSO search <ArrowUpRight /></a><button className="text-button submission-record" onClick={onClearSubmission}>No record found. Retry</button></> : <button className="primary-button result-submit" disabled={submitted || checkingSubmission && !inProgress} onClick={inProgress || connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}{submitted && aavso.receiptUrl && <div className="citisens-summary"><CitisensStatus receiptUrl={aavso.receiptUrl} snapshot={citisens.snapshot} /><CitisensSource {...citisens} /></div>}{(submissionFailed || needsReview) && <SupportLink jobId={job.id} stage="submission" />}<button className="text-button" onClick={onReset}>Start another reduction</button></div>
+    <div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><dl><div><dt>SNR</dt><dd>{fitSnr(quality)?.toFixed(1) ?? "—"}</dd></div>{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar.match(/^#\d+/)?.[0] ?? quality.comparisonStar}</dd></div>}<div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{submission && <a className="secondary-button result-download" href={resultUrl(submission)}><Download /> Download package</a>}{connected && !submitted && !inProgress && !needsReview && <p className="result-sharing-note">Submitting shares this observation under the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</p>}{aavso && <p className={submissionFailed ? "submission-state submission-state--error" : needsReview ? "submission-state submission-state--warning" : "submission-state"} role={submissionFailed ? "alert" : undefined}>{aavso.message}</p>}{job.execution?.kind !== "local" && job.sourceName.startsWith("LCO-") && !submitted && !inProgress && !needsReview && <LcoFilterRefit jobId={job.id} previousError={job.error} />}{needsReview ? <><button className="primary-button result-submit" disabled={checkingSubmission} onClick={onCheckSubmission}>{checkingSubmission ? <LoaderCircle className="spin" /> : <RefreshCw />} Check AAVSO</button><a className="text-button submission-record" href={searchUrl} target="_blank" rel="noreferrer">Open AAVSO search <ArrowUpRight /></a><button className="text-button submission-record" onClick={onClearSubmission}>No record found. Retry</button></> : <button className="primary-button result-submit" disabled={submitted || checkingSubmission && !inProgress} onClick={inProgress || connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}{(submissionFailed || needsReview) && <SupportLink jobId={job.id} stage="submission" />}<button className="text-button" onClick={onReset}>Start another reduction</button></div>
     <div className="result-geometry"><TransitVisualizer jobId={job.id} planetName={job.target} resultReady /></div>
     <ArtifactList job={job} />
   </section>;
@@ -1205,7 +1202,6 @@ function ArtifactList({ job }: { job: JobRecord }) {
 
 function Gallery({ contributions, loading, error, onRetry }: { contributions: PublicContribution[]; loading: boolean; error: string; onRetry: () => void }) {
   const [search,setSearch]=useState("");
-  const citisens = useCitisens(contributions.map(item => item.receiptUrl));
   const [resolvedSearch, setResolvedSearch] = useState<{ search: string; aliases: string[] } | null>(null);
   useEffect(() => {
     const name = search.trim();
@@ -1223,16 +1219,15 @@ function Gallery({ contributions, loading, error, onRetry }: { contributions: Pu
   const filtered=contributions.filter(item=>matchesGallerySearch(item,search,resolvedSearch?.search === search ? resolvedSearch.aliases : []));
   return <div className="product-page page-enter"><header className="page-head"><h1>Light curve gallery</h1></header>
     <label className="archive-search gallery-search"><Search size={16} /><span className="sr-only">Search by observer or planet</span><input type="search" placeholder="Search by observer or planet" value={search} onChange={event=>setSearch(event.target.value)} /></label>
-    {contributions.length > 0 && <CitisensSource {...citisens} />}
     {error && <p className="field-note field-note--error" role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
     {loading && contributions.length === 0 ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading light curves</strong></section>
       : !error && !contributions.length ? <section className="records-empty records-empty--message"><strong>No submitted observations yet</strong></section>
       : !filtered.length && !error ? <section className="records-empty records-empty--message"><strong>No observations match your search</strong></section>
-      : <section className="gallery-grid">{filtered.map((contribution) => <ContributionCard key={contribution.id} contribution={contribution} citisens={citisens.snapshot} />)}</section>}
+      : <section className="gallery-grid">{filtered.map((contribution) => <ContributionCard key={contribution.id} contribution={contribution} />)}</section>}
   </div>;
 }
 
-function ContributionCard({ contribution, citisens }: { contribution: PublicContribution; citisens?: CitisensLookup | null }) {
+function ContributionCard({ contribution }: { contribution: PublicContribution }) {
   return <article className="gallery-card">
     <GalleryPlots contribution={contribution} />
     <div className="gallery-card__body">
@@ -1243,7 +1238,6 @@ function ContributionCard({ contribution, citisens }: { contribution: PublicCont
         <div><dt>Submitted</dt><dd>{contribution.submittedAt ? <time dateTime={contribution.submittedAt}>{contribution.submittedAt.slice(0, 10)}</time> : "—"}</dd></div>
         <div><dt>Observer</dt><dd>{observerAttribution(contribution)}</dd></div>
       </dl>
-      <CitisensStatus receiptUrl={contribution.receiptUrl} snapshot={citisens} />
       <div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>
         {contribution.outputs.length > 0 && <a href={`/api/gallery/${encodeURIComponent(contribution.id)}/download`} aria-label={`Download all files for ${contribution.target} as ZIP`}><Download /> Download ZIP</a>}
       </div>

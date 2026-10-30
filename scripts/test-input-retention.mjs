@@ -52,7 +52,7 @@ test('the observation list suppresses expiry only for the browser-owned entries'
   }).outputText, {
     exports, require: () => ({ jsx, jsxs: jsx }),
     useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}], useEffect() {},
-    Date, useCitisens: () => ({}), inputExpiryLabel, jobStatusLabel: job => job.state,
+    Date, inputExpiryLabel, jobStatusLabel: job => job.state,
     Link: 'Link', ArrowRight: 'ArrowRight', observationPath: id => `/observations/${id}`,
   });
   const jobs = ['browser', 'server'].map(id => ({ id, state: 'ready', createdAt: '2026-10-24', inputs: null }));

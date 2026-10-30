@@ -61,7 +61,11 @@ class RiseTests(unittest.TestCase):
                 validate_header({**HEADER, **changed})
         self.assertIsNone(listing_filter_error("RISE", "og515+kg5", "2013-08-30"))
         self.assertIn("I+Z", listing_filter_error("RISE", "IR720", "2018-04-18"))
-        self.assertIn("FITS label", listing_filter_error("RISE", "og515+kg5", "2021-12-27"))
+        self.assertEqual(listing_filter_error("RISE", "og515+kg5", "2021-12-27"),
+                         "RISE filter unverified: archive says KG5; documentation says KG3.")
+        for band in ("og515+kg3", "unknown"):
+            self.assertEqual(listing_filter_error("RISE", band, "2021-12-27"),
+                             "This RISE filter configuration is not verified yet.")
         self.assertIsNone(filter_profile({**HEADER, "DATE-OBS": "2021-12-28T04:48:46"}))
 
 
