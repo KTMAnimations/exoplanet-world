@@ -14,7 +14,7 @@ import { browserSourceNeedsReconnect } from "../src/lib/browser-source-recovery.
 import { serializeQuality } from "../src/lib/jobs.ts";
 import { fitSnr } from "../src/lib/fit-snr.ts";
 import { BROWSER_EXPANDED_LIMIT, checkBrowserArchive } from "../src/lib/browser-archive-limit.ts";
-import { ApiResponseError } from "../src/lib/api-response.ts";
+import { ApiResponseError, scienceRuntimeNeedsReload } from "../src/lib/api-response.ts";
 import { browserStorageBudget } from "../src/lib/browser-disk-storage.ts";
 import { receiptUrl } from "../src/lib/aavso-receipt.ts";
 import { createHash } from "node:crypto";
@@ -261,7 +261,7 @@ function browserAdapter({ diagnosticsStatus = { state: "idle" }, timers = { setT
     '@/lib/jobs': { serializeQuality },
     '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async response => {
       const data = await response.json(); if (!response.ok) throw new ApiResponseError(response.status,data.error); return data;
-    }, ApiResponseError }, '@/lib/browser-reference-image': { browserReferenceImage }, '@/lib/observation-review-draft': { seedReviewSession() {} },
+    }, ApiResponseError, scienceRuntimeNeedsReload }, '@/lib/browser-reference-image': { browserReferenceImage }, '@/lib/observation-review-draft': { seedReviewSession() {} },
     '@/lib/browser-archive-limit': { checkBrowserArchive: async () => 'fits', browserArchiveSize: async file => file.size },
     '@/lib/browser-disk-storage': { browserDiskAvailable: () => false },
   })[name], fetch: network, Worker, Response, URL, Request, URLSearchParams, location: { origin: 'https://example.test' },
@@ -1389,6 +1389,31 @@ test('the heartbeat retries an unregistered running attempt after an account out
   assert.equal(JSON.parse(h.networkCalls.find(c => c.url.endsWith('/status')).init.body).state, 'running');
   assert.equal(h.workers.at(-1).pending.command, 'reduce');
   h.workspace.dispose();
+});
+
+test('reloading a retired runtime resumes only the selected unfinished inspection from saved originals', async () => {
+  for (const changes of [{}, { progress: 25 }, { artifacts: [{ kind: 'plot', path: 'output/plot.png' }] },
+    { serverMode: true }, { originalsReleased: '2026-10-30' }, { error: 'Invalid FITS header' }, { id: 'another-observation' }]) {
+    const h = browserAdapter({ timers: { setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {} } });
+    h.workspace.observationId = 'job';
+    const saved = { ...h.job, progress: 1, state: 'failed', error: 'Scientific files unavailable. Reload this page.', ...changes };
+    const directory = { files: ['saved-original-frame'], descriptor: { kind: 'liverpool-directory' } };
+    h.useSavedRecords([{ id: saved.id, userId: 'owner', job: saved, directory }]);
+    await h.workspace.initialize();
+    if (saved.id === 'job') {
+      const restored = h.workspace.jobs.get('job');
+      const recover = Object.keys(changes).length === 0;
+      assert.equal(restored.state, recover ? 'queued' : 'failed');
+      assert.equal(restored.pendingInspection, recover ? true : undefined);
+      assert.equal(h.workspace.directories.get('job'), directory);
+      assert.equal(restored.attempt, saved.attempt);
+      let inspections = 0; h.workspace.inspect = async () => { inspections++; };
+      h.workspace.startStaged(restored);
+      assert.equal(inspections, recover ? 1 : 0);
+    } else assert.equal(h.workspace.jobs.has(saved.id), false);
+    assert.equal(h.commands.length, 0, 'Opening must never start an EXOTIC reduction');
+    h.workspace.dispose();
+  }
 });
 
 

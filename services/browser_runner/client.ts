@@ -1,5 +1,5 @@
 import { serializeQuality, type JobRecord, type JobRow } from "@/lib/jobs";
-import { apiErrorMessage, readApiResponse, ApiResponseError } from "@/lib/api-response";
+import { apiErrorMessage, readApiResponse, ApiResponseError, scienceRuntimeNeedsReload } from "@/lib/api-response";
 import { browserReferenceImage } from "@/lib/browser-reference-image";
 import { seedReviewSession } from "@/lib/observation-review-draft";
 import { checkBrowserArchive, browserArchiveSize } from "@/lib/browser-archive-limit";
@@ -342,6 +342,13 @@ export class BrowserWorkspace {
       const state = await stored<SavedState | undefined>("readonly", store => store.get(record.id), "observation-state");
       const saved = state?.userId === this.user.id ? state : record;
       const job = restoredBrowserJob(saved.job);
+      // Reloading obtains the current worker URL. Retry only a runtime failure
+      // before inspection; never restart a fit or replace any saved results.
+      if (this.observationId === job.id && !job.serverMode && job.state === "failed" && job.progress < 18
+        && !job.artifacts?.length && !job.originalsReleased && scienceRuntimeNeedsReload(job.error ?? "")
+        && (record.file || record.source || record.directory)) {
+        Object.assign(job, { state: "queued", pendingInspection: true, error: null, progress: 0, message: "Loading scientific libraries…" });
+      }
       if (!job.serverMode && ["running", "queued"].includes(job.state) && !job.pendingInspection) {
         job.state = "failed"; job.message = "Browser run interrupted";
         job.error = "The tab closed during computation. Retry to restore the observation.";
