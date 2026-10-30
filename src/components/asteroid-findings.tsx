@@ -24,6 +24,7 @@ export function AsteroidFindings({items,onOpen,onRetry,onUndo,onChange}:{items:A
       <p>{findingStatus(f)}{f.result?.track ? ` · ${f.result.track.observations.length} measured positions` : ""}</p>
       {f.result?.track?.catalog_status === "ambiguous" && <KnownMatches finding={f} />}
       {f.result?.reason && <p>{f.result.reason}</p>}
+      <button className="secondary-button" onClick={()=>onOpen(f)}>View analysis</button>
       {onChange&&<div className={styles.runTabs} aria-label="Change classification">{([['keep','Yes'],['artifact','No'],['unsure','Unsure']] as const).map(([decision,label])=><button className="text-button" key={decision} disabled={!!changing} aria-pressed={f.decision===decision} onClick={()=>{setChanging(f.id);setError("");void onChange(f,decision).catch(e=>setError(e instanceof Error?e.message:"Could not update classification")).finally(()=>setChanging(""));}}>{label}</button>)}</div>}
       {f.decision !== "unreviewed" && <>
         {f.state !== "ready" && f.decision !== "artifact" && <button className="text-button" onClick={()=>onRetry(f)}>Analyze on this device</button>}

@@ -78,6 +78,10 @@ class Flag(Review):
     reanalyze: bool = False
 
 
+class RunOpen(Strict):
+    finding_id: str | None = Field(default=None,pattern=r'^[a-f0-9]{20}$')
+
+
 class FlagResult(Strict):
     analysis_revision: int = Field(default=0,ge=0)
     packet_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
@@ -115,9 +119,9 @@ def router(manager, authorize):
         return call(lambda:listing(manager,str(owner)))
 
     @api.post('/runs/{run}/open')
-    def open_run(owner: UUID,run: str):
+    def open_run(owner: UUID,run: str,request: RunOpen = RunOpen()):
         from .runs import open_run
-        with manager.lock:return call(lambda:open_run(manager,str(owner),run))
+        with manager.lock:return call(lambda:open_run(manager,str(owner),run,request.finding_id))
 
     @api.post('/jobs/{job}/device/{identity}/run')
     def register_run(owner: UUID,job: UUID,identity: str):

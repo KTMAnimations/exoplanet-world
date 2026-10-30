@@ -3,7 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import { ArrowLeft, ArrowRight, Pause, Play } from "lucide-react";
-import type { AsteroidFinding, AsteroidMark, AsteroidPreliminary, AsteroidDecision } from "@/lib/asteroids";
+import type { AsteroidFinding, AsteroidMark, AsteroidPreliminary, AsteroidDecision, AsteroidRunView } from "@/lib/asteroids";
 import type { FieldPreview, PixelState } from "@/lib/asteroid-pixels";
 import { FrameReviewList, type FrameReviewFilter } from "./frame-review";
 import { AsteroidEvidence, AsteroidSources } from "./asteroid-evidence";
@@ -17,10 +17,10 @@ const subscribe = (update: () => void) => {
   return () => media.removeEventListener("change", update);
 };
 
-export function AsteroidFieldPreview({ preview, busy, canSkip, onNext, onBack, onEngage, onFlag, savedMarks, reports = [], selectedFindingId, onSelectFinding, onReanalyze, onChangeFinding, onUndoFinding, preliminary, checkState, onFramesReady, onCheck }: {
+export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyzing, busy, canSkip, onNext, onBack, onEngage, onFlag, savedMarks, reports = [], selectedFindingId, onSelectFinding, onReanalyze, onChangeFinding, onUndoFinding, preliminary, checkState, onFramesReady, onCheck }: {
+  tab:AsteroidRunView; onTabChange:(tab:AsteroidRunView)=>void; analyzing?:boolean;
   preview: FieldPreview; busy: boolean; canSkip: boolean; onNext?: () => void; onBack?: () => void; onEngage?: () => void; onFlag?: (decision: "keep" | "unsure", marks: AsteroidMark[], excluded: number[]) => Promise<void>; savedMarks?: AsteroidMark[]; reports?: AsteroidFinding[]; selectedFindingId?:string|null; onSelectFinding?:(id:string)=>void; onReanalyze?:(finding:AsteroidFinding,excluded:number[])=>Promise<void>; onChangeFinding?:(finding:AsteroidFinding,decision:AsteroidDecision)=>Promise<void>; onUndoFinding?:(finding:AsteroidFinding)=>Promise<void>; preliminary?: AsteroidPreliminary | null; checkState?: PixelState; onFramesReady?: (preview:FieldPreview)=>void; onCheck?:()=>void;
 }) {
-  const [tab,setTab]=useState<"review"|"frames"|"results"|"sources">("review");
   const [filter,setFilter]=useState<FrameReviewFilter>("selected");
   const sortedReports=[...reports].sort((a,b)=>(a.created_at??a.updated_at).localeCompare(b.created_at??b.updated_at)||a.id.localeCompare(b.id));
   const selected=reports.find(f=>f.id===selectedFindingId)??sortedReports.find(f=>f.decision==='keep'||f.decision==='unsure')??sortedReports[0];
@@ -75,7 +75,7 @@ export function AsteroidFieldPreview({ preview, busy, canSkip, onNext, onBack, o
     <div className={styles.runHeading}><div><h2>{preview.search.date} · {preview.search.ra.toFixed(3)}°, {preview.search.dec.toFixed(3)}°</h2><p className={styles.savedDecision}>DECam · <a href="https://astroarchive.noirlab.edu/" target="_blank" rel="noreferrer">NOIRLab archive ↗</a> · {preview.total} exposures</p></div>{onBack&&<button className="text-button" onClick={onBack}>Back to current</button>}</div>
     <div className="record-tabs" role="group" aria-label="Run views">{([['review','Review'],['frames','Frames'],['results','Results'],['sources','Sources']] as const).map(([value,label])=><button key={value} className={tab===value?'active':''} aria-pressed={tab===value} onClick={()=>{setTab(value);if(value==='frames')setPlay(false);}}>{label}{value==='results'&&reports.length?` · ${reports.length}`:''}</button>)}</div>
     {!!sortedReports.length&&<div className={styles.objectTabs} aria-label="Objects">{sortedReports.map((f,i)=><button className="text-button" key={f.id} aria-pressed={selected?.id===f.id} onClick={()=>{onSelectFinding?.(f.id);setPlay(true);}}>Object {i+1}{f.decision==='unreviewed'?' · undone':f.state!=='ready'?' · pending':''}</button>)}</div>}
-    {tab==='results'&&<AsteroidEvidence finding={selected} preview={preview} onChange={onChangeFinding} onUndo={onUndoFinding} onFrame={index=>{goToFrame(index);setTab('review');}}/>}
+    {tab==='results'&&<AsteroidEvidence finding={selected} preview={preview} onChange={onChangeFinding} onUndo={onUndoFinding} analyzing={analyzing} onRetry={onReanalyze?f=>onReanalyze(f,f.excluded_frames??[]):undefined} onFrame={index=>{goToFrame(index);setTab('review');}}/>}
     {tab==='sources'&&<AsteroidSources preview={preview}/>}
     <div className={styles.review} hidden={tab==='results'||tab==='sources'}><div className={styles.viewer}>
     {!failed && frames.length < preview.total && <AsteroidProgress label="Loading frames" message={`${frames.length} / ${preview.total}`} completed={frames.length} total={preview.total} />}
@@ -120,7 +120,7 @@ export function AsteroidFieldPreview({ preview, busy, canSkip, onNext, onBack, o
       <h2>{activeReports.length?"Another moving object?":"Moving object?"}</h2>
       {checkState?.busy ? <AsteroidProgress label="Motion check" message={checkState.message} /> : <p className={styles.savedDecision} role="status">{preliminary?.state==='ready'?(preliminary.tracks.length?`${preliminary.tracks.length} motion suggestion${preliminary.tracks.length===1?'':'s'}`:"No motion suggested. You can still mark an object."):checkState?.error||""}{!preliminary&&onCheck&&<button className="text-button" onClick={onCheck}>Check motion</button>}</p>}
       {!decision&&!!preliminary?.tracks.length&&<div className={styles.suggestionButtons}>{preliminary.tracks.map(t=><button className="text-button" key={t.id} onClick={()=>{onEngage?.();setDecision('keep');setMarks([t.marks[0],t.marks[t.marks.length-1]]);setFrame(Math.max(0,t.marks[0].index));setPlay(false);}}>Inspect suggestion {t.id}</button>)}</div>}
-      {selected?.result?.track&&<button className="text-button" onClick={()=>setTab("results")}>View results · {selected.result.track.observations.length} measured positions →</button>}
+      {selected&&<button className="secondary-button" onClick={()=>setTab("results")}>View analysis{selected.result?.track?` · ${selected.result.track.observations.length} measured positions`:''} →</button>}
       {decision ? <><p className={styles.markHelp}>{marks.length < 2 ? `Click the object in ${marks.length ? "this second" : "the first"} frame.` : "Two positions marked."}</p>
         <div className="action-row">
         <button className="primary-button" disabled={saving || marks.length < 2} onClick={() => void submit()}>{saving ? "Saving…" : "Send for analysis"}</button>

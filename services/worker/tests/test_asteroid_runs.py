@@ -68,3 +68,48 @@ def test_historical_classification_revisions_keep_author_and_original_decisions(
     assert first['id']==second['id']==third['id']
     assert [r['decision'] for r in third['history']]==['keep','artifact']
     assert third['observer_code']=='FIRST' and len(findings.listing(m,owner))==1
+
+
+def test_history_requires_a_current_human_decision_not_images_visits_or_checks(tmp_path):
+    m,owner,job,path,packet,work=ready(tmp_path)
+    key=runs.register(m,path,work)
+    runs.open_run(m,owner,key)
+    assert runs.listing(m,owner)['items']==[]
+    preliminary.save(path,packet,{'packet_sha256':work['sha256'],'implementation_sha256':device.source_hashes(),'tracks':[]})
+    assert runs.listing(m,owner)['items']==[]
+    marks=[{'index':0,'x':.4,'y':.5},{'index':3,'x':.6,'y':.5}]
+    other,_,_=account(m)
+    for decision in ('keep','artifact','unsure'):
+        flag=findings.save(m,path,packet,marks,decision,'FIRST',owner)
+        mine=runs.listing(m,owner)['items'][0]
+        assert mine['mine'] and mine['flags']==1 and mine['decisions'][decision]==1
+        assert mine['finding_id']==flag['id']
+        shared=runs.listing(m,other)['items'][0]
+        assert not shared['mine'] and not shared['finding_id'] and not any(shared['decisions'].values())
+        runs.open_run(m,other,key)
+        assert not runs.listing(m,other)['items'][0]['mine']
+    before=runs.listing(m,owner)['items'][0]['updated_at']
+    atomic_json(m.directory(owner)/'run-visits.json',{key:'2999-01-01T00:00:00Z'})
+    assert runs.listing(m,owner)['items'][0]['updated_at']==before
+    findings.save(m,path,packet,marks,'unreviewed','FIRST',owner)
+    assert runs.listing(m,owner)['items']==runs.listing(m,other)['items']==[]
+    assert runs.open_run(m,owner,key)['packet_id']==packet
+
+
+def test_results_open_the_packet_with_the_saved_decision_and_preserve_object_selection(tmp_path):
+    m,owner,job,path,packet,work=ready(tmp_path)
+    key=runs.register(m,path,work)
+    duplicate='d'*20;second=copy.deepcopy(work);second['id']=duplicate
+    shutil.copytree(path/'device'/packet,path/'device'/duplicate)
+    atomic_json(path/'device'/duplicate/'packet.json',second)
+    marks=[{'index':0,'x':.4,'y':.5},{'index':3,'x':.6,'y':.5}]
+    flag=findings.save(m,path,duplicate,marks,'keep','FIRST',owner)
+    assert runs.open_run(m,owner,key)['packet_id']==duplicate
+    first=findings.save(m,path,packet,marks,'unsure','FIRST',owner)
+    assert runs.open_run(m,owner,key,flag['id'])['packet_id']==duplicate
+    assert runs.open_run(m,owner,key,first['id'])['packet_id']==packet
+    with pytest.raises(ArchiveError,match='Finding not found'):
+        runs.open_run(m,owner,key,'0'*20)
+    other,_,_=account(m)
+    with pytest.raises(ArchiveError,match='Finding not found'):
+        runs.open_run(m,other,key,flag['id'])

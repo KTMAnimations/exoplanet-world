@@ -49,5 +49,11 @@ export type AsteroidBenchmark = {
 };
 export type AsteroidCatalog = { items: { id: string; date: string; exposures: number; tracklets: number; filter: string }[]; default: string; snapshot_date: string; benchmark: AsteroidBenchmark };
 
-export type AsteroidRun = {id:string;search:{date:string;ra:number;dec:number};frames:number;created_at:string;updated_at:string;mine:boolean;flags:number};
+export type AsteroidRun = {id:string;search:{date:string;ra:number;dec:number};frames:number;created_at:string;updated_at:string;mine:boolean;flags:number;finding_id:string|null;decisions:Record<Exclude<AsteroidDecision,'unreviewed'>,number>};
+export type AsteroidRunView = 'review'|'frames'|'results'|'sources';
+export function asteroidRunHref(run:string,view:AsteroidRunView='review',finding?:string|null) {
+  const query=new URLSearchParams({view});
+  if(finding)query.set('object',finding);
+  return `/asteroids/runs/${run}?${query}`;
+}
 export type AsteroidPreliminary = {state:"not_checked"|"ready";tracks:{id:string;marks:AsteroidMark[]}[]};

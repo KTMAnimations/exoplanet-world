@@ -46,9 +46,14 @@ async def main():
   await page.goto(a.base_url+'/asteroids',wait_until='domcontentloaded')
   assert await page.get_by_role('checkbox',name='Auto search').count()==0
   await page.get_by_role('region',name='Previous runs').wait_for()
-  field=page.get_by_role('link',name='Open 2020-10-21 · 352.895°, -2.443°',exact=True)
-  await field.wait_for();started=time.monotonic();await field.click()
+  await page.get_by_text('No decisions yet. Runs appear here after you save Yes, No, or Unsure.',exact=True).wait_for()
+  assert not (await (await context.request.get(worker+'/runs',headers=headers)).json())['items']
+  registered=await context.request.post(worker+'/jobs/'+f['job']+'/device/'+f['packet']+'/run',headers=headers,data={})
+  permalink=a.base_url+'/asteroids/runs/'+(await registered.json())['run_id']
+  started=time.monotonic();await page.goto(permalink,wait_until='domcontentloaded')
   region=page.get_by_role('region',name='Archive field preview');images=region.locator('img')
+  views=region.get_by_role('group',name='Run views')
+  evidence=region.get_by_role('region',name='Object results')
   await images.first.wait_for();first=time.monotonic()-started
   meter=region.get_by_role('progressbar',name='Loading frames',exact=True)
   await page.wait_for_function("[...document.querySelectorAll('progress')].some(p=>p.getAttribute('aria-label')==='Loading frames'&&p.value===3&&p.max===8)")
@@ -67,6 +72,7 @@ async def main():
   await region.get_by_text('2 motion suggestions',exact=True).wait_for()
   assert await region.get_by_role('button',name='Nothing spotted',exact=True).is_enabled()
   assert page.url==permalink and not saved,'Preliminary check advanced or classified the field'
+  assert not (await (await context.request.get(worker+'/runs',headers=headers)).json())['items'],'Automatic check appeared in history'
   await region.get_by_role('button',name='Inspect suggestion 1',exact=True).click()
   assert await region.get_by_role('button',name='Send for analysis',exact=True).is_enabled()
   await region.get_by_role('button',name='Cancel',exact=True).click()
@@ -79,6 +85,7 @@ async def main():
   assert sum(slow)/len(slow)>2*sum(fast)/len(fast),(fast,slow)
   await region.get_by_role('button',name='Fast',exact=True).click()
   async def mark_and_send(marks):
+   await views.get_by_role('button',name='Review',exact=True).click()
    await region.get_by_role('button',name='Yes',exact=True).click()
    box=region.get_by_role('group',name=re.compile('Mark the moving object'));bounds=await box.bounding_box()
    for mark in marks:
@@ -87,14 +94,17 @@ async def main():
     await box.click(position={'x':bounds['width']*mark['x'],'y':bounds['height']*mark['y']})
    async with page.expect_response(lambda response:response.url.endswith('/flags') and response.request.method=='POST') as response:
     await region.get_by_role('button',name='Send for analysis',exact=True).click()
-   return await (await response.value).json()
+   flag=await (await response.value).json()
+   await evidence.wait_for()
+   assert await views.get_by_role('button',name=re.compile('^Results')).get_attribute('aria-pressed')=='true'
+   assert 'object='+flag['id'] in page.url
+   return flag
   first_flag=await mark_and_send(f['objects'][0])
   assert first_flag['state']=='pending','Old automatic measurements were reused'
-  await region.get_by_text('1 object flagged.',exact=False).wait_for()
+  assert (await (await context.request.get(worker+'/runs',headers=headers)).json())['items'][0]['flags']==1
   assert await region.get_attribute('data-packet')==f['packet']
   second_flag=await mark_and_send(f['objects'][1])
   assert second_flag['id']!=first_flag['id']
-  await region.get_by_text('2 objects flagged.',exact=False).wait_for()
   assert await region.get_attribute('data-packet')==f['packet'],'Flagging advanced before all objects were marked'
   for _ in range(1200):
    if len(saved)==2:break
@@ -104,6 +114,7 @@ async def main():
   assert all(x['state']=='ready' and len(x['result']['track']['observations'])>=4 for x in saved)
   assert all(x['result']['track']['catalog_status']=='ambiguous' and x['execution']=='browser' for x in saved)
   assert all(len(x['measured_marks'])==8 for x in saved)
+  await views.get_by_role('button',name='Review',exact=True).click()
   await region.get_by_role('button',name='Object 1',exact=True).click()
   slider=region.get_by_role('slider',name='Field frame')
   for i in range(8):
@@ -166,9 +177,10 @@ async def main():
   article=panel.locator('article').first
   await article.get_by_role('button',name='No',exact=True).click();await article.get_by_text('No · TEST',exact=True).wait_for()
   await article.get_by_role('button',name='Unsure',exact=True).click();await article.get_by_text('Unsure · TEST',exact=True).wait_for()
-  await panel.get_by_role('button',name='Undo',exact=True).first.click();await panel.get_by_text('Undone · TEST',exact=True).wait_for()
+  await panel.get_by_role('button',name='Undo',exact=True).first.click();await page.get_by_role('button',name='My findings · 1',exact=True).wait_for()
   assert await panel.get_by_text('Yes · TEST',exact=True).count()==1
-  await panel.get_by_role('button',name='2020-10-21 · 352.895°, -2.443°',exact=True).last.click()
+  await panel.get_by_role('button',name='View analysis',exact=True).click()
+  await evidence.get_by_text('8 / 8 included frames',exact=True).wait_for()
   await page.wait_for_function("[...document.querySelectorAll('button')].some(b=>b.textContent==='Yes'&&!b.disabled)")
   await views.get_by_role('button',name='Review',exact=True).click()
   await region.get_by_role('img',name=re.compile('Measured object')).wait_for()
@@ -179,20 +191,31 @@ async def main():
   await page.evaluate('window.scrollTo(0,0)')
   await page.screenshot(path=str(a.output/'field-review-mobile.png'),full_page=True)
   await page.set_viewport_size({'width':1440,'height':1000})
-  await page.go_back();await page.get_by_role('region',name='Previous runs').wait_for()
+  await page.get_by_role('link',name='← Previous runs',exact=True).click();await page.get_by_role('region',name='Previous runs').wait_for()
   assert not await page.get_by_text('This field reservation expired. Load another field.',exact=True).count()
   assert urlparse(page.url).path=='/asteroids','Browser Back reopened the run automatically'
   await page.get_by_role('button',name='All runs',exact=True).click()
   await page.get_by_role('columnheader',name='Observed',exact=False).get_by_role('button').click()
   await page.evaluate('window.scrollTo(0,0)')
   await page.screenshot(path=str(a.output/'previous-runs.png'),full_page=True)
-  response=await page.goto(permalink);assert response and response.status==200
+  link=page.get_by_role('link',name='View results for 2020-10-21 · 352.895°, -2.443°',exact=True)
+  await link.click();await evidence.get_by_text('8 / 8 included frames',exact=True).wait_for()
+  results_url=page.url
+  response=await page.reload();assert response and response.status==200
+  await evidence.get_by_text('8 / 8 included frames',exact=True).wait_for()
+  await page.go_back();await page.get_by_role('region',name='Previous runs').wait_for()
+  await page.goto(results_url);await evidence.get_by_text('8 / 8 included frames',exact=True).wait_for()
+  await evidence.get_by_role('button',name='Undo',exact=True).click()
+  await page.get_by_role('link',name='← Previous runs',exact=True).click()
+  await page.get_by_text('No decisions yet. Runs appear here after you save Yes, No, or Unsure.',exact=True).wait_for()
+  assert not (await (await context.request.get(worker+'/runs',headers=headers)).json())['items']
+  await page.goto(permalink)
   await region.get_by_role('button',name='Yes',exact=True).wait_for()
-  await region.get_by_role('button',name='Next field',exact=True).wait_for()
+  await region.get_by_role('button',name='Nothing spotted',exact=True).wait_for()
   assert not errors,errors
   assert await page.evaluate('window.__pipRequests')==0
   assert not heartbeats,'Historical viewing renewed an unrelated or expired field reservation'
-  report={'permalink':permalink,'historical_reservation_untouched':True,'first_frame_seconds':round(first,3),'all_eight_frames_seconds':round(all_frames,3),'preliminary_suggestions':2,'preliminary_does_not_advance_or_vote':True,'permalink_reload_and_back':True,'historical_reclassification':True,'fast_blink_ms':fast,'slow_blink_ms':slow,'expired_field_flaggable':True,'old_automatic_astrometry_not_reused':True,'multiple_objects_same_field':len({f['id'] for f in saved}),'all_measured_circles':8,'reanalysis_excludes_frame':True,'restoring_frames_recomputes':True,'no_asteroid_popup':True,'source_links':8,'frame_progress':True,'flags_survive_reload_and_undo':True,'browser_guided_positions':len(saved[-1]['result']['track']['observations']),'catalog_uncertainty_preserved':True,'observer_code':'TEST','page_errors':errors,'fixture_only':True}
+  report={'history_decisions_only':True,'yes_opens_analysis':True,'results_link_reload_and_back':True,'undo_removes_history':True,'permalink':permalink,'historical_reservation_untouched':True,'first_frame_seconds':round(first,3),'all_eight_frames_seconds':round(all_frames,3),'preliminary_suggestions':2,'preliminary_does_not_advance_or_vote':True,'permalink_reload_and_back':True,'historical_reclassification':True,'fast_blink_ms':fast,'slow_blink_ms':slow,'expired_field_flaggable':True,'old_automatic_astrometry_not_reused':True,'multiple_objects_same_field':len({f['id'] for f in saved}),'all_measured_circles':8,'reanalysis_excludes_frame':True,'restoring_frames_recomputes':True,'no_asteroid_popup':True,'source_links':8,'frame_progress':True,'flags_survive_reload_and_undo':True,'browser_guided_positions':len(saved[-1]['result']['track']['observations']),'catalog_uncertainty_preserved':True,'observer_code':'TEST','page_errors':errors,'fixture_only':True}
   (a.output/'report.json').write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
   await context.close();await browser.close()
 asyncio.run(main())

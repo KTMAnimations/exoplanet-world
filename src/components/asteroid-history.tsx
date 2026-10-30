@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { readApiResponse, apiErrorMessage } from "@/lib/api-response";
-import type { AsteroidRun } from "@/lib/asteroids";
+import { asteroidRunHref, type AsteroidRun } from "@/lib/asteroids";
 import styles from "./asteroids.module.css";
 
 type Sort = "updated_at" | "date" | "flags";
@@ -22,10 +22,10 @@ export function AsteroidHistory() {
     <div className={styles.runHeading}><h2>Previous runs</h2><div className={styles.runTabs} aria-label="Run scope"><button className="text-button" aria-pressed={scope==='mine'} onClick={()=>{setScope('mine');setPage(0);}}>My runs</button><button className="text-button" aria-pressed={scope==='all'} onClick={()=>{setScope('all');setPage(0);}}>All runs</button></div></div>
     <label className={styles.runSearch}>Find a date or coordinates<input type="search" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}} /></label>
     {loading?<p role="status">Loading runs…</p>:error?<p role="alert">{error}</p>:<>
-      <div className={styles.runTable}><table><thead><tr>{heading('date','Observed')}<th scope="col">Sky position</th>{heading('updated_at','Updated')}{heading('flags','Your flags')}<th scope="col"><span className={styles.srOnly}>Open</span></th></tr></thead><tbody>
-        {filtered.slice(page*20,(page+1)*20).map(r=><tr key={r.id}><td>{r.search.date}</td><td>{r.search.ra.toFixed(3)}°, {r.search.dec.toFixed(3)}°</td><td>{r.updated_at.slice(0,16).replace('T',' ')}</td><td>{r.flags||'—'}</td><td><Link href={`/asteroids/runs/${r.id}`} aria-label={`Open ${r.search.date} · ${r.search.ra.toFixed(3)}°, ${r.search.dec.toFixed(3)}°`}>{r.flags?'Reclassify':'Open'}</Link></td></tr>)}
+      <div className={styles.runTable}><table><thead><tr>{heading('date','Observed')}<th scope="col">Sky position</th>{heading('updated_at','Updated')}{heading('flags','Your decisions')}<th scope="col"><span className={styles.srOnly}>Open</span></th></tr></thead><tbody>
+        {filtered.slice(page*20,(page+1)*20).map(r=><tr key={r.id}><td>{r.search.date}</td><td>{r.search.ra.toFixed(3)}°, {r.search.dec.toFixed(3)}°</td><td>{r.updated_at.slice(0,16).replace('T',' ')}</td><td>{([['keep','Yes'],['artifact','No'],['unsure','Unsure']] as const).filter(([key])=>r.decisions[key]).map(([key,label])=>`${label}${r.decisions[key]>1?` × ${r.decisions[key]}`:''}`).join(' · ')||'—'}</td><td><Link href={asteroidRunHref(r.id,r.mine?'results':'review',r.finding_id)} aria-label={`${r.mine?'View results':'Review images'} for ${r.search.date} · ${r.search.ra.toFixed(3)}°, ${r.search.dec.toFixed(3)}°`}>{r.mine?'View results':'Review images'}</Link></td></tr>)}
       </tbody></table></div>
-      {!filtered.length&&<p>{scope==='mine'?'No runs viewed yet. Open All runs to inspect shared images.':'No matching runs.'}</p>}
+      {!filtered.length&&<p>{scope==='mine'?'No decisions yet. Runs appear here after you save Yes, No, or Unsure.':'No matching classified runs.'}</p>}
       {filtered.length>20&&<nav className={styles.navigation} aria-label="Runs pages"><button className="text-button" disabled={!page} onClick={()=>setPage(p=>p-1)}>Previous</button><span>{page+1} / {Math.ceil(filtered.length/20)}</span><button className="text-button" disabled={(page+1)*20>=filtered.length} onClick={()=>setPage(p=>p+1)}>Next</button></nav>}
     </>}
   </section>;

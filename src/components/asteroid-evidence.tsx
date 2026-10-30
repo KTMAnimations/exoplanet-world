@@ -15,7 +15,7 @@ function download(value: string, filename: string, type: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function AsteroidEvidence({ finding, preview, onFrame, onChange, onUndo }: { finding?: AsteroidFinding; preview: FieldPreview; onFrame: (index: number) => void; onChange?:(finding:AsteroidFinding,decision:AsteroidDecision)=>Promise<void>; onUndo?:(finding:AsteroidFinding)=>Promise<void> }) {
+export function AsteroidEvidence({ finding, preview, onFrame, onChange, onUndo, onRetry, analyzing }: { finding?: AsteroidFinding; preview: FieldPreview; onFrame: (index: number) => void; onChange?:(finding:AsteroidFinding,decision:AsteroidDecision)=>Promise<void>; onUndo?:(finding:AsteroidFinding)=>Promise<void>; onRetry?:(finding:AsteroidFinding)=>Promise<void>; analyzing?:boolean }) {
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
   const revise=async(action:()=>Promise<void>)=>{setBusy(true);setError("");try{await action();}catch(e){setError(e instanceof Error?e.message:"Could not update classification");}finally{setBusy(false);}};
   if (!finding) return <p className={styles.savedDecision}>Mark an object with Yes or Unsure to measure its motion.</p>;
@@ -29,6 +29,7 @@ export function AsteroidEvidence({ finding, preview, onFrame, onChange, onUndo }
     {track?.catalog_status === "ambiguous" && <p>Catalog predictions overlap these measurements, but the checks cannot establish a unique match. This is not a confirmed new asteroid.</p>}
     {track?.catalog_status === "unchecked" && <p>Some catalog queries did not finish. A missing check is not evidence of a new object.</p>}
     {finding.result?.reason && <p>{finding.result.reason}</p>}
+    {!track&&finding.decision!=='artifact'&&finding.decision!=='unreviewed'&&onRetry&&<button className="primary-button" disabled={busy||analyzing} onClick={()=>void revise(()=>onRetry(finding))}>{analyzing?'Analyzing…':'Analyze on this device'}</button>}
     {track && <>
       <dl className={styles.measurements}>
         <div><dt>Measured positions</dt><dd>{observations.length} / {preview.total - (finding.excluded_frames?.length ?? 0)} included frames</dd></div>

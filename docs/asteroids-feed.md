@@ -136,11 +136,18 @@ browser preloads every candidate frame before autoplay and enables decisions, th
 advances after a successful attributed save. Back and Undo preserve review history.
 The page opens directly to image controls and selects the default survey queue.
 **Previous runs** is a searchable table with My runs / All runs and sortable
-observation date, update time and personal flag count. Each sequence has a stable
+observation date, update time and personal decision count. Only fields with an
+active, explicit Yes / No / Unsure decision appear. Loading, visiting, skipping
+or automatically checking a field does not add it to history. Undoing the last
+decision removes it from history without deleting its retained images or evidence.
+My runs means classified by this observer, not merely visited. Each sequence has a stable
 `/asteroids/runs/<run-id>` URL derived from its public image identity, independent
 of scientific-code revisions or account IDs. Reload, bookmarks and browser Back
-reopen the same sequence. **Reclassify** opens the saved marks with Yes / No /
-Unsure and Undo controls; revisions preserve authenticated attribution and history.
+reopen the same sequence. **View results** links directly to the selected object's
+analysis using `?view=results&object=<finding-id>`; reload preserves both selections.
+Opening results selects the exact personal packet carrying that finding, even if
+the same public field was loaded in several workspaces. Yes / No / Unsure and Undo
+controls preserve authenticated attribution and revision history.
 
 All runs retains checksum-verified public DECam sources separately from account
 workspaces, using hard links where possible. Opening another observer's run creates
@@ -228,7 +235,9 @@ activity. Frame counts reflect decoded previews. Measurement progress counts onl
 completed exposures; unknown-duration stages remain indeterminate.
 
 Results show the selected object's full measured positions, residual, motion rate,
-span, catalog evidence and CSV/JSON downloads. Every measured position is projected
+span, catalog evidence and CSV/JSON downloads. Sending a marked object opens its
+analysis view immediately. Unfinished measurements offer Analyze on this device;
+My findings also has a direct View analysis button. Every measured position is projected
 through the same north-up TAN WCS as the full-field previews. Seed clicks remain
 separate from measured positions; a partial measurement never invents extra circles.
 Sources lists each original public archive image and mask with exposure time and

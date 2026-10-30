@@ -52,28 +52,34 @@ def packets(manager,owner=None):
         if work and work['target']['kind']!='followup':yield file.parents[2],work
 
 
+def decisions(path,work):
+    return [f for p in (path/'device'/work['id']/'findings').glob('*.json')
+            if (f:=read_json(p)) and f.get('decision') in {'keep','artifact','unsure'}]
+
+
 def listing(manager,owner):
-    # Existing public fields are indexed once; subsequent calls reuse retained
-    # immutable sources. No review, account identifier or old classification is published.
+    # Retaining images is separate from history. Only explicit, still-active
+    # human decisions qualify; visits and automatic checks never do.
+    own={};decided={}
     with manager.lock:
         for path,work in packets(manager):
             try:register(manager,path,work)
             except (OSError,ArchiveError):continue
-    own={}
-    for path,work in packets(manager,owner):
-        flags=[read_json(p) for p in (path/'device'/work['id']/'findings').glob('*.json')]
-        active=[f for f in flags if f['decision']!='unreviewed']
-        key=identity(work);previous=own.setdefault(key,{'flags':0,'updated_at':work.get('prepared_at','')})
-        previous['flags']+=len(active)
-        previous['updated_at']=max(previous['updated_at'],*(f['updated_at'] for f in flags)) if flags else previous['updated_at']
-    visits=read_json(manager.directory(owner)/'run-visits.json',{})
-    for key,value in own.items():value['updated_at']=max(value['updated_at'],visits.get(key,''))
+            active=decisions(path,work)
+            if not active:continue
+            key=identity(work);stamp=max(f['updated_at'] for f in active)
+            decided[key]=max(decided.get(key,''),stamp)
+            if path.parent.name==owner:own.setdefault(key,[]).extend(active)
     items=[]
     for file in (manager.shared.root/'runs').glob('*/run.json'):
-        run=read_json(file);mine=own.get(run['id']);work=run['packet']
+        run=read_json(file)
+        if run['id'] not in decided:continue
+        mine=own.get(run['id'],[]);work=run['packet']
+        latest=max(mine,key=lambda f:(f['updated_at'],f['id'])) if mine else None
         items.append({'id':run['id'],'search':{k:work['search'][k] for k in ('date','ra','dec')},'frames':len(work['rows']),
-                      'created_at':run['created_at'],'updated_at':mine['updated_at'] if mine else run['created_at'],
-                      'mine':bool(mine),'flags':mine['flags'] if mine else 0})
+                      'created_at':run['created_at'],'updated_at':latest['updated_at'] if latest else decided[run['id']],
+                      'mine':bool(mine),'flags':len(mine),'finding_id':latest['id'] if latest else None,
+                      'decisions':{decision:sum(f['decision']==decision for f in mine) for decision in ('keep','artifact','unsure')}})
     return {'items':sorted(items,key=lambda r:(r['updated_at'],r['id']),reverse=True)}
 
 
@@ -82,14 +88,20 @@ def visit(manager,owner,key):
     atomic_json(file,{**read_json(file,{}),key:now()})
 
 
-def open_run(manager,owner,key):
+def open_run(manager,owner,key,finding_id=None):
     directory=folder(manager,key);run=read_json(directory/'run.json')
     if not run:
         listing(manager,owner);run=read_json(directory/'run.json')
     if not run:raise ArchiveError('Run not found')
     visit(manager,owner,key)
-    for path,work in packets(manager,owner):
-        if identity(work)==key:return {'run_id':key,'job_id':path.name,'packet_id':work['id']}
+    matches=[(path,work) for path,work in packets(manager,owner) if identity(work)==key]
+    if finding_id:
+        if not re.fullmatch('[a-f0-9]{20}',finding_id):raise ArchiveError('Finding not found')
+        matches=[(path,work) for path,work in matches if (path/'device'/work['id']/'findings'/f'{finding_id}.json').is_file()]
+        if not matches:raise ArchiveError('Finding not found in this run')
+    if matches:
+        path,work=max(matches,key=lambda pair:max((f['updated_at'] for f in decisions(*pair)),default=''))
+        return {'run_id':key,'job_id':path.name,'packet_id':work['id']}
     # One replay workspace holds many runs without consuming a survey allocation.
     job=str(uuid5(UUID(owner),'asteroid-public-runs-v1'));path=manager.directory(owner,job)
     if not (path/'job.json').exists():
