@@ -87,3 +87,11 @@ test('preliminary checks keep empty and positive fields open without voting or a
   assert.ok(h.calls.every(c=>!c.body?.action && !c.path.includes('/review') && !c.path.endsWith('/flags')));assert.equal(h.releases,1);
  }
 });
+
+test('Next from a saved run only returns the viewed current packet to the pool',async()=>{
+ for(const viewedPacket of ['packet','historical']) {
+  const h=harness();await h.queue.next('job',viewedPacket);await tick();
+  assert.equal(h.calls.filter(c=>c.body?.action==='next').length,viewedPacket==='packet'?1:0);
+  assert.equal(h.calls.filter(c=>c.body?.action==='load').length,1);
+ }
+});

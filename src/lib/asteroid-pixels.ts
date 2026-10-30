@@ -121,7 +121,7 @@ export class AsteroidPixels {
       return null;
     } finally {this.worker?.terminate();this.worker=null;unwatch?.();release?.();if(this.abort===controller)this.abort=null;this.emit({busy:false,message:'',error:failure});}
   }
-  async next(jobId: string) {
+  async next(jobId: string, viewedPacket?: string) {
     if (this.advancing || this.disposed) return;
     this.advancing = true;
     const finished = this.finished; this.stop(); const generation = this.generation; await finished;
@@ -131,7 +131,7 @@ export class AsteroidPixels {
       this.emit({ busy: true, message: 'Loading next field…' });
       const job = await this.options.api<AsteroidJob>(`jobs/${jobId}`, 'GET', undefined, signal);
       if (this.disposed || generation !== this.generation) return;
-      if (job.device_work) this.updated(await this.options.api<AsteroidJob>(`jobs/${jobId}`, 'POST', { action: 'next' }, signal));
+      if (job.device_work && (!viewedPacket || job.device_work.id === viewedPacket)) this.updated(await this.options.api<AsteroidJob>(`jobs/${jobId}`, 'POST', { action: 'next' }, signal));
       if (generation === this.generation) void this.browse(jobId);
     } catch (error) { if (!this.disposed) this.emit({ busy: false, message: '', error: apiErrorMessage(error, 'Could not load the next field') }); }
     finally { this.advancing = false; }

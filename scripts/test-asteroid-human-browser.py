@@ -113,6 +113,7 @@ async def main():
   await page.get_by_role('columnheader',name='Observed',exact=False).get_by_role('button').click()
   await page.screenshot(path=str(a.output/'previous-runs.png'),full_page=True)
   await page.goto(permalink);await region.get_by_role('button',name='Yes',exact=True).wait_for()
+  await region.get_by_role('button',name='Next field',exact=True).wait_for()
   assert not errors,errors
   report={'first_frame_seconds':round(first,3),'all_eight_frames_seconds':round(all_frames,3),'preliminary_suggestions':2,'preliminary_does_not_advance_or_vote':True,'permalink_reload_and_back':True,'historical_reclassification':True,'fast_blink_ms':fast,'slow_blink_ms':slow,'expired_field_flaggable':True,'old_automatic_astrometry_not_reused':True,'multiple_objects_same_field':len(saved),'flags_survive_reload_and_undo':True,'browser_guided_positions':len(saved[-1]['result']['track']['observations']),'catalog_uncertainty_preserved':True,'observer_code':'TEST','page_errors':errors,'fixture_only':True}
   (a.output/'report.json').write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
