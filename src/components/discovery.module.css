@@ -77,7 +77,7 @@
 .investigateAction { display: inline-flex; flex-direction: column; gap: 6px; }
 .investigateAction small { color: #9b3035; max-width: 230px; }
 .investigateAction button { font-size: 12px; padding: 9px 12px; min-height: 34px; }
-.pagination { display: flex; justify-content: space-between; align-items: center; border-block: 1px solid var(--line); padding: 16px 0; font-size: 11px; color: var(--discovery-muted); }
+.pagination { display: flex; flex-wrap: wrap; gap: var(--action-gap); justify-content: space-between; align-items: center; border-block: 1px solid var(--line); padding: 16px 0; font-size: 11px; color: var(--discovery-muted); }
 .historyRow { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 20px 0; border-bottom: 1px solid var(--line); text-decoration: none; font-size: 12px; }
 .historyRow strong { font-size: 14px; color: var(--ink); }
 .historyRow small { display: block; color: var(--discovery-muted); margin-top: 8px; }
@@ -182,7 +182,7 @@
 .computer > button { flex-shrink: 0; }
 @media (max-width: 640px) { .computer, .computerHeading { align-items: flex-start; flex-direction: column; } }
 /* Contribution stays available independently of private result access. */
-.pageActions { display: flex; align-items: flex-start; justify-content: flex-end; gap: 12px; min-width: 0; max-width: 100%; }
+.pageActions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 12px; min-width: 0; max-width: 100%; }
 .pageActions > :global(button) { flex-shrink: 0; }
 .contributionControl { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; min-width: 0; max-width: 360px; }
 .contributionActions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px 12px; }

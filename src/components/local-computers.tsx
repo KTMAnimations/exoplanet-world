@@ -46,9 +46,11 @@ export function LocalComputers({ accountId }: { accountId: string }) {
   }
   return <section className="settings-section" id="local-computers" aria-labelledby="local-computers-heading">
     <header className="settings-section-heading"><h2 id="local-computers-heading">Local computers</h2></header>
-    <Link className="primary-button" href="/observations">Run in this browser</Link>
+    <div className="action-row">
+      <Link className="primary-button" href="/observations">Run in this browser</Link>
+      {enabled !== false && <a className="secondary-button" href="/api/local/download" download>Download local helper</a>}
+    </div>
     {enabled === false ? <p className="settings-note">The local helper is unavailable.</p> : <>
-      <a className="secondary-button" href="/api/local/download" download>Download local helper</a>
       <p className="settings-note">Requires Python 3.11. Extract the ZIP and follow the included setup instructions.</p>
       <form onSubmit={event => { event.preventDefault(); void change("POST", { code }); }} className="local-pair-form">
         <label>Connection code from the local workspace<input value={code} maxLength={12} autoComplete="off" spellCheck={false} placeholder="ABCDE–12345" onChange={event => setCode(event.target.value)} /></label>
@@ -77,7 +79,9 @@ export function LocalRunPanel({ job }: { job: JobRecord }) {
       id: `observation:${job.id}`, title: job.target || job.sourceName, runtime: "helper",
       message: offline ? "Waiting for local helper…" : job.message, percent: offline ? null : reductionProgress(job.message)?.percent ?? null,
     }} />}
-    {url && <a className="primary-button" href={url} target="_blank" rel="noreferrer">Open local workspace</a>}
-    <Link className="text-button" href="/settings#local-computers">Manage local computers</Link>
+    <div className="action-row">
+      {url && <a className="primary-button" href={url} target="_blank" rel="noreferrer">Open local workspace</a>}
+      <Link className="text-button" href="/settings#local-computers">Manage local computers</Link>
+    </div>
   </section>;
 }

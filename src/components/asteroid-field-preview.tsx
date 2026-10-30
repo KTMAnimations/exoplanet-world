@@ -86,8 +86,10 @@ export function AsteroidFieldPreview({ preview, busy, canSkip, onNext, onBack, o
       <h2>Moving object?</h2>
       {!!shown?.markers?.length && <p className={styles.savedDecision}>{shown.markers.length} measured track{shown.markers.length===1?"":"s"}{shown.markers.some(m=>m.status==="ambiguous")?" · catalog match uncertain":""}</p>}
       {decision ? <><p className={styles.markHelp}>{marks.length < 2 ? `Click the object in ${marks.length ? "this second" : "the first"} frame.` : "Two positions marked."}</p>
+        <div className="action-row">
         <button className="primary-button" disabled={saving || marks.length < 2} onClick={() => void submit()}>{saving ? "Saving…" : "Send for analysis"}</button>
         <button className="text-button" disabled={saving} onClick={() => {setDecision(null);setMarks([]);}}>Cancel</button>
+        </div>
       </> : <div className={styles.decisions}>
         <button disabled={!onFlag || frames.length !== preview.total || saving} onClick={() => engage("keep")}>Yes</button>
         <button disabled={!onFlag || frames.length !== preview.total || saving} onClick={() => engage("unsure")}>Unsure</button>

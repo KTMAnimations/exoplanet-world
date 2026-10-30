@@ -1,7 +1,7 @@
 .chart { min-width: 0; margin: 16px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; overflow: hidden; }
 .controls { min-height: 46px; padding: 8px 14px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; border-bottom: 1px solid #edf0f3; font-size: 12px; }
-.controls > div { display: flex; gap: 5px; margin-left: auto; }
-.controls button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; border: 1px solid transparent; border-radius: 4px; background: none; color: #44515f; font: inherit; cursor: pointer; }
+.controls > div { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.controls button { display: inline-flex; min-height: 36px; align-items: center; gap: 6px; padding: 6px 9px; border: 1px solid transparent; border-radius: 4px; background: none; color: #44515f; font: inherit; cursor: pointer; }
 .controls button:hover { background: #f3f5f7; border-color: #d9dfe5; }
 .controls button[aria-pressed=true] { color: #00669e; background: #eaf4fb; border-color: #c4deef; }
 .controls button:disabled { opacity: .4; cursor: default; }

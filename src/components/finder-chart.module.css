@@ -73,7 +73,7 @@
     border-left: 1px solid var(--line);
     border-top: 0;
   }
-  .workbench :global(.frame-bulk-actions) { gap: 4px; margin: 8px 0; }
+  .workbench :global(.frame-bulk-actions) { gap: var(--action-gap); margin: 8px 0; }
   .workbench :global(.frame-bulk-actions .secondary-button) { min-height: 30px; padding: 5px 8px; font-size: 10px; }
   .workbench :global(.frame-bulk-actions .text-button) { padding: 4px 0; }
 }
@@ -92,4 +92,8 @@
     border-left: 0;
     border-top: 1px solid var(--line);
   }
+}
+
+@media (pointer: coarse) {
+  .workbench :global(.frame-bulk-actions .secondary-button), .workbench :global(.frame-bulk-actions .text-button) { min-height: 44px; padding: 8px 10px; }
 }
