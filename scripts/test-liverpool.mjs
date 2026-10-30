@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 import { liverpoolQuery } from "../src/lib/liverpool.ts";
-import { archiveDatasetKey } from "../src/lib/archive-flags.ts";
+import { archiveDatasetKey, isBadArchiveDataset } from "../src/lib/archive-flags.ts";
 
 const search = { target: "WASP-12", night: "2019-01-25", instrument: "IO:O" };
 const run = { id: "a".repeat(64), provider: "liverpool", target: "WASP-12", night: search.night,
@@ -14,6 +14,7 @@ const run = { id: "a".repeat(64), provider: "liverpool", target: "WASP-12", nigh
 function routes({ access = true, sameOrigin = true, active = false, truncated = false, importError = null,
   history = [], submissions = [], workerFailure = false } = {}) {
   const calls = [];
+  const bad = new Set();
   const mocks = {
     "node:crypto": { randomUUID: () => "new-job" },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
@@ -25,8 +26,11 @@ function routes({ access = true, sameOrigin = true, active = false, truncated = 
     "@/lib/worker": { browseLiverpool: async query => { calls.push({ browse: query }); return { runs: [{ ...run, import_error: importError }], truncated }; },
       browseRecentLiverpool: async () => { calls.push({ recent: true }); return { runs: [{ ...run, host: "WASP-12", host_status: "confirmed" }], truncated: false, updating: true, searched_hosts: 42, catalogue_hosts: 8717, catalogue_date: "2026-10-29", next_search_at: null }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerFailure) throw new Response("Liverpool unavailable", { status: 502 }); } },
-    "@/lib/archive-flags": { archiveDatasetKey, flagArchiveDataset: async (owner, dataset, bad) => calls.push({ flag: { owner, dataset, bad } }), rememberArchiveImport: async (owner, id, run) => calls.push({ receipt: { owner, id, run } }),
-      badArchiveDatasets: async owner => { calls.push({ flags: owner }); return new Set(); }, isBadArchiveDataset: () => false },
+    "@/lib/archive-flags": { archiveDatasetKey, flagArchiveDataset: async (owner, dataset, value) => {
+      calls.push({ flag: { owner, dataset, bad: value } });
+      if (value) bad.add(archiveDatasetKey(dataset)); else bad.delete(archiveDatasetKey(dataset));
+    }, rememberArchiveImport: async (owner, id, run) => calls.push({ receipt: { owner, id, run } }),
+      badArchiveDatasets: async owner => { calls.push({ flags: owner }); return bad; }, isBadArchiveDataset },
     "@/lib/observation-history": { archiveImportHistory: async owner => { calls.push({ history: owner }); return new Map([[archiveDatasetKey(run), history]]); } },
     "@/lib/aavso-observations": { aavsoObservations: async code => { calls.push({ observer: code }); return submissions; } },
   };
@@ -99,6 +103,14 @@ test("Liverpool flags stay with the owner and exact dataset", async () => {
   assert.equal((await r.flag({runId:run.id,query:search,bad:true})).status,200);
   assert.equal(r.calls.find(c=>c.flag).flag.owner,"owner");
   assert.equal(r.calls.find(c=>c.flag).flag.dataset.id,run.id);
+  assert.equal((await r.get()).body.runs[0].badData, true);
+  assert.equal((await r.get(true)).body.runs[0].badData, true);
+  assert.equal((await r.post()).status, 409);
+  assert.equal(r.calls.some(c => c.worker || c.receipt), false, 'Flagged data must not start another import');
+  assert.equal((await routes().get(true)).body.runs[0].badData, false, 'Flags are personal');
+  assert.equal((await r.flag({runId:run.id,query:search,bad:false})).status,200);
+  assert.equal((await r.get(true)).body.runs[0].badData, false);
+  assert.equal((await r.post()).status, 202, 'Undo permits importing again');
   assert.equal((await r.flag({runId:run.id,query:search,bad:"yes"})).status,422);
   const locked=routes({access:false});
   assert.equal((await locked.flag({runId:run.id,query:search,bad:false})).status,403);

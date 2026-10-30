@@ -170,7 +170,10 @@ test("dataset identity survives listing changes without affecting other nights o
   }
 });
 
-test("personal flags persist independently of import receipts and other accounts, with reversible concurrent changes", async t => {
+for (const imported of [run, { ...run, provider: "lco", dataset_scope: "123" },
+  { ...run, provider: "liverpool", telescope: "Liverpool Telescope", site: "ORM", camera: "IO:O", filter: "clear,sdss-i", dataset_scope: "PL19A22:44" }]) {
+test(`${imported.provider ?? "mobs"} flags survive deleted import receipts and stay personal and reversible`, async t => {
+  const run = imported;
   const root = await fs.mkdtemp(path.join(tmpdir(), "exoplanet-archive-flags-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const owner = "3ac16b2d-5d61-4475-a507-bb07f62a1663", other = "94f5e121-7272-4157-bdf7-206dd2d89c26", jobId = "07591728-0621-4f26-a5d0-955cefb0cb30";
@@ -179,6 +182,9 @@ test("personal flags persist independently of import receipts and other accounts
   await Promise.all([flags.flagArchiveDataset(owner, run, true), flags.flagArchiveDataset(owner, next, true)]);
   assert.equal((await flagModule(root).badArchiveDatasets(owner)).size, 2, "Flags survive a service restart");
   assert.equal((await flags.badArchiveDatasets(other)).size, 0);
+  const savedFlags = await flags.badArchiveDatasets(owner);
+  assert.equal(savedFlags.has(archiveDatasetKey({ ...run, filter: "Different filter" })), false);
+  if (run.provider) assert.equal(savedFlags.has(archiveDatasetKey({ ...run, dataset_scope: "Different sequence" })), false);
   await flags.rememberArchiveImport(owner, jobId, run);
   assert.equal((await flags.importedArchiveDataset(owner, jobId)).target, run.target);
   assert.equal(await flags.importedArchiveDataset(other, jobId), null);
@@ -189,6 +195,7 @@ test("personal flags persist independently of import receipts and other accounts
   await assert.rejects(flags.flagArchiveDataset("../other", run, true));
   await assert.rejects(flags.importedArchiveDataset(owner, "../other"));
 });
+}
 
 test("older imported runs can be flagged using their manifest, without following paths outside the job", async t => {
   const root = await fs.mkdtemp(path.join(tmpdir(), "exoplanet-archive-legacy-"));
@@ -206,6 +213,11 @@ test("older imported runs can be flagged using their manifest, without following
   await fs.writeFile(lcoManifest, JSON.stringify(lco));
   assert.equal(archiveDatasetKey(await flags.importedArchiveDataset(owner, jobId)), archiveDatasetKey(lco));
   await fs.rm(lcoManifest);
+  const liverpool = { ...run, provider: "liverpool", dataset_scope: "PL19A22:44" };
+  const liverpoolManifest = path.join(directory, "liverpool-source.json");
+  await fs.writeFile(liverpoolManifest, JSON.stringify(liverpool));
+  assert.equal(archiveDatasetKey(await flags.importedArchiveDataset(owner, jobId)), archiveDatasetKey(liverpool));
+  await fs.rm(liverpoolManifest);
   const outside = path.join(root, "other.json");
   await fs.writeFile(outside, JSON.stringify(run));
   await fs.symlink(outside, manifest);

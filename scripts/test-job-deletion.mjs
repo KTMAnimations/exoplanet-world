@@ -56,16 +56,21 @@ test("worker rejection preserves files and restores the original job state", asy
 });
 
 test("deleting an imported run can keep a personal bad-data flag before removing its source", async () => {
-  const r = route({ job: { id, state: "failed", progress: 60, source_name: "MicroObservatory-WASP-52-2026-10-17.zip" } });
-  assert.equal((await r.remove(true)).body.removed, true);
-  const read = r.calls.findIndex(call => call.datasetOwner), flag = r.calls.findIndex(call => call.flagOwner), removed = r.calls.findIndex(call => call.workerDelete);
-  assert.ok(read > r.calls.findIndex(call => call.sql?.includes("RETURNING")));
-  assert.ok(flag > read && flag < removed);
-  assert.equal(r.calls[flag].flagOwner, "owner");
-  assert.equal(r.calls[flag].bad, true);
-  assert.ok(r.calls.some(call => call.forgetOwner === "owner"));
-  const plain = route(); await plain.remove();
-  assert.equal(plain.calls.some(call => call.flagOwner || call.datasetOwner), false, "Normal deletion never flags anything");
+  for (const provider of ["MicroObservatory", "LCO", "Liverpool"]) {
+    for (const execution of [undefined, { kind: "local", runtime: "browser" }]) {
+      const job = { id, state: "failed", progress: 60, source_name: `${provider}-WASP-52-2026-10-17.zip`, execution };
+      const r = route({ job });
+      assert.equal((await r.remove(true)).body.removed, true);
+      const read = r.calls.findIndex(call => call.datasetOwner), flag = r.calls.findIndex(call => call.flagOwner), removed = r.calls.findIndex(call => call.workerDelete);
+      assert.ok(read > r.calls.findIndex(call => call.sql?.includes("RETURNING")));
+      assert.ok(flag > read && flag < removed);
+      assert.equal(r.calls[flag].flagOwner, "owner");
+      assert.equal(r.calls[flag].bad, true);
+      assert.ok(r.calls.some(call => call.forgetOwner === "owner"));
+      const plain = route({ job }); await plain.remove();
+      assert.equal(plain.calls.some(call => call.flagOwner || call.datasetOwner), false, "Normal deletion never flags anything");
+    }
+  }
 });
 
 test("flagged deletion cannot bypass ownership, active-run, or submission protections", async () => {
@@ -163,4 +168,31 @@ test('deletion errors appear inside the confirmation dialog with an enabled retr
     busy:false,error:'Browser storage is blocked. Close other Exoplanet World tabs and retry.',onDelete(){},onCancel(){}}));
   assert.match(html,/role="alert"/);assert.match(html,/Browser storage is blocked/);
   assert.doesNotMatch(html,/disabled|Deleting/);assert.match(html,/Remove upload/);
+});
+
+test('archive deletion dialogs pass the chosen flag through to deletion, including Liverpool', async () => {
+  for (const provider of ['MicroObservatory', 'LCO', 'Liverpool']) {
+    for (const progress of [3, 100]) {
+      let checked = false;
+      const components = {}, calls = [];
+      vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/delete-observation-options.tsx', import.meta.url), 'utf8'), {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+      }).outputText, { exports: components, require: name => name === 'react' ? { useState: () => [checked, value => { checked = value; }] } : require(name) });
+      const props = { job: { id, progress, sourceName: `${provider}-test.zip`, createdAt: '2026-10-30' }, busy: false,
+        onDelete: bad => calls.push(bad), onCancel() {} };
+      const nodes = node => Array.isArray(node) ? node.flatMap(nodes) : React.isValidElement(node) ? [node, ...nodes(node.props.children)] : [];
+      const render = () => nodes(components.DeleteObservationOptions(props));
+      const checkbox = () => render().find(node => node.type === 'input' && node.props.type === 'checkbox');
+      assert.ok(checkbox(), `${provider} imports must offer flagging during deletion`);
+      assert.equal(checkbox().props.checked, false, 'Deleting does not imply bad data');
+      checkbox().props.onChange({ target: { checked: true } });
+      render().find(node => node.type === 'button' && node.props.className.includes('danger-button')).props.onClick();
+      assert.deepEqual(calls, [true]);
+      const r = route({ job: { id, state: 'failed', progress, source_name: props.job.sourceName } });
+      assert.equal((await r.remove(calls[0])).body.removed, true);
+      assert.equal(r.calls.find(call => call.flagOwner).bad, true);
+      props.job.sourceName = 'my-upload.zip';
+      assert.equal(checkbox(), undefined);
+    }
+  }
 });
