@@ -19,6 +19,7 @@ import { DiscoveryWorkspace } from "@/components/discovery-workspace";
 import { PrivateWorkspace } from "@/components/private-workspace-access";
 import { AsteroidsPage } from "@/components/asteroids-workspace";
 import { MoonsActivity, MoonsWorkspace } from "@/components/moons-workspace";
+import { ComingSoonNav } from "@/components/coming-soon-nav";
 import { setForegroundComputation } from "@/lib/local-compute-budget";
 
 import { clearObservationDrafts } from "@/lib/observation-review-draft";
@@ -958,9 +959,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           <NavItem active={view === "observations"} href="/observations">Observations</NavItem>
           <NavItem active={view === "workbench"} href="/observations/new" onNavigate={prepareNew}>New reduction</NavItem>
           <NavItem active={view === "gallery"} href="/gallery">Gallery</NavItem>
-          <NavItem active={view === "discover"} href="/discover">Discover</NavItem>
-          <NavItem active={view === "asteroids"} href="/asteroids">Asteroids</NavItem>
-          <NavItem active={view === "moons"} href="/moons">Exomoons<MoonsActivity /></NavItem>
+          <ComingSoonNav active={view} activity={<MoonsActivity />} />
           <NavItem active={view === "settings"} href="/settings">Settings</NavItem>
         </nav>
         <div className="header-actions">
@@ -978,9 +977,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             <Link href="/observations" onNavigate={() => setMobileNav(false)}>Observations</Link>
             <Link href="/observations/new" onNavigate={prepareNew}>New reduction</Link>
             <Link href="/gallery" onNavigate={() => setMobileNav(false)}>Gallery</Link>
-            <Link href="/discover" onNavigate={() => setMobileNav(false)}>Discover</Link>
-            <Link href="/asteroids" onNavigate={() => setMobileNav(false)}>Asteroids</Link>
-            <Link href="/moons" onNavigate={() => setMobileNav(false)}>Exomoons</Link>
+            <ComingSoonNav active={view} mobile onNavigate={() => setMobileNav(false)} />
             <Link href="/settings" onNavigate={() => setMobileNav(false)}>Settings</Link>
           </nav>
           {user ? <Link className="mobile-account" href="/settings" onNavigate={() => setMobileNav(false)}>Account</Link>

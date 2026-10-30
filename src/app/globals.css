@@ -520,7 +520,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .header-actions .header-new { width: 36px; height: 36px; min-height: 36px; padding: 0; display: grid; place-items: center; border-radius: 8px; background: var(--green); color: #fff; }
   .header-actions .header-new span { display: none; }
   .header-actions .header-new svg { display: block; width: 20px; height: 20px; }
-  .mobile-drawer { position: fixed; inset: 0; z-index: 90; padding: 18px; display: flex; flex-direction: column; background: white; }
+  .mobile-drawer { position: fixed; inset: 0; z-index: 90; padding: 18px; display: flex; flex-direction: column; overflow-y: auto; background: white; }
   .mobile-drawer__head { display: flex; align-items: center; justify-content: space-between; }
   .mobile-drawer__head button { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; background: white; }
   .mobile-drawer nav { margin-top: 48px; border-top: 1px solid var(--line); }
