@@ -338,7 +338,7 @@ test('timing endpoint checks authentication and validates inputs before catalogu
   assert.equal((await route.POST(req({name:'System',times:frameTimes,metadata:[{key:'PASSWORD',value:'no'}]}))).status,422);
   const device=req({name:'System',times:frameTimes,metadata:[{key:'GROUPID',value:'System c'}]});device.headers.set('Authorization','Bearer device');
   const devicePayload=await (await route.POST(device)).json();assert.equal(devicePayload.recommendation.name,'System c');
-  assert.equal(devicePayload.recommendation.requiresConfirmation,true,'Conflicting timing must be shown');
+  assert.equal(devicePayload.recommendation.confidence,'low','Conflicting timing must be shown');
   failCatalog=true;
   const outage=await route.POST(req({name:'System',times:frameTimes,metadata:[{key:'GROUPID',value:'System c'}]}));
   assert.equal(outage.status,200);assert.equal((await outage.json()).recommendation.name,'System c');

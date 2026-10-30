@@ -710,13 +710,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   const suggestedPlanet: PlanetRecommendation | undefined = currentPlanetLookup?.recommendation
     ?? (planetChoice?.source === "suggested" ? { name: planetChoice.name, confidence: "low",
-      reason: "Saved suggestion; confirm the observed planet.", requiresConfirmation: true, alternatives: [] } : undefined);
-  const planetConfirmationNeeded = planetChoice?.source === "suggested" && suggestedPlanet?.name === planetName && suggestedPlanet.requiresConfirmation;
+      reason: "Saved planet suggestion.", alternatives: [] } : undefined);
   const planetCheckPending = !manualParameters && planetChoice?.source !== "manual" && planetChoice?.source !== "confirmed"
-    && (currentPlanetLookup?.state === "loading" || currentPlanetLookup?.state === "timing" || planetChoice?.source === "suggested" && !suggestedPlanet && currentPlanetLookup?.state !== "unavailable");
+    && (currentPlanetLookup?.state === "loading" || currentPlanetLookup?.state === "timing");
   const start = async () => {
     if (planetCheckPending) { setError("Checking the observed planet…"); return; }
-    if (planetConfirmationNeeded) { setError("Confirm the suggested planet or choose another planet."); return; }
     if (isCandidate(settings.planet_name)) {
       if (!settings.planetary_parameters) { setError(candidateParametersRequired); return; }
       try { validatePlanetParameters(settings.planetary_parameters, settings.planet_name); }
@@ -773,7 +771,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const activity = preparation ?? (step === "stars" ? referenceActivity ?? diagnosticActivity : frameActivity);
   const activityLabel = preparation ? "Star-selection preparation" : frameActivity ? "Frame preparation" : "Comparison-star check";
   const startBlockedReason = disabled ? "Starting EXOTIC…" : (frameReviewError || (unreviewedWarnings ? "Review the frame warnings before starting EXOTIC." : null) || preparation?.message)
-    ?? (planetCheckPending ? "Checking the observed planet…" : planetConfirmationNeeded ? "Confirm the suggested planet or choose another planet." : exclusionError ? "Retry saving frame exclusions before starting EXOTIC."
+    ?? (planetCheckPending ? "Checking the observed planet…" : exclusionError ? "Retry saving frame exclusions before starting EXOTIC."
       : !framesReviewed ? "Return to Exclude frames and continue to star selection to confirm the frame selection."
         : !target ? "Select a target star with valid X and Y coordinates."
           : !comparisons.length ? "Select at least one comparison star."
@@ -826,12 +824,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       {suggestedPlanet && <div className="review-help" role="status">
         <p><strong>{suggestedPlanet.name} · {suggestedPlanet.confidence} confidence.</strong> {suggestedPlanet.reason}
           {planetChoice && planetChoice.source !== "suggested" && planetName !== suggestedPlanet.name && <> Your selection is kept.</>}</p>
-        {planetConfirmationNeeded && <div className={settingStyles.planetActions}>
-          <button type="button" className="secondary-button" aria-label={`Confirm ${planetName}`} disabled={disabled} onClick={() => { choosePlanet({ name: planetName, source: "confirmed" }); setError(""); }}>Confirm {planetName}</button>
-          {systemPlanetChoices.length > 1 && <label>Planet<select aria-label="Confirm planet in this system" value={planetName} disabled={disabled} onChange={event => changeSetting("planet_name", event.target.value)}>
-            {systemPlanetChoices.map(planet => <option key={planet} value={planet}>{planet}</option>)}
-          </select></label>}
-        </div>}
       </div>}
       {siblingNote && <p className="review-help" role="status">{siblingNote}</p>}
       {(exclusionError || exclusionSaving) && <p className={`field-note${exclusionError ? " field-note--error" : ""}`} role="status">

@@ -32,10 +32,10 @@ test('every catalog planet in every multi-planet host is selected from an explic
  assert.ok(checked>1000);console.log(`Checked ${checked} planet identities in multi-planet systems.`);
 });
 
-test('conflicting group/target evidence requires confirmation and host-only labels do not invent suffixes',()=>{
+test('conflicting group/target evidence remains low confidence and host-only labels do not invent suffixes',()=>{
  const planets=identities('TRAPPIST-1','bcdefgh');
  const conflict=suggest(planets,[{key:'OBJECT',value:'TRAPPIST-1 b'},...metadata('06-26_T1e')]);
- assert.equal(conflict.name,'TRAPPIST-1 b');assert.equal(conflict.confidence,'low');assert.equal(conflict.requiresConfirmation,true);
+ assert.equal(conflict.name,'TRAPPIST-1 b');assert.equal(conflict.confidence,'low');
  for(const value of ['TRAPPIST-1_monitoring','T1extra','T1E','T1ee','T1e.01']){const r=suggest(planets,metadata(value));assert.equal(r.confidence,'low');assert.match(r.reason,/tied/);}
  const signed=[{name:'BD-14 3065 b',aliases:['BD-14 3065 b'],hosts:['BD-14 3065']},...identities('Other','b')];
  assert.equal(suggest(signed,[{key:'OBJECT',value:'BD14 3065 b'}]).confidence,'low');
@@ -60,12 +60,11 @@ test('an individual TTV event can differ from a linear forecast, without extrapo
  const records=identities('TRAPPIST-1','bcdefgh').map(p=>row(p.name,jd+1,1));
  const result=suggest(identities('TRAPPIST-1','bcdefgh'),metadata('TRAPPIST-1_monitoring'),records,times,actual);
  assert.equal(result.name,'TRAPPIST-1 d');assert.equal(result.confidence,'low');assert.match(result.reason,/No predicted transit overlaps/);
- assert.equal(result.requiresConfirmation,true);
 });
 
 test('missing data gives a deterministic, visibly ambiguous fallback and preserves manual choices',()=>{
  const planets=identities('System');const r=suggest(planets,[],[],[]);
- assert.equal(r.name,suggest([...planets].reverse(),[],[],[]).name);assert.equal(r.requiresConfirmation,true);
+ assert.equal(r.name,suggest([...planets].reverse(),[],[],[]).name);
  for(const source of ['manual','confirmed'])assert.equal(mayPrefillPlanet({name:'System d',source},'System d','System d'),false);
  assert.equal(mayPrefillPlanet(undefined,'System d','System'),false);
  assert.equal(mayPrefillPlanet({name:'System c',source:'suggested'},'System c','System c'),true);
@@ -81,7 +80,7 @@ test('both reported observations use their actual headers, frame times and catal
  for(const [i,o] of fixture.observations.entries()){
   const result=suggest(planets,o.metadata,fixture.rows,o.times,events);
   assert.equal(result.name,i===0?'TRAPPIST-1 e':'TRAPPIST-1 d');
-  assert.equal(result.confidence,i===0?'medium':'low');assert.equal(result.requiresConfirmation,true);
+  assert.equal(result.confidence,i===0?'medium':'low');
   assert.match(result.reason,i===0?/GROUPID=06-26_T1e/:/No predicted transit overlaps/);
   console.log(o.id,result);
  }

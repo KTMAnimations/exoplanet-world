@@ -6,7 +6,7 @@ export type TargetMetadata = { key: string; value: string; count?: number };
 export type PlanetChoice = { name: string; source: "suggested" | "manual" | "confirmed" };
 export type TransitEvent = { name: string; midpoint: number; uncertainty: number; source: string };
 export type PlanetRecommendation = {
-  name: string; confidence: "high" | "medium" | "low"; reason: string; requiresConfirmation: boolean;
+  name: string; confidence: "high" | "medium" | "low"; reason: string;
   alternatives: string[];
 };
 export const targetMetadataKeys = new Set(["OBJECT", "OBJNAME", "TARGET", "TARGNAME", "GROUPID", "OBSID", "REQNAME"]);
@@ -129,7 +129,7 @@ export function recommendPlanet(planets: PlanetIdentity[], metadata: TargetMetad
     if (best.timing.ttv && !best.timing.forecast) reason += " TTV timing is uncertain.";
   }
   if (tied) confidence = "low";
-  return { name: best.planet.name, confidence, reason, requiresConfirmation: confidence !== "high", alternatives: ranked.slice(1).map(entry => entry.planet.name) };
+  return { name: best.planet.name, confidence, reason, alternatives: ranked.slice(1).map(entry => entry.planet.name) };
 }
 
 export function mayPrefillPlanet(choice: PlanetChoice | undefined, current: string, expected: string) {

@@ -3,17 +3,20 @@
 Suggestions rank catalog identities using FITS target and observing-group names,
 then observation timing. Short group aliases are generated from verified host
 names and suffixes (initials + catalog number + planet letter), never a
-system-specific selection rule. Conflicts and weak evidence require confirmation.
+system-specific selection rule. Every recommendation is selected automatically,
+including low-confidence guesses.
+Confidence and the reason remain visible; there is no separate confirmation step.
 The score is a ranking, not a statistical probability that a transit occurred.
-Manual and confirmed choices persist across review reloads and compute locations.
+Manual choices, including previously confirmed choices, persist across review
+reloads and compute locations.
 
 NASA PS period/epoch pairs stay within the same publication. TTV planets remain
 eligible, but linear ephemerides alone never give a high-confidence identification.
 Published individual-event tables can improve their ranking within the table's
 date coverage. Missing timing or an outage still permits a metadata recommendation.
 With no distinguishing evidence, a deterministic catalog fallback is labelled low
-confidence and requires confirmation. A nearest transit outside the frames is
-explicitly described as outside, not as a detection.
+confidence and is still selected automatically. A nearest transit outside the
+frames is explicitly described as outside, not as a detection.
 
 These suggestions never change EXOTIC parameters, timestamps or the conservative
 rules used to exclude sibling transits.
