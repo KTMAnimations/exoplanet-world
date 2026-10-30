@@ -199,10 +199,14 @@ async def main():
   await page.evaluate('window.scrollTo(0,0)')
   await page.screenshot(path=str(a.output/'previous-runs.png'),full_page=True)
   link=page.get_by_role('link',name='View results for 2020-10-21 · 352.895°, -2.443°',exact=True)
+  previous_checks=sum(q.endswith('/preliminary') for q in requests)
   await link.click();await evidence.get_by_text('8 / 8 included frames',exact=True).wait_for()
   results_url=page.url
   response=await page.reload();assert response and response.status==200
   await evidence.get_by_text('8 / 8 included frames',exact=True).wait_for()
+  await page.wait_for_function("document.querySelectorAll('img[alt^=\"Field exposure\"]').length===8")
+  await page.wait_for_timeout(250)
+  assert sum(q.endswith('/preliminary') for q in requests)==previous_checks,'Viewing results started a preliminary scan'
   await page.go_back();await page.get_by_role('region',name='Previous runs').wait_for()
   await page.goto(results_url);await evidence.get_by_text('8 / 8 included frames',exact=True).wait_for()
   await evidence.get_by_role('button',name='Undo',exact=True).click()
@@ -215,7 +219,7 @@ async def main():
   assert not errors,errors
   assert await page.evaluate('window.__pipRequests')==0
   assert not heartbeats,'Historical viewing renewed an unrelated or expired field reservation'
-  report={'history_decisions_only':True,'yes_opens_analysis':True,'results_link_reload_and_back':True,'undo_removes_history':True,'permalink':permalink,'historical_reservation_untouched':True,'first_frame_seconds':round(first,3),'all_eight_frames_seconds':round(all_frames,3),'preliminary_suggestions':2,'preliminary_does_not_advance_or_vote':True,'permalink_reload_and_back':True,'historical_reclassification':True,'fast_blink_ms':fast,'slow_blink_ms':slow,'expired_field_flaggable':True,'old_automatic_astrometry_not_reused':True,'multiple_objects_same_field':len({f['id'] for f in saved}),'all_measured_circles':8,'reanalysis_excludes_frame':True,'restoring_frames_recomputes':True,'no_asteroid_popup':True,'source_links':8,'frame_progress':True,'flags_survive_reload_and_undo':True,'browser_guided_positions':len(saved[-1]['result']['track']['observations']),'catalog_uncertainty_preserved':True,'observer_code':'TEST','page_errors':errors,'fixture_only':True}
+  report={'results_do_not_start_motion_scan':True,'history_decisions_only':True,'yes_opens_analysis':True,'results_link_reload_and_back':True,'undo_removes_history':True,'permalink':permalink,'historical_reservation_untouched':True,'first_frame_seconds':round(first,3),'all_eight_frames_seconds':round(all_frames,3),'preliminary_suggestions':2,'preliminary_does_not_advance_or_vote':True,'permalink_reload_and_back':True,'historical_reclassification':True,'fast_blink_ms':fast,'slow_blink_ms':slow,'expired_field_flaggable':True,'old_automatic_astrometry_not_reused':True,'multiple_objects_same_field':len({f['id'] for f in saved}),'all_measured_circles':8,'reanalysis_excludes_frame':True,'restoring_frames_recomputes':True,'no_asteroid_popup':True,'source_links':8,'frame_progress':True,'flags_survive_reload_and_undo':True,'browser_guided_positions':len(saved[-1]['result']['track']['observations']),'catalog_uncertainty_preserved':True,'observer_code':'TEST','page_errors':errors,'fixture_only':True}
   (a.output/'report.json').write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
   await context.close();await browser.close()
 asyncio.run(main())

@@ -237,8 +237,9 @@ completed exposures; unknown-duration stages remain indeterminate.
 Results show the selected object's full measured positions, residual, motion rate,
 span, catalog evidence and CSV/JSON downloads. Sending a marked object opens its
 analysis view immediately. Unfinished measurements offer Analyze on this device;
-My findings also has a direct View analysis button. Every measured position is projected
-through the same north-up TAN WCS as the full-field previews. Seed clicks remain
+My findings also has a direct View analysis button. Opening Results or Sources does
+not start a preliminary motion scan. Every measured position is projected through
+the same north-up TAN WCS as the full-field previews. Seed clicks remain
 separate from measured positions; a partial measurement never invents extra circles.
 Sources lists each original public archive image and mask with exposure time and
 filter; the current image also links directly to its source FITS.

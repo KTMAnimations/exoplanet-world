@@ -49,10 +49,10 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
   const goToFrame=(index:number)=>{setFrame(index);setPlay(false);};
   const reviewFrames=(preview.rows??Array.from({length:preview.total},()=>({obs_id:"",date_obs:undefined}))).map((row,i)=>({path:String(i),name:row.obs_id||`Exposure ${i+1}`,width:768,height:768,observed_at:row.date_obs??preview.frames.find(f=>f.index===i)?.date_utc??null,error:null}));
   useEffect(()=>{
-    if(frames.length!==preview.total||!preview.runId||failed||!onFramesReady)return;
+    if(tab!=='review'||frames.length!==preview.total||!preview.runId||failed||!onFramesReady)return;
     let second=0;const first=requestAnimationFrame(()=>{second=requestAnimationFrame(()=>onFramesReady(preview));});
     return()=>{cancelAnimationFrame(first);cancelAnimationFrame(second);};
-  },[frames.length,preview,failed,onFramesReady]);
+  },[tab,frames.length,preview,failed,onFramesReady]);
   useEffect(() => {
     if (!playing) return;
     const indices=includedSequence.split(",").map(Number);
