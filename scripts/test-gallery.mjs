@@ -182,7 +182,7 @@ test("gallery cards offer one ZIP download without an expanding file list", () =
   assert.ok(empty.includes(contribution.receiptUrl));
 });
 
-test('gallery puts LCO above MOBS and orders each source by submission date without changing the input', () => {
+test('gallery orders all sources newest first by submission date without changing the input', () => {
   const entries = [
     { id: 'mobs-new', dataSource: 'MOBS', submittedAt: '2026-10-22T02:00:00Z' },
     { id: 'lco-old', dataSource: 'LCO', submittedAt: '2026-10-20T02:00:00Z' },
@@ -190,10 +190,12 @@ test('gallery puts LCO above MOBS and orders each source by submission date with
     { id: 'lco-new', dataSource: 'LCO', submittedAt: '2026-10-21T02:00:00Z' },
     { id: 'mobs-unknown-date', dataSource: 'MOBS', submittedAt: null },
     { id: 'mobs-old', dataSource: 'MOBS', submittedAt: '2026-10-19T02:00:00Z' },
+    { id: 'lt-newest', dataSource: 'LT', submittedAt: '2026-10-30T08:18:21.991Z' },
+    { id: 'invalid-date', dataSource: 'LCO', submittedAt: 'unknown' },
   ];
   const original = entries.map(item => item.id);
   assert.deepEqual(gallery.sortGalleryContributions(entries).map(item => item.id),
-    ['lco-new', 'lco-old', 'mobs-new', 'mobs-old', 'mobs-unknown-date', 'other']);
+    ['lt-newest', 'mobs-new', 'other', 'lco-new', 'lco-old', 'mobs-old', 'mobs-unknown-date', 'invalid-date']);
   assert.deepEqual(entries.map(item => item.id), original);
 });
 
@@ -400,12 +402,17 @@ test('source attribution requires explicit provenance and preserves observer cre
     ['night.zip', 'Las Cumbres Observatory', null, 'LCO'], ['MicroObservatory-night.zip', 'Cecilia', 'MOBS', 'MOBS'],
     ['night.zip', null, 'SSZA, MOBS', 'MOBS'], ['night.zip', 'My backyard telescope', null, null],
     ['night.zip', 'Cecilia', null, null],
+    ['Liverpool-TOI-2096-2020-12-21.zip', null, null, 'LT'],
+    ['night.zip', 'Liverpool Telescope', null, 'LT'],
+    ['night.zip', 'Liverpool backyard telescope', null, null],
   ]) assert.equal(gallery.observationSource(name, telescope, secondary), expected);
   assert.equal(gallery.observerAttribution({observerCode:'RVBA',secondaryObserverCode:null,dataSource:'LCO'}),'RVBA · LCO');
+  assert.equal(gallery.observerAttribution({observerCode:'RVBA',secondaryObserverCode:null,dataSource:'LT'}),'RVBA · LT');
   assert.equal(gallery.observerAttribution({observerCode:'SSZA',secondaryObserverCode:'MOBS',dataSource:'MOBS'}),'SSZA · MOBS');
   assert.equal(gallery.observerAttribution({observerCode:'RVBA',secondaryObserverCode:'ABCD',dataSource:'LCO'}),'RVBA · ABCD · LCO');
   assert.equal(gallery.observerAttribution({observerCode:'RVBA',secondaryObserverCode:null,dataSource:null}),'RVBA');
   assert.equal(gallery.matchesGallerySearch({target:'WASP-12 b',observerCode:'RVBA',secondaryObserverCode:null,dataSource:'LCO'},'rvba lco'),true);
+  assert.equal(gallery.matchesGallerySearch({target:'TOI-2096 b',observerCode:'RVBA',secondaryObserverCode:null,dataSource:'LT'},'rvba lt'),true);
 });
 
 test('public geometry reads only verified target scientific files, including historic records without jobs', async () => {

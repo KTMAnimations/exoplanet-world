@@ -32,7 +32,7 @@ async function submittedJobs(id?: string) {
       WHERE state = 'succeeded'
         AND submission->>'state' = 'submitted'
         ${id ? "AND id = $1" : ""}
-      ORDER BY updated_at DESC LIMIT 100`,
+      ORDER BY submission->>'submittedAt' DESC NULLS LAST, updated_at DESC LIMIT 100`,
     id ? [id] : [],
   );
   return result.rows;
