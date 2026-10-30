@@ -8,13 +8,14 @@ from unittest.mock import patch
 
 import requests
 
-from app.transit_model import FIELDS, archive_parameters, download_planet, nasa_parameters, saved_result, report_result, curve_from_text
+from app.transit_model import FIELDS, EXTRA_COLUMNS, archive_parameters, download_planet, nasa_parameters, saved_result, report_result, curve_from_text
 
 
 def row(**changes):
     result = {"pl_name": "TrES-3 b"}
     for field, value in zip(FIELDS.values(), [.1655, 5.926, 81.85, 1.30618581, 1.4177746]):
         result.update({field: value, field + "err1": .002, field + "err2": -.003, field + "lim": 0})
+    result.update({field: None for field in EXTRA_COLUMNS})
     return {**result, **changes}
 
 
@@ -127,6 +128,39 @@ class TransitCatalogTests(unittest.TestCase):
         self.assertIsNone(value["parameters"]["depthPercent"])
         self.assertIsNone(value["parameters"]["inclination"])
         self.assertEqual(value["parameters"]["scaledAxis"]["value"], 5.926)
+
+    def test_toi2096_axis_uses_only_measurements_from_the_same_publication(self):
+        source = '<a href=https://ui.adsabs.harvard.edu/abs/2023A&A...672A..70P/abstract>Pozuelos et al. 2023</a>'
+        published = row(pl_name='TOI-2096 b', pl_ratdor=None, pl_orbsmax=.025, st_rad=.235)
+        for field in ('pl_orbsmax', 'st_rad', 'pl_ratror', 'pl_orbincl'):
+            published[field + '_reflink'] = source
+        derived = archive_parameters(published)['scaledAxis']
+        self.assertAlmostEqual(derived['value'], 22.8757612415, places=6)
+        self.assertEqual(derived['kind'], 'derived')
+        self.assertIsNone(derived['plus']); self.assertIsNone(derived['minus'])
+        self.assertEqual(derived['derivedFrom'], ['pl_orbsmax', 'st_rad'])
+        for changes in [
+            {'st_rad_reflink': 'another publication'}, {'pl_orbincl_reflink': None},
+            {'pl_ratror_reflink': 'another publication'}, {'pl_orbsmax': 0}, {'st_rad': -1},
+            {'st_rad': None}, {'pl_orbsmaxlim': 1}, {'st_radlim': -1}, {'pl_ratdorlim': 1},
+        ]:
+            with self.subTest(changes=changes):
+                self.assertIsNone(archive_parameters({**published, **changes})['scaledAxis'])
+        direct = archive_parameters({**published, 'pl_ratdor': 23.1})['scaledAxis']
+        self.assertEqual(direct['kind'], 'published'); self.assertEqual(direct['value'], 23.1)
+
+    def test_old_fresh_cache_fetches_new_derivation_fields_and_survives_outages(self):
+        nasa_parameters('TRES-3 b')
+        path = next(Path(self.directory.name).rglob('*.json'))
+        saved = json.loads(path.read_text()); saved['version'] = 2
+        path.write_text(json.dumps(saved))
+        nasa_parameters('TRES-3 b')
+        self.assertEqual(self.get.call_count, 2)
+        self.assertEqual(json.loads(path.read_text())['version'], 3)
+        path.write_text(json.dumps(saved)); self.get.side_effect = requests.Timeout()
+        value, error = nasa_parameters('TRES-3 b')
+        self.assertIsNotNone(value['parameters']['radiusRatio'])
+        self.assertTrue(value['stale']); self.assertIn('saved', error)
 
     def test_refresh_bypasses_an_older_fresh_cache_and_failed_refresh_keeps_it(self):
         nasa_parameters("TRES-3 b")

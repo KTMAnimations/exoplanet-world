@@ -69,7 +69,7 @@ function GeometryControls({ jobId, publicId, active = true, planetName, resultRe
           resultAvailable = true; setOwnResult(data.result); setResultError("");
           apply(comparisonGeometry(data.result.parameters), "Your calculated values", 2, data.result.limbDarkening);
         }
-        apply(catalogGeometry(data), "NASA JPL data", 1, data.result?.limbDarkening);
+        apply(catalogGeometry(data), "NASA values", 1, data.result?.limbDarkening);
       } catch (reason) {
         if (!abort.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load NASA parameters.");
       } finally { if (!abort.signal.aborted) setLoading(false); }
@@ -80,6 +80,10 @@ function GeometryControls({ jobId, publicId, active = true, planetName, resultRe
   const ownGeometry = comparisonGeometry(ownResult?.parameters);
   const publishedGeometry = comparison ? catalogGeometry(comparison) : null;
   const canShow = (geometry: ReturnType<typeof comparisonGeometry>) => geometry !== null && validTransitGeometry({ ...geometry, u1: .3, u2: .2 });
+  const missingNasa = [["radiusRatio", "Rp/R★"], ["scaledAxis", "a/R★"], ["inclination", "inclination"]]
+    .filter(([key]) => !Number.isFinite(nasa?.parameters[key as "radiusRatio" | "scaledAxis" | "inclination"]?.value))
+    .map(([, label]) => label);
+  const derivedAxis = nasa?.parameters.scaledAxis?.derivedFrom?.join(",") === "pl_orbsmax,st_rad";
   const show = (geometry: ReturnType<typeof comparisonGeometry>, label: string) => {
     if (!geometry) return;
     const limbDarkening = ownResult?.limbDarkening;
@@ -123,21 +127,22 @@ function GeometryControls({ jobId, publicId, active = true, planetName, resultRe
   return <div className="transit-visualizer">
     {(jobId || publicId) && planetName && <>
       <div className="transit-geometry-actions" role="group" aria-label="Transit data source">
-        <button type="button" className="secondary-button" aria-pressed={source === "NASA JPL data"} disabled={!canShow(publishedGeometry)} onClick={() => show(publishedGeometry, "NASA JPL data")}>{publicId ? "NASA values" : "NASA JPL data"}</button>
+        <button type="button" className="secondary-button" aria-pressed={source === "NASA values"} disabled={!canShow(publishedGeometry)} onClick={() => show(publishedGeometry, "NASA values")}>NASA values</button>
         <button type="button" className="secondary-button" aria-pressed={source === "Your calculated values"} disabled={!canShow(ownGeometry)} onClick={() => show(ownGeometry, "Your calculated values")}>{publicId ? "Calculated values" : "Your calculated values"}</button>
       </div>
-      <details className="transit-adjustments"><summary>Parameters</summary>
+      <details className="transit-adjustments" open={Boolean(nasa && !canShow(publishedGeometry))}><summary>Parameters</summary>
       <div className="transit-comparison-scroll"><table className="transit-comparison" aria-label={`${publicId ? "Observation fit" : "Your result"} compared with NASA archive values`}>
         <thead><tr><th scope="col">Parameter</th><th scope="col">{publicId ? "Observation fit" : "Your result"}</th><th scope="col">NASA archive{nasa && (nasa.stale || error) ? " (saved)" : ""}</th></tr></thead>
-        <tbody>{PARAMETER_ROWS.map(([key, label]) => <tr key={key}><th scope="row">{label}</th><td>{formatTransitParameter(ownResult?.parameters[key])}</td><td>{formatTransitParameter(nasa?.parameters[key])}</td></tr>)}</tbody>
+        <tbody>{PARAMETER_ROWS.map(([key, label]) => <tr key={key}><th scope="row">{label}</th><td>{formatTransitParameter(ownResult?.parameters[key])}</td><td>{formatTransitParameter(nasa?.parameters[key])}{nasa?.parameters[key]?.kind === "derived" && " (derived)"}</td></tr>)}</tbody>
       </table></div>
       <div className="transit-comparison-foot">{!resultReady && <span>Run EXOTIC to add your result.</span>}{nasa && <a href={nasa.sourceUrl} target="_blank" rel="noreferrer">NASA published values</a>}<button type="button" className="text-button" disabled={loading} onClick={() => setLoadAttempt(value => value + 1)}>{loading ? "Loading NASA…" : error ? "Retry NASA lookup" : "Refresh NASA values"}</button></div>
       </details>
       {error && <p role={nasa ? "status" : "alert"} className={nasa ? "review-help" : "star-error"}>{error}</p>}
       {resultError && <p role="status" className="review-help">{resultError}</p>}
-      {nasa && !canShow(publishedGeometry) && <p className="review-help">NASA values are listed under Parameters; a complete supported geometry is unavailable.</p>}
+      {derivedAxis && <p className="review-help">NASA a/R★ is derived from orbital distance and stellar radius in the same publication. Uncertainty not propagated.</p>}
+      {nasa && !canShow(publishedGeometry) && <p className="review-help">{missingNasa.length ? `NASA geometry unavailable: missing ${missingNasa.join(", ")}. Available values are shown in Parameters.` : "NASA geometry is outside the supported illustration range. Available values are shown in Parameters."}</p>}
     </>}
-    {publicId && source === "Example geometry" ? <p className="review-help" role="status">{loading ? "Loading observation geometry…" : "A complete geometry is unavailable for this observation. Available values are listed under Parameters."}</p> : <>
+    {(publicId || jobId) && source === "Example geometry" ? !nasa && <p className="review-help" role="status">{loading ? "Loading observation geometry…" : "A complete geometry is unavailable for this observation. Available values are listed under Parameters."}</p> : <>
     <details className="transit-adjustments"><summary>Adjust geometry illustration</summary>
       <div className="review-setting-grid">{controls.map(([key, label, min, max, step]) => <label key={key}>{label}<input type="number" min={min} max={max} step={step} value={model[key]} onChange={(event) => { interacted.current = true; setModel({ ...model, [key]: Number(event.target.value) }); setSource("Edited illustration settings"); }} /></label>)}</div>
       {model.limbDarkening && <p className="review-help">EXOTIC nonlinear limb darkening{model.limbDarkening.filter ? ` · ${model.limbDarkening.filter}` : ""}: {model.limbDarkening.coefficients.map((value, i) => `u${i} = ${value}`).join(", ")}</p>}

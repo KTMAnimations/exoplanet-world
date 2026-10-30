@@ -212,14 +212,21 @@ cached under the existing writable work root for 24 hours, independently of
 private jobs. During an outage, a saved row up to 30 days old remains available
 with a saved-value label, lookup date and source link. **Refresh NASA values**
 rechecks the catalog (a 15-second minimum interval avoids duplicate refreshes).
-Missing fields/limits remain missing instead of discarding the whole row or
-inventing values. A partial or unsupported drawing geometry does not hide the
-comparison. A separate local-result request makes your values available without
+A missing a/R* can be derived from the published semi-major axis (AU) and
+stellar radius (solar radii), using Astropy's nominal unit constants. Derivation
+requires positive, non-limit measurements with the same publication reference;
+any available radius ratio and inclination must also share that reference.
+Directly published a/R* takes precedence. The derived ratio is labelled, with no
+invented uncertainty or covariance assumption. Older catalog snapshots are
+refreshed for these additional fields, retaining partial saved values on failure.
+Other missing fields and limits remain missing. Partial or unsupported geometry
+opens the parameter table and identifies missing inputs; it neither hides known
+values nor substitutes example geometry for an observation. A separate local-result request makes your values available without
 waiting for NASA; account ownership is checked before either worker request.
 
 Adjust planet/star radius ratio, orbital distance, inclination and quadratic limb
-darkening; move the orbital-phase slider or play the crossing. **Show your result**
-and **Show NASA geometry** choose which geometry to illustrate. Editing the
+darkening; move the orbital-phase slider or play the crossing. **Your calculated values**
+and **NASA values** choose which geometry to illustrate. Editing the
 illustration never changes comparison values, and late catalog responses do not
 overwrite manual edits. Limb-darkening controls remain illustrative.
 The model assumes a circular orbit and uses numerical annular integration for

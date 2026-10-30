@@ -133,7 +133,7 @@ test('your calculated values draw the saved EXOTIC curve and keep it separate fr
   slider.props.onChange({target:{value:'0'}});tree=await harness.settle();
   chart=nodes(tree).find(node=>node.props?.['aria-label']==='Saved EXOTIC model versus orbital phase');
   assert.equal(nodes(chart).find(node=>node.type==='circle').props.cx,300);
-  nodes(tree).find(node=>node.type==='button'&&node.props.children==='NASA JPL data').props.onClick();
+  nodes(tree).find(node=>node.type==='button'&&node.props.children==='NASA values').props.onClick();
   tree=await harness.settle();assert.equal(nodes(tree).some(node=>node.props?.['aria-label']==='Saved EXOTIC model versus orbital phase'),false);
   assert.match(JSON.stringify(tree),/EXOTIC nonlinear limb darkening/);
   nodes(tree).find(node=>node.type==='button'&&node.props.children==='Your calculated values').props.onClick();tree=await harness.settle();
@@ -154,7 +154,7 @@ test('editing the illustration does not change fitted table values or get overwr
   radius.props.onChange({target:{value:'.25'}});await harness.settle();release();tree=await harness.settle();
   assert.ok(nodes(tree).some(node=>node.type==='input'&&node.props.value===.25));
   assert.match(JSON.stringify(tree),/0.18 ± 0.01/);
-  nodes(tree).find(node=>node.type==='button'&&node.props.children==='NASA JPL data').props.onClick();
+  nodes(tree).find(node=>node.type==='button'&&node.props.children==='NASA values').props.onClick();
   tree=await harness.settle();assert.ok(nodes(tree).some(node=>node.type==='input'&&node.props.value===.16));
   nodes(tree).find(node=>node.type==='button'&&node.props.children==='Your calculated values').props.onClick();
   tree=await harness.settle();assert.ok(nodes(tree).some(node=>node.type==='input'&&node.props.value===.18));
@@ -166,8 +166,10 @@ test('partial NASA geometry remains visible and saved catalog values are labelle
   const harness=await visualizerHarness({jobId:'job',planetName:'TrES-3 b',resultReady:false},async url=>{calls.push(url);return Response.json({nasa:{...published,stale:true,parameters:{...published.parameters,scaledAxis:null}},nasaError:'Showing saved published values.'});});
   let tree=await harness.settle();
   assert.match(JSON.stringify(tree),/0.16 ± 0.01/);assert.ok(nodes(tree).some(node=>node.type==='th'&&JSON.stringify(node.props.children).includes('(saved)')));
-  assert.match(JSON.stringify(tree),/complete supported geometry is unavailable/);
-  assert.equal(nodes(tree).find(node=>node.type==='button'&&node.props.children==='NASA JPL data').props.disabled,true);
+  assert.match(JSON.stringify(tree),/NASA geometry unavailable: missing a\/R★/);
+  assert.ok(nodes(tree).some(node=>node.type==='details'&&node.props.open===true));
+  assert.equal(nodes(tree).some(node=>node.type==='svg'),false);
+  assert.equal(nodes(tree).find(node=>node.type==='button'&&node.props.children==='NASA values').props.disabled,true);
   nodes(tree).find(node=>node.type==='button'&&node.props.children==='Retry NASA lookup').props.onClick();
   tree=await harness.settle();assert.ok(calls[1].includes('refresh=true'));harness.cleanup();
 });
@@ -191,4 +193,16 @@ test('gallery geometry never substitutes example parameters for a missing observ
   const harness=await visualizerHarness({publicId:'aavso-18518',planetName:'TrES-3 b',resultReady:true},async()=>Response.json({result:null,nasa:null}));
   const tree=await harness.settle();assert.equal(nodes(tree).some(node=>node.type==='svg'),false);
   assert.match(JSON.stringify(tree),/complete geometry is unavailable/);harness.cleanup();
+});
+
+
+test('compatible derived NASA geometry enables the model and identifies the derived ratio',async()=>{
+  const nasa={...published,planetName:'TOI-2096 b',parameters:{radiusRatio:measure(.0485,'published'),inclination:measure(89.24,'published'),scaledAxis:{value:22.8757612415,plus:null,minus:null,kind:'derived',derivedFrom:['pl_orbsmax','st_rad']}}};
+  const harness=await visualizerHarness({jobId:'job',planetName:'TOI-2096 b',resultReady:false},async()=>Response.json({nasa}));
+  const tree=await harness.settle();
+  assert.equal(nodes(tree).find(node=>node.type==='button'&&node.props.children==='NASA values').props.disabled,false);
+  assert.match(JSON.stringify(tree),/derived from orbital distance and stellar radius/);
+  assert.match(JSON.stringify(tree),/Uncertainty not propagated/);
+  assert.ok(nodes(tree).some(node=>node.type==='input'&&node.props.value===22.8757612415));
+  harness.cleanup();
 });

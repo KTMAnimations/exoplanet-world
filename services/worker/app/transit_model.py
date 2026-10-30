@@ -14,6 +14,7 @@ from threading import Lock
 from urllib.parse import quote
 
 import requests
+from astropy.constants import au, R_sun
 
 from .runner import _native_output
 from .catalog_targets import planet_catalog_key, resolve_planet_coordinates
@@ -21,6 +22,8 @@ from .catalog_targets import planet_catalog_key, resolve_planet_coordinates
 ARCHIVE = "https://exoplanetarchive.ipac.caltech.edu"
 FIELDS = {"radiusRatio": "pl_ratror", "scaledAxis": "pl_ratdor", "inclination": "pl_orbincl",
           "period": "pl_orbper", "durationHours": "pl_trandur"}
+EXTRA_COLUMNS = ['pl_orbsmax', 'pl_orbsmaxlim', 'st_rad', 'st_radlim',
+                 'pl_orbsmax_reflink', 'st_rad_reflink', 'pl_ratror_reflink', 'pl_orbincl_reflink']
 FRESH_SECONDS = 86400
 STALE_SECONDS = 30 * FRESH_SECONDS
 LOCKS = [Lock() for _ in range(16)]
@@ -63,12 +66,24 @@ def depth(radius):
 def archive_parameters(row):
     params = {key: measurement(row.get(field), row.get(field + "err1"), row.get(field + "err2"))
               if finite(row.get(field + "lim")) in (None, 0) else None for key, field in FIELDS.items()}
+    if params['scaledAxis'] is None and finite(row.get('pl_ratdorlim')) in (None, 0):
+        axis, radius = finite(row.get('pl_orbsmax')), finite(row.get('st_rad'))
+        fields = ['pl_orbsmax', 'st_rad'] + [FIELDS[key] for key in ('radiusRatio', 'inclination') if params[key] is not None]
+        references = [row.get(field + '_reflink', '').strip() if isinstance(row.get(field + '_reflink'), str) else '' for field in fields]
+        compatible = all(references) and len(set(references)) == 1
+        if (axis is not None and radius is not None and axis > 0 and radius > 0 and compatible
+                and all(finite(row.get(field + 'lim')) in (None, 0) for field in ('pl_orbsmax', 'st_rad'))):
+            # Do not assume independent errors for measurements from one fit.
+            # Without covariance, report the central ratio without an uncertainty.
+            derived = measurement(axis / radius * (au / R_sun).value, kind='derived')
+            if derived is not None:
+                params['scaledAxis'] = {**derived, 'derivedFrom': ['pl_orbsmax', 'st_rad']}
     params["depthPercent"] = depth(params["radiusRatio"])
     return params
 
 
 def download_planet(planet, _deadline=None):
-    columns = ["pl_name", *(field + suffix for field in FIELDS.values() for suffix in ("", "err1", "err2", "lim"))]
+    columns = ["pl_name", *(field + suffix for field in FIELDS.values() for suffix in ("", "err1", "err2", "lim")), *EXTRA_COLUMNS]
     # Match formatting variants, then require a unique row with the stricter
     # identity key (which retains planet suffixes and signed coordinates).
     quoted = planet_key(planet).replace("−", "").replace("'", "''")
@@ -116,22 +131,22 @@ def nasa_parameters(planet, refresh=False):
         try:
             if path.stat().st_size <= 128 * 1024:
                 saved = json.loads(path.read_text())
-                if (saved.get("version") in (1, 2) and isinstance(saved.get("row"), dict)
+                if (saved.get("version") in (1, 2, 3) and isinstance(saved.get("row"), dict)
                         and (planet_key(saved["row"]["pl_name"]) == planet_key(planet)
-                             or saved.get("version") == 2 and saved.get("requested_key") == planet_key(planet))
+                             or saved.get("version") in (2, 3) and saved.get("requested_key") == planet_key(planet))
                         and isinstance(saved.get("fetched"), (int, float))
                         and 0 <= time.time() - saved["fetched"] <= STALE_SECONDS):
                     cached = saved
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
-        if cached and time.time() - cached["fetched"] < (15 if refresh else FRESH_SECONDS):
+        if cached and cached.get('version') == 3 and time.time() - cached["fetched"] < (15 if refresh else FRESH_SECONDS):
             saved, error = cached, None
         else:
             try:
                 row = download_planet(planet)
                 if row is None:
                     raise LookupError(f"NASA has no published entry for {planet}.")
-                saved, error = {"version": 2, "requested_key": planet_key(planet), "row": row, "fetched": time.time()}, None
+                saved, error = {"version": 3, "requested_key": planet_key(planet), "row": row, "fetched": time.time()}, None
                 temporary = None
                 try:
                     root.mkdir(parents=True, exist_ok=True)
