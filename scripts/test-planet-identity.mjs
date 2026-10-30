@@ -1,3 +1,4 @@
+import { recommendPlanet, targetMetadataKeys } from "../src/lib/planet-recommendation.ts";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -312,14 +313,17 @@ test('catalogue reads are coalesced and cached by planet names, without observat
 });
 
 test('timing endpoint checks authentication and validates inputs before catalogue work',async()=>{
-  let allowed=false,reads=0,planets;const identities=[];
+  let allowed=false,reads=0,planets,failCatalog=false;const identities=[];
   const route=load('../src/app/api/planet-transit-window/route.ts',{
     'next/server':{NextResponse:{json:(body,options)=>Response.json(body,options)}},
     '@/lib/session':{requireUser:async()=>{if(!allowed)throw new Response('Sign in',{status:401});return {id:'owner'};},assertSameOrigin(){}},
     '@/lib/planet-identity':{planetIdentities:async name=>{identities.push(name);return name==='System b'?[{name:'System b'}]:[{name:'System b'},{name:'System c'}];}},
     '@/lib/reference-aids':{catalogHost},
-    '@/lib/transit-ephemerides':{transitEphemerides:async names=>{reads++;planets=names;return [timingRow('System b'),timingRow('System c',observingEpoch+1)];}},
+    '@/lib/transit-ephemerides':{transitEphemerides:async names=>{reads++;planets=names;if(failCatalog)throw Error('Offline');return [timingRow('System b'),timingRow('System c',observingEpoch+1)];}},
     '@/lib/transit-window':{matchTransitWindow},
+    '@/lib/planet-recommendation':{recommendPlanet,targetMetadataKeys},
+    '@/lib/published-transit-events':{publishedTransitEvents:()=>[]},
+    '@/lib/local-runner-server':{requireLocalDevice:async()=>{if(!allowed)throw new Response('Unauthorized',{status:401});}},
   },{Response});
   const req=body=>new Request('https://example.test/api/planet-transit-window',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   assert.equal((await route.POST(req({name:'System',times:frameTimes}))).status,401);assert.equal(reads,0);
@@ -331,4 +335,12 @@ test('timing endpoint checks authentication and validates inputs before catalogu
   const named=await (await route.POST(req({name:'System b',times:frameTimes}))).json();
   assert.deepEqual(identities.slice(-2),['System b','System']);assert.deepEqual([...planets],['System b','System c']);
   assert.deepEqual(named.candidates.map(candidate=>candidate.name),['System b','System c']);
+  assert.equal((await route.POST(req({name:'System',times:frameTimes,metadata:[{key:'PASSWORD',value:'no'}]}))).status,422);
+  const device=req({name:'System',times:frameTimes,metadata:[{key:'GROUPID',value:'System c'}]});device.headers.set('Authorization','Bearer device');
+  const devicePayload=await (await route.POST(device)).json();assert.equal(devicePayload.recommendation.name,'System c');
+  assert.equal(devicePayload.recommendation.requiresConfirmation,true,'Conflicting timing must be shown');
+  failCatalog=true;
+  const outage=await route.POST(req({name:'System',times:frameTimes,metadata:[{key:'GROUPID',value:'System c'}]}));
+  assert.equal(outage.status,200);assert.equal((await outage.json()).recommendation.name,'System c');
+
 });

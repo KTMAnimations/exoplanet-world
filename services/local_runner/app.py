@@ -392,6 +392,11 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
             return {"planets": [{"name": identity["planet_name"], "aliases": [name, identity["planet_name"]],
                                 "hosts": [planet_host(identity["planet_name"])]}] if identity else []}
 
+    @app.post("/api/planet-transit-window")
+    async def planet_transit_window(request: Request):
+        body = await json_body(request, 512_000)
+        return await asyncio.to_thread(cloud.request, "POST", "/api/planet-transit-window", json=body, timeout=35)
+
     @app.api_route("/api/account/astrometry", methods=["GET", "PUT", "DELETE"])
     async def astrometry(request: Request):
         if not cloud.user:

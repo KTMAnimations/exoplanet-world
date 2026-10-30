@@ -75,13 +75,14 @@ def read_json(path, default=None):
 def observation_review(root):
     from app.reference_context import review_revision
     from app.frame_exclusions import load_exclusions
-    from app.inspector import calibration_review
+    from app.inspector import calibration_review, refresh_review_settings
     from app.reduction_filters import standard_passbands
     from app.frame_preparation import VERSION as PREPARATION_VERSION
     from app.sequence_screening import VERSION as SCREENING_VERSION
     review = read_json(root / "observation-review.json")
     if not review:
         raise ValueError("Inspect this observation first")
+    review = refresh_review_settings(root / "dataset", review)
     revision = review_revision(review)
     excluded = load_exclusions(root, review, revision)
     kept = [frame for frame in review["frames"] if frame["path"] not in excluded]

@@ -14,6 +14,7 @@ export type ReviewDraft = {
   comparisons: Pixel[];
   comparisonLabels?: Record<string, string>;
   settings: ObservationSettings;
+  planetChoice?: import("./planet-recommendation").PlanetChoice;
 };
 export const comparisonKey = (pixel: Pixel) => pixel.join(",");
 export function assignComparisonLabels(pixels: Pixel[], labels: Record<string, string> = {}): Record<string, string> {
@@ -62,6 +63,8 @@ function validateReviewDraft(draft: ReviewDraft | null, review: ObservationRevie
       if (typeof value === "string" ? typeof saved !== "string" || saved.length > 260
         : saved !== null && (typeof saved !== "number" || !Number.isFinite(saved))) return null;
     }
+    if (draft.planetChoice && (draft.planetChoice.name !== draft.settings.planet_name
+      || !["manual", "confirmed", "suggested"].includes(draft.planetChoice.source))) delete draft.planetChoice;
     if (draft.mode !== undefined && !["target", "comparison"].includes(draft.mode)) return null;
     if (draft.frameFilter !== undefined && !["selected", "all", "flagged", "excluded"].includes(draft.frameFilter)) return null;
     if (draft.frameView !== undefined && !["uploaded", "calibrated"].includes(draft.frameView)) return null;

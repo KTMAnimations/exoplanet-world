@@ -103,3 +103,13 @@ license is embedded in it and accompanies scientific source exports. It replaces
 repeated weight calculations and index sorting with equivalent operations. The
 published scientific formulas and flagging thresholds are retained. Other project
 files retain their existing licenses.
+
+## Published transit-event forecasts
+
+`src/data/published-transit-events.json` adapts the data behind the figure in
+Agol et al. (2024), *Updated Forecast for TRAPPIST-1 Times of Transit for All
+Seven Exoplanets Incorporating JWST Data*, https://doi.org/10.3847/2515-5172/ad8b46,
+licensed under Creative Commons Attribution 4.0:
+https://creativecommons.org/licenses/by/4.0/ . The table is reorganized by planet,
+times are rounded to 1e-9 day, and uncertainty is conservatively bounded as
+documented in `docs/planet-recommendations.md`. No endorsement is implied.

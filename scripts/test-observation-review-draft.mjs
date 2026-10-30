@@ -221,7 +221,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     return exports;
   };
   mocks['../../services/worker/app/planet-parameter-fields.json'] = { default: JSON.parse(readFileSync(new URL('../services/worker/app/planet-parameter-fields.json', import.meta.url))) };
-  for (const name of ['api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'frame-review', 'reference-aids', 'finder-chart', 'planet-parameters', 'observation-review-draft', 'target-check', 'transit-window']) {
+  for (const name of ['api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'frame-review', 'reference-aids', 'finder-chart', 'planet-parameters', 'observation-review-draft', 'target-check', 'transit-window', 'planet-recommendation']) {
     mocks[`@/lib/${name}`] = load(`../src/lib/${name}.ts`);
     mocks[`./${name}.ts`] = mocks[`@/lib/${name}`];
   }
@@ -347,7 +347,7 @@ test('a host-only saved review resolves a unique NASA planet and enables automat
     queries.push(name); return Response.json({ planets: [{ name: 'WASP-52 b' }] });
   } });
   await harness.settle();
-  await harness.tick(499); assert.equal(queries.length, 0);
+  await harness.tick(249); assert.equal(queries.length, 0);
   await harness.tick(1);
   assert.deepEqual(queries, ['WASP-52']);
   assert.equal(harness.node('ReferenceAids').props.planetName, 'WASP-52 b');
@@ -361,13 +361,14 @@ test('a host-only saved review resolves a unique NASA planet and enables automat
   harness.cleanup();
 });
 
-test('host systems with several verified planets require a choice instead of assuming b', async () => {
+test('host systems with tied planets prefill a low-confidence guess requiring confirmation', async () => {
   const review = { ...selectionReview, settings: { ...selectionReview.settings, planet_name: 'Example' } };
   const harness = selectionHarness(new Map(), { review,
     planetResponse: () => Response.json({ planets: [{ name: 'Example c' }, { name: 'Example b' }] }) });
   await harness.settle(); harness.button('Continue to star selection').props.onClick();
   await harness.settle(); await harness.tick(500);
-  assert.equal(harness.draft().settings.planet_name, 'Example');
+  assert.equal(harness.draft().settings.planet_name, 'Example b');
+  assert.ok(harness.button('Confirm Example b'));
   const select = harness.nodes().find(node => node.props['aria-label'] === 'Planet in this system');
   assert.ok(select);
   select.props.onChange({ target: { value: 'Example c' } });
@@ -1404,7 +1405,7 @@ test('both Local and Server reviews use a unique timing match without changing o
   for(const execution of ['browser','server']){
     const review={...selectionReview,settings:{...selectionReview.settings,planet_name:'Example'},frames:selectionReview.frames.map((frame,i)=>({...frame,observed_at:`2026-09-06T04:0${i}:00.000`}))};
     const payloads=[];
-    const ui=selectionHarness(new Map(),{review,execution,planetResponse:()=>Response.json({planets:[{name:'Example b'},{name:'Example c'}]}),timingResponse:body=>{payloads.push(body);return Response.json({planet:'Example c',reason:'Only c overlaps these frames.',candidates:[]});}});
+    const ui=selectionHarness(new Map(),{review,execution,planetResponse:()=>Response.json({planets:[{name:'Example b'},{name:'Example c'}]}),timingResponse:body=>{payloads.push(body);return Response.json({planet:'Example c',reason:'Only c overlaps these frames.',candidates:[{name:'Example c',status:'overlap',reason:'',windows:[]}]});}});
     await ui.settle();ui.button('Continue to star selection').props.onClick();await ui.settle();await ui.tick(500);
     assert.equal(ui.draft().settings.planet_name,'Example c');
     assert.equal(ui.draft().settings.filter_name,review.settings.filter_name);
@@ -1418,7 +1419,7 @@ test('unavailable transit predictions leave the planet picker usable',async()=>{
   const review={...selectionReview,settings:{...selectionReview.settings,planet_name:'Example'},frames:selectionReview.frames.map((frame,i)=>({...frame,observed_at:`2026-09-06T04:0${i}:00.000`}))};
   const ui=selectionHarness(new Map(),{review,planetResponse:()=>Response.json({planets:[{name:'Example b'},{name:'Example c'}]}),timingResponse:()=>Response.json({error:'Catalog unavailable'},{status:503})});
   await ui.settle();ui.button('Continue to star selection').props.onClick();await ui.settle();await ui.tick(500);
-  assert.equal(ui.draft().settings.planet_name,'Example');
+  assert.equal(ui.draft().settings.planet_name,'Example b');assert.ok(ui.button('Confirm Example b'));
   const select=ui.nodes().find(node=>node.props['aria-label']==='Planet in this system');assert.ok(select);
   select.props.onChange({target:{value:'Example b'}});await ui.settle();assert.equal(ui.draft().settings.planet_name,'Example b');
   ui.cleanup();
@@ -1430,7 +1431,7 @@ test('a delayed timing inference never overwrites a manually chosen planet',asyn
   const ui=selectionHarness(new Map(),{review,planetResponse:()=>Response.json({planets:[{name:'Example b'},{name:'Example c'}]}),timingResponse:()=>new Promise(resolve=>{finish=resolve;})});
   await ui.settle();ui.button('Continue to star selection').props.onClick();await ui.settle();await ui.tick(500);
   ui.nodes().find(node=>node.props.id==='observation-planet-name').props.onChange({target:{value:'Example b'}});await ui.settle();
-  finish(Response.json({planet:'Example c',reason:'Predicted match',candidates:[]}));await ui.settle();
+  finish(Response.json({planet:'Example c',reason:'Predicted match',candidates:[{name:'Example c',status:'overlap',reason:'',windows:[]}]}));await ui.settle();
   assert.equal(ui.draft().settings.planet_name,'Example b');ui.cleanup();
 });
 
@@ -1469,7 +1470,7 @@ test('frames when another planet may be in transit are excluded once, and a rest
 
 test('the system dropdown stays available after timing autofill and lets the user override it',async()=>{
   const review={...selectionReview,settings:{...selectionReview.settings,planet_name:'Example'},frames:selectionReview.frames.map((frame,i)=>({...frame,observed_at:`2026-09-06T04:0${i}:00.000`}))};
-  const ui=selectionHarness(new Map(),{review,planetResponse:()=>Response.json({planets:[{name:'Example b'},{name:'Example c'}]}),timingResponse:()=>Response.json({planet:'Example c',reason:'Only c overlaps.',candidates:[]})});
+  const ui=selectionHarness(new Map(),{review,planetResponse:()=>Response.json({planets:[{name:'Example b'},{name:'Example c'}]}),timingResponse:()=>Response.json({planet:'Example c',reason:'Only c overlaps.',candidates:[{name:'Example c',status:'overlap',reason:'',windows:[]}]})});
   await ui.settle();ui.button('Continue to star selection').props.onClick();await ui.settle();await ui.tick(500);
   const picker=()=>ui.nodes().find(node=>node.props['aria-label']==='Planet in this system');
   assert.equal(picker().props.value,'Example c');
@@ -1479,4 +1480,41 @@ test('the system dropdown stays available after timing autofill and lets the use
   assert.equal(picker(),undefined);
   assert.equal(ui.nodes().find(node=>node.props.id==='observation-planet-name').type,'input');
   ui.cleanup();
+});
+
+test('group-based suggestions require confirmation and persist it across reopening',async()=>{
+  for(const execution of ['browser','server','local']){
+    const review={...selectionReview,settings:{...selectionReview.settings,planet_name:'TRAPPIST-1'},target_metadata:[{key:'OBJECT',value:'TRAPPIST-1'},{key:'GROUPID',value:'06-26_T1e'}]};
+    const planets=[...'bcdefgh'].map(s=>({name:`TRAPPIST-1 ${s}`,aliases:[`TRAPPIST-1 ${s}`]}));
+    const values=new Map();const options={review,execution,planetResponse:()=>Response.json({planets})};
+    const ui=selectionHarness(values,options);await ui.settle();await ui.tick(500);
+    assert.equal(ui.draft().settings.planet_name,'TRAPPIST-1 e');assert.equal(ui.draft().planetChoice.source,'suggested');
+    assert.ok(ui.button('Confirm TRAPPIST-1 e'));
+    ui.button('Confirm TRAPPIST-1 e').props.onClick();await ui.settle();assert.equal(ui.draft().planetChoice.source,'confirmed');
+    assert.equal(ui.button('Confirm TRAPPIST-1 e'),undefined);ui.cleanup();
+    const reopened=selectionHarness(values,options);await reopened.settle();await reopened.tick(500);
+    assert.equal(reopened.draft().settings.planet_name,'TRAPPIST-1 e');assert.equal(reopened.draft().planetChoice.source,'confirmed');
+    assert.equal(reopened.button('Confirm TRAPPIST-1 e'),undefined);reopened.cleanup();
+  }
+});
+
+test('manual override survives reopening even when updated timing recommends another planet',async()=>{
+ const review={...selectionReview,settings:{...selectionReview.settings,planet_name:'Example'}};
+ const options={review,planetResponse:()=>Response.json({planets:[{name:'Example b'},{name:'Example c'}]}),timingResponse:()=>Response.json({planet:null,candidates:[],recommendation:{name:'Example c',confidence:'low',reason:'Closest transit is outside the frames.',requiresConfirmation:true,alternatives:['Example b']}})};
+ const values=new Map(),ui=selectionHarness(values,options);await ui.settle();await ui.tick(500);
+ assert.equal(ui.draft().settings.planet_name,'Example c');
+ ui.nodes().find(n=>n.props['aria-label']==='Confirm planet in this system').props.onChange({target:{value:'Example b'}});await ui.settle();
+ assert.equal(ui.draft().planetChoice.source,'manual');ui.cleanup();
+ const reopened=selectionHarness(values,options);await reopened.settle();await reopened.tick(500);
+ assert.equal(reopened.draft().settings.planet_name,'Example b');assert.equal(reopened.button('Confirm Example c'),undefined);
+ assert.equal(reopened.draft().planetChoice.source,'manual');reopened.cleanup();
+});
+
+test('an unconfirmed saved guess still requires confirmation if the catalog goes offline',async()=>{
+ const review={...selectionReview,settings:{...selectionReview.settings,planet_name:'Example'}};
+ const draft={...selectionDraft,settings:{...review.settings,planet_name:'Example c'},planetChoice:{name:'Example c',source:'suggested'}};
+ const values=new Map([[reviewDraftKey('job','rev'),JSON.stringify(draft)]]);
+ const ui=selectionHarness(values,{review,planetResponse:()=>Response.json({error:'Offline'},{status:503})});
+ await ui.settle();await ui.tick(500);assert.ok(ui.button('Confirm Example c'));assert.equal(ui.button('Start EXOTIC').props.disabled,true);
+ assert.equal(ui.draft().settings.planet_name,'Example c');ui.cleanup();
 });

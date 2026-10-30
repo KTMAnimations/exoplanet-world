@@ -16,7 +16,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.time import Time
 
-from .observation_settings import settings_from_header, SETTINGS_VERSION
+from .observation_settings import settings_from_header, target_metadata, SETTINGS_VERSION
 from .reduction_filters import exotic_filter
 from .catalog_targets import planet_host
 from .models import ObservationMetadata, ReductionSelection
@@ -346,6 +346,7 @@ def prepare_observation(
         json.dumps({"frames": frames, "frame_checks_version": FRAME_CHECKS_VERSION, "color_review_version": 1,
                     **({"submission_setup": submission_setup} if submission_setup else {}),
                     "settings": settings, "settings_sources": settings_sources, "settings_version": SETTINGS_VERSION, "telescope": telescope,
+                    "target_metadata": target_metadata(headers.values()),
                     "calibrations": {kind: bool(files) for kind, files in calibration_files.items()}}, indent=2), encoding="utf-8")
     initialization_path = output.parent / "inits.json"
     if build_initialization:
@@ -531,7 +532,7 @@ def refresh_review_settings(dataset: Path, review: dict) -> dict:
         submission_setup = equipment_readiness(json.loads(setup_path.read_text()))
         if submission_setup:
             review = {**review, "submission_setup": submission_setup}
-    if review.get("settings_version") == SETTINGS_VERSION:
+    if review.get("settings_version") == SETTINGS_VERSION and "target_metadata" in review:
         return review
     readable = next((frame for frame in review["frames"] if frame.get("error") is None), None)
     if readable is None:
@@ -541,4 +542,5 @@ def refresh_review_settings(dataset: Path, review: dict) -> dict:
         raise ValueError("The settings reference is outside this observation.")
     header = _image_header(source)
     settings, sources, _ = settings_from_header(header)
-    return {**review, "settings": settings, "settings_sources": sources, "settings_version": SETTINGS_VERSION}
+    return {**review, "settings": settings, "settings_sources": sources, "settings_version": SETTINGS_VERSION,
+            "target_metadata": target_metadata([header])}

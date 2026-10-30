@@ -16,3 +16,7 @@
 .values th { font-weight: 400; text-align: left; }
 .values th, .values td { padding: 6px; border-bottom: 1px solid #dfe4e2; overflow-wrap: anywhere; }
 .values td { text-align: right; }
+
+.planetActions { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-block: 12px; }
+.planetActions label { display: grid; gap: 6px; min-width: 0; }
+.planetActions select { max-width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid #cfd6da; border-radius: 8px; background: #fff; color: #17211e; font: inherit; }

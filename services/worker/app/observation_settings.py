@@ -6,7 +6,7 @@ from .image_scale import image_scale
 
 NASA_PARAMETERS = "https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/how-to-submit-your-data/"
 EXOTIC_FILTERS = "https://github.com/rzellem/EXOTIC/blob/main/exotic/api/filters.py"
-SETTINGS_VERSION = 7
+SETTINGS_VERSION = 8
 
 
 def settings_from_header(header):
@@ -41,7 +41,7 @@ def settings_from_header(header):
     whipple = micro and ("whipple" in observatory or (telescope == "cecilia" and not observatory))
     profile = (31.68, -110.88, 1268) if whipple else (34.38, -117.68, 2292) if luke and ("table mountain" in observatory or not observatory) else None
 
-    key, value = read(("OBJECT", "OBJNAME", "TARGET"))
+    key, value = read(("OBJECT", "OBJNAME", "TARGET", "TARGNAME"))
     if value is not None:
         name = re.sub(r"[_\s]+", " ", str(value).strip())
         name = re.sub(r"(?<=\d)([b-z])$", r" \1", name)
@@ -115,3 +115,15 @@ def settings_from_header(header):
             assign("filter_name", str(header.get("FILTER1", "")), "missing", "This Liverpool filter configuration is not verified yet")
         return settings, sources, "liverpool"
     return settings, sources, "micro" if micro else "table" if luke else None
+
+
+def target_metadata(headers):
+    """Keep target/group evidence separate from the user's chosen planet."""
+    from collections import Counter
+    values = Counter()
+    for header in headers:
+        for key in ("OBJECT", "OBJNAME", "TARGET", "TARGNAME", "GROUPID", "OBSID", "REQNAME"):
+            value = str(header.get(key, "")).strip()
+            if value and len(value) <= 260 and not any(ord(char) < 32 for char in value):
+                values[key, value] += 1
+    return [{"key": key, "value": value, "count": count} for (key, value), count in values.most_common(128)]

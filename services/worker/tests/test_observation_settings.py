@@ -4,6 +4,22 @@ from app.observation_settings import settings_from_header
 
 
 class SettingsProvenanceTests(unittest.TestCase):
+    def test_targname_is_used_when_object_is_missing(self):
+        settings, _, _ = settings_from_header(fits.Header({"TARGNAME": "Kepler-90 i"}))
+        self.assertEqual(settings["planet_name"], "Kepler-90 i")
+
+    def test_target_metadata_retains_group_evidence_and_conflicting_headers(self):
+        from app.observation_settings import target_metadata
+        headers = [{"OBJECT": "TRAPPIST-1", "GROUPID": "06-26_T1e"}] * 2 + [
+            {"OBJECT": "TRAPPIST-1", "GROUPID": "06-26_T1d", "OBSERVER": "private"},
+            {"OBJECT": "bad\nname", "GROUPID": "x" * 261},
+        ]
+        result = target_metadata(headers)
+        self.assertIn({"key": "OBJECT", "value": "TRAPPIST-1", "count": 3}, result)
+        self.assertIn({"key": "GROUPID", "value": "06-26_T1e", "count": 2}, result)
+        self.assertIn({"key": "GROUPID", "value": "06-26_T1d", "count": 1}, result)
+        self.assertEqual(len(result), 3)
+
     def test_lco_v_uses_the_exotic_standard_band_and_its_published_bounds(self):
         from exotic.api.filters import fwhm
         settings, sources, _ = settings_from_header(fits.Header({"ORIGIN": "LCOGT", "FILTER": "V"}))

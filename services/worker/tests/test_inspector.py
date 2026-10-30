@@ -194,6 +194,20 @@ class ObservationSelectionTests(unittest.TestCase):
         self.assertEqual(source.read_bytes(), original)
         self.assertEqual((self.root / "observation-review.json").read_bytes(), stored_review)
 
+    def test_group_evidence_is_retained_on_inspection_and_legacy_refresh(self):
+        from app.inspector import refresh_review_settings
+        _, review = self.inspect()
+        self.assertIn({"key": "OBJECT", "value": "CoRoT-2", "count": 3}, review["target_metadata"])
+        source = self.dataset / review["frames"][0]["path"]
+        with fits.open(source, mode="update") as hdus:
+            hdus[0].header["OBJECT"] = "TRAPPIST-1"
+            hdus[0].header["GROUPID"] = "06-26_T1e"
+        review.pop("target_metadata")
+        refreshed = refresh_review_settings(self.dataset, review)
+        self.assertIn({"key": "GROUPID", "value": "06-26_T1e", "count": 1}, refreshed["target_metadata"])
+        self.assertEqual(refreshed["frames"], review["frames"])
+        self.assertNotIn("target_metadata", review)
+
     def test_preview_exposes_original_fits_header(self):
         from app.preview import _image_preview
         self.inspect()

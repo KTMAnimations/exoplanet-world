@@ -24,6 +24,15 @@ from test_report_refit import report_text
 
 
 class LocalRunnerTests(unittest.TestCase):
+    def test_planet_recommendation_uses_the_shared_authenticated_endpoint(self):
+        body = {"name": "TRAPPIST-1", "times": [], "metadata": [{"key": "GROUPID", "value": "06-26_T1e"}]}
+        payload = {"recommendation": {"name": "TRAPPIST-1 e", "confidence": "medium"}}
+        with patch.object(self.cloud, "request", return_value=payload) as lookup:
+            response = self.client.post("/api/planet-transit-window", json=body)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), payload)
+            lookup.assert_called_once_with("POST", "/api/planet-transit-window", json=body, timeout=35)
+
     def test_candidate_autofill_uses_the_same_public_catalog_mapping_without_sending_local_inputs(self):
         payload = {"planet": "TOI-7094.01", "values": {"Orbital Period (days)": 2.1125062}, "sources": {}, "warnings": []}
         with patch.object(self.cloud, "request", return_value=payload) as lookup:
