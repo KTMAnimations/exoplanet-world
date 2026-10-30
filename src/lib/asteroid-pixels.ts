@@ -3,7 +3,7 @@ import { readApiResponse, apiErrorMessage } from './api-response';
 import { claimBackgroundComputation, watchForegroundComputation } from './local-compute-budget';
 
 export type PixelState = { busy: boolean; message: string; error?: string; canSkip?: boolean; running?: boolean };
-export type FieldPreview = { jobId: string; packetId: string; runId?: string; search: { date: string; ra: number; dec: number }; total: number; complete: boolean; historical?: boolean; frames: { index: number; date_utc: string; width: number; png: string; markers?: {id:string;x:number;y:number;status:string}[] }[] };
+export type FieldPreview = { jobId: string; packetId: string; runId?: string; search: { date: string; ra: number; dec: number }; rows?:AsteroidDeviceWork["rows"]; total: number; complete: boolean; historical?: boolean; frames: { index: number; date_utc: string; width: number; png: string; source?: {exposure:string;exptime:number;filter:string;products:Record<string,{url?:string;sha256?:string;retrieved_at?:string}>}; markers?: {id:string;x:number;y:number;status:string}[] }[] };
 type Options = {
   preview: (value: FieldPreview | null) => void;
   api: <T>(path: string, method: string, body: unknown, signal: AbortSignal) => Promise<T>;
@@ -64,7 +64,7 @@ export class AsteroidPixels {
       if(signal.aborted)throw Error('Stopped');this.updated(job);
       const packet=packetId?await api<AsteroidDeviceWork>(`jobs/${jobId}/device/${packetId}/packet`):job.device_work;
       if(!packet)throw Error(job.state==='failed'?job.message:'No field is ready. Retry loading images.');
-      let preview:FieldPreview={jobId,packetId:packet.id,search:packet.search,total:packet.rows.length,frames:[],complete:false,historical:!!packetId};
+      let preview:FieldPreview={jobId,packetId:packet.id,search:packet.search,rows:packet.rows,total:packet.rows.length,frames:[],complete:false,historical:!!packetId};
       this.options.preview(preview);let next=0;
       await Promise.all(Array.from({length:Math.min(3,packet.rows.length)},async()=>{
         while(next<packet.rows.length && !signal.aborted){

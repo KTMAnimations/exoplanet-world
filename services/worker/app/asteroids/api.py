@@ -74,9 +74,12 @@ class Mark(Strict):
 class Flag(Review):
     decision: Literal['keep','artifact','unsure','unreviewed']
     marks: list[Mark] = Field(min_length=2,max_length=8)
+    excluded_frames: list[int] | None = Field(default=None,max_length=8)
+    reanalyze: bool = False
 
 
 class FlagResult(Strict):
+    analysis_revision: int = Field(default=0,ge=0)
     packet_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
     method_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
     result: dict
@@ -155,7 +158,7 @@ def router(manager, authorize):
     def flag(owner: UUID, job: UUID, identity: str, request: Flag):
         from .findings import save
         with manager.lock:
-            return call(lambda:save(manager,manager.directory(str(owner),str(job)),identity,[m.model_dump() for m in request.marks],request.decision,request.observer_code,str(request.reviewer_id)))
+            return call(lambda:save(manager,manager.directory(str(owner),str(job)),identity,[m.model_dump() for m in request.marks],request.decision,request.observer_code,str(request.reviewer_id),request.excluded_frames,request.reanalyze))
 
     @api.post('/jobs/{job}/device/{identity}/flags/{flag}/result')
     def flag_result(owner: UUID, job: UUID, identity: str, flag: str, request: FlagResult):

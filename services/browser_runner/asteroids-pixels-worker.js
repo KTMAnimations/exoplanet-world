@@ -99,7 +99,7 @@ async function analyzeFlag(flag,progress) {
     progress('Checking known objects…');
     await parallel(packet.rows,async(_,i)=>{try{await get(`${prefix}/known/${i}`);}catch{/* Server marks incomplete checks; never converts them to unmatched. */}});
   }
-  return {packet_sha256:packet.sha256,method_sha256:flag.method_sha256,result};
+  return {packet_sha256:packet.sha256,method_sha256:flag.method_sha256,analysis_revision:flag.analysis_revision||0,result};
 }
 self.onmessage = async ({data}) => {
   if(active)return;

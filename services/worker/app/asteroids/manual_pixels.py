@@ -63,8 +63,10 @@ def analyze(encoded, flag_encoded, root, progress=lambda message:None):
     previous=fields.fetch;frames=[];groups=[];observations=[];failed=[]
     try:
         fields.fetch=staged
-        for index,row in enumerate(work['rows']):
-            progress(f'Measuring marked motion {index+1} / {len(work["rows"])}')
+        included=[row for i,row in enumerate(work['rows']) if i not in flag.get('excluded_frames',[])]
+        if len(included)<4:raise ArchiveError('Keep at least four frames for measurement')
+        for index,row in enumerate(included):
+            progress(f'Measuring marked motion {index+1} / {len(included)}')
             try:
                 frame=fields.load_frame(row,work['search'],root/'guided-inputs')
                 detections,_=pixels.detect(frame);groups.append(detections);frames.append(frame)
@@ -75,7 +77,7 @@ def analyze(encoded, flag_encoded, root, progress=lambda message:None):
                 else: failed.append({'exposure':row['obs_id'],'reason':'Marked source did not pass signal, mask or centroid checks'})
             except (ArchiveError,ValueError) as error: failed.append({'exposure':row['obs_id'],'reason':str(error)})
     finally: fields.fetch=previous
-    result={'method':'human-guided-centroid-v1','failed_exposures':failed,'source':'Human-guided measurements in calibrated DECam pixels','track':None}
+    result={'excluded_exposures':[r['obs_id'] for i,r in enumerate(work['rows']) if i in flag.get('excluded_frames',[])],'method':'human-guided-centroid-v1','failed_exposures':failed,'source':'Human-guided measurements in calibrated DECam pixels','track':None}
     if len(observations)<4:
         return {**result,'reason':'Fewer than four reliable positions. Your marks are saved for further review.'}
     try: _,registration=pixels.moving_sources(groups,center)

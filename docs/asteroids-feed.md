@@ -92,7 +92,7 @@ Unmatched accepted measurements can enter independent review and the local orbit
 workflow; known, ambiguous and unchecked results stay explicitly distinct. A flag
 does not complete the entire field, and nothing is automatically submitted to MPC.
 
-**Next field** records a viewed field and returns it to the site-wide pool for another
+**Nothing spotted** (or **Next field** after flagging an object) records a viewed field and returns it to the site-wide pool for another
 account. It does not assert that the field contains no asteroid. The skipping
 account will not receive that field again through allocation, but can reopen it
 through Previous runs. All saved flags remain available.
@@ -102,7 +102,7 @@ existing masks, registration checks and motion linker, without catalog requests.
 Suggestions are dashed circles, not saved classifications or discoveries. Selecting
 one prefills two marked positions for human inspection; the observer still explicitly
 sends the object for analysis. An empty or failed check leaves the current field open.
-Only **Next field** advances; no result or error starts another field automatically.
+Only an explicit **Nothing spotted** / **Next field** action advances; no result or error starts another field automatically.
 Preliminary outputs have a separate packet/version-checked store and do not mark
 survey work complete, populate discovery candidates, cast votes or start orbit fits.
 The old whole-field result endpoint remains closed for survey submissions.
@@ -220,3 +220,25 @@ blink speeds, marking an expired field, observer attribution, saved-astrometry
 fresh measurements, multiple objects in one field, reload/Undo, and real browser-guided astrometry while images remain usable.
 All account APIs are intercepted even when validating the production frontend.
 The production user's classifications are never changed by these tests.
+
+
+The run page separates Review, Frames, Results and Sources. Browser loading and
+analysis progress stay inline; asteroid work never registers a picture-in-picture
+activity. Frame counts reflect decoded previews. Measurement progress counts only
+completed exposures; unknown-duration stages remain indeterminate.
+
+Results show the selected object's full measured positions, residual, motion rate,
+span, catalog evidence and CSV/JSON downloads. Every measured position is projected
+through the same north-up TAN WCS as the full-field previews. Seed clicks remain
+separate from measured positions; a partial measurement never invents extra circles.
+Sources lists each original public archive image and mask with exposure time and
+filter; the current image also links directly to its source FITS.
+
+Frame selection uses the same include/exclude list as reductions, with at least four
+included exposures. Exclusions belong to an individual observer's object analysis.
+Applying a changed selection archives the previous result, revokes that observer's
+old vote, removes the superseded track from their active aggregate and computes
+fresh measurements in the browser. An analysis revision rejects late submissions
+from older selections. Excluded frames cannot occur in accepted astrometry. Other
+reviewers and source images are unchanged. Restoring frames and reanalyzing is
+supported. Reductions and asteroid viewers both use Normal / Fast speed buttons.

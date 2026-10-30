@@ -1,0 +1,72 @@
+"use client";
+import { useState } from "react";
+import type { AsteroidFinding, AsteroidDecision } from "@/lib/asteroids";
+import type { FieldPreview } from "@/lib/asteroid-pixels";
+import { findingStatus } from "./asteroid-findings";
+import styles from "./asteroids.module.css";
+
+const number = (value: number | undefined, digits = 2) => Number.isFinite(value) ? value!.toFixed(digits) : "—";
+const external = { target: "_blank", rel: "noreferrer" };
+const sourceURL = (value?: string) => value?.startsWith("https://datalab.noirlab.edu/") ? value : undefined;
+
+function download(value: string, filename: string, type: string) {
+  const url = URL.createObjectURL(new Blob([value], { type }));
+  const link = document.createElement("a"); link.href = url; link.download = filename; link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function AsteroidEvidence({ finding, preview, onFrame, onChange, onUndo }: { finding?: AsteroidFinding; preview: FieldPreview; onFrame: (index: number) => void; onChange?:(finding:AsteroidFinding,decision:AsteroidDecision)=>Promise<void>; onUndo?:(finding:AsteroidFinding)=>Promise<void> }) {
+  const [busy,setBusy]=useState(false),[error,setError]=useState("");
+  const revise=async(action:()=>Promise<void>)=>{setBusy(true);setError("");try{await action();}catch(e){setError(e instanceof Error?e.message:"Could not update classification");}finally{setBusy(false);}};
+  if (!finding) return <p className={styles.savedDecision}>Mark an object with Yes or Unsure to measure its motion.</p>;
+  const track = finding.result?.track;
+  const observations = track?.observations ?? [];
+  const matches = track?.known_object_check?.matches ?? [];
+  const names = [...new Set(matches.map(m => m.name))];
+  const csv = ["exposure,utc,mjd_utc,ra_deg,dec_deg,uncertainty_arcsec,snr", ...observations.map(o => [o.exposure, o.date_utc, o.mjd_utc, o.ra, o.dec, o.uncertainty_arcsec ?? "", o.snr ?? ""].join(","))].join("\n");
+  return <section className={styles.evidence} aria-label="Object results">
+    <div className={styles.runHeading}><h2>{findingStatus(finding)}</h2><span>{finding.observer_code} · {finding.updated_at.slice(0, 16).replace("T", " ")} UTC</span></div>
+    {track?.catalog_status === "ambiguous" && <p>Catalog predictions overlap these measurements, but the checks cannot establish a unique match. This is not a confirmed new asteroid.</p>}
+    {track?.catalog_status === "unchecked" && <p>Some catalog queries did not finish. A missing check is not evidence of a new object.</p>}
+    {finding.result?.reason && <p>{finding.result.reason}</p>}
+    {track && <>
+      <dl className={styles.measurements}>
+        <div><dt>Measured positions</dt><dd>{observations.length} / {preview.total - (finding.excluded_frames?.length ?? 0)} included frames</dd></div>
+        <div><dt>Motion</dt><dd>{number(track.rate_arcsec_hour)} ″/hour</dd></div>
+        <div><dt>Fit residual (RMS)</dt><dd>{number(track.rms_arcsec, 3)} ″</dd></div>
+        <div><dt>Time span</dt><dd>{number(track.span_minutes)} min</dd></div>
+      </dl>
+      {!!names.length && <><h3>Possible catalog matches</h3><div className={styles.runTable}><table><thead><tr><th>Object</th><th>Exposures</th><th>Largest separation</th><th>Largest catalog uncertainty</th></tr></thead><tbody>{names.map(name => {
+        const rows = matches.filter(m => m.name === name);
+        return <tr key={name}><td>{name}</td><td>{new Set(rows.map(m => m.exposure)).size} / {observations.length}</td><td>{number(Math.max(...rows.map(m => m.separation_arcsec)))} ″</td><td>{number(Math.max(...rows.map(m => m.uncertainty_arcsec)))} ″</td></tr>;
+      })}</tbody></table></div></>}
+      <h3>Measured positions</h3>
+      <div className={styles.runTable}><table><thead><tr><th>Frame</th><th>UTC midpoint</th><th>RA (°)</th><th>Dec (°)</th><th>Uncertainty (″)</th><th>S/N</th></tr></thead><tbody>{observations.map(o => {
+        const index = preview.rows?.findIndex(r => r.obs_id === o.exposure) ?? -1;
+        return <tr key={o.exposure}><td>{index >= 0 ? <button className="text-button" onClick={() => onFrame(index)}>{index + 1}</button> : o.exposure}</td><td>{o.date_utc.replace("T", " ").replace("Z", "")}</td><td>{number(o.ra, 7)}</td><td>{number(o.dec, 7)}</td><td>{number(o.uncertainty_arcsec, 3)}</td><td>{number(o.snr, 1)}</td></tr>;
+      })}</tbody></table></div>
+      <p>{track.catalog_status !== "unmatched" ? "Orbit fitting waits for an unmatched candidate accepted as Yes." : finding.decision !== "keep" ? "Accept this object as Yes to request an orbit fit." : "Orbit fit status appears below when available."}</p>
+    </>}
+    {!!finding.result?.failed_exposures?.length && <><h3>Unmeasured frames</h3>{finding.result.failed_exposures.map(f => <p key={f.exposure}>{f.exposure}: {f.reason}</p>)}</>}
+    <div className={styles.runTabs} aria-label="Object classification">{([['keep','Yes'],['artifact','No'],['unsure','Unsure']] as const).map(([decision,label])=><button className="text-button" key={decision} disabled={busy||!onChange} aria-pressed={finding.decision===decision} onClick={()=>void revise(()=>onChange!(finding,decision))}>{label}</button>)}{finding.decision!=='unreviewed'&&onUndo&&<button className="text-button" disabled={busy} onClick={()=>void revise(()=>onUndo(finding))}>Undo</button>}</div>
+    {error&&<p role="alert" className={styles.error}>{error}</p>}
+    <div className={styles.evidenceActions}>
+      {!!observations.length && <button className="secondary-button" onClick={() => download(csv, `asteroid-${finding.id}.csv`, "text/csv")}>Download positions</button>}
+      <button className="text-button" onClick={() => download(JSON.stringify(finding, null, 2), `asteroid-${finding.id}.json`, "application/json")}>Download full result</button>
+      <a {...external} href="https://ssp.imcce.fr/webservices/skybot/">Catalog source: SkyBoT ↗</a>
+    </div>
+  </section>;
+}
+
+export function AsteroidSources({ preview }: { preview: FieldPreview }) {
+  return <section className={styles.evidence} aria-label="Image sources">
+    <h2>DECam · NOIRLab public archive</h2>
+    <p>Blanco 4-m telescope, Cerro Tololo · {preview.search.date} · {preview.search.ra.toFixed(6)}°, {preview.search.dec.toFixed(6)}°</p>
+    <p>Calibrated exposures displayed on the same sky grid. Image age and motion alone do not establish a new discovery.</p>
+    <div className={styles.runTable}><table><thead><tr><th>Frame</th><th>Exposure</th><th>UTC start</th><th>Seconds</th><th>Filter</th><th>Archive files</th></tr></thead><tbody>{preview.frames.map(frame => <tr key={frame.index}>
+      <td>{frame.index + 1}</td><td>{frame.source?.exposure ?? preview.rows?.[frame.index]?.obs_id}</td><td>{frame.date_utc.replace("T", " ")}</td><td>{frame.source?.exptime ?? preview.rows?.[frame.index]?.exptime}</td><td>{frame.source?.filter ?? preview.rows?.[frame.index]?.obs_bandpass}</td>
+      <td>{Object.entries(frame.source?.products ?? {}).map(([kind, product]) => sourceURL(product.url) && <a key={kind} className={styles.sourceLink} {...external} href={sourceURL(product.url)}>{kind === "image" ? "FITS image" : "Quality mask"} ↗</a>)}</td>
+    </tr>)}</tbody></table></div>
+    <a {...external} href="https://astroarchive.noirlab.edu/">Open NOIRLab archive ↗</a>
+  </section>;
+}

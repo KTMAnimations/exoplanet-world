@@ -77,3 +77,42 @@ def test_retired_whole_field_result_api_cannot_restore_automatic_results(tmp_pat
     response=TestClient(app).post(f'/asteroids/{owner}/jobs/{job}/device/{identity}/result',json=submission)
     assert response.status_code==410 and 'retired' in response.json()['detail']
     assert not (path/'result.json').exists()
+
+
+def test_measured_circles_cover_every_exposure_and_round_trip_the_preview_grid(tmp_path):
+    from app.asteroids.previews import measured_positions
+    from app.asteroids.browser_pixels import sky_marks
+    m,owner,job,path,identity,submission=prepared(tmp_path)
+    work=device.packet(path,identity);observations=submission['result']['tracks'][0]['observations']
+    circles=measured_positions(work,observations)
+    assert [p['index'] for p in circles]==list(range(4))
+    recovered=sky_marks(work,circles)
+    for actual,expected in zip(recovered,observations):
+        assert actual['ra']==pytest.approx(expected['ra'],abs=1e-9)
+        assert actual['dec']==pytest.approx(expected['dec'],abs=1e-9)
+
+
+def test_exclusions_archive_results_revoke_old_vote_and_reject_stale_or_excluded_measurements(tmp_path,monkeypatch):
+    m,owner,job,path,identity,submission=prepared(tmp_path)
+    work=device.packet(path,identity)
+    work['rows'].append({**work['rows'][-1],'obs_id':'exp4','date_obs':'2024-03-04T00:40:00'})
+    atomic_json(path/'device'/identity/'packet.json',work)
+    monkeypatch.setattr(findings.known,'classify',lambda *args:{'catalog_status':'ambiguous','catalog_id':None})
+    flag=findings.save(m,path,identity,marks(),'keep','FIRST',owner)
+    payload={'packet_sha256':work['sha256'],'method_sha256':flag['method_sha256'],'analysis_revision':0,
+             'result':{'track':submission['result']['tracks'][0],'images':submission['images']['c'*20]}}
+    measured=findings.complete(m,path,identity,flag['id'],payload)
+    assert len(measured['measured_marks'])==4
+    old_track=measured['track_id']
+    changed=findings.save(m,path,identity,marks(),'keep','FIRST',owner,[1],True)
+    assert changed['id']==flag['id'] and changed['state']=='pending' and 'result' not in changed
+    assert changed['analysis_revision']==1 and changed['excluded_frames']==[1]
+    assert read_json(path/'reviews.json')[old_track]['decision']=='unreviewed'
+    assert not m.get(owner,job)['result']['tracks']
+    saved=read_json(path/'device'/identity/'findings'/flag['id']/'analyses'/'0.json')
+    assert saved['result']['track']['observations']==measured['result']['track']['observations']
+    with pytest.raises(ArchiveError,match='selection changed'):findings.complete(m,path,identity,flag['id'],payload)
+    with pytest.raises(ArchiveError,match='Invalid measured position'):findings.complete(m,path,identity,flag['id'],{**payload,'analysis_revision':1})
+    with pytest.raises(ArchiveError,match='four'):findings.save(m,path,identity,marks(),'keep','FIRST',owner,[1,2],True)
+    revised=findings.save(m,path,identity,marks(),'unsure','FIRST',owner)
+    assert revised['excluded_frames']==[1] and revised['analysis_revision']==1

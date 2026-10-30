@@ -6,11 +6,12 @@ import { frameReviewIndices, frameWarnings, type FrameReviewFilter, type Observa
 
 export type { FrameReviewFilter } from "@/lib/frame-review";
 
-export function FrameReviewList({ frames, reference, excluded, transits = {}, index, filter, disabled, checksPending = false, checksCompleted = 0, onFrame, onFilter, onExclusions }: {
+export function FrameReviewList({ frames, reference, excluded, transits = {}, index, filter, disabled, checksPending = false, checksCompleted = 0, minimumRetained = 1, purpose = "EXOTIC", showChecks = true, keyboardShortcuts = true, title = "Observation frames", onFrame, onFilter, onExclusions }: {
   frames: ObservationFrame[]; reference?: ObservationFrame; excluded: string[]; transits?: Record<string, string>; index: number; disabled: boolean;
   filter: FrameReviewFilter; onFilter: (filter: FrameReviewFilter) => void;
   checksPending?: boolean;
   checksCompleted?: number;
+  minimumRetained?: number; purpose?: string; showChecks?: boolean; keyboardShortcuts?: boolean; title?: string;
   onFrame: (index: number) => void; onExclusions: (paths: string[]) => void;
 }) {
   const activeFilter = filter === "all" ? "selected" : filter;
@@ -27,7 +28,7 @@ export function FrameReviewList({ frames, reference, excluded, transits = {}, in
   }, [index, activeFilter, excluded]);
 
   useEffect(() => {
-    if (disabled) return;
+    if (disabled || !keyboardShortcuts) return;
     const reviewKeys = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(event.key)) return;
@@ -43,7 +44,7 @@ export function FrameReviewList({ frames, reference, excluded, transits = {}, in
         event.preventDefault();
         if (event.repeat) return;
         const isExcluded = excluded.includes(frame.path);
-        if (!isExcluded && retained <= 1) return;
+        if (!isExcluded && retained <= minimumRetained) return;
         onExclusions(isExcluded ? excluded.filter(path => path !== frame.path) : [...excluded, frame.path]);
         return;
       }
@@ -54,23 +55,23 @@ export function FrameReviewList({ frames, reference, excluded, transits = {}, in
     };
     window.addEventListener("keydown", reviewKeys);
     return () => window.removeEventListener("keydown", reviewKeys);
-  }, [disabled, frames, excluded, retained, index, visibleIndices, onFrame, onExclusions]);
+  }, [disabled, keyboardShortcuts, minimumRetained, frames, excluded, retained, index, visibleIndices, onFrame, onExclusions]);
 
   return <aside className="review-frame-summary" aria-label="Frame exclusion">
-    <h3>Observation frames</h3>
-    <p aria-live="polite"><strong>{retained} / {frames.length}</strong> selected · <span className={flagged.length ? "frame-review-flagged" : undefined}><strong>{flagged.length}</strong> flagged</span></p>
+    <h3>{title}</h3>
+    <p aria-live="polite"><strong>{retained} / {frames.length}</strong> selected{showChecks && <> · <span className={flagged.length ? "frame-review-flagged" : undefined}><strong>{flagged.length}</strong> flagged</span></>}</p>
     {checksPending && <p className="review-help" role="status">Checking frames {checksCompleted} / {frames.length}…</p>}
     <div className="frame-bulk-actions">
-      <button className="secondary-button" disabled={disabled || checksPending || !pending.length || pending.length >= retained}
-        onClick={() => onExclusions([...excluded, ...pending.map((row) => row.frame.path)])}><X /> Exclude flagged ({pending.length})</button>
+      {showChecks && <button className="secondary-button" disabled={disabled || checksPending || !pending.length || retained - pending.length < minimumRetained}
+        onClick={() => onExclusions([...excluded, ...pending.map((row) => row.frame.path)])}><X /> Exclude flagged ({pending.length})</button>}
       <button className="text-button" disabled={disabled || !excluded.length} onClick={() => onExclusions([])}><RotateCcw /> Restore all</button>
     </div>
-    {pending.length >= retained && <p className="review-help frame-review-flagged">All retained frames are flagged. Keep at least one frame, or upload a different dataset.</p>}
+    {showChecks && pending.length >= retained && <p className="review-help frame-review-flagged">All retained frames are flagged. Keep at least one frame, or upload a different dataset.</p>}
     <div className="record-tabs frame-list-filters" role="group" aria-label="Frame list filter">
-      {(["selected", "flagged", "excluded"] as const).map((value) => <button key={value} className={`${activeFilter === value ? "active" : ""}${value === "flagged" && flagged.length ? " frame-review-flagged" : ""}`}
+      {(showChecks ? ["selected", "flagged", "excluded"] as const : ["selected", "excluded"] as const).map((value) => <button key={value} className={`${activeFilter === value ? "active" : ""}${value === "flagged" && flagged.length ? " frame-review-flagged" : ""}`}
         aria-pressed={activeFilter === value} disabled={disabled} onClick={() => onFilter(value)}>{value === "selected" ? excluded.length ? "Selected" : "All" : value === "flagged" ? "Flagged" : "Excluded"}</button>)}
     </div>
-    <p className="review-help">Arrow keys browse this list. Space toggles the current frame.</p>
+    {keyboardShortcuts && <p className="review-help">Arrow keys browse this list. Space toggles the current frame.</p>}
     <ul className="frame-review-list" aria-label="Observation frames">
       {visible.map(({ frame, index: frameIndex, warnings }) => <li key={frame.path} ref={frameIndex === index ? activeRow : undefined} className={`frame-review-row${frameIndex === index ? " active" : ""}${warnings.length ? " flagged" : ""}${excluded.includes(frame.path) ? " excluded" : ""}`}>
         <button className="frame-review-open" disabled={disabled} onClick={() => onFrame(frameIndex)} aria-current={frameIndex === index ? "true" : undefined}
@@ -82,14 +83,14 @@ export function FrameReviewList({ frames, reference, excluded, transits = {}, in
           {warnings.map((warning) => <span className="frame-review-warning" key={warning}><TriangleAlert aria-hidden="true" />{warning}</span>)}
         </button>
         <label className="frame-review-include"><input type="checkbox" checked={!excluded.includes(frame.path)}
-          aria-label={`Include frame ${frameIndex + 1}: ${frame.name}`} title="Include this frame in EXOTIC"
-          disabled={disabled || (!excluded.includes(frame.path) && retained === 1)}
+          aria-label={`Include frame ${frameIndex + 1}: ${frame.name}`} title={`Include this frame in ${purpose}`}
+          disabled={disabled || (!excluded.includes(frame.path) && retained <= minimumRetained)}
           onChange={() => onExclusions(excluded.includes(frame.path) ? excluded.filter((path) => path !== frame.path) : [...excluded, frame.path])} /></label>
       </li>)}
       {!visible.length && <li className="frame-review-empty">{activeFilter === "flagged" ? "No frames flagged by the automatic checks." : activeFilter === "selected" ? "No selected frames." : "No excluded frames."}</li>}
     </ul>
-    <details className="frame-review-help"><summary>About frame checks</summary>
+    {showChecks && <details className="frame-review-help"><summary>About frame checks</summary>
       <p>Background checks use reduction images, comparing at least five frames with matching exposure, detector settings and calibration steps. Flags need review. Frames are excluded automatically only when another planet in the system may be in transit and its dip cannot overlap your planet’s.</p>
-    </details>
+    </details>}
   </aside>;
 }

@@ -6,6 +6,7 @@ import type { FramePreview } from "@/lib/frames";
 import type { ObservationReview } from "@/lib/reduction-selection";
 import { framePreloadIndices } from "@/lib/frame-preview-cache";
 import { apiErrorMessage } from "@/lib/api-response";
+import styles from "./playback-speed.module.css";
 
 export function FramePlayback({ frames, frameIndices, index, ready, disabled, pauseKey, preloadable, loadFrame, onAdvance, onFrame, onPlayingChange }: {
   frames: ObservationReview["frames"]; index: number; ready: boolean; disabled: boolean; pauseKey: number;
@@ -111,10 +112,10 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
       <output aria-label="Playback frame">{position >= 0 ? `${position + 1} / ${indices.length}` : `Frame ${index + 1} excluded`}</output>
     </div>
     <div className="frame-playback-options">
-      <label>Speed <select aria-label="Frame playback speed" value={speed} disabled={disabled} onChange={(event) => setSpeed(event.target.value === "fast" ? "fast" : "normal")}>
-        <option value="fast">Fast</option>
-        <option value="normal">Normal</option>
-      </select></label>
+      <div className={styles.buttons} role="group" aria-label="Frame playback speed">
+        {(["normal", "fast"] as const).map(value => <button type="button" key={value} className="text-button" disabled={disabled}
+          aria-pressed={speed === value} onClick={() => setSpeed(value)}>{value === "normal" ? "Normal" : "Fast"}</button>)}
+      </div>
       {playing && nextIndex !== undefined && prepared !== nextIndex && !frames[nextIndex].error && <span role="status"><LoaderCircle className="spin" aria-hidden="true" /> Preloading next frame…</span>}
     </div>
     {error && <p className="field-note field-note--error" role="alert">{error}</p>}

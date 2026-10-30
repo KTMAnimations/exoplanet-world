@@ -2,10 +2,10 @@ export type AsteroidReview = { decision: AsteroidDecision; updated_at: string; o
 export type AsteroidDecision = "keep" | "artifact" | "unsure" | "unreviewed";
 export type AsteroidMark = { index: number; x: number; y: number };
 export type AsteroidFinding = { id: string; job_id: string; packet_id: string; search: { date: string; ra: number; dec: number };
-  marks: AsteroidMark[]; decision: AsteroidDecision; observer_code: string; reviewer_id: string; updated_at: string;
+  marks: AsteroidMark[]; measured_marks?: AsteroidMark[]; excluded_frames?: number[]; analysis_revision?: number; created_at?: string; decision: AsteroidDecision; observer_code: string; reviewer_id: string; updated_at: string;
   state: "pending" | "ready" | "needs_review" | "failed"; method_sha256: string; track_id?: string;
-  result?: { track?: AsteroidTrack | null; reason?: string; source?: string } };
-export type AsteroidObservation = { id: string; exposure: string; ra: number; dec: number; mjd_utc: number; uncertainty_arcsec?: number; date_utc: string; exptime: number; catalog_id: string; expname: string };
+  result?: { track?: AsteroidTrack | null; reason?: string; source?: string; failed_exposures?: {exposure:string;reason:string}[]; excluded_exposures?: string[]; validation?: string } };
+export type AsteroidObservation = { id: string; exposure: string; ra: number; dec: number; mjd_utc: number; uncertainty_arcsec?: number; snr?:number; flux?:number; date_utc: string; exptime: number; catalog_id: string; expname: string };
 export type AsteroidImages = {
   state: "not_loaded" | "queued" | "loading" | "ready" | "unavailable";
   message?: string;
@@ -17,7 +17,7 @@ export type AsteroidTrack = {
   id: string; catalog_status: "catalog_match" | "unidentified" | "conflicting_labels" | "unmatched" | "unchecked" | "ambiguous"; catalog_id: string | null;
   rate_arcsec_hour: number; rms_arcsec: number; prediction_error_arcsec: number; span_minutes: number;
   observations: AsteroidObservation[]; images: AsteroidImages;
-  known_object_check?: { matches?: {name:string;uncertainty_arcsec:number;separation_arcsec:number}[] };
+  known_object_check?: { matches?: {name:string;exposure?:string;uncertainty_arcsec:number;separation_arcsec:number}[] };
   review?: AsteroidReview;
   shared_id?: string;
   shared_review?: { role: "first" | "independent"; state: "awaiting_review" | "agreement" | "disagreement" | "needs_review"; available?: boolean;
@@ -36,7 +36,7 @@ export type AsteroidJob = {
 };
 export type AsteroidDeviceWork = { id: string; sha256: string; target: { kind: "survey" | "field" | "followup"; index: number; track?: string };
   search: { date: string; ra: number; dec: number }; lazy_sources?: boolean;
-  rows: { obs_id: string }[]; files: { row: number; kind: string; bytes?: number; stored_sha256?: string }[]; implementation_sha256: Record<string,string> };
+  rows: { obs_id: string; date_obs?:string; exptime?:number|string; obs_bandpass?:string; access_url?:string; mask_url?:string }[]; files: { row: number; kind: string; bytes?: number; stored_sha256?: string }[]; implementation_sha256: Record<string,string> };
 type Interval = { value: number; lower: number; upper: number; n: number } | null;
 export type AsteroidBenchmark = {
   state?: "not_run"; version?: string; split?: string; created_at?: string; scope?: string;

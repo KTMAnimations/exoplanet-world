@@ -22,7 +22,7 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
         return Response.json({ error: "Connect your AAVSO observer code before classifying." }, { status: 422 });
       }
       // Identity comes only from the authenticated session, never from the browser.
-      body = { decision: body?.decision, ...(endpoint.endsWith('/flags') ? { marks: body?.marks } : {}), observer_code: code, reviewer_id: user.id };
+      body = { decision: body?.decision, ...(endpoint.endsWith('/flags') ? { marks: body?.marks, excluded_frames: body?.excluded_frames, reanalyze: body?.reanalyze } : {}), observer_code: code, reviewer_id: user.id };
     }
     const origin = (process.env.EXOPLANET_WORLD_WORKER_URL ?? process.env.EXORELAY_WORKER_URL ?? "http://127.0.0.1:8001").replace(/\/$/, "");
     const response = await fetch(`${origin}/asteroids/${encodeURIComponent(user.id)}/${endpoint}`, {

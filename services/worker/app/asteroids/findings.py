@@ -31,11 +31,18 @@ def get(path, packet_id, identity):
     return value
 
 
+def present(path,flag):
+    track=(flag.get('result') or {}).get('track')
+    if not track:return flag
+    from .previews import measured_positions
+    return {**flag,'measured_marks':measured_positions(device.packet(path,flag['packet_id']),track['observations'])}
+
+
 def listing(manager, owner):
-    return sorted([read_json(f) for f in manager.directory(owner).glob('*/device/*/findings/*.json')],key=lambda f:f['updated_at'],reverse=True)
+    return sorted([present(f.parents[3],read_json(f)) for f in manager.directory(owner).glob('*/device/*/findings/*.json')],key=lambda f:f['updated_at'],reverse=True)
 
 
-def save(manager,path,packet_id,marks,decision,observer_code,reviewer_id):
+def save(manager,path,packet_id,marks,decision,observer_code,reviewer_id,excluded_frames=None,reanalyze=False):
     if reviewer_id!=path.parent.name or not re.fullmatch('[A-Z0-9]{1,10}',observer_code):
         raise ArchiveError('A valid authenticated observer code is required')
     work=device.packet(path,packet_id)
@@ -45,19 +52,34 @@ def save(manager,path,packet_id,marks,decision,observer_code,reviewer_id):
     marks=sorted(marks,key=lambda m:m['index'])
     identity=digest([packet_id,marks,reviewer_id])[:20];file=directory(path,packet_id)/f'{identity}.json'
     old=read_json(file);stamp=now()
+    excluded=sorted(set(excluded_frames if excluded_frames is not None else (old or {}).get('excluded_frames',[])))
+    if any(type(i) is not int or not 0<=i<len(work['rows']) for i in excluded) or len(work['rows'])-len(excluded)<4:
+        raise ArchiveError('Keep at least four valid frames for measurement')
+    recompute=bool(old and (excluded!=old.get('excluded_frames',[]) or reanalyze))
+    if recompute:
+        # Preserve each previous outcome and revoke only this observer's old vote.
+        atomic_json(file.parent/identity/'analyses'/f"{old.get('analysis_revision',0)}.json",old)
+        if old.get('track_id'):
+            record_review(manager,path,{**old,'decision':'unreviewed'},old['track_id'])
+            aggregate=read_json(path/'result.json',{})
+            if aggregate:
+                aggregate['tracks']=[t for t in aggregate.get('tracks',[]) if t['id']!=old['track_id']]
+                atomic_json(path/'result.json',aggregate)
     if not old and len(list(file.parent.glob('*.json')))>=100: raise ArchiveError('This field already has 100 saved flags; review those before adding more')
     value={**(old or {}),'id':identity,'job_id':path.name,'packet_id':packet_id,'search':work['search'],'marks':marks,
            'decision':decision,'observer_code':observer_code,'reviewer_id':reviewer_id,'updated_at':stamp,
            'created_at':(old or {}).get('created_at',stamp),'state':(old or {}).get('state','pending'),
-           'method_sha256':file_hash(Path(__file__).with_name('manual_pixels.py'))}
+           'method_sha256':file_hash(Path(__file__).with_name('manual_pixels.py')),
+           'excluded_frames':excluded,'analysis_revision':(old or {}).get('analysis_revision',0)+int(recompute)}
+    if recompute:
+        for key in ('result','submission_sha256','track_id','measured_marks'):value.pop(key,None)
+        value['state']='pending'
     if old and old['decision']!=decision:
         value['history']=[*old.get('history',[]),{k:old[k] for k in ('decision','observer_code','updated_at')}]
     atomic_json(file,value)  # The human report survives analysis errors and lease expiry.
-    if old and old.get('track_id') and any(t['id']==old['track_id'] for t in (manager.get(path.parent.name,path.name).get('result') or {}).get('tracks',[])):
+    if old and not recompute and old.get('track_id') and any(t['id']==old['track_id'] for t in (manager.get(path.parent.name,path.name).get('result') or {}).get('tracks',[])):
         record_review(manager,path,value,old['track_id']);atomic_json(file,value)
-    if decision=='unreviewed' or (old and old.get('result')): return value
-
-    return value
+    return present(path,value)
 
 
 def pending(path, packet_id):
@@ -67,16 +89,17 @@ def pending(path, packet_id):
 def complete(manager,path,packet_id,identity,submission):
     flag=get(path,packet_id,identity);work=device.packet(path,packet_id)
     if flag['decision'] not in {'keep','unsure'}: raise ArchiveError('This flag is no longer accepted for analysis')
+    if submission.get('analysis_revision',0)!=flag.get('analysis_revision',0):raise ArchiveError('Frame selection changed; discard the older measurement')
     fingerprint=digest(submission)
     if flag.get('submission_sha256') and flag['state']=='ready':
         if flag['submission_sha256']!=fingerprint:raise ArchiveError('A different measurement was already saved for this flag')
-        return flag
+        return present(path,flag)
     if submission.get('packet_sha256')!=work['sha256'] or submission.get('method_sha256')!=file_hash(Path(__file__).with_name('manual_pixels.py')):
         raise ArchiveError('Analysis version or source changed; retry the saved flag')
     result=submission.get('result',{});track=result.get('track');stamp=now()
     images=result.get('images',{})
     if track:
-        obs=track.get('observations',[]);rows={r['obs_id']:r for r in work['rows']}
+        obs=track.get('observations',[]);rows={r['obs_id']:r for i,r in enumerate(work['rows']) if i not in flag.get('excluded_frames',[])}
         if not 4<=len(obs)<=8 or len({o.get('exposure') for o in obs})!=len(obs): raise ArchiveError('Four independent measured exposures are required')
         from .survey import separation
         for o in obs:
@@ -126,4 +149,4 @@ def complete(manager,path,packet_id,identity,submission):
     value={**flag,'state':'ready' if track else 'needs_review','result':result,'updated_at':stamp,'execution':'browser','submission_sha256':fingerprint}
     if track: value['track_id']=track['id']
     atomic_json(directory(path,packet_id)/f'{identity}.json',value)
-    return value
+    return present(path,value)

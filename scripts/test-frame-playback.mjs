@@ -36,7 +36,7 @@ function playbackHarness(fetchFrame = async index => preview(index), changes = {
   };
   const document = { hidden: false, addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: name => listeners.delete(name) };
   const jsx = (type, props) => ({ type, props });
-  const mocks = { '@/lib/frame-preview-cache': { framePreloadIndices }, react, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, '@/lib/api-response': { apiErrorMessage: (reason, fallback) => reason?.message ?? fallback } };
+  const mocks = { './playback-speed.module.css': {default:{buttons:'speed'}}, '@/lib/frame-preview-cache': { framePreloadIndices }, react, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, '@/lib/api-response': { apiErrorMessage: (reason, fallback) => reason?.message ?? fallback } };
   const exports = {};
   const source = ts.transpileModule(readFileSync(new URL('../src/components/frame-playback.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
@@ -68,6 +68,7 @@ function playbackHarness(fetchFrame = async index => preview(index), changes = {
       now = end; await harness.settle();
     },
     node(type) { return nodes(tree).find(node => node.type === type); },
+    speed(label) { return nodes(tree).find(node => node.type === 'button' && node.props.children === label); },
     button() { return nodes(tree).find(node => node.type === 'button'); },
     text() { return JSON.stringify(tree); },
     async hide() { document.hidden = true; listeners.get('visibilitychange')(); await harness.settle(); },
@@ -78,9 +79,9 @@ function playbackHarness(fetchFrame = async index => preview(index), changes = {
 
 test('normal playback preloads while paused, holds each frame and stops at the last frame', async () => {
   const harness = playbackHarness(); await harness.settle();
-  assert.equal(harness.node('select').props.value, 'normal');
-  assert.equal(harness.node('select').props['aria-label'], 'Frame playback speed');
-  assert.deepEqual(nodes(harness.node('select')).filter(node => node.type === 'option').map(node => [node.props.value, node.props.children]), [['fast', 'Fast'], ['normal', 'Normal']]);
+  assert.equal(harness.node('select'), undefined);
+  assert.equal(harness.speed('Normal').props['aria-pressed'], true);
+  assert.equal(harness.speed('Fast').props['aria-pressed'], false);
   assert.deepEqual(harness.fetched, [1, 2]); assert.equal(harness.advances.length, 0);
   harness.button().props.onClick(); await harness.settle();
   await harness.tick(499); assert.equal(harness.advances.length, 0);
@@ -106,7 +107,7 @@ test('scrubbing, playback and preloading use retained original frame indices and
   assert.deepEqual(harness.sought, [2]);
   assert.equal(harness.node('input').props.value, 1);
   assert.match(harness.node('input').props['aria-valuetext'], /Frame 3, 2 of 4 selected/);
-  harness.node('select').props.onChange({ target: { value: 'fast' } });
+  harness.speed('Fast').props.onClick();
   harness.button().props.onClick(); await harness.settle(); await harness.tick(0);
   assert.deepEqual(harness.advances.map(item => item.index), [4, 5]);
   assert.equal(harness.button().props['aria-pressed'], false);
@@ -122,7 +123,7 @@ test('explicitly inspecting an excluded frame keeps it outside playback, includi
   const harness = playbackHarness(undefined, { frameIndices: [0, 2], index: 1 });
   await harness.settle();
   assert.match(harness.node('input').props['aria-valuetext'], /Frame 2 excluded/);
-  harness.node('select').props.onChange({ target: { value: 'fast' } });
+  harness.speed('Fast').props.onClick();
   harness.button().props.onClick(); await harness.settle(); await harness.tick(0);
   assert.deepEqual(harness.advances.map(item => item.index), [2]);
   assert.equal(harness.fetched.includes(1), false);
@@ -150,7 +151,7 @@ test('a slow preload keeps the current frame visible and pausing prevents a late
   let finish;
   const pending = new Promise(resolve => { finish = resolve; });
   const harness = playbackHarness(index => index === 1 ? pending : Promise.resolve(preview(index)));
-  await harness.settle(); harness.node('select').props.onChange({ target: { value: 'fast' } });
+  await harness.settle(); harness.speed('Fast').props.onClick();
   harness.button().props.onClick(); await harness.settle();
   await harness.tick(0);
   assert.equal(harness.advances.length, 0); assert.match(harness.text(), /Preloading next frame/);
@@ -214,7 +215,7 @@ test('fast playback advances without an added wait and pauses on unreadable fram
   const broken = frames.map((frame, index) => ({ ...frame, error: index === 1 ? 'Invalid FITS image' : null }));
   const harness = playbackHarness(undefined, { frames: broken }); await harness.settle();
   assert.equal(harness.fetched.includes(1), false);
-  harness.node('select').props.onChange({ target: { value: 'fast' } });
+  harness.speed('Fast').props.onClick();
   harness.button().props.onClick(); await harness.settle();
   await harness.tick(0); assert.equal(harness.advances[0].index, 1); assert.equal(harness.advances[0].frame, null);
   assert.equal(harness.button().props['aria-pressed'], false); assert.match(harness.text(), /Invalid FITS image/);
