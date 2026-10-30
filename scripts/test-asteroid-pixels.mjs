@@ -88,6 +88,22 @@ test('preliminary checks keep empty and positive fields open without voting or a
  }
 });
 
+test('motion check names what it waits for, numbers each stage and shows elapsed time',async()=>{
+ let free=false;
+ const h=harness(false,{claim:async()=>free?()=>{}:null,blocker:()=>'a reduction',api:async(path)=>path.endsWith('/packet')?{id:'packet',target:{kind:'survey'},rows:[{}]}:path.endsWith('/result')?{state:'ready',tracks:[]}:{state:'not_checked',tracks:[]}});
+ const pending=h.queue.preliminary('job','packet');await tick();await tick();
+ assert.match(h.states.at(-1).message,/^Waiting for a reduction on this device to finish\..* · 0:00$/);
+ free=true;await new Promise(r=>setTimeout(r,600));await tick();
+ for(const [message,expected] of [['Loading analysis tools…','Step 1 of 4 · Loading analysis tools…'],['Preparing analysis 2 / 16','Step 2 of 4 · Preparing analysis 2 / 16'],['Measuring exposure 3 / 8 · on this device','Step 3 of 4 · Measuring exposure 3 / 8'],['Checking stationary stars and linking motion · on this device','Step 4 of 4 · Checking stationary stars and linking motion']]) {
+  h.workers[0].reply('progress',{message});assert.equal(h.states.at(-1).message,`${expected} · 0:00`);
+ }
+ h.workers[0].reply('result',{submission:{tracks:[]}});await pending;assert.equal(h.states.at(-1).busy,false);
+});
+test('a motion check stopped for a reduction says why instead of disappearing',async()=>{
+ const h=harness(false,{api:async(path)=>path.endsWith('/packet')?{id:'packet',target:{kind:'survey'},rows:[{}]}:{state:'not_checked',tracks:[]}});
+ const pending=h.queue.preliminary('job','packet');await tick();await tick();h.busy(true);await pending;
+ assert.equal(h.states.at(-1).error,'Paused for a reduction on this device. ');
+});
 test('Next from a saved run only returns the viewed current packet to the pool',async()=>{
  for(const viewedPacket of ['packet','historical']) {
   const h=harness();await h.queue.next('job',viewedPacket);await tick();

@@ -387,7 +387,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .review-frame-summary > p { font-size: 12px; overflow-wrap: anywhere; }
 .frame-bulk-actions { display: flex; flex-wrap: wrap; gap: var(--action-gap); margin: 16px 0; }
 .frame-bulk-actions .secondary-button { padding: 8px 10px; font-size: 11px; }
-.frame-bulk-actions .text-button { font-size: 11px; }
+.frame-bulk-actions .text-button { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; }
+.frame-bulk-actions svg { width: 14px; height: 14px; }
 .frame-bulk-actions button:disabled { opacity: .4; cursor: default; }
 .frame-list-filters { max-width: 100%; flex-wrap: wrap; margin: 0 0 12px; }
 .frame-list-filters button { padding: 8px; font-size: 10px; }

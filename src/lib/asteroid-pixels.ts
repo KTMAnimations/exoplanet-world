@@ -1,6 +1,6 @@
 import type { AsteroidJob, AsteroidDeviceWork, AsteroidFinding, AsteroidPreliminary } from './asteroids';
 import { readApiResponse, apiErrorMessage } from './api-response';
-import { claimBackgroundComputation, watchForegroundComputation } from './local-compute-budget';
+import { backgroundComputationBlocker, claimBackgroundComputation, watchForegroundComputation } from './local-compute-budget';
 
 export type PixelState = { busy: boolean; message: string; error?: string; canSkip?: boolean; running?: boolean };
 export type FieldPreview = { jobId: string; packetId: string; runId?: string; search: { date: string; ra: number; dec: number }; rows?:AsteroidDeviceWork["rows"]; total: number; complete: boolean; historical?: boolean; frames: { index: number; date_utc: string; width: number; png: string; source?: {exposure:string;exptime:number;filter:string;products:Record<string,{url?:string;sha256?:string;retrieved_at?:string}>}; markers?: {id:string;x:number;y:number;status:string}[] }[] };
@@ -11,6 +11,7 @@ type Options = {
   bootstrap: (signal: AbortSignal) => Promise<string>;
   claim: typeof claimBackgroundComputation;
   watch: typeof watchForegroundComputation;
+  blocker: typeof backgroundComputationBlocker;
 };
 const defaults: Options = {
   preview: () => {},
@@ -26,8 +27,10 @@ const defaults: Options = {
     if (typeof worker !== 'string' || !/^\/browser\/asteroids-pixels-worker-[a-f0-9]{16}\.js$/.test(worker)) throw new Error('Analysis tools need a reload.');
     return worker;
   },
-  claim: claimBackgroundComputation, watch: watchForegroundComputation,
+  claim: claimBackgroundComputation, watch: watchForegroundComputation, blocker: backgroundComputationBlocker,
 };
+const motionSteps: [RegExp, number][] = [[/^Loading analysis tools/, 1], [/^(Loading quality masks|Preparing analysis)/, 2], [/^(Finding calibrated|Measuring exposure)/, 3], [/^Checking stationary/, 4]];
+const elapsed = (since: number) => { const seconds = Math.floor((Date.now() - since) / 1000); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`; };
 
 /** User-started, cancellable analysis. Closing the workspace terminates WASM. */
 export class AsteroidPixels {
@@ -89,21 +92,25 @@ export class AsteroidPixels {
     if(this.disposed || this.abort)return null;
     const controller=new AbortController();this.abort=controller;const signal=controller.signal;
     const api=<T>(path:string,method='GET',body?:unknown)=>this.options.api<T>(path,method,body,signal);
-    let release:(()=>void)|null=null,unwatch:(()=>void)|null=null;let failure:string|undefined;
+    let release:(()=>void)|null=null,unwatch:(()=>void)|null=null;let failure:string|undefined;let paused=false;
+    let stage='',step=0,since=Date.now();
+    const show=()=>this.emit({busy:true,message:`${stage} · ${elapsed(since)}`});
+    const report=(message:string,next:number)=>{if(next!==step){step=next;since=Date.now();}stage=message;show();};
+    const ticker=setInterval(()=>{if(stage)show();},1000);
     const prefix=`jobs/${jobId}/device/${packetId}`;
     try {
       const cached=await api<AsteroidPreliminary>(`${prefix}/preliminary`);
       if(cached.state==='ready')return cached;
-      this.emit({busy:true,message:'Checking motion…'});
+      report('Starting',0);
       await api(`${prefix}/preliminary`,'POST',{});
       const packet=await api<AsteroidDeviceWork>(`${prefix}/packet`);
       while(!(release=await this.options.claim())) {
-        this.emit({busy:true,message:'Motion check waiting for this device…'});
+        report(`Waiting for ${this.options.blocker()} on this device to finish. Starts automatically; you can mark objects now`,-1);
         await new Promise<void>((resolve,reject)=>{const timer=setTimeout(resolve,500);signal.addEventListener('abort',()=>{clearTimeout(timer);reject(Error('Stopped'));},{once:true});});
         if(signal.aborted)return null;
       }
       if(signal.aborted)return null;
-      unwatch=this.options.watch(busy=>{if(busy)controller.abort();});
+      unwatch=this.options.watch(busy=>{if(busy){paused=true;controller.abort();}});
       const url=await this.options.bootstrap(signal);if(signal.aborted)return null;
       this.worker=this.options.worker(url);
       const submission=await new Promise<unknown>((resolve,reject)=>{
@@ -112,14 +119,14 @@ export class AsteroidPixels {
         const timer=setTimeout(()=>finish(Error('Motion check timed out. You can still mark objects.')),600000);
         signal.addEventListener('abort',cancelled,{once:true});
         this.worker!.onerror=e=>finish(Error(e.message));
-        this.worker!.onmessage=({data})=>{if(data.id!==packetId||signal.aborted)return;if(data.event==='progress')this.emit({busy:true,message:data.message});if(data.event==='error')finish(Error(data.message));if(data.event==='result')finish(undefined,data.submission);};
+        this.worker!.onmessage=({data})=>{if(data.id!==packetId||signal.aborted)return;if(data.event==='progress'){const text=String(data.message).replace(/ · on this device$/,''),next=motionSteps.find(([pattern])=>pattern.test(text))?.[1]??step;report(`Step ${next} of 4 · ${text}`,next);}if(data.event==='error')finish(Error(data.message));if(data.event==='result')finish(undefined,data.submission);};
         this.worker!.postMessage({id:packetId,jobId,packet,mode:'preliminary'});
       });
       return await api<AsteroidPreliminary>(`${prefix}/preliminary/result`,'POST',submission);
     } catch(error) {
       if(!signal.aborted)failure=apiErrorMessage(error,'Motion check unavailable. You can still mark objects.');
       return null;
-    } finally {this.worker?.terminate();this.worker=null;unwatch?.();release?.();if(this.abort===controller)this.abort=null;this.emit({busy:false,message:'',error:failure});}
+    } finally {clearInterval(ticker);this.worker?.terminate();this.worker=null;unwatch?.();release?.();if(this.abort===controller)this.abort=null;this.emit({busy:false,message:'',error:failure??(paused?'Paused for a reduction on this device. ':undefined)});}
   }
   async next(jobId: string, viewedPacket?: string) {
     if (this.advancing || this.disposed) return;

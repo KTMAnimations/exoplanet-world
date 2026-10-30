@@ -15,7 +15,7 @@ from uuid import uuid4
 from astropy.time import Time
 from PIL import Image
 from .archive import ArchiveError
-from . import fields, known
+from . import fields, identification, known
 from ..rubin.storage import atomic_json, read_json, digest, file_hash, now
 
 SOURCES = ('pixels.py','fields.py','known.py','linker.py')
@@ -257,8 +257,8 @@ def _commit(manager, path, identity, submission):
                 or not 0 <= o['ra'] < 360 or not -90 <= o['dec'] <= 90
                 or separation(o['ra'],o['dec'],work['search']['ra'],work['search']['dec']) > .075):
                 raise ArchiveError('Measurements do not agree with the supplied field and exposure times')
-        checked = {k:v for k,v in track.items() if k not in {'review','followup','images','known_object_check','catalog_status','catalog_id'}}
-        checked.update(known.classify(obs,catalogs)); sanitized.append(checked)
+        checked = {k:v for k,v in track.items() if k not in {'review','followup','images','known_object_check','catalog_status','catalog_id','catalog_name'}}
+        checked.update(identification.classify(obs,catalogs)); sanitized.append(checked)
     if len({t['id'] for t in sanitized}) != len(sanitized): raise ArchiveError('Duplicate measured tracks')
     target = work['target']; record = read_json(path/'job.json'); index = target['index']
     directory = path/target['track']/'nights'/f'{index:02d}' if target['kind']=='followup' else path/'fields'/f'{index:04d}' if target['kind']=='survey' else path

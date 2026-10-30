@@ -39,6 +39,7 @@ export async function claimBackgroundComputation(): Promise<(() => void) | null>
   if (current()) return null;
   return claimLock("exoplanet-background-science-v1");
 }
+export function backgroundComputationBlocker() { return current() ? "a reduction" : "other analysis"; }
 /** Loading real image previews must not wait for an entire observation reduction. */
 export function claimImagePreview(): Promise<(() => void) | null> {
   return claimLock("exoplanet-image-preview-v1");

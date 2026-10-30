@@ -97,7 +97,7 @@ def test_exclusions_archive_results_revoke_old_vote_and_reject_stale_or_excluded
     work=device.packet(path,identity)
     work['rows'].append({**work['rows'][-1],'obs_id':'exp4','date_obs':'2024-03-04T00:40:00'})
     atomic_json(path/'device'/identity/'packet.json',work)
-    monkeypatch.setattr(findings.known,'classify',lambda *args:{'catalog_status':'ambiguous','catalog_id':None})
+    monkeypatch.setattr(findings.identification,'classify',lambda *args:{'catalog_status':'ambiguous','catalog_id':None})
     flag=findings.save(m,path,identity,marks(),'keep','FIRST',owner)
     payload={'packet_sha256':work['sha256'],'method_sha256':flag['method_sha256'],'analysis_revision':0,
              'result':{'track':submission['result']['tracks'][0],'images':submission['images']['c'*20]}}

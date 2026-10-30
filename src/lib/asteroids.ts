@@ -17,7 +17,9 @@ export type AsteroidTrack = {
   id: string; catalog_status: "catalog_match" | "unidentified" | "conflicting_labels" | "unmatched" | "unchecked" | "ambiguous"; catalog_id: string | null;
   rate_arcsec_hour: number; rms_arcsec: number; prediction_error_arcsec: number; span_minutes: number;
   observations: AsteroidObservation[]; images: AsteroidImages;
-  known_object_check?: { matches?: {name:string;exposure?:string;uncertainty_arcsec:number;separation_arcsec:number}[] };
+  catalog_name?: string | null;
+  known_object_check?: { summary?: string; matches?: {name:string;exposure?:string;uncertainty_arcsec:number;separation_arcsec:number}[];
+    identities?: {id:string;name:string;exposures:number;max_separation_arcsec:number;max_uncertainty_arcsec:number;motion_residual_arcsec:number|null;result:"match"|"close"|"uncertain"|"distant"}[] };
   review?: AsteroidReview;
   shared_id?: string;
   shared_review?: { role: "first" | "independent"; state: "awaiting_review" | "agreement" | "disagreement" | "needs_review"; available?: boolean;

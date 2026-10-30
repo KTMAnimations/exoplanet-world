@@ -7,7 +7,7 @@ from pathlib import Path
 from astropy.time import Time
 from PIL import Image
 from .archive import ArchiveError
-from . import device, known
+from . import device, identification
 from ..rubin.storage import atomic_json, read_json, digest, now, file_hash
 
 
@@ -35,7 +35,7 @@ def present(path,flag):
     track=(flag.get('result') or {}).get('track')
     if not track:return flag
     from .previews import measured_positions
-    return {**flag,'measured_marks':measured_positions(device.packet(path,flag['packet_id']),track['observations'])}
+    return {**flag,'result':{**flag['result'],'track':identification.resolve(track)},'measured_marks':measured_positions(device.packet(path,flag['packet_id']),track['observations'])}
 
 
 def listing(manager, owner):
@@ -114,8 +114,8 @@ def complete(manager,path,packet_id,identity,submission):
         for i in range(len(work['rows'])):
             check=read_json(path/'device'/packet_id/f'known-{i}.json')
             if check: catalogs[check['exposure']]=check['objects']
-        track={k:v for k,v in track.items() if k not in {'review','images','followup','shared_review','shared_id','catalog_status','catalog_id','known_object_check'}}
-        track.update(known.classify(obs,catalogs));track['id']=digest([identity,obs])[:20]
+        track={k:v for k,v in track.items() if k not in {'review','images','followup','shared_review','shared_id','catalog_status','catalog_id','catalog_name','known_object_check'}}
+        track.update(identification.classify(obs,catalogs));track['id']=digest([identity,obs])[:20]
         encoded=images.get('frames',[]);info=images.get('manifest',{})
         if len(encoded)!=len(obs) or len(info.get('frames',[]))!=len(obs): raise ArchiveError('Complete measured images are required')
         frames=[]

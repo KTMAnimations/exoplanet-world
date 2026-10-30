@@ -1,4 +1,5 @@
 """Compact personal review/search history; never allocates or recomputes work."""
+from . import identification
 from ..rubin.storage import read_json
 
 
@@ -37,7 +38,7 @@ def history(manager, owner):
             if not any((result, viewed, failed, packet)): continue
             status = 'Viewed only' if viewed else 'Unavailable' if failed and not result else 'Not analyzed'
             if result:
-                tracks = result.get('tracks', [])
+                tracks = [identification.resolve(t) for t in result.get('tracks', [])]
                 count = sum(t['catalog_status'] == 'unmatched' for t in tracks)
                 incomplete = result.get('known_object_failures') or any(t['catalog_status'] in {'unchecked','ambiguous'} for t in tracks)
                 ambiguous=sum(t['catalog_status']=='ambiguous' for t in tracks)

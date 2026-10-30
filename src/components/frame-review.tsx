@@ -1,17 +1,25 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { RotateCcw, TriangleAlert, X } from "lucide-react";
 import { frameReviewIndices, frameWarnings, type FrameReviewFilter, type ObservationFrame } from "@/lib/frame-review";
 
 export type { FrameReviewFilter } from "@/lib/frame-review";
 
-export function FrameReviewList({ frames, reference, excluded, transits = {}, index, filter, disabled, checksPending = false, checksCompleted = 0, minimumRetained = 1, purpose = "EXOTIC", showChecks = true, keyboardShortcuts = true, title = "Observation frames", onFrame, onFilter, onExclusions }: {
+/** Shared guard: page-wide frame keys must not take over text entry, sliders or dialogs. */
+export function ignoresFrameKeys(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return true;
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], [role="combobox"], dialog, [role="dialog"]')) return true;
+  return Boolean(document.querySelector('dialog[open], [aria-modal="true"]'));
+}
+
+export function FrameReviewList({ frames, reference, excluded, transits = {}, index, filter, disabled, checksPending = false, checksCompleted = 0, minimumRetained = 1, purpose = "EXOTIC", showChecks = true, keyboardShortcuts = true, title = "Observation frames", children, onFrame, onFilter, onExclusions }: {
   frames: ObservationFrame[]; reference?: ObservationFrame; excluded: string[]; transits?: Record<string, string>; index: number; disabled: boolean;
   filter: FrameReviewFilter; onFilter: (filter: FrameReviewFilter) => void;
   checksPending?: boolean;
   checksCompleted?: number;
-  minimumRetained?: number; purpose?: string; showChecks?: boolean; keyboardShortcuts?: boolean; title?: string;
+  minimumRetained?: number; purpose?: string; showChecks?: boolean; keyboardShortcuts?: boolean; title?: string; children?: ReactNode;
   onFrame: (index: number) => void; onExclusions: (paths: string[]) => void;
 }) {
   const activeFilter = filter === "all" ? "selected" : filter;
@@ -30,11 +38,8 @@ export function FrameReviewList({ frames, reference, excluded, transits = {}, in
   useEffect(() => {
     if (disabled || !keyboardShortcuts) return;
     const reviewKeys = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
-      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(event.key)) return;
+      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(event.key) || ignoresFrameKeys(event)) return;
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], [role="combobox"], dialog, [role="dialog"]')) return;
-      if (document.querySelector('dialog[open], [aria-modal="true"]')) return;
       if (event.key === " ") {
         // Preserve Space activation for other buttons, but toggle the displayed
         // frame when focus is on a frame row or the preview itself.
@@ -92,5 +97,6 @@ export function FrameReviewList({ frames, reference, excluded, transits = {}, in
     {showChecks && <details className="frame-review-help"><summary>About frame checks</summary>
       <p>Background checks use reduction images, comparing at least five frames with matching exposure, detector settings and calibration steps. Flags need review. Frames are excluded automatically only when another planet in the system may be in transit and its dip cannot overlap your planet’s.</p>
     </details>}
+    {children}
   </aside>;
 }
