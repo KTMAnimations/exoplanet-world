@@ -1646,7 +1646,15 @@ test('browser frame preparation is paced by worker messages that hidden tabs do 
   assert.equal(ran, true);
 });
 
-function progressWindowHarness({ active = true, supported = true, deferred = false, denied = false, blocked = false } = {}) {
+function progressChannels() {
+  const members=new Set();
+  return class {
+    constructor(name){this.name=name;members.add(this);}
+    postMessage(data){const copy=structuredClone(data);for(const member of members)if(member!==this&&member.name===this.name)setImmediate(()=>member.onmessage?.({data:copy}));}
+  };
+}
+
+function progressWindowHarness({ active = true, supported = true, deferred = false, denied = false, blocked = false, channels, dark } = {}) {
   const pendingEffects=[],slots=[],windows=[];let cursor=0,requests=0,release;
   const activation={isActive:active};
   class Element {
@@ -1661,21 +1669,24 @@ function progressWindowHarness({ active = true, supported = true, deferred = fal
   const makeWindow=()=>{
     const head=new Element(),body=new Element(),listeners=new Map();
     const find=(node,id)=>node.id===id?node:node.children.map(child=>find(child,id)).find(Boolean);
-    const win={closed:false,focused:0,document:{head,body,createElement:()=>new Element(),getElementById:id=>find(body,id)},
+    const win={closed:false,focused:0,document:{head,body,documentElement:new Element(),addEventListener(){},createElement:()=>new Element(),getElementById:id=>find(body,id)},
       addEventListener:(name,callback)=>listeners.set(name,callback),focus(){this.focused++;},close(){this.closed=true;listeners.get('pagehide')?.();}};
     windows.push(win);return win;
   };
   const picture={requestWindow(options){this.options=options;requests++;if(denied)return Promise.reject(new Error('User activation required'));if(deferred)return new Promise(resolve=>{release=()=>resolve(makeWindow());});return Promise.resolve(makeWindow());}};
   const parentListeners=new Map();let popups=0;
-  const parent={...(supported?{documentPictureInPicture:picture}:{}),open(){popups++;return blocked?null:makeWindow();},addEventListener:(name,callback)=>parentListeners.set(name,callback),removeEventListener:name=>parentListeners.delete(name)};
+  const scheme={matches:dark,listeners:new Set(),addEventListener(_name,callback){this.listeners.add(callback);},removeEventListener(_name,callback){this.listeners.delete(callback);}};
+  const parent={...(supported?{documentPictureInPicture:picture}:{}),...(dark===undefined?{}:{matchMedia:()=>scheme}),open(){popups++;return blocked?null:makeWindow();},
+    addEventListener:(name,callback)=>parentListeners.set(name,[...(parentListeners.get(name)??[]),callback]),
+    removeEventListener:(name,callback)=>parentListeners.set(name,(parentListeners.get(name)??[]).filter(other=>other!==callback))};
   const exports={};
   const source=ts.transpileModule(readFileSync(new URL('../src/components/keep-running.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
-  vm.runInNewContext(source,{exports,navigator:{userActivation:activation},window:parent,require:name=>name==='react'?{
+  vm.runInNewContext(source,{exports,navigator:{userActivation:activation},window:parent,setTimeout,clearTimeout,...(channels?{BroadcastChannel:channels}:{}),require:name=>name==='react'?{
     useRef(value){const index=cursor++;return slots[index]??(slots[index]={current:value});},
     useSyncExternalStore(_subscribe,snapshot){cursor++;return snapshot();},
     useEffect(callback,deps){const index=cursor++,old=slots[index];if(!old||deps.some((value,i)=>!Object.is(value,old.deps[i])))pendingEffects.push(()=>{old?.cleanup?.();slots[index]={deps,cleanup:callback()};});},
   }:name==='react/jsx-runtime'?{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})}:{}});
-  return {api:exports,windows,activation,picture,popups:()=>popups,leave:()=>parentListeners.get("pagehide")?.(),unblock:()=>{blocked=false;},unmount:()=>{slots.forEach(slot=>slot?.cleanup?.());},requests:()=>requests,release:()=>release(),allow:()=>{denied=false;},
+  return {api:exports,windows,activation,picture,scheme,popups:()=>popups,leave:()=>(parentListeners.get("pagehide")??[]).forEach(callback=>callback({persisted:false})),unblock:()=>{blocked=false;},unmount:()=>{slots.forEach(slot=>slot?.cleanup?.());},requests:()=>requests,release:()=>release(),allow:()=>{denied=false;},
     async renderTasks(tasks){cursor=0;exports.useKeepRunningTasks(tasks);pendingEffects.splice(0).forEach(effect=>effect());await new Promise(resolve=>setImmediate(resolve));},
     async render(activity){cursor=0;const result=exports.useKeepRunning(activity);pendingEffects.splice(0).forEach(effect=>effect());await new Promise(resolve=>setImmediate(resolve));return result;}};
 }
@@ -1750,7 +1761,7 @@ test('adding and updating a second task preserves the first progress animation a
   const second={id:'two',title:'Second fit',message:'Searching',percent:25};
   await h.renderTasks([first]);const page=h.windows[0].document;
   const bar=page.getElementById('bar'), row=page.getElementById('tasks').children[0];
-  assert.ok(h.picture.options.height>=260,'The initial window must have room for a second task');
+  assert.ok(h.picture.options.height<=140,'The initial window fits the current task without covering the page');
   await h.renderTasks([first,second]);const otherBar=page.getElementById('bar-1');
   page.getElementById('tasks').scrollTop=40;
   for(let percent=26;percent<=50;percent++)await h.renderTasks([first,{...second,percent}]);
@@ -1764,6 +1775,50 @@ test('adding and updating a second task preserves the first progress animation a
   assert.equal(otherBar.style.width,'');
   assert.equal(otherBar.parent.attributes['aria-valuenow'],undefined,'Unknown progress removes stale percentages');
   assert.equal(page.getElementById('title').textContent,'Second fit');
+});
+
+const settle=(ms=5)=>new Promise(resolve=>setTimeout(resolve,ms));
+// Tabs wait for an existing window's owner to answer before opening one.
+const connected=()=>settle(120);
+const titles=win=>win.document.getElementById('tasks').children.map(row=>row.children[0].textContent);
+
+test('tabs share one progress window instead of closing each other\'s',async()=>{
+  const channels=progressChannels(),a=progressWindowHarness({channels});await connected();
+  await a.renderTasks([{id:'a',...pipActivity(10)}]);await settle();
+  const b=progressWindowHarness({channels});
+  await b.renderTasks([{id:'b',title:'Second reduction',message:'Aligning',percent:5}]);await connected();
+  assert.equal(b.requests(),0,'Opening here would close the other tab\'s window');
+  assert.deepEqual(titles(a.windows[0]),['Local reduction','Second reduction']);
+  assert.equal(a.windows[0].document.getElementById('hint').textContent,"Keep each task's tab open.");
+  await b.api.openProgressWindow();assert.equal(b.requests(),0);assert.equal(a.windows[0].focused,1);
+  await b.renderTasks([]);await settle();assert.deepEqual(titles(a.windows[0]),['Local reduction']);
+});
+
+test('closing the shared window opts out every tab; a closing tab leaves others free to open it',async()=>{
+  const channels=progressChannels(),a=progressWindowHarness({channels}),b=progressWindowHarness({channels});await connected();
+  await a.renderTasks([{id:'a',...pipActivity(10)}]);await settle();await b.renderTasks([{id:'b',...pipActivity(10)}]);await settle();
+  a.windows[0].close();await settle();
+  await b.renderTasks([{id:'b',...pipActivity(20)}]);assert.equal(b.requests(),0,'Progress ticks cannot reopen a closed window');
+  await b.renderTasks([{id:'b',...pipActivity(20)},{id:'c',...pipActivity(0)}]);assert.equal(b.requests(),1,'A new task may open it');
+  await settle();await a.renderTasks([{id:'d',...pipActivity(0)}]);await settle();
+  assert.equal(a.requests(),1);assert.deepEqual(titles(b.windows[0]),['Local reduction','Local reduction','Local reduction']);
+  b.leave();await settle();assert.equal(b.windows[0].closed,true);
+  await a.renderTasks([{id:'d',...pipActivity(5)}]);assert.equal(a.requests(),2,'Another tab may open it after the owner leaves');
+  await settle();assert.equal(titles(a.windows[1]).length,1,'A closed tab\'s tasks are removed');
+});
+
+test('a tab that vanished without notice cannot block the progress button',async()=>{
+  const channels=progressChannels(),b=progressWindowHarness({channels});await connected();
+  await b.renderTasks([{id:'b',...pipActivity(10)}]);await settle();b.windows[0].close();await settle();
+  new channels('exoplanet-world-progress').postMessage({type:'host',tab:'gone'});await settle();
+  await b.api.openProgressWindow();assert.equal(b.requests(),2,'An unanswered request opens the window here');
+});
+
+test('the progress window follows the opener\'s colour scheme',async()=>{
+  const h=progressWindowHarness({dark:true});await h.render(pipActivity(10));
+  const root=h.windows[0].document.documentElement;assert.equal(root.attributes['data-theme'],'dark');
+  h.scheme.matches=false;h.scheme.listeners.forEach(listener=>listener());assert.equal(root.attributes['data-theme'],'light');
+  h.windows[0].close();assert.equal(h.scheme.listeners.size,0);
 });
 
 test('switching during a local download suppresses late inspection and cancellation errors', async () => {
