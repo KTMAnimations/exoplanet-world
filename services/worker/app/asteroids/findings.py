@@ -8,7 +8,6 @@ from astropy.time import Time
 from PIL import Image
 from .archive import ArchiveError
 from . import device, known
-from .browser_pixels import sky_marks
 from ..rubin.storage import atomic_json, read_json, digest, now, file_hash
 
 
@@ -57,17 +56,7 @@ def save(manager,path,packet_id,marks,decision,observer_code,reviewer_id):
     if old and old.get('track_id') and any(t['id']==old['track_id'] for t in (manager.get(path.parent.name,path.name).get('result') or {}).get('tracks',[])):
         record_review(manager,path,value,old['track_id']);atomic_json(file,value)
     if decision=='unreviewed' or (old and old.get('result')): return value
-    target=work['target'];result_dir=path/'fields'/f"{target['index']:04d}" if target['kind']=='survey' else path
-    measured=read_json(result_dir/'result.json',{})
-    from .survey import separation
-    positions=sky_marks(work,marks)
-    matches=[t for t in measured.get('tracks',[]) if all(any(o['exposure']==m['exposure'] and separation(o['ra'],o['dec'],m['ra'],m['dec'])*3600<=6 for o in t['observations']) for m in positions)]
-    own_tracks=(manager.get(path.parent.name,path.name).get('result') or {}).get('tracks',[])
-    if len(matches)==1 and (matches[0]['catalog_status']!='unmatched' or any(t['id']==matches[0]['id'] for t in own_tracks)):
-        value.update(state='ready',result={'track':matches[0],'source':'Saved pixel measurements','source_sha256':digest(measured)},track_id=matches[0]['id'])
-        atomic_json(file,value)
-        if any(t['id']==matches[0]['id'] for t in (manager.get(path.parent.name,path.name).get('result') or {}).get('tracks',[])):
-            record_review(manager,path,value,matches[0]['id']);atomic_json(file,value)
+
     return value
 
 

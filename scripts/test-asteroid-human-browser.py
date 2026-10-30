@@ -38,7 +38,7 @@ async def main():
   await context.route('**/api/**',route)
   page=await context.new_page();page.on('pageerror',lambda error:errors.append(str(error)));page.on('worker',lambda w:workers.append(w.url))
   await page.goto(a.base_url+'/asteroids',wait_until='domcontentloaded')
-  assert not await page.get_by_role('checkbox',name='Auto search').is_checked()
+  assert await page.get_by_role('checkbox',name='Auto search').count()==0
   await page.get_by_text('History',exact=True).click()
   field=page.get_by_role('button',name='2020-10-21 · 352.895°, -2.443°',exact=True)
   await field.wait_for();started=time.monotonic();await field.click()
@@ -50,58 +50,53 @@ async def main():
   assert len(workers)==0,'Viewing started a science worker'
   assert not any('/sources/' in q or '/known/' in q for q in requests),'Viewing fetched analysis inputs'
   assert not await page.get_by_text('This field reservation expired. Load another field.',exact=True).count()
-  assert await region.get_by_role('img',name='Measured motion position').count()>=1
+  assert await region.get_by_role('img',name='Measured motion position').count()==0
   async def blink():
    return await page.evaluate("""()=>new Promise(resolve=>{const box=document.querySelector('[aria-label="Archive field preview"]');let last='',times=[];const timer=setInterval(()=>{const img=[...box.querySelectorAll('img')].find(i=>i.style.visibility==='visible');if(img&&img.alt!==last){last=img.alt;times.push(performance.now());if(times.length===4){clearInterval(timer);resolve(times.slice(1).map((t,i)=>t-times[i]));}}},20);})""")
   fast=await blink();await region.get_by_role('button',name='Slow',exact=True).click();slow=await blink()
   assert sum(slow)/len(slow)>2*sum(fast)/len(fast),(fast,slow)
   await region.get_by_role('button',name='Fast',exact=True).click()
-  async def mark_and_send(offset=0):
+  async def mark_and_send(marks):
    await region.get_by_role('button',name='Yes',exact=True).click()
    box=region.get_by_role('group');bounds=await box.bounding_box()
-   for mark in f['marks']:
-    await box.click(position={'x':bounds['width']*(mark['x']+offset),'y':bounds['height']*mark['y']})
+   for mark in marks:
+    slider=region.get_by_role('slider',name='Field frame');await slider.press('Home')
+    for _ in range(mark['index']):await slider.press('ArrowRight')
+    await box.click(position={'x':bounds['width']*mark['x'],'y':bounds['height']*mark['y']})
    async with page.expect_response(lambda response:response.url.endswith('/flags') and response.request.method=='POST') as response:
     await region.get_by_role('button',name='Send for analysis',exact=True).click()
    return await (await response.value).json()
-  await mark_and_send()
-  panel=page.get_by_role('region',name='My findings');await panel.get_by_text('Motion measured · catalog match uncertain',exact=False).wait_for()
-  assert await panel.get_by_text('Yes · TEST',exact=True).count()==1
-  assert len(workers)==0,'Saved astrometry was recomputed unnecessarily'
-  await page.reload(wait_until='domcontentloaded');await page.get_by_role('button',name='My findings · 1',exact=True).click()
-  await panel.get_by_text('Motion measured · catalog match uncertain',exact=False).wait_for()
-  await panel.get_by_role('button',name='Undo',exact=True).click();await panel.get_by_text('Undone · TEST',exact=True).wait_for()
-  await panel.get_by_role('button',name='2020-10-21 · 352.895°, -2.443°',exact=True).click()
-  await region.get_by_role('button',name='Yes',exact=True).wait_for()
-  await page.wait_for_function("[...document.querySelectorAll('[aria-label=\"Archive field preview\"] button')].some(b=>b.textContent==='Yes'&&!b.disabled)")
-  # Remove only this isolated fixture's cached detector result to exercise new
-  # human-guided astrometry, including sources that automatic association missed.
-  result=root/'fields'/'0000'/'result.json';result.rename(result.with_suffix('.control-backup'))
-  second=await mark_and_send(.002)
-  assert second["state"]=="pending",second["state"]
-  await panel.get_by_role('button',name='2020-10-21 · 352.895°, -2.443°',exact=True).first.click()
-  await region.get_by_role('button',name='Yes',exact=True).wait_for()
-  await page.wait_for_function("[...document.querySelectorAll('[aria-label=\"Archive field preview\"] button')].some(b=>b.textContent==='Yes'&&!b.disabled)")
-  await page.get_by_role('button',name='My findings · 2',exact=True).click()
-  for i in range(1200):
-   if saved:break
+  first_flag=await mark_and_send(f['objects'][0])
+  assert first_flag['state']=='pending','Old automatic measurements were reused'
+  await region.get_by_text('1 object flagged.',exact=False).wait_for()
+  assert await region.get_attribute('data-packet')==f['packet']
+  second_flag=await mark_and_send(f['objects'][1])
+  assert second_flag['id']!=first_flag['id']
+  await region.get_by_text('2 objects flagged.',exact=False).wait_for()
+  assert await region.get_attribute('data-packet')==f['packet'],'Flagging advanced before all objects were marked'
+  for _ in range(1200):
+   if len(saved)==2:break
    alerts=await page.get_by_role('alert').all_text_contents();assert not any(alerts),alerts
-   if i and i%120==0:print('Analysis: '+str(await page.get_by_role('status').all_text_contents()),flush=True)
    await page.wait_for_timeout(250)
-  assert saved and saved[-1]['state']=='ready',saved
-  assert len(saved[-1]['result']['track']['observations'])>=4
-  assert saved[-1]['result']['track']['catalog_status']=='ambiguous'
-  assert saved[-1]['observer_code']=='TEST' and saved[-1]['execution']=='browser'
-  await panel.get_by_text('Motion measured · catalog match uncertain',exact=False).wait_for()
+  assert len(saved)==2,saved
+  assert all(x['state']=='ready' and len(x['result']['track']['observations'])>=4 for x in saved)
+  assert all(x['result']['track']['catalog_status']=='ambiguous' and x['execution']=='browser' for x in saved)
+  await page.get_by_role('button',name='My findings · 2',exact=True).click()
+  panel=page.get_by_role('region',name='My findings')
+  await panel.get_by_text('Yes · TEST',exact=True).first.wait_for();assert await panel.get_by_text('Yes · TEST',exact=True).count()==2
   await page.screenshot(path=str(a.output/'findings.png'),full_page=True)
+  await page.reload(wait_until='domcontentloaded');await page.get_by_role('button',name='My findings · 2',exact=True).click()
+  await panel.get_by_role('button',name='Undo',exact=True).first.click();await panel.get_by_text('Undone · TEST',exact=True).wait_for()
+  assert await panel.get_by_text('Yes · TEST',exact=True).count()==1
   await panel.get_by_role('button',name='2020-10-21 · 352.895°, -2.443°',exact=True).last.click()
   await page.wait_for_function("[...document.querySelectorAll('button')].some(b=>b.textContent==='Yes'&&!b.disabled)")
+  await region.get_by_role('img',name='Flagged object 1').wait_for()
   await page.screenshot(path=str(a.output/'field-review.png'),full_page=True)
   await page.set_viewport_size({'width':390,'height':844})
   assert await page.evaluate('document.documentElement.scrollWidth<=innerWidth')
   await page.screenshot(path=str(a.output/'field-review-mobile.png'),full_page=True)
   assert not errors,errors
-  report={'first_frame_seconds':round(first,3),'all_eight_frames_seconds':round(all_frames,3),'viewer_science_workers':0,'fast_blink_ms':fast,'slow_blink_ms':slow,'expired_field_flaggable':True,'saved_astrometry_reused':True,'flags_survive_reload_and_undo':True,'browser_guided_positions':len(saved[-1]['result']['track']['observations']),'catalog_uncertainty_preserved':True,'observer_code':'TEST','page_errors':errors,'fixture_only':True}
+  report={'first_frame_seconds':round(first,3),'all_eight_frames_seconds':round(all_frames,3),'viewer_science_workers':0,'fast_blink_ms':fast,'slow_blink_ms':slow,'expired_field_flaggable':True,'old_automatic_astrometry_not_reused':True,'multiple_objects_same_field':len(saved),'flags_survive_reload_and_undo':True,'browser_guided_positions':len(saved[-1]['result']['track']['observations']),'catalog_uncertainty_preserved':True,'observer_code':'TEST','page_errors':errors,'fixture_only':True}
   (a.output/'report.json').write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
   await context.close();await browser.close()
 asyncio.run(main())

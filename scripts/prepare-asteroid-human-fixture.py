@@ -26,9 +26,18 @@ atomic_json(path/'search-plan.json',{'fields':[work['search']],'sources':[]})
 atomic_json(path/'result.json',{'tracks':[],'fields':[{'index':0,'state':'ready'}],'detections':original['detections'],'source':{}})
 m._update(path,state='failed',message='This field reservation expired. Load another field.',survey={**job['survey'],'cursor':1,'searched':1,'unchecked':2})
 with m.shared.transaction() as state:state['imported']=True;state['inventory']={'fields':[]};m.shared._field(state,work['search'])['complete']=True
-from app.asteroids.previews import positions
-markers=[]
-for index in (0,len(work['rows'])-1):
- point=positions(path,work,index)[0];markers.append({'index':index,'x':point['x'],'y':point['y']})
-Path('runtime/asteroids-human-fixture.json').write_text(json.dumps({'root':str(root),'path':str(path),'owner':owner,'job':job['id'],'packet':work['id'],'marks':markers,'search':work['search']}))
+from astropy.wcs import WCS
+from astropy.wcs.utils import skycoord_to_pixel
+from astropy.coordinates import SkyCoord
+import astropy.units as u
+wcs=WCS(naxis=2);wcs.wcs.crpix=[384.5,384.5];wcs.wcs.cdelt=[-360/768/3600,360/768/3600];wcs.wcs.crval=[work['search']['ra'],work['search']['dec']];wcs.wcs.ctype=['RA---TAN','DEC--TAN']
+objects=[]
+for track in original['tracks']:
+ markers=[]
+ for obs in (track['observations'][0],track['observations'][-1]):
+  index=next(i for i,row in enumerate(work['rows']) if row['obs_id']==obs['exposure'])
+  x,y=skycoord_to_pixel(SkyCoord(obs['ra']*u.deg,obs['dec']*u.deg),wcs)
+  markers.append({'index':index,'x':(float(x)+.5)/768,'y':1-(float(y)+.5)/768})
+ objects.append(markers)
+Path('runtime/asteroids-human-fixture.json').write_text(json.dumps({'root':str(root),'path':str(path),'owner':owner,'job':job['id'],'packet':work['id'],'marks':objects[0],'objects':objects,'search':work['search']}))
 print('Prepared isolated public field:',root)

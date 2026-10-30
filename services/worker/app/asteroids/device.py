@@ -91,10 +91,6 @@ def prepare(manager, path):
     check()
     cached=manager.shared.cached_packet(search) if record.get('device_visual') else None
     rows,selection = (cached['rows'],cached['selection']) if cached else fields.metadata(search,directory/'metadata')
-    if cached:
-        from .shared import field_key
-        shared_result=read_json(manager.shared.root/'fields'/field_key(search)/'result.json')
-        if shared_result:atomic_json(directory/'result.json',shared_result)
     # Publish metadata first. The device requests image bytes as needed; masks
     # are not downloaded unless the user asks for scientific analysis.
     files = [{'row':i,'kind':kind,'archive_url':url} for i,row in enumerate(rows)

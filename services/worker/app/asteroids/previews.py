@@ -10,12 +10,14 @@ def positions(path,work,index):
     from astropy.coordinates import SkyCoord
     from astropy.wcs.utils import skycoord_to_pixel
     import astropy.units as u
-    target=work['target'];folder=path/'fields'/f"{target['index']:04d}" if target['kind']=='survey' else path
-    result=read_json(folder/'result.json',{})
+    result=read_json(path/'result.json',{})
     wcs=WCS(naxis=2);wcs.wcs.crpix=[384.5,384.5];wcs.wcs.cdelt=[-360/768/3600,360/768/3600]
     wcs.wcs.crval=[work['search']['ra'],work['search']['dec']];wcs.wcs.ctype=['RA---TAN','DEC--TAN']
     output=[]
     for track in result.get('tracks',[]):
+        if not track.get('human_flag'):continue
+        flag=read_json(path/'device'/work['id']/'findings'/f"{track['human_flag']}.json",{})
+        if not flag or flag.get('decision')=='unreviewed':continue
         for obs in track['observations']:
             if obs['exposure']!=work['rows'][index]['obs_id']: continue
             x,y=skycoord_to_pixel(SkyCoord(obs['ra']*u.deg,obs['dec']*u.deg),wcs)

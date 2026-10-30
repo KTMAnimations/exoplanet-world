@@ -148,7 +148,7 @@ def router(manager, authorize):
 
     @api.post("/jobs/{job}")
     def action(owner: UUID, job: UUID, request: Action):
-        return call(lambda: manager.action(str(owner), str(job), request.action,request.reason,stream=request.stream,discovery=request.discovery,visual=request.visual))
+        return call(lambda: manager.action(str(owner), str(job), request.action,request.reason,stream=request.stream,discovery=True,visual=True))
 
     @api.delete("/jobs/{job}")
     def delete(owner: UUID, job: UUID):
@@ -202,7 +202,9 @@ def router(manager, authorize):
 
     @api.post('/jobs/{job}/device/{identity}/result')
     def device_result(owner: UUID, job: UUID, identity: str, request: DeviceResult):
-        from .device import commit
+        from .device import commit, packet
+        work=call(lambda:packet(manager.directory(str(owner),str(job)),identity))
+        if work['target']['kind']!='followup':raise HTTPException(410,detail='Automatic field searches were retired. Reload and mark an object.')
         with manager.lock:
             call(lambda: commit(manager,manager.directory(str(owner),str(job)),identity,request.model_dump()))
             return manager.get(str(owner),str(job))

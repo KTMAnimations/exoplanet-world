@@ -3,7 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import { ArrowLeft, ArrowRight, Pause, Play } from "lucide-react";
-import type { AsteroidMark } from "@/lib/asteroids";
+import type { AsteroidFinding, AsteroidMark } from "@/lib/asteroids";
 import type { FieldPreview } from "@/lib/asteroid-pixels";
 import styles from "./asteroids.module.css";
 
@@ -14,8 +14,8 @@ const subscribe = (update: () => void) => {
   return () => media.removeEventListener("change", update);
 };
 
-export function AsteroidFieldPreview({ preview, busy, canSkip, onFramesReady, onNext, onBack, onEngage, onFlag, savedMarks }: {
-  preview: FieldPreview; busy: boolean; canSkip: boolean; onFramesReady: (packetId: string) => void; onNext?: () => void; onBack?: () => void; onEngage?: () => void; onFlag?: (decision: "keep" | "unsure", marks: AsteroidMark[]) => Promise<void>; savedMarks?: AsteroidMark[];
+export function AsteroidFieldPreview({ preview, busy, canSkip, onNext, onBack, onEngage, onFlag, savedMarks, reports = [] }: {
+  preview: FieldPreview; busy: boolean; canSkip: boolean; onNext?: () => void; onBack?: () => void; onEngage?: () => void; onFlag?: (decision: "keep" | "unsure", marks: AsteroidMark[]) => Promise<void>; savedMarks?: AsteroidMark[]; reports?: AsteroidFinding[];
 }) {
   const [frame, setFrame] = useState(0), [play, setPlay] = useState<boolean | null>(null);
   const [loaded, setLoaded] = useState<Set<number>>(() => new Set());
@@ -30,12 +30,6 @@ export function AsteroidFieldPreview({ preview, busy, canSkip, onFramesReady, on
   const playing = !failed && frames.length > 1 && (play ?? !reduceMotion);
   const index = frame % Math.max(frames.length, 1), shown = frames[index];
   useEffect(() => {
-    if (failed || preview.historical || preview.complete || !preview.total || frames.length !== preview.total) return;
-    let second = 0;
-    const first = requestAnimationFrame(() => { second = requestAnimationFrame(() => onFramesReady(preview.packetId)); });
-    return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
-  }, [failed, preview.historical, preview.complete, preview.total, preview.packetId, frames.length, onFramesReady]);
-  useEffect(() => {
     if (!playing) return;
     const timer = window.setInterval(() => { if (!document.hidden) setFrame(value => (value + 1) % frames.length); }, speed);
     return () => window.clearInterval(timer);
@@ -49,7 +43,7 @@ export function AsteroidFieldPreview({ preview, busy, canSkip, onFramesReady, on
     if(next.length === 1) setFrame(index === frames.length - 1 ? 0 : frames.length - 1);
   };
   const submit = async () => { if(!decision || marks.length < 2 || !onFlag) return; setSaving(true); setError("");
-    try { await onFlag(decision, marks); setDecision(null); } catch(error) { setError(error instanceof Error ? error.message : "Could not save your flag. Retry."); }
+    try { await onFlag(decision, marks); setDecision(null); setMarks([]);setPlay(true); } catch(error) { setError(error instanceof Error ? error.message : "Could not save your flag. Retry."); }
     finally { setSaving(false); }
   };
   return <section className={styles.fieldPreview} aria-label="Archive field preview" data-packet={preview.packetId}>
@@ -81,7 +75,8 @@ export function AsteroidFieldPreview({ preview, busy, canSkip, onFramesReady, on
         onLoad={() => setLoaded(value => new Set([...value, item.index]))} onError={() => setFailed(true)} />)}
       {decision && <span className={styles.markCursor} style={{left:`${cursor.x*100}%`,top:`${cursor.y*100}%`}} aria-hidden="true">+</span>}
       {shown && positions && !decision && shown.markers?.map(m => <span key={m.id} className={styles.marker} role="img" aria-label="Measured motion position" style={{left:`${m.x*100}%`,top:`${m.y*100}%`,borderColor:m.status === "unmatched" ? "#a2d9c0" : "#e8b96b"}} />)}
-      {shown && marks.filter(m => m.index === shown.index).map(m => <span key={m.index} className={styles.marker} role="img" aria-label="Your marked position" style={{left:`${m.x*100}%`,top:`${m.y*100}%`}} />)}
+      {shown && !decision && reports.flatMap((report,object)=>report.marks.filter(m=>m.index===shown.index).map(m=><span key={`${report.id}:${m.index}`} className={styles.marker} role="img" aria-label={`Flagged object ${object+1}`} style={{left:`${m.x*100}%`,top:`${m.y*100}%`}} />))}
+      {shown && (decision || !reports.length) && marks.filter(m => m.index === shown.index).map(m => <span key={m.index} className={styles.marker} role="img" aria-label="Your marked position" style={{left:`${m.x*100}%`,top:`${m.y*100}%`}} />)}
       {shown && <span className={styles.orientation}>N ↑ &nbsp; E ←</span>}
       {failed && <span className={styles.imageLoading} role="alert">Could not display the image. Reload this field.</span>}
     </div>
@@ -96,8 +91,9 @@ export function AsteroidFieldPreview({ preview, busy, canSkip, onFramesReady, on
       </> : <div className={styles.decisions}>
         <button disabled={!onFlag || frames.length !== preview.total || saving} onClick={() => engage("keep")}>Yes</button>
         <button disabled={!onFlag || frames.length !== preview.total || saving} onClick={() => engage("unsure")}>Unsure</button>
-        {onNext && <button disabled={saving || (busy && !canSkip)} onClick={onNext}>Skip</button>}
+        {onNext && <button disabled={saving || (busy && !canSkip)} onClick={onNext}>Next field</button>}
       </div>}
+      {!!reports.length && <p className={styles.savedDecision} role="status">{reports.length} object{reports.length===1?"":"s"} flagged.</p>}
       {error && <p className={styles.error} role="alert">{error}</p>}
     </aside></div>
   </section>;

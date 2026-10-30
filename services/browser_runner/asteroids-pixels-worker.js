@@ -105,25 +105,11 @@ self.onmessage = async ({data}) => {
   active=true;
   const progress=message=>send({id:data.id,event:'progress',message});
   try {
-    if(data.action!=='analyze'){
-      progress('Loading image viewer…');
-      if(!ready)ready=initialize();await ready;
-      current={packet:data.packet,prefix:`/api/asteroids/jobs/${data.jobId}/device/${data.packet.id}`,bytes:0};
-      python.FS.mkdirTree('/field');
-      if(data.mode==='preview'){
-        let loaded=0;
-        await parallel(current.packet.rows,async(_,index)=>{
-          const slot=current.packet.files.findIndex(f=>f.row===index&&f.kind==='image');
-          if(slot<0)throw new Error('Missing source exposure');
-          await loadFile(slot);
-          python.globals.set('_packet',JSON.stringify(current.packet));python.globals.set('_index',index);
-          const frame=JSON.parse(python.runPython("preview(_packet,_index,'/field')"));
-          send({id:data.id,event:'frame',frame});progress(`Loading images ${++loaded} / ${current.packet.rows.length}`);
-        });
-        send({id:data.id,event:'preview-ready'});
-        return;
-      }
-    }else if(!current||current.packet.id!==data.id){throw new Error('Reload the field before checking motion.');}
+    if(data.mode!=='flag' && !(data.mode==='followup' && data.packet?.target.kind==='followup'))throw new Error('Mark an object before requesting analysis.');
+    progress('Loading analysis tools…');
+    if(!ready)ready=initialize();await ready;
+    current={packet:data.packet,prefix:`/api/asteroids/jobs/${data.jobId}/device/${data.packet.id}`,bytes:0};
+    python.FS.mkdirTree('/field');
     send({id:data.id,event:'result',submission:data.mode==='flag'?await analyzeFlag(data.flag,progress):await analyzeField(progress)});
   }catch(error){
     let evidence;

@@ -46,24 +46,6 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const [busy, setBusy] = useState(false);
   const [orbits, setOrbits] = useState<LocalOrbit[]>([]);
   const [pixelState, setPixelState] = useState<PixelState>({ busy: false, message: "" });
-  useEffect(() => {
-    if (!pixelState.running || !navigator.wakeLock) return;
-    let active = true, pending = false;
-    let lock: WakeLockSentinel | null = null;
-    const acquire = async () => {
-      if (!active || pending || lock || document.hidden) return;
-      pending = true;
-      try {
-        const next = await navigator.wakeLock.request("screen");
-        if (!active) { await next.release(); return; }
-        lock = next; next.addEventListener("release", () => { if (lock === next) lock = null; });
-      } catch { /* The browser or battery policy may require the user to keep the device awake. */ }
-      finally { pending = false; }
-    };
-    void acquire(); document.addEventListener("visibilitychange", acquire);
-    return () => { active = false; document.removeEventListener("visibilitychange", acquire); void lock?.release().catch(() => {}); };
-  }, [pixelState.running]);
-  const [automatic,setAutomatic]=useState(false);
   const [findings,setFindings]=useState<AsteroidFinding[]>([]),[showFindings,setShowFindings]=useState(false);
   const [savedMarks,setSavedMarks]=useState<AsteroidMark[]>([]);
   const [findingState,setFindingState]=useState<PixelState>({busy:false,message:""});
@@ -86,7 +68,6 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const [reviewing, setReviewing] = useState(false);
   const [reviewTarget, setReviewTarget] = useState<{ jobId: string; trackId: string; revision: number } | null>(null);
   const pixelQueue = useRef<AsteroidPixels | null>(null);
-  const framesReady = useCallback((packetId: string) => pixelQueue.current?.framesReady(packetId), []);
   useEffect(() => {
     let active = true;
     const queue = new AsteroidPixels(state => { if (active) setPixelState(state); }, next => { if (active && selection.current === next.id) setJob(next); }, { preview: value => { if (active) setPreview(value); } });
@@ -179,7 +160,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
       const target = !readyJob.survey && readyJob.result ? jobs.find(item => item.survey) ?? readyJob : readyJob;
       if (target.id !== selected) { setSelected(target.id); setJob(null); }
       setSavedMarks([]);setReviewing(false);setShowFindings(false);
-      if(automatic)void pixelQueue.current?.open(target.id, !!target.survey);else void pixelQueue.current?.browse(target.id);
+      void pixelQueue.current?.browse(target.id);
     }
     else if (readyJob?.survey) void action("continue");
     else { const survey = jobs.find(item => item.survey); if (survey) { setSelected(survey.id); setJob(null); } }
@@ -195,8 +176,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     const flag=await api<AsteroidFinding>(`jobs/${preview.jobId}/device/${preview.packetId}/flags`,"POST",{decision,marks});
     setFindings(items=>[flag,...items.filter(item=>item.id!==flag.id)]);
     if(flag.state!=="ready")void analyzeFinding(flag);else void refresh().catch(()=>{});
-    if(!preview.historical)void pixelQueue.current?.next(preview.jobId);
-    else setShowFindings(true);
+
   };
   const openFinding=(flag:AsteroidFinding)=>{selectHistory(flag.job_id);setShowFindings(false);setReviewing(false);setSavedMarks(flag.marks);void pixelQueue.current?.view(flag.job_id,flag.packet_id);};
   const undoFinding=async(flag:AsteroidFinding)=>{
@@ -205,7 +185,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   };
   return <div className={styles.workspace}>
     <div className={styles.searchProgress}><button className="text-button" aria-pressed={showFindings} onClick={()=>{setShowFindings(v=>!v);void loadFindings().catch(()=>{});}}>My findings{findings.length ? ` · ${findings.length}` : ""}</button>
-      <label className={styles.autoSearch}><input type="checkbox" checked={automatic} onChange={e=>{setAutomatic(e.target.checked);if(!e.target.checked)pixelQueue.current?.stop();}} /> Auto search</label></div>
+      </div>
     {showFindings && <AsteroidFindings items={findings} onOpen={openFinding} onRetry={flag=>void analyzeFinding(flag)} onUndo={flag=>void undoFinding(flag).catch(error=>setError(apiErrorMessage(error,"Could not undo flag")))} />}
     {findingState.busy && <p className={styles.savedDecision} role="status">{findingState.message} <button className="text-button" onClick={()=>{pendingFindings.current=[];findingQueue.current?.stop();}}>Pause analysis</button></p>}
     {findingState.error && <p className={styles.error} role="alert">{findingState.error} Your flag is saved in My findings.</p>}
@@ -236,7 +216,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     </div>}
     {hasCandidates && !showFindings && <button className="text-button" onClick={() => setReviewing(value => !value)}>{reviewing ? "Show field" : `Candidates · ${candidateCount}`}</button>}
     {pixelState.error && <p className={styles.error} role="alert">{pixelState.error}</p>}
-    {shownPreview && <AsteroidFieldPreview key={shownPreview.packetId} preview={shownPreview} busy={pixelState.busy} canSkip={!!pixelState.canSkip} onFramesReady={framesReady} savedMarks={savedMarks} onEngage={()=>pixelQueue.current?.stop()} onFlag={flagObject}
+    {shownPreview && <AsteroidFieldPreview key={shownPreview.packetId} preview={shownPreview} busy={pixelState.busy} canSkip={!!pixelState.canSkip} savedMarks={savedMarks} reports={findings.filter(f=>f.packet_id===shownPreview.packetId&&f.decision!=="unreviewed")} onEngage={()=>pixelQueue.current?.stop()} onFlag={flagObject}
       onBack={shownPreview.historical ? () => { setPreview(null); const main = jobs.find(j => j.survey && j.execution === "browser"); if (main) selectHistory(main.id); } : undefined}
       onNext={!shownPreview.historical && readyJob?.survey ? () => { void pixelQueue.current?.next(readyJob.id); } : undefined} />}
     {readyJob?.survey && (readyJob.survey.searched > 0 || !!readyJob.survey.skipped || readyJob.survey.failed > 0) && <p className={styles.searchCounts}>{readyJob.survey.searched} fields checked{readyJob.survey.skipped ? ` · ${readyJob.survey.skipped} viewed without analysis` : ""}{readyJob.survey.known ? ` · ${readyJob.survey.known} known objects` : ""}{readyJob.survey.failed ? ` · ${readyJob.survey.failed} unavailable fields` : ""}{readyJob.survey.unchecked ? ` · ${readyJob.survey.unchecked} unresolved checks` : ""}</p>}

@@ -19,9 +19,8 @@ restarts. Existing completed evidence and attributed reviews are indexed without
 deleting or rewriting the original account records. Scientific code changes
 produce a new field identity, so obsolete computations are not silently reused.
 
-Auto search first offers saved candidates needing review, then an available field
-from the shared plan. Completed fields are not recomputed for another account.
-Visual review can reopen these fields using cached display images. A
+Load images offers an available field from the shared plan. Visual review can
+reopen previously processed fields using cached display images. A
 skipped preview is available to another account and is never a negative result.
 Unavailable fields have a one-hour retry delay. Unattempted fields retain the
 planner's scientific ordering; interrupted fields return behind fresh work.
@@ -60,7 +59,7 @@ of ordinary exposures. A plan contains up to 72 fields.
 **Load images** defaults to visual review. The allocator prefers retained public
 fields that this observer has not viewed, then unprocessed archive fields. A
 completed computer search is eligible for human inspection: its rejection gates
-must not hide a possible human finding. Concurrent field reservations and Skip's
+must not hide a possible human finding. Concurrent field reservations and Next field's
 per-observer exclusions still apply. Cached metadata and checksum-verified public
 source files are reused across accounts without sharing account data.
 
@@ -77,9 +76,8 @@ identification is ambiguous, with that uncertainty explicitly labeled.
 two frames. **Send for analysis** persists those marks, the decision and the
 session's observer code before doing any computation. **My findings** links each
 flag to its images and outcome, survives reloads, and preserves Undo history.
-Historical fields remain flaggable after their allocation lease expires. A flag
-with one matching retained track reuses its astrometry where possible; catalog
-ambiguity remains ambiguity, never evidence of novelty. New human-guided
+Historical fields remain flaggable after their allocation lease expires. Each new flag receives fresh measurements; catalog ambiguity remains ambiguity,
+never evidence of novelty. New human-guided
 measurements run locally in a separate browser queue, while image browsing remains
 available. The clicks seed measurements; they are not themselves astrometry.
 
@@ -94,22 +92,22 @@ Unmatched accepted measurements can enter independent review and the local orbit
 workflow; known, ambiguous and unchecked results stay explicitly distinct. A flag
 does not complete the entire field, and nothing is automatically submitted to MPC.
 
-**Skip** records a viewed field and returns it to the site-wide pool for another
+**Next field** records a viewed field and returns it to the site-wide pool for another
 account. It does not assert that the field contains no asteroid. The skipping
 account will not receive that field again through allocation, but can reopen it
 through History. All saved flags remain available.
 
-**Auto search** is an explicit, initially disabled option for AFK contribution.
-It retains the continuous local pipeline: empty results and new candidates both
-advance, candidates remain saved, and review does not block subsequent fields.
-This mode allocates unprocessed science fields rather than repeatedly inspecting
-cached ones. Up to three independent reviews can be supplied alongside compute.
-Stop, locking or closing the workspace ends the run. A visible running tab requests
-a supported screen wake lock, but the device still must remain awake. Foreground
-observations take priority. Actual errors and storage limits retain evidence and
-stop with their real message. Failed catalog checks are never interpreted as blank
-sky. Saved candidates remain visible after lease expiry; late shared reviews still
-must claim an available independent-review slot.
+The old automatic field-search pipeline is retired. The viewer does not run it,
+and the API rejects unprompted whole-field result submissions from older tabs.
+Measurement utilities remain available for human-marked objects and explicit
+additional-night follow-up. Earlier automatic astrometry is not reused for new
+human marks or drawn as target circles.
+
+A field can contain several moving objects. Each Yes/Unsure report has its own
+two marked positions, persistent ID, attribution and measurement result. Saving
+one keeps the field open. Mark the next object and repeat, then choose **Next
+field** when finished. This releases the field for another observer without
+claiming that all objects were found. Saved marks remain visible on replay.
 
 The source loader pairs each standard numbered reduction with its exact detector
 mask, supports CP's two-component version names (including V4.10), and keeps code-8
@@ -138,13 +136,6 @@ Saved field images reopen without advancing the queue or running detection.
 Missing display thumbnails can be rendered from retained or retrieved public sources. Classification history reopens the actual candidate
 with its position circle enabled and supports revision and Undo. Circles mark
 measured candidates; unanalysed field previews do not invent target positions.
-The contention/history browser regression is
-`scripts/test-asteroid-preview-busy-browser.py`, with isolated cached DECam data
-prepared by `scripts/prepare-asteroid-preview-fixture.py` and the loopback fixture
-worker. It holds both the observation busy signal and heavy-science lock while
-checking first images, autoplay, read-only field replay, circles, attributed
-classification revisions and Undo. Its classification control uses a known
-object solely for UI testing; it is never added to the live discovery queue.
 Saved search and coordinate controls are omitted from the main interface. Empty
 searches have an action, not a 0/0 viewer.
 
@@ -154,15 +145,9 @@ The browser reuses the pinned NumPy/SciPy/Astropy runtime already shipped for
 photometry. The Photutils-containing bundle is deferred until scientific analysis is requested and the device is available. Public source images use a checksum-verified device cache capped at 32 files /
 160 MiB, so retries can reuse downloaded FITS. Input transfer is capped at 160 MiB per field;
 a single computation runs at a time and yields to foreground observation work.
-Manual and historical browsing request server-cached thumbnails without any
-browser compute slot. Auto search retains a separate browser preview slot; its
-full-resolution source pixels remain in that worker for detection. Automatic
-detection waits for the heavy-science slot and yields to foreground observations.
-Continuous processing does not wait for animation frames or visible image callbacks,
-so viewing candidates or leaving the tab in the background does not gate the queue.
-Closing the workspace releases those pixels.
-Skip remains available while detection is queued or running, and is briefly disabled
-while a completed result is being saved. History replay never starts detection.
+Image browsing requests server-cached thumbnails without a browser compute slot.
+Human-guided measurement and explicit follow-up use the heavy-science slot and
+yield to foreground observations. Loading images never starts these calculations.
 The per-search 2 GiB server evidence limit and free-disk guard remain in force. Reaching
 that limit stops ingestion without deleting evidence. This is a bounded archive
 search, not an unlimited real-time survey. Rubin ingestion is not added by this
@@ -214,17 +199,10 @@ input. An unmatched archive track is an unconfirmed candidate, not proof of a ne
 object or a publishable discovery.
 
 
-Continuous browser regression: `scripts/test-asteroid-continuous-browser.py`
-processes two cached real DECam fields without Next, keeps a clearly marked
-private candidate control open while the second field runs, and verifies zero
-automatic votes, persisted results and Stop/wake-lock release. It uses the same
-isolated fixture preparation as the contention/history regression. No test
-classifications or candidate controls enter production data.
-
 Human-review regression: `scripts/prepare-asteroid-human-fixture.py` and
 `scripts/test-asteroid-human-browser.py` exercise the reported 2020-10-21 field
 using an isolated copy of public DECam evidence. They check image-only startup,
 blink speeds, marking an expired field, observer attribution, saved-astrometry
-reuse, reload/Undo, and real browser-guided astrometry while images remain usable.
+fresh measurements, multiple objects in one field, reload/Undo, and real browser-guided astrometry while images remain usable.
 All account APIs are intercepted even when validating the production frontend.
 The production user's classifications are never changed by these tests.

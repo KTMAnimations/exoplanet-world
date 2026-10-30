@@ -35,13 +35,12 @@ def test_marks_cannot_be_forged_for_another_observer_or_invalid_frames(tmp_path)
     with pytest.raises(ArchiveError):findings.save(m,path,identity,[marks()[0],{'index':40,'x':.5,'y':.5}],'keep','FIRST',owner)
 
 
-def test_saved_ambiguous_motion_is_flaggable_without_reclassifying_it_as_new(tmp_path,monkeypatch):
+def test_legacy_automatic_motion_is_not_reused_for_human_flags(tmp_path,monkeypatch):
     m,owner,job,path,identity,submission=prepared(tmp_path)
     work=device.packet(path,identity);track=copy.deepcopy(submission['result']['tracks'][0]);track['catalog_status']='ambiguous'
     atomic_json(path/'fields'/'0000'/'result.json',{'tracks':[track]})
-    monkeypatch.setattr(findings,'sky_marks',lambda *a:track['observations'][:2])
     flag=findings.save(m,path,identity,marks(),'keep','FIRST',owner)
-    assert flag['state']=='ready' and flag['result']['track']['catalog_status']=='ambiguous'
+    assert flag['state']=='pending' and 'result' not in flag
     assert not (path/'reviews.json').exists()
     assert m.get(owner,job)['survey']['searched']==0
 
@@ -67,3 +66,14 @@ def test_guided_centroid_recovers_subpixel_source_and_rejects_noise_or_mask():
     assert measured and abs(measured['x']-40.2)<.15 and abs(measured['y']-39.7)<.15 and measured['snr']>=7
     frame['mask'][40,40]=True;assert centroid(frame,(seed.ra.deg,seed.dec.deg)) is None
     frame['mask'][:]=False;frame['data']=background;assert centroid(frame,(seed.ra.deg,seed.dec.deg)) is None
+
+
+def test_retired_whole_field_result_api_cannot_restore_automatic_results(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.asteroids.api import router
+    m,owner,job,path,identity,submission=prepared(tmp_path)
+    app=FastAPI();app.include_router(router(m,lambda:None))
+    response=TestClient(app).post(f'/asteroids/{owner}/jobs/{job}/device/{identity}/result',json=submission)
+    assert response.status_code==410 and 'retired' in response.json()['detail']
+    assert not (path/'result.json').exists()

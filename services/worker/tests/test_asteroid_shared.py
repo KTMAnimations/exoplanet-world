@@ -307,7 +307,7 @@ def test_visual_review_reuses_completed_public_fields_without_claiming_new_scien
     m.action(other,other_job,'load',stream=True,discovery=True,visual=True);m._run(other_path)
     record=m.get(other,other_job);packet=record['device_work']
     assert packet['search']==work['search'] and packet['rows']==work['rows']
-    assert record['survey']['searched']==0 and read_json(other_path/'fields'/'0000'/'result.json')['tracks']
+    assert record['survey']['searched']==0 and not (other_path/'fields'/'0000'/'result.json').exists()
     m.action(other,other_job,'next')
     assert registry(m)['fields'][field_key(work['search'])]['complete']
     assert other in registry(m)['fields'][field_key(work['search'])]['viewed_by']
