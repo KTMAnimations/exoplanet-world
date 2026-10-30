@@ -186,8 +186,9 @@ export async function browseLco(search: import("@/lib/lco").LcoQuery) {
   return payload as import("@/lib/microobservatory").ArchiveListing;
 }
 
-export async function browseRecentLco(refresh = false) {
-  const response = await workerFetch(`/lco/recent${refresh ? "?refresh=true" : ""}`, { headers: headers(), cache: "no-store" }, 1, 15_000);
+export async function browseRecentLco(refresh = false, filters: Record<string, string> = {}) {
+  const params = new URLSearchParams({ ...filters, ...(refresh ? { refresh: "true" } : {}) });
+  const response = await workerFetch(`/lco/recent?${params}`, { headers: headers(), cache: "no-store" }, 1, 15_000);
   const payload = await workerPayload(response, "Could not load the worker response");
   if (!response.ok) throw new Response(payload.detail ?? "Could not load recent LCO hosts.", { status: response.status < 500 ? response.status : 502 });
   return payload as import("@/lib/lco").LcoRecentListing;

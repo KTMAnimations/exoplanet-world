@@ -31,7 +31,7 @@ function routes({ signedIn = true, unlock = unlockToken, origin = true, active =
     "@/lib/planet-identity": { planetIdentities: async () => [] },
     "@/lib/jobs": { serializeJob: job => job },
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "active" }] : [] : [{ id: "new-job" }] }; } },
-    "@/lib/worker": { browseRecentLco: async refresh => { calls.push({ recent: true, refresh }); return { targets: [], runs, fetched_at: "2026-10-21" }; }, browseLco: async query => { calls.push({ search: query }); return { runs, query, truncated, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
+    "@/lib/worker": { browseRecentLco: async (refresh, filters) => { calls.push({ recent: true, refresh, filters }); return { targets: [], runs, fetched_at: "2026-10-21" }; }, browseLco: async query => { calls.push({ search: query }); return { runs, query, truncated, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerError) throw new Response("LCO unavailable", { status: 502 }); } },
     "@/lib/observation-history": { observationHistory: async owner => { calls.push({ historyOwner: owner }); return history; },
       archiveImportHistory: async owner => { calls.push({ historyOwner: owner }); const result=new Map(); for(const item of history.filter(item=>item.dataset)) { const datasetKey=archiveDatasetKey(item.dataset); for(const key of archiveDatasetFlagKeys(item.dataset)) result.set(key,[...result.get(key)??[],{id:item.id,submitted:false,overlap:0,sameFrames:false,datasetKey,receiptId:item.submitted?item.receiptId:undefined}]); } return result; } },
@@ -54,7 +54,7 @@ function routes({ signedIn = true, unlock = unlockToken, origin = true, active =
   mocks["@/lib/discovery-access"] = load("../src/lib/discovery-access.ts");
   mocks["@/lib/archive-submission-matches"] = load("../src/lib/archive-submission-matches.ts");
   const route = load("../src/app/api/lco/route.ts"), flags = load("../src/app/api/lco/flags/route.ts"), recent = load("../src/app/api/lco/recent/route.ts");
-  return { calls, recent: (refresh = false, ids) => recent.GET(new Request("https://example.test/api/lco/recent?" + new URLSearchParams({ ...(refresh ? { refresh: "true" } : {}), ...(ids ? { checks: "1", ids: ids.join(",") } : {}) }))),
+  return { calls, recent: (refresh = false, ids, filters = {}) => recent.GET(new Request("https://example.test/api/lco/recent?" + new URLSearchParams({ ...filters, ...(refresh ? { refresh: "true" } : {}), ...(ids ? { checks: "1", ids: ids.join(",") } : {}) }))),
     get: (query = search, checks = true) => route.GET(new Request(`https://example.test/api/lco?${new URLSearchParams({ ...query, ...(checks ? { checks: "1" } : {}) })}`)),
     post: (body = { runId: run.id, query: search }) => route.POST(new Request("https://example.test/api/lco", { method: "POST", body: JSON.stringify(body) })),
     flag: body => flags.PUT(new Request("https://example.test/api/lco/flags", { method: "PUT", body: JSON.stringify(body) })) };
@@ -326,7 +326,7 @@ test("the minimum-frame filter uses complete dataset counts, includes its bounda
   }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, '@/lib/api-response': {}, '@/components/candidate-investigation-link': { CandidateInvestigationLink: 'a' } };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/lco-recent-targets.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
-  }).outputText, { exports, require: name => mocks[name] });
+  }).outputText, { exports, require: name => mocks[name], URLSearchParams });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
   const text = tree => Array.isArray(tree) ? tree.map(text).join('') : tree && typeof tree === 'object' ? text(tree.props?.children) : typeof tree === 'string' || typeof tree === 'number' ? String(tree) : '';
   const render = () => { cursor = 0; return exports.LcoRecentTargets({ onChoose() {}, onImport() {}, onFlag() {}, disabled: false }); };
@@ -526,3 +526,11 @@ test('editing the LCO target preserves dates and sends them with the next search
   assert.equal(query.get('start'), '2026-10-12');
   assert.equal(query.get('end'), '2026-10-15');
 });
+
+ test('paged recent reads and history checks pass only supported filters to the worker', async () => {
+ const r=routes();
+ await r.recent(false, undefined, {limit:'12',status:'confirmed',search:'WASP',sort:'name',minimum_frames:'100',view:'datasets',owner:'other'});
+ assert.deepEqual({...r.calls.find(c=>c.recent).filters},{limit:'12',view:'datasets',status:'confirmed',search:'WASP',sort:'name',minimum_frames:'100'});
+ const checks=routes();await checks.recent(false,[run.id]);
+ assert.deepEqual({...checks.calls.find(c=>c.recent).filters},{ids:run.id});
+ });

@@ -23,10 +23,11 @@ async function fetchListing(signal?: AbortSignal, search?: LcoQuery, checks = fa
   return readApiResponse<ArchiveListing>(response, "Could not load the archive");
 }
 
-export function MicroObservatoryBrowser({ onImported, provider = "microobservatory", onChooseLco }: {
+export function MicroObservatoryBrowser({ onImported, provider = "microobservatory", onChooseLco, active = true }: {
   onImported: (job: JobRecord) => void;
   provider?: "microobservatory" | "lco";
   onChooseLco?: () => void;
+  active?: boolean;
 }) {
   const isLco = provider === "lco";
   const endpoint = isLco ? "/api/lco" : "/api/microobservatory";
@@ -205,7 +206,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
       {listing.previous_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.previous_query!)}>Newer observations</button>}
       {listing.next_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.next_query!)}>{loading ? "Loading…" : "Older observations"}</button>}
     </>}
-    {isLco && !listing && <LcoRecentTargets onChoose={chooseRecentTarget} onImport={run => void importRun(run)}
+    {isLco && !listing && <LcoRecentTargets active={active} onChoose={chooseRecentTarget} onImport={run => void importRun(run)}
       onFlag={flagRun} importing={importing} flagging={flagging}
       disabled={loading || importing !== null || flagging !== null} />}
     <footer className="archive-browser__foot"><a href={isLco ? "https://archive.lco.global/" : "https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php?SortBy=Date&SortPos=DESC&SearchFor=ExoPlanets&Type=Object&SortRange=30"} target="_blank" rel="noreferrer">Open source directory <ArrowUpRight size={12} /></a>{listing?.fetched_at && <small>Listing checked {new Date(listing.fetched_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>}</footer>

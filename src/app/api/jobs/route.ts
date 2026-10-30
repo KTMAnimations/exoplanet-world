@@ -33,13 +33,18 @@ function uploadName(request: Request) {
   return name || "observation.zip";
 }
 
-export async function GET() {
+export async function GET(request?: Request) {
   try {
     const user = await requireUser();
     const result = await query<JobRow>(
       `SELECT * FROM jobs WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT 100`,
       [user.id],
     );
+    // Open the saved workspace without waiting for external submission services.
+    // Regular list polling and individual-job reads still reconcile live state.
+    if (request && new URL(request.url).searchParams.get("snapshot") === "1") {
+      return NextResponse.json({ jobs: result.rows.map(serializeJob) }, { headers: { "Cache-Control": "private, no-store" } });
+    }
     const jobs = await Promise.all(result.rows.map(async job => {
       const status = ["queued", "running", "uploading"].includes(job.state)
         ? await refreshWorkerJob(job) : null;

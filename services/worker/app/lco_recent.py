@@ -6,6 +6,7 @@ coverage while the remaining names are checked. No FITS or signed URLs are saved
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
+from copy import deepcopy
 import json
 import logging
 import hashlib
@@ -115,6 +116,7 @@ class RecentTargets:
         self.next_refresh = 0
         self.error = None
         self.updated_at = None
+        self.visible_sequences = {}
 
     def _path(self):
         return self.path or Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "runtime/work"))) / "lco-host-index.json"
@@ -125,8 +127,9 @@ class RecentTargets:
         if self.load_error:
             self.entries, self.sequences, self.histories, self.discovery = {}, {}, {}, {}
             self.requests, self.samples, self.retry_after = [], {}, {}
+            self.visible_sequences = {}
         self.loaded = True
-        _, hosts, _ = catalog()
+        data, hosts, _ = catalog()
         try:
             path = self._path()
             # This is our own atomically written metadata, not an uploaded file.
@@ -163,10 +166,13 @@ class RecentTargets:
                 if not math.isfinite(checked) or checked < 0:
                     continue
                 runs = item.get("runs")
-                self.sequences[sequence_key(clean)] = {"query": clean, "checked": checked,
+                key = sequence_key(clean)
+                self.sequences[key] = {"query": clean, "checked": checked,
                     "retry_after": float(item.get("retry_after", 0)),
                     "runs": [visible for run in runs if (visible := public_run(run, clean, checked)) is not None] if isinstance(runs, list) else None,
                     "excluded": max(0, int(item.get("excluded", 0))), "latest": str(item.get("latest", ""))}
+                validated = self.sequences[key]["runs"]
+                self.visible_sequences[key] = (validated, dict(clean), checked, data, validated or [])
             # Upgrade the previous host-only cache without losing its matches.
             if not self.sequences:
                 for item in self.entries.values():
@@ -577,7 +583,12 @@ class RecentTargets:
                 self.thread = None
                 self.next_refresh = time.monotonic() + (FAILURE_COOLDOWN if self.error else REFRESH_SECONDS)
 
-    def listing(self, refresh=False):
+    def listing(self, refresh=False, *, limit=None, view="datasets", status="all", search="", sort="newest", minimum_frames=5, ids=None):
+        if (limit is not None and not 1 <= limit <= 50000 or view not in ("datasets", "hosts")
+                or status not in ("all", "confirmed", "candidate") or sort not in ("newest", "name")
+                or len(search) > 100 or minimum_frames < 5
+                or ids is not None and (len(ids) > 48 or any(not re.fullmatch(r"[a-f0-9]{64}", value) for value in ids))):
+            raise ValueError("Invalid LCO index filters")
         with self.lock:
             self._load()
             if self.load_error:
@@ -595,13 +606,45 @@ class RecentTargets:
             records.sort(key=lambda item: (item["observed_at"], item["target"]), reverse=True)
             complete = sum(bool(item.get("complete")) for key, item in self.entries.items() if key in hosts)
             by_id = {}
-            for item in self.sequences.values():
-                for run in item.get("runs") or []:
-                    visible = public_run(run, item["query"], item["checked"] or time.time())
-                    if visible is not None and (run["id"] not in by_id or item["query"].get("request_id")):
-                        by_id[run["id"]] = visible
+            for key, item in self.sequences.items():
+                source = item.get("runs")
+                cached = self.visible_sequences.get(key)
+                # Sequence writers replace the runs list. Revalidate when its contents,
+                # query, verification time or NASA catalog change, not on every read.
+                if not cached or cached[0] is not source or cached[1] != item["query"] or cached[2] != item["checked"] or cached[3] is not data:
+                    visible = [value for run in source or []
+                               if (value := public_run(run, item["query"], item["checked"] or time.time())) is not None]
+                    cached = (source, dict(item["query"]), item["checked"], data, visible)
+                    self.visible_sequences[key] = cached
+                for run in cached[4]:
+                    if run["id"] not in by_id or item["query"].get("request_id"):
+                        by_id[run["id"]] = run
+            self.visible_sequences = {key: value for key, value in self.visible_sequences.items() if key in self.sequences}
             runs = sorted(by_id.values(), key=lambda run: (run["start"], run["id"]), reverse=True)
-            return {"targets": records, "runs": runs, "ready_hosts": len({run["host"] for run in runs}),
+            ready_hosts = len({run["host"] for run in runs})
+            key = re.sub(r"[^a-z0-9]", "", search.lower())
+            def matches(text, disposition):
+                return (status == "all" or disposition == status) and key in re.sub(r"[^a-z0-9]", "", text.lower())
+            if ids is not None:
+                requested = set(ids)
+                runs = [run for run in runs if run["id"] in requested]
+                records = []
+            elif limit is not None:
+                runs = [run for run in runs if run["frames"] >= minimum_frames and matches(
+                    " ".join(str(run.get(field, "")) for field in ("host", "target", "night", "telescope")), run.get("status"))]
+                records = [record for record in records if matches(record["target"], record.get("status"))]
+                if sort == "name":
+                    def name(value):
+                        return [int(part) if part.isdigit() else part.casefold() for part in re.split(r"(\d+)", value)]
+                    runs.sort(key=lambda run: name(run.get("host") or run["target"]))
+                    records.sort(key=lambda record: name(record["target"]))
+            matching_datasets, matching_targets = len(runs), len(records)
+            matching_hosts = len({run["host"] for run in runs})
+            if limit is not None:
+                runs = runs[:limit] if view == "datasets" else []
+                records = records[:limit] if view == "hosts" else []
+            return {"targets": records, "runs": deepcopy(runs), "ready_hosts": ready_hosts,
+                    "matching_datasets": matching_datasets, "matching_hosts": matching_hosts, "matching_targets": matching_targets,
                     "pending_sequences": sum(not item["checked"] for item in self.sequences.values()),
                     "excluded_sequences": sum(item.get("excluded", 0) for item in self.sequences.values()), "fetched_at": self.updated_at, "source_url": SOURCE,
                     "partial": complete < len(hosts) or bool(self.error), "stale": bool(self.error),

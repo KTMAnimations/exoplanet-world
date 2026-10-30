@@ -7,7 +7,7 @@ import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { LiverpoolQuery, LiverpoolRun, LiverpoolListing } from "@/lib/liverpool";
 import type { JobRecord } from "@/lib/jobs";
 
-export function LiverpoolBrowser({ onImported }: { onImported: (job: JobRecord) => void }) {
+export function LiverpoolBrowser({ onImported, active = true }: { onImported: (job: JobRecord) => void; active?: boolean }) {
   const [search, setSearch] = useState<LiverpoolQuery>({ target: "", night: "", instrument: "IO:O" });
   const [listing, setListing] = useState<LiverpoolListing | null>(null);
   const [mode, setMode] = useState<"recent" | "manual">("recent");
@@ -23,7 +23,7 @@ export function LiverpoolBrowser({ onImported }: { onImported: (job: JobRecord) 
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
-    if (mode !== "recent" || busy) return;
+    if (!active || mode !== "recent" || busy) return;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
@@ -54,7 +54,7 @@ export function LiverpoolBrowser({ onImported }: { onImported: (job: JobRecord) 
     }
     void refresh();
     return () => { abort.abort(); clearTimeout(timer); };
-  }, [mode, busy]);
+  }, [mode, busy, active]);
   function changeMode() {
     controller.current?.abort();
     setMode(previous => previous === "recent" ? "manual" : "recent");

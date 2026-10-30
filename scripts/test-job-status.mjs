@@ -54,7 +54,7 @@ function fixture({ unavailable = false, missing = false, concurrent = false } = 
     "@/lib/aavso-submission-state": { reconcileAavsoSubmission: async row => row },
     "@/lib/observation-inputs": { showsInputExpiry },
     "@/lib/worker": { observationInputStatuses: async () => ({}) },
-  }, { Response });
+  }, { Response, URL });
   return { route, status, rows, checked };
 }
 
@@ -274,4 +274,14 @@ test("a low-space upload returns 507 before creating a directory, job or worker 
   const response=await route.POST(new Request("https://example.test/api/jobs",{method:"POST",headers:{"x-file-name":"frames.zip","content-length":"5"},body:"bytes"}));
   assert.equal(response.status,507);
   assert.equal(writes,0);
+});
+
+test("initial snapshot returns owned saved jobs without waiting for the worker", async () => {
+ const f=fixture({unavailable:true});
+ const result=await f.route.GET(new Request("https://example.test/api/jobs?snapshot=1"));
+ assert.equal(result.jobs.length,4);
+ assert.equal(result.jobs[1].state,"running");
+ assert.equal(f.checked.length,0);
+ await f.route.GET();
+ assert.equal(f.checked.length,3,"The regular refresh still checks live state");
 });

@@ -214,7 +214,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     const payload = await readApiResponse<{ user: User | null }>(response, "Could not load your account");
     setUser(payload.user);
     if (payload.user) {
-      const jobsResponse = await fetch("/api/jobs", { cache: "no-store" });
+      const jobsResponse = await fetch("/api/jobs?snapshot=1", { cache: "no-store" });
       const jobsPayload = await readApiResponse<{ jobs: JobRecord[] }>(jobsResponse, "Could not load observations");
       const savedChoices: Record<string, ReductionExecution> = {};
       for (const job of jobsPayload.jobs) {
@@ -303,7 +303,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   // checking while another tab owns it so its uploaded copy can open here.
   const hasLocalJobs = jobs.some(job => job.execution?.kind === "local") || browser.jobs.some(job => !job.serverMode && !job.synced);
   useEffect(() => {
-    if (!userId || !hasSubmittedJobs && !hasLocalJobs && view !== "observations") return;
+    if (loading || !userId || !hasSubmittedJobs && !hasLocalJobs && view !== "observations") return;
     const controller = new AbortController();
     let checking = false;
     const refresh = async () => {
@@ -321,10 +321,11 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       } catch { /* Keep the saved status until AAVSO can be checked. */ }
       finally { checking = false; }
     };
+    void refresh();
     const interval = window.setInterval(() => void refresh(), hasLocalJobs || view === "observations" ? 5000 : 30_000);
     window.addEventListener("focus", refresh);
     return () => { controller.abort(); window.clearInterval(interval); window.removeEventListener("focus", refresh); };
-  }, [userId, hasSubmittedJobs, hasLocalJobs, view, loadGallery]);
+  }, [loading, userId, hasSubmittedJobs, hasLocalJobs, view, loadGallery]);
   useEffect(()=>()=>{
     submissionConnectionCheck.current?.abort();submissionConnectionCheck.current=null;
     pendingConnectedSubmission.current=null;

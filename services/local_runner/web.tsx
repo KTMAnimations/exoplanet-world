@@ -158,7 +158,7 @@ function Workspace() {
           <div className="record-tabs" role="group" aria-label="Observation source"><button className={source === "upload" ? "active" : ""} onClick={() => setSource("upload")}>ZIP or report</button><button className={source === "archive" ? "active" : ""} onClick={() => setSource("archive")}>Public archive</button></div>
           {source === "upload" ? <label className="task-drop"><input type="file" accept=".zip,.txt" disabled={uploadProgress !== null} onChange={event => { const file = event.target.files?.[0]; if (file) upload(file); event.target.value = ""; }} />
             <strong>{uploadProgress === null ? "Choose a ZIP or EXOTIC report" : `Reading observation · ${uploadProgress}%`}</strong></label>
-            : <PublicArchiveBrowser onImported={record => { setJobs(current => [record as LocalJob, ...current]); select(record.id); }} />}</section>
+            : <PublicArchiveBrowser key={account?.user?.id ?? "signed-out"} onImported={record => { setJobs(current => [record as LocalJob, ...current]); select(record.id); }} />}</section>
         {jobs.length > 0 && <section className="local-card"><h2>Local observations</h2><div className="local-jobs">{jobs.map(record => <button className="local-job" key={record.id} onClick={() => select(record.id)}><strong>{record.target || record.sourceName}</strong><span>{record.state} · {record.progress}%{record.synced ? " · Synced" : ""}</span><small>{record.sourceName}</small></button>)}</div></section>}
       </>}
       {selected && !job && account?.user && <p>This observation is unavailable in this local workspace. Select it from the local observations list.</p>}

@@ -9,7 +9,8 @@ export type LcoRecentTarget = {
 export type LcoRecentListing = { runs?: import("./microobservatory").ArchiveRun[]; ready_hosts?: number; pending_sequences?: number; excluded_sequences?: number; targets: LcoRecentTarget[]; fetched_at: string | null;
   source_url: string; partial: boolean; stale: boolean; refreshing?: boolean;
   checked_hosts?: number; total_hosts?: number; catalog_updated_at?: string;
-  request_budget_remaining?: number; notice?: string | null };
+  request_budget_remaining?: number; notice?: string | null;
+  matching_datasets?: number; matching_hosts?: number; matching_targets?: number };
 
 export function lcoQuery(value: unknown): LcoQuery {
   const input = value as Partial<LcoQuery> | null;

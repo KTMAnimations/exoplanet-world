@@ -7,9 +7,9 @@ import time
 import unittest
 from unittest.mock import patch
 
-from app.lco import frame_record, query, target_key
+from app.lco import frame_record, group_runs, query, target_key
 from app.lco_host_catalog import archive_host, archive_target, build_catalog, catalog, host_key, source_names
-from app.lco_recent import DAILY_REQUESTS, RecentTargets, target_record
+from app.lco_recent import DAILY_REQUESTS, RecentTargets, target_record, public_run
 from app import lco_discovery
 from test_lco import raw_frame
 
@@ -30,6 +30,55 @@ class LcoRecentTests(unittest.TestCase):
         archive._browse_archive = lambda *args, **kwargs: False
         archive.samples = {prefix: time.time() for prefix in __import__("app.lco_recent", fromlist=["RECENT_PREFIXES"]).RECENT_PREFIXES}
         return archive
+
+    def populated_archive(self):
+        archive = self.archive()
+        archive._load()
+        frames = [frame_record(raw_frame(i + 1), query("HAT-P-32")) for i in range(5)]
+        run = group_runs(frames)[0]
+        search = query(run["target"], run["night"], run["night"], camera=run["camera"],
+                       filter=run["filter"], site=run["site"], telescope_id=frames[0]["telescope_id"])
+        archive.sequences = {"fixture": {"query": search, "checked": time.time(), "runs": [
+            {**run, "id": f"{i:064x}", "frames": 5 + i} for i in range(40)]}}
+        return archive
+
+    def test_filtered_pages_keep_full_counts_and_requested_history_ids(self):
+        archive = self.populated_archive()
+        full = archive.listing()["runs"]
+        page = archive.listing(limit=12, status="confirmed", minimum_frames=20, search="hat p32")
+        expected = [run for run in full if run["frames"] >= 20]
+        self.assertEqual(page["runs"], expected[:12])
+        self.assertEqual(page["matching_datasets"], len(expected))
+        self.assertEqual(page["matching_hosts"], 1)
+        self.assertEqual(page["targets"], [])
+        self.assertEqual(archive.listing(limit=36, minimum_frames=20)["runs"], expected)
+        self.assertEqual(archive.listing(limit=12, status="candidate")["matching_datasets"], 0)
+        ids = [full[1]["id"], full[35]["id"]]
+        checked = archive.listing(ids=ids)
+        self.assertEqual([run["id"] for run in checked["runs"]], ids)
+        self.assertEqual(checked["targets"], [])
+        for invalid in [{"limit": 0}, {"limit": 50001}, {"status": "invalid"}, {"ids": ["bad"]}, {"minimum_frames": 4}]:
+            with self.assertRaises(ValueError):
+                archive.listing(**invalid)
+
+    def test_reused_validation_expires_on_sequence_and_catalog_changes(self):
+        archive = self.populated_archive()
+        with patch("app.lco_recent.public_run", wraps=public_run) as validate:
+            first = archive.listing(limit=12)
+            self.assertEqual(validate.call_count, 40)
+            first["runs"][0]["frames"] = 9999
+            second = archive.listing(limit=12)
+            self.assertNotEqual(second["runs"][0]["frames"], 9999)
+            self.assertEqual(validate.call_count, 40)
+            data, hosts, aliases = catalog()
+            with patch("app.lco_recent.catalog", return_value=(dict(data), hosts, aliases)):
+                archive.listing(limit=12)
+            self.assertEqual(validate.call_count, 80)
+            state = archive.sequences["fixture"]
+            state.update(runs=[{**state["runs"][0], "incomplete": True}], checked=time.time())
+            self.assertEqual(archive.listing(limit=12)["runs"], [])
+            state.update(runs=None, checked=0, retry_after=float("inf"))
+            self.assertEqual(archive.listing(limit=12)["runs"], [])
 
     def test_index_larger_than_16_mib_preserves_progress_and_allowance_after_restart(self):
         archive = self.archive()
