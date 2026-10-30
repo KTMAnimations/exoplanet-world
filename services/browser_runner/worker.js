@@ -174,7 +174,7 @@ async function execute(message) {
         throw new Error('Invalid disk-backed original sequence');
       }
       const provider = message.directory.kind === 'liverpool-directory' ? 'liverpool' : 'lco';
-      const framePattern = provider === 'lco' ? /^science\/[A-Za-z0-9-]+-e91\.fits\.fz$/i : /^science\/[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits\.gz$/;
+      const framePattern = provider === 'lco' ? /^science\/[A-Za-z0-9-]+-e91\.fits\.fz$/i : /^science\/[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?$/;
       const fs = python.FS;
       fs.mkdirTree(`${root}/dataset/science`);
       try { fs.unmount(`${root}/dataset/science`); } catch { /* First mount. */ }
@@ -199,7 +199,8 @@ async function execute(message) {
     }
     if (message.directory) {
       python.globals.set('_directory_root', root);
-      const checksum = python.runPython("from app.browser_lco_inputs import directory_source\ndirectory_source(__import__('pathlib').Path(_directory_root), check_files=False)['source_sha256']");
+      python.globals.set('_directory_provider', message.directory.kind === 'liverpool-directory' ? 'liverpool' : 'lco');
+      const checksum = python.runPython("from app.browser_lco_inputs import directory_source\ndirectory_source(__import__('pathlib').Path(_directory_root), check_files=False, provider=_directory_provider)['source_sha256']");
       if (checksum !== message.directory.source_sha256 || message.expectedSha256 && checksum !== message.expectedSha256) {
         throw new Error('The original sequence does not match this observation. Download it again; your saved review choices are preserved.');
       }

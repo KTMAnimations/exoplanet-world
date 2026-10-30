@@ -1778,8 +1778,8 @@ test('switching during a local download suppresses late inspection and cancellat
 
 const transferDeferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 const transferTick = () => new Promise(resolve => setImmediate(resolve));
-function directoryTransferFixture(count = 9) {
-  const descriptor = { source_size: count * 10, files: Array.from({ length: count }, (_, index) => ({ index, path: `science/test-${index}-e91.fits.fz`, bytes: 10, sha256: String(index % 10).repeat(64) })) };
+function directoryTransferFixture(count = 9, kind = 'lco-directory') {
+  const descriptor = { version: 1, kind, source_size: count * 10, files: Array.from({ length: count }, (_, index) => ({ index, path: `science/test-${index}-e91.fits.fz`, bytes: 10, sha256: String(index % 10).repeat(64) })) };
   const source = frame => ({ key: 'key', file: `stored-${frame.index}`, name: frame.path.slice(8), size: frame.bytes, sha256: frame.sha256 });
   const files = [], saved = [], removed = [], progress = [];
   const controller = new AbortController();
@@ -1790,6 +1790,67 @@ function directoryTransferFixture(count = 9) {
     onProgress: (completed, total) => { progress.push([completed, total]); },
   } };
 }
+
+test('Liverpool IO:O and RISE originals transfer and resume without changing filenames', async () => {
+  const h = directoryTransferFixture(4, 'liverpool-directory');
+  const names = ['h_e_20201221_117_1_1_1.fits.gz', 'h_e_20201221_117_2_1_1.fits',
+    'q_e_20130830_1_1_1_1.fits.gz', 'q_e_20130830_1_2_1_1.fits'];
+  h.descriptor.files.forEach((frame, index) => { frame.path = `science/${names[index]}`; });
+  await downloadDirectoryFrames(h.options);
+  assert.deepEqual(h.files.map(file => file.name), names);
+  h.options.download = async () => { throw Error('Verified originals should be reused'); };
+  await downloadDirectoryFrames(h.options);
+  assert.deepEqual(h.files.map(file => file.name), names);
+});
+
+test('original downloads reject unknown providers, cross-provider names and unsafe Liverpool paths', async () => {
+  for (const [kind, path] of [
+    ['unknown-directory', 'science/test-0-e91.fits.fz'],
+    ['liverpool-directory', 'science/test-0-e91.fits.fz'],
+    ['lco-directory', 'science/h_e_20201221_117_1_1_1.fits.gz'],
+    ...['../h_e_20201221_117_1_1_1.fits.gz', 'science/../h_e_20201221_117_1_1_1.fits.gz',
+      'science/h_e_20201221_117_1_1_0.fits.gz', 'science/v_e_20201221_117_1_1_1.fits.gz',
+      'science/h_e_20201221_117_1_1_1.fits.gz/extra'].map(path => ['liverpool-directory', path]),
+  ]) {
+    const h = directoryTransferFixture(1, kind); let downloads = 0;
+    h.descriptor.files[0].path = path;
+    h.options.download = async () => { downloads++; };
+    await assert.rejects(downloadDirectoryFrames(h.options), /original frame manifest/i);
+    assert.equal(downloads, 0);
+  }
+});
+
+test('browser mounting verifies Liverpool metadata with its own provider and preserves original blobs', async () => {
+  for (const [provider, name] of [['lco', 'test-0-e91.fits.fz'],
+    ['liverpool', 'h_e_20201221_117_1_1_1.fits.gz'], ['liverpool', 'q_e_20130830_1_1_1_1.fits']]) {
+    const posted = [], mounts = [], written = new Map(), globals = new Map();
+    const checksum = (provider === 'lco' ? 'a' : 'b').repeat(64);
+    const blob = new Blob(['original FITS bytes']);
+    const python = { FS: { mkdirTree() {}, unmount() {}, mount: (...args) => mounts.push(args),
+      writeFile: (path, value) => written.set(path, value), analyzePath: () => ({ exists: true }), filesystems: { WORKERFS: {} } },
+      globals: { set: (key, value) => globals.set(key, value) },
+      runPython: code => {
+        assert.match(code, /provider=_directory_provider/);
+        assert.equal(globals.get('_directory_provider'), provider);
+        assert.equal(written.get(`${globals.get('_directory_root')}/${provider}-source.json`), 'manifest');
+        assert.equal(written.get(`${globals.get('_directory_root')}/dataset/${provider}-provenance.json`), 'provenance');
+        return checksum;
+      } };
+    const scope = { Blob, postMessage: value => posted.push(value), testPython: python };
+    const source = readFileSync(new URL('../services/browser_runner/worker.js', import.meta.url), 'utf8');
+    vm.runInNewContext(source + '\nglobalThis.testExecute = execute; globalThis.testDisk = root => { python = testPython; boot = Promise.resolve(); initialized = true; diskStore = { checkpoint() {} }; diskRoot = root; };', scope);
+    const jobId = '00000000-0000-4000-8000-000000000001', root = `/observations/${jobId}`;
+    scope.testDisk(root);
+    const message = { id: 1, command: 'mount', jobId, storageKey: 'c'.repeat(64), expectedSha256: checksum,
+      directory: { version: 1, kind: `${provider}-directory`, source_sha256: checksum, manifest_json: 'manifest', provenance_json: 'provenance',
+        files: [{ index: 0, path: `science/${name}`, bytes: blob.size }] }, directoryFiles: [blob] };
+    await scope.testExecute(message);
+    assert.equal(posted[0].result, true);
+    assert.equal(mounts[0][1].blobs[0].name, name);
+    assert.equal(mounts[0][1].blobs[0].data, blob);
+    await assert.rejects(scope.testExecute({ ...message, expectedSha256: 'd'.repeat(64) }), /does not match this observation/);
+  }
+});
 
 test('downloads overlap with a fixed bound and preserve original order despite reversed completion', async () => {
   const h = directoryTransferFixture(), gates = h.descriptor.files.map(transferDeferred), started = [];

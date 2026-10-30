@@ -12,10 +12,15 @@ export async function downloadDirectoryFrames(options: {
   onProgress: (completed: number, total: number) => void;
 }) {
   const { descriptor, key, files } = options;
+  // Match the native archive descriptor; Liverpool originals use a different
+  // filename convention and may arrive with or without gzip compression.
+  const framePattern = descriptor.kind === "lco-directory" ? /^science\/[A-Za-z0-9-]+-e91\.fits\.fz$/i
+    : descriptor.kind === "liverpool-directory" ? /^science\/[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?$/ : null;
+  if (!framePattern) throw new Error("Invalid original frame manifest");
   const paths = new Set<string>();
   let bytes = 0;
   for (const [index, frame] of descriptor.files.entries()) {
-    if (frame.index !== index || !/^science\/[A-Za-z0-9-]+-e91\.fits\.fz$/i.test(frame.path)
+    if (frame.index !== index || !framePattern.test(frame.path)
       || paths.has(frame.path) || !Number.isSafeInteger(frame.bytes) || frame.bytes <= 0
       || !/^[a-f0-9]{64}$/.test(frame.sha256)) throw new Error("Invalid original frame manifest");
     paths.add(frame.path); bytes += frame.bytes;
