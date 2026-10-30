@@ -29,7 +29,7 @@ async def main():
     if '/known/' in path:
      row=path.split('/')[-1];return await r.fulfill(json=json.loads((root/'device'/f['packet']/f'known-{row}.json').read_text()))
     response=await context.request.fetch(worker+'/'+path.removeprefix('/api/asteroids/'),method=req.method,headers=headers,data=body,timeout=120000)
-    if path.endswith('/result'):
+    if '/flags/' in path and path.endswith('/result'):
      assert response.ok,await response.text()
      saved.append(await response.json())
     return await r.fulfill(response=response)
@@ -39,20 +39,27 @@ async def main():
   page=await context.new_page();page.on('pageerror',lambda error:errors.append(str(error)));page.on('worker',lambda w:workers.append(w.url))
   await page.goto(a.base_url+'/asteroids',wait_until='domcontentloaded')
   assert await page.get_by_role('checkbox',name='Auto search').count()==0
-  await page.get_by_text('History',exact=True).click()
-  field=page.get_by_role('button',name='2020-10-21 · 352.895°, -2.443°',exact=True)
+  await page.get_by_role('region',name='Previous runs').wait_for()
+  field=page.get_by_role('link',name='Open 2020-10-21 · 352.895°, -2.443°',exact=True)
   await field.wait_for();started=time.monotonic();await field.click()
   region=page.get_by_role('region',name='Archive field preview');images=region.locator('img')
   await images.first.wait_for();first=time.monotonic()-started
   await region.get_by_role('button',name='Yes',exact=True).wait_for();await page.wait_for_function("document.querySelector('[aria-label=\"Archive field preview\"] button') && [...document.querySelectorAll('[aria-label=\"Archive field preview\"] button')].some(b=>b.textContent==='Yes'&&!b.disabled)")
   all_frames=time.monotonic()-started
   print(f"Viewer: first={first:.3f}s all={all_frames:.3f}s workers={len(workers)}",flush=True)
-  assert len(workers)==0,'Viewing started a science worker'
-  assert not any('/sources/' in q or '/known/' in q for q in requests),'Viewing fetched analysis inputs'
+  assert not any('/known/' in q for q in requests),'Preliminary check requested catalog classification'
+  await page.wait_for_url('**/asteroids/runs/*')
+  permalink=page.url
+  await region.get_by_text('2 motion suggestions',exact=True).wait_for()
+  assert page.url==permalink and not saved,'Preliminary check advanced or classified the field'
+  await region.get_by_role('button',name='Inspect suggestion 1',exact=True).click()
+  assert await region.get_by_role('button',name='Send for analysis',exact=True).is_enabled()
+  await region.get_by_role('button',name='Cancel',exact=True).click()
+  assert not saved
   assert not await page.get_by_text('This field reservation expired. Load another field.',exact=True).count()
   assert await region.get_by_role('img',name='Measured motion position').count()==0
   async def blink():
-   return await page.evaluate("""()=>new Promise(resolve=>{const box=document.querySelector('[aria-label="Archive field preview"]');let last='',times=[];const timer=setInterval(()=>{const img=[...box.querySelectorAll('img')].find(i=>i.style.visibility==='visible');if(img&&img.alt!==last){last=img.alt;times.push(performance.now());if(times.length===4){clearInterval(timer);resolve(times.slice(1).map((t,i)=>t-times[i]));}}},20);})""")
+   return await page.evaluate("""()=>new Promise((resolve,reject)=>{setTimeout(()=>reject(Error('Frames did not blink')),15000);const box=document.querySelector('[aria-label="Archive field preview"]');let last='',times=[];const timer=setInterval(()=>{const img=[...box.querySelectorAll('img')].find(i=>i.style.visibility==='visible');if(img&&img.alt!==last){last=img.alt;times.push(performance.now());if(times.length===4){clearInterval(timer);resolve(times.slice(1).map((t,i)=>t-times[i]));}}},20);})""")
   fast=await blink();await region.get_by_role('button',name='Slow',exact=True).click();slow=await blink()
   assert sum(slow)/len(slow)>2*sum(fast)/len(fast),(fast,slow)
   await region.get_by_role('button',name='Fast',exact=True).click()
@@ -76,7 +83,7 @@ async def main():
   assert await region.get_attribute('data-packet')==f['packet'],'Flagging advanced before all objects were marked'
   for _ in range(1200):
    if len(saved)==2:break
-   alerts=await page.get_by_role('alert').all_text_contents();assert not any(alerts),alerts
+   alerts=await page.locator('p[role=alert]').all_text_contents();assert not any(alerts),alerts
    await page.wait_for_timeout(250)
   assert len(saved)==2,saved
   assert all(x['state']=='ready' and len(x['result']['track']['observations'])>=4 for x in saved)
@@ -86,6 +93,9 @@ async def main():
   await panel.get_by_text('Yes · TEST',exact=True).first.wait_for();assert await panel.get_by_text('Yes · TEST',exact=True).count()==2
   await page.screenshot(path=str(a.output/'findings.png'),full_page=True)
   await page.reload(wait_until='domcontentloaded');await page.get_by_role('button',name='My findings · 2',exact=True).click()
+  article=panel.locator('article').first
+  await article.get_by_role('button',name='No',exact=True).click();await article.get_by_text('No · TEST',exact=True).wait_for()
+  await article.get_by_role('button',name='Unsure',exact=True).click();await article.get_by_text('Unsure · TEST',exact=True).wait_for()
   await panel.get_by_role('button',name='Undo',exact=True).first.click();await panel.get_by_text('Undone · TEST',exact=True).wait_for()
   assert await panel.get_by_text('Yes · TEST',exact=True).count()==1
   await panel.get_by_role('button',name='2020-10-21 · 352.895°, -2.443°',exact=True).last.click()
@@ -95,8 +105,16 @@ async def main():
   await page.set_viewport_size({'width':390,'height':844})
   assert await page.evaluate('document.documentElement.scrollWidth<=innerWidth')
   await page.screenshot(path=str(a.output/'field-review-mobile.png'),full_page=True)
+  await page.set_viewport_size({'width':1440,'height':1000})
+  await page.go_back();await page.get_by_role('region',name='Previous runs').wait_for()
+  assert not await page.get_by_text('This field reservation expired. Load another field.',exact=True).count()
+  assert urlparse(page.url).path=='/asteroids','Browser Back reopened the run automatically'
+  await page.get_by_role('button',name='All runs',exact=True).click()
+  await page.get_by_role('columnheader',name='Observed',exact=False).get_by_role('button').click()
+  await page.screenshot(path=str(a.output/'previous-runs.png'),full_page=True)
+  await page.goto(permalink);await region.get_by_role('button',name='Yes',exact=True).wait_for()
   assert not errors,errors
-  report={'first_frame_seconds':round(first,3),'all_eight_frames_seconds':round(all_frames,3),'viewer_science_workers':0,'fast_blink_ms':fast,'slow_blink_ms':slow,'expired_field_flaggable':True,'old_automatic_astrometry_not_reused':True,'multiple_objects_same_field':len(saved),'flags_survive_reload_and_undo':True,'browser_guided_positions':len(saved[-1]['result']['track']['observations']),'catalog_uncertainty_preserved':True,'observer_code':'TEST','page_errors':errors,'fixture_only':True}
+  report={'first_frame_seconds':round(first,3),'all_eight_frames_seconds':round(all_frames,3),'preliminary_suggestions':2,'preliminary_does_not_advance_or_vote':True,'permalink_reload_and_back':True,'historical_reclassification':True,'fast_blink_ms':fast,'slow_blink_ms':slow,'expired_field_flaggable':True,'old_automatic_astrometry_not_reused':True,'multiple_objects_same_field':len(saved),'flags_survive_reload_and_undo':True,'browser_guided_positions':len(saved[-1]['result']['track']['observations']),'catalog_uncertainty_preserved':True,'observer_code':'TEST','page_errors':errors,'fixture_only':True}
   (a.output/'report.json').write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
   await context.close();await browser.close()
 asyncio.run(main())

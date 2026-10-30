@@ -53,7 +53,7 @@ test('history displays cached thumbnails without loading Python or claiming scie
  });
  await queue.view('job','past');
  assert.equal(previews.at(-1).historical,true);assert.equal(previews.at(-1).frames.length,2);
- assert.ok(calls.every(c=>c.method==='GET'));assert.equal(states.at(-1).busy,false);assert.equal(states.at(-1).error,undefined);
+ assert.ok(calls.every(c=>c.method==='GET'||c.path.endsWith('/run')));assert.equal(states.at(-1).busy,false);assert.equal(states.at(-1).error,undefined);
 });
 
 test('visual browsing loads only thumbnails and waits for human judgement',async()=>{
@@ -77,4 +77,13 @@ test('a saved human flag measures only after claiming science and saves its own 
 test('foreground work stops a flagged calculation without saving a partial result',async()=>{
  const h=harness();const pending=h.queue.analyzeFinding({id:'flag',job_id:'job',packet_id:'packet'});await tick();h.busy(true);await pending;
  assert.equal(h.workers[0].stopped,true);assert.equal(h.calls.filter(c=>c.path.endsWith('/result')).length,0);assert.match(h.states.at(-1).message,/flag is saved/);
+});
+
+test('preliminary checks keep empty and positive fields open without voting or advancing',async()=>{
+ for(const tracks of [[],[{id:'1',marks:[{index:0,x:.4,y:.5}]}]]) {
+  const h=harness(false,{api:async(path,method,body)=>{h.calls.push({path,method,body});if(path.endsWith('/packet'))return {id:'packet',target:{kind:'survey'},rows:[{}]};if(path.endsWith('/result'))return {state:'ready',tracks};return {state:'not_checked',tracks:[]};}});
+  const pending=h.queue.preliminary('job','packet');await tick();assert.equal(h.workers[0].input.mode,'preliminary');
+  h.workers[0].reply('result',{submission:{tracks}});const result=await pending;assert.deepEqual(result.tracks,tracks);
+  assert.ok(h.calls.every(c=>!c.body?.action && !c.path.includes('/review') && !c.path.endsWith('/flags')));assert.equal(h.releases,1);
+ }
 });

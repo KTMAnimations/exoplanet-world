@@ -1,0 +1,105 @@
+"""Stable, shared public-image runs with separate per-observer workspaces."""
+import copy
+import re
+import shutil
+from uuid import UUID, uuid5
+from .archive import ArchiveError
+from ..rubin.storage import atomic_json, read_json, digest, file_hash, now
+
+
+def identity(work):
+    return digest([work['search'],[(r['obs_id'],r.get('date_obs')) for r in work['rows']],[f['archive_url'] for f in work['files']]])[:32]
+
+
+def folder(manager, run):
+    if not re.fullmatch('[a-f0-9]{32}',run):raise ArchiveError('Run not found')
+    return manager.shared.root/'runs'/run
+
+
+def retain(source,target,checksum):
+    if target.exists():return
+    if source.is_symlink() or not source.is_file() or file_hash(source)!=checksum:raise ArchiveError('Run source checksum mismatch')
+    target.parent.mkdir(parents=True,exist_ok=True)
+    try:target.hardlink_to(source)
+    except OSError:shutil.copyfile(source,target)
+
+
+def register(manager,path,work):
+    if work['target']['kind']=='followup':return None
+    key=identity(work);directory=folder(manager,key)
+    if (directory/'run.json').exists():return key
+    saved=[read_json(path/'device'/work['id']/f'file-{i}.json') if work.get('lazy_sources') else f for i,f in enumerate(work['files'])]
+    images=[i for i,f in enumerate(work['files']) if f['kind']=='image']
+    if len(images)<2 or any(not saved[i] or not (path/saved[i]['stored_path']).is_file() for i in images):return None
+    public=[]
+    for i,record in enumerate(saved):
+        if not record or not (path/record['stored_path']).is_file():continue
+        source=(path/record['stored_path']).resolve()
+        if not source.is_relative_to(path.resolve()):raise ArchiveError('Run source is outside its workspace')
+        target=directory/'sources'/(record['stored_sha256']+'.fits.gz');retain(source,target,record['stored_sha256'])
+        public.append({**record,'slot':i,'stored_path':str(target.relative_to(directory))})
+    clean={k:copy.deepcopy(work[k]) for k in ('search','rows','selection','files','implementation_sha256')}
+    clean['files']=[{k:f[k] for k in ('row','kind','archive_url')} for f in work['files']]
+    atomic_json(directory/'run.json',{'id':key,'created_at':work.get('prepared_at',now()),'packet':clean,'sources':public})
+    return key
+
+
+def packets(manager,owner=None):
+    base=manager.directory(owner) if owner else manager.root
+    pattern='*/device/*/packet.json' if owner else '*/*/device/*/packet.json'
+    for file in base.glob(pattern):
+        work=read_json(file)
+        if work and work['target']['kind']!='followup':yield file.parents[2],work
+
+
+def listing(manager,owner):
+    # Existing public fields are indexed once; subsequent calls reuse retained
+    # immutable sources. No review, account identifier or old classification is published.
+    with manager.lock:
+        for path,work in packets(manager):
+            try:register(manager,path,work)
+            except (OSError,ArchiveError):continue
+    own={}
+    for path,work in packets(manager,owner):
+        flags=[read_json(p) for p in (path/'device'/work['id']/'findings').glob('*.json')]
+        active=[f for f in flags if f['decision']!='unreviewed']
+        key=identity(work);previous=own.setdefault(key,{'flags':0,'updated_at':work.get('prepared_at','')})
+        previous['flags']+=len(active)
+        previous['updated_at']=max(previous['updated_at'],*(f['updated_at'] for f in flags)) if flags else previous['updated_at']
+    visits=read_json(manager.directory(owner)/'run-visits.json',{})
+    for key,value in own.items():value['updated_at']=max(value['updated_at'],visits.get(key,''))
+    items=[]
+    for file in (manager.shared.root/'runs').glob('*/run.json'):
+        run=read_json(file);mine=own.get(run['id']);work=run['packet']
+        items.append({'id':run['id'],'search':{k:work['search'][k] for k in ('date','ra','dec')},'frames':len(work['rows']),
+                      'created_at':run['created_at'],'updated_at':mine['updated_at'] if mine else run['created_at'],
+                      'mine':bool(mine),'flags':mine['flags'] if mine else 0})
+    return {'items':sorted(items,key=lambda r:(r['updated_at'],r['id']),reverse=True)}
+
+
+def visit(manager,owner,key):
+    file=manager.directory(owner)/'run-visits.json'
+    atomic_json(file,{**read_json(file,{}),key:now()})
+
+
+def open_run(manager,owner,key):
+    directory=folder(manager,key);run=read_json(directory/'run.json')
+    if not run:
+        listing(manager,owner);run=read_json(directory/'run.json')
+    if not run:raise ArchiveError('Run not found')
+    visit(manager,owner,key)
+    for path,work in packets(manager,owner):
+        if identity(work)==key:return {'run_id':key,'job_id':path.name,'packet_id':work['id']}
+    # One replay workspace holds many runs without consuming a survey allocation.
+    job=str(uuid5(UUID(owner),'asteroid-public-runs-v1'));path=manager.directory(owner,job)
+    if not (path/'job.json').exists():
+        atomic_json(path/'job.json',{'id':job,'dataset':'public-run-reviews','mode':'images','execution':'browser','state':'ready','message':'Saved public images','created_at':now()})
+    packet_id=digest([owner,key])[:20]
+    work={**copy.deepcopy(run['packet']),'id':packet_id,'run_id':key,'target':{'kind':'field','index':0},'prepared_at':now(),'lazy_sources':True}
+    work['sha256']=digest(work)
+    for record in run['sources']:
+        source=directory/record['stored_path'];target=path/'replays'/key/(record['stored_sha256']+'.fits.gz')
+        retain(source,target,record['stored_sha256'])
+        atomic_json(path/'device'/packet_id/f"file-{record['slot']}.json",{k:v for k,v in {**record,'stored_path':str(target.relative_to(path))}.items() if k!='slot'})
+    atomic_json(path/'device'/packet_id/'packet.json',work)
+    return {'run_id':key,'job_id':job,'packet_id':packet_id}

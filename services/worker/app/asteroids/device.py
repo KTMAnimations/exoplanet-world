@@ -145,7 +145,8 @@ def source(manager, path, identity, slot):
             asset(path,identity,slot)
             return saved
         from .findings import pending
-        flagged = pending(path, identity)
+        from .preliminary import pending as checking
+        flagged = pending(path, identity) or checking(path, identity)
         if work.get('shared_claim') and not flagged: manager.shared.validate(path, work['shared_claim'])
         current = read_json(path/'device-work.json',{})
         if not flagged and (current.get('id') != identity or current.get('superseded')):

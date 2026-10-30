@@ -103,3 +103,23 @@ def sky_marks(work, marks):
         output.append({'exposure':row['obs_id'],'ra':float(point.ra.deg),'dec':float(point.dec.deg),
                        'mjd_utc':float(Time(row['date_obs'],scale='utc').mjd)+float(row['exptime'])/172800})
     return output
+
+
+def preliminary():
+    """Display-only motion suggestions before catalog matching or human decisions."""
+    from astropy.wcs import WCS
+    from astropy.coordinates import SkyCoord
+    from astropy.wcs.utils import skycoord_to_pixel
+    import astropy.units as u
+    if _pending is None:raise ArchiveError('Check the images first')
+    wcs=WCS(naxis=2);wcs.wcs.crpix=[384.5,384.5];wcs.wcs.cdelt=[-360/768/3600,360/768/3600]
+    wcs.wcs.crval=[_work['search']['ra'],_work['search']['dec']];wcs.wcs.ctype=['RA---TAN','DEC--TAN']
+    indices={r['obs_id']:i for i,r in enumerate(_work['rows'])};tracks=[]
+    for track in _pending['tracks']:
+        marks=[]
+        for obs in track['observations']:
+            x,y=skycoord_to_pixel(SkyCoord(obs['ra']*u.deg,obs['dec']*u.deg),wcs)
+            x,y=(float(x)+.5)/768,1-(float(y)+.5)/768
+            if 0<=x<=1 and 0<=y<=1:marks.append({'index':indices[obs['exposure']],'x':x,'y':y})
+        if len(marks)>=4:tracks.append({'marks':marks})
+    return json.dumps({'packet_sha256':_work['sha256'],'implementation_sha256':_work['implementation_sha256'],'tracks':tracks},allow_nan=False)

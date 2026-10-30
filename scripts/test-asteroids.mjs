@@ -91,3 +91,12 @@ test('findings, thumbnails and guided results use bounded private account routes
  assert.equal((await route.POST(request(result,'POST',{result:{}}),context(result))).status,200);
  assert.ok(calls.every(c=>c.url.includes(`/asteroids/${owner}/`)));
 });
+
+test('shared run URLs and preliminary endpoints retain account and origin boundaries',async()=>{
+ const calls=setup(),run='b'.repeat(32);
+ for(const path of ['runs',`jobs/${job}/device/${track}/preliminary`])assert.equal((await route.GET(request(path),context(path))).status,200);
+ for(const path of [`runs/${run}/open`,`jobs/${job}/device/${track}/run`,`jobs/${job}/device/${track}/preliminary`,`jobs/${job}/device/${track}/preliminary/result`])assert.equal((await route.POST(request(path,'POST',{}),context(path))).status,200);
+ assert.ok(calls.every(c=>c.url.includes(`/asteroids/${owner}/`)));
+ assert.equal((await route.POST(request(`runs/${run}/open`,'POST',{},'https://wrong.invalid'),context(`runs/${run}/open`))).status,403);
+ for(const path of ['runs/not-a-run/open',`runs/${run}/votes`,`jobs/${job}/device/${track}/preliminary/source`])assert.equal((await route.POST(request(path,'POST',{}),context(path))).status,404);
+});

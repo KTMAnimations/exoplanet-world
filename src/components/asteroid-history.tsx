@@ -1,39 +1,32 @@
 "use client";
-
-import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
 import { readApiResponse, apiErrorMessage } from "@/lib/api-response";
-import type { AsteroidReview } from "@/lib/asteroids";
+import type { AsteroidRun } from "@/lib/asteroids";
 import styles from "./asteroids.module.css";
 
-type ReviewEntry = { job_id: string; track_id: string; date: string; review: AsteroidReview };
-type FieldEntry = { job_id: string; index: number; packet_id: string | null; status: string; search: { date: string; ra: number; dec: number } };
-type History = { reviews: ReviewEntry[]; fields: FieldEntry[] };
-const labels = { keep: "Yes", artifact: "Artifact", unsure: "Unsure", unreviewed: "Undone" };
-export function AsteroidHistory({ busy, onReview, onField }: { busy: boolean; onReview: (entry: ReviewEntry) => void; onField: (entry: FieldEntry) => void }) {
-  const [history, setHistory] = useState<History | null>(null), [loading, setLoading] = useState(false), [error, setError] = useState("");
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const load = async () => {
-    setLoading(true); setError("");
-    try {
-      const value = await readApiResponse<History>(await fetch("/api/asteroids/history", { cache: "no-store", signal: AbortSignal.timeout(30_000) }), "Could not load history");
-      if (mounted.current) setHistory(value);
-    } catch (error) { if (mounted.current) setError(apiErrorMessage(error, "Could not load history")); }
-    finally { if (mounted.current) setLoading(false); }
-  };
-  return <details className={styles.history} onToggle={event => { if (event.target === event.currentTarget && event.currentTarget.open) void load(); }}>
-    <summary>History</summary>
-    {loading ? <p role="status">Loading…</p> : error ? <p role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button></p> : history && <>
-      {history.reviews.length > 0 && <section aria-label="Classification history"><h2>Classifications</h2>{history.reviews.map(entry => <div className={styles.historyRow} key={`${entry.job_id}:${entry.track_id}`}>
-        <button className="text-button" disabled={busy} onClick={event => { onReview(entry); const details=event.currentTarget.closest("details"); if(details)details.open=false; }} aria-label={`Open classification ${entry.track_id}`}>{entry.date} · {labels[entry.review.decision]}</button>
-        <span>{entry.review.observer_code}</span>
-        {!!entry.review.history?.length && <details><summary>Changes</summary>{[...entry.review.history, entry.review].map((review, index) => <p key={index}>{labels[review.decision]} · {review.observer_code ?? "Unattributed"} · {review.updated_at.replace("T", " ").replace("Z", " UTC")}</p>)}</details>}
-      </div>)}</section>}
-      {history.fields.length > 0 && <section aria-label="Field history"><h2>Fields</h2>{history.fields.map(entry => <div className={styles.historyRow} key={`${entry.job_id}:${entry.index}`}>
-        <button className="text-button" disabled={busy || !entry.packet_id} onClick={event => { onField(entry); const details=event.currentTarget.closest("details"); if(details)details.open=false; }} title={entry.packet_id ? "Open saved images" : "Images were not retained"}>{entry.search.date} · {entry.search.ra.toFixed(3)}°, {entry.search.dec.toFixed(3)}°</button>
-        <span>{entry.status}{!entry.packet_id ? " · Images unavailable" : ""}</span>
-      </div>)}</section>}
-      {!history.reviews.length && !history.fields.length && <p>No history yet.</p>}
+type Sort = "updated_at" | "date" | "flags";
+export function AsteroidHistory() {
+  const [items,setItems]=useState<AsteroidRun[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState("");
+  const [scope,setScope]=useState<"mine"|"all">("mine"),[query,setQuery]=useState("");
+  const [sort,setSort]=useState<Sort>("updated_at"),[descending,setDescending]=useState(true),[page,setPage]=useState(0);
+  useEffect(()=>{const controller=new AbortController();
+    void fetch('/api/asteroids/runs',{cache:'no-store',signal:controller.signal}).then(r=>readApiResponse<{items:AsteroidRun[]}>(r,'Could not load previous runs')).then(data=>{setItems(data.items);setLoading(false);}).catch(e=>{if(!controller.signal.aborted){setError(apiErrorMessage(e,'Could not load previous runs'));setLoading(false);}});
+    return()=>controller.abort();
+  },[]);
+  const filtered=items.filter(r=>(scope==='all'||r.mine)&&`${r.search.date} ${r.search.ra.toFixed(3)} ${r.search.dec.toFixed(3)}`.includes(query.trim()));
+  filtered.sort((a,b)=>{const x=sort==='date'?a.search.date:sort==='flags'?a.flags:a.updated_at,y=sort==='date'?b.search.date:sort==='flags'?b.flags:b.updated_at;return (x<y?-1:x>y?1:a.id.localeCompare(b.id))*(descending?-1:1);});
+  const changeSort=(value:Sort)=>{if(sort===value)setDescending(v=>!v);else {setSort(value);setDescending(true);}setPage(0);};
+  const heading=(key:Sort,label:string)=><th scope="col" aria-sort={sort===key?(descending?'descending':'ascending'):'none'}><button className="text-button" onClick={()=>changeSort(key)}>{label}{sort===key?(descending?' ↓':' ↑'):''}</button></th>;
+  return <section className={styles.history} aria-label="Previous runs">
+    <div className={styles.runHeading}><h2>Previous runs</h2><div className={styles.runTabs} aria-label="Run scope"><button className="text-button" aria-pressed={scope==='mine'} onClick={()=>{setScope('mine');setPage(0);}}>My runs</button><button className="text-button" aria-pressed={scope==='all'} onClick={()=>{setScope('all');setPage(0);}}>All runs</button></div></div>
+    <label className={styles.runSearch}>Find a date or coordinates<input type="search" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}} /></label>
+    {loading?<p role="status">Loading runs…</p>:error?<p role="alert">{error}</p>:<>
+      <div className={styles.runTable}><table><thead><tr>{heading('date','Observed')}<th scope="col">Sky position</th>{heading('updated_at','Updated')}{heading('flags','Your flags')}<th scope="col"><span className={styles.srOnly}>Open</span></th></tr></thead><tbody>
+        {filtered.slice(page*20,(page+1)*20).map(r=><tr key={r.id}><td>{r.search.date}</td><td>{r.search.ra.toFixed(3)}°, {r.search.dec.toFixed(3)}°</td><td>{r.updated_at.slice(0,16).replace('T',' ')}</td><td>{r.flags||'—'}</td><td><Link href={`/asteroids/runs/${r.id}`} aria-label={`Open ${r.search.date} · ${r.search.ra.toFixed(3)}°, ${r.search.dec.toFixed(3)}°`}>{r.flags?'Reclassify':'Open'}</Link></td></tr>)}
+      </tbody></table></div>
+      {!filtered.length&&<p>{scope==='mine'?'No runs viewed yet. Open All runs to inspect shared images.':'No matching runs.'}</p>}
+      {filtered.length>20&&<nav className={styles.navigation} aria-label="Runs pages"><button className="text-button" disabled={!page} onClick={()=>setPage(p=>p-1)}>Previous</button><span>{page+1} / {Math.ceil(filtered.length/20)}</span><button className="text-button" disabled={(page+1)*20>=filtered.length} onClick={()=>setPage(p=>p+1)}>Next</button></nav>}
     </>}
-  </details>;
+  </section>;
 }

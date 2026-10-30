@@ -72,7 +72,7 @@ class Mark(Strict):
 
 
 class Flag(Review):
-    decision: Literal['keep','unsure','unreviewed']
+    decision: Literal['keep','artifact','unsure','unreviewed']
     marks: list[Mark] = Field(min_length=2,max_length=8)
 
 
@@ -105,6 +105,41 @@ def router(manager, authorize):
     @api.get("/jobs")
     def jobs(owner: UUID):
         return {"items": manager.jobs(str(owner))}
+
+    @api.get('/runs')
+    def runs(owner: UUID):
+        from .runs import listing
+        return call(lambda:listing(manager,str(owner)))
+
+    @api.post('/runs/{run}/open')
+    def open_run(owner: UUID,run: str):
+        from .runs import open_run
+        with manager.lock:return call(lambda:open_run(manager,str(owner),run))
+
+    @api.post('/jobs/{job}/device/{identity}/run')
+    def register_run(owner: UUID,job: UUID,identity: str):
+        from .device import packet
+        from .runs import register,visit
+        path=manager.directory(str(owner),str(job))
+        with manager.lock:
+            key=call(lambda:register(manager,path,packet(path,identity)))
+            if key:visit(manager,str(owner),key)
+            return {'run_id':key}
+
+    @api.get('/jobs/{job}/device/{identity}/preliminary')
+    def preliminary_get(owner: UUID,job: UUID,identity: str):
+        from .preliminary import get
+        return call(lambda:get(manager.directory(str(owner),str(job)),identity))
+
+    @api.post('/jobs/{job}/device/{identity}/preliminary')
+    def preliminary_start(owner: UUID,job: UUID,identity: str):
+        from .preliminary import start
+        return call(lambda:start(manager.directory(str(owner),str(job)),identity))
+
+    @api.post('/jobs/{job}/device/{identity}/preliminary/result')
+    def preliminary_result(owner: UUID,job: UUID,identity: str,request: dict):
+        from .preliminary import save
+        return call(lambda:save(manager.directory(str(owner),str(job)),identity,request))
 
     @api.get('/history')
     def history(owner: UUID):

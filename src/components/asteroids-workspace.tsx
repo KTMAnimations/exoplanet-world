@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, Download, LoaderCircle, Pause, Play, RefreshCw, X, HelpCircle, LockKeyhole } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
-import { type AsteroidDecision, type AsteroidJob, type AsteroidTrack, type AsteroidReview, type AsteroidFinding, type AsteroidMark } from "@/lib/asteroids";
+import { type AsteroidDecision, type AsteroidJob, type AsteroidTrack, type AsteroidReview, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary } from "@/lib/asteroids";
 import { AsteroidPixels, type PixelState, type FieldPreview } from "@/lib/asteroid-pixels";
 import { AsteroidFieldPreview } from "./asteroid-field-preview";
 import { AsteroidFindings } from "./asteroid-findings";
@@ -36,6 +38,17 @@ function PrivateAsteroids({ userId, accountLoading, onSignIn }: { userId?: strin
 }
 
 function AsteroidsWorkspace({ userId }: { userId: string }) {
+  const router=useRouter(),params=useParams();
+  const runId=typeof params.run==='string'?params.run:undefined;
+  const openedRun=useRef<string|null>(null);
+  const [preliminary,setPreliminary]=useState<AsteroidPreliminary|null>(null),[checkState,setCheckState]=useState<PixelState>({busy:false,message:""});
+  const checkQueue=useRef<AsteroidPixels|null>(null),checked=useRef(new Set<string>()),checkToken=useRef(0);
+  useEffect(()=>{const queue=new AsteroidPixels(setCheckState,()=>{});checkQueue.current=queue;return()=>{queue.dispose();checkQueue.current=null;};},[userId]);
+  const checkPreview=useCallback((p:FieldPreview)=>{
+    if(checked.current.has(p.packetId))return;
+    checked.current.add(p.packetId);const token=++checkToken.current;setPreliminary(null);
+    void checkQueue.current?.preliminary(p.jobId,p.packetId).then(value=>{if(token===checkToken.current)setPreliminary(value);});
+  },[]);
   const [loaded, setLoaded] = useState(false);
   const [jobs, setJobs] = useState<AsteroidJob[]>([]);
   const [selected, setSelected] = useState("");
@@ -66,14 +79,30 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   }
   const [preview, setPreview] = useState<FieldPreview | null>(null);
   const [reviewing, setReviewing] = useState(false);
-  const [reviewTarget, setReviewTarget] = useState<{ jobId: string; trackId: string; revision: number } | null>(null);
   const pixelQueue = useRef<AsteroidPixels | null>(null);
   useEffect(() => {
     let active = true;
-    const queue = new AsteroidPixels(state => { if (active) setPixelState(state); }, next => { if (active && selection.current === next.id) setJob(next); }, { preview: value => { if (active) setPreview(value); } });
+    const queue = new AsteroidPixels(state => { if (active) setPixelState(state); }, next => { if (active && selection.current === next.id) setJob(next); }, { preview: value => { if (active) {setPreview(value);if(value?.runId&&!value.historical)router.push(`/asteroids/runs/${value.runId}`);} } });
     pixelQueue.current = queue;
     return () => { active = false; queue.dispose(); pixelQueue.current = null; };
-  }, [userId]);
+  }, [userId,router]);
+  useEffect(()=>{
+    if(!loaded)return;
+    if(!runId){
+      if(openedRun.current){openedRun.current=null;let active=true;queueMicrotask(()=>{if(active){checkToken.current++;checkQueue.current?.stop();pixelQueue.current?.stop();setPreview(null);setPreliminary(null);setReviewing(false);setShowFindings(false);}});return()=>{active=false;};}
+      return;
+    }
+    if(preview?.runId===runId){openedRun.current=runId;return;}
+    if(openedRun.current===runId)return;
+    openedRun.current=runId;let active=true;
+    checkToken.current++;checkQueue.current?.stop();
+    void api<{job_id:string;packet_id:string}>(`runs/${runId}/open`,"POST").then(value=>{
+      if(!active)return;
+      pixelQueue.current?.stop();setPreview(null);setPreliminary(null);setShowFindings(false);setReviewing(false);setSavedMarks([]);
+      selection.current=value.job_id;setSelected(value.job_id);setJob(null);void pixelQueue.current?.view(value.job_id,value.packet_id);void loadFindings();
+    }).catch(e=>{if(active)setError(apiErrorMessage(e,"Could not open this run"));});
+    return()=>{active=false;};
+  },[runId,loaded,loadFindings,preview?.runId]);
   const orbitQueue = useRef<AsteroidOrbits | null>(null);
   useEffect(() => {
     const queue = new AsteroidOrbits(userId, setOrbits); orbitQueue.current = queue;
@@ -154,10 +183,9 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const hasCandidates = !!readyJob?.result?.tracks.some(t => t.catalog_status === "unmatched");
   const candidateCount = readyJob?.result?.tracks.filter(t => t.catalog_status === "unmatched").length ?? 0;
   const shownPreview = !reviewing && !showFindings && preview?.jobId === selected ? preview : null;
-  const selectHistory = (jobId: string) => { pixelQueue.current?.stop(); setPreview(null); selection.current = jobId; setSelected(jobId); if (jobId !== selected) setJob(null); };
   const more = () => {
     if (readyJob?.execution === "browser") {
-      const target = !readyJob.survey && readyJob.result ? jobs.find(item => item.survey) ?? readyJob : readyJob;
+      const target = !readyJob.survey ? jobs.find(item => item.survey) ?? readyJob : readyJob;
       if (target.id !== selected) { setSelected(target.id); setJob(null); }
       setSavedMarks([]);setReviewing(false);setShowFindings(false);
       void pixelQueue.current?.browse(target.id);
@@ -178,7 +206,17 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     if(flag.state!=="ready")void analyzeFinding(flag);else void refresh().catch(()=>{});
 
   };
-  const openFinding=(flag:AsteroidFinding)=>{selectHistory(flag.job_id);setShowFindings(false);setReviewing(false);setSavedMarks(flag.marks);void pixelQueue.current?.view(flag.job_id,flag.packet_id);};
+  const openFinding=async(flag:AsteroidFinding)=>{
+    const value=await api<{run_id:string}>(`jobs/${flag.job_id}/device/${flag.packet_id}/run`,"POST");
+    if(value.run_id!==runId)router.push(`/asteroids/runs/${value.run_id}`);
+    else {setShowFindings(false);setSavedMarks(flag.marks);setReviewing(false);}
+  };
+  const changeFinding=async(flag:AsteroidFinding,decision:AsteroidDecision)=>{
+    if(decision==='artifact'||decision==='unreviewed'){findingQueue.current?.stop();pendingFindings.current=pendingFindings.current.filter(f=>f.id!==flag.id);}
+    const next=await api<AsteroidFinding>(`jobs/${flag.job_id}/device/${flag.packet_id}/flags`,"POST",{decision,marks:flag.marks});
+    await loadFindings();await refresh();
+    if((decision==='keep'||decision==='unsure')&&next.state!=='ready')void analyzeFinding(next);
+  };
   const undoFinding=async(flag:AsteroidFinding)=>{
     findingQueue.current?.stop();pendingFindings.current=pendingFindings.current.filter(f=>f.id!==flag.id);
     await api(`jobs/${flag.job_id}/device/${flag.packet_id}/flags`,"POST",{decision:"unreviewed",marks:flag.marks});await loadFindings();await refresh();
@@ -186,12 +224,10 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   return <div className={styles.workspace}>
     <div className={styles.searchProgress}><button className="text-button" aria-pressed={showFindings} onClick={()=>{setShowFindings(v=>!v);void loadFindings().catch(()=>{});}}>My findings{findings.length ? ` · ${findings.length}` : ""}</button>
       </div>
-    {showFindings && <AsteroidFindings items={findings} onOpen={openFinding} onRetry={flag=>void analyzeFinding(flag)} onUndo={flag=>void undoFinding(flag).catch(error=>setError(apiErrorMessage(error,"Could not undo flag")))} />}
+    {showFindings && <AsteroidFindings items={findings} onOpen={f=>void openFinding(f).catch(e=>setError(apiErrorMessage(e,"Could not open run")))} onChange={changeFinding} onRetry={flag=>void analyzeFinding(flag)} onUndo={flag=>void undoFinding(flag).catch(error=>setError(apiErrorMessage(error,"Could not undo flag")))} />}
     {findingState.busy && <p className={styles.savedDecision} role="status">{findingState.message} <button className="text-button" onClick={()=>{pendingFindings.current=[];findingQueue.current?.stop();}}>Pause analysis</button></p>}
     {findingState.error && <p className={styles.error} role="alert">{findingState.error} Your flag is saved in My findings.</p>}
-    <AsteroidHistory key={`${selected}:${readyJob?.survey?.cursor}:${readyJob?.result?.tracks.map(t => `${t.review?.decision}:${t.review?.updated_at}`).join(",")}`} busy={pixelState.busy}
-      onReview={entry => { selectHistory(entry.job_id); setShowFindings(false); setReviewing(true); setReviewTarget(value => ({ jobId: entry.job_id, trackId: entry.track_id, revision: (value?.revision ?? 0) + 1 })); }}
-      onField={entry => { if (entry.packet_id) { selectHistory(entry.job_id); setShowFindings(false); setSavedMarks([]); setReviewing(false); void pixelQueue.current?.view(entry.job_id, entry.packet_id); } }} />
+    {runId&&<Link className="text-button" href="/asteroids" onClick={()=>{checkToken.current++;checkQueue.current?.stop();pixelQueue.current?.stop();setPreview(null);setPreliminary(null);setReviewing(false);setShowFindings(false);const main=jobs.find(j=>j.survey);if(main){selection.current=main.id;setSelected(main.id);setJob(null);}}}>← Previous runs</Link>}
     <KeepRunningTasks activities={[
       ...(findingState.busy ? [{id:"asteroid-finding",title:"Flagged object",message:findingState.message,percent:null}] : []),
       ...(pixelState.busy ? [{ id: "asteroid-images", title: "Asteroid images", message: pixelState.message, percent: null }] : []),
@@ -204,7 +240,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button></p>}
     {!loaded && !error && <p role="status"><LoaderCircle size={16} className="spin" /> Loading…</p>}
     {selected && !readyJob && <p className={styles.wait} role="status"><LoaderCircle className="spin" size={18} /> Loading…</p>}
-    {readyJob && readyJob.state !== "ready" && !pixelState.busy && !shownPreview?.historical && !showFindings && <div className={hasCandidates ? styles.searchProgress : styles.wait} role="status">
+    {runId && readyJob && readyJob.state !== "ready" && !pixelState.busy && !shownPreview?.historical && !showFindings && <div className={hasCandidates ? styles.searchProgress : styles.wait} role="status">
       {["queued", "running"].includes(readyJob.state) && <LoaderCircle className="spin" size={22} />}<p>{readyJob.message}</p>
       {["failed", "cancelled"].includes(readyJob.state) ? <button className="secondary-button" disabled={busy} onClick={() => void action("retry")}><RefreshCw size={15} /> Retry</button> : <button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>}
     </div>}
@@ -216,15 +252,15 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     </div>}
     {hasCandidates && !showFindings && <button className="text-button" onClick={() => setReviewing(value => !value)}>{reviewing ? "Show field" : `Candidates · ${candidateCount}`}</button>}
     {pixelState.error && <p className={styles.error} role="alert">{pixelState.error}</p>}
-    {shownPreview && <AsteroidFieldPreview key={shownPreview.packetId} preview={shownPreview} busy={pixelState.busy} canSkip={!!pixelState.canSkip} savedMarks={savedMarks} reports={findings.filter(f=>f.packet_id===shownPreview.packetId&&f.decision!=="unreviewed")} onEngage={()=>pixelQueue.current?.stop()} onFlag={flagObject}
-      onBack={shownPreview.historical ? () => { setPreview(null); const main = jobs.find(j => j.survey && j.execution === "browser"); if (main) selectHistory(main.id); } : undefined}
+    {shownPreview && <AsteroidFieldPreview key={shownPreview.packetId} preview={shownPreview} busy={pixelState.busy} canSkip={!!pixelState.canSkip} savedMarks={savedMarks} reports={findings.filter(f=>f.packet_id===shownPreview.packetId&&f.decision!=="unreviewed")} preliminary={preliminary} checking={checkState.busy} checkError={checkState.error} onFramesReady={checkPreview} onCheck={()=>{checked.current.delete(shownPreview.packetId);checkPreview(shownPreview);}} onEngage={()=>{checkToken.current++;checkQueue.current?.stop();pixelQueue.current?.stop();}} onFlag={flagObject}
       onNext={!shownPreview.historical && readyJob?.survey ? () => { void pixelQueue.current?.next(readyJob.id); } : undefined} />}
-    {readyJob?.survey && (readyJob.survey.searched > 0 || !!readyJob.survey.skipped || readyJob.survey.failed > 0) && <p className={styles.searchCounts}>{readyJob.survey.searched} fields checked{readyJob.survey.skipped ? ` · ${readyJob.survey.skipped} viewed without analysis` : ""}{readyJob.survey.known ? ` · ${readyJob.survey.known} known objects` : ""}{readyJob.survey.failed ? ` · ${readyJob.survey.failed} unavailable fields` : ""}{readyJob.survey.unchecked ? ` · ${readyJob.survey.unchecked} unresolved checks` : ""}</p>}
-    {readyJob && hasCandidates && !showFindings && (reviewing || (!pixelState.running && !shownPreview)) && <Review key={`${readyJob.id}:${reviewTarget?.revision ?? 0}`} job={readyJob} running={!!pixelState.running} initialTrack={reviewTarget?.jobId === readyJob.id ? reviewTarget.trackId : undefined} onRefresh={refresh} onReviewed={reviewed} onMore={more} />}
+    {readyJob && hasCandidates && !showFindings && (reviewing || (!pixelState.running && !shownPreview)) && <Review key={readyJob.id} job={readyJob} running={!!pixelState.running} onRefresh={refresh} onReviewed={reviewed} onMore={more} />}
     {readyJob?.state === "ready" && !!readyJob.result && !hasCandidates && !pixelState.busy && !showFindings && !shownPreview?.historical && (!shownPreview || shownPreview.complete) && (!readyJob.survey || readyJob.survey.cursor > 0) && <div className={styles.empty}>
       <p>{readyJob.survey?.failed && !readyJob.survey.searched ? "Fields unavailable." : readyJob.result?.known_object_failures?.length ? "Known-object checks incomplete." : "No unmatched candidates."}</p>
       {readyJob.execution !== "browser" && <button className="primary-button" disabled={busy || pixelState.busy} onClick={more}>Search more fields <ArrowRight size={15} /></button>}
     </div>}
+    {runId&&preview&&findings.some(f=>f.packet_id===preview.packetId)&&!showFindings&&<AsteroidFindings items={findings.filter(f=>f.packet_id===preview.packetId)} onOpen={f=>{setSavedMarks(f.marks);}} onRetry={f=>void analyzeFinding(f)} onUndo={f=>void undoFinding(f)} onChange={changeFinding} />}
+    {!runId&&!shownPreview&&<AsteroidHistory />}
     <OrbitResults items={orbits} onRetry={key => orbitQueue.current?.retry(key)} onFollowup={(item, action) => void followupAction(item, action)} />
     <Guide />
     <footer className={styles.links}>

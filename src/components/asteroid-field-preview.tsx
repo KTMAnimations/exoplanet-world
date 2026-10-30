@@ -3,7 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import { ArrowLeft, ArrowRight, Pause, Play } from "lucide-react";
-import type { AsteroidFinding, AsteroidMark } from "@/lib/asteroids";
+import type { AsteroidFinding, AsteroidMark, AsteroidPreliminary } from "@/lib/asteroids";
 import type { FieldPreview } from "@/lib/asteroid-pixels";
 import styles from "./asteroids.module.css";
 
@@ -14,8 +14,8 @@ const subscribe = (update: () => void) => {
   return () => media.removeEventListener("change", update);
 };
 
-export function AsteroidFieldPreview({ preview, busy, canSkip, onNext, onBack, onEngage, onFlag, savedMarks, reports = [] }: {
-  preview: FieldPreview; busy: boolean; canSkip: boolean; onNext?: () => void; onBack?: () => void; onEngage?: () => void; onFlag?: (decision: "keep" | "unsure", marks: AsteroidMark[]) => Promise<void>; savedMarks?: AsteroidMark[]; reports?: AsteroidFinding[];
+export function AsteroidFieldPreview({ preview, busy, canSkip, onNext, onBack, onEngage, onFlag, savedMarks, reports = [], preliminary, checking, checkError, onFramesReady, onCheck }: {
+  preview: FieldPreview; busy: boolean; canSkip: boolean; onNext?: () => void; onBack?: () => void; onEngage?: () => void; onFlag?: (decision: "keep" | "unsure", marks: AsteroidMark[]) => Promise<void>; savedMarks?: AsteroidMark[]; reports?: AsteroidFinding[]; preliminary?: AsteroidPreliminary | null; checking?: boolean; checkError?: string; onFramesReady?: (preview:FieldPreview)=>void; onCheck?:()=>void;
 }) {
   const [frame, setFrame] = useState(0), [play, setPlay] = useState<boolean | null>(null);
   const [loaded, setLoaded] = useState<Set<number>>(() => new Set());
@@ -29,6 +29,11 @@ export function AsteroidFieldPreview({ preview, busy, canSkip, onNext, onBack, o
   const frames = preview.frames.filter(f => loaded.has(f.index));
   const playing = !failed && frames.length > 1 && (play ?? !reduceMotion);
   const index = frame % Math.max(frames.length, 1), shown = frames[index];
+  useEffect(()=>{
+    if(frames.length!==preview.total||!preview.runId||failed||!onFramesReady)return;
+    let second=0;const first=requestAnimationFrame(()=>{second=requestAnimationFrame(()=>onFramesReady(preview));});
+    return()=>{cancelAnimationFrame(first);cancelAnimationFrame(second);};
+  },[frames.length,preview,failed,onFramesReady]);
   useEffect(() => {
     if (!playing) return;
     const timer = window.setInterval(() => { if (!document.hidden) setFrame(value => (value + 1) % frames.length); }, speed);
@@ -74,6 +79,7 @@ export function AsteroidFieldPreview({ preview, busy, canSkip, onNext, onBack, o
         className={`${styles.frame} ${inverted ? styles.inverted : ""}`} style={{ visibility: shown?.index === item.index ? "visible" : "hidden" }}
         onLoad={() => setLoaded(value => new Set([...value, item.index]))} onError={() => setFailed(true)} />)}
       {decision && <span className={styles.markCursor} style={{left:`${cursor.x*100}%`,top:`${cursor.y*100}%`}} aria-hidden="true">+</span>}
+      {shown && positions && !decision && preliminary?.tracks.flatMap(t=>t.marks.filter(m=>m.index===shown.index).map(m=><span key={`suggested:${t.id}`} className={`${styles.marker} ${styles.suggested}`} role="img" aria-label={`Suggested motion ${t.id}`} style={{left:`${m.x*100}%`,top:`${m.y*100}%`}} />))}
       {shown && positions && !decision && shown.markers?.map(m => <span key={m.id} className={styles.marker} role="img" aria-label="Measured motion position" style={{left:`${m.x*100}%`,top:`${m.y*100}%`,borderColor:m.status === "unmatched" ? "#a2d9c0" : "#e8b96b"}} />)}
       {shown && !decision && reports.flatMap((report,object)=>report.marks.filter(m=>m.index===shown.index).map(m=><span key={`${report.id}:${m.index}`} className={styles.marker} role="img" aria-label={`Flagged object ${object+1}`} style={{left:`${m.x*100}%`,top:`${m.y*100}%`}} />))}
       {shown && (decision || !reports.length) && marks.filter(m => m.index === shown.index).map(m => <span key={m.index} className={styles.marker} role="img" aria-label="Your marked position" style={{left:`${m.x*100}%`,top:`${m.y*100}%`}} />)}
@@ -84,11 +90,13 @@ export function AsteroidFieldPreview({ preview, busy, canSkip, onNext, onBack, o
     <div className={styles.displayOptions}><label><input type="checkbox" checked={inverted} onChange={e => setInverted(e.target.checked)} /> Invert</label><label><input type="checkbox" checked={positions} onChange={e=>setPositions(e.target.checked)} /> Positions</label><span>6′ across</span></div>
     </div><aside className={styles.assessment}>
       <h2>Moving object?</h2>
+      <p className={styles.savedDecision} role="status">{checking?"Checking motion…":preliminary?.state==='ready'?(preliminary.tracks.length?`${preliminary.tracks.length} motion suggestion${preliminary.tracks.length===1?'':'s'}`:"No motion suggested. You can still mark an object."):checkError||"Preliminary check pending"}{!checking&&!preliminary&&onCheck&&<> <button className="text-button" onClick={onCheck}>Check motion</button></>}</p>
+      {!decision&&!!preliminary?.tracks.length&&<div className={styles.suggestionButtons}>{preliminary.tracks.map(t=><button className="text-button" key={t.id} onClick={()=>{onEngage?.();setDecision('keep');setMarks([t.marks[0],t.marks[t.marks.length-1]]);setFrame(Math.max(0,frames.findIndex(f=>f.index===t.marks[0].index)));setPlay(false);}}>Inspect suggestion {t.id}</button>)}</div>}
       {!!shown?.markers?.length && <p className={styles.savedDecision}>{shown.markers.length} measured track{shown.markers.length===1?"":"s"}{shown.markers.some(m=>m.status==="ambiguous")?" · catalog match uncertain":""}</p>}
       {decision ? <><p className={styles.markHelp}>{marks.length < 2 ? `Click the object in ${marks.length ? "this second" : "the first"} frame.` : "Two positions marked."}</p>
         <div className="action-row">
         <button className="primary-button" disabled={saving || marks.length < 2} onClick={() => void submit()}>{saving ? "Saving…" : "Send for analysis"}</button>
-        <button className="text-button" disabled={saving} onClick={() => {setDecision(null);setMarks([]);}}>Cancel</button>
+        <button className="text-button" disabled={saving} onClick={() => {setDecision(null);setMarks([]);setPlay(true);}}>Cancel</button>
         </div>
       </> : <div className={styles.decisions}>
         <button disabled={!onFlag || frames.length !== preview.total || saving} onClick={() => engage("keep")}>Yes</button>

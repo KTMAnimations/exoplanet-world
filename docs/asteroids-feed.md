@@ -95,13 +95,17 @@ does not complete the entire field, and nothing is automatically submitted to MP
 **Next field** records a viewed field and returns it to the site-wide pool for another
 account. It does not assert that the field contains no asteroid. The skipping
 account will not receive that field again through allocation, but can reopen it
-through History. All saved flags remain available.
+through Previous runs. All saved flags remain available.
 
-The old automatic field-search pipeline is retired. The viewer does not run it,
-and the API rejects unprompted whole-field result submissions from older tabs.
-Measurement utilities remain available for human-marked objects and explicit
-additional-night follow-up. Earlier automatic astrometry is not reused for new
-human marks or drawn as target circles.
+After all images paint, a preliminary motion check runs on the device. It uses the
+existing masks, registration checks and motion linker, without catalog requests.
+Suggestions are dashed circles, not saved classifications or discoveries. Selecting
+one prefills two marked positions for human inspection; the observer still explicitly
+sends the object for analysis. An empty or failed check leaves the current field open.
+Only **Next field** advances; no result or error starts another field automatically.
+Preliminary outputs have a separate packet/version-checked store and do not mark
+survey work complete, populate discovery candidates, cast votes or start orbit fits.
+The old whole-field result endpoint remains closed for survey submissions.
 
 A field can contain several moving objects. Each Yes/Unsure report has its own
 two marked positions, persistent ID, attribution and measurement result. Saving
@@ -131,11 +135,20 @@ Their real image frames exist before candidates appear. For classification, the
 browser preloads every candidate frame before autoplay and enables decisions, then
 advances after a successful attributed save. Back and Undo preserve review history.
 The page opens directly to image controls and selects the default survey queue.
-A compact History control lists previous fields and attributed classifications.
-Saved field images reopen without advancing the queue or running detection.
-Missing display thumbnails can be rendered from retained or retrieved public sources. Classification history reopens the actual candidate
-with its position circle enabled and supports revision and Undo. Circles mark
-measured candidates; unanalysed field previews do not invent target positions.
+**Previous runs** is a searchable table with My runs / All runs and sortable
+observation date, update time and personal flag count. Each sequence has a stable
+`/asteroids/runs/<run-id>` URL derived from its public image identity, independent
+of scientific-code revisions or account IDs. Reload, bookmarks and browser Back
+reopen the same sequence. **Reclassify** opens the saved marks with Yes / No /
+Unsure and Undo controls; revisions preserve authenticated attribution and history.
+
+All runs retains checksum-verified public DECam sources separately from account
+workspaces, using hard links where possible. Opening another observer's run creates
+an idempotent private replay packet without consuming a survey allocation or copying
+their votes, flags or observer identity. Shared images survive removal of the original
+personal workspace. The run list contains no other observer's account identifiers,
+private job IDs or classifications. Existing independent-review rules still apply to
+accepted unmatched measured candidates.
 Saved search and coordinate controls are omitted from the main interface. Empty
 searches have an action, not a 0/0 viewer.
 
@@ -147,7 +160,8 @@ photometry. The Photutils-containing bundle is deferred until scientific analysi
 a single computation runs at a time and yields to foreground observation work.
 Image browsing requests server-cached thumbnails without a browser compute slot.
 Human-guided measurement and explicit follow-up use the heavy-science slot and
-yield to foreground observations. Loading images never starts these calculations.
+yield to foreground observations. The preliminary check starts after image display; guided measurements start only
+after a saved human flag.
 The per-search 2 GiB server evidence limit and free-disk guard remain in force. Reaching
 that limit stops ingestion without deleting evidence. This is a bounded archive
 search, not an unlimited real-time survey. Rubin ingestion is not added by this

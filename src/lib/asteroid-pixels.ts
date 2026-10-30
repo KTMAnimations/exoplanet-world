@@ -1,9 +1,9 @@
-import type { AsteroidJob, AsteroidDeviceWork, AsteroidFinding } from './asteroids';
+import type { AsteroidJob, AsteroidDeviceWork, AsteroidFinding, AsteroidPreliminary } from './asteroids';
 import { readApiResponse, apiErrorMessage } from './api-response';
 import { claimBackgroundComputation, watchForegroundComputation } from './local-compute-budget';
 
 export type PixelState = { busy: boolean; message: string; error?: string; canSkip?: boolean; running?: boolean };
-export type FieldPreview = { jobId: string; packetId: string; search: { date: string; ra: number; dec: number }; total: number; complete: boolean; historical?: boolean; frames: { index: number; date_utc: string; width: number; png: string; markers?: {id:string;x:number;y:number;status:string}[] }[] };
+export type FieldPreview = { jobId: string; packetId: string; runId?: string; search: { date: string; ra: number; dec: number }; total: number; complete: boolean; historical?: boolean; frames: { index: number; date_utc: string; width: number; png: string; markers?: {id:string;x:number;y:number;status:string}[] }[] };
 type Options = {
   preview: (value: FieldPreview | null) => void;
   api: <T>(path: string, method: string, body: unknown, signal: AbortSignal) => Promise<T>;
@@ -74,13 +74,52 @@ export class AsteroidPixels {
           this.options.preview(preview);this.emit({busy:true,message:`Loading images ${preview.frames.length} / ${preview.total}`,canSkip:true});
         }
       }));
-      if(!signal.aborted)this.emit({busy:false,message:'',canSkip:!packetId});
+      if(!signal.aborted){
+        const saved=await api<{run_id:string}>(`jobs/${jobId}/device/${packet.id}/run`,'POST',{});
+        if(!signal.aborted){this.options.preview({...preview,runId:saved.run_id});this.emit({busy:false,message:'',canSkip:!packetId});}
+      }
     } catch(error) { if(!signal.aborted){controller.abort();this.emit({busy:false,message:'',error:apiErrorMessage(error,'Could not load images. Retry.'),canSkip:!packetId});} }
     finally {if(this.abort===controller)this.abort=null;settled();}
   }
   async analyzeFinding(flag:AsteroidFinding) {
     const finished=this.finished;this.stop();const generation=this.generation;await finished;
     if(generation===this.generation)await this.run(flag.job_id,undefined,flag.packet_id,flag);
+  }
+  async preliminary(jobId:string,packetId:string):Promise<AsteroidPreliminary|null> {
+    if(this.disposed || this.abort)return null;
+    const controller=new AbortController();this.abort=controller;const signal=controller.signal;
+    const api=<T>(path:string,method='GET',body?:unknown)=>this.options.api<T>(path,method,body,signal);
+    let release:(()=>void)|null=null,unwatch:(()=>void)|null=null;let failure:string|undefined;
+    const prefix=`jobs/${jobId}/device/${packetId}`;
+    try {
+      const cached=await api<AsteroidPreliminary>(`${prefix}/preliminary`);
+      if(cached.state==='ready')return cached;
+      this.emit({busy:true,message:'Checking motion…'});
+      await api(`${prefix}/preliminary`,'POST',{});
+      const packet=await api<AsteroidDeviceWork>(`${prefix}/packet`);
+      while(!(release=await this.options.claim())) {
+        this.emit({busy:true,message:'Motion check waiting for this device…'});
+        await new Promise<void>((resolve,reject)=>{const timer=setTimeout(resolve,500);signal.addEventListener('abort',()=>{clearTimeout(timer);reject(Error('Stopped'));},{once:true});});
+        if(signal.aborted)return null;
+      }
+      if(signal.aborted)return null;
+      unwatch=this.options.watch(busy=>{if(busy)controller.abort();});
+      const url=await this.options.bootstrap(signal);if(signal.aborted)return null;
+      this.worker=this.options.worker(url);
+      const submission=await new Promise<unknown>((resolve,reject)=>{
+        const finish=(error?:Error,result?:unknown)=>{clearTimeout(timer);signal.removeEventListener('abort',cancelled);if(error)reject(error);else resolve(result);};
+        const cancelled=()=>finish(Error('Stopped'));
+        const timer=setTimeout(()=>finish(Error('Motion check timed out. You can still mark objects.')),600000);
+        signal.addEventListener('abort',cancelled,{once:true});
+        this.worker!.onerror=e=>finish(Error(e.message));
+        this.worker!.onmessage=({data})=>{if(data.id!==packetId||signal.aborted)return;if(data.event==='progress')this.emit({busy:true,message:data.message});if(data.event==='error')finish(Error(data.message));if(data.event==='result')finish(undefined,data.submission);};
+        this.worker!.postMessage({id:packetId,jobId,packet,mode:'preliminary'});
+      });
+      return await api<AsteroidPreliminary>(`${prefix}/preliminary/result`,'POST',submission);
+    } catch(error) {
+      if(!signal.aborted)failure=apiErrorMessage(error,'Motion check unavailable. You can still mark objects.');
+      return null;
+    } finally {this.worker?.terminate();this.worker=null;unwatch?.();release?.();if(this.abort===controller)this.abort=null;this.emit({busy:false,message:'',error:failure});}
   }
   async next(jobId: string) {
     if (this.advancing || this.disposed) return;

@@ -61,12 +61,12 @@ def save(manager,path,packet_id,marks,decision,observer_code,reviewer_id):
 
 
 def pending(path, packet_id):
-    return any(f.get('decision')!='unreviewed' and f.get('state') in {'pending','needs_review','failed'} for f in [read_json(p) for p in directory(path,packet_id).glob('*.json')])
+    return any(f.get('decision') in {'keep','unsure'} and f.get('state') in {'pending','needs_review','failed'} for f in [read_json(p) for p in directory(path,packet_id).glob('*.json')])
 
 
 def complete(manager,path,packet_id,identity,submission):
     flag=get(path,packet_id,identity);work=device.packet(path,packet_id)
-    if flag['decision']=='unreviewed': raise ArchiveError('This flag was undone')
+    if flag['decision'] not in {'keep','unsure'}: raise ArchiveError('This flag is no longer accepted for analysis')
     fingerprint=digest(submission)
     if flag.get('submission_sha256') and flag['state']=='ready':
         if flag['submission_sha256']!=fingerprint:raise ArchiveError('A different measurement was already saved for this flag')

@@ -2,7 +2,7 @@ export type AsteroidReview = { decision: AsteroidDecision; updated_at: string; o
 export type AsteroidDecision = "keep" | "artifact" | "unsure" | "unreviewed";
 export type AsteroidMark = { index: number; x: number; y: number };
 export type AsteroidFinding = { id: string; job_id: string; packet_id: string; search: { date: string; ra: number; dec: number };
-  marks: AsteroidMark[]; decision: "keep" | "unsure" | "unreviewed"; observer_code: string; reviewer_id: string; updated_at: string;
+  marks: AsteroidMark[]; decision: AsteroidDecision; observer_code: string; reviewer_id: string; updated_at: string;
   state: "pending" | "ready" | "needs_review" | "failed"; method_sha256: string; track_id?: string;
   result?: { track?: AsteroidTrack | null; reason?: string; source?: string } };
 export type AsteroidObservation = { id: string; exposure: string; ra: number; dec: number; mjd_utc: number; uncertainty_arcsec?: number; date_utc: string; exptime: number; catalog_id: string; expname: string };
@@ -48,3 +48,6 @@ export type AsteroidBenchmark = {
   targets_met_on_resolved_sample?: boolean;
 };
 export type AsteroidCatalog = { items: { id: string; date: string; exposures: number; tracklets: number; filter: string }[]; default: string; snapshot_date: string; benchmark: AsteroidBenchmark };
+
+export type AsteroidRun = {id:string;search:{date:string;ra:number;dec:number};frames:number;created_at:string;updated_at:string;mine:boolean;flags:number};
+export type AsteroidPreliminary = {state:"not_checked"|"ready";tracks:{id:string;marks:AsteroidMark[]}[]};

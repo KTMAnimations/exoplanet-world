@@ -46,7 +46,7 @@ async function initialize() {
   python = await self.loadPyodide({indexURL:base,stdout:()=>{},stderr:()=>{}});
   await python.loadPackage(['numpy','scipy','astropy','pillow','requests','ssl'],{checkIntegrity:true,messageCallback:()=>{}});
   await bundle(`/browser/asteroids-python.zip?sha256=${manifest.asteroidsPythonSha256}`,manifest.asteroidsPythonSha256,'/asteroids-science');
-  python.runPython("import sys; sys.path[:0]=['/asteroids-science','/science']; from app.asteroids.browser_pixels import preview,analyze,finalize");
+  python.runPython("import sys; sys.path[:0]=['/asteroids-science','/science']; from app.asteroids.browser_pixels import preview,analyze,finalize,preliminary");
 }
 async function parallel(items, visit) {
   let next=0;
@@ -65,7 +65,7 @@ async function loadFile(slot) {
   const bytes=await source(file,`${prefix}/files/${slot}`);
   python.FS.writeFile(path,bytes);
 }
-async function analyzeField(progress) {
+async function analyzeField(progress, preliminaryOnly = false) {
   if(!scienceReady)scienceReady=bundle(`/browser/python.zip?sha256=${manifest.pythonSha256}`,manifest.pythonSha256,'/science');
   const {packet,prefix}=current;
   const slots=packet.files.map((_,i)=>i);let loaded=0;
@@ -76,6 +76,7 @@ async function analyzeField(progress) {
   python.globals.set('_packet',JSON.stringify(packet));
   python.globals.set('_progress',message=>progress(`${message} · on this device`));
   const measured=JSON.parse(python.runPython("analyze(_packet,'/field',_progress)"));
+  if(preliminaryOnly)return JSON.parse(python.runPython('preliminary()'));
   const checks=[];let checked=0;
   if(measured.tracks)await parallel(packet.rows,async(row,i)=>{
     try{checks[i]=await(await get(`${prefix}/known/${i}`)).json();}
@@ -105,12 +106,12 @@ self.onmessage = async ({data}) => {
   active=true;
   const progress=message=>send({id:data.id,event:'progress',message});
   try {
-    if(data.mode!=='flag' && !(data.mode==='followup' && data.packet?.target.kind==='followup'))throw new Error('Mark an object before requesting analysis.');
+    if(data.mode!=='flag' && data.mode!=='preliminary' && !(data.mode==='followup' && data.packet?.target.kind==='followup'))throw new Error('Mark an object before requesting analysis.');
     progress('Loading analysis tools…');
     if(!ready)ready=initialize();await ready;
     current={packet:data.packet,prefix:`/api/asteroids/jobs/${data.jobId}/device/${data.packet.id}`,bytes:0};
     python.FS.mkdirTree('/field');
-    send({id:data.id,event:'result',submission:data.mode==='flag'?await analyzeFlag(data.flag,progress):await analyzeField(progress)});
+    send({id:data.id,event:'result',submission:data.mode==='flag'?await analyzeFlag(data.flag,progress):await analyzeField(progress,data.mode==='preliminary')});
   }catch(error){
     let evidence;
     try{evidence=JSON.parse(python.FS.readFile('/field/result/field-manifest.json',{encoding:'utf8'}));}catch{}
