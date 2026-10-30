@@ -1,5 +1,10 @@
 export type AsteroidReview = { decision: AsteroidDecision; updated_at: string; observer_code?: string; reviewer_id?: string; history?: Omit<AsteroidReview, "history">[] };
 export type AsteroidDecision = "keep" | "artifact" | "unsure" | "unreviewed";
+export type AsteroidMark = { index: number; x: number; y: number };
+export type AsteroidFinding = { id: string; job_id: string; packet_id: string; search: { date: string; ra: number; dec: number };
+  marks: AsteroidMark[]; decision: "keep" | "unsure" | "unreviewed"; observer_code: string; reviewer_id: string; updated_at: string;
+  state: "pending" | "ready" | "needs_review" | "failed"; method_sha256: string; track_id?: string;
+  result?: { track?: AsteroidTrack | null; reason?: string; source?: string } };
 export type AsteroidObservation = { id: string; exposure: string; ra: number; dec: number; mjd_utc: number; uncertainty_arcsec?: number; date_utc: string; exptime: number; catalog_id: string; expname: string };
 export type AsteroidImages = {
   state: "not_loaded" | "queued" | "loading" | "ready" | "unavailable";
@@ -12,6 +17,7 @@ export type AsteroidTrack = {
   id: string; catalog_status: "catalog_match" | "unidentified" | "conflicting_labels" | "unmatched" | "unchecked" | "ambiguous"; catalog_id: string | null;
   rate_arcsec_hour: number; rms_arcsec: number; prediction_error_arcsec: number; span_minutes: number;
   observations: AsteroidObservation[]; images: AsteroidImages;
+  known_object_check?: { matches?: {name:string;uncertainty_arcsec:number;separation_arcsec:number}[] };
   review?: AsteroidReview;
   shared_id?: string;
   shared_review?: { role: "first" | "independent"; state: "awaiting_review" | "agreement" | "disagreement" | "needs_review"; available?: boolean;

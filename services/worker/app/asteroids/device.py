@@ -36,7 +36,7 @@ def migrate(manager, path):
         if state['state'] in {'queued','running'}: atomic_json(p,{**state,'state':'pending','message':'Additional nights ready to search on this device'})
 
 
-def request(manager, path, track=None, *, stream=False, discovery=False):
+def request(manager, path, track=None, *, stream=False, discovery=False, visual=False):
     migrate(manager,path)
     record = read_json(path/'job.json')
     if record['state'] in {'queued','running'}: return
@@ -68,7 +68,7 @@ def request(manager, path, track=None, *, stream=False, discovery=False):
     else:
         target = {'kind':'survey' if record.get('survey') else 'field', 'index':record.get('survey',{}).get('cursor',0)}
     if pending: atomic_json(path/'device-work.json',{**pending,'superseded':True})
-    manager._update(path,state='queued',device_target=target,device_stream=stream,device_discovery=bool(discovery),message='Finding public images for this device')
+    manager._update(path,state='queued',device_target=target,device_stream=stream,device_discovery=bool(discovery),device_visual=bool(visual),message='Finding public images for this device')
 
 
 def prepare(manager, path):
@@ -79,7 +79,7 @@ def prepare(manager, path):
         if read_json(path/'reviews.json',{}).get(target['track'],{}).get('decision') != 'keep': raise ArchiveError('Classification revised')
         search = state['fields'][index]; directory = path/target['track']/'nights'/f'{index:02d}'
     elif target['kind'] == 'survey':
-        allocation = manager.shared.allocate(path, check, reviews=not record.get('device_discovery', False))
+        allocation = manager.shared.allocate(path, check, reviews=not record.get('device_discovery', False),visual=record.get('device_visual',False))
         if allocation is None: return
         search, claim = allocation
         inventory = read_json(path/'search-plan.json', {'fields': [], 'sources': []})
@@ -88,7 +88,13 @@ def prepare(manager, path):
         atomic_json(path/'search-plan.json', inventory)
         directory = path/'fields'/f'{index:04d}'
     else: search = record['search']; directory = path
-    check(); rows,selection = fields.metadata(search,directory/'metadata')
+    check()
+    cached=manager.shared.cached_packet(search) if record.get('device_visual') else None
+    rows,selection = (cached['rows'],cached['selection']) if cached else fields.metadata(search,directory/'metadata')
+    if cached:
+        from .shared import field_key
+        shared_result=read_json(manager.shared.root/'fields'/field_key(search)/'result.json')
+        if shared_result:atomic_json(directory/'result.json',shared_result)
     # Publish metadata first. The device requests image bytes as needed; masks
     # are not downloaded unless the user asks for scientific analysis.
     files = [{'row':i,'kind':kind,'archive_url':url} for i,row in enumerate(rows)
@@ -142,14 +148,26 @@ def source(manager, path, identity, slot):
         if saved:
             asset(path,identity,slot)
             return saved
-        if work.get('shared_claim'): manager.shared.validate(path, work['shared_claim'])
+        from .findings import pending
+        flagged = pending(path, identity)
+        if work.get('shared_claim') and not flagged: manager.shared.validate(path, work['shared_claim'])
         current = read_json(path/'device-work.json',{})
-        if current.get('id') != identity or current.get('superseded'):
+        if not flagged and (current.get('id') != identity or current.get('superseded')):
             raise ArchiveError('This field is no longer selected')
-        manager.checkpoint(path)
+        if not flagged: manager.checkpoint(path)
+        elif sum(p.stat().st_size for p in path.rglob('*') if p.is_file())>2*1024**3 or shutil.disk_usage(manager.root).free<512*1024**2:
+            raise ArchiveError('Image retrieval paused at the storage limit; your flag is retained')
         target = work['target']; index = target['index']
         directory = path/target['track']/'nights'/f'{index:02d}' if target['kind']=='followup' else path/'fields'/f'{index:04d}' if target['kind']=='survey' else path
-        stored,receipt = fields.fetch(item['archive_url'],work['search'],directory/'fields')
+        cached=manager.shared.cached_source(work['search'],item['archive_url'])
+        if cached:
+            stored,record=cached;receipt=record['receipt']
+            destination=directory/'fields'/(record['stored_sha256']+'.fits.gz');destination.parent.mkdir(parents=True,exist_ok=True)
+            if not destination.exists():
+                try: destination.hardlink_to(stored)
+                except OSError: shutil.copyfile(stored,destination)
+            stored=destination
+        else: stored,receipt = fields.fetch(item['archive_url'],work['search'],directory/'fields')
         saved = {**item,'receipt':receipt,'stored_sha256':file_hash(stored),'bytes':stored.stat().st_size,'stored_path':str(stored.relative_to(path))}
         atomic_json(receipt_path,saved)
         return saved

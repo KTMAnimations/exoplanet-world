@@ -71,3 +71,23 @@ test("history and saved packets use the authenticated account and stay read-only
  }
  assert.equal(calls.length,2);assert.ok(calls.every(c=>c.url.includes(`/asteroids/${owner}/`)));
 });
+
+test('human flags keep click positions but take observer identity only from the session',async()=>{
+ const calls=setup();const path=`jobs/${job}/device/${track}/flags`;
+ const marks=[{index:0,x:.3,y:.4},{index:3,x:.35,y:.4}];
+ const response=await route.POST(request(path,'POST',{decision:'keep',marks,observer_code:'FORGED',reviewer_id:job}),context(path));
+ assert.equal(response.status,200);assert.deepEqual(JSON.parse(calls[0].options.body),{decision:'keep',marks,observer_code:'RVBA',reviewer_id:owner});
+ globalThis.asteroidFixture.observerCode=null;
+ assert.equal((await route.POST(request(path,'POST',{decision:'keep',marks}),context(path))).status,422);
+ assert.equal(calls.length,1);
+});
+
+test('findings, thumbnails and guided results use bounded private account routes',async()=>{
+ const calls=setup();
+ for(const path of ['findings',`jobs/${job}/device/${track}/previews/0`]){
+  const response=await route.GET(request(path),context(path));assert.equal(response.status,200);assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+ }
+ const result=`jobs/${job}/device/${track}/flags/${track}/result`;
+ assert.equal((await route.POST(request(result,'POST',{result:{}}),context(result))).status,200);
+ assert.ok(calls.every(c=>c.url.includes(`/asteroids/${owner}/`)));
+});

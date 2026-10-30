@@ -40,7 +40,8 @@ def history(manager, owner):
                 tracks = result.get('tracks', [])
                 count = sum(t['catalog_status'] == 'unmatched' for t in tracks)
                 incomplete = result.get('known_object_failures') or any(t['catalog_status'] in {'unchecked','ambiguous'} for t in tracks)
-                status = f'{count} candidate' + ('s' if count != 1 else '') if count else 'Checks incomplete' if incomplete else 'No unmatched candidates'
+                ambiguous=sum(t['catalog_status']=='ambiguous' for t in tracks)
+                status = f'{count} candidate' + ('s' if count != 1 else '') if count else f'{ambiguous} moving track' + ('s' if ambiguous!=1 else '') + ' · catalog match uncertain' if ambiguous else 'Catalog checks incomplete' if incomplete else 'No unmatched candidates'
             fields.append({'job_id': job['id'], 'index': index, 'search': search, 'status': status,
                            'packet_id': packet['id'] if packet else None, 'created_at': job['created_at']})
     return {'reviews': sorted(reviews, key=lambda r:r['review']['updated_at'], reverse=True),

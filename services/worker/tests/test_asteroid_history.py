@@ -48,5 +48,5 @@ def test_catalog_uncertainty_is_not_presented_as_a_negative_classification(tmp_p
     m,owner,job,path,identity,submission=prepared(tmp_path)
     for p in (path/'device'/identity).glob('known-*.json'):p.unlink()
     device.commit(m,path,identity,submission)
-    assert history(m,owner)['fields'][0]['status']=='Checks incomplete'
+    assert history(m,owner)['fields'][0]['status']=='Catalog checks incomplete'
     assert history(m,owner)['reviews']==[]

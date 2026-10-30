@@ -48,16 +48,17 @@ async def main():
   page=await context.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
   await page.goto(a.base_url+'/asteroids',wait_until='domcontentloaded')
   await page.get_by_role('button',name='Load images',exact=True).wait_for()
+  await page.get_by_role('checkbox',name='Auto search').check()
   started=time.monotonic();await page.get_by_role('button',name='Load images',exact=True).click()
   preview=page.get_by_role('region',name='Archive field preview')
   await preview.locator('img:visible').first.wait_for();first_frame=time.monotonic()-started
   await page.get_by_text('Waiting for other local analysis…',exact=True).wait_for()
   assert await page.get_by_role('button',name='Find candidates',exact=True).count()==0
-  assert await page.get_by_role('button',name='Skip field',exact=True).is_enabled()
+  assert await page.get_by_role('button',name='Skip',exact=True).is_enabled()
   assert all(int(path.rsplit('/',1)[1])%2==0 for path in source_gets)
   assert not science and not analyses
   await page.get_by_role('button',name='Pause field frames',exact=True).wait_for()
-  assert await page.get_by_role('button',name='Yes',exact=True).count()==0
+  assert await preview.get_by_role('button',name='Yes',exact=True).is_enabled()
   assert await page.get_by_role('img',name='Detected candidate position').count()==0
   assert await other.evaluate('window.scienceHeld')
   await page.screenshot(path=str(a.output/'preview-during-reduction.png'),full_page=True)
@@ -95,7 +96,7 @@ async def main():
   assert record['review']['decision']=='unreviewed' and any(r['decision']=='unsure' for r in record['review']['history'])
   # Return to the current field. Detection must start without a second click
   # when the other tab releases science, and Skip must cancel it mid-load.
-  await page.reload();await page.get_by_role('button',name='Load images',exact=True).click()
+  await page.reload();await page.get_by_role('checkbox',name='Auto search').check();await page.get_by_role('button',name='Load images',exact=True).click()
   await page.get_by_text('Waiting for other local analysis…',exact=True).wait_for()
   await other.evaluate("clearInterval(window.pulse);window.foreground.postMessage({id:'isolated-observation-control',busy:false,until:0});window.releaseScience()")
   for _ in range(240):
@@ -108,7 +109,7 @@ async def main():
    navigator.locks.request('exoplanet-background-science-v1',async()=>{window.scienceHeld=true;await new Promise(r=>window.releaseNext=r);});
   }""")
   previous_packet=await preview.get_attribute('data-packet')
-  await page.get_by_role('button',name='Skip field',exact=True).click()
+  await page.get_by_role('button',name='Skip',exact=True).click()
   await page.wait_for_function("id=>document.querySelector('[aria-label=\"Archive field preview\"]')?.dataset.packet!==id",arg=previous_packet)
   await preview.locator('img:visible').first.wait_for()
   await page.get_by_text('Waiting for other local analysis…',exact=True).wait_for()

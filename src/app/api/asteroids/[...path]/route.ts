@@ -11,18 +11,18 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
     const user = await requireDiscovery("Asteroids");
     const endpoint = (await context.params).path.join("/");
     const allowed = request.method === "GET"
-      ? new RegExp(`^(catalog|history|jobs|jobs/${uuid}(/export|/tracks/${track}/frames/[0-9]{1,2}|/device/${track}/(packet|(files|sources|known)/[0-9]{1,2}))?)$`)
-      : request.method === "POST" ? new RegExp(`^jobs(/${uuid}(/tracks/${track}/(review|images|followup)|/device/${track}/(result|failure))?)?$`)
+      ? new RegExp(`^(catalog|history|findings|jobs|jobs/${uuid}(/export|/tracks/${track}/frames/[0-9]{1,2}|/device/${track}/(packet|(files|sources|known|previews)/[0-9]{1,2}))?)$`)
+      : request.method === "POST" ? new RegExp(`^jobs(/${uuid}(/tracks/${track}/(review|images|followup)|/device/${track}/(result|failure|flags(/${track}/result)?))?)?$`)
         : new RegExp(`^jobs/${uuid}$`);
     if (!allowed.test(endpoint)) return new Response("Not found.", { status: 404 });
     let body = request.method === "POST" ? await discoveryBody(request, endpoint.endsWith('/result') ? 24 * 1024 * 1024 : endpoint.endsWith('/failure') ? 256 * 1024 : 4096) : undefined;
-    if (request.method === "POST" && endpoint.endsWith("/review")) {
+    if (request.method === "POST" && (endpoint.endsWith("/review") || endpoint.endsWith("/flags"))) {
       const code = user.observerCode?.trim().toUpperCase();
       if (!code || !/^[A-Z0-9]{1,10}$/.test(code)) {
         return Response.json({ error: "Connect your AAVSO observer code before classifying." }, { status: 422 });
       }
       // Identity comes only from the authenticated session, never from the browser.
-      body = { decision: body?.decision, observer_code: code, reviewer_id: user.id };
+      body = { decision: body?.decision, ...(endpoint.endsWith('/flags') ? { marks: body?.marks } : {}), observer_code: code, reviewer_id: user.id };
     }
     const origin = (process.env.EXOPLANET_WORLD_WORKER_URL ?? process.env.EXORELAY_WORKER_URL ?? "http://127.0.0.1:8001").replace(/\/$/, "");
     const response = await fetch(`${origin}/asteroids/${encodeURIComponent(user.id)}/${endpoint}`, {

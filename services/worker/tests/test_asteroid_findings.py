@@ -1,0 +1,69 @@
+from pathlib import Path
+import copy,sys
+import numpy as np
+import pytest
+from astropy.wcs import WCS
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from app.asteroids import findings, device
+from app.asteroids.manual_pixels import centroid
+from app.asteroids.archive import ArchiveError
+from app.rubin.storage import atomic_json,read_json,file_hash,digest
+from test_asteroid_device import prepared
+from test_asteroid_shared import account
+
+
+def marks():return [{'index':0,'x':.4,'y':.5},{'index':3,'x':.6,'y':.5}]
+
+
+def test_human_flag_survives_expired_reservation_and_keeps_attribution_and_undo(tmp_path):
+    m,owner,job,path,identity,submission=prepared(tmp_path)
+    flag=findings.save(m,path,identity,marks(),'keep','FIRST',owner)
+    assert flag['state']=='pending' and flag['observer_code']=='FIRST'
+    assert findings.listing(m,owner)==[flag] and findings.listing(m,account(m)[0])==[]
+    m.action(owner,job,'next')
+    assert findings.get(path,identity,flag['id'])['decision']=='keep'
+    undone=findings.save(m,path,identity,marks(),'unreviewed','FIRST',owner)
+    assert undone['history'][0]['decision']=='keep' and not findings.pending(path,identity)
+    assert len(findings.listing(m,owner))==1
+    assert m.get(owner,job)['survey']['searched']==0
+
+
+def test_marks_cannot_be_forged_for_another_observer_or_invalid_frames(tmp_path):
+    m,owner,job,path,identity,submission=prepared(tmp_path)
+    with pytest.raises(ArchiveError):findings.save(m,path,identity,marks(),'keep','FIRST',account(m)[0])
+    with pytest.raises(ArchiveError):findings.save(m,path,identity,[marks()[0]]*2,'keep','FIRST',owner)
+    with pytest.raises(ArchiveError):findings.save(m,path,identity,[marks()[0],{'index':40,'x':.5,'y':.5}],'keep','FIRST',owner)
+
+
+def test_saved_ambiguous_motion_is_flaggable_without_reclassifying_it_as_new(tmp_path,monkeypatch):
+    m,owner,job,path,identity,submission=prepared(tmp_path)
+    work=device.packet(path,identity);track=copy.deepcopy(submission['result']['tracks'][0]);track['catalog_status']='ambiguous'
+    atomic_json(path/'fields'/'0000'/'result.json',{'tracks':[track]})
+    monkeypatch.setattr(findings,'sky_marks',lambda *a:track['observations'][:2])
+    flag=findings.save(m,path,identity,marks(),'keep','FIRST',owner)
+    assert flag['state']=='ready' and flag['result']['track']['catalog_status']=='ambiguous'
+    assert not (path/'reviews.json').exists()
+    assert m.get(owner,job)['survey']['searched']==0
+
+
+def test_failed_measurement_retains_flag_and_does_not_complete_field(tmp_path):
+    m,owner,job,path,identity,submission=prepared(tmp_path)
+    flag=findings.save(m,path,identity,marks(),'unsure','FIRST',owner)
+    response=findings.complete(m,path,identity,flag['id'],{'packet_sha256':device.packet(path,identity)['sha256'],'method_sha256':flag['method_sha256'],'result':{'track':None,'reason':'Insufficient signal'}})
+    assert response['state']=='needs_review' and response['decision']=='unsure'
+    assert findings.pending(path,identity)
+    assert m.get(owner,job)['survey']['searched']==0 and not (path/'reviews.json').exists()
+    with pytest.raises(ArchiveError):findings.complete(m,path,identity,flag['id'],{'packet_sha256':'0'*64,'method_sha256':flag['method_sha256'],'result':{}})
+
+
+def test_guided_centroid_recovers_subpixel_source_and_rejects_noise_or_mask():
+    rng=np.random.default_rng(470);yy,xx=np.mgrid[:80,:80];wcs=WCS(naxis=2)
+    wcs.wcs.crpix=[40.5,40.5];wcs.wcs.cdelt=[-.26/3600,.26/3600];wcs.wcs.crval=[150,2];wcs.wcs.ctype=['RA---TAN','DEC--TAN']
+    from astropy.wcs.utils import pixel_to_skycoord
+    seed=pixel_to_skycoord(40,40,wcs).icrs
+    background=rng.normal(100,2,(80,80));source=background+120*np.exp(-((xx-40.2)**2+(yy-39.7)**2)/(2*1.3**2))
+    frame={'data':source,'mask':np.zeros((80,80),dtype=bool),'wcs':wcs,'fwhm':3.1,'header':{'GAINA':1},'id':'frame','mjd_utc':59000.,'exptime':60}
+    measured=centroid(frame,(seed.ra.deg,seed.dec.deg))
+    assert measured and abs(measured['x']-40.2)<.15 and abs(measured['y']-39.7)<.15 and measured['snr']>=7
+    frame['mask'][40,40]=True;assert centroid(frame,(seed.ra.deg,seed.dec.deg)) is None
+    frame['mask'][:]=False;frame['data']=background;assert centroid(frame,(seed.ra.deg,seed.dec.deg)) is None

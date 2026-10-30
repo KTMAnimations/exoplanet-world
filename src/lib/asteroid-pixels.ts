@@ -1,9 +1,9 @@
-import type { AsteroidJob, AsteroidDeviceWork } from './asteroids';
+import type { AsteroidJob, AsteroidDeviceWork, AsteroidFinding } from './asteroids';
 import { readApiResponse, apiErrorMessage } from './api-response';
 import { claimBackgroundComputation, claimImagePreview, watchForegroundComputation } from './local-compute-budget';
 
 export type PixelState = { busy: boolean; message: string; error?: string; canSkip?: boolean; running?: boolean };
-export type FieldPreview = { jobId: string; packetId: string; search: { date: string; ra: number; dec: number }; total: number; complete: boolean; historical?: boolean; frames: { index: number; date_utc: string; width: number; png: string }[] };
+export type FieldPreview = { jobId: string; packetId: string; search: { date: string; ra: number; dec: number }; total: number; complete: boolean; historical?: boolean; frames: { index: number; date_utc: string; width: number; png: string; markers?: {id:string;x:number;y:number;status:string}[] }[] };
 type Options = {
   preview: (value: FieldPreview | null) => void;
   api: <T>(path: string, method: string, body: unknown, signal: AbortSignal) => Promise<T>;
@@ -47,6 +47,7 @@ export class AsteroidPixels {
   private advancing = false;
   private generation = 0;
   private continuousJob: string | null = null;
+  private browsing = false;
   constructor(private changed: (state: PixelState) => void, private updated: (job: AsteroidJob) => void, options: Partial<Options> = {}) {
     this.options = { ...defaults, ...options };
   }
@@ -54,12 +55,48 @@ export class AsteroidPixels {
   stop() { this.continuousJob = null; this.generation++; this.pending = []; this.abort?.abort(); this.worker?.terminate(); this.worker = null; this.emit({ busy: false, message: 'Stopped on this device' }); }
   dispose() { this.disposed = true; this.stop(); }
   framesReady(packetId: string) { if (packetId === this.previewPacket) { this.displayed = true; this.proceed?.(); } }
-  async open(jobId: string, continuous = false) { const finished = this.finished; this.stop(); const generation = this.generation; await finished; if (generation === this.generation) { this.continuousJob = continuous ? jobId : null; await this.run(jobId); } }
-  async view(jobId: string, packetId: string) { const finished = this.finished; this.stop(); const generation = this.generation; await finished; if (generation === this.generation) await this.run(jobId, undefined, packetId); }
+  async open(jobId: string, continuous = false) { const finished = this.finished; this.stop(); this.browsing = false; const generation = this.generation; await finished; if (generation === this.generation) { this.continuousJob = continuous ? jobId : null; await this.run(jobId); } }
+  async view(jobId: string, packetId: string) { await this.browse(jobId,packetId); }
+  async browse(jobId: string, packetId?: string) {
+    const finished=this.finished; this.stop(); this.browsing=true; const generation=this.generation; await finished;
+    if(this.disposed || generation!==this.generation)return;
+    let settled!:()=>void;this.finished=new Promise(resolve=>settled=resolve);
+    const controller=new AbortController();this.abort=controller;const signal=controller.signal;
+    const api=<T>(path:string,method='GET',body?:unknown)=>this.options.api<T>(path,method,body,signal);
+    this.options.preview(null);this.emit({busy:true,message:'Loading images…',canSkip:true});
+    try {
+      if(!packetId)await api(`jobs/${jobId}`,'POST',{action:'load',stream:true,discovery:true,visual:true});
+      let job=await api<AsteroidJob>(`jobs/${jobId}`);
+      while(!packetId && ['queued','running'].includes(job.state)) {
+        if(signal.aborted)throw Error('Stopped');
+        await new Promise(resolve=>setTimeout(resolve,500));job=await api<AsteroidJob>(`jobs/${jobId}`);
+      }
+      if(signal.aborted)throw Error('Stopped');this.updated(job);
+      const packet=packetId?await api<AsteroidDeviceWork>(`jobs/${jobId}/device/${packetId}/packet`):job.device_work;
+      if(!packet)throw Error(job.state==='failed'?job.message:'No field is ready. Retry loading images.');
+      let preview:FieldPreview={jobId,packetId:packet.id,search:packet.search,total:packet.rows.length,frames:[],complete:false,historical:!!packetId};
+      this.options.preview(preview);let next=0;
+      await Promise.all(Array.from({length:Math.min(3,packet.rows.length)},async()=>{
+        while(next<packet.rows.length && !signal.aborted){
+          const frame=await api<FieldPreview['frames'][number]>(`jobs/${jobId}/device/${packet.id}/previews/${next++}`);
+          if(signal.aborted)return;
+          preview={...preview,frames:[...preview.frames,frame].sort((a,b)=>a.index-b.index)};
+          this.options.preview(preview);this.emit({busy:true,message:`Loading images ${preview.frames.length} / ${preview.total}`,canSkip:true});
+        }
+      }));
+      if(!signal.aborted)this.emit({busy:false,message:'',canSkip:!packetId});
+    } catch(error) { if(!signal.aborted){controller.abort();this.emit({busy:false,message:'',error:apiErrorMessage(error,'Could not load images. Retry.'),canSkip:!packetId});} }
+    finally {if(this.abort===controller)this.abort=null;settled();}
+  }
+  async analyzeFinding(flag:AsteroidFinding) {
+    const finished=this.finished;this.stop();const generation=this.generation;await finished;
+    if(generation===this.generation)await this.run(flag.job_id,undefined,flag.packet_id,flag);
+  }
   async next(jobId: string) {
     if (this.advancing || this.disposed) return;
     this.advancing = true;
     const continuous = this.continuousJob === jobId;
+    const browsing = this.browsing;
     const finished = this.finished; this.stop(); const generation = this.generation; await finished;
     if (this.disposed || generation !== this.generation) { this.advancing = false; return; }
     const signal = new AbortController().signal;
@@ -69,7 +106,7 @@ export class AsteroidPixels {
       const job = await this.options.api<AsteroidJob>(`jobs/${jobId}`, 'GET', undefined, signal);
       if (this.disposed || generation !== this.generation) return;
       if (job.device_work) this.updated(await this.options.api<AsteroidJob>(`jobs/${jobId}`, 'POST', { action: 'next' }, signal));
-      if (generation === this.generation) void this.run(jobId);
+      if (generation === this.generation) { if(browsing&&!continuous)void this.browse(jobId);else void this.run(jobId); }
     } catch (error) { this.continuousJob = null; if (!this.disposed) this.emit({ busy: false, message: '', error: apiErrorMessage(error, 'Could not load the next field') }); }
     finally { this.advancing = false; }
   }
@@ -77,7 +114,7 @@ export class AsteroidPixels {
     this.pending = this.pending.filter(item => item.jobId !== jobId || item.trackId !== trackId);
     if (this.activeTrack === `${jobId}:${trackId}`) { this.abort?.abort('revision'); this.worker?.terminate(); this.worker = null; }
   }
-  async run(jobId: string, trackId?: string, historyPacket?: string) {
+  async run(jobId: string, trackId?: string, historyPacket?: string, flag?: AsteroidFinding) {
     if (this.disposed) return;
     if (this.abort) {
       if (trackId && this.activeTrack !== `${jobId}:${trackId}` && !this.pending.some(item => item.jobId === jobId && item.trackId === trackId)) this.pending.push({ jobId, trackId });
@@ -86,7 +123,7 @@ export class AsteroidPixels {
     let settled!: () => void; this.finished = new Promise(resolve => { settled = resolve; });
     const controller = new AbortController(); this.abort = controller;
     this.activeTrack = trackId ? `${jobId}:${trackId}` : "";
-    if (!trackId) this.options.preview(null);
+    if (!trackId && !flag) this.options.preview(null);
     const signal = controller.signal;
     let completed = false, interrupted = false;
     const api = <T>(path: string, method = 'GET', body?: unknown) => this.options.api<T>(path, method, body, signal);
@@ -142,7 +179,7 @@ export class AsteroidPixels {
         }
         if (!packet || packet.target.track !== trackId) throw new Error('This field is no longer selected. Load it again.');
         canSkip = !trackId && !historyPacket;
-        await claim(!trackId);
+        await claim(!trackId && !flag);
         const url = await this.options.bootstrap(signal);
         if (signal.aborted) throw new Error('Stopped');
         this.worker = this.options.worker(url);
@@ -173,7 +210,8 @@ export class AsteroidPixels {
           this.worker!.postMessage(message);
         });
         let submission: unknown;
-        if (!trackId) {
+        if(flag)submission=await phase('result',{id:packet.id,jobId,packet,mode:'flag',flag});
+        else if (!trackId) {
           await phase('preview-ready', { id: packet.id, jobId, packet, mode: 'preview' });
           free();
           if (historyPacket) {
@@ -203,9 +241,11 @@ export class AsteroidPixels {
         this.worker.terminate(); this.worker = null; free();
         canSkip = false;
         progress('Saving measured results…');
-        job = await api<AsteroidJob>(`jobs/${jobId}/device/${packet.id}/result`, 'POST', submission); this.updated(job);
+        if(flag) { await api(`jobs/${jobId}/device/${packet.id}/flags/${flag.id}/result`,'POST',submission);job=await api<AsteroidJob>(`jobs/${jobId}`); }
+        else job = await api<AsteroidJob>(`jobs/${jobId}/device/${packet.id}/result`, 'POST', submission);
+        this.updated(job);
         if (this.continuousJob === jobId && !job.survey) this.continuousJob = null;
-        if (!trackId) this.options.preview({ ...preview, complete: true });
+        if (!trackId && !flag) this.options.preview({ ...preview, complete: true });
         if (!trackId || job.result?.tracks.find(t => t.id === trackId)?.followup?.state === 'ready') break;
       } while (!signal.aborted);
       completed = !signal.aborted;

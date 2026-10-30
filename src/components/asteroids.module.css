@@ -11,7 +11,17 @@
 .navigation button { min-height: 44px; min-width: 44px; justify-content: center; }
 .review { display: grid; grid-template-columns: minmax(280px, 560px) minmax(180px, 1fr); gap: clamp(1.5rem, 4vw, 3rem); align-items: start; margin-bottom: 1.75rem; }
 .viewer { min-width: 0; }
-.fieldPreview { max-width: 768px; margin: 1rem 0; }
+.fieldPreview { margin: 1rem 0; }
+.marking { cursor: crosshair; }
+.markHelp { color: var(--muted); font-size: .85rem; line-height: 1.6; }
+.speed { display:flex; gap:.35rem; margin:.5rem 0; }
+.speed button { padding:.35rem .7rem; border-radius:4px; }
+.speed button[aria-pressed=true] { background:var(--green-pale); color:var(--green-dark); }
+.findings { margin:1rem 0; }
+.finding { padding:.8rem 0; border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap; gap:.5rem 1rem; align-items:baseline; font-size:.8rem; }
+.finding p { flex-basis:100%; margin:0; color:var(--muted); line-height:1.5; }
+.finding > span { color:var(--muted); }
+.workspace .autoSearch { display:flex; align-items:center; gap:.4rem; }
 .previewHeading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; margin-bottom: .8rem; font-size: .8rem; color: var(--muted); }
 .previewHeading > div { display: flex; flex-wrap: wrap; gap: .6rem; }
 .image { position: relative; width: 100%; aspect-ratio: 1; background: #0b1114; color: #d6e2e0; overflow: hidden; border-radius: 4px; }
@@ -82,3 +92,5 @@
 .historyRow > details { margin-left: auto; color: var(--muted); font-size: .72rem; }
 .historyRow summary { cursor: pointer; }
 .historyRow p { line-height: 1.5; }
+
+.markCursor { position:absolute; transform:translate(-50%,-50%); color:#e8b96b; font-size:25px; line-height:1; pointer-events:none; }

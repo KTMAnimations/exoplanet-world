@@ -293,3 +293,33 @@ def test_saved_candidate_does_not_displace_other_reviewers_after_lease_expires(t
     assert 'reviews' not in track['shared_review']
     with pytest.raises(ArchiveError,match='already assigned or reviewed'):
         m.review(owner,job,track['id'],'keep',observer_code='FIRST',reviewer_id=owner)
+
+
+def test_visual_review_reuses_completed_public_fields_without_claiming_new_science(tmp_path,monkeypatch):
+    m,owner,job,path,identity,submission=prepared(tmp_path)
+    work=read_json(path/'device'/identity/'packet.json');work['selection']={}
+    for i,row in enumerate(work['rows']):row.update(access_url=f'image{i}',mask_url=f'mask{i}')
+    atomic_json(path/'device'/identity/'packet.json',work);atomic_json(path/'device-work.json',work)
+    device.commit(m,path,identity,submission)
+    other,other_job,other_path=account(m)
+    with m.shared.transaction() as state:m.shared._field(state,{'date':'2024-03-05','ra':151.,'dec':3.})
+    monkeypatch.setattr(fields,'metadata',lambda *a:pytest.fail('Cached visual field queried the archive'))
+    m.action(other,other_job,'load',stream=True,discovery=True,visual=True);m._run(other_path)
+    record=m.get(other,other_job);packet=record['device_work']
+    assert packet['search']==work['search'] and packet['rows']==work['rows']
+    assert record['survey']['searched']==0 and read_json(other_path/'fields'/'0000'/'result.json')['tracks']
+    m.action(other,other_job,'next')
+    assert registry(m)['fields'][field_key(work['search'])]['complete']
+    assert other in registry(m)['fields'][field_key(work['search'])]['viewed_by']
+    third=account(m)
+    assert m.shared.allocate(third[2],lambda:None,reviews=False,visual=True)[0]==work['search']
+
+
+def test_shared_public_image_cache_uses_checksums_and_never_private_workspace_paths(tmp_path):
+    from app.rubin.storage import file_hash
+    m=AsteroidManager(root=tmp_path);m.thread=Mock();search={'date':'2024-03-04','ra':150.,'dec':3.}
+    source=m.shared.root/'fields'/'cached.fits.gz';source.parent.mkdir(parents=True);source.write_bytes(b'public image')
+    record={'archive_url':'public-archive','stored_path':str(source.relative_to(m.shared.root)),'stored_sha256':file_hash(source)}
+    atomic_json(m.shared.root/'fields'/field_key(search)/'result.json',{'source_files':[record]})
+    assert m.shared.cached_source(search,'public-archive')[0]==source
+    source.write_bytes(b'corrupted');assert m.shared.cached_source(search,'public-archive') is None

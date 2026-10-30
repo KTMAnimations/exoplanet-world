@@ -137,19 +137,17 @@ test('another active preview queues safely and Stop cancels without a worker or 
  assert.equal(h.states.at(-1).message,'Waiting for another image viewer…');assert.equal(h.workers.length,0);
  h.queue.dispose();await running;assert.equal(h.calls.filter(c=>c.path.endsWith('/result')).length,0);
 });
-test('history only previews cached packet images without claiming or saving scientific work',async()=>{
- const calls=[],states=[],previews=[];let worker;
- const packet={id:'past',rows:[{}],files:[],search:{date:'2024-03-04'},target:{kind:'survey',index:0}};
+test('history displays cached thumbnails without loading Python or claiming science',async()=>{
+ const calls=[],states=[],previews=[];
+ const packet={id:'past',rows:[{},{}],files:[],search:{date:'2024-03-04'},target:{kind:'survey',index:0}};
  const queue=new AsteroidPixels(s=>states.push(s),()=>{}, {
-  api:async(path,method)=>{calls.push({path,method});return path.endsWith('/packet')?packet:{id:'job',state:'ready'};},
-  claim:async()=>{throw Error('History claimed heavy science');},claimPreview:async()=>()=>{},bootstrap:async()=>'/worker.js',preview:p=>previews.push(p),
-  worker:()=>worker={postMessage(){},terminate(){this.stopped=true;}}
+  api:async(path,method)=>{calls.push({path,method});return path.endsWith('/packet')?packet:path.includes('/previews/')?{index:Number(path.split('/').at(-1)),png:'real-cache-response'}:{id:'job',state:'failed',message:'This field reservation expired'};},
+  claim:async()=>{throw Error('History claimed science');},claimPreview:async()=>{throw Error('History blocked on a lock');},bootstrap:async()=>{throw Error('History loaded Python');},preview:p=>previews.push(p),
+  worker:()=>{throw Error('History started a worker');}
  });
- const viewing=queue.view('job','past');await tick();
- worker.onmessage({data:{id:'past',event:'frame',frame:{index:0,png:'fixture'}}});worker.onmessage({data:{id:'past',event:'preview-ready'}});
- await viewing;queue.framesReady('past');await tick();
- assert.equal(previews.at(-1).historical,true);assert.equal(previews.at(-1).complete,true);
- assert.equal(worker.stopped,true);assert.ok(calls.every(c=>c.method==='GET'));assert.equal(states.at(-1).busy,false);
+ await queue.view('job','past');
+ assert.equal(previews.at(-1).historical,true);assert.equal(previews.at(-1).frames.length,2);
+ assert.ok(calls.every(c=>c.method==='GET'));assert.equal(states.at(-1).busy,false);assert.equal(states.at(-1).error,undefined);
 });
 
 const until = async condition => { for(let i=0;i<300;i++){ if(condition())return; await new Promise(r=>setTimeout(r,10)); } throw Error('Queue did not advance'); };
@@ -223,4 +221,12 @@ test('revising an active follow-up resumes continuous field processing',async()=
  assert.equal(h.workers[1].stopped,true);assert.equal(h.workers[2].input.mode,'preview');
  assert.equal(h.states.at(-1).running,true);assert.equal(h.calls.filter(c=>c.path.endsWith('/result')).length,1);
  h.queue.stop();await tick();
+});
+
+
+test('visual browsing loads only thumbnails and waits for human judgement',async()=>{
+ const calls=[];const h=harness(false,{bootstrap:async()=>{throw Error('Viewer loaded science');},api:async(path,method,body)=>{calls.push({path,method,body});return path.includes('/previews/')?{index:Number(path.split('/').at(-1)),png:'cached'}:{id:'job',state:'ready',device_work:{id:'packet',rows:[{},{}],search:{date:'2020-10-21'}}};}});
+ await h.queue.browse('job');assert.equal(h.workers.length,0);assert.equal(h.previews.at(-1).frames.length,2);
+ assert.equal(h.states.at(-1).busy,false);assert.ok(!calls.some(c=>/result|known|sources/.test(c.path)));
+ assert.equal(calls.filter(c=>c.body?.action==='load').length,1);
 });

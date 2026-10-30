@@ -119,7 +119,7 @@ class AsteroidManager:
     def _update(self, path, **values):
         atomic_json(path / "job.json", {**read_json(path / "job.json"), **values, "updated_at": now()})
 
-    def action(self, owner, job, action, reason=None, *, stream=False, discovery=False):
+    def action(self, owner, job, action, reason=None, *, stream=False, discovery=False, visual=False):
         with self.lock:
             record = self.get(owner, job)
             path = self.directory(owner, job)
@@ -127,7 +127,7 @@ class AsteroidManager:
                 self.shared.heartbeat(path)
             elif action == 'load':
                 from .device import request
-                request(self,path,stream=stream,discovery=discovery)
+                request(self,path,stream=stream,discovery=discovery,visual=visual)
             elif action in {'skip','next'}:
                 from .device import skip
                 skip(self,path,'Viewed without scientific analysis' if action=='next' else reason,viewed=action=='next')
@@ -512,6 +512,7 @@ class AsteroidManager:
         record = self.get(owner, job)
         path = self.directory(owner, job)
         if record.get('execution') == 'browser':
+            record['human_findings'] = [read_json(p) for p in sorted((path/'device').glob('*/findings/*.json'))]
             record['device_packets'] = [read_json(p) for p in sorted((path/'device').glob('*/packet.json'))]
             record['device_source_files'] = [read_json(p) for p in sorted((path/'device').glob('*/file-*.json'))]
             record['viewed_fields'] = [read_json(p) for p in sorted((path/'fields').glob('*/viewed.json'))]

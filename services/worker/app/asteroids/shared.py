@@ -233,7 +233,28 @@ class SharedQueue:
                 existing = {c['id'] for c in state['candidates'].values()
                             if any(o['job'] == self.identity(path) for o in c['origins'])}
 
-    def allocate(self, path, check, *, reviews=True):
+    def cached_packet(self, search):
+        with self.transaction() as state:
+            entry=state['fields'].get(field_key(search),{})
+            source=entry.get('source') if entry.get('complete') else None
+        if not source:return None
+        origin=(self.manager.root/source).resolve()
+        if not origin.is_relative_to(self.manager.root.resolve()):return None
+        for file in sorted((origin/'device').glob('*/packet.json'),reverse=True):
+            value=read_json(file)
+            if value['target']['kind']=='survey' and field_key(value['search'])==field_key(search):return value
+        return None
+
+    def cached_source(self, search, url):
+        result=read_json(self.root/'fields'/field_key(search)/'result.json',{})
+        for record in result.get('source_files',[]):
+            if record['archive_url']!=url:continue
+            source=self.root/record['stored_path']
+            if source.resolve().is_relative_to(self.root.resolve()) and not source.is_symlink() and source.is_file() and file_hash(source)==record['stored_sha256']:
+                return source,record
+        return None
+
+    def allocate(self, path, check, *, reviews=True, visual=False):
         self.bootstrap()
         # Make saved independent reviews available alongside contributed compute,
         # without letting an unclassified candidate replace the next field.
@@ -246,10 +267,10 @@ class SharedQueue:
                 with self.transaction() as state:
                     self._recover_commits(state)
                     if reviews and self._assign_review(state, path): return None
-                    available = [(key, f) for key, f in state['fields'].items() if not f.get('complete')
+                    available = [(key, f) for key, f in state['fields'].items() if (visual or not f.get('complete'))
                         and not self.alive(f.get('lease')) and f.get('retry_after', 0) <= time.time()
                         and path.parent.name not in f.get('viewed_by', [])]
-                    available.sort(key=lambda item: item[1]['attempts'])
+                    available.sort(key=lambda item: (0 if visual and item[1].get('complete') else 1,item[1]['attempts']))
                     if available:
                         key, entry = available[0]
                         lease = self.lease(path); entry.update(lease=lease, attempts=entry['attempts'] + 1)

@@ -85,6 +85,21 @@ async function analyzeField(progress) {
   python.globals.set('_checks',JSON.stringify(checks));
   return JSON.parse(python.runPython('finalize(_checks)'));
 }
+async function analyzeFlag(flag,progress) {
+  if(!scienceReady)scienceReady=bundle(`/browser/python.zip?sha256=${manifest.pythonSha256}`,manifest.pythonSha256,'/science');
+  const {packet,prefix}=current;let loaded=0;
+  await parallel(packet.files.map((_,i)=>i),async slot=>{await loadFile(slot);progress(`Loading analysis inputs ${++loaded} / ${packet.files.length}`);});
+  await scienceReady;
+  python.runPython('import importlib; importlib.invalidate_caches(); from app.asteroids.manual_pixels import analyze as analyze_flag');
+  python.globals.set('_packet',JSON.stringify(packet));python.globals.set('_flag',JSON.stringify(flag));
+  python.globals.set('_progress',message=>progress(message));
+  const result=JSON.parse(python.runPython("__import__('json').dumps(analyze_flag(_packet,_flag,'/field',_progress),allow_nan=False)"));
+  if(result.track){
+    progress('Checking known objects…');
+    await parallel(packet.rows,async(_,i)=>{try{await get(`${prefix}/known/${i}`);}catch{/* Server marks incomplete checks; never converts them to unmatched. */}});
+  }
+  return {packet_sha256:packet.sha256,method_sha256:flag.method_sha256,result};
+}
 self.onmessage = async ({data}) => {
   if(active)return;
   active=true;
@@ -109,7 +124,7 @@ self.onmessage = async ({data}) => {
         return;
       }
     }else if(!current||current.packet.id!==data.id){throw new Error('Reload the field before checking motion.');}
-    send({id:data.id,event:'result',submission:await analyzeField(progress)});
+    send({id:data.id,event:'result',submission:data.mode==='flag'?await analyzeFlag(data.flag,progress):await analyzeField(progress)});
   }catch(error){
     let evidence;
     try{evidence=JSON.parse(python.FS.readFile('/field/result/field-manifest.json',{encoding:'utf8'}));}catch{}

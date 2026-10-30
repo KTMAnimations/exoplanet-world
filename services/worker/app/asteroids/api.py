@@ -39,6 +39,7 @@ class Action(Strict):
     reason: str | None = Field(default=None,max_length=500)
     stream: bool = False
     discovery: bool = False
+    visual: bool = False
 
 
 class FollowupAction(Strict):
@@ -62,6 +63,23 @@ class Review(Strict):
     decision: Literal["keep", "artifact", "unsure", "unreviewed"]
     observer_code: str = Field(pattern=r"^[A-Z0-9]{1,10}$")
     reviewer_id: UUID
+
+
+class Mark(Strict):
+    index: int = Field(ge=0,le=7)
+    x: float = Field(ge=0,le=1)
+    y: float = Field(ge=0,le=1)
+
+
+class Flag(Review):
+    decision: Literal['keep','unsure','unreviewed']
+    marks: list[Mark] = Field(min_length=2,max_length=8)
+
+
+class FlagResult(Strict):
+    packet_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
+    method_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
+    result: dict
 
 
 def router(manager, authorize):
@@ -93,10 +111,32 @@ def router(manager, authorize):
         from .history import history as load_history
         return call(lambda: load_history(manager, str(owner)))
 
+    @api.get('/findings')
+    def findings(owner: UUID):
+        from .findings import listing
+        return {'items':call(lambda:listing(manager,str(owner)))}
+
+    @api.post('/jobs/{job}/device/{identity}/flags')
+    def flag(owner: UUID, job: UUID, identity: str, request: Flag):
+        from .findings import save
+        with manager.lock:
+            return call(lambda:save(manager,manager.directory(str(owner),str(job)),identity,[m.model_dump() for m in request.marks],request.decision,request.observer_code,str(request.reviewer_id)))
+
+    @api.post('/jobs/{job}/device/{identity}/flags/{flag}/result')
+    def flag_result(owner: UUID, job: UUID, identity: str, flag: str, request: FlagResult):
+        from .findings import complete
+        with manager.lock:
+            return call(lambda:complete(manager,manager.directory(str(owner),str(job)),identity,flag,request.model_dump()))
+
     @api.get('/jobs/{job}/device/{identity}/packet')
     def saved_packet(owner: UUID, job: UUID, identity: str):
         from .device import packet
         return call(lambda: packet(manager.directory(str(owner), str(job)), identity))
+
+    @api.get('/jobs/{job}/device/{identity}/previews/{index}')
+    def preview(owner: UUID, job: UUID, identity: str, index: int):
+        from .previews import frame
+        return call(lambda: frame(manager, manager.directory(str(owner),str(job)),identity,index))
 
     @api.post("/jobs")
     def create(owner: UUID, request: Create):
@@ -108,7 +148,7 @@ def router(manager, authorize):
 
     @api.post("/jobs/{job}")
     def action(owner: UUID, job: UUID, request: Action):
-        return call(lambda: manager.action(str(owner), str(job), request.action,request.reason,stream=request.stream,discovery=request.discovery))
+        return call(lambda: manager.action(str(owner), str(job), request.action,request.reason,stream=request.stream,discovery=request.discovery,visual=request.visual))
 
     @api.delete("/jobs/{job}")
     def delete(owner: UUID, job: UUID):

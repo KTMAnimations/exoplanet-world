@@ -18,15 +18,19 @@ def preview(encoded, index, root):
     These are unchecked field images, not measured or catalog-cleared objects.
     Native arrays are retained unchanged for the optional scientific pipeline.
     """
+    work=json.loads(encoded)
+    slot,source=next((i,f) for i,f in enumerate(work['files']) if f['row']==index and f['kind']=='image')
+    return json.dumps(render_preview(work,index,Path(root)/f'input-{slot}.fits.gz',source))
+
+
+def render_preview(work, index, path, source):
     import numpy as np
     from astropy.time import Time
     from astropy.wcs import WCS
     from astropy.wcs.utils import pixel_to_skycoord,skycoord_to_pixel
     from scipy.ndimage import map_coordinates
     from PIL import Image
-    work=json.loads(encoded); row=work['rows'][index]
-    slot,source=next((i,f) for i,f in enumerate(work['files']) if f['row']==index and f['kind']=='image')
-    path=Path(root)/f'input-{slot}.fits.gz'
+    row=work['rows'][index]
     if file_hash(path)!=source['stored_sha256']: raise ArchiveError('Source image checksum mismatch')
     data,header,wcs=fields.read_image(path)
     if (str(header.get('INSTRUME','')).lower()!='decam' or str(header.get('WCSCAL','')).lower()!='successful'
@@ -45,8 +49,8 @@ def preview(encoded, index, root):
     if hi<=lo: raise ArchiveError('The image has no usable intensity range')
     scaled=np.nan_to_num(np.clip((display-lo)/(hi-lo),0,1),nan=0)
     output=io.BytesIO();Image.fromarray(np.uint8(np.flipud(scaled)*255)).save(output,format='PNG')
-    return json.dumps({'index':index,'date_utc':row['date_obs'],'width':width,'scale_arcsec_pixel':scale,
-                       'png':base64.b64encode(output.getvalue()).decode(),'source_sha256':source['receipt']['sha256']})
+    return {'index':index,'date_utc':row['date_obs'],'width':width,'scale_arcsec_pixel':scale,
+            'png':base64.b64encode(output.getvalue()).decode(),'source_sha256':source['receipt']['sha256']}
 
 
 def analyze(encoded, root, progress=lambda message:None):
@@ -84,3 +88,18 @@ def finalize(encoded):
             directory=_root/'result'/t['id']; manifest=read_json(directory/'images.json')
             images[t['id']]={'manifest':manifest,'frames':[base64.b64encode((directory/f'frame-{i}.png').read_bytes()).decode() for i in range(len(manifest['frames']))]}
     return json.dumps({'packet_sha256':_work['sha256'],'result':result,'images':images},allow_nan=False)
+
+
+def sky_marks(work, marks):
+    from astropy.time import Time
+    from astropy.wcs import WCS
+    from astropy.wcs.utils import pixel_to_skycoord
+    wcs=WCS(naxis=2);wcs.wcs.crpix=[384.5,384.5];wcs.wcs.cdelt=[-360/768/3600,360/768/3600]
+    wcs.wcs.crval=[work['search']['ra'],work['search']['dec']];wcs.wcs.ctype=['RA---TAN','DEC--TAN']
+    output=[]
+    for mark in marks:
+        point=pixel_to_skycoord(mark['x']*768-.5,(1-mark['y'])*768-.5,wcs).icrs
+        row=work['rows'][mark['index']]
+        output.append({'exposure':row['obs_id'],'ra':float(point.ra.deg),'dec':float(point.dec.deg),
+                       'mjd_utc':float(Time(row['date_obs'],scale='utc').mjd)+float(row['exptime'])/172800})
+    return output

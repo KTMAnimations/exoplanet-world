@@ -25,12 +25,12 @@ export function AsteroidHistory({ busy, onReview, onField }: { busy: boolean; on
     <summary>History</summary>
     {loading ? <p role="status">Loading…</p> : error ? <p role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button></p> : history && <>
       {history.reviews.length > 0 && <section aria-label="Classification history"><h2>Classifications</h2>{history.reviews.map(entry => <div className={styles.historyRow} key={`${entry.job_id}:${entry.track_id}`}>
-        <button className="text-button" disabled={busy} onClick={() => onReview(entry)} aria-label={`Open classification ${entry.track_id}`}>{entry.date} · {labels[entry.review.decision]}</button>
+        <button className="text-button" disabled={busy} onClick={event => { onReview(entry); const details=event.currentTarget.closest("details"); if(details)details.open=false; }} aria-label={`Open classification ${entry.track_id}`}>{entry.date} · {labels[entry.review.decision]}</button>
         <span>{entry.review.observer_code}</span>
         {!!entry.review.history?.length && <details><summary>Changes</summary>{[...entry.review.history, entry.review].map((review, index) => <p key={index}>{labels[review.decision]} · {review.observer_code ?? "Unattributed"} · {review.updated_at.replace("T", " ").replace("Z", " UTC")}</p>)}</details>}
       </div>)}</section>}
       {history.fields.length > 0 && <section aria-label="Field history"><h2>Fields</h2>{history.fields.map(entry => <div className={styles.historyRow} key={`${entry.job_id}:${entry.index}`}>
-        <button className="text-button" disabled={busy || !entry.packet_id} onClick={() => onField(entry)} title={entry.packet_id ? "Open saved images" : "Images were not retained"}>{entry.search.date} · {entry.search.ra.toFixed(3)}°, {entry.search.dec.toFixed(3)}°</button>
+        <button className="text-button" disabled={busy || !entry.packet_id} onClick={event => { onField(entry); const details=event.currentTarget.closest("details"); if(details)details.open=false; }} title={entry.packet_id ? "Open saved images" : "Images were not retained"}>{entry.search.date} · {entry.search.ra.toFixed(3)}°, {entry.search.dec.toFixed(3)}°</button>
         <span>{entry.status}{!entry.packet_id ? " · Images unavailable" : ""}</span>
       </div>)}</section>}
       {!history.reviews.length && !history.fields.length && <p>No history yet.</p>}

@@ -63,6 +63,7 @@ async def main():
    }
   """)
   await page.goto(a.base_url+'/asteroids',wait_until='domcontentloaded')
+  await page.get_by_role('checkbox',name='Auto search').check()
   await page.get_by_role('button',name='Load images',exact=True).click()
   await page.get_by_role('region',name='Archive field preview').locator('img:visible').first.wait_for()
   started=time.monotonic()

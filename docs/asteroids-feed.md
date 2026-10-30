@@ -5,7 +5,8 @@ ordinary public DECam exposure metadata in NOIRLab's archive. This replaces the
 old default of one manually chosen six-arcminute field. These are archival images,
 not necessarily recently taken or previously unexamined. Only a moving track with
 complete, unmatched SkyBoT checks at every measured epoch enters review. Known,
-ambiguous and unchecked tracks remain in exported evidence, outside the queue.
+ambiguous and unchecked tracks remain in evidence and human findings, outside the
+unmatched-candidate queue.
 Nothing is submitted automatically to MPC or AAVSO.
 
 ## Shared allocation and review
@@ -18,8 +19,9 @@ restarts. Existing completed evidence and attributed reviews are indexed without
 deleting or rewriting the original account records. Scientific code changes
 produce a new field identity, so obsolete computations are not silently reused.
 
-Load first offers saved candidates needing review, then an available field from
-the shared plan. Completed fields are not recomputed for another account. A
+Auto search first offers saved candidates needing review, then an available field
+from the shared plan. Completed fields are not recomputed for another account.
+Visual review can reopen these fields using cached display images. A
 skipped preview is available to another account and is never a negative result.
 Unavailable fields have a one-hour retry delay. Unattempted fields retain the
 planner's scientific ordering; interrupted fields return behind fresh work.
@@ -53,43 +55,61 @@ requires at least four same-filter visits within two hours, and ranks repeated
 pointings by opposition geometry and ecliptic latitude. It selects detector centers
 from science-image footprints. No asteroid detection list supplies targets.
 Independent inventory cursors prevent an older VR observation from skipping years
-of ordinary exposures. A plan contains up to 72 fields. **Load images** retrieves a bounded sequence and
-starts a WCS-aligned, 768-pixel field preview on the device. Images arrive two at
-a time and autoplay as they become available. The viewer needs neither masks,
-source detection nor catalog queries. The server publishes metadata before
-downloading the sequence, then retrieves requested science files lazily.
+of ordinary exposures. A plan contains up to 72 fields.
 
-After preparing the preview frames, detection automatically loads
-quality masks and the source detector on this device. It applies
-the unchanged WCS/mask, stationary-star, motion and catalog gates before exposing
-a candidate for classification. Catalog requests run with concurrency two. The
-raw viewer is labeled **Field preview**; it may contain known objects or artifacts.
-It is not a new-object classification. **Skip field** records a viewed, unanalysed
-field separately from successful searches and unavailable fields. No negative
-detection or completeness claim is inferred from skipping the analysis. Skipping
-cancels any unfinished local detection and releases the field immediately to the
-site-wide pool for another account; the skipping account will not receive it again.
-Late results from the released reservation cannot be saved.
+**Load images** defaults to visual review. The allocator prefers retained public
+fields that this observer has not viewed, then unprocessed archive fields. A
+completed computer search is eligible for human inspection: its rejection gates
+must not hide a possible human finding. Concurrent field reservations and Skip's
+per-observer exclusions still apply. Cached metadata and checksum-verified public
+source files are reused across accounts without sharing account data.
 
-Load starts a continuous, serial search. Each completed field is saved before
-requesting another; empty fields and newly found candidates both advance. A separate
-**Candidates** view retains images and measurements for later human classification,
-and can be opened while the next field is processed. Discovery allocation bypasses
-the human-review queue, so awaiting labels cannot stall contributed compute. Up to
-three pending saved reviews from the shared pool are also supplied alongside each
-allocation, preserving independent review without replacing the next field. Closing
-the tab or pressing Stop ends the run; the device must remain awake. While running,
-the visible tab requests a screen wake lock when supported, releases it on Stop,
-and reacquires it on returning to the tab if the browser permits. The queue waits
-when all fields are reserved and resumes when capacity is available. Foreground
-observations pause the local detector; the search resumes afterward. Actual errors
-and existing storage limits stop with their real message, never a negative result.
-Saved candidate images stay visible after reservation expiry, while submitting a
-late review must still claim an available independent-review slot. No pixel
-analysis starts just by opening the tab. Loading another field advances the saved
-plan or requests older exposure metadata. A closed or locked workspace terminates local computation. A prepared
-field can be retried from checksum-verified cached source bytes. Unavailable fields and unresolved catalog
-checks are counted explicitly, rather than presented as searched blank sky.
+The viewer requests WCS-aligned 768-pixel grayscale thumbnails, three at a time.
+The server renders and caches these presentation images from retained calibrated
+pixels. No browser Python runtime, quality masks, source detector or catalog query
+is needed to see and blink them. Cold external archive downloads can still delay
+a field; cached-field latency is not a cold-download guarantee. Both field and
+candidate viewers have **Fast** (180 ms) and **Slow** (650 ms) modes, pause, keyboard
+stepping and inversion. Retained measured positions are shown even when catalog
+identification is ambiguous, with that uncertainty explicitly labeled.
+
+**Yes** or **Unsure** pauses the field and asks the observer to mark the object in
+two frames. **Send for analysis** persists those marks, the decision and the
+session's observer code before doing any computation. **My findings** links each
+flag to its images and outcome, survives reloads, and preserves Undo history.
+Historical fields remain flaggable after their allocation lease expires. A flag
+with one matching retained track reuses its astrometry where possible; catalog
+ambiguity remains ambiguity, never evidence of novelty. New human-guided
+measurements run locally in a separate browser queue, while image browsing remains
+available. The clicks seed measurements; they are not themselves astrometry.
+
+The human-guided path uses the existing masks, registration and motion-consistency
+gates, requires four measured exposures and signal-to-noise of at least seven,
+and records failed exposures. Its aperture centroid and the existing 0.3-arcsecond
+uncertainty floor need broader empirical calibration; a successful example is not
+an accuracy/completeness benchmark. Inadequate signal or inconsistent motion leaves
+a saved **Needs further review** flag, never a negative classification. The server
+repeats catalog comparison and validates source, timestamps, bounds and images.
+Unmatched accepted measurements can enter independent review and the local orbit
+workflow; known, ambiguous and unchecked results stay explicitly distinct. A flag
+does not complete the entire field, and nothing is automatically submitted to MPC.
+
+**Skip** records a viewed field and returns it to the site-wide pool for another
+account. It does not assert that the field contains no asteroid. The skipping
+account will not receive that field again through allocation, but can reopen it
+through History. All saved flags remain available.
+
+**Auto search** is an explicit, initially disabled option for AFK contribution.
+It retains the continuous local pipeline: empty results and new candidates both
+advance, candidates remain saved, and review does not block subsequent fields.
+This mode allocates unprocessed science fields rather than repeatedly inspecting
+cached ones. Up to three independent reviews can be supplied alongside compute.
+Stop, locking or closing the workspace ends the run. A visible running tab requests
+a supported screen wake lock, but the device still must remain awake. Foreground
+observations take priority. Actual errors and storage limits retain evidence and
+stop with their real message. Failed catalog checks are never interpreted as blank
+sky. Saved candidates remain visible after lease expiry; late shared reviews still
+must claim an available independent-review slot.
 
 The source loader pairs each standard numbered reduction with its exact detector
 mask, supports CP's two-component version names (including V4.10), and keeps code-8
@@ -98,10 +118,10 @@ exact WCS and mask coverage checks remain mandatory. The selected two-hour windo
 is saved with each field. Source URLs, original-byte checksums, selection receipts,
 calibration exclusions, failed exposures and algorithm hashes remain exportable.
 
-The server prepares archive metadata and compressed source bytes, proxies public
+The server prepares archive metadata, compressed source bytes and cached display thumbnails, proxies public
 catalog queries, validates result shape/source versions/times/bounds, and saves
 evidence and reviews. It independently repeats the inexpensive catalog comparison;
-it does not repeat pixel detection, registration, linking, rendering or orbit fits.
+it does not repeat source detection, scientific registration checks, motion linking or orbit fits. Display-only WCS resampling is separate from those checks.
 Lazy source files retain individual checksummed receipts alongside the immutable
 metadata packet. Older open tabs retain the complete-packet protocol.
 Client measurements are explicitly marked as device-computed and not independently
@@ -114,8 +134,8 @@ browser preloads every candidate frame before autoplay and enables decisions, th
 advances after a successful attributed save. Back and Undo preserve review history.
 The page opens directly to image controls and selects the default survey queue.
 A compact History control lists previous fields and attributed classifications.
-Saved field images reopen without advancing the queue, downloading missing source
-bytes or running detection. Classification history reopens the actual candidate
+Saved field images reopen without advancing the queue or running detection.
+Missing display thumbnails can be rendered from retained or retrieved public sources. Classification history reopens the actual candidate
 with its position circle enabled and supports revision and Undo. Circles mark
 measured candidates; unanalysed field previews do not invent target positions.
 The contention/history browser regression is
@@ -131,14 +151,13 @@ searches have an action, not a 0/0 viewer.
 FITS cutouts remain losslessly compressed and checksum verified; small PNGs serve
 the UI. Restart checkpoints avoid downloading or counting a completed field twice.
 The browser reuses the pinned NumPy/SciPy/Astropy runtime already shipped for
-photometry. The Photutils-containing bundle is deferred until preview preparation and device availability. Public source images use a checksum-verified device cache capped at 32 files /
+photometry. The Photutils-containing bundle is deferred until scientific analysis is requested and the device is available. Public source images use a checksum-verified device cache capped at 32 files /
 160 MiB, so retries can reuse downloaded FITS. Input transfer is capped at 160 MiB per field;
 a single computation runs at a time and yields to foreground observation work.
-Image previews have a separate browser-wide slot, so an active observation or
-background scientific calculation cannot block the first images. At most one
-preview is prepared at a time. Automatic detection waits for the heavy-science
-slot and yields to foreground observations. The preview releases its slot after
-loading; its full-resolution source pixels remain in that worker for detection.
+Manual and historical browsing request server-cached thumbnails without any
+browser compute slot. Auto search retains a separate browser preview slot; its
+full-resolution source pixels remain in that worker for detection. Automatic
+detection waits for the heavy-science slot and yields to foreground observations.
 Continuous processing does not wait for animation frames or visible image callbacks,
 so viewing candidates or leaving the tab in the background does not gate the queue.
 Closing the workspace releases those pixels.
@@ -151,8 +170,9 @@ change.
 
 ## Yes and orbit estimates
 
-Yes saves the authenticated account's AAVSO observer code and requests adjacent-night
-pixel searches on that device. Archive retrieval remains on the server; each night's
+An accepted unmatched measured track saves the authenticated account's AAVSO observer
+code and requests adjacent-night pixel searches on that device. A human Yes flag
+first needs usable astrometry and complete catalog checks. Archive retrieval remains on the server; each night's
 image analysis runs locally. Missing coverage is recorded, never scored as a blank
 negative field. Separate tracklet hypotheses are evaluated on the device using the
 corrected Gauss solver. Four night groups, a unique successful association and a
@@ -200,3 +220,11 @@ private candidate control open while the second field runs, and verifies zero
 automatic votes, persisted results and Stop/wake-lock release. It uses the same
 isolated fixture preparation as the contention/history regression. No test
 classifications or candidate controls enter production data.
+
+Human-review regression: `scripts/prepare-asteroid-human-fixture.py` and
+`scripts/test-asteroid-human-browser.py` exercise the reported 2020-10-21 field
+using an isolated copy of public DECam evidence. They check image-only startup,
+blink speeds, marking an expired field, observer attribution, saved-astrometry
+reuse, reload/Undo, and real browser-guided astrometry while images remain usable.
+All account APIs are intercepted even when validating the production frontend.
+The production user's classifications are never changed by these tests.
