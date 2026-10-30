@@ -65,6 +65,24 @@ class LiverpoolSubmissionTests(unittest.TestCase):
                     with self.assertRaises(SubmissionError):
                         validate_report(self.metadata, report)
 
+    def test_current_rise_keeps_its_exact_custom_response_through_submission(self):
+        fixtures = Path(__file__).resolve().parents[2] / "worker/tests/fixtures"
+        header = json.loads((fixtures / "rise-2025-header.json").read_text())["header"]
+        setup = {**_profiles.metadata(header), "latitude": 28.7624, "longitude": -17.8792, "elevation": 2363}
+        self.assertEqual(setup_from_metadata(setup)["filters"], "V+R")
+        self.assertEqual(setup["liverpool"]["FILTER1"], "og515+kg5")
+        with tempfile.TemporaryDirectory() as temporary:
+            report = Path(temporary) / "AAVSO.txt"
+            for code, bounds, accepted in [("N/A", [515.158, 700.690], True),
+                                           ("N/A", [514.979, 691.048], False), ("V", [515.158, 700.690], False)]:
+                report.write_text("#FILTER-XC=" + json.dumps({"name": code, "desc": "Custom",
+                    "fwhm": [{"value": value, "units": "nm"} for value in bounds]}))
+                if accepted:
+                    validate_report(setup, report)
+                else:
+                    with self.assertRaises(SubmissionError):
+                        validate_report(setup, report)
+
     def test_sdss_z_report_and_equipment_use_the_verified_instrument_response(self):
         setup = copy.deepcopy(self.metadata)
         setup["liverpool"]["FILTER1"] = "SDSS-Z"

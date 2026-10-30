@@ -127,6 +127,9 @@ class LcoFilterAuditTests(unittest.TestCase):
                      "user_input": lambda *args, **kwargs: self.fail("Unexpected native filter prompt")}
         exec(compile(helpers, str(source), "exec"), namespace)
         profiles = [filter_profile(header(code)) for code in EXPECTED]
+        from app.liverpool_metadata import filter_profile as liverpool_filter_profile
+        for name in ("rise-2013-header.json", "rise-2021-published-header.json", "rise-2025-header.json"):
+            profiles.append(liverpool_filter_profile(json.loads((Path(__file__).with_name("fixtures") / name).read_text())["header"]))
         for camera, code in (("ep04", "g_narrow"), ("ep02", "Na_D"), ("ep03", "i_narrow"), ("ep05", "z_narrow")):
             profiles.append(filter_profile({"ORIGIN": "LCOGT", "SITEID": "ogg", "TELID": "2m0a", "INSTRUME": camera, "FILTER": code}))
         choices = [(profile["name"], *profile["bounds_nm"]) for profile in profiles]

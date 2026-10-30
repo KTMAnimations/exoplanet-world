@@ -65,6 +65,11 @@ class LiverpoolIndexTests(unittest.TestCase):
         self.assertNotIn("scratch", json.dumps(run))
         self.assertIsNone(public_run({**self.run, "frames": 9}))
         self.assertIsNone(public_run({**run, "filter": "clear,sdss-z", "import_error": "Old filter warning"})["import_error"])
+        current_rise = {**run, "camera": "RISE", "filter": "og515+kg5", "night": "2025-08-18",
+                        "query": {**SEARCH, "night": "2025-08-18", "instrument": "RISE"},
+                        "import_error": "RISE filter documentation conflicts with its FITS label."}
+        self.assertIsNone(public_run(current_rise)["import_error"])
+        self.assertIsNotNone(public_run({**current_rise, "filter": "IR720"})["import_error"])
 
     def test_partial_host_window_splits_depth_first_and_verifies_nights_before_display(self):
         self.window()
