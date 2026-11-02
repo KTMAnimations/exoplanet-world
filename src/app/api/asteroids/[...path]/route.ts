@@ -11,7 +11,7 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
     const user = await requireDiscovery("Asteroids");
     const endpoint = (await context.params).path.join("/");
     const allowed = request.method === "GET"
-      ? new RegExp(`^(catalog|history|findings|runs|reports|reports/batches/[a-f0-9]{12}/ades|objects(/(known|track|flag)-[A-Za-z0-9_.-]{1,60})?|jobs|jobs/${uuid}(/export|/tracks/${track}/frames/[0-9]{1,2}|/device/${track}/(packet|preliminary|(files|sources|known)/[0-9]{1,2}|previews/[0-9]{1,2}(/pixels)?))?)$`)
+      ? new RegExp(`^(catalog|history|findings|runs|reports|reports/batches/[a-f0-9]{12}/ades|objects(/(known|track|flag)-[A-Za-z0-9_.-]{1,60})?|jobs|jobs/${uuid}(/export|/tracks/${track}/frames/[0-9]{1,2}|/device/${track}/(packet|preliminary|targets|(files|sources|known)/[0-9]{1,2}|previews/[0-9]{1,2}(/pixels)?))?)$`)
       : request.method === "POST" ? new RegExp(`^(measurer|reports/(approve|check|batches(/[a-f0-9]{12})?)|runs/[a-f0-9]{32}/open|jobs(/${uuid}(/tracks/${track}/(review|images|followup)|/device/${track}/(run|preliminary(/result)?|result|failure|flags(/${track}/result)?))?)?)$`)
         : new RegExp(`^jobs/${uuid}$`);
     if (!allowed.test(endpoint)) return new Response("Not found.", { status: 404 });
@@ -23,7 +23,7 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
       }
       // Identity comes only from the authenticated session, never from the browser.
       body = endpoint === "measurer" ? { name: body?.name, consent: body?.consent, observer_code: code }
-        : { decision: body?.decision, ...(endpoint.endsWith('/flags') ? { marks: body?.marks, excluded_frames: body?.excluded_frames, reanalyze: body?.reanalyze } : {}), observer_code: code, reviewer_id: user.id };
+        : { decision: body?.decision, ...(endpoint.endsWith('/flags') ? { marks: body?.marks, excluded_frames: body?.excluded_frames, reanalyze: body?.reanalyze, target: body?.target } : {}), observer_code: code, reviewer_id: user.id };
     }
     const origin = (process.env.EXOPLANET_WORLD_WORKER_URL ?? process.env.EXORELAY_WORKER_URL ?? "http://127.0.0.1:8001").replace(/\/$/, "");
     const response = await fetch(`${origin}/asteroids/${encodeURIComponent(user.id)}/${endpoint}`, {
