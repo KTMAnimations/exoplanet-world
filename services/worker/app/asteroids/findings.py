@@ -7,7 +7,7 @@ from pathlib import Path
 from astropy.time import Time
 from PIL import Image
 from .archive import ArchiveError
-from . import device, identification
+from . import calibration, device, identification
 from ..rubin.storage import atomic_json, read_json, digest, now, file_hash
 
 SAME_MARK = .012  # Fraction of the 6-arcminute preview, about 4″.
@@ -78,7 +78,9 @@ def present(path,flag):
     track=(flag.get('result') or {}).get('track')
     if not track:return flag
     from .previews import measured_positions
-    return {**flag,'result':{**flag['result'],'track':identification.resolve(track)},'measured_marks':measured_positions(device.packet(path,flag['packet_id']),track['observations'])}
+    work=device.packet(path,flag['packet_id'])
+    shown=calibration.calibrate(path,work,identification.resolve(track))
+    return {**flag,'result':{**flag['result'],'track':shown},'measured_marks':measured_positions(work,track['observations'])}
 
 
 def listing(manager, owner):

@@ -24,7 +24,9 @@ export function AsteroidEvidence({ finding, preview, onFrame, onChange, onUndo, 
   const observations = track?.observations ?? [];
   const check = track?.known_object_check;
   const identities = check?.identities ?? [];
-  const csv = ["exposure,utc,mjd_utc,ra_deg,dec_deg,uncertainty_arcsec,snr", ...observations.map(o => [o.exposure, o.date_utc, o.mjd_utc, o.ra, o.dec, o.uncertainty_arcsec ?? "", o.snr ?? ""].join(","))].join("\n");
+  const calibration = track?.calibration;
+  const magnitudes = observations.flatMap(o => o.mag != null ? [o.mag] : []);
+  const csv = ["exposure,utc,mjd_utc,ra_deg,dec_deg,uncertainty_arcsec,snr,mag,mag_uncertainty,band,astrometric_catalog,photometric_catalog", ...observations.map(o => [o.exposure, o.date_utc, o.mjd_utc, o.ra, o.dec, o.uncertainty_arcsec ?? "", o.snr ?? "", o.mag?.toFixed(3) ?? "", o.mag_uncertainty?.toFixed(3) ?? "", o.band ?? "", calibration?.astrometric_catalog?.join(" ") ?? "", calibration?.photometric_catalog?.join(" ") ?? ""].join(","))].join("\n");
   return <section className={styles.evidence} aria-label="Object results">
     <div className={styles.runHeading}><h2>{findingStatus(finding)}</h2><span>{finding.observer_code} · {finding.updated_at.slice(0, 16).replace("T", " ")} UTC</span></div>
     {(track?.catalog_status === "ambiguous" || track?.catalog_status === "catalog_match") && <p>{check?.summary}</p>}
@@ -37,13 +39,16 @@ export function AsteroidEvidence({ finding, preview, onFrame, onChange, onUndo, 
         <div><dt>Motion</dt><dd>{number(track.rate_arcsec_hour)} ″/hour</dd></div>
         <div><dt>Fit residual (RMS)</dt><dd>{number(track.rms_arcsec, 3)} ″</dd></div>
         <div><dt>Time span</dt><dd>{number(track.span_minutes)} min</dd></div>
+        <div><dt>Magnitude (median)</dt><dd>{magnitudes.length ? `${number([...magnitudes].sort((a, b) => a - b)[Math.floor(magnitudes.length / 2)])} ${calibration?.bands?.join(", ") ?? ""}` : "—"}</dd></div>
+        <div><dt>Reference catalogs</dt><dd>{calibration?.astrometric_catalog || calibration?.photometric_catalog ? `${calibration.astrometric_catalog?.join(", ") ?? "—"} positions · ${calibration.photometric_catalog?.join(", ") ?? "—"} photometry` : "—"}</dd></div>
       </dl>
       {!!identities.length && <><h3>{track.catalog_status === "catalog_match" ? "Catalog check" : "Possible catalog matches"}</h3><div className={styles.runTable}><table><thead><tr><th>Object</th><th>Exposures</th><th>Largest separation</th><th>Largest catalog uncertainty</th><th>Result</th></tr></thead><tbody>{identities.map(item => <tr key={item.id}><td>{item.name}</td><td>{item.exposures} / {observations.length}</td><td>{number(item.max_separation_arcsec)} ″</td><td>{number(item.max_uncertainty_arcsec)} ″</td><td>{catalogResult[item.result]}</td></tr>)}</tbody></table></div></>}
       <h3>Measured positions</h3>
-      <div className={styles.runTable}><table><thead><tr><th>Frame</th><th>UTC midpoint</th><th>RA (°)</th><th>Dec (°)</th><th>Uncertainty (″)</th><th>S/N</th></tr></thead><tbody>{observations.map(o => {
+      <div className={styles.runTable}><table><thead><tr><th>Frame</th><th>UTC midpoint</th><th>RA (°)</th><th>Dec (°)</th><th>Uncertainty (″)</th><th>S/N</th><th>Mag</th></tr></thead><tbody>{observations.map(o => {
         const index = preview.rows?.findIndex(r => r.obs_id === o.exposure) ?? -1;
-        return <tr key={o.exposure}><td>{index >= 0 ? <button className="text-button" onClick={() => onFrame(index)}>{index + 1}</button> : o.exposure}</td><td>{o.date_utc.replace("T", " ").replace("Z", "")}</td><td>{number(o.ra, 7)}</td><td>{number(o.dec, 7)}</td><td>{number(o.uncertainty_arcsec, 3)}</td><td>{number(o.snr, 1)}</td></tr>;
+        return <tr key={o.exposure}><td>{index >= 0 ? <button className="text-button" onClick={() => onFrame(index)}>{index + 1}</button> : o.exposure}</td><td>{o.date_utc.replace("T", " ").replace("Z", "")}</td><td>{number(o.ra, 7)}</td><td>{number(o.dec, 7)}</td><td>{number(o.uncertainty_arcsec, 3)}</td><td>{number(o.snr, 1)}</td><td>{o.mag != null ? `${number(o.mag)} ± ${number(o.mag_uncertainty ?? undefined)} ${o.band ?? ""}` : "—"}</td></tr>;
       })}</tbody></table></div>
+      {!!magnitudes.length && <p>Aperture magnitudes on each image&apos;s {calibration?.photometric_catalog?.join(", ") ?? "archive"} zero point, without aperture correction.</p>}
       {track.catalog_status !== "catalog_match" && <p>{track.catalog_status !== "unmatched" ? "Orbit fitting waits for an unmatched candidate accepted as Yes." : finding.decision !== "keep" ? "Accept this object as Yes to request an orbit fit." : "Orbit fit status appears below when available."}</p>}
     </>}
     {!!finding.result?.failed_exposures?.length && <><h3>Unmeasured frames</h3>{finding.result.failed_exposures.map(f => <p key={f.exposure}>{f.exposure}: {f.reason}</p>)}</>}

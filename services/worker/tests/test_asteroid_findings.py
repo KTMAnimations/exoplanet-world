@@ -110,7 +110,8 @@ def test_exclusions_archive_results_revoke_old_vote_and_reject_stale_or_excluded
     assert read_json(path/'reviews.json')[old_track]['decision']=='unreviewed'
     assert not m.get(owner,job)['result']['tracks']
     saved=read_json(path/'device'/identity/'findings'/flag['id']/'analyses'/'0.json')
-    assert saved['result']['track']['observations']==measured['result']['track']['observations']
+    derived={'mag','mag_uncertainty','band'}
+    assert saved['result']['track']['observations']==[{k:v for k,v in o.items() if k not in derived} for o in measured['result']['track']['observations']]
     with pytest.raises(ArchiveError,match='selection changed'):findings.complete(m,path,identity,flag['id'],payload)
     with pytest.raises(ArchiveError,match='Invalid measured position'):findings.complete(m,path,identity,flag['id'],{**payload,'analysis_revision':1})
     with pytest.raises(ArchiveError,match='four'):findings.save(m,path,identity,marks(),'keep','FIRST',owner,[1,2],True)
@@ -135,3 +136,18 @@ def test_later_measurement_of_the_same_object_is_labelled_not_rewritten():
     undone={**twin,'id':'d','decision':'unreviewed'}
     findings.mark_duplicates([other,twin,first,undone])
     assert twin['duplicate_of']=='a' and not any('duplicate_of' in f for f in (first,other,undone))
+
+
+def test_saved_measurements_show_each_images_catalogs_and_magnitude(tmp_path):
+    from astropy.io import fits
+    from app.asteroids import calibration
+    work={'id':'p','rows':[{'obs_id':'e0'},{'obs_id':'e1'}],'files':[{'row':0,'kind':'image','stored_path':'a.fits.gz','stored_sha256':'a'},
+          {'row':1,'kind':'image','stored_path':'missing.fits.gz','stored_sha256':'b'}]}
+    header=fits.Header({'ASTRMREF':'Gaia-2','PHOTREF':'PS1','MAGZERO':31.347,'BAND':'VR'})
+    fits.PrimaryHDU(np.zeros((2,2)),header=header).writeto(tmp_path/'a.fits.gz')
+    track={'observations':[{'exposure':'e0','flux':1000.,'snr':50.},{'exposure':'e1','flux':1000.,'snr':50.}]}
+    shown=calibration.calibrate(tmp_path,work,track)
+    first,missing=shown['observations']
+    assert first['mag']==pytest.approx(31.347-7.5) and first['mag_uncertainty']==pytest.approx(.0217,abs=1e-4) and first['band']=='VR'
+    assert missing['mag'] is None and missing['band'] is None and 'mag' not in track['observations'][0]
+    assert shown['calibration']=={'astrometric_catalog':['Gaia DR2'],'photometric_catalog':['Pan-STARRS1'],'bands':['VR'],'images':1}

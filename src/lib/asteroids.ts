@@ -5,7 +5,7 @@ export type AsteroidFinding = { id: string; job_id: string; packet_id: string; s
   marks: AsteroidMark[]; measured_marks?: AsteroidMark[]; duplicate_of?: string; excluded_frames?: number[]; analysis_revision?: number; created_at?: string; decision: AsteroidDecision; observer_code: string; reviewer_id: string; updated_at: string;
   state: "pending" | "ready" | "needs_review" | "failed"; method_sha256: string; track_id?: string;
   result?: { track?: AsteroidTrack | null; reason?: string; source?: string; failed_exposures?: {exposure:string;reason:string}[]; excluded_exposures?: string[]; validation?: string } };
-export type AsteroidObservation = { id: string; exposure: string; ra: number; dec: number; mjd_utc: number; uncertainty_arcsec?: number; snr?:number; flux?:number; date_utc: string; exptime: number; catalog_id: string; expname: string };
+export type AsteroidObservation = { id: string; exposure: string; ra: number; dec: number; mjd_utc: number; uncertainty_arcsec?: number; snr?:number; flux?:number; mag?:number|null; mag_uncertainty?:number|null; band?:string|null; date_utc: string; exptime: number; catalog_id: string; expname: string };
 export type AsteroidImages = {
   state: "not_loaded" | "queued" | "loading" | "ready" | "unavailable";
   message?: string;
@@ -18,6 +18,7 @@ export type AsteroidTrack = {
   rate_arcsec_hour: number; rms_arcsec: number; prediction_error_arcsec: number; span_minutes: number;
   observations: AsteroidObservation[]; images: AsteroidImages;
   catalog_name?: string | null;
+  calibration?: { astrometric_catalog: string[] | null; photometric_catalog: string[] | null; bands: string[] | null; images: number };
   known_object_check?: { summary?: string; matches?: {name:string;exposure?:string;uncertainty_arcsec:number;separation_arcsec:number}[];
     identities?: {id:string;name:string;exposures:number;max_separation_arcsec:number;max_uncertainty_arcsec:number;motion_residual_arcsec:number|null;result:"match"|"close"|"uncertain"|"distant"}[] };
   review?: AsteroidReview;
