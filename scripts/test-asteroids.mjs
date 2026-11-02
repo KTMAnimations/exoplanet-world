@@ -71,7 +71,7 @@ test("predicted targets are readable and a flag's target reaches the worker",asy
  assert.match(calls.at(-1).url,new RegExp(`/${path}$`));
  const flags=`jobs/${job}/device/${track}/flags`;
  assert.equal((await route.POST(request(flags,'POST',{decision:'keep',marks:[{index:0,x:.1,y:.2},{index:3,x:.2,y:.2}],target:'2024 AP1',reviewer_id:'forged'}),context(flags))).status,200);
- assert.deepEqual(JSON.parse(calls.at(-1).options.body),{decision:'keep',marks:[{index:0,x:.1,y:.2},{index:3,x:.2,y:.2}],excluded_frames:undefined,reanalyze:undefined,target:'2024 AP1',observer_code:'RVBA',reviewer_id:owner});
+ assert.deepEqual(JSON.parse(calls.at(-1).options.body),{decision:'keep',marks:[{index:0,x:.1,y:.2},{index:3,x:.2,y:.2}],target:'2024 AP1',observer_code:'RVBA',reviewer_id:owner});
 });
 test("unlinked accounts cannot create an unattributed classification",async()=>{
  const calls=setup();globalThis.asteroidFixture.observerCode=null;
