@@ -32,6 +32,7 @@ export type AsteroidJob = {
   id: string; dataset: string; state: "queued" | "running" | "ready" | "failed" | "cancelled"; message: string; created_at: string;
   mode?: "images"; search?: { date: string; ra: number; dec: number; width_arcmin: number };
   execution?: "server" | "browser";
+  rubin?: { key: string; schema: string; date: string; ra: number; dec: number; span_minutes: number; visits: unknown[] };
   shared?: boolean;
   device_work?: AsteroidDeviceWork | null;
   survey?: { cursor: number; searched: number; failed: number; skipped?: number; known: number; unchecked: number; duplicates: number; total: number | null; batch: number };
@@ -50,7 +51,7 @@ export type AsteroidBenchmark = {
   fields?: { dataset: string; failure?: string | null }[]; control_false_tracks?: number; control_fields_completed?: number;
   targets_met_on_resolved_sample?: boolean;
 };
-export type AsteroidCatalog = { items: { id: string; date: string; exposures: number; tracklets: number; filter: string }[]; default: string; snapshot_date: string; benchmark: AsteroidBenchmark };
+export type AsteroidCatalog = { items: { id: string; date: string; exposures: number; tracklets: number; filter: string }[]; default: string; snapshot_date: string; benchmark: AsteroidBenchmark; rubin?: { allowed: boolean; configured: boolean } };
 
 export type AsteroidRun = {id:string;source:string;search:{date:string;ra:number;dec:number};frames:number;created_at:string;updated_at:string;mine:boolean;flags:number;finding_id:string|null;decisions:Record<Exclude<AsteroidDecision,'unreviewed'>,number>};
 export type AsteroidRunView = 'review'|'results'|'sources';

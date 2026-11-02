@@ -273,3 +273,17 @@ batch, names the original observers, downloads ADES XML (`ades.py`: W84, CCD,
 Gaia2, PS1_DR1, VR) and submits it outside the site, then records the MPC
 Submission-ID and outcome. Nothing is submitted automatically, and archival
 DECam measurements go through the MPC's archival-observation committee first.
+
+## Rubin tiles (private)
+
+Accounts listed in `EXOPLANET_WORLD_RUBIN_ACCOUNTS`, when the worker has an
+`RSP_TOKEN`, see a **Rubin tile** task. `rubin_search.py` reads Data Preview
+visits through the Rubin Science Platform TAP service, keeps pointings revisited
+at least four times within two hours within 15° of the ecliptic, and splits each
+into 0.3°-radius tiles. A tile job pulls `DiaSource` rows for those visits,
+drops everything Rubin already linked to a known object (`ssObjectId`) or rated
+below reliability 0.5 or S/N 5, converts TAI to UTC, links the rest with the
+same linker as DECam, and checks SkyBoT from station X05. Candidate images are
+visit-image cutouts through datalink, which need a token with `read:image`;
+with `read:tap` alone the search runs but images report as unavailable. Rubin
+jobs stay in the account that created them and never enter the shared queue.

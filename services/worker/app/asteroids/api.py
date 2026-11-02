@@ -25,11 +25,12 @@ class Create(Strict):
     dataset: str | None = Field(default=None, min_length=1, max_length=90, pattern=r"^[A-Za-z0-9_-]+$")
     search: Search | None = None
     survey: Literal[True] | None = None
+    rubin: Literal[True] | None = None
     execution: Literal['server','browser'] = 'browser'
 
     @model_validator(mode="after")
     def one_source(self):
-        if sum(value is not None for value in (self.dataset, self.search, self.survey)) != 1:
+        if sum(value is not None for value in (self.dataset, self.search, self.survey, self.rubin)) != 1:
             raise ValueError("Choose an archive survey, image field or archive sequence")
         return self
 
@@ -128,7 +129,8 @@ def router(manager, authorize):
 
     @api.get("/catalog")
     def catalog(owner: UUID):
-        return {**manager.catalog(), "benchmark": manager.benchmark()}
+        from .rubin_search import access
+        return {**manager.catalog(), "benchmark": manager.benchmark(), "rubin": access(str(owner))}
 
     @api.get("/jobs")
     def jobs(owner: UUID):
@@ -258,7 +260,7 @@ def router(manager, authorize):
 
     @api.post("/jobs")
     def create(owner: UUID, request: Create):
-        return call(lambda: manager.create(str(owner), request.dataset, search=request.search.model_dump() if request.search else None, survey=bool(request.survey), execution='browser' if request.survey else request.execution))
+        return call(lambda: manager.create(str(owner), request.dataset, search=request.search.model_dump() if request.search else None, survey=bool(request.survey), execution='browser' if request.survey else request.execution, rubin=bool(request.rubin)))
 
     @api.get("/jobs/{job}")
     def get(owner: UUID, job: UUID):

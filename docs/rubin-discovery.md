@@ -16,6 +16,7 @@ The initial release adapter targets **DP2**, through
 It follows Rubin's [external API tutorial](https://dp2.lsst.io/tutorials/api/api-102-1.html)
 using Requests, PyVO, ADQL and asynchronous TAP/UWS jobs. Token creation is
 documented in the [RSP guide](https://rsp.lsst.io/guides/auth/creating-user-tokens.html).
+The asteroid Rubin tiles also need `read:image` for visit-image cutouts.
 
 Each source is resolved in `dp2.Object` using its exact decimal `objectId`, or a
 unique two-arcsecond cone match on `coord_ra`, `coord_dec`. IDs are strings in JSON

@@ -71,11 +71,17 @@ class AsteroidManager:
             return {"state": "not_loaded"}
         return state
 
-    def create(self, owner, dataset=None, *, search=None, survey=False, execution="server"):
+    def create(self, owner, dataset=None, *, search=None, survey=False, execution="server", rubin=False):
         with self.lock:
             if not self.thread or not self.thread.is_alive():
                 raise ArchiveError("The asteroid worker is starting; retry in a moment")
-            if survey:
+            field = None
+            if rubin:
+                from . import rubin_search
+                rubin_search.require(owner)
+                field = rubin_search.next_field(self, owner)
+                dataset, execution = f"rubin-{field['key']}", 'server'
+            elif survey:
                 previous = next((j for j in self.jobs(owner) if j.get('survey')), None)
                 if previous:
                     if execution == 'browser':
@@ -107,6 +113,10 @@ class AsteroidManager:
             record = {"id": job, "dataset": dataset, "state": "queued", "message": "Waiting for the archive worker", "created_at": now()}
             if search is not None:
                 record.update(mode="images", search=search)
+            if field is not None:
+                # Rubin tiles run on the server from catalog rows; nothing is shared or downloaded to a device.
+                record.update(mode='images', rubin=field, search={'date': field['date'], 'ra': field['ra'], 'dec': field['dec'], 'width_arcmin': 36},
+                              message='Waiting for the Rubin search')
             if survey:
                 record.update(mode='images', survey={'cursor': 0, 'searched': 0, 'failed': 0, 'known': 0,
                     'unchecked': 0, 'duplicates': 0, 'total': None, 'batch': 0}, message='Finding repeated public exposures')
@@ -335,6 +345,16 @@ class AsteroidManager:
             if record.get('survey'):
                 self._survey(path)
                 return
+            if record.get('rubin'):
+                from .rubin_search import run as rubin_run
+                result = rubin_run(record['rubin'], path, lambda: self.checkpoint(path), lambda message: self._update(path, message=message))
+                self.checkpoint(path)
+                atomic_json(path / "result.json", result)
+                with self.lock:
+                    if read_json(path / "job.json")["state"] != "cancelled":
+                        count = sum(t['catalog_status'] == 'unmatched' for t in result['tracks'])
+                        self._update(path, state="ready", message=f"{count} unlinked tracks to confirm · {result['rubin']['candidates']} detections linked from {result['rubin']['visits']} visits")
+                return
             if record.get("mode") == "images":
                 from .pixels import run
                 result = run(record["search"], path, lambda: self.checkpoint(path),
@@ -530,7 +550,11 @@ class AsteroidManager:
             self.checkpoint(path)
             atomic_json(state_path, {"state": "loading", "message": "Checking and aligning original exposures"})
             track = next(t for t in read_json(path / "result.json")["tracks"] if t["id"] == track_id)
-            prepare_images(track["observations"], state_path.parent, lambda: self.checkpoint(path))
+            if read_json(path / "job.json").get('rubin'):
+                from .rubin_search import images as rubin_images
+                rubin_images(track, state_path.parent, lambda: self.checkpoint(path))
+            else:
+                prepare_images(track["observations"], state_path.parent, lambda: self.checkpoint(path))
         except Cancelled:
             atomic_json(state_path, {"state": "queued" if self.stopping.is_set() else "unavailable", "version": IMAGE_VERSION, "message": "Image retrieval interrupted"})
         except Exception as exc:

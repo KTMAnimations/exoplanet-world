@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, Download, LoaderCircle, Pause, Play, RefreshCw, X, HelpCircle, LockKeyhole } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
-import { asteroidRunHref, type AsteroidRunView, type AsteroidDecision, type AsteroidJob, type AsteroidTrack, type AsteroidReview, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary } from "@/lib/asteroids";
+import { asteroidRunHref, type AsteroidCatalog, type AsteroidRunView, type AsteroidDecision, type AsteroidJob, type AsteroidTrack, type AsteroidReview, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary } from "@/lib/asteroids";
 import { AsteroidPixels, type PixelState, type FieldPreview } from "@/lib/asteroid-pixels";
 import { AsteroidFieldPreview } from "./asteroid-field-preview";
 import { AsteroidObjects, AsteroidObjectPage } from "./asteroid-objects";
@@ -65,6 +65,8 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const [orbits, setOrbits] = useState<LocalOrbit[]>([]);
   const [pixelState, setPixelState] = useState<PixelState>({ busy: false, message: "" });
   const [findings,setFindings]=useState<AsteroidFinding[]>([]);
+  const [rubinAccess,setRubinAccess]=useState<AsteroidCatalog["rubin"]>();
+  useEffect(()=>{const timer=window.setTimeout(()=>void api<AsteroidCatalog>("catalog").then(c=>setRubinAccess(c.rubin)).catch(()=>{}),0);return()=>window.clearTimeout(timer);},[]);
   const [savedMarks,setSavedMarks]=useState<AsteroidMark[]>([]);
   const [selectedFinding,setSelectedFinding]=useState<string|null>(null);
   const showRunView=(view:AsteroidRunView,finding=requestedFinding??selectedFinding)=>{if(runId)window.history.replaceState(null,'',asteroidRunHref(runId,view,finding));};
@@ -246,7 +248,21 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const fieldPreview=shownPreview && <><AsteroidFieldPreview key={shownPreview.packetId} preview={shownPreview} tab={runView} onTabChange={showRunView} analyzing={findingState.busy} busy={pixelState.busy} canSkip={!!pixelState.canSkip} savedMarks={savedMarks} reports={findings.filter(f=>f.packet_id===shownPreview.packetId)} selectedFindingId={requestedFinding??selectedFinding} onSelectFinding={id=>{setSelectedFinding(id);showRunView(runView,id);}} onReanalyze={reanalyzeFinding} onChangeFinding={changeFinding} onUndoFinding={undoFinding} preliminary={preliminary} checkState={checkState} onFramesReady={checkPreview} onCheck={()=>{checked.current.delete(shownPreview.packetId);checkPreview(shownPreview);}} onEngage={()=>{checkToken.current++;checkQueue.current?.stop();pixelQueue.current?.stop();}} onFlag={flagObject}
       onNext={readyJob?.survey || jobs.some(item => item.survey && item.execution === "browser") ? nextField : undefined} /><Guide /></>;
   const waiting = readyJob?.result?.tracks.filter(t => t.catalog_status === "unmatched" && (!t.review || t.review.decision === "unreviewed")).length ?? 0;
-  const queue = readyJob?.survey;
+  const surveyJob = jobs.find(item => item.survey && item.execution === "browser");
+  const queue = surveyJob?.survey;
+  const rubinJob = readyJob?.rubin ? readyJob : [...jobs].filter(item => item.rubin).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  const blink = () => {
+    if (!surveyJob) return;
+    if (surveyJob.id !== selected) { setSelected(surveyJob.id); setJob(null); }
+    setSavedMarks([]); setSelectedFinding(null); setReviewing(false);
+    void pixelQueue.current?.browse(surveyJob.id);
+  };
+  const nextRubinTile = async () => {
+    setBusy(true);
+    try { const created = await api<AsteroidJob>("jobs", "POST", { rubin: true, execution: "server" }); setJobs(items => [created, ...items.filter(i => i.id !== created.id)]); selection.current = created.id; setSelected(created.id); setJob(created); setReviewing(false); setError(""); }
+    catch (error) { setError(apiErrorMessage(error, "Could not start a Rubin tile")); }
+    finally { setBusy(false); }
+  };
   return <div className={styles.workspace}>
     <nav className={`record-tabs ${styles.views}`} aria-label="Asteroid views">{([["search", "Search", "/asteroids"], ["objects", "Objects", "/asteroids/objects"], ["runs", "Runs", "/asteroids/runs"], ["reports", "Reports", "/asteroids/reports"]] as const).map(([key, label, href]) => <Link key={key} href={href} aria-current={section === key ? "page" : undefined}>{label}</Link>)}</nav>
     {findingState.busy && <AsteroidProgress label="Object analysis" message={findingState.message} action={<button className="text-button" onClick={()=>{pendingFindings.current=[];findingQueue.current?.stop();}}>Pause</button>} />}
@@ -261,20 +277,30 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
         {["queued", "running"].includes(readyJob.state) && <LoaderCircle className="spin" size={22} />}<p>{readyJob.message}</p>
         {["failed", "cancelled"].includes(readyJob.state) ? <button className="secondary-button" disabled={busy} onClick={() => void action("retry")}><RefreshCw size={15} /> Retry</button> : <button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>}
       </div>}
-      {readyJob?.execution === "browser" && !pixelState.busy && !shownPreview && !reviewing && <div className={styles.tasks}>
-        <section className={styles.task} aria-label="Blink a field">
+      {readyJob && !pixelState.busy && !shownPreview && !reviewing && <div className={styles.tasks}>
+        {surveyJob && <section className={styles.task} aria-label="Blink a field">
           <h2>Blink a field</h2>
           <p>Find moving objects in 4–8 exposures of one spot. DECam · NOIRLab public archive.</p>
           {queue && (queue.total != null || queue.searched > 0) && <p>{queue.total != null ? `${Math.max(queue.total - queue.cursor, 0)} fields in the queue` : ""}{queue.searched > 0 ? `${queue.total != null ? " · " : ""}${queue.searched} searched` : ""}</p>}
-          <button className="primary-button" disabled={busy} onClick={more}>{readyJob.device_work ? "Load images" : readyJob.result ? "Load next field" : "Load images"}</button>
+          <button className="primary-button" disabled={busy} onClick={blink}>{surveyJob.device_work ? "Load images" : surveyJob.result ? "Load next field" : "Load images"}</button>
           {pixelState.error && readyJob.survey && <button className="text-button" onClick={() => void action("skip")}>Skip field</button>}
-        </section>
-        <section className={styles.task} aria-label="Confirm a candidate">
+        </section>}
+        {!readyJob.rubin && <section className={styles.task} aria-label="Confirm a candidate">
           <h2>Confirm a candidate</h2>
           <p>A second, independent look at a track someone flagged as moving.</p>
           <p>{waiting ? `${waiting} waiting` : "None waiting"}</p>
           {waiting > 0 && <button className="secondary-button" onClick={() => setReviewing(true)}>Review</button>}
-        </section>
+        </section>}
+        {rubinAccess?.allowed && <section className={styles.task} aria-label="Rubin tile">
+          <h2>Rubin tile</h2>
+          <p>Detections Rubin&apos;s pipeline left unlinked, in repeated visits near the ecliptic. Private to your account; positions come from Rubin&apos;s catalog.</p>
+          {rubinJob?.rubin && <p>{rubinJob.rubin.date} · {rubinJob.rubin.ra.toFixed(2)}°, {rubinJob.rubin.dec.toFixed(2)}° · {rubinJob.rubin.schema.toUpperCase()} · {rubinJob.id === readyJob.id ? readyJob.message : rubinJob.state}</p>}
+          <div className="action-row">
+            <button className="primary-button" disabled={busy} onClick={() => void nextRubinTile()}>Next Rubin tile</button>
+            {rubinJob && rubinJob.id !== readyJob.id && <button className="text-button" onClick={() => { selection.current = rubinJob.id; setSelected(rubinJob.id); setJob(null); }}>Open last tile</button>}
+            {readyJob.rubin && waiting > 0 && <button className="secondary-button" onClick={() => setReviewing(true)}>Review · {waiting}</button>}
+          </div>
+        </section>}
       </div>}
       {pixelState.error && <p className={styles.error} role="alert">{pixelState.error}</p>}
       {fieldPreview}
@@ -325,7 +351,7 @@ function Review({ job, running, initialTrack, onRefresh, onReviewed, onMore }: {
     if (review.decision !== "unreviewed") setIndex(i => tracks[i]?.id === id ? i + 1 : i);
   };
   return <section aria-label="Asteroid review">
-    <div className={styles.reviewHeading}><span className={styles.catalog}>{current?.shared_review?.role === "independent" ? "Independent review · unconfirmed" : "Unmatched candidates · unconfirmed"}</span>
+    <div className={styles.reviewHeading}><span className={styles.catalog}>{job.rubin ? "Rubin · unlinked tracks · unconfirmed" : current?.shared_review?.role === "independent" ? "Independent review · unconfirmed" : "Unmatched candidates · unconfirmed"}</span>
       <div className={styles.navigation}><button className="secondary-button" aria-label="Previous object" disabled={saving || !index} onClick={() => setIndex(i => i - 1)}><ArrowLeft size={16} /></button><span>{tracks.length ? Math.min(index + 1, tracks.length) : 0} / {tracks.length}</span><button className="secondary-button" aria-label="Next object" disabled={saving || index >= tracks.length - 1} onClick={() => setIndex(i => i + 1)}><ArrowRight size={16} /></button></div>
     </div>
     {current ? <Track key={current.id} track={{ ...current, review: reviews[current.id] ?? current.review }} jobId={job.id} onRefresh={onRefresh} onSaved={saved} onSaving={setSaving} /> : <div className={styles.empty} role="status"><p>{running || ["queued", "running"].includes(job.state) ? "Searching for the next candidate…" : "Review complete."}</p>{!running && job.state === "ready" && <button className="primary-button" onClick={onMore}>Search more fields <ArrowRight size={15} /></button>}</div>}
@@ -445,7 +471,7 @@ function Track({ track, jobId, onRefresh, onSaved, onSaving }: { track: Asteroid
         <p className={styles.savedDecision} role="status">{busy ? "Saving…" : track.review && track.review.decision !== "unreviewed" ? <>Saved{track.review.observer_code ? ` · ${track.review.observer_code}` : " · unattributed"}. <button disabled={busy} className="text-button" onClick={() => void decide("unreviewed")}>Undo</button></> : null}</p>
       </aside>}
     </div> : <div className={styles.wait} role="status">
-      {unavailable ? <><p>Images unavailable.</p><button className="secondary-button" onClick={() => void loadImages()}><RefreshCw size={15} /> Retry images</button></> : <><LoaderCircle className="spin" size={20} /><p>Loading images…</p></>}
+      {unavailable ? <><p>{track.images.state === "unavailable" && track.images.message ? track.images.message : "Images unavailable."}</p><button className="secondary-button" onClick={() => void loadImages()}><RefreshCw size={15} /> Retry images</button></> : <><LoaderCircle className="spin" size={20} /><p>Loading images…</p></>}
     </div>}
     {error && <p className={styles.error} role="alert">{error} {!requested && !unavailable && <button className="text-button" onClick={() => void loadImages()}>Retry images</button>}</p>}
   </>;
