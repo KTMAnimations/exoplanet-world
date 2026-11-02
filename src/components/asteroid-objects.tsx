@@ -8,7 +8,7 @@ import styles from "./asteroids.module.css";
 
 const number = (value: number | null | undefined, digits = 2) => value != null && Number.isFinite(value) ? value.toFixed(digits) : "—";
 const DECISION = { keep: "Yes", unsure: "Unsure", artifact: "No", unreviewed: "Undone" } as const;
-const catalogResult = { match: "Match", close: "Close, not unique", uncertain: "Orbit too uncertain to test", distant: "Too far" };
+const catalogResult = { match: "Match", target: "Measured prediction · provisional", close: "Close, not unique", uncertain: "Orbit too uncertain to test", distant: "Too far" };
 export const objectName = (item: { name: string | null; nights: string[]; key: string }) => item.name ?? (item.key.startsWith("flag-") ? `Marked object · ${item.nights[0] ?? ""}` : `Candidate · ${item.nights[0] ?? ""} · ${item.key.slice(-6)}`);
 
 function useObjects<T>(path: string, fallback: string) {

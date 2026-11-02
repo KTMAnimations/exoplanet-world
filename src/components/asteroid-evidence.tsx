@@ -7,7 +7,7 @@ import styles from "./asteroids.module.css";
 
 const number = (value: number | undefined, digits = 2) => Number.isFinite(value) ? value!.toFixed(digits) : "—";
 const external = { target: "_blank", rel: "noreferrer" };
-const catalogResult = { match: "Match", close: "Close, not unique", uncertain: "Orbit too uncertain to test", distant: "Too far" };
+const catalogResult = { match: "Match", target: "Measured prediction · provisional", close: "Close, not unique", uncertain: "Orbit too uncertain to test", distant: "Too far" };
 const sourceURL = (value?: string) => value?.startsWith("https://datalab.noirlab.edu/") ? value : undefined;
 
 function download(value: string, filename: string, type: string) {

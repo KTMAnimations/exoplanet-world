@@ -2,7 +2,7 @@ export type AsteroidReview = { decision: AsteroidDecision; updated_at: string; o
 export type AsteroidDecision = "keep" | "artifact" | "unsure" | "unreviewed";
 export type AsteroidMark = { index: number; x: number; y: number };
 export type AsteroidFinding = { id: string; job_id: string; packet_id: string; search: { date: string; ra: number; dec: number };
-  marks: AsteroidMark[]; measured_marks?: AsteroidMark[]; duplicate_of?: string; excluded_frames?: number[]; analysis_revision?: number; created_at?: string; decision: AsteroidDecision; observer_code: string; reviewer_id: string; updated_at: string;
+  marks: AsteroidMark[]; measured_marks?: AsteroidMark[]; duplicate_of?: string; target?: string; excluded_frames?: number[]; analysis_revision?: number; created_at?: string; decision: AsteroidDecision; observer_code: string; reviewer_id: string; updated_at: string;
   state: "pending" | "ready" | "needs_review" | "failed"; method_sha256: string; track_id?: string;
   result?: { track?: AsteroidTrack | null; reason?: string; source?: string; failed_exposures?: {exposure:string;reason:string}[]; excluded_exposures?: string[]; validation?: string } };
 export type AsteroidObservation = { id: string; exposure: string; ra: number; dec: number; mjd_utc: number; uncertainty_arcsec?: number; snr?:number; flux?:number; mag?:number|null; mag_uncertainty?:number|null; band?:string|null; date_utc: string; exptime: number; catalog_id: string; expname: string };
@@ -20,7 +20,7 @@ export type AsteroidTrack = {
   catalog_name?: string | null;
   calibration?: { astrometric_catalog: string[] | null; photometric_catalog: string[] | null; bands: string[] | null; images: number };
   known_object_check?: { summary?: string; matches?: {name:string;exposure?:string;uncertainty_arcsec:number;separation_arcsec:number}[];
-    identities?: {id:string;name:string;exposures:number;max_separation_arcsec:number;max_uncertainty_arcsec:number;motion_residual_arcsec:number|null;result:"match"|"close"|"uncertain"|"distant"}[] };
+    identities?: {id:string;name:string;exposures:number;max_separation_arcsec:number;max_uncertainty_arcsec:number;motion_residual_arcsec:number|null;result:"match"|"close"|"uncertain"|"distant"|"target"}[] };
   review?: AsteroidReview;
   shared_id?: string;
   shared_review?: { role: "first" | "independent"; state: "awaiting_review" | "agreement" | "disagreement" | "needs_review"; available?: boolean;
@@ -76,6 +76,7 @@ export type AsteroidReport = { admin: boolean; measurer: { name: string; consent
 export const REPORT_STATUS: Record<AsteroidReportStatus, string> = { already_reported: "Already at the MPC", needs_measurement: "Needs a Yes measurement", needs_review: "Needs a second review", needs_calibration: "Missing catalog or magnitude", needs_mpc_check: "Check the MPC", needs_names: "Needs the measurer's name", needs_approval: "Needs approval", ready: "Ready for a batch", batch_draft: "In a draft batch", batch_submitted: "Submitted", batch_accepted: "Accepted by the MPC", batch_rejected: "Rejected by the MPC" };
 export const asteroidObjectHref = (key: string) => `/asteroids/objects/${encodeURIComponent(key)}`;
 export const OBJECT_STATUS: Record<AsteroidObjectStatus, string> = { known: "Known asteroid", unidentified: "Unidentified · unconfirmed", uncertain: "Catalog match uncertain", unchecked: "Catalog check incomplete", pending: "Awaiting analysis" };
+export type AsteroidTarget = { id: string; name: string; magnitude: number | null; uncertainty_arcsec: number | null; class: string | null; marks: AsteroidMark[]; worth_measuring: boolean };
 export type AsteroidPreliminary = {state:"not_checked"|"ready";tracks:{id:string;marks:AsteroidMark[]}[]};
 
 // Blink intervals in milliseconds. Fast changes frames once per display

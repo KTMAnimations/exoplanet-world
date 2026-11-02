@@ -129,7 +129,7 @@ def listing(manager, owner):
     return sorted(mark_duplicates([present(f.parents[3],read_json(f)) for f in manager.directory(owner).glob('*/device/*/findings/*.json')]),key=lambda f:f['updated_at'],reverse=True)
 
 
-def save(manager,path,packet_id,marks,decision,observer_code,reviewer_id,excluded_frames=None,reanalyze=False):
+def save(manager,path,packet_id,marks,decision,observer_code,reviewer_id,excluded_frames=None,reanalyze=False,target=None):
     if reviewer_id!=path.parent.name or not re.fullmatch('[A-Z0-9]{1,10}',observer_code):
         raise ArchiveError('A valid authenticated observer code is required')
     work=device.packet(path,packet_id)
@@ -163,7 +163,8 @@ def save(manager,path,packet_id,marks,decision,observer_code,reviewer_id,exclude
            'decision':decision,'observer_code':observer_code,'reviewer_id':reviewer_id,'updated_at':stamp,
            'created_at':(old or {}).get('created_at',stamp),'state':(old or {}).get('state','pending'),
            'method_sha256':file_hash(Path(__file__).with_name('manual_pixels.py')),
-           'excluded_frames':excluded,'analysis_revision':(old or {}).get('analysis_revision',0)+int(recompute)}
+           'excluded_frames':excluded,'analysis_revision':(old or {}).get('analysis_revision',0)+int(recompute),
+           **({'target':str(target)[:40]} if target else {})}
     if recompute:
         for key in ('result','submission_sha256','track_id','measured_marks'):value.pop(key,None)
         value['state']='pending'
@@ -208,7 +209,8 @@ def complete(manager,path,packet_id,identity,submission):
             check=read_json(path/'device'/packet_id/f'known-{i}.json')
             if check: catalogs[check['exposure']]=check['objects']
         track={k:v for k,v in track.items() if k not in {'review','images','followup','shared_review','shared_id','catalog_status','catalog_id','catalog_name','known_object_check'}}
-        track.update(identification.classify(obs,catalogs));track['id']=digest([identity,obs])[:20]
+        if flag.get('target'): track['target']=flag['target']
+        track.update(identification.classify(obs,catalogs,flag.get('target')));track['id']=digest([identity,obs])[:20]
         encoded=images.get('frames',[]);info=images.get('manifest',{})
         if len(encoded)!=len(obs) or len(info.get('frames',[]))!=len(obs): raise ArchiveError('Complete measured images are required')
         frames=[]

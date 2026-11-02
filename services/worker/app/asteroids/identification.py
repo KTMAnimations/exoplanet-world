@@ -12,6 +12,9 @@ PRECISE_ARCSEC = 2.0
 MOTION_ARCSEC = 1.0
 LOST_ARCSEC = 3600.0  # a 3-sigma orbit over 1 degree cannot be tested against one night
 NEAR_ARCSEC = 30.0
+# A prediction this close at every exposure derives from these observations, however
+# uncertain the catalog calls the orbit; short-arc discoveries carry degree-scale errors.
+TIGHT_ARCSEC = 0.5
 
 
 def label(identity, name):
@@ -40,7 +43,7 @@ def identities(observations, matches):
         residual = _motion_residual(observations, rows)
         close = any(r['separation_arcsec'] <= CLOSE_ARCSEC for r in rows.values())
         complete = all(o['exposure'] in rows for o in observations)
-        fits = complete and separation <= CLOSE_ARCSEC and uncertainty <= PRECISE_ARCSEC and residual <= MOTION_ARCSEC
+        fits = complete and residual <= MOTION_ARCSEC and (separation <= CLOSE_ARCSEC and uncertainty <= PRECISE_ARCSEC or separation <= TIGHT_ARCSEC)
         result.append({'id': identity, 'name': next(iter(rows.values()))['name'], 'exposures': len(rows),
                        'max_separation_arcsec': separation, 'max_uncertainty_arcsec': uncertainty, 'motion_residual_arcsec': residual,
                        'result': 'match' if fits else 'close' if close else 'uncertain' if uncertainty > PRECISE_ARCSEC else 'distant'})
@@ -58,10 +61,19 @@ def _unresolved(items, total):
         if item['max_separation_arcsec'] > CLOSE_ARCSEC:
             return f"{item['name']} passes within {CLOSE_ARCSEC:.0f}″ at some exposures but is {item['max_separation_arcsec']:.1f}″ away at others."
         if item['max_uncertainty_arcsec'] > PRECISE_ARCSEC:
-            return f"{item['name']} is within {CLOSE_ARCSEC:.0f}″, but its catalog position is only known to {item['max_uncertainty_arcsec']:.1f}″."
+            return f"{item['name']} is within {CLOSE_ARCSEC:.0f}″, but its catalog position is only known to {item['max_uncertainty_arcsec']:.1f}″ and the agreement is looser than {TIGHT_ARCSEC}″."
         return f"{item['name']} is within {CLOSE_ARCSEC:.0f}″, but its predicted motion differs from this track by {item['motion_residual_arcsec']:.1f}″."
     names = ', '.join(i['name'] for i in items[:3])
     return f"No catalog object passes within {CLOSE_ARCSEC:.0f}″. These orbits are too uncertain to rule out: {names}. This is not a confirmed new asteroid."
+
+
+def _targeted(track, items, total):
+    """A reviewer measured a named prediction: accept it inside its own quoted uncertainty."""
+    target = next((i for i in items if i['id'] == str(track.get('target'))), None)
+    if not target or target['exposures'] < total or target['motion_residual_arcsec'] is None: return None
+    if target['max_separation_arcsec'] > max(target['max_uncertainty_arcsec'], CLOSE_ARCSEC) or target['motion_residual_arcsec'] > 3 * MOTION_ARCSEC: return None
+    if any(i is not target and i['result'] in {'match', 'close'} for i in items): return None
+    return target
 
 
 def _cleared(items, observations, check):
@@ -88,6 +100,13 @@ def resolve(track):
     if track.get('catalog_status') not in {'ambiguous', 'catalog_match'} or check.get('state') != 'complete': return track
     total = len(track['observations'])
     items = identities(track['observations'], check.get('matches', []))
+    targeted = _targeted(track, items, total) if track.get('target') else None
+    if targeted:
+        targeted['result'] = 'target'; name = label(targeted['id'], targeted['name'])
+        summary = (f"Measured as the predicted {name}: within its {targeted['max_uncertainty_arcsec']:.0f}″ catalog uncertainty at {total} of {total} exposures "
+                   f"(largest offset {targeted['max_separation_arcsec']:.1f}″), motion agreeing within {targeted['motion_residual_arcsec']:.2f}″. Provisional until the MPC fits the orbit.")
+        return {**track, 'catalog_status': 'catalog_match', 'catalog_id': targeted['id'], 'catalog_name': name,
+                'known_object_check': {**check, 'identities': items, 'summary': summary}}
     fitting = [i for i in items if i['result'] == 'match']
     # A lost orbit may formally reach this position, but it does not compete with
     # a precise prediction that fits every exposure. A second close object does.
@@ -106,6 +125,6 @@ def resolve(track):
             'known_object_check': {**check, 'identities': items, 'summary': _unresolved(items, total)}}
 
 
-def classify(observations, catalogs):
+def classify(observations, catalogs, target=None):
     checked = known.classify(observations, catalogs)
-    return {k: v for k, v in resolve({**checked, 'observations': observations}).items() if k != 'observations'}
+    return {k: v for k, v in resolve({**checked, 'observations': observations, 'target': target}).items() if k != 'observations'}

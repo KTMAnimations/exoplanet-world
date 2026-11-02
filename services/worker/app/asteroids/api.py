@@ -77,6 +77,7 @@ class Flag(Review):
     marks: list[Mark] = Field(min_length=2,max_length=8)
     excluded_frames: list[int] | None = Field(default=None,max_length=8)
     reanalyze: bool = False
+    target: str | None = Field(default=None,max_length=40,pattern=r"^[A-Za-z0-9 _./()'-]+$")
 
 
 class Measurer(Strict):
@@ -234,13 +235,18 @@ def router(manager, authorize):
     def flag(owner: UUID, job: UUID, identity: str, request: Flag):
         from .findings import save
         with manager.lock:
-            return call(lambda:save(manager,manager.directory(str(owner),str(job)),identity,[m.model_dump() for m in request.marks],request.decision,request.observer_code,str(request.reviewer_id),request.excluded_frames,request.reanalyze))
+            return call(lambda:save(manager,manager.directory(str(owner),str(job)),identity,[m.model_dump() for m in request.marks],request.decision,request.observer_code,str(request.reviewer_id),request.excluded_frames,request.reanalyze,request.target))
 
     @api.post('/jobs/{job}/device/{identity}/flags/{flag}/result')
     def flag_result(owner: UUID, job: UUID, identity: str, flag: str, request: FlagResult):
         from .findings import complete
         with manager.lock:
             return call(lambda:complete(manager,manager.directory(str(owner),str(job)),identity,flag,request.model_dump()))
+
+    @api.get('/jobs/{job}/device/{identity}/targets')
+    def predicted_targets(owner: UUID, job: UUID, identity: str):
+        from .targets import predicted
+        return call(lambda: predicted(manager.directory(str(owner),str(job)),identity))
 
     @api.get('/jobs/{job}/device/{identity}/packet')
     def saved_packet(owner: UUID, job: UUID, identity: str):

@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { ArrowLeft, ArrowRight, Pause, Play } from "lucide-react";
-import { BLINK_SPEEDS, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary, type AsteroidDecision, type AsteroidRunView } from "@/lib/asteroids";
+import { BLINK_SPEEDS, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary, type AsteroidDecision, type AsteroidRunView, type AsteroidTarget } from "@/lib/asteroids";
 import type { FieldPreview, PixelState } from "@/lib/asteroid-pixels";
 import { displayByte } from "@/lib/fits-display";
 import { frameReviewIndices } from "@/lib/frame-review";
@@ -46,9 +46,9 @@ export function FieldFrameCanvas({ frame, limits, label, className, style }: { f
   return <canvas ref={canvas} width={frame.width} height={frame.width} role="img" aria-label={label} className={className} style={style} />;
 }
 
-export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyzing, busy, canSkip, onNext, onBack, onEngage, onFlag, savedMarks, reports = [], selectedFindingId, onSelectFinding, onReanalyze, onChangeFinding, onUndoFinding, preliminary, checkState, onFramesReady, onCheck }: {
+export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyzing, busy, canSkip, onNext, onBack, onEngage, onFlag, savedMarks, reports = [], selectedFindingId, onSelectFinding, onReanalyze, onChangeFinding, onUndoFinding, preliminary, checkState, onFramesReady, onCheck, targets = [] }: {
   tab:AsteroidRunView; onTabChange:(tab:AsteroidRunView)=>void; analyzing?:boolean;
-  preview: FieldPreview; busy: boolean; canSkip: boolean; onNext?: () => void; onBack?: () => void; onEngage?: () => void; onFlag?: (decision: "keep" | "unsure", marks: AsteroidMark[], excluded: number[]) => Promise<void>; savedMarks?: AsteroidMark[]; reports?: AsteroidFinding[]; selectedFindingId?:string|null; onSelectFinding?:(id:string)=>void; onReanalyze?:(finding:AsteroidFinding,excluded:number[])=>Promise<void>; onChangeFinding?:(finding:AsteroidFinding,decision:AsteroidDecision)=>Promise<void>; onUndoFinding?:(finding:AsteroidFinding)=>Promise<void>; preliminary?: AsteroidPreliminary | null; checkState?: PixelState; onFramesReady?: (preview:FieldPreview)=>void; onCheck?:()=>void;
+  preview: FieldPreview; busy: boolean; canSkip: boolean; onNext?: () => void; onBack?: () => void; onEngage?: () => void; onFlag?: (decision: "keep" | "unsure", marks: AsteroidMark[], excluded: number[], target?: string) => Promise<void>; targets?: AsteroidTarget[]; savedMarks?: AsteroidMark[]; reports?: AsteroidFinding[]; selectedFindingId?:string|null; onSelectFinding?:(id:string)=>void; onReanalyze?:(finding:AsteroidFinding,excluded:number[])=>Promise<void>; onChangeFinding?:(finding:AsteroidFinding,decision:AsteroidDecision)=>Promise<void>; onUndoFinding?:(finding:AsteroidFinding)=>Promise<void>; preliminary?: AsteroidPreliminary | null; checkState?: PixelState; onFramesReady?: (preview:FieldPreview)=>void; onCheck?:()=>void;
 }) {
   const [filter,setFilter]=useState<FrameReviewFilter>("selected");
   // Undone, rejected and repeated flags are not separate objects.
@@ -63,7 +63,7 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
   const [speed, setSpeed] = useState(180), [positions,setPositions]=useState(true);
   // The marking crosshair is for keyboard marking; pointer users already have one.
   const [cursor,setCursor]=useState({x:.5,y:.5}),[keyboardCursor,setKeyboardCursor]=useState(false);
-  const [decision, setDecision] = useState<"keep" | "unsure" | null>(null), [marks, setMarks] = useState<AsteroidMark[]>(savedMarks ?? []);
+  const [decision, setDecision] = useState<"keep" | "unsure" | null>(null), [marks, setMarks] = useState<AsteroidMark[]>(savedMarks ?? []), [target, setTarget] = useState<AsteroidTarget | null>(null);
   const [saving, setSaving] = useState(false), [error, setError] = useState("");
   const [inverted, setInverted] = useState(false);
   // null keeps each frame's own levels; set levels apply to every frame.
@@ -110,7 +110,10 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
     const timer = window.setInterval(() => { if (!document.hidden) setFrame(value => indices[(indices.indexOf(value)+1)%indices.length]); }, speed);
     return () => window.clearInterval(timer);
   }, [playing, includedSequence, speed]);
-  const engage = (value: "keep" | "unsure") => { onEngage?.(); setDecision(value); setKeyboardCursor(false); setPlay(false); setFrame(included[0]?.index??0); setMarks([]); };
+  const engage = (value: "keep" | "unsure", aim: AsteroidTarget | null = null) => { onEngage?.(); setDecision(value); setTarget(aim); setKeyboardCursor(false); setPlay(false); setFrame(aim?.marks.find(m => included.some(f => f.index === m.index))?.index ?? included[0]?.index ?? 0); setMarks([]); };
+  // Predicted known asteroids whose path is not already a flagged object; the poorly known ones are listed first.
+  const predictions = targets.filter(t => !objects.some(f => sameMotion(t.marks, markPath(f))));
+  const radiusPercent = (t: AsteroidTarget) => Math.max(1.5, Math.min(30, ((t.uncertainty_arcsec ?? 0) + 3) / 360 * 100));
   const mark = (x: number, y: number) => {
     if (!decision || !shown || saving || excluded.includes(shown.index)) return;
     setCursor({x,y});
@@ -133,7 +136,7 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
     return () => window.removeEventListener("keydown", keys);
   });
   const submit = async () => { if(!decision || marks.length < 2 || !onFlag) return; setSaving(true); setError("");
-    try { await onFlag(decision, marks, excluded); setDecision(null); setMarks([]);setPlay(true); } catch(error) { setError(error instanceof Error ? error.message : "Could not save your flag. Retry."); }
+    try { await onFlag(decision, marks, excluded, target?.id); setDecision(null); setTarget(null); setMarks([]);setPlay(true); } catch(error) { setError(error instanceof Error ? error.message : "Could not save your flag. Retry."); }
     finally { setSaving(false); }
   };
   return <section className={styles.fieldPreview} aria-label="Archive field preview" data-packet={preview.packetId}>
@@ -149,6 +152,7 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
       {preview.frames.map(item => <FieldFrameCanvas key={item.index} frame={item} limits={levels ?? item.auto_limits} label={`Field exposure ${item.index + 1}, ${item.date_utc} UTC`}
         className={`${styles.frame} ${inverted ? styles.inverted : ""}`} style={{ visibility: shown?.index === item.index ? "visible" : "hidden" }} />)}
       {decision && keyboardCursor && <span className={styles.markCursor} style={{left:`${cursor.x*100}%`,top:`${cursor.y*100}%`}} aria-hidden="true">+</span>}
+      {shown && positions && (!decision || target) && predictions.filter(t => !target || t.id === target.id).flatMap(t => t.marks.filter(m => m.index === shown.index).map(m => <span key={`target:${t.id}`} className={`${styles.marker} ${styles.target}`} role="img" aria-label={`Predicted ${t.name}`} style={{ left: `${m.x * 100}%`, top: `${m.y * 100}%`, width: `${radiusPercent(t) * 2}%`, height: `${radiusPercent(t) * 2}%` }}><span className={`${styles.markerLabel}${m.x > .7 ? ` ${styles.markerLabelLeft}` : ""}`} aria-hidden="true">{t.name}</span></span>))}
       {shown && positions && !decision && suggestions.flatMap(t=>t.marks.filter(m=>m.index===shown.index).map(m=><span key={`suggested:${t.id}`} className={`${styles.marker} ${styles.suggested}`} role="img" aria-label={`Suggested motion ${t.id}`} style={{left:`${m.x*100}%`,top:`${m.y*100}%`}} />))}
       {shown && positions && objects.flatMap((f,i)=>markPath(f).filter(m=>m.index===shown.index).map(m=><span key={`object:${f.id}`} className={`${styles.marker}${f.id===selected?.id?` ${styles.selectedMarker}`:''}`} role="img" aria-label={objectLabel(f,i)} style={{left:`${m.x*100}%`,top:`${m.y*100}%`}}><span className={`${styles.markerLabel}${m.x>.7?` ${styles.markerLabelLeft}`:''}`} aria-hidden="true">{objectLabel(f,i)}</span></span>))}
       {shown && (decision || !selected) && marks.filter(m => m.index === shown.index).map(m => <span key={m.index} className={styles.marker} role="img" aria-label="Your marked position" style={{left:`${m.x*100}%`,top:`${m.y*100}%`}} />)}
@@ -174,10 +178,11 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
       <h2>{objects.length?"Another moving object?":"Moving object?"}</h2>
       {checkState?.busy ? <AsteroidProgress label="Motion check" message={checkState.message} /> : <p className={styles.savedDecision} role="status">{preliminary?.state==='ready'?(suggestions.length?`${suggestions.length} motion suggestion${suggestions.length===1?'':'s'}`:objects.length?"No new motion suggested.":"No motion suggested. You can still mark an object."):checkState?.error||""}{!preliminary&&onCheck&&<button className="text-button" onClick={onCheck}>Check motion</button>}</p>}
       {!decision&&!!suggestions.length&&<div className={styles.suggestionButtons}>{suggestions.map(t=><button className="text-button" key={t.id} onClick={()=>{onEngage?.();setDecision('keep');setKeyboardCursor(false);setMarks([t.marks[0],t.marks[t.marks.length-1]]);setFrame(Math.max(0,t.marks[0].index));setPlay(false);}}>Inspect suggestion {t.id}</button>)}</div>}
-      {decision ? <><p className={styles.markHelp}>{marks.length < 2 ? `Click the object in ${marks.length ? "this second" : "the first"} frame.` : "Two positions marked."}</p>
+      {!decision&&!!predictions.length&&<div className={styles.predictions}><h3>Known asteroids predicted here</h3>{predictions.slice(0, 8).map(t => <div key={t.id}><span>{t.name}{t.magnitude != null ? ` · V ${t.magnitude.toFixed(1)}` : ""}{t.uncertainty_arcsec != null ? ` · ±${t.uncertainty_arcsec < 10 ? t.uncertainty_arcsec.toFixed(1) : Math.round(t.uncertainty_arcsec)}″` : ""}{t.worth_measuring ? " · orbit worth improving" : ""}</span><button className="text-button" disabled={!onFlag || frames.length !== preview.total || saving} onClick={() => engage("keep", t)}>Mark</button></div>)}</div>}
+      {decision ? <><p className={styles.markHelp}>{marks.length < 2 ? `Click ${target ? target.name : "the object"} in ${marks.length ? "this second" : "the first"} frame.` : "Two positions marked."}</p>
         <div className="action-row">
         <button className="primary-button" disabled={saving || marks.length < 2} onClick={() => void submit()}>{saving ? "Saving…" : "Send for analysis"}</button>
-        <button className="text-button" disabled={saving} onClick={() => {setDecision(null);setMarks([]);setPlay(true);}}>Cancel</button>
+        <button className="text-button" disabled={saving} onClick={() => {setDecision(null);setTarget(null);setMarks([]);setPlay(true);}}>Cancel</button>
         </div>
       </> : <div className={styles.decisions}>
         {/* Marked objects save as Yes; Results changes them to No or Unsure. */}

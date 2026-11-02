@@ -114,10 +114,11 @@ async def main():
    await page.wait_for_timeout(250)
   assert len(saved)==2,saved
   assert all(x['state']=='ready' and len(x['result']['track']['observations'])>=4 for x in saved)
-  assert all(x['result']['track']['catalog_status']=='ambiguous' and x['execution']=='browser' for x in saved)
+  # Both fixture objects sit within 0.15″ of their SkyBoT predictions at every exposure, so they resolve to names.
+  assert all(x['result']['track']['catalog_status']=='catalog_match' and x['execution']=='browser' for x in saved)
   assert all(len(x['measured_marks'])==8 for x in saved)
   await views.get_by_role('button',name='Review',exact=True).click()
-  await region.get_by_role('button',name='Object 1',exact=True).click()
+  await region.get_by_role('button',name=re.compile('GP163')).click()
   slider=region.get_by_role('slider',name='Field frame')
   for i in range(8):
    await slider.press('Home')

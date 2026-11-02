@@ -295,3 +295,17 @@ same linker as DECam, and checks SkyBoT from station X05. Candidate images are
 visit-image cutouts through datalink, which need a token with `read:image`;
 with `read:tap` alone the search runs but images report as unavailable. Rubin
 jobs stay in the account that created them and never enter the shared queue.
+
+## Known asteroids predicted in a field
+
+`targets.py` re-reads the SkyBoT response the catalog check cached at the
+field's middle exposure and lists every known asteroid predicted inside the
+6′ field with its magnitude, quoted position uncertainty and motion, carrying
+each prediction linearly across the exposures. Review draws these as dashed
+circles sized by the uncertainty and lists them with a **Mark** button; the
+ones whose orbit is poorly known (5″–600″) come first as worth measuring. A
+flag made from a prediction records `target`, and identification then accepts
+the targeted object inside its own uncertainty when nothing closer competes,
+labelled provisional until the MPC fits the orbit. Independently, a prediction
+within 0.5″ at every exposure is accepted whatever uncertainty SkyBoT quotes,
+since only an orbit built from those observations can agree that closely.

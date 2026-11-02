@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, Download, LoaderCircle, Pause, Play, RefreshCw, X, HelpCircle, LockKeyhole } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
-import { asteroidRunHref, BLINK_SPEEDS, type AsteroidCatalog, type AsteroidRunView, type AsteroidDecision, type AsteroidJob, type AsteroidTrack, type AsteroidReview, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary } from "@/lib/asteroids";
+import { asteroidRunHref, BLINK_SPEEDS, type AsteroidCatalog, type AsteroidRunView, type AsteroidDecision, type AsteroidJob, type AsteroidTrack, type AsteroidReview, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary, type AsteroidTarget } from "@/lib/asteroids";
 import { AsteroidPixels, type PixelState, type FieldPreview } from "@/lib/asteroid-pixels";
 import { AsteroidFieldPreview } from "./asteroid-field-preview";
 import { AsteroidObjects, AsteroidObjectPage } from "./asteroid-objects";
@@ -66,6 +66,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const [pixelState, setPixelState] = useState<PixelState>({ busy: false, message: "" });
   const [findings,setFindings]=useState<AsteroidFinding[]>([]);
   const [rubinAccess,setRubinAccess]=useState<AsteroidCatalog["rubin"]>();
+  const [targets,setTargets]=useState<Record<string,AsteroidTarget[]>>({});
   useEffect(()=>{const timer=window.setTimeout(()=>void api<AsteroidCatalog>("catalog").then(c=>setRubinAccess(c.rubin)).catch(()=>{}),0);return()=>window.clearTimeout(timer);},[]);
   const [savedMarks,setSavedMarks]=useState<AsteroidMark[]>([]);
   const [selectedFinding,setSelectedFinding]=useState<string|null>(null);
@@ -219,9 +220,9 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     try { await api(`jobs/${item.jobId}/tracks/${item.trackId}/followup`, "POST", { action }); await refresh(); }
     catch (error) { setError(apiErrorMessage(error, "Could not update the additional-night search")); }
   };
-  const flagObject=async(decision:"keep"|"unsure",marks:AsteroidMark[],excluded:number[])=>{
+  const flagObject=async(decision:"keep"|"unsure",marks:AsteroidMark[],excluded:number[],target?:string)=>{
     if(!preview)return;
-    const flag=await api<AsteroidFinding>(`jobs/${preview.jobId}/device/${preview.packetId}/flags`,"POST",{decision,marks,excluded_frames:excluded});
+    const flag=await api<AsteroidFinding>(`jobs/${preview.jobId}/device/${preview.packetId}/flags`,"POST",{decision,marks,excluded_frames:excluded,...(target?{target}:{})});
     setSelectedFinding(flag.id);
     setFindings(items=>[flag,...items.filter(item=>item.id!==flag.id)]);
     // Stay on Review for the next object; the new object's tab shows pending until analyzed.
@@ -246,7 +247,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     findingQueue.current?.stop();pendingFindings.current=pendingFindings.current.filter(f=>f.id!==flag.id);
     await api(`jobs/${flag.job_id}/device/${flag.packet_id}/flags`,"POST",{decision:"unreviewed",marks:flag.marks});await loadFindings();await refresh();
   };
-  const fieldPreview=shownPreview && <><AsteroidFieldPreview key={shownPreview.packetId} preview={shownPreview} tab={runView} onTabChange={showRunView} analyzing={findingState.busy} busy={pixelState.busy} canSkip={!!pixelState.canSkip} savedMarks={savedMarks} reports={findings.filter(f=>f.packet_id===shownPreview.packetId)} selectedFindingId={requestedFinding??selectedFinding} onSelectFinding={id=>{setSelectedFinding(id);showRunView(runView,id);}} onReanalyze={reanalyzeFinding} onChangeFinding={changeFinding} onUndoFinding={undoFinding} preliminary={preliminary} checkState={checkState} onFramesReady={checkPreview} onCheck={()=>{checked.current.delete(shownPreview.packetId);checkPreview(shownPreview);}} onEngage={()=>{checkToken.current++;checkQueue.current?.stop();pixelQueue.current?.stop();}} onFlag={flagObject}
+  const fieldPreview=shownPreview && <><AsteroidFieldPreview key={shownPreview.packetId} preview={shownPreview} tab={runView} onTabChange={showRunView} analyzing={findingState.busy} busy={pixelState.busy} canSkip={!!pixelState.canSkip} savedMarks={savedMarks} reports={findings.filter(f=>f.packet_id===shownPreview.packetId)} selectedFindingId={requestedFinding??selectedFinding} onSelectFinding={id=>{setSelectedFinding(id);showRunView(runView,id);}} onReanalyze={reanalyzeFinding} onChangeFinding={changeFinding} onUndoFinding={undoFinding} preliminary={preliminary} checkState={checkState} targets={targets[shownPreview.packetId]} onFramesReady={p=>{checkPreview(p);if(!(p.packetId in targets))void api<{items:AsteroidTarget[]}>(`jobs/${p.jobId}/device/${p.packetId}/targets`).then(t=>setTargets(known=>({...known,[p.packetId]:t.items}))).catch(()=>setTargets(known=>({...known,[p.packetId]:[]})));}} onCheck={()=>{checked.current.delete(shownPreview.packetId);checkPreview(shownPreview);}} onEngage={()=>{checkToken.current++;checkQueue.current?.stop();pixelQueue.current?.stop();}} onFlag={flagObject}
       onNext={readyJob?.survey || jobs.some(item => item.survey && item.execution === "browser") ? nextField : undefined} /><Guide /></>;
   const waiting = readyJob?.result?.tracks.filter(t => t.catalog_status === "unmatched" && (!t.review || t.review.decision === "unreviewed")).length ?? 0;
   const surveyJob = jobs.find(item => item.survey && item.execution === "browser");

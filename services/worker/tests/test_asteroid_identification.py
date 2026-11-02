@@ -53,3 +53,11 @@ def test_saved_ambiguous_evidence_resolves_without_being_rewritten():
     assert identification.resolve(saved)['catalog_status']=='catalog_match' and saved['catalog_status']=='ambiguous'
     unchanged={'catalog_status':'unmatched','catalog_id':None,'observations':obs,'known_object_check':{'state':'complete','matches':[]}}
     assert identification.resolve(unchanged) is unchanged
+
+
+def test_a_half_arcsecond_match_at_every_exposure_identifies_a_short_arc_discovery():
+    obs=observations(10)
+    result=identification.classify(obs,catalogs(obs,('2024 WR108','2024 WR108',.16,112655.),('2024 WR105','2024 WR105',386.8,138650.)))
+    assert result['catalog_status']=='catalog_match' and result['catalog_name']=='2024 WR108'
+    loose=identification.classify(obs,catalogs(obs,('2024 WR108','2024 WR108',1.2,112655.)))
+    assert loose['catalog_status']=='ambiguous' and 'looser than 0.5' in loose['known_object_check']['summary']
