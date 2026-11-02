@@ -573,8 +573,10 @@ test("finder-chart loading lasts through the image download, not just the metada
 function keyboardReview(options = {}) {
   const frames = [frame({ path: 'a' }), frame({ path: 'b', warning: 'Flagged' }), frame({ path: 'c' }), frame({ path: 'd', warning: 'Flagged' })];
   let props = { frames, reference: frames[0], excluded: ['b'], index: 0, filter: 'selected', disabled: false, ...options };
-  const listeners = new Map(), cleanups = [], calls = [], scrolled = [];
-  const activeRow = { current: { scrollIntoView: options => scrolled.push(options) } };
+  const listeners = new Map(), cleanups = [], calls = [];
+  const list = { scrollTop: 0, getBoundingClientRect: () => ({ top: 0, bottom: 460 }) };
+  const activeRow = { current: { parentElement: list, getBoundingClientRect: () => ({ top: 500 - list.scrollTop, bottom: 540 - list.scrollTop }),
+    scrollIntoView: () => { throw new Error('The page must not scroll'); } } };
   class Target {
     constructor(kind) { this.kind = kind; }
     closest(selector) {
@@ -604,7 +606,7 @@ function keyboardReview(options = {}) {
       onExclusions: paths => { calls.push(['excluded', Array.from(paths)]); props = { ...props, excluded: paths }; }, onFilter() {} });
   };
   render();
-  return { calls, scrolled, render, tree: () => tree, setModal: value => { modal = value; },
+  return { calls, list, render, tree: () => tree, setModal: value => { modal = value; },
     key(key, kind = 'body', extra = {}) {
       let prevented = false;
       listeners.get('keydown')?.({ key, target: new Target(kind), preventDefault: () => { prevented = true; }, ...extra });
@@ -631,7 +633,7 @@ test('arrow keys follow selected, flagged and excluded lists in both directions 
     review.render(); review.key('ArrowDown'); assert.deepEqual(review.calls.at(-1), ['frame', 3]);
     review.render(); const count = review.calls.length; review.key('ArrowRight'); assert.equal(review.calls.length, count);
     review.key('ArrowLeft'); assert.deepEqual(review.calls.at(-1), ['frame', expected]);
-    review.render(); assert.equal(review.scrolled.at(-1).block, 'nearest');
+    review.render(); assert.equal(review.list.scrollTop, 80);
     review.cleanup(); review.key('ArrowRight'); assert.equal(review.calls.at(-1)[1], expected);
   }
 });

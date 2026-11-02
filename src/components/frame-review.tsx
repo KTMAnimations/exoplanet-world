@@ -32,7 +32,12 @@ export function FrameReviewList({ frames, reference, excluded, transits = {}, in
   const activeRow = useRef<HTMLLIElement>(null);
 
   useLayoutEffect(() => {
-    activeRow.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // Scroll only the list. Moving the page would carry the image out of view during playback.
+    const row = activeRow.current, list = row?.parentElement;
+    if (!row || !list) return;
+    const visible = list.getBoundingClientRect(), bounds = row.getBoundingClientRect();
+    if (bounds.top < visible.top) list.scrollTop -= visible.top - bounds.top;
+    else if (bounds.bottom > visible.bottom) list.scrollTop += bounds.bottom - visible.bottom;
   }, [index, activeFilter, excluded]);
 
   useEffect(() => {
