@@ -162,8 +162,11 @@ accepted unmatched measured candidates.
 Saved search and coordinate controls are omitted from the main interface. Empty
 searches have an action, not a 0/0 viewer.
 
-FITS cutouts remain losslessly compressed and checksum verified; small PNGs serve
-the UI. Restart checkpoints avoid downloading or counting a completed field twice.
+FITS cutouts remain losslessly compressed and checksum verified. The field viewer
+receives each frame's resampled values as gzipped 16-bit steps over its finite range
+(0.4 counts per step on the reported field, well below sky noise), so the browser
+draws the histogram and applies black and white levels: each frame's own 5th–99.7th
+percentiles by default, or one shared setting for every frame. Restart checkpoints avoid downloading or counting a completed field twice.
 The browser reuses the pinned NumPy/SciPy/Astropy runtime already shipped for
 photometry. The Photutils-containing bundle is deferred until scientific analysis is requested and the device is available. Public source images use a checksum-verified device cache capped at 32 files /
 160 MiB, so retries can reuse downloaded FITS. Input transfer is capped at 160 MiB per field;

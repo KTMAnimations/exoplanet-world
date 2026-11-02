@@ -1,5 +1,8 @@
-"""Small cached display images. This never detects or classifies objects."""
+"""Cached display pixels. This never detects or classifies objects."""
+import os
+import tempfile
 import threading
+from pathlib import Path
 from . import device
 from .archive import ArchiveError
 from ..rubin.storage import atomic_json, read_json
@@ -52,11 +55,25 @@ def frame(manager, path, identity, index):
     target = directory/f'{index}.json'
     with _slots, _locks[(int(identity[:8],16)+index)%len(_locks)]:
         cached = read_json(target)
-        if cached and cached.get('packet_sha256') == work['sha256']: return {**cached,'markers':positions(path,work,index),'source':source_info(path,work,index)}
+        if cached and cached.get('packet_sha256') == work['sha256'] and 'auto_limits' in cached and (directory/f'{index}.u16.gz').exists():
+            return {**cached,'markers':positions(path,work,index),'source':source_info(path,work,index)}
         slot = next(i for i,f in enumerate(work['files']) if f['row']==index and f['kind']=='image')
         source = device.source(manager,path,identity,slot)
         from .browser_pixels import render_preview
         result = render_preview(work,index,path/source['stored_path'],source)
         result['packet_sha256'] = work['sha256']
+        # Pixels first: a saved description always has its pixels.
+        directory.mkdir(parents=True,exist_ok=True,mode=0o700)
+        fd,name = tempfile.mkstemp(dir=directory,prefix='.write-')
+        try:
+            with os.fdopen(fd,'wb') as stream: stream.write(result.pop('values'))
+            os.replace(name,directory/f'{index}.u16.gz')
+        finally: Path(name).unlink(missing_ok=True)
         atomic_json(target,result)
         return {**result,'markers':positions(path,work,index),'source':source_info(path,work,index)}
+
+
+def values(manager, path, identity, index):
+    """Gzipped little-endian uint16 display steps, top row first."""
+    frame(manager, path, identity, index)
+    return (path/'device'/identity/'previews'/f'{index}.u16.gz').read_bytes()

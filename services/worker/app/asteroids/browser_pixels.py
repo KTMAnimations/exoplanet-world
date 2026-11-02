@@ -1,7 +1,7 @@
 """Device adapter: unchanged pixel detector, WCS checks and linker, staged I/O."""
 from pathlib import Path
 import base64
-import io
+import gzip
 import json
 from . import fields,known
 from .archive import ArchiveError
@@ -20,7 +20,8 @@ def preview(encoded, index, root):
     """
     work=json.loads(encoded)
     slot,source=next((i,f) for i,f in enumerate(work['files']) if f['row']==index and f['kind']=='image')
-    return json.dumps(render_preview(work,index,Path(root)/f'input-{slot}.fits.gz',source))
+    result=render_preview(work,index,Path(root)/f'input-{slot}.fits.gz',source)
+    return json.dumps({**result,'values':base64.b64encode(result['values']).decode()})
 
 
 def render_preview(work, index, path, source):
@@ -29,7 +30,6 @@ def render_preview(work, index, path, source):
     from astropy.wcs import WCS
     from astropy.wcs.utils import pixel_to_skycoord,skycoord_to_pixel
     from scipy.ndimage import map_coordinates
-    from PIL import Image
     row=work['rows'][index]
     if file_hash(path)!=source['stored_sha256']: raise ArchiveError('Source image checksum mismatch')
     data,header,wcs=fields.read_image(path)
@@ -47,10 +47,14 @@ def render_preview(work, index, path, source):
     if finite.size < width*width*.5: raise ArchiveError('Too little sky coverage to display this frame')
     lo,hi=np.percentile(finite,[5,99.7])
     if hi<=lo: raise ArchiveError('The image has no usable intensity range')
-    scaled=np.nan_to_num(np.clip((display-lo)/(hi-lo),0,1),nan=0)
-    output=io.BytesIO();Image.fromarray(np.uint8(np.flipud(scaled)*255)).save(output,format='PNG')
+    # 16-bit steps across the finite range (0 marks no data) are far finer than
+    # sky noise; the browser applies black and white levels.
+    minimum,maximum=float(finite.min()),float(finite.max())
+    shown=np.flipud(display)
+    steps=np.where(np.isfinite(shown),np.round((shown-minimum)/(maximum-minimum)*65534)+1,0).astype('<u2')
     return {'index':index,'date_utc':row['date_obs'],'width':width,'scale_arcsec_pixel':scale,
-            'png':base64.b64encode(output.getvalue()).decode(),'source_sha256':source['receipt']['sha256']}
+            'minimum':minimum,'maximum':maximum,'auto_limits':[float(lo),float(hi)],'mean':float(finite.mean()),
+            'values':gzip.compress(steps.tobytes(),6),'source_sha256':source['receipt']['sha256']}
 
 
 def analyze(encoded, root, progress=lambda message:None):

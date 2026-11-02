@@ -26,7 +26,7 @@ async def main():
    if path=='/api/discovery/access':return await r.fulfill(json={'signed_in':True,'unlocked':True})
    if path=='/api/jobs':return await r.fulfill(json={'jobs':[]})
    if path.startswith('/api/asteroids/'):
-    if '/previews/' in path and int(path.split('/')[-1])>=3:await frames_released.wait()
+    if '/previews/' in path and int(path.split('/previews/')[1].split('/')[0])>=3:await frames_released.wait()
     body=req.post_data_json if req.method=='POST' else None
     if body and body.get('action')=='heartbeat':heartbeats.append(path)
     if path.endswith('/flags'):body={**body,'observer_code':'TEST','reviewer_id':f['owner']}
@@ -51,7 +51,7 @@ async def main():
   registered=await context.request.post(worker+'/jobs/'+f['job']+'/device/'+f['packet']+'/run',headers=headers,data={})
   permalink=a.base_url+'/asteroids/runs/'+(await registered.json())['run_id']
   started=time.monotonic();await page.goto(permalink,wait_until='domcontentloaded')
-  region=page.get_by_role('region',name='Archive field preview');images=region.locator('img')
+  region=page.get_by_role('region',name='Archive field preview');images=region.locator('canvas[role="img"]')
   views=region.get_by_role('group',name='Run views')
   evidence=region.get_by_role('region',name='Object results')
   await images.first.wait_for();first=time.monotonic()-started
@@ -80,7 +80,7 @@ async def main():
   assert not await page.get_by_text('This field reservation expired. Load another field.',exact=True).count()
   assert await region.get_by_role('img',name='Measured motion position').count()==0
   async def blink():
-   return await page.evaluate("""()=>new Promise((resolve,reject)=>{setTimeout(()=>reject(Error('Frames did not blink')),15000);const box=document.querySelector('[aria-label="Archive field preview"]');let last='',times=[];const timer=setInterval(()=>{const img=[...box.querySelectorAll('img')].find(i=>i.style.visibility==='visible');if(img&&img.alt!==last){last=img.alt;times.push(performance.now());if(times.length===4){clearInterval(timer);resolve(times.slice(1).map((t,i)=>t-times[i]));}}},20);})""")
+   return await page.evaluate("""()=>new Promise((resolve,reject)=>{setTimeout(()=>reject(Error('Frames did not blink')),15000);const box=document.querySelector('[aria-label="Archive field preview"]');let last='',times=[];const timer=setInterval(()=>{const img=[...box.querySelectorAll('canvas[role="img"]')].find(i=>i.style.visibility==='visible');if(img&&img.ariaLabel!==last){last=img.ariaLabel;times.push(performance.now());if(times.length===4){clearInterval(timer);resolve(times.slice(1).map((t,i)=>t-times[i]));}}},20);})""")
   fast=await blink();await region.get_by_role('button',name='Normal',exact=True).click();slow=await blink()
   assert sum(slow)/len(slow)>2*sum(fast)/len(fast),(fast,slow)
   await region.get_by_role('button',name='Fast',exact=True).click()

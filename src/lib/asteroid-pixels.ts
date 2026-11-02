@@ -3,10 +3,11 @@ import { readApiResponse, apiErrorMessage } from './api-response';
 import { backgroundComputationBlocker, claimBackgroundComputation, watchForegroundComputation } from './local-compute-budget';
 
 export type PixelState = { busy: boolean; message: string; error?: string; canSkip?: boolean; running?: boolean };
-export type FieldPreview = { jobId: string; packetId: string; runId?: string; search: { date: string; ra: number; dec: number }; rows?:AsteroidDeviceWork["rows"]; total: number; complete: boolean; historical?: boolean; frames: { index: number; date_utc: string; width: number; png: string; source?: {exposure:string;exptime:number;filter:string;products:Record<string,{url?:string;sha256?:string;retrieved_at?:string}>}; markers?: {id:string;x:number;y:number;status:string}[] }[] };
+export type FieldPreview = { jobId: string; packetId: string; runId?: string; search: { date: string; ra: number; dec: number }; rows?:AsteroidDeviceWork["rows"]; total: number; complete: boolean; historical?: boolean; frames: { index: number; date_utc: string; width: number; minimum: number; maximum: number; auto_limits: [number, number]; mean: number; values: Uint16Array; source?: {exposure:string;exptime:number;filter:string;products:Record<string,{url?:string;sha256?:string;retrieved_at?:string}>}; markers?: {id:string;x:number;y:number;status:string}[] }[] };
 type Options = {
   preview: (value: FieldPreview | null) => void;
   api: <T>(path: string, method: string, body: unknown, signal: AbortSignal) => Promise<T>;
+  bytes: (path: string, signal: AbortSignal) => Promise<ArrayBuffer>;
   worker: (url: string) => Worker;
   bootstrap: (signal: AbortSignal) => Promise<string>;
   claim: typeof claimBackgroundComputation;
@@ -19,6 +20,13 @@ const defaults: Options = {
     method, signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]), cache: 'no-store',
     ...(method === 'POST' ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
   }), 'Could not load this field'),
+  // Display pixels arrive gzipped; the browser expands them.
+  bytes: async (path, signal) => {
+    const response = await fetch(`/api/asteroids/${path}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]), cache: 'no-store' });
+    if (!response.ok) await readApiResponse(response, 'Could not load this frame');
+    if (!response.body) throw new Error('Could not load this frame');
+    return new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  },
   worker: url => new Worker(url),
   bootstrap: async signal => {
     const response = await fetch('/browser/asteroids-pixels-bootstrap.json', { signal, cache: 'no-store' });
@@ -71,7 +79,12 @@ export class AsteroidPixels {
       this.options.preview(preview);let next=0;
       await Promise.all(Array.from({length:Math.min(3,packet.rows.length)},async()=>{
         while(next<packet.rows.length && !signal.aborted){
-          const frame=await api<FieldPreview['frames'][number]>(`jobs/${jobId}/device/${packet.id}/previews/${next++}`);
+          const path=`jobs/${jobId}/device/${packet.id}/previews/${next++}`;
+          // The description renders and caches the frame; its pixels are then a cached read.
+          const described=await api<Omit<FieldPreview['frames'][number],'values'>>(path),buffer=await this.options.bytes(`${path}/pixels`,signal);
+          const values=new Uint16Array(buffer);
+          if(values.length!==described.width*described.width)throw Error('Incomplete frame pixels. Reload this field.');
+          const frame={...described,values};
           if(signal.aborted)return;
           preview={...preview,frames:[...preview.frames,frame].sort((a,b)=>a.index-b.index)};
           this.options.preview(preview);this.emit({busy:true,message:`Loading images ${preview.frames.length} / ${preview.total}`,canSkip:true});

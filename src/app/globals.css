@@ -680,6 +680,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .fits-cutoff-fields input { width: 106px; min-height: 23px; padding: 2px 5px; border: 1px solid #8099b8; border-radius: 0; background: #fff; color: #1e476f; font-size: 11px; }
 .fits-cutoff-fields output { margin-left: 4px; color: #1e476f; }
 .fits-display-error { color: var(--red); padding-top: 5px; }
+/* Pages that style form fields broadly keep these compact display controls. */
+.fits-viewer .fits-cutoff-fields label { display: inline-flex; gap: 5px; font-size: inherit; color: #384552; }
+.fits-viewer .fits-cutoff-fields input[type=number] { width: 106px; min-height: 23px; padding: 2px 5px; border: 1px solid #8099b8; border-radius: 0; background: #fff; color: #1e476f; font-size: 11px; }
 @media (max-width: 700px) { .fits-readout { gap: 8px; } .fits-display-toolbar { gap: 4px; } .fits-cutoff-fields input { width: 84px; } .fits-cutoff-fields > span { order: 3; width: 100%; } }
 .reference-aids .star-error { color: var(--red); font-size: 12px; margin-top: 8px; }
 .fits-viewer .frame-excluded-label { position: absolute; top: 10px; right: 10px; padding: 5px 9px; background: var(--pink-pale); color: var(--red); font-size: 11px; }

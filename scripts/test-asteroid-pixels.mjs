@@ -11,7 +11,7 @@ function harness(followup=false,options={}){
  const queue=new AsteroidPixels(s=>states.push(s),j=>updates.push(j),{
   preview:p=>previews.push(p),
   api:async(path,method,body)=>{calls.push({path,method,body});if(path.endsWith('/packet'))return packet;if(path.includes('/tracks/')&&body?.action==='load'){packet.target.track=path.split('/')[3];job.result.tracks=[{id:packet.target.track,followup:{state:'ready'}}];}if(path==='jobs/job'&&body?.action==='load')delete packet.target.track;return job;},
-  bootstrap:async()=>'/worker.js',claim:async()=>()=>{releases++;},watch:fn=>{watch=fn;return()=>{};},
+  bytes:async()=>new Uint16Array([1,2,3,4]).buffer,bootstrap:async()=>'/worker.js',claim:async()=>()=>{releases++;},watch:fn=>{watch=fn;return()=>{};},
   worker:()=>{const w={postMessage(v){this.input=v;},terminate(){this.stopped=true;},reply(event,extra={}){this.onmessage({data:{id:this.input.id,event,...extra}});}};workers.push(w);return w;},...options
  });
  return{queue,calls,workers,states,updates,previews,get releases(){return releases;},busy:v=>watch?.(v)};
@@ -47,17 +47,19 @@ test('history displays cached thumbnails without loading Python or claiming scie
  const calls=[],states=[],previews=[];
  const packet={id:'past',rows:[{},{}],files:[],search:{date:'2024-03-04'},target:{kind:'survey',index:0}};
  const queue=new AsteroidPixels(s=>states.push(s),()=>{}, {
-  api:async(path,method)=>{calls.push({path,method});return path.endsWith('/packet')?packet:path.includes('/previews/')?{index:Number(path.split('/').at(-1)),png:'real-cache-response'}:{id:'job',state:'failed',message:'This field reservation expired'};},
+  api:async(path,method)=>{calls.push({path,method});return path.endsWith('/packet')?packet:path.includes('/previews/')?{index:Number(path.split('/').at(-1)),width:2}:{id:'job',state:'failed',message:'This field reservation expired'};},
+  bytes:async path=>{calls.push({path,method:'GET'});return new Uint16Array([1,2,3,4]).buffer;},
   claim:async()=>{throw Error('History claimed science');},claimPreview:async()=>{throw Error('History blocked on a lock');},bootstrap:async()=>{throw Error('History loaded Python');},preview:p=>previews.push(p),
   worker:()=>{throw Error('History started a worker');}
  });
  await queue.view('job','past');
  assert.equal(previews.at(-1).historical,true);assert.equal(previews.at(-1).frames.length,2);
+ assert.deepEqual([...previews.at(-1).frames[0].values],[1,2,3,4]);assert.ok(calls.some(c=>c.path==='jobs/job/device/past/previews/0/pixels'));
  assert.ok(calls.every(c=>c.method==='GET'||c.path.endsWith('/run')));assert.equal(states.at(-1).busy,false);assert.equal(states.at(-1).error,undefined);
 });
 
 test('visual browsing loads only thumbnails and waits for human judgement',async()=>{
- const calls=[];const h=harness(false,{bootstrap:async()=>{throw Error('Viewer loaded science');},api:async(path,method,body)=>{calls.push({path,method,body});return path.includes('/previews/')?{index:Number(path.split('/').at(-1)),png:'cached'}:{id:'job',state:'ready',device_work:{id:'packet',rows:[{},{}],search:{date:'2020-10-21'}}};}});
+ const calls=[];const h=harness(false,{bootstrap:async()=>{throw Error('Viewer loaded science');},api:async(path,method,body)=>{calls.push({path,method,body});return path.includes('/previews/')?{index:Number(path.split('/').at(-1)),width:2}:{id:'job',state:'ready',device_work:{id:'packet',rows:[{},{}],search:{date:'2020-10-21'}}};}});
  await h.queue.browse('job');assert.equal(h.workers.length,0);assert.equal(h.previews.at(-1).frames.length,2);
  assert.equal(h.states.at(-1).busy,false);assert.ok(!calls.some(c=>/result|known|sources/.test(c.path)));
  assert.equal(calls.filter(c=>c.body?.action==='load').length,1);

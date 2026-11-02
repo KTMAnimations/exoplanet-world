@@ -71,11 +71,6 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
     if (!next.every(Number.isFinite) || next[0] >= next[1]) { setError("Black must be lower than white."); return false; }
     changeDisplay({ limits: next, mode: "fixed" }); setError(""); return true;
   };
-  const span = preview.maximum - preview.minimum;
-  const step = Math.max(span / 10000, Number.EPSILON * Math.max(1, Math.abs(preview.maximum)) * 8);
-  const fraction = (value: number) => span ? Math.max(0, Math.min(1, (value - preview.minimum) / span)) : .5;
-  const histogramPeak = Math.max(1, ...preview.histogram.counts);
-  const selectedStyle = { left: `${fraction(black) * 100}%`, width: `${Math.max(0, fraction(white) - fraction(black)) * 100}%` };
   const fit = size.width && size.height ? Math.min(size.width / preview.width, size.height / preview.height) : 1;
   const imageStyle: CSSProperties = size.width ? { width: preview.width * fit * zoom, height: preview.height * fit * zoom } : { width: "100%" };
   const averagedPreview = preview.sample_method === "mean" && (preview.sample_stride ?? 1) > 1;
@@ -138,21 +133,35 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
     </div>
     {children}
     {showFrameNavigation && <div className="fits-stack"><button aria-label="Previous frame" disabled={locked || frameIndex === 0} onClick={() => onFrame(frameIndex - 1)}><ChevronLeft /></button><input type="range" aria-label="Observation frame" min={1} max={frameCount} step={1} value={frameIndex + 1} disabled={locked} onChange={(event) => onFrame(Number(event.target.value) - 1)} /><button aria-label="Next frame" disabled={locked || frameIndex === frameCount - 1} onClick={() => onFrame(frameIndex + 1)}><ChevronRight /></button><output>{frameIndex + 1} / {frameCount}</output></div>}
-    <div data-review-ui className="fits-contrast" role="group" aria-label="Brightness and contrast">
-      <div className={`fits-colorbar${inverted ? " fits-colorbar--inverted" : ""}`} aria-hidden="true" />
-      <div className="fits-histogram" aria-label={`Pixel histogram, ${number(preview.minimum)} to ${number(preview.maximum)}`}>
-        <svg viewBox="0 0 128 52" preserveAspectRatio="none" role="img" aria-label="Histogram of displayed FITS pixel values; logarithmic count axis">
-          {preview.histogram.counts.map((count, index) => { const height = Math.log1p(count) / Math.log1p(histogramPeak) * 50; return <rect key={index} x={preview.constant ? 63.5 : index * 128 / preview.histogram.counts.length} y={52 - height} width={preview.constant ? 1 : 128 / preview.histogram.counts.length} height={height} />; })}
-        </svg>
-        <div className="fits-histogram-window" style={selectedStyle} aria-hidden="true" />
-        <input className="fits-cutoff fits-cutoff--black" type="range" aria-label="Black display cutoff" min={preview.minimum} max={preview.maximum} step="any" value={Math.max(preview.minimum, Math.min(preview.maximum, black))} disabled={disabled || !span || !!decoded.error}
-          onChange={(event) => edit([Math.min(Number(event.target.value), white - step), white])} />
-        <input className="fits-cutoff fits-cutoff--white" type="range" aria-label="White display cutoff" min={preview.minimum} max={preview.maximum} step="any" value={Math.max(preview.minimum, Math.min(preview.maximum, white))} disabled={disabled || !span || !!decoded.error}
-          onChange={(event) => edit([black, Math.max(Number(event.target.value), black + step)])} />
-      </div>
-      <div className="fits-histogram-limits"><span>{number(preview.minimum)}</span><span>{number(preview.maximum)}</span></div>
-      <div className="fits-cutoff-fields"><CutoffInput label="Black" value={black} disabled={disabled || !!decoded.error} onCommit={(value) => edit([value, white])} /><span>Mean <output>{number(preview.mean)}</output></span><CutoffInput label="White" value={white} disabled={disabled || !!decoded.error} onCommit={(value) => edit([black, value])} /></div>
-      {error && <div className="fits-display-error" role="alert">{error}</div>}
+    <FitsContrast minimum={preview.minimum} maximum={preview.maximum} counts={preview.histogram.counts} constant={preview.constant} mean={preview.mean}
+      black={black} white={white} inverted={inverted} disabled={disabled || !!decoded.error} onEdit={edit} error={error} />
+  </div>;
+}
+
+/** Histogram with black and white cutoffs; also used by asteroid field frames. */
+export function FitsContrast({ minimum, maximum, counts, constant = false, mean, black, white, inverted, disabled, onEdit, error }: {
+  minimum: number; maximum: number; counts: number[]; constant?: boolean; mean: number; black: number; white: number; inverted: boolean;
+  disabled: boolean; onEdit: (limits: [number, number]) => boolean; error: string;
+}) {
+  const span = maximum - minimum;
+  const step = Math.max(span / 10000, Number.EPSILON * Math.max(1, Math.abs(maximum)) * 8);
+  const fraction = (value: number) => span ? Math.max(0, Math.min(1, (value - minimum) / span)) : .5;
+  const histogramPeak = Math.max(1, ...counts);
+  const selectedStyle = { left: `${fraction(black) * 100}%`, width: `${Math.max(0, fraction(white) - fraction(black)) * 100}%` };
+  return <div data-review-ui className="fits-contrast" role="group" aria-label="Brightness and contrast">
+    <div className={`fits-colorbar${inverted ? " fits-colorbar--inverted" : ""}`} aria-hidden="true" />
+    <div className="fits-histogram" aria-label={`Pixel histogram, ${number(minimum)} to ${number(maximum)}`}>
+      <svg viewBox="0 0 128 52" preserveAspectRatio="none" role="img" aria-label="Histogram of displayed FITS pixel values; logarithmic count axis">
+        {counts.map((count, index) => { const height = Math.log1p(count) / Math.log1p(histogramPeak) * 50; return <rect key={index} x={constant ? 63.5 : index * 128 / counts.length} y={52 - height} width={constant ? 1 : 128 / counts.length} height={height} />; })}
+      </svg>
+      <div className="fits-histogram-window" style={selectedStyle} aria-hidden="true" />
+      <input className="fits-cutoff fits-cutoff--black" type="range" aria-label="Black display cutoff" min={minimum} max={maximum} step="any" value={Math.max(minimum, Math.min(maximum, black))} disabled={disabled || !span}
+        onChange={(event) => onEdit([Math.min(Number(event.target.value), white - step), white])} />
+      <input className="fits-cutoff fits-cutoff--white" type="range" aria-label="White display cutoff" min={minimum} max={maximum} step="any" value={Math.max(minimum, Math.min(maximum, white))} disabled={disabled || !span}
+        onChange={(event) => onEdit([black, Math.max(Number(event.target.value), black + step)])} />
     </div>
+    <div className="fits-histogram-limits"><span>{number(minimum)}</span><span>{number(maximum)}</span></div>
+    <div className="fits-cutoff-fields"><CutoffInput label="Black" value={black} disabled={disabled} onCommit={(value) => onEdit([value, white])} /><span>Mean <output>{number(mean)}</output></span><CutoffInput label="White" value={white} disabled={disabled} onCommit={(value) => onEdit([black, value])} /></div>
+    {error && <div className="fits-display-error" role="alert">{error}</div>}
   </div>;
 }
