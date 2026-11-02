@@ -89,19 +89,26 @@ export class AsteroidPixels {
     if(generation===this.generation)await this.run(flag.job_id,undefined,flag.packet_id,flag);
   }
   async preliminary(jobId:string,packetId:string):Promise<AsteroidPreliminary|null> {
-    if(this.disposed || this.abort)return null;
+    if(this.disposed)return null;
+    // Checking another field replaces a check still running; its result would be discarded.
+    const previous=this.finished;this.abort?.abort();
+    let settled!:()=>void;const finished=new Promise<void>(resolve=>settled=resolve);this.finished=finished;
+    const current=()=>this.finished===finished;
+    let stage='',step=0,since=Date.now();
+    const show=()=>{if(current())this.emit({busy:true,message:`${stage} · ${elapsed(since)}`});};
+    const report=(message:string,next:number)=>{if(next!==step){step=next;since=Date.now();}stage=message;show();};
+    // Shown before any request, so starting a check is always visible.
+    report('Starting',0);
+    await previous;
+    if(this.disposed || !current()){settled();return null;}
     const controller=new AbortController();this.abort=controller;const signal=controller.signal;
     const api=<T>(path:string,method='GET',body?:unknown)=>this.options.api<T>(path,method,body,signal);
     let release:(()=>void)|null=null,unwatch:(()=>void)|null=null;let failure:string|undefined;let paused=false;
-    let stage='',step=0,since=Date.now();
-    const show=()=>this.emit({busy:true,message:`${stage} · ${elapsed(since)}`});
-    const report=(message:string,next:number)=>{if(next!==step){step=next;since=Date.now();}stage=message;show();};
     const ticker=setInterval(()=>{if(stage)show();},1000);
     const prefix=`jobs/${jobId}/device/${packetId}`;
     try {
       const cached=await api<AsteroidPreliminary>(`${prefix}/preliminary`);
       if(cached.state==='ready')return cached;
-      report('Starting',0);
       await api(`${prefix}/preliminary`,'POST',{});
       const packet=await api<AsteroidDeviceWork>(`${prefix}/packet`);
       while(!(release=await this.options.claim())) {
@@ -126,7 +133,7 @@ export class AsteroidPixels {
     } catch(error) {
       if(!signal.aborted)failure=apiErrorMessage(error,'Motion check unavailable. You can still mark objects.');
       return null;
-    } finally {clearInterval(ticker);this.worker?.terminate();this.worker=null;unwatch?.();release?.();if(this.abort===controller)this.abort=null;this.emit({busy:false,message:'',error:failure??(paused?'Paused for a reduction on this device. ':undefined)});}
+    } finally {clearInterval(ticker);this.worker?.terminate();this.worker=null;unwatch?.();release?.();if(this.abort===controller)this.abort=null;if(current())this.emit({busy:false,message:'',error:failure??(paused?'Paused for a reduction on this device. ':undefined)});settled();}
   }
   async next(jobId: string, viewedPacket?: string) {
     if (this.advancing || this.disposed) return;

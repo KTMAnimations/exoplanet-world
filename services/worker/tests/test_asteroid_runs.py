@@ -32,6 +32,7 @@ def test_shared_runs_retain_public_pixels_and_do_not_publish_private_reviews(tmp
     other,_,_=account(m)
     result=runs.listing(m,other)
     assert len(result['items'])==1 and not result['items'][0]['mine'] and result['items'][0]['flags']==0
+    assert result['items'][0]['objects']==1
     assert all(secret not in str(result) for secret in (owner,job,'FIRST',flag['id']))
     opened=runs.open_run(m,other,key);assert opened['job_id']!=job and opened['packet_id']!=packet
     otherpath=m.directory(other,opened['job_id']);otherwork=device.packet(otherpath,opened['packet_id'])
@@ -40,10 +41,18 @@ def test_shared_runs_retain_public_pixels_and_do_not_publish_private_reviews(tmp
     assert findings.get(path,packet,flag['id'])['decision']=='keep'
     assert runs.open_run(m,other,key)==opened
     assert runs.listing(m,owner)['items'][0]['flags']==1
+    assert runs.listing(m,other)['items'][0]['objects']==1
     shutil.rmtree(path)
     third,_,_=account(m);replay=runs.open_run(m,third,key)
     assert device.asset(m.directory(third,replay['job_id']),replay['packet_id'],0).read_bytes()==b'public source bytes'
     with pytest.raises(ArchiveError):runs.open_run(m,third,'../'+key)
+
+
+def test_moving_objects_count_each_object_once_across_reviewers():
+    track=lambda dec:{'observations':[{'exposure':e,'ra':150.,'dec':dec+e*1e-4} for e in range(4)]}
+    flag=lambda n,decision,result=None:{'id':str(n),'updated_at':f'2026-11-02T00:0{n}:00Z','decision':decision,'result':result}
+    assert runs.moving([flag(1,'keep',{'track':track(3.)}),flag(2,'keep',{'track':track(3.)}),flag(3,'keep',{'track':track(3.1)}),
+                        flag(4,'keep'),flag(5,'unsure',{'track':track(3.2)}),flag(6,'artifact')])==3
 
 
 def test_preliminary_suggestions_do_not_vote_complete_or_advance_a_field(tmp_path):
@@ -86,6 +95,7 @@ def test_history_requires_a_current_human_decision_not_images_visits_or_checks(t
         assert mine['finding_id']==flag['id']
         shared=runs.listing(m,other)['items'][0]
         assert not shared['mine'] and not shared['finding_id'] and not any(shared['decisions'].values())
+        assert mine['objects']==shared['objects']==(decision=='keep')
         runs.open_run(m,other,key)
         assert not runs.listing(m,other)['items'][0]['mine']
     before=runs.listing(m,owner)['items'][0]['updated_at']

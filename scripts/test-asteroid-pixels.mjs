@@ -99,6 +99,21 @@ test('motion check names what it waits for, numbers each stage and shows elapsed
  }
  h.workers[0].reply('result',{submission:{tracks:[]}});await pending;assert.equal(h.states.at(-1).busy,false);
 });
+test('a motion check shows progress before its saved result arrives',async()=>{
+ let answer;const h=harness(false,{api:path=>path.endsWith('/preliminary')?new Promise(resolve=>{answer=resolve;}):Promise.resolve({})});
+ const pending=h.queue.preliminary('job','packet');
+ assert.equal(h.states.at(-1).busy,true);assert.match(h.states.at(-1).message,/^Starting · 0:00$/);
+ await tick();answer({state:'ready',tracks:[]});assert.deepEqual(await pending,{state:'ready',tracks:[]});assert.equal(h.states.at(-1).busy,false);
+});
+test('checking another field replaces a running check without hiding its progress',async()=>{
+ const h=harness(false,{api:async(path)=>path.endsWith('/packet')?{id:path.split('/')[3],target:{kind:'survey'},rows:[{}]}:path.endsWith('/result')?{state:'ready',tracks:[]}:{state:'not_checked',tracks:[]}});
+ const first=h.queue.preliminary('job','first');await tick();await tick();assert.equal(h.workers[0].input.id,'first');
+ const count=h.states.length;const second=h.queue.preliminary('job','second');
+ assert.equal(await first,null);await tick();await tick();
+ assert.equal(h.workers[0].stopped,true);assert.equal(h.workers[1].input.id,'second');
+ assert.ok(h.states.slice(count).every(state=>state.busy),'progress disappeared between checks');
+ h.workers[1].reply('result',{submission:{tracks:[]}});assert.equal((await second).state,'ready');assert.equal(h.states.at(-1).busy,false);
+});
 test('a motion check stopped for a reduction says why instead of disappearing',async()=>{
  const h=harness(false,{api:async(path)=>path.endsWith('/packet')?{id:'packet',target:{kind:'survey'},rows:[{}]}:{state:'not_checked',tracks:[]}});
  const pending=h.queue.preliminary('job','packet');await tick();await tick();h.busy(true);await pending;

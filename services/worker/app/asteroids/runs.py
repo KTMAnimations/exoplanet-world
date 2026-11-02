@@ -59,10 +59,24 @@ def decisions(path,work):
             if f.get('decision') in {'keep','artifact','unsure'} and not f.get('duplicate_of')]
 
 
+def moving(flags):
+    """Objects anyone marked Yes; reviewers' measurements of one object count once."""
+    from .findings import same_track
+    tracks,count=[],0
+    for flag in sorted(flags,key=lambda f:(f.get('created_at',f['updated_at']),f['id'])):
+        if flag['decision']!='keep':continue
+        track=(flag.get('result') or {}).get('track')
+        if track:
+            if any(same_track(t,track) for t in tracks):continue
+            tracks.append(track)
+        count+=1
+    return count
+
+
 def listing(manager,owner):
     # Retaining images is separate from history. Only explicit, still-active
     # human decisions qualify; visits and automatic checks never do.
-    own={};decided={}
+    own={};decided={};everyone={}
     with manager.lock:
         for path,work in packets(manager):
             try:register(manager,path,work)
@@ -71,6 +85,7 @@ def listing(manager,owner):
             if not active:continue
             key=identity(work);stamp=max(f['updated_at'] for f in active)
             decided[key]=max(decided.get(key,''),stamp)
+            everyone.setdefault(key,[]).extend(active)
             if path.parent.name==owner:own.setdefault(key,[]).extend(active)
     items=[]
     for file in (manager.shared.root/'runs').glob('*/run.json'):
@@ -80,7 +95,7 @@ def listing(manager,owner):
         latest=max(mine,key=lambda f:(f['updated_at'],f['id'])) if mine else None
         items.append({'id':run['id'],'search':{k:work['search'][k] for k in ('date','ra','dec')},'frames':len(work['rows']),
                       'created_at':run['created_at'],'updated_at':latest['updated_at'] if latest else decided[run['id']],
-                      'mine':bool(mine),'flags':len(mine),'finding_id':latest['id'] if latest else None,
+                      'mine':bool(mine),'flags':len(mine),'objects':moving(everyone[run['id']]),'finding_id':latest['id'] if latest else None,
                       'decisions':{decision:sum(f['decision']==decision for f in mine) for decision in ('keep','artifact','unsure')}})
     return {'items':sorted(items,key=lambda r:(r['updated_at'],r['id']),reverse=True)}
 

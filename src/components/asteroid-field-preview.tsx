@@ -44,7 +44,8 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
   const [loaded, setLoaded] = useState<Set<number>>(() => new Set());
   const [failed, setFailed] = useState(false);
   const [speed, setSpeed] = useState(180), [positions,setPositions]=useState(true);
-  const [cursor,setCursor]=useState({x:.5,y:.5});
+  // The marking crosshair is for keyboard marking; pointer users already have one.
+  const [cursor,setCursor]=useState({x:.5,y:.5}),[keyboardCursor,setKeyboardCursor]=useState(false);
   const [decision, setDecision] = useState<"keep" | "unsure" | null>(null), [marks, setMarks] = useState<AsteroidMark[]>(savedMarks ?? []);
   const [saving, setSaving] = useState(false), [error, setError] = useState("");
   const [inverted, setInverted] = useState(false);
@@ -74,7 +75,7 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
     const timer = window.setInterval(() => { if (!document.hidden) setFrame(value => indices[(indices.indexOf(value)+1)%indices.length]); }, speed);
     return () => window.clearInterval(timer);
   }, [playing, includedSequence, speed]);
-  const engage = (value: "keep" | "unsure") => { onEngage?.(); setDecision(value); setPlay(false); setFrame(included[0]?.index??0); setMarks([]); };
+  const engage = (value: "keep" | "unsure") => { onEngage?.(); setDecision(value); setKeyboardCursor(false); setPlay(false); setFrame(included[0]?.index??0); setMarks([]); };
   const mark = (x: number, y: number) => {
     if (!decision || !shown || saving || excluded.includes(shown.index)) return;
     setCursor({x,y});
@@ -88,9 +89,9 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
       if (!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"," ","Enter"].includes(event.key) || ignoresFrameKeys(event) || !frames.length) return;
       if (event.key === " " || event.key === "Enter") {
         if (event.target instanceof Element && event.target.closest("button, a, summary")) return;
-        event.preventDefault(); mark(cursor.x, cursor.y); return;
+        event.preventDefault(); setKeyboardCursor(true); mark(cursor.x, cursor.y); return;
       }
-      event.preventDefault();
+      event.preventDefault(); setKeyboardCursor(true);
       setCursor(p => ({ x: Math.max(0, Math.min(1, p.x + (event.key === "ArrowRight" ? .005 : event.key === "ArrowLeft" ? -.005 : 0))), y: Math.max(0, Math.min(1, p.y + (event.key === "ArrowDown" ? .005 : event.key === "ArrowUp" ? -.005 : 0))) }));
     };
     window.addEventListener("keydown", keys);
@@ -113,7 +114,7 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
       {preview.frames.map(item => <Image unoptimized loading="eager" key={item.index} src={`data:image/png;base64,${item.png}`} alt={`Field exposure ${item.index + 1}, ${item.date_utc} UTC`} width={item.width} height={item.width}
         className={`${styles.frame} ${inverted ? styles.inverted : ""}`} style={{ visibility: shown?.index === item.index ? "visible" : "hidden" }}
         onLoad={() => setLoaded(value => new Set([...value, item.index]))} onError={() => setFailed(true)} />)}
-      {decision && <span className={styles.markCursor} style={{left:`${cursor.x*100}%`,top:`${cursor.y*100}%`}} aria-hidden="true">+</span>}
+      {decision && keyboardCursor && <span className={styles.markCursor} style={{left:`${cursor.x*100}%`,top:`${cursor.y*100}%`}} aria-hidden="true">+</span>}
       {shown && positions && !decision && suggestions.flatMap(t=>t.marks.filter(m=>m.index===shown.index).map(m=><span key={`suggested:${t.id}`} className={`${styles.marker} ${styles.suggested}`} role="img" aria-label={`Suggested motion ${t.id}`} style={{left:`${m.x*100}%`,top:`${m.y*100}%`}} />))}
       {shown && positions && objects.flatMap((f,i)=>markPath(f).filter(m=>m.index===shown.index).map(m=><span key={`object:${f.id}`} className={`${styles.marker}${f.id===selected?.id?` ${styles.selectedMarker}`:''}`} role="img" aria-label={objectLabel(f,i)} style={{left:`${m.x*100}%`,top:`${m.y*100}%`}}><span className={`${styles.markerLabel}${m.x>.7?` ${styles.markerLabelLeft}`:''}`} aria-hidden="true">{objectLabel(f,i)}</span></span>))}
       {shown && (decision || !selected) && marks.filter(m => m.index === shown.index).map(m => <span key={m.index} className={styles.marker} role="img" aria-label="Your marked position" style={{left:`${m.x*100}%`,top:`${m.y*100}%`}} />)}
@@ -136,8 +137,8 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
     {currentSource?.startsWith('https://datalab.noirlab.edu/')&&<a className={styles.sourceLink} href={currentSource} target="_blank" rel="noreferrer">Source FITS · frame {index+1} ↗</a>}
     </div><div className={styles.reviewSide}><section className={styles.assessment} aria-label="Classification">
       <h2>{objects.length?"Another moving object?":"Moving object?"}</h2>
-      {checkState?.busy ? <AsteroidProgress label="Motion check" message={checkState.message} /> : <p className={styles.savedDecision} role="status">{preliminary?.state==='ready'?(suggestions.length?`${suggestions.length} motion suggestion${suggestions.length===1?'':'s'}`:preliminary.tracks.length?"":"No motion suggested. You can still mark an object."):checkState?.error||""}{!preliminary&&onCheck&&<button className="text-button" onClick={onCheck}>Check motion</button>}</p>}
-      {!decision&&!!suggestions.length&&<div className={styles.suggestionButtons}>{suggestions.map(t=><button className="text-button" key={t.id} onClick={()=>{onEngage?.();setDecision('keep');setMarks([t.marks[0],t.marks[t.marks.length-1]]);setFrame(Math.max(0,t.marks[0].index));setPlay(false);}}>Inspect suggestion {t.id}</button>)}</div>}
+      {checkState?.busy ? <AsteroidProgress label="Motion check" message={checkState.message} /> : <p className={styles.savedDecision} role="status">{preliminary?.state==='ready'?(suggestions.length?`${suggestions.length} motion suggestion${suggestions.length===1?'':'s'}`:objects.length?"No new motion suggested.":"No motion suggested. You can still mark an object."):checkState?.error||""}{!preliminary&&onCheck&&<button className="text-button" onClick={onCheck}>Check motion</button>}</p>}
+      {!decision&&!!suggestions.length&&<div className={styles.suggestionButtons}>{suggestions.map(t=><button className="text-button" key={t.id} onClick={()=>{onEngage?.();setDecision('keep');setKeyboardCursor(false);setMarks([t.marks[0],t.marks[t.marks.length-1]]);setFrame(Math.max(0,t.marks[0].index));setPlay(false);}}>Inspect suggestion {t.id}</button>)}</div>}
       {decision ? <><p className={styles.markHelp}>{marks.length < 2 ? `Click the object in ${marks.length ? "this second" : "the first"} frame.` : "Two positions marked."}</p>
         <div className="action-row">
         <button className="primary-button" disabled={saving || marks.length < 2} onClick={() => void submit()}>{saving ? "Saving…" : "Send for analysis"}</button>
