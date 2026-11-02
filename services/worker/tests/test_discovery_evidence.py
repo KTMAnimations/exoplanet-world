@@ -131,6 +131,43 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'integrity'):
             evidence.bundle_files(other)
 
+    def test_source_snapshots_share_one_copy_and_never_write_shared_bytes(self):
+        first, second = self.directory / 'a.py', Path(self.tmp.name) / 'other.py'
+        evidence.share_source_file(b'version 1\n', first)
+        evidence.share_source_file(b'version 1\n', second)
+        self.assertTrue(first.samefile(second))
+        evidence.share_source_file(b'version 2\n', second)
+        self.assertEqual(first.read_bytes(), b'version 1\n')
+        self.assertEqual(second.read_bytes(), b'version 2\n')
+        digest = hashlib.sha256(b'version 1\n').hexdigest()
+        stored = archive.root() / 'artifacts' / 'source-files' / f'{digest}.py'
+        stored.unlink()
+        stored.write_bytes(b'corrupt')
+        third = self.directory / 'c.py'
+        evidence.share_source_file(b'version 1\n', third)
+        self.assertEqual(third.read_bytes(), b'version 1\n')
+        self.assertFalse(third.samefile(stored))
+        with patch.object(evidence.os, 'link', side_effect=OSError('Too many links')):
+            evidence.share_source_file(b'version 3\n', first)
+        self.assertEqual(first.read_bytes(), b'version 3\n')
+        self.assertEqual(list(self.directory.glob('.source-link-*')), [])
+
+    def test_finished_jobs_link_copied_sources_and_running_jobs_are_left(self):
+        jobs = archive.root() / 'shared' / 'jobs'
+        for job, state in (('done', 'complete'), ('private', 'complete'), ('running', 'running')):
+            directory = jobs / job if job != 'private' else archive.root() / 'jobs' / 'owner' / job
+            code = directory / 'investigation-source' / 'app' / 'discovery'
+            code.mkdir(parents=True)
+            archive.atomic_json(directory / 'job.json', {'state': state})
+            (code / 'science.py').write_bytes(b'same\n')
+        self.assertEqual(evidence.share_job_sources(), 2)
+        science = lambda directory: directory / 'investigation-source' / 'app' / 'discovery' / 'science.py'
+        done, private, running = science(jobs / 'done'), science(archive.root() / 'jobs' / 'owner' / 'private'), science(jobs / 'running')
+        self.assertTrue(done.samefile(private))
+        self.assertEqual(running.stat().st_nlink, 1)
+        self.assertEqual(done.read_bytes(), b'same\n')
+        self.assertEqual(evidence.share_job_sources(), 2)
+
     def test_product_versions_do_not_share_completion_identity(self):
         product = {'dataURL': 'mast:HLSP/qlp/hlsp_qlp_tess_ffi_s0001-1_tess_v01_llc.fits',
                    'target_name': '123', 'sequence_number': 1, 'provenance_name': 'QLP', 'obsid': 1}

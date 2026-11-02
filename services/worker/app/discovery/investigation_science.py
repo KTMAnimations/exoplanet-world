@@ -670,8 +670,9 @@ def run(directory, request, progress):
     snapshots = directory / 'investigation-source' / 'app' / 'discovery'
     snapshots.mkdir(parents=True, exist_ok=True)
     (snapshots.parent / '__init__.py').touch()
+    from .evidence import share_source_file
     for item in Path(__file__).parent.glob('*.py'):
-        shutil.copyfile(item, snapshots / item.name)
+        share_source_file(item.read_bytes(), snapshots / item.name)
     progress(20, 'Checking prior reports', 'catalogs')
     from .archive import retry_failed_catalogs
     with retry_failed_catalogs(bool(request.get('refresh_catalogs'))):

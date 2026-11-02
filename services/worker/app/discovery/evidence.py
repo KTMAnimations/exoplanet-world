@@ -54,6 +54,61 @@ def snapshot_source(directory, result, folder='source'):
     return reference
 
 
+SOURCE_FOLDERS = ('source', 'followup-source', 'recheck-source', 'search-source', 'render-source',
+                  'attribution-source', 'investigation-source')
+
+
+def share_source_file(content, destination):
+    """Save a snapshot file as a hard link to one content-addressed copy.
+
+    The replacement is atomic and never writes into an inode another job shares.
+    Filesystems without hard links, or at their link limit, keep a full copy.
+    """
+    destination = Path(destination)
+    stored = root() / 'artifacts' / 'source-files' / f'{hashlib.sha256(content).hexdigest()}.py'
+    if destination.exists() and stored.exists() and destination.samefile(stored):
+        return
+    stored.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent, prefix='.source-link-') as temporary:
+        linked = Path(temporary) / destination.name
+        try:
+            if not stored.exists():
+                linked.write_bytes(content)
+                try:
+                    os.link(linked, stored)
+                except FileExistsError:
+                    pass
+                linked.unlink()
+            os.link(stored, linked)
+            # Verify the linked inode itself before it replaces good bytes.
+            if linked.read_bytes() != content:
+                raise ValueError('Stored source differs from its hash.')
+        except (OSError, NotImplementedError, ValueError):
+            linked.unlink(missing_ok=True)
+            linked.write_bytes(content)
+        os.replace(linked, destination)
+
+
+def share_job_sources():
+    """Link finished jobs' copied source snapshots to shared copies; returns files checked."""
+    base, checked = root(), 0
+    for record in [*(base / 'shared' / 'jobs').glob('*/job.json'), *(base / 'jobs').glob('*/*/job.json')]:
+        try:
+            if json.loads(record.read_text()).get('state') not in {'complete', 'failed', 'cancelled'}:
+                continue
+            # Listed first: linking creates temporary folders beside each file.
+            paths = [path for folder in SOURCE_FOLDERS for path in (record.parent / folder).rglob('*.py')
+                     if not any(part.startswith('.') for part in path.relative_to(record.parent).parts)]
+            for path in paths:
+                if path.is_file() and not path.is_symlink():
+                    share_source_file(path.read_bytes(), path)
+                    checked += 1
+        except (OSError, ValueError):
+            # A job deleted or rewritten mid-pass keeps whatever it has.
+            continue
+    return checked
+
+
 def bundle_files(directory, folder='source'):
     """Expand a verified bundle for portable offline exports, including legacy jobs."""
     reference = Path(directory) / f'{folder}-reference.json'
