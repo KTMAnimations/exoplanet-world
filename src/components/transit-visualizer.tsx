@@ -99,6 +99,10 @@ function GeometryControls({ jobId, publicId, active = true, planetName, resultRe
   const phaseMin = savedCurve?.[0].phase ?? -.1;
   const phaseMax = savedCurve?.[savedCurve.length-1].phase ?? .1;
   const currentPhase = Math.max(phaseMin, Math.min(phaseMax, phase));
+  // EXOTIC's duration counts only time inside the frames; NASA's spans first to last contact.
+  const period = ownResult?.parameters.period?.value ?? nasa?.parameters.period?.value;
+  const frameHours = savedCurve && period ? (phaseMax-phaseMin)*period*24 : null;
+  const nasaHours = nasa?.parameters.durationHours?.value;
   useEffect(() => {
     if (!playing || !valid || !active) return;
     const timer = setInterval(() => setPhase((value) => value >= phaseMax ? phaseMin : Math.max(phaseMin, value)+(phaseMax-phaseMin)/200), 80);
@@ -133,13 +137,14 @@ function GeometryControls({ jobId, publicId, active = true, planetName, resultRe
       <details className="transit-adjustments" open={Boolean(nasa && !canShow(publishedGeometry))}><summary>Parameters</summary>
       <div className="transit-comparison-scroll"><table className="transit-comparison" aria-label={`${publicId ? "Observation fit" : "Your result"} compared with NASA archive values`}>
         <thead><tr><th scope="col">Parameter</th><th scope="col">{publicId ? "Observation fit" : "Your result"}</th><th scope="col">NASA archive{nasa && (nasa.stale || error) ? " (saved)" : ""}</th></tr></thead>
-        <tbody>{PARAMETER_ROWS.map(([key, label]) => <tr key={key}><th scope="row">{label}</th><td>{formatTransitParameter(ownResult?.parameters[key])}</td><td>{formatTransitParameter(nasa?.parameters[key])}{nasa?.parameters[key]?.kind === "derived" && " (derived)"}</td></tr>)}</tbody>
+        <tbody>{PARAMETER_ROWS.map(([key, label]) => <tr key={key}><th scope="row">{label}</th><td>{formatTransitParameter(ownResult?.parameters[key])}{key === "durationHours" && ownResult?.parameters[key] && " (within frames)"}</td><td>{formatTransitParameter(nasa?.parameters[key])}{nasa?.parameters[key]?.kind === "derived" && " (derived)"}</td></tr>)}</tbody>
       </table></div>
       <div className="transit-comparison-foot">{!resultReady && <span>Run EXOTIC to add your result.</span>}{nasa && <a href={nasa.sourceUrl} target="_blank" rel="noreferrer">NASA published values</a>}<button type="button" className="text-button" disabled={loading} onClick={() => setLoadAttempt(value => value + 1)}>{loading ? "Loading NASA…" : error ? "Retry NASA lookup" : "Refresh NASA values"}</button></div>
       </details>
       {error && <p role={nasa ? "status" : "alert"} className={nasa ? "review-help" : "star-error"}>{error}</p>}
       {resultError && <p role="status" className="review-help">{resultError}</p>}
       {derivedAxis && <p className="review-help">NASA a/R★ is derived from orbital distance and stellar radius in the same publication. Uncertainty not propagated.</p>}
+      {frameHours && nasaHours && frameHours < nasaHours && <p className="review-help">NASA&apos;s transit lasts {nasaHours.toFixed(1)} h, longer than {publicId ? "these" : "your"} frames ({frameHours.toFixed(1)} h), so they cover only part of it.</p>}
       {nasa && !canShow(publishedGeometry) && <p className="review-help">{missingNasa.length ? `NASA geometry unavailable: missing ${missingNasa.join(", ")}. Available values are shown in Parameters.` : "NASA geometry is outside the supported illustration range. Available values are shown in Parameters."}</p>}
     </>}
     {(publicId || jobId) && source === "Example geometry" ? !nasa && <p className="review-help" role="status">{loading ? "Loading observation geometry…" : "A complete geometry is unavailable for this observation. Available values are listed under Parameters."}</p> : <>

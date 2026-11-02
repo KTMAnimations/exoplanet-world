@@ -33,6 +33,16 @@ test('nonlinear coefficients preserve the EXOTIC law, including negative coeffic
   assert.ok(!validTransitGeometry({...model,limbDarkening:{law:'claret',coefficients:[2,0,0,0]}}));
 });
 
+test('small planets give a smooth, accurate limb-darkened curve', () => {
+  // TOI-4600 b in Sloan r' (EXOTIC coefficients from a saved fit).
+  const ld = {law:'claret',coefficients:[1.839,-3.062,3.448,-1.225]}, k = .0769, flux = z => limbDarkenedFlux(z,k,0,0,ld);
+  const intensity = mu => limbIntensity(mu,{u1:0,u2:0,limbDarkening:ld});
+  let total = 0, blocked = 0;
+  for (let i = 0; i < 1e6; i++) { const r = (i+.5)/1e6, weight = intensity(Math.sqrt(1-r*r))*r; total += weight; if (r < k) blocked += weight; }
+  assert.ok(Math.abs(1-flux(0)-blocked/total) < 1e-6, 'Central depth matches direct integration');
+  for (let z = .002; z < .85; z += .002) assert.ok(Math.abs(flux(z-.002)-2*flux(z)+flux(z+.002)) < 1e-5, `No ripple at z=${z.toFixed(3)}`);
+});
+
 test('native curve playback interpolates model samples without extrapolating',()=>{
   const curve=[{phase:-.02,flux:1},{phase:0,flux:.96},{phase:.02,flux:1}];
   assert.equal(savedTransitFlux(0,curve),.96);
@@ -205,4 +215,19 @@ test('compatible derived NASA geometry enables the model and identifies the deri
   assert.match(JSON.stringify(tree),/Uncertainty not propagated/);
   assert.ok(nodes(tree).some(node=>node.type==='input'&&node.props.value===22.8757612415));
   harness.cleanup();
+});
+
+test('a transit longer than the frames is explained and EXOTIC duration is marked as within frames',async()=>{
+  // Saved TOI-4600 b fit: 5.8 h of frames against NASA's 7.54 h transit.
+  const curve=[{phase:-.0013169211214539012,flux:1},{phase:0,flux:.9942},{phase:.0015906447902592213,flux:1}];
+  const result={planetName:'TOI-4600 b',curve,parameters:{radiusRatio:measure(.1005),inclination:measure(89.54),scaledAxis:measure(94.85,'fixed'),period:measure(82.6869,'fixed'),durationHours:{value:3.12,plus:2.352,minus:2.352,kind:'derived'}}};
+  const nasa={...published,parameters:{radiusRatio:measure(.0769,'published'),inclination:measure(89.76,'published'),scaledAxis:measure(92.65,'published'),durationHours:{value:7.54,plus:.14,minus:.13,kind:'published'}}};
+  const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props?.children):node===false||node==null?'':String(node);
+  const harness=await visualizerHarness({jobId:'job',planetName:'TOI-4600 b',resultReady:true},async()=>Response.json({result,nasa}));
+  const tree=await harness.settle(),all=nodes(tree);
+  assert.ok(all.some(node=>node.type==='p'&&text(node)==="NASA's transit lasts 7.5 h, longer than your frames (5.8 h), so they cover only part of it."));
+  assert.ok(all.some(node=>node.type==='td'&&text(node)==='3.1 ± 2.4 (within frames)'));
+  harness.cleanup();
+  const covered=await visualizerHarness({jobId:'job',planetName:'TOI-4600 b',resultReady:true},async()=>Response.json({result,nasa:{...nasa,parameters:{...nasa.parameters,durationHours:measure(5,'published')}}}));
+  assert.ok(!nodes(await covered.settle()).some(node=>node.type==='p'&&/longer than/.test(text(node))));covered.cleanup();
 });

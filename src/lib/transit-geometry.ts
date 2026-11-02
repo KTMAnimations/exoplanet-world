@@ -31,18 +31,22 @@ export function uniformTransitFlux(separation: number, radius: number): number {
 export function limbDarkenedFlux(z: number, k: number, u1: number, u2: number, limbDarkening?: LimbDarkening | null): number {
   if (!limbDarkening && u1 === 0 && u2 === 0) return uniformTransitFlux(z, k);
   if (z >= 1+k) return 1;
-  let total = 0, blocked = 0;
   // Midpoint annular integration for the geometry illustration. Saved EXOTIC
   // curves use the native model samples directly instead of this approximation.
-  for (let i=0; i<128; i++) {
-    const r = (i+.5)/128, mu = Math.sqrt(1-r*r);
-    const weight = limbIntensity(mu, {u1, u2, limbDarkening})*r;
+  // Annuli span only the radii the planet covers, so they move with it; fixed
+  // annuli made small planets' curves ripple. The unobscured total is exact.
+  const total = limbDarkening ? 1-limbDarkening.coefficients.reduce((sum, coefficient, index) => sum+coefficient*(index+1)/(index+5), 0)
+    : 1-u1/3-u2/6;
+  const inner = Math.max(0, z-k), width = Math.min(1, z+k)-inner, steps = 256;
+  let blocked = 0;
+  for (let i=0; i<steps; i++) {
+    const r = inner+width*(i+.5)/steps, mu = Math.sqrt(1-r*r);
     let fraction = 0;
     if (r+z <= k) fraction = 1;
     else if (z > 0 && Math.abs(r-z) < k) fraction = Math.acos(clamp((r*r+z*z-k*k)/(2*r*z)))/Math.PI;
-    total += weight; blocked += weight*fraction;
+    blocked += limbIntensity(mu, {u1, u2, limbDarkening})*2*r*fraction;
   }
-  return 1-blocked/total;
+  return 1-blocked*width/steps/total;
 }
 
 export function transitPosition(phase: number, model: TransitGeometry) {
