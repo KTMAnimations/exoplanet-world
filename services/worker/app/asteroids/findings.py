@@ -10,6 +10,9 @@ from .archive import ArchiveError
 from . import device, identification
 from ..rubin.storage import atomic_json, read_json, digest, now, file_hash
 
+SAME_MARK = .012  # Fraction of the 6-arcminute preview, about 4″.
+SAME_TRACK_ARCSEC = 2.0
+
 
 def record_review(manager,path,flag,track):
     try: manager.review(path.parent.name,path.name,track,flag['decision'],observer_code=flag['observer_code'],reviewer_id=flag['reviewer_id'])
@@ -31,6 +34,46 @@ def get(path, packet_id, identity):
     return value
 
 
+def flags(path,packet_id):
+    return [f for p in directory(path,packet_id).glob('*.json') if (f:=read_json(p))]
+
+
+def _path(work,flag):
+    track=(flag.get('result') or {}).get('track')
+    from .previews import measured_positions
+    return measured_positions(work,track['observations']) if track else flag['marks']
+
+
+def near(work,marks,path):
+    """Whether new marks lie on another object's straight path at the same exposure times."""
+    times=[float(Time(r['date_obs'],scale='utc').mjd) for r in work['rows']]
+    points=[(times[m['index']],m['x'],m['y']) for m in path]
+    if len({t for t,_,_ in points})<2:return False
+    mean=[sum(p[k] for p in points)/len(points) for k in range(3)]
+    spread=sum((t-mean[0])**2 for t,_,_ in points)
+    slope=[sum((p[0]-mean[0])*(p[k]-mean[k]) for p in points)/spread for k in (1,2)]
+    return all(math.hypot(mean[1]+slope[0]*(times[m['index']]-mean[0])-m['x'],mean[2]+slope[1]*(times[m['index']]-mean[0])-m['y'])<=SAME_MARK for m in marks)
+
+
+def same_track(a,b):
+    from .survey import separation
+    other={o['exposure']:o for o in b['observations']}
+    shared=[(o,other[o['exposure']]) for o in a['observations'] if o['exposure'] in other]
+    return len(shared)>=3 and all(separation(o['ra'],o['dec'],p['ra'],p['dec'])*3600<=SAME_TRACK_ARCSEC for o,p in shared)
+
+
+def mark_duplicates(items):
+    """Label later measurements of an already flagged object; saved flags stay unchanged."""
+    kept=[]
+    for flag in sorted(items,key=lambda f:(f.get('created_at',f['updated_at']),f['id'])):
+        track=(flag.get('result') or {}).get('track')
+        if flag['decision'] not in {'keep','unsure'} or not track:continue
+        twin=next((k for k in kept if k['packet_id']==flag['packet_id'] and same_track(k['result']['track'],track)),None)
+        if twin:flag['duplicate_of']=twin['id']
+        else:kept.append(flag)
+    return items
+
+
 def present(path,flag):
     track=(flag.get('result') or {}).get('track')
     if not track:return flag
@@ -39,7 +82,7 @@ def present(path,flag):
 
 
 def listing(manager, owner):
-    return sorted([present(f.parents[3],read_json(f)) for f in manager.directory(owner).glob('*/device/*/findings/*.json')],key=lambda f:f['updated_at'],reverse=True)
+    return sorted(mark_duplicates([present(f.parents[3],read_json(f)) for f in manager.directory(owner).glob('*/device/*/findings/*.json')]),key=lambda f:f['updated_at'],reverse=True)
 
 
 def save(manager,path,packet_id,marks,decision,observer_code,reviewer_id,excluded_frames=None,reanalyze=False):
@@ -52,6 +95,12 @@ def save(manager,path,packet_id,marks,decision,observer_code,reviewer_id,exclude
     marks=sorted(marks,key=lambda m:m['index'])
     identity=digest([packet_id,marks,reviewer_id])[:20];file=directory(path,packet_id)/f'{identity}.json'
     old=read_json(file);stamp=now()
+    if not old:
+        # Marking the same moving object again revises its flag instead of adding a twin.
+        twin=next((f for f in flags(path,packet_id) if f.get('reviewer_id')==reviewer_id and near(work,marks,_path(work,f))),None)
+        if twin:
+            identity,marks,old,excluded_frames,reanalyze=twin['id'],twin['marks'],twin,None,False
+            file=directory(path,packet_id)/f'{identity}.json'
     excluded=sorted(set(excluded_frames if excluded_frames is not None else (old or {}).get('excluded_frames',[])))
     if any(type(i) is not int or not 0<=i<len(work['rows']) for i in excluded) or len(work['rows'])-len(excluded)<4:
         raise ArchiveError('Keep at least four valid frames for measurement')
@@ -131,12 +180,14 @@ def complete(manager,path,packet_id,identity,submission):
         target=path/track['id'];target.mkdir(parents=True,exist_ok=True)
         for i,raw in enumerate(frames): (target/f'frame-{i}.png').write_bytes(raw)
         atomic_json(target/'images.json',{**info,'state':'ready'})
+        twin=next((f for f in flags(path,packet_id) if f['id']!=identity and f.get('decision') in {'keep','unsure'}
+                   and (f.get('result') or {}).get('track') and same_track(f['result']['track'],track)),None)
         aggregate=read_json(path/'result.json') or {'tracks':[],'fields':[],'detections':0,'source':{},'coordinate_frame':'ICRS','time_scale':'UTC','observatory':{'mpc_code':'W84'}}
-        if not any(t['id']==track['id'] for t in aggregate['tracks']):
+        if not twin and not any(t['id']==track['id'] for t in aggregate['tracks']):
             aggregate['tracks'].append({**track,'human_flag':identity,'search_field':work['search']})
         atomic_json(path/'result.json',aggregate)
-        can_review=True
-        if track['catalog_status']=='unmatched':
+        can_review=not twin  # One object keeps one review and one shared candidate.
+        if can_review and track['catalog_status']=='unmatched':
             with manager.shared.transaction() as state:
                 candidate=manager.shared._candidate(state,path,track,target)
                 if candidate:

@@ -138,7 +138,7 @@ async def main():
   assert len(links)==8 and all('POS=' in href for href in hrefs)
   await page.evaluate('window.scrollTo(0,0)')
   await page.screenshot(path=str(a.output/'sources.png'),full_page=True)
-  await views.get_by_role('button',name='Frames',exact=True).click()
+  await views.get_by_role('button',name='Review',exact=True).click()
   frame_list=region.get_by_role('complementary',name='Frame exclusion')
   await page.evaluate('window.scrollTo(0,0)')
   await page.screenshot(path=str(a.output/'frames-before-exclusion.png'),full_page=True)
@@ -156,7 +156,7 @@ async def main():
   assert len(saved[-1]['result']['track']['observations'])==7
   assert all(o['exposure']!=json.loads((root/'device'/f['packet']/'packet.json').read_text())['rows'][1]['obs_id'] for o in saved[-1]['result']['track']['observations'])
   await evidence.get_by_text('7 / 7 included frames',exact=True).wait_for()
-  await views.get_by_role('button',name='Frames',exact=True).click()
+  await views.get_by_role('button',name='Review',exact=True).click()
   await frame_list.get_by_role('button',name='Restore all',exact=True).click()
   await region.get_by_role('button',name='Apply & reanalyze',exact=True).click()
   for _ in range(1200):

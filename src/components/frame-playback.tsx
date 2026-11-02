@@ -8,12 +8,12 @@ import { framePreloadIndices } from "@/lib/frame-preview-cache";
 import { apiErrorMessage } from "@/lib/api-response";
 import styles from "./playback-speed.module.css";
 
-export function FramePlayback<T = FramePreview>({ frames, frameIndices, index, ready, disabled, pauseKey, preloadable, loadFrame, onAdvance, onFrame, onPlayingChange }: {
+export function FramePlayback({ frames, frameIndices, index, ready, disabled, pauseKey, preloadable, loadFrame, onAdvance, onFrame, onPlayingChange }: {
   frames: ObservationReview["frames"]; index: number; ready: boolean; disabled: boolean; pauseKey: number;
   frameIndices?: number[];
   preloadable?: Record<string, unknown>;
-  loadFrame: (index: number) => Promise<T>;
-  onAdvance: (index: number, preview: T | null) => void; onFrame: (index: number) => void;
+  loadFrame: (index: number) => Promise<FramePreview>;
+  onAdvance: (index: number, preview: FramePreview | null) => void; onFrame: (index: number) => void;
   onPlayingChange?: (playing: boolean) => void;
 }) {
   const [session, setSession] = useState<number | null>(null);

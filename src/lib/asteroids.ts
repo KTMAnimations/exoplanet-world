@@ -2,7 +2,7 @@ export type AsteroidReview = { decision: AsteroidDecision; updated_at: string; o
 export type AsteroidDecision = "keep" | "artifact" | "unsure" | "unreviewed";
 export type AsteroidMark = { index: number; x: number; y: number };
 export type AsteroidFinding = { id: string; job_id: string; packet_id: string; search: { date: string; ra: number; dec: number };
-  marks: AsteroidMark[]; measured_marks?: AsteroidMark[]; excluded_frames?: number[]; analysis_revision?: number; created_at?: string; decision: AsteroidDecision; observer_code: string; reviewer_id: string; updated_at: string;
+  marks: AsteroidMark[]; measured_marks?: AsteroidMark[]; duplicate_of?: string; excluded_frames?: number[]; analysis_revision?: number; created_at?: string; decision: AsteroidDecision; observer_code: string; reviewer_id: string; updated_at: string;
   state: "pending" | "ready" | "needs_review" | "failed"; method_sha256: string; track_id?: string;
   result?: { track?: AsteroidTrack | null; reason?: string; source?: string; failed_exposures?: {exposure:string;reason:string}[]; excluded_exposures?: string[]; validation?: string } };
 export type AsteroidObservation = { id: string; exposure: string; ra: number; dec: number; mjd_utc: number; uncertainty_arcsec?: number; snr?:number; flux?:number; date_utc: string; exptime: number; catalog_id: string; expname: string };
@@ -52,7 +52,7 @@ export type AsteroidBenchmark = {
 export type AsteroidCatalog = { items: { id: string; date: string; exposures: number; tracklets: number; filter: string }[]; default: string; snapshot_date: string; benchmark: AsteroidBenchmark };
 
 export type AsteroidRun = {id:string;search:{date:string;ra:number;dec:number};frames:number;created_at:string;updated_at:string;mine:boolean;flags:number;finding_id:string|null;decisions:Record<Exclude<AsteroidDecision,'unreviewed'>,number>};
-export type AsteroidRunView = 'review'|'frames'|'results'|'sources';
+export type AsteroidRunView = 'review'|'results'|'sources';
 export function asteroidRunHref(run:string,view:AsteroidRunView='review',finding?:string|null) {
   const query=new URLSearchParams({view});
   if(finding)query.set('object',finding);

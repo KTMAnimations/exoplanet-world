@@ -41,7 +41,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const router=useRouter(),params=useParams(),query=useSearchParams();
   const runId=typeof params.run==='string'?params.run:undefined;
   const requestedFinding=query.get('object');
-  const runView:AsteroidRunView=query.get('view')==='results'?'results':query.get('view')==='frames'?'frames':query.get('view')==='sources'?'sources':'review';
+  const runView:AsteroidRunView=query.get('view')==='results'?'results':query.get('view')==='sources'?'sources':'review';
   const openedRun=useRef<string|null>(null);
   const [preliminary,setPreliminary]=useState<AsteroidPreliminary|null>(null),[checkState,setCheckState]=useState<PixelState>({busy:false,message:""});
   const checkQueue=useRef<AsteroidPixels|null>(null),checked=useRef(new Set<string>()),checkToken=useRef(0);
@@ -62,7 +62,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const [orbits, setOrbits] = useState<LocalOrbit[]>([]);
   const [pixelState, setPixelState] = useState<PixelState>({ busy: false, message: "" });
   const [findings,setFindings]=useState<AsteroidFinding[]>([]),[showFindings,setShowFindings]=useState(false);
-  const decidedFindings=findings.filter(f=>f.decision!=='unreviewed');
+  const decidedFindings=findings.filter(f=>f.decision!=='unreviewed'&&!f.duplicate_of);
   const [savedMarks,setSavedMarks]=useState<AsteroidMark[]>([]);
   const [selectedFinding,setSelectedFinding]=useState<string|null>(null);
   const showRunView=(view:AsteroidRunView,finding=requestedFinding??selectedFinding)=>{if(runId)window.history.replaceState(null,'',asteroidRunHref(runId,view,finding));};

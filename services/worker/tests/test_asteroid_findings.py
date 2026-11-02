@@ -116,3 +116,22 @@ def test_exclusions_archive_results_revoke_old_vote_and_reject_stale_or_excluded
     with pytest.raises(ArchiveError,match='four'):findings.save(m,path,identity,marks(),'keep','FIRST',owner,[1,2],True)
     revised=findings.save(m,path,identity,marks(),'unsure','FIRST',owner)
     assert revised['excluded_frames']==[1] and revised['analysis_revision']==1
+
+
+def test_marking_the_same_object_again_revises_its_flag(tmp_path):
+    m,owner,job,path,identity,submission=prepared(tmp_path)
+    first=findings.save(m,path,identity,marks(),'keep','FIRST',owner)
+    again=findings.save(m,path,identity,[{'index':0,'x':.405,'y':.503},{'index':3,'x':.597,'y':.5}],'unsure','FIRST',owner)
+    assert again['id']==first['id'] and again['marks']==first['marks'] and again['decision']=='unsure'
+    other=findings.save(m,path,identity,[{'index':0,'x':.2,'y':.2},{'index':3,'x':.3,'y':.2}],'keep','FIRST',owner)
+    assert other['id']!=first['id'] and len(findings.listing(m,owner))==2
+
+
+def test_later_measurement_of_the_same_object_is_labelled_not_rewritten():
+    obs=[{'exposure':f'e{i}','ra':150+i*1e-4,'dec':3.} for i in range(4)]
+    first={'id':'a','packet_id':'p','decision':'keep','created_at':'1','updated_at':'1','result':{'track':{'observations':obs}}}
+    twin={**first,'id':'b','created_at':'2','result':{'track':{'observations':[{**o,'ra':o['ra']+.3/3600} for o in obs]}}}
+    other={**first,'id':'c','created_at':'3','result':{'track':{'observations':[{**o,'dec':3.01} for o in obs]}}}
+    undone={**twin,'id':'d','decision':'unreviewed'}
+    findings.mark_duplicates([other,twin,first,undone])
+    assert twin['duplicate_of']=='a' and not any('duplicate_of' in f for f in (first,other,undone))

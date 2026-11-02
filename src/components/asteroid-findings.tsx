@@ -3,6 +3,10 @@ import { useState } from "react";
 import type { AsteroidFinding, AsteroidDecision } from "@/lib/asteroids";
 import styles from "./asteroids.module.css";
 
+export function objectLabel(f: AsteroidFinding, index: number) {
+  const track = f.result?.track;
+  return track?.catalog_status === "catalog_match" && track.catalog_name ? track.catalog_name : `Object ${index + 1}`;
+}
 export function findingStatus(f: AsteroidFinding) {
   if(f.decision === "unreviewed") return "Undone";
   if(f.state === "pending") return "Saved · awaiting analysis";

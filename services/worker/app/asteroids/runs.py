@@ -53,8 +53,10 @@ def packets(manager,owner=None):
 
 
 def decisions(path,work):
-    return [f for p in (path/'device'/work['id']/'findings').glob('*.json')
-            if (f:=read_json(p)) and f.get('decision') in {'keep','artifact','unsure'}]
+    from .findings import mark_duplicates
+    saved=[read_json(p) for p in (path/'device'/work['id']/'findings').glob('*.json')]
+    return [f for f in mark_duplicates([f for f in saved if f])
+            if f.get('decision') in {'keep','artifact','unsure'} and not f.get('duplicate_of')]
 
 
 def listing(manager,owner):
