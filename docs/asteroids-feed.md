@@ -72,8 +72,9 @@ candidate viewers have **Fast** (180 ms) and **Slow** (650 ms) modes, pause, key
 stepping and inversion. Retained measured positions are shown even when catalog
 identification is ambiguous, with that uncertainty explicitly labeled.
 
-**Yes** or **Unsure** pauses the field and asks the observer to mark the object in
-two frames. **Send for analysis** persists those marks, the decision and the
+**Mark an object** (**Mark another object** once a suggestion or flag exists) pauses
+the field and asks the observer to mark the object in two frames. It saves as Yes;
+Results changes it to No or Unsure. **Send for analysis** persists those marks, the decision and the
 session's observer code before doing any computation. **My findings** links each
 flag to its images and outcome, survives reloads, and preserves Undo history.
 Historical fields remain flaggable after their allocation lease expires. Each new flag receives fresh measurements; catalog ambiguity remains ambiguity,
@@ -92,7 +93,7 @@ Unmatched accepted measurements can enter independent review and the local orbit
 workflow; known, ambiguous and unchecked results stay explicitly distinct. A flag
 does not complete the entire field, and nothing is automatically submitted to MPC.
 
-**Nothing spotted** (or **Next field** after flagging an object) records a viewed field and returns it to the site-wide pool for another
+**Next field** records a viewed field and returns it to the site-wide pool for another
 account. It does not assert that the field contains no asteroid. The skipping
 account will not receive that field again through allocation, but can reopen it
 through Previous runs. All saved flags remain available.
@@ -102,7 +103,7 @@ existing masks, registration checks and motion linker, without catalog requests.
 Suggestions are dashed circles, not saved classifications or discoveries. Selecting
 one prefills two marked positions for human inspection; the observer still explicitly
 sends the object for analysis. An empty or failed check leaves the current field open.
-Only an explicit **Nothing spotted** / **Next field** action advances; no result or error starts another field automatically.
+Only an explicit **Next field** action advances; no result or error starts another field automatically.
 Preliminary outputs have a separate packet/version-checked store and do not mark
 survey work complete, populate discovery candidates, cast votes or start orbit fits.
 The old whole-field result endpoint remains closed for survey submissions.
@@ -136,7 +137,8 @@ browser preloads every candidate frame before autoplay and enables decisions, th
 advances after a successful attributed save. Back and Undo preserve review history.
 The page opens directly to image controls and selects the default survey queue.
 **Previous runs** is a searchable table with My runs / All runs and sortable
-observation date, update time and personal decision count. Only fields with an
+observation date, update time and moving-object count (objects any reviewer marked
+Yes, each counted once). Only fields with an
 active, explicit Yes / No / Unsure decision appear. Loading, visiting, skipping
 or automatically checking a field does not add it to history. Undoing the last
 decision removes it from history without deleting its retained images or evidence.

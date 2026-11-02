@@ -60,7 +60,7 @@ async def main():
   await page.evaluate('window.scrollTo(0,0)')
   await page.screenshot(path=str(a.output/'image-loading.png'),full_page=True)
   frames_released.set()
-  await region.get_by_role('button',name='Yes',exact=True).wait_for();await page.wait_for_function("document.querySelector('[aria-label=\"Archive field preview\"] button') && [...document.querySelectorAll('[aria-label=\"Archive field preview\"] button')].some(b=>b.textContent==='Yes'&&!b.disabled)")
+  await region.get_by_role('button',name=re.compile('^Mark (an|another) object$')).wait_for();await page.wait_for_function("document.querySelector('[aria-label=\"Archive field preview\"] button') && [...document.querySelectorAll('[aria-label=\"Archive field preview\"] button')].some(b=>/^Mark (an|another) object$/.test(b.textContent)&&!b.disabled)")
   all_frames=time.monotonic()-started
   print(f"Viewer: first={first:.3f}s all={all_frames:.3f}s workers={len(workers)}",flush=True)
   assert not any('/known/' in q for q in requests),'Preliminary check requested catalog classification'
@@ -70,7 +70,7 @@ async def main():
   await page.evaluate('window.scrollTo(0,0)')
   await page.screenshot(path=str(a.output/'motion-check.png'),full_page=True)
   await region.get_by_text('2 motion suggestions',exact=True).wait_for()
-  assert await region.get_by_role('button',name='Nothing spotted',exact=True).is_enabled()
+  assert await region.get_by_role('button',name='Next field',exact=True).is_enabled()
   assert page.url==permalink and not saved,'Preliminary check advanced or classified the field'
   assert not (await (await context.request.get(worker+'/runs',headers=headers)).json())['items'],'Automatic check appeared in history'
   await region.get_by_role('button',name='Inspect suggestion 1',exact=True).click()
@@ -86,7 +86,7 @@ async def main():
   await region.get_by_role('button',name='Fast',exact=True).click()
   async def mark_and_send(marks):
    await views.get_by_role('button',name='Review',exact=True).click()
-   await region.get_by_role('button',name='Yes',exact=True).click()
+   await region.get_by_role('button',name=re.compile('^Mark (an|another) object$')).click()
    box=region.get_by_role('group',name=re.compile('Mark the moving object'));bounds=await box.bounding_box()
    for mark in marks:
     slider=region.get_by_role('slider',name='Field frame');await slider.press('Home')
@@ -214,8 +214,8 @@ async def main():
   await page.get_by_text('No decisions yet. Runs appear here after you save Yes, No, or Unsure.',exact=True).wait_for()
   assert not (await (await context.request.get(worker+'/runs',headers=headers)).json())['items']
   await page.goto(permalink)
-  await region.get_by_role('button',name='Yes',exact=True).wait_for()
-  await region.get_by_role('button',name='Nothing spotted',exact=True).wait_for()
+  await region.get_by_role('button',name=re.compile('^Mark (an|another) object$')).wait_for()
+  await region.get_by_role('button',name='Next field',exact=True).wait_for()
   assert not errors,errors
   assert await page.evaluate('window.__pipRequests')==0
   assert not heartbeats,'Historical viewing renewed an unrelated or expired field reservation'

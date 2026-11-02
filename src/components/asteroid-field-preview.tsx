@@ -145,9 +145,9 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
         <button className="text-button" disabled={saving} onClick={() => {setDecision(null);setMarks([]);setPlay(true);}}>Cancel</button>
         </div>
       </> : <div className={styles.decisions}>
-        <button disabled={!onFlag || frames.length !== preview.total || saving} onClick={() => engage("keep")}>Yes</button>
-        <button disabled={!onFlag || frames.length !== preview.total || saving} onClick={() => engage("unsure")}>Unsure</button>
-        {onNext && <button disabled={saving || frames.length !== preview.total || (busy && !canSkip)} onClick={onNext}>{objects.length>0 ? "Next field" : "Nothing spotted"}</button>}
+        {/* Marked objects save as Yes; Results changes them to No or Unsure. */}
+        <button disabled={!onFlag || frames.length !== preview.total || saving} onClick={() => engage("keep")}>{suggestions.length || objects.length ? "Mark another object" : "Mark an object"}</button>
+        {onNext && <button disabled={saving || frames.length !== preview.total || (busy && !canSkip)} onClick={onNext}>Next field</button>}
       </div>}
       {error && <p className={styles.error} role="alert">{error}</p>}
     </section><FrameReviewList frames={reviewFrames} excluded={excludedPaths} index={index} filter={filter} disabled={reanalyzing||saving||!!decision} keyboardShortcuts={!decision} onFilter={value=>{setPlay(false);setFilter(value);}} onFrame={goToFrame} onExclusions={paths=>{setPlay(false);setExclusionDraft({id:selected?.id??'new',values:paths.map(Number)});}} title="Frames" purpose="asteroid measurements" minimumRetained={4} showChecks={false}>

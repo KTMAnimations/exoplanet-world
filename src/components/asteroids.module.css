@@ -55,7 +55,7 @@
   .review { grid-template-columns: 1fr; gap: .6rem; }
   .viewer { max-width: 560px; width: 100%; margin: 0 auto; }
   .assessment h2 { font-size: 1.15rem; margin: .6rem 0 1rem; }
-  .decisions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .decisions { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
   .decisions button { justify-content: center; gap: .4rem; padding: .6rem .3rem; font-size: .8rem; }
   .reviewHeading { gap: .6rem; }
   .reviewHeading select { min-width: 0; width: 160px; }
