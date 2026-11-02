@@ -78,27 +78,6 @@ class Flag(Review):
     reanalyze: bool = False
 
 
-class Measurer(Strict):
-    name: str = Field(min_length=2,max_length=80)
-    consent: bool
-    observer_code: str = Field(pattern=r"^[A-Z0-9]{1,10}$")
-
-
-class ObjectKey(Strict):
-    key: str = Field(pattern=r'^(known|track|flag)-[A-Za-z0-9_.-]{1,60}$')
-
-
-class Approval(ObjectKey):
-    approved: bool
-
-
-class BatchAction(Strict):
-    action: Literal['update','submitted','accepted','rejected','reopen']
-    submission_id: str | None = Field(default=None,max_length=60,pattern=r'^[A-Za-z0-9_.:-]+$')
-    observers: list[str] | None = Field(default=None,max_length=30)
-    submitter: str | None = Field(default=None,max_length=80)
-
-
 class RunOpen(Strict):
     finding_id: str | None = Field(default=None,pattern=r'^[a-f0-9]{20}$')
 
@@ -179,44 +158,6 @@ def router(manager, authorize):
         from .objects import KEY,detail
         if not KEY.fullmatch(key):raise HTTPException(404,detail='Object not found')
         return call(lambda:detail(manager,str(owner),key))
-
-    @api.get('/reports')
-    def reports(owner: UUID):
-        from .reports import listing
-        return call(lambda:listing(manager,str(owner)))
-
-    @api.post('/measurer')
-    def measurer(owner: UUID,request: Measurer):
-        from .reports import save_measurer
-        return call(lambda:save_measurer(manager,str(owner),request.name,request.consent,request.observer_code))
-
-    @api.post('/reports/approve')
-    def approve(owner: UUID,request: Approval):
-        from .reports import approve as approve_object
-        with manager.lock:return call(lambda:approve_object(manager,str(owner),request.key,request.approved))
-
-    @api.post('/reports/check')
-    def mpc_check(owner: UUID,request: ObjectKey):
-        from .reports import check
-        return call(lambda:check(manager,str(owner),request.key))
-
-    @api.post('/reports/batches')
-    def create_batch(owner: UUID):
-        from .reports import create_batch as create
-        with manager.lock:return call(lambda:create(manager,str(owner)))
-
-    @api.post('/reports/batches/{identifier}')
-    def update_batch(owner: UUID,identifier: str,request: BatchAction):
-        from .reports import update_batch as update
-        with manager.lock:return call(lambda:update(manager,str(owner),identifier,request.action,request.submission_id,request.observers,request.submitter))
-
-    @api.get('/reports/batches/{identifier}/ades')
-    def batch_ades(owner: UUID,identifier: str):
-        from .ades import document
-        from .reports import batch_entries
-        value,entries=call(lambda:batch_entries(manager,str(owner),identifier))
-        return Response(call(lambda:document(value,entries)),media_type='application/xml',
-                        headers={'Content-Disposition':f'attachment; filename="exoplanet-world-asteroids-{identifier}.xml"','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
 
     @api.get('/history')
     def history(owner: UUID):
