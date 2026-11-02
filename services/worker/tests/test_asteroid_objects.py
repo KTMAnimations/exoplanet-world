@@ -10,7 +10,14 @@ from test_asteroid_shared import account
 MARKS=[{'index':0,'x':.4,'y':.5},{'index':3,'x':.6,'y':.5}]
 
 
+CLOCK=iter(range(1,10_000))
+
+
 def measured(m,path,packet,owner,decision,marks,track,code,monkeypatch,status='unmatched',catalog_id=None,name=None):
+    # Each flag gets a later creation second, so "first measurement" is deterministic.
+    def tick():
+        n=next(CLOCK);return f'2026-11-02T{n//3600:02d}:{n//60%60:02d}:{n%60:02d}Z'
+    monkeypatch.setattr(findings,'now',tick)
     monkeypatch.setattr(findings.identification,'classify',lambda *a:{'catalog_status':status,'catalog_id':catalog_id,'catalog_name':name,'known_object_check':{'state':'complete','matches':[],'identities':[],'summary':'test'}})
     monkeypatch.setattr(findings.identification,'resolve',lambda track:track)  # Saved identities stand in for the catalog evidence here.
     flag=findings.save(m,path,packet,marks,decision,code,owner)
