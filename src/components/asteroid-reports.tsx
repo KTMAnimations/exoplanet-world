@@ -37,7 +37,7 @@ export function AsteroidReports() {
       <h2>Your name on submissions</h2>
       {report.measurer && !editing ? <p>Listed as <strong>{report.measurer.name}</strong> · agreed {report.measurer.consent_at.slice(0, 10)}. <button className="text-button" onClick={() => { setName(report.measurer!.name); setEditing(true); }}>Change</button></p> : <>
         <p>Minor Planet Center records are public and permanent. Measurements are only submitted under a real name, given as initials and surname.</p>
-        <label className={styles.runSearch}>Name<input value={name} maxLength={80} placeholder="J. Doe" onChange={e => setName(e.target.value)} /></label>
+        <label className={styles.runSearch}>Name<input value={name} maxLength={80} placeholder="A. Smith" onChange={e => setName(e.target.value)} /></label>
         <label className={styles.consent}><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} /> I agree to this name appearing in MPC submissions of my measurements.</label>
         <div className="action-row"><button className="primary-button" disabled={!!busy || !consent || name.trim().length < 2} onClick={() => void post("measurer", "measurer", { name: name.trim(), consent }).then(() => setEditing(false))}>Save</button>{editing && <button className="text-button" onClick={() => setEditing(false)}>Cancel</button>}</div>
       </>}
