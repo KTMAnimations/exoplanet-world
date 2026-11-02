@@ -224,7 +224,8 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     const flag=await api<AsteroidFinding>(`jobs/${preview.jobId}/device/${preview.packetId}/flags`,"POST",{decision,marks,excluded_frames:excluded});
     setSelectedFinding(flag.id);
     setFindings(items=>[flag,...items.filter(item=>item.id!==flag.id)]);
-    showRunView('results',flag.id);
+    // Stay on Review for the next object; the new object's tab shows pending until analyzed.
+    showRunView(runView,flag.id);
     if(flag.state!=="ready")void analyzeFinding(flag);else void refresh().catch(()=>{});
 
   };

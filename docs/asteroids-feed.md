@@ -241,8 +241,8 @@ activity. Frame counts reflect decoded previews. Measurement progress counts onl
 completed exposures; unknown-duration stages remain indeterminate.
 
 Results show the selected object's full measured positions, residual, motion rate,
-span, catalog evidence and CSV/JSON downloads. Sending a marked object opens its
-analysis view immediately. Unfinished measurements offer Analyze on this device;
+span, catalog evidence and CSV/JSON downloads. Sending a marked object keeps Review
+open for the next one; its object tab shows pending until analysis finishes. Unfinished measurements offer Analyze on this device;
 Objects links straight to each measurement's run. Opening Results or Sources does
 not start a preliminary motion scan. Every measured position is projected through
 the same north-up TAN WCS as the full-field previews. Seed clicks remain

@@ -95,9 +95,11 @@ async def main():
    async with page.expect_response(lambda response:response.url.endswith('/flags') and response.request.method=='POST') as response:
     await region.get_by_role('button',name='Send for analysis',exact=True).click()
    flag=await (await response.value).json()
+   # Review stays open for the next object; Results holds the analysis.
+   assert await views.get_by_role('button',name='Review',exact=True).get_attribute('aria-pressed')=='true'
+   await page.wait_for_url(re.compile('object='+flag['id']))
+   await views.get_by_role('button',name=re.compile('^Results')).click()
    await evidence.wait_for()
-   assert await views.get_by_role('button',name=re.compile('^Results')).get_attribute('aria-pressed')=='true'
-   assert 'object='+flag['id'] in page.url
    return flag
   first_flag=await mark_and_send(f['objects'][0])
   assert first_flag['state']=='pending','Old automatic measurements were reused'
