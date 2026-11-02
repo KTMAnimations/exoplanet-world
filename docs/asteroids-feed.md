@@ -258,3 +258,18 @@ fresh measurements in the browser. An analysis revision rejects late submissions
 from older selections. Excluded frames cannot occur in accepted astrometry. Other
 reviewers and source images are unchanged. Restoring frames and reanalyzing is
 supported. Reductions and asteroid viewers both use Normal / Fast speed buttons.
+
+## Reports and MPC readiness
+
+The **Reports** view derives, for every measured object, what a Minor Planet
+Center submission would still need: two independent Yes measurements, the
+reference catalogs and magnitude from the image headers, an MPC lookup showing
+that W84 has not already reported the same exposures (`data.minorplanetcenter.net/api/get-obs`,
+matched within 90 s), the measurer's name with recorded consent, and an
+administrator's approval. Administrators are the account ids listed in
+`EXOPLANET_WORLD_ASTEROID_ADMINS` (comma-separated) in the worker environment;
+without it the view is read-only. An administrator groups ready objects into a
+batch, names the original observers, downloads ADES XML (`ades.py`: W84, CCD,
+Gaia2, PS1_DR1, VR) and submits it outside the site, then records the MPC
+Submission-ID and outcome. Nothing is submitted automatically, and archival
+DECam measurements go through the MPC's archival-observation committee first.

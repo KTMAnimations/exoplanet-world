@@ -24,7 +24,7 @@ def _rows(manager, owner):
             try: run = runs.identity(work)
             except (KeyError, TypeError): continue
             for flag in runs.decisions(path, work):
-                try: rows.append((path.parent.name == owner, run, work, findings.present(path, flag)))
+                try: rows.append((path.parent.name == owner, run, work, findings.present(path, flag), path.parent.name))
                 except ArchiveError: continue
     return sorted(rows, key=lambda r: (r[3].get('created_at', r[3]['updated_at']), r[3]['id']))
 
@@ -50,22 +50,22 @@ def _member(mine, run, work, flag, full):
 
 def groups(manager, owner):
     objects = []
-    for mine, run, work, flag in _rows(manager, owner):
+    for mine, run, work, flag, account in _rows(manager, owner):
         track = (flag.get('result') or {}).get('track')
         if not track:
             # Measurements still pending exist only for their reviewer.
             if mine and flag['decision'] in {'keep', 'unsure'}:
-                objects.append({'key': 'flag-' + flag['id'], 'name': None, 'status': 'pending', 'track': None, 'run': run, 'members': [(mine, run, work, flag)]})
+                objects.append({'key': 'flag-' + flag['id'], 'name': None, 'status': 'pending', 'track': None, 'run': run, 'members': [(mine, run, work, flag, account)]})
             continue
         known = track.get('catalog_status') == 'catalog_match' and track.get('catalog_id')
         key = 'known-' + slug(track['catalog_id']) if known else None
         match = next((o for o in objects if o['track'] and ((key and o['key'] == key) or (not key and o['run'] == run and findings.same_track(o['track'], track)))), None)
         if match:
-            match['members'].append((mine, run, work, flag))
+            match['members'].append((mine, run, work, flag, account))
             continue
         if flag['decision'] == 'artifact': continue  # A lone No is not an object.
         objects.append({'key': key or 'track-' + track['id'], 'name': track.get('catalog_name') if known else None,
-                        'status': STATUS.get(track.get('catalog_status'), 'unchecked'), 'track': track, 'run': run, 'members': [(mine, run, work, flag)]})
+                        'status': STATUS.get(track.get('catalog_status'), 'unchecked'), 'track': track, 'run': run, 'members': [(mine, run, work, flag, account)]})
     return objects
 
 
@@ -90,4 +90,4 @@ def detail(manager, owner, key):
     if not KEY.fullmatch(key): raise ArchiveError('Object not found')
     group = next((g for g in groups(manager, owner) if g['key'] == key), None)
     if not group: raise ArchiveError('Object not found')
-    return {**_summary(group), 'members': [_member(*m, True) for m in group['members']]}
+    return {**_summary(group), 'members': [_member(*m[:4], True) for m in group['members']]}

@@ -10,6 +10,7 @@ import { asteroidRunHref, type AsteroidRunView, type AsteroidDecision, type Aste
 import { AsteroidPixels, type PixelState, type FieldPreview } from "@/lib/asteroid-pixels";
 import { AsteroidFieldPreview } from "./asteroid-field-preview";
 import { AsteroidObjects, AsteroidObjectPage } from "./asteroid-objects";
+import { AsteroidReports } from "./asteroid-reports";
 import { Terms } from "./terms";
 import { AsteroidHistory } from "./asteroid-history";
 import { AsteroidOrbits, type LocalOrbit } from "@/lib/asteroid-orbits";
@@ -42,7 +43,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const router=useRouter(),params=useParams(),query=useSearchParams(),pathname=usePathname();
   const runId=typeof params.run==='string'?params.run:undefined;
   const objectKey=typeof params.object==='string'?params.object:undefined;
-  const section=objectKey||pathname.startsWith('/asteroids/objects')?'objects':runId||pathname.startsWith('/asteroids/runs')?'runs':pathname.startsWith('/asteroids/guide')?'guide':'search';
+  const section=objectKey||pathname.startsWith('/asteroids/objects')?'objects':runId||pathname.startsWith('/asteroids/runs')?'runs':pathname.startsWith('/asteroids/reports')?'reports':pathname.startsWith('/asteroids/guide')?'guide':'search';
   const requestedFinding=query.get('object');
   const runView:AsteroidRunView=query.get('view')==='results'?'results':query.get('view')==='sources'?'sources':'review';
   const openedRun=useRef<string|null>(null);
@@ -247,7 +248,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const waiting = readyJob?.result?.tracks.filter(t => t.catalog_status === "unmatched" && (!t.review || t.review.decision === "unreviewed")).length ?? 0;
   const queue = readyJob?.survey;
   return <div className={styles.workspace}>
-    <nav className={`record-tabs ${styles.views}`} aria-label="Asteroid views">{([["search", "Search", "/asteroids"], ["objects", "Objects", "/asteroids/objects"], ["runs", "Runs", "/asteroids/runs"], ["guide", "Guide", "/asteroids/guide"]] as const).map(([key, label, href]) => <Link key={key} href={href} aria-current={section === key ? "page" : undefined}>{label}</Link>)}</nav>
+    <nav className={`record-tabs ${styles.views}`} aria-label="Asteroid views">{([["search", "Search", "/asteroids"], ["objects", "Objects", "/asteroids/objects"], ["runs", "Runs", "/asteroids/runs"], ["reports", "Reports", "/asteroids/reports"], ["guide", "Guide", "/asteroids/guide"]] as const).map(([key, label, href]) => <Link key={key} href={href} aria-current={section === key ? "page" : undefined}>{label}</Link>)}</nav>
     {findingState.busy && <AsteroidProgress label="Object analysis" message={findingState.message} action={<button className="text-button" onClick={()=>{pendingFindings.current=[];findingQueue.current?.stop();}}>Pause</button>} />}
     {findingState.error && <p className={styles.error} role="alert">{findingState.error} Your flag is saved under Objects.</p>}
     {orbits.filter(item => ["queued", "loading", "computing"].includes(item.phase)).map(item =>
@@ -292,6 +293,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
       <OrbitResults items={orbits} onRetry={key => orbitQueue.current?.retry(key)} onFollowup={(item, action) => void followupAction(item, action)} />
     </> : <AsteroidHistory />)}
     {section === "objects" && (objectKey ? <AsteroidObjectPage key={objectKey} objectKey={objectKey} /> : <AsteroidObjects />)}
+    {section === "reports" && <AsteroidReports />}
     {section === "guide" && <><Guide /><Terms terms={["DECam", "SkyBoT", "MPC", "Known · Unidentified · Uncertain", "″ · ″/hour", "Fit residual"]} /></>}
   </div>;
 }

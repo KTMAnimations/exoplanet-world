@@ -17,7 +17,8 @@ def image(stored, checksum):
             zero = float(header.get('MAGZERO', 'nan'))
             return {'astrometric_catalog': CATALOGS.get(str(header.get('ASTRMREF', '')), header.get('ASTRMREF')),
                     'photometric_catalog': CATALOGS.get(str(header.get('PHOTREF', '')), header.get('PHOTREF')),
-                    'band': header.get('BAND'), 'zero_point': zero if math.isfinite(zero) else None}
+                    'band': header.get('BAND'), 'zero_point': zero if math.isfinite(zero) else None,
+                    'program': header.get('PROPID'), 'observer': header.get('OBSERVER') or header.get('PROPOSER')}
     except (OSError, ValueError, TypeError):
         return None
 
@@ -47,4 +48,4 @@ def calibrate(path, work, track):
     values = lambda key: sorted({str(c[key]) for c in cards if c[key]}) or None
     return {**track, 'observations': observations,
             'calibration': {'astrometric_catalog': values('astrometric_catalog'), 'photometric_catalog': values('photometric_catalog'),
-                            'bands': values('band'), 'images': len(cards)}}
+                            'bands': values('band'), 'programs': values('program'), 'observers': values('observer'), 'images': len(cards)}}

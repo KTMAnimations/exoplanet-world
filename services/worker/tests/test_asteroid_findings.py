@@ -150,4 +150,4 @@ def test_saved_measurements_show_each_images_catalogs_and_magnitude(tmp_path):
     first,missing=shown['observations']
     assert first['mag']==pytest.approx(31.347-7.5) and first['mag_uncertainty']==pytest.approx(.0217,abs=1e-4) and first['band']=='VR'
     assert missing['mag'] is None and missing['band'] is None and 'mag' not in track['observations'][0]
-    assert shown['calibration']=={'astrometric_catalog':['Gaia DR2'],'photometric_catalog':['Pan-STARRS1'],'bands':['VR'],'images':1}
+    assert shown['calibration']=={'astrometric_catalog':['Gaia DR2'],'photometric_catalog':['Pan-STARRS1'],'bands':['VR'],'programs':None,'observers':None,'images':1}
