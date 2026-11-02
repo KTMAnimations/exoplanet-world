@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 import shutil
 import threading
+import time
 from uuid import UUID, uuid4
 
 from .archive import ArchiveError, SOURCE_URL, field_query, normalize, query
@@ -257,6 +258,7 @@ class AsteroidManager:
             self.stopping.clear()
             self.thread = threading.Thread(target=self._loop, name="asteroid-archive", daemon=True)
             self.thread.start()
+            threading.Thread(target=self._recheck_identities, name="asteroid-identities", daemon=True).start()
 
     def stop(self):
         self.stopping.set()
@@ -277,6 +279,21 @@ class AsteroidManager:
         size = sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
         if size > 2 * 1024**3 or shutil.disk_usage(self.root).free < 512 * 1024**2:
             raise ArchiveError("Image retrieval paused at the storage limit; existing evidence is retained")
+
+    def _recheck_identities(self):
+        # Current JPL orbits for identities SkyBoT leaves ambiguous. Lookups take
+        # minutes, so they run on their own thread and outside the lock.
+        from . import jpl
+        from .findings import apply_recheck, pending_rechecks
+        while not self.stopping.wait(60):
+            try:
+                for path, packet, identity, track in pending_rechecks(self):
+                    if self.stopping.is_set(): return
+                    try: evidence = jpl.check(track)
+                    except ArchiveError as error: evidence = {"state": "failed", "checked_at": now(), "retry_after": time.time() + 3600, "error": str(error)}
+                    apply_recheck(self, path, packet, identity, track["id"], evidence)
+            except Exception:
+                logging.getLogger(__name__).exception("Asteroid identity recheck will retry")
 
     def _loop(self):
         while not self.stopping.wait(1):

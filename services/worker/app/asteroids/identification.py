@@ -10,6 +10,8 @@ from . import known
 CLOSE_ARCSEC = 2.0
 PRECISE_ARCSEC = 2.0
 MOTION_ARCSEC = 1.0
+LOST_ARCSEC = 3600.0  # a 3-sigma orbit over 1 degree cannot be tested against one night
+NEAR_ARCSEC = 30.0
 
 
 def label(identity, name):
@@ -62,6 +64,24 @@ def _unresolved(items, total):
     return f"No catalog object passes within {CLOSE_ARCSEC:.0f}″. These orbits are too uncertain to rule out: {names}. This is not a confirmed new asteroid."
 
 
+def _cleared(items, observations, check):
+    """JPL verdicts when current orbits leave no known object that could be this track."""
+    from .jpl import verdict
+    if (check or {}).get('state') != 'complete' or any(i['result'] in {'match', 'close'} for i in items): return None
+    verdicts = verdict(observations, check, LOST_ARCSEC)
+    if any(verdicts.get(i['id'], {}).get('result') not in {'ruled_out', 'lost'} for i in items if i['result'] == 'uncertain'): return None
+    if any(o['separation_arcsec'] <= NEAR_ARCSEC for o in check['field']['objects']): return None
+    return verdicts
+
+
+def _cleared_summary(items, verdicts):
+    names = lambda result: [i['name'] for i in items if verdicts.get(i['id'], {}).get('result') == result]
+    ruled, lost = names('ruled_out'), names('lost')
+    parts = [f"JPL's current orbits rule out {', '.join(ruled[:3])}{f' and {len(ruled) - 3} more' if len(ruled) > 3 else ''}"] if ruled else []
+    if lost: parts.append(f"{', '.join(lost[:3])} {'has a lost orbit' if len(lost) == 1 else 'have lost orbits'} (position unknown by over 1°)")
+    return '; '.join(parts + [f"JPL lists no known object within {NEAR_ARCSEC:.0f}″. This is not a confirmed new asteroid."])
+
+
 def resolve(track):
     """Return the track with a definite identity whenever the evidence gives one."""
     check = track.get('known_object_check') or {}
@@ -77,6 +97,11 @@ def resolve(track):
                    f"predicted motion agrees within {item['motion_residual_arcsec']:.2f}″.")
         return {**track, 'catalog_status': 'catalog_match', 'catalog_id': item['id'], 'catalog_name': name,
                 'known_object_check': {**check, 'identities': items, 'summary': summary}}
+    # SkyBoT keeps orbits it cannot rule out; current JPL orbits often can.
+    verdicts = _cleared(items, track['observations'], track.get('jpl_check'))
+    if verdicts is not None:
+        return {**track, 'catalog_status': 'unmatched', 'catalog_id': None, 'catalog_name': None,
+                'known_object_check': {**check, 'identities': items, 'summary': _cleared_summary(items, verdicts)}}
     return {**track, 'catalog_status': 'ambiguous', 'catalog_id': None, 'catalog_name': None,
             'known_object_check': {**check, 'identities': items, 'summary': _unresolved(items, total)}}
 

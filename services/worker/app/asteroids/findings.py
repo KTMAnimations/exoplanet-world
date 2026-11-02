@@ -3,6 +3,7 @@ import base64
 import io
 import math
 import re
+import time
 from pathlib import Path
 from astropy.time import Time
 from PIL import Image
@@ -20,6 +21,47 @@ def record_review(manager,path,flag,track):
         # A personal flag remains valid even when independent review slots are
         # occupied. It must not displace another observer's assignment.
         flag['review_note']=str(error)
+
+
+def share(manager,path,track):
+    """Offer an unidentified object for independent review; False when both review slots are taken."""
+    with manager.shared.transaction() as state:
+        candidate=manager.shared._candidate(state,path,track,path/track['id'])
+        if not candidate:return True
+        occupied=manager.shared._occupied(candidate)
+        if path.parent.name not in occupied and len(occupied)>=2:return False
+        candidate['assignments'][path.parent.name]={**manager.shared.lease(path),'role':'independent' if occupied-{path.parent.name} else 'first'}
+        return True
+
+
+def pending_rechecks(manager,limit=3):
+    """Saved flags SkyBoT leaves ambiguous that have no current JPL evidence yet."""
+    due=[]
+    for file in sorted(manager.root.glob('*/*/device/*/findings/*.json')):
+        flag=read_json(file) or {};track=(flag.get('result') or {}).get('track')
+        if not track or flag.get('state')!='ready' or flag.get('decision') not in {'keep','unsure'}:continue
+        check=track.get('jpl_check') or {}
+        if check.get('state') in {'complete','skipped'} or check.get('retry_after',0)>time.time():continue
+        if identification.resolve(track)['catalog_status']!='ambiguous':continue
+        due.append((file.parents[3],file.parents[1].name,flag['id'],track))
+        if len(due)>=limit:break
+    return due
+
+
+def apply_recheck(manager,path,packet_id,identity,track_id,evidence):
+    """Save JPL evidence on a flag; an object it clears becomes a shared candidate."""
+    with manager.lock:
+        flag=get(path,packet_id,identity);track=(flag.get('result') or {}).get('track')
+        if not track or track['id']!=track_id or flag['decision'] not in {'keep','unsure'}:return
+        track=identification.resolve({**track,'catalog_status':'ambiguous','jpl_check':evidence})
+        flag={**flag,'result':{**flag['result'],'track':track}}
+        atomic_json(directory(path,packet_id)/f'{identity}.json',flag)
+        aggregate=read_json(path/'result.json',{})
+        entry=next((t for t in aggregate.get('tracks',[]) if t['id']==track_id and t.get('human_flag')==identity),None)
+        if not entry:return  # A repeat flag of an object already flagged keeps no candidate.
+        entry.update({k:track.get(k) for k in ('catalog_status','catalog_id','catalog_name','known_object_check','jpl_check')})
+        atomic_json(path/'result.json',aggregate)
+        if track['catalog_status']=='unmatched' and share(manager,path,track):record_review(manager,path,flag,track_id)
 
 
 def directory(path, packet_id):
@@ -189,13 +231,7 @@ def complete(manager,path,packet_id,identity,submission):
             aggregate['tracks'].append({**track,'human_flag':identity,'search_field':work['search']})
         atomic_json(path/'result.json',aggregate)
         can_review=not twin  # One object keeps one review and one shared candidate.
-        if can_review and track['catalog_status']=='unmatched':
-            with manager.shared.transaction() as state:
-                candidate=manager.shared._candidate(state,path,track,target)
-                if candidate:
-                    occupied=manager.shared._occupied(candidate)
-                    can_review=path.parent.name in occupied or len(occupied)<2
-                    if can_review:candidate['assignments'][path.parent.name]={**manager.shared.lease(path),'role':'independent' if occupied-{path.parent.name} else 'first'}
+        if can_review and track['catalog_status']=='unmatched':can_review=share(manager,path,track)
         if can_review:record_review(manager,path,flag,track['id'])
         result={**result,'track':track,'source_files':sources,'validation':'Source/time/catalog validation; device astrometry is not independently replicated.'}
     result={k:v for k,v in result.items() if k!='images'}

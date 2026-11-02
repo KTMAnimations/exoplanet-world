@@ -4,9 +4,14 @@ The tab uses one shared platform queue, selected from
 ordinary public DECam exposure metadata in NOIRLab's archive. This replaces the
 old default of one manually chosen six-arcminute field. These are archival images,
 not necessarily recently taken or previously unexamined. Only a moving track with
-complete, unmatched SkyBoT checks at every measured epoch enters review. Known,
-ambiguous and unchecked tracks remain in evidence and human findings, outside the
-unmatched-candidate queue.
+complete, unmatched SkyBoT checks at every measured epoch enters review. SkyBoT can
+quote orbit uncertainties far larger than current orbits support, so a human-flagged
+track it leaves ambiguous only through uncertain orbits is rechecked in the background
+against JPL: Horizons gives each named orbit's current position and 3-sigma uncertainty
+at the first and last exposures, and SB Identification lists known objects within 72″.
+When every named orbit is ruled out or lost (3-sigma over 1°) and none lies within 30″,
+the track is unmatched and enters review. Known, ambiguous and unchecked tracks remain
+in evidence and human findings, outside the unmatched-candidate queue.
 Nothing is submitted automatically to MPC or AAVSO.
 
 ## Shared allocation and review

@@ -30,9 +30,9 @@ class ArchiveError(ValueError):
     pass
 
 
-def download(url, *, params=None, limit=20_000_000, headers=None):
+def download(url, *, params=None, limit=20_000_000, headers=None, timeout=60):
     try:
-        with requests.get(url, params=params, headers=headers, timeout=(15, 60), stream=True, allow_redirects=False) as response:
+        with requests.get(url, params=params, headers=headers, timeout=(15, timeout), stream=True, allow_redirects=False) as response:
             response.raise_for_status()
             if response.is_redirect:
                 raise ArchiveError("The archive changed its download endpoint; retry after checking the source")
