@@ -81,7 +81,9 @@ identification is ambiguous, with that uncertainty explicitly labeled.
 the field and asks the observer to mark the object in two frames. It saves as Yes;
 Results changes it to No or Unsure. **Send for analysis** persists those marks, the decision and the
 session's observer code before doing any computation. **Objects** lists every flagged asteroid across runs and reviewers, merging
-known asteroids by catalog identity, and links each measurement to its run.
+known asteroids by catalog identity, and links each measurement to its run. An object's page
+blinks the frames of its run with a circle at the measured position, or at the reviewer's
+marks interpolated in time, before its measurement table.
 Flags survive reloads and preserve Undo history.
 Historical fields remain flaggable after their allocation lease expires. Each new flag receives fresh measurements; catalog ambiguity remains ambiguity,
 never evidence of novelty. New human-guided
@@ -262,7 +264,8 @@ old vote, removes the superseded track from their active aggregate and computes
 fresh measurements in the browser. An analysis revision rejects late submissions
 from older selections. Excluded frames cannot occur in accepted astrometry. Other
 reviewers and source images are unchanged. Restoring frames and reanalyzing is
-supported. Reductions and asteroid viewers both use Normal / Fast speed buttons.
+supported. Reductions and asteroid viewers both use Normal / Fast speed buttons; asteroid
+blinking defaults to Normal (180 ms per frame) and Fast changes frames every display refresh.
 
 ## Reports and MPC readiness
 

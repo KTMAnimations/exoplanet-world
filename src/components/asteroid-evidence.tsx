@@ -30,7 +30,7 @@ export function AsteroidEvidence({ finding, preview, onFrame, onChange, onUndo, 
   return <section className={styles.evidence} aria-label="Object results">
     <div className={styles.runHeading}><h2>{findingStatus(finding)}</h2><span>{finding.observer_code} · {finding.updated_at.slice(0, 16).replace("T", " ")} UTC</span></div>
     {(track?.catalog_status === "ambiguous" || track?.catalog_status === "catalog_match") && <p>{check?.summary}</p>}
-    {track?.catalog_status === "unchecked" && <p>Some catalog queries did not finish. A missing check is not evidence of a new object.</p>}
+    {track?.catalog_status === "unchecked" && <p>Some catalog queries did not finish.</p>}
     {finding.result?.reason && <p>{finding.result.reason}</p>}
     {!track&&finding.decision!=='artifact'&&finding.decision!=='unreviewed'&&onRetry&&<button className="primary-button" disabled={busy||analyzing} onClick={()=>void revise(()=>onRetry(finding))}>{analyzing?'Analyzing…':'Analyze on this device'}</button>}
     {track && <>
@@ -67,7 +67,6 @@ export function AsteroidSources({ preview }: { preview: FieldPreview }) {
   return <section className={styles.evidence} aria-label="Image sources">
     <h2>DECam · NOIRLab public archive</h2>
     <p>Blanco 4-m telescope, Cerro Tololo · {preview.search.date} · {preview.search.ra.toFixed(6)}°, {preview.search.dec.toFixed(6)}°</p>
-    <p>Calibrated exposures displayed on the same sky grid. Image age and motion alone do not establish a new discovery.</p>
     <div className={styles.runTable}><table><thead><tr><th>Frame</th><th>Exposure</th><th>UTC start</th><th>Seconds</th><th>Filter</th><th>Archive files</th></tr></thead><tbody>{preview.frames.map(frame => <tr key={frame.index}>
       <td>{frame.index + 1}</td><td>{frame.source?.exposure ?? preview.rows?.[frame.index]?.obs_id}</td><td>{frame.date_utc.replace("T", " ")}</td><td>{frame.source?.exptime ?? preview.rows?.[frame.index]?.exptime}</td><td>{frame.source?.filter ?? preview.rows?.[frame.index]?.obs_bandpass}</td>
       <td>{Object.entries(frame.source?.products ?? {}).map(([kind, product]) => sourceURL(product.url) && <a key={kind} className={styles.sourceLink} {...external} href={sourceURL(product.url)}>{kind === "image" ? "FITS image" : "Quality mask"} ↗</a>)}</td>

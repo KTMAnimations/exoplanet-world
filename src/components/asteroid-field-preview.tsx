@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { ArrowLeft, ArrowRight, Pause, Play } from "lucide-react";
-import type { AsteroidFinding, AsteroidMark, AsteroidPreliminary, AsteroidDecision, AsteroidRunView } from "@/lib/asteroids";
+import { BLINK_SPEEDS, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary, type AsteroidDecision, type AsteroidRunView } from "@/lib/asteroids";
 import type { FieldPreview, PixelState } from "@/lib/asteroid-pixels";
 import { displayByte } from "@/lib/fits-display";
 import { frameReviewIndices } from "@/lib/frame-review";
@@ -31,7 +31,7 @@ const sameMotion = (a: AsteroidMark[], b: AsteroidMark[]) => {
 type FieldFrame = FieldPreview["frames"][number];
 
 // 16-bit steps map to grey through one table per frame; 0 marks no data.
-function FieldFrameCanvas({ frame, limits, label, className, style }: { frame: FieldFrame; limits: [number, number]; label: string; className: string; style: CSSProperties }) {
+export function FieldFrameCanvas({ frame, limits, label, className, style }: { frame: FieldFrame; limits: [number, number]; label: string; className: string; style: CSSProperties }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [black, white] = limits;
   useLayoutEffect(() => {
@@ -162,7 +162,7 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
         <output aria-label="Playback frame">{position >= 0 ? `${position + 1} / ${included.length}` : `Frame ${index + 1} excluded`}</output>
       </div>
       <div className="frame-playback-options">
-        <div className={speedStyles.buttons} role="group" aria-label="Blink speed">{([[650,"Normal"],[180,"Fast"]] as const).map(([value,label]) => <button type="button" className="text-button" key={value} aria-pressed={speed===value} onClick={() => setSpeed(value)}>{label}</button>)}</div>
+        <div className={speedStyles.buttons} role="group" aria-label="Blink speed">{BLINK_SPEEDS.map(([value,label]) => <button type="button" className="text-button" key={value} aria-pressed={speed===value} onClick={() => setSpeed(value)}>{label}</button>)}</div>
         {shown && <span>{shown.date_utc.replace("T", " · ")} UTC</span>}
       </div>
     </div>

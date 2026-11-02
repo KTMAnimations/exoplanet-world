@@ -45,6 +45,7 @@ async def main():
   page=await context.new_page();page.on('pageerror',lambda error:errors.append(str(error)));page.on('worker',lambda w:workers.append(w.url))
   await page.goto(a.base_url+'/asteroids',wait_until='domcontentloaded')
   assert await page.get_by_role('checkbox',name='Auto search').count()==0
+  await page.get_by_role('navigation',name='Asteroid views').get_by_role('link',name='Runs',exact=True).click()
   await page.get_by_role('region',name='Previous runs').wait_for()
   await page.get_by_text('No decisions yet. Runs appear here after you save Yes, No, or Unsure.',exact=True).wait_for()
   assert not (await (await context.request.get(worker+'/runs',headers=headers)).json())['items']
@@ -81,9 +82,8 @@ async def main():
   assert await region.get_by_role('img',name='Measured motion position').count()==0
   async def blink():
    return await page.evaluate("""()=>new Promise((resolve,reject)=>{setTimeout(()=>reject(Error('Frames did not blink')),15000);const box=document.querySelector('[aria-label="Archive field preview"]');let last='',times=[];const timer=setInterval(()=>{const img=[...box.querySelectorAll('canvas[role="img"]')].find(i=>i.style.visibility==='visible');if(img&&img.ariaLabel!==last){last=img.ariaLabel;times.push(performance.now());if(times.length===4){clearInterval(timer);resolve(times.slice(1).map((t,i)=>t-times[i]));}}},20);})""")
-  fast=await blink();await region.get_by_role('button',name='Normal',exact=True).click();slow=await blink()
+  await region.get_by_role('button',name='Fast',exact=True).click();fast=await blink();await region.get_by_role('button',name='Normal',exact=True).click();slow=await blink()
   assert sum(slow)/len(slow)>2*sum(fast)/len(fast),(fast,slow)
-  await region.get_by_role('button',name='Fast',exact=True).click()
   async def mark_and_send(marks):
    await views.get_by_role('button',name='Review',exact=True).click()
    await region.get_by_role('button',name=re.compile('^Mark (an|another) object$')).click()

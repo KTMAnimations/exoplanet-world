@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, Download, LoaderCircle, Pause, Play, RefreshCw, X, HelpCircle, LockKeyhole } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
-import { asteroidRunHref, type AsteroidCatalog, type AsteroidRunView, type AsteroidDecision, type AsteroidJob, type AsteroidTrack, type AsteroidReview, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary } from "@/lib/asteroids";
+import { asteroidRunHref, BLINK_SPEEDS, type AsteroidCatalog, type AsteroidRunView, type AsteroidDecision, type AsteroidJob, type AsteroidTrack, type AsteroidReview, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary } from "@/lib/asteroids";
 import { AsteroidPixels, type PixelState, type FieldPreview } from "@/lib/asteroid-pixels";
 import { AsteroidFieldPreview } from "./asteroid-field-preview";
 import { AsteroidObjects, AsteroidObjectPage } from "./asteroid-objects";
@@ -294,7 +294,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
         </section>}
         {rubinAccess?.allowed && <section className={styles.task} aria-label="Rubin tile">
           <h2>Rubin tile</h2>
-          <p>Detections Rubin&apos;s pipeline left unlinked, in repeated visits near the ecliptic. Private to your account; positions come from Rubin&apos;s catalog.</p>
+          <p>Detections Rubin&apos;s pipeline left unlinked, in repeated visits near the ecliptic. Private to your account.</p>
           {rubinJob?.rubin && <p>{rubinJob.rubin.date} · {rubinJob.rubin.ra.toFixed(2)}°, {rubinJob.rubin.dec.toFixed(2)}° · {rubinJob.rubin.schema.toUpperCase()} · {rubinJob.id === readyJob.id ? readyJob.message : rubinJob.state}</p>}
           <div className="action-row">
             <button className="primary-button" disabled={busy} onClick={() => void nextRubinTile()}>Next Rubin tile</button>
@@ -459,7 +459,7 @@ function Track({ track, jobId, onRefresh, onSaved, onSaving }: { track: Asteroid
           {canPlay && <span className={styles.orientation}>N ↑ &nbsp; E ←</span>}
         </div>
         <div className={styles.playback}><button className="secondary-button" disabled={!canPlay} aria-label={playing ? "Pause frames" : "Play frames"} onClick={toggle}>{playing ? <Pause size={17} /> : <Play size={17} />}</button><button className="text-button" disabled={!canPlay} aria-label="Previous frame" onClick={() => step(-1)}><ArrowLeft size={16} /></button><label className={styles.scrub}><span>{frame + 1} / {count}</span><input type="range" disabled={!canPlay} aria-label="Exposure frame" min={0} max={count - 1} value={frame} onChange={e => { setPlayback("pause"); setFrame(Number(e.target.value)); }} /></label><button className="text-button" disabled={!canPlay} aria-label="Next frame" onClick={() => step(1)}><ArrowRight size={16} /></button></div>
-        <div className={styles.speed} aria-label="Blink speed">{([[650,"Slow"],[180,"Fast"]] as const).map(([value,label])=><button className="text-button" key={value} aria-pressed={speed===value} onClick={()=>setSpeed(value)}>{label}</button>)}</div>
+        <div className={styles.speed} aria-label="Blink speed">{BLINK_SPEEDS.map(([value,label])=><button className="text-button" key={value} aria-pressed={speed===value} onClick={()=>setSpeed(value)}>{label}</button>)}</div>
         <p className={styles.frameTime}>{timestamp(track.observations[frame].date_utc)}</p>
         <div className={styles.displayOptions}><label><input type="checkbox" checked={inverted} onChange={e => setInverted(e.target.checked)} /> Invert</label><label><input type="checkbox" checked={marker} onChange={e => setMarker(e.target.checked)} /> Position</label><span>{shown ? (shown.scale_arcsec_pixel * shown.width).toFixed(0) : "—"}″ across</span></div>
       </div>

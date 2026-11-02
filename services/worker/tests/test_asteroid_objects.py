@@ -59,6 +59,7 @@ def test_objects_merge_known_asteroids_across_reviewers_and_keep_other_accounts_
     assert sorted(by_code)==['FIRST','SECOND']
     assert 'finding_id' not in by_code['FIRST'] and by_code['SECOND']['finding_id']
     assert len(by_code['FIRST']['observations'])==4 and by_code['FIRST']['summary']=='test'
+    assert len(by_code['FIRST']['marks'])==4 and all(set(mark)=={'index','x','y'} for mark in by_code['FIRST']['marks'])
     with pytest.raises(ArchiveError):objects.detail(m,owner,'known-unknown')
     with pytest.raises(ArchiveError):objects.detail(m,owner,'../known-250837')
 

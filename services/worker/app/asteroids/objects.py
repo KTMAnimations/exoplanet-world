@@ -39,6 +39,9 @@ def _member(mine, run, work, flag, full):
     item = {'run_id': run, 'source': work.get('source', 'DECam'), 'search': {k: work['search'][k] for k in ('date', 'ra', 'dec')},
             'observer_code': flag['observer_code'], 'decision': flag['decision'], 'updated_at': flag['updated_at'],
             'state': flag['state'], 'mine': mine, **({'finding_id': flag['id']} if mine else {})}
+    if full:
+        # Positions on the run's frames: measured when a track exists, otherwise the reviewer's marks.
+        item['marks'] = flag.get('measured_marks') or flag.get('marks') or []
     if track and full:
         check = track.get('known_object_check') or {}
         item.update({'observations': [{k: o.get(k) for k in ('exposure', 'date_utc', 'mjd_utc', 'ra', 'dec', 'uncertainty_arcsec', 'snr', 'mag', 'mag_uncertainty', 'band')} for o in track['observations']],

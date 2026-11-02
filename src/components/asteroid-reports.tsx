@@ -64,6 +64,5 @@ export function AsteroidReports() {
       {report.admin && batch.state === "submitted" && <div className="action-row"><a className="text-button" href={`/api/asteroids/reports/batches/${batch.id}/ades`} download>Download ADES</a><button className="text-button" disabled={!!busy} onClick={() => void post(batch.id, `reports/batches/${batch.id}`, { action: "accepted" })}>Mark accepted</button><button className="text-button" disabled={!!busy} onClick={() => void post(batch.id, `reports/batches/${batch.id}`, { action: "rejected" })}>Mark rejected</button></div>}
       {report.admin && batch.state === "rejected" && <div className="action-row"><button className="text-button" disabled={!!busy} onClick={() => void post(batch.id, `reports/batches/${batch.id}`, { action: "reopen" })}>Release objects for a new batch</button></div>}
     </article>)}</>}
-    <p className={styles.savedDecision}>Nothing is sent to the MPC from this site. An administrator downloads each batch and submits it; archival DECam measurements go through the MPC&apos;s archival-observation review first.</p>
   </section>;
 }

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { readApiResponse, apiErrorMessage } from "@/lib/api-response";
 import { asteroidObjectHref, asteroidRunHref, OBJECT_STATUS, type AsteroidObject, type AsteroidObjectDetail } from "@/lib/asteroids";
+import { AsteroidObjectBlink } from "./asteroid-object-blink";
 import styles from "./asteroids.module.css";
 
 const number = (value: number | null | undefined, digits = 2) => value != null && Number.isFinite(value) ? value.toFixed(digits) : "—";
@@ -43,8 +44,13 @@ export function AsteroidObjectPage({ objectKey }: { objectKey: string }) {
   if (!data) return <p role="status">Loading object…</p>;
   const identities = data.members.find(m => m.identities?.length)?.identities ?? [];
   const calibration = data.members.find(m => m.calibration)?.calibration;
+  // Blink the run this object was found in, with the measurer's own positions when available.
+  const marked = data.members.filter(m => m.marks?.length);
+  const best = (list: typeof marked) => [...list].sort((a, b) => Number(!!b.observations) - Number(!!a.observations) || Number(b.mine) - Number(a.mine))[0];
+  const blinked = best(marked.filter(m => m.run_id === data.run_id)) ?? best(marked);
   return <section className={styles.evidence} aria-label="Object">
     <div className={styles.runHeading}><h2>{objectName(data)}</h2><span>{OBJECT_STATUS[data.status]}</span></div>
+    {blinked && <AsteroidObjectBlink key={`${blinked.run_id}:${blinked.finding_id ?? ""}`} member={blinked} />}
     <dl className={styles.measurements}>
       <div><dt>Nights</dt><dd>{data.nights.join(", ")}</dd></div>
       <div><dt>Sources</dt><dd>{data.sources.join(", ")}</dd></div>

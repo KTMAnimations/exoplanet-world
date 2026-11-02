@@ -66,7 +66,7 @@ export type AsteroidObject = { key: string; name: string | null; status: Asteroi
 export type AsteroidObjectMember = { run_id: string; source: string; search: { date: string; ra: number; dec: number }; observer_code: string; decision: AsteroidDecision; updated_at: string;
   state: AsteroidFinding["state"]; mine: boolean; finding_id?: string; observations?: Pick<AsteroidObservation, "exposure" | "date_utc" | "mjd_utc" | "ra" | "dec" | "uncertainty_arcsec" | "snr" | "mag" | "mag_uncertainty" | "band">[];
   rate_arcsec_hour?: number; rms_arcsec?: number; span_minutes?: number; calibration?: AsteroidTrack["calibration"]; catalog_status?: AsteroidTrack["catalog_status"];
-  identities?: NonNullable<AsteroidTrack["known_object_check"]>["identities"]; summary?: string; reason?: string };
+  identities?: NonNullable<AsteroidTrack["known_object_check"]>["identities"]; summary?: string; reason?: string; marks?: AsteroidMark[] };
 export type AsteroidObjectDetail = AsteroidObject & { members: AsteroidObjectMember[] };
 export type AsteroidMpcCheck = { state: "unchecked" | "clear" | "reported" | "unavailable" | "not_applicable"; checked_at?: string; designation?: string; mpc_observations?: number; station_observations?: number; matching_exposures?: number; our_exposures?: number; note?: string };
 export type AsteroidBatch = { id: string; created_at: string; objects: string[]; state: "draft" | "submitted" | "accepted" | "rejected" | "reopened"; observers: string[]; submitter: string | null; submission_id: string | null; submitted_at: string | null };
@@ -77,3 +77,7 @@ export const REPORT_STATUS: Record<AsteroidReportStatus, string> = { already_rep
 export const asteroidObjectHref = (key: string) => `/asteroids/objects/${encodeURIComponent(key)}`;
 export const OBJECT_STATUS: Record<AsteroidObjectStatus, string> = { known: "Known asteroid", unidentified: "Unidentified · unconfirmed", uncertain: "Catalog match uncertain", unchecked: "Catalog check incomplete", pending: "Awaiting analysis" };
 export type AsteroidPreliminary = {state:"not_checked"|"ready";tracks:{id:string;marks:AsteroidMark[]}[]};
+
+// Blink intervals in milliseconds. Fast changes frames once per display
+// refresh, so a moving object flickers while the stars hold still.
+export const BLINK_SPEEDS = [[180, "Normal"], [17, "Fast"]] as const;
