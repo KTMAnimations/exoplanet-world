@@ -93,6 +93,14 @@
 .historyRow summary { cursor: pointer; }
 .historyRow p { line-height: 1.5; }
 
+.tasks { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:1rem; margin:1rem 0 1.5rem; }
+.task { display:grid; align-content:start; gap:.6rem; padding:1.1rem 1.2rem; border:1px solid var(--line); border-radius:10px; background:var(--paper,#fff); }
+.task h2 { font-size:1.05rem; margin:0; }
+.task p { margin:0; color:var(--muted); font-size:.82rem; line-height:1.5; }
+.task .primary-button, .task .secondary-button { justify-self:start; margin-top:.4rem; }
+.views { margin:.4rem 0 1rem; }
+.views a { display:inline-flex; align-items:center; min-height:33px; padding:0 14px; border-radius:6px; font-size:11px; font-weight:700; color:var(--ink); text-decoration:none; }
+.views a[aria-current=page] { background:white; box-shadow:0 1px 3px rgba(20,25,29,.1); }
 .markCursor { position:absolute; transform:translate(-50%,-50%); color:#e8b96b; font-size:25px; line-height:1; pointer-events:none; }
 
 .runHeading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:1rem; margin:1.5rem 0 1rem; }

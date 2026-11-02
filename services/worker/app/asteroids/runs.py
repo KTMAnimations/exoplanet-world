@@ -93,7 +93,7 @@ def listing(manager,owner):
         if run['id'] not in decided:continue
         mine=own.get(run['id'],[]);work=run['packet']
         latest=max(mine,key=lambda f:(f['updated_at'],f['id'])) if mine else None
-        items.append({'id':run['id'],'search':{k:work['search'][k] for k in ('date','ra','dec')},'frames':len(work['rows']),
+        items.append({'id':run['id'],'source':work.get('source','DECam'),'search':{k:work['search'][k] for k in ('date','ra','dec')},'frames':len(work['rows']),
                       'created_at':run['created_at'],'updated_at':latest['updated_at'] if latest else decided[run['id']],
                       'mine':bool(mine),'flags':len(mine),'objects':moving(everyone[run['id']]),'finding_id':latest['id'] if latest else None,
                       'decisions':{decision:sum(f['decision']==decision for f in mine) for decision in ('keep','artifact','unsure')}})

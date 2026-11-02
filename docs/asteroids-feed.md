@@ -75,8 +75,9 @@ identification is ambiguous, with that uncertainty explicitly labeled.
 **Mark an object** (**Mark another object** once a suggestion or flag exists) pauses
 the field and asks the observer to mark the object in two frames. It saves as Yes;
 Results changes it to No or Unsure. **Send for analysis** persists those marks, the decision and the
-session's observer code before doing any computation. **My findings** links each
-flag to its images and outcome, survives reloads, and preserves Undo history.
+session's observer code before doing any computation. **Objects** lists every flagged asteroid across runs and reviewers, merging
+known asteroids by catalog identity, and links each measurement to its run.
+Flags survive reloads and preserve Undo history.
 Historical fields remain flaggable after their allocation lease expires. Each new flag receives fresh measurements; catalog ambiguity remains ambiguity,
 never evidence of novelty. New human-guided
 measurements run locally in a separate browser queue, while image browsing remains
@@ -239,7 +240,7 @@ completed exposures; unknown-duration stages remain indeterminate.
 Results show the selected object's full measured positions, residual, motion rate,
 span, catalog evidence and CSV/JSON downloads. Sending a marked object opens its
 analysis view immediately. Unfinished measurements offer Analyze on this device;
-My findings also has a direct View analysis button. Opening Results or Sources does
+Objects links straight to each measurement's run. Opening Results or Sources does
 not start a preliminary motion scan. Every measured position is projected through
 the same north-up TAN WCS as the full-field previews. Seed clicks remain
 separate from measured positions; a partial measurement never invents extra circles.

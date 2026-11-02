@@ -11,7 +11,7 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
     const user = await requireDiscovery("Asteroids");
     const endpoint = (await context.params).path.join("/");
     const allowed = request.method === "GET"
-      ? new RegExp(`^(catalog|history|findings|runs|jobs|jobs/${uuid}(/export|/tracks/${track}/frames/[0-9]{1,2}|/device/${track}/(packet|preliminary|(files|sources|known|previews)/[0-9]{1,2}))?)$`)
+      ? new RegExp(`^(catalog|history|findings|runs|objects(/(known|track|flag)-[A-Za-z0-9_.-]{1,60})?|jobs|jobs/${uuid}(/export|/tracks/${track}/frames/[0-9]{1,2}|/device/${track}/(packet|preliminary|(files|sources|known)/[0-9]{1,2}|previews/[0-9]{1,2}(/pixels)?))?)$`)
       : request.method === "POST" ? new RegExp(`^(runs/[a-f0-9]{32}/open|jobs(/${uuid}(/tracks/${track}/(review|images|followup)|/device/${track}/(run|preliminary(/result)?|result|failure|flags(/${track}/result)?))?)?)$`)
         : new RegExp(`^jobs/${uuid}$`);
     if (!allowed.test(endpoint)) return new Response("Not found.", { status: 404 });

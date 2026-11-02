@@ -52,11 +52,21 @@ export type AsteroidBenchmark = {
 };
 export type AsteroidCatalog = { items: { id: string; date: string; exposures: number; tracklets: number; filter: string }[]; default: string; snapshot_date: string; benchmark: AsteroidBenchmark };
 
-export type AsteroidRun = {id:string;search:{date:string;ra:number;dec:number};frames:number;created_at:string;updated_at:string;mine:boolean;flags:number;finding_id:string|null;decisions:Record<Exclude<AsteroidDecision,'unreviewed'>,number>};
+export type AsteroidRun = {id:string;source:string;search:{date:string;ra:number;dec:number};frames:number;created_at:string;updated_at:string;mine:boolean;flags:number;finding_id:string|null;decisions:Record<Exclude<AsteroidDecision,'unreviewed'>,number>};
 export type AsteroidRunView = 'review'|'results'|'sources';
 export function asteroidRunHref(run:string,view:AsteroidRunView='review',finding?:string|null) {
   const query=new URLSearchParams({view});
   if(finding)query.set('object',finding);
   return `/asteroids/runs/${run}?${query}`;
 }
+export type AsteroidObjectStatus = "known" | "unidentified" | "uncertain" | "unchecked" | "pending";
+export type AsteroidObject = { key: string; name: string | null; status: AsteroidObjectStatus; nights: string[]; sources: string[]; mag: number | null; bands: string[];
+  updated_at: string; observers: string[]; votes: Record<"keep" | "unsure" | "artifact", number>; mine: boolean; runs: string[]; finding_id: string | null; run_id: string };
+export type AsteroidObjectMember = { run_id: string; source: string; search: { date: string; ra: number; dec: number }; observer_code: string; decision: AsteroidDecision; updated_at: string;
+  state: AsteroidFinding["state"]; mine: boolean; finding_id?: string; observations?: Pick<AsteroidObservation, "exposure" | "date_utc" | "mjd_utc" | "ra" | "dec" | "uncertainty_arcsec" | "snr" | "mag" | "mag_uncertainty" | "band">[];
+  rate_arcsec_hour?: number; rms_arcsec?: number; span_minutes?: number; calibration?: AsteroidTrack["calibration"]; catalog_status?: AsteroidTrack["catalog_status"];
+  identities?: NonNullable<AsteroidTrack["known_object_check"]>["identities"]; summary?: string; reason?: string };
+export type AsteroidObjectDetail = AsteroidObject & { members: AsteroidObjectMember[] };
+export const asteroidObjectHref = (key: string) => `/asteroids/objects/${encodeURIComponent(key)}`;
+export const OBJECT_STATUS: Record<AsteroidObjectStatus, string> = { known: "Known asteroid", unidentified: "Unidentified · unconfirmed", uncertain: "Catalog match uncertain", unchecked: "Catalog check incomplete", pending: "Awaiting analysis" };
 export type AsteroidPreliminary = {state:"not_checked"|"ready";tracks:{id:string;marks:AsteroidMark[]}[]};

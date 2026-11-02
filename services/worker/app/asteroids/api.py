@@ -148,6 +148,17 @@ def router(manager, authorize):
         from .preliminary import save
         return call(lambda:save(manager.directory(str(owner),str(job)),identity,request))
 
+    @api.get('/objects')
+    def objects(owner: UUID):
+        from .objects import listing
+        return {'items':call(lambda:listing(manager,str(owner)))}
+
+    @api.get('/objects/{key}')
+    def object_detail(owner: UUID,key: str):
+        from .objects import KEY,detail
+        if not KEY.fullmatch(key):raise HTTPException(404,detail='Object not found')
+        return call(lambda:detail(manager,str(owner),key))
+
     @api.get('/history')
     def history(owner: UUID):
         from .history import history as load_history

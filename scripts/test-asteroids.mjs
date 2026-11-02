@@ -44,6 +44,17 @@ test("session owns the request; private image and download headers survive",asyn
   assert.doesNotMatch(await (await route.POST(request('jobs','POST',{}),context('jobs'))).text(),/private-value/);
 });
 
+test("object listings and detail keys are allowed; other keys are not",async()=>{
+ const calls=setup();
+ for(const path of ['objects','objects/known-250837','objects/known-2020_QN45','objects/track-'+'a'.repeat(20),'objects/flag-'+'b'.repeat(20)]){
+  assert.equal((await route.GET(request(path),context(path))).status,200);
+  assert.match(calls.at(-1).url,new RegExp(`/asteroids/${owner}/${path}$`));
+ }
+ for(const path of ['objects/../findings','objects/known-'+'x'.repeat(61),'objects/other-1','objects/known-a b']){
+  const before=calls.length;assert.equal((await route.GET(request(path),context(path))).status,404);assert.equal(calls.length,before);
+ }
+ assert.equal((await route.POST(request('objects','POST',{}),context('objects'))).status,404);
+});
 test("unlinked accounts cannot create an unattributed classification",async()=>{
  const calls=setup();globalThis.asteroidFixture.observerCode=null;
  const path=`jobs/${job}/tracks/${track}/review`;

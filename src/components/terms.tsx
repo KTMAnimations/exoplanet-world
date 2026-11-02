@@ -26,6 +26,12 @@ const TERMS = {
   ADS: "NASA's index of astronomy papers.",
   LCO: "Las Cumbres Observatory, a global telescope network whose archived images may already cover a transit.",
   Ephemeris: "A transit's period and reference time, which predict the next transits.",
+  DECam: "The Dark Energy Camera on the 4-metre Blanco telescope in Chile. Its public images come from NOIRLab's archive.",
+  SkyBoT: "A service that lists every catalogued asteroid predicted in a patch of sky at a given time, with how uncertain each position is.",
+  MPC: "The Minor Planet Center, which collects asteroid measurements worldwide and assigns names. Nothing here is sent to it automatically.",
+  "Known · Unidentified · Uncertain": "Known: one catalogued asteroid fits every exposure. Unidentified: nothing catalogued was nearby; still unconfirmed. Uncertain: a catalogued asteroid may fit but the checks cannot be sure.",
+  "″ · ″/hour": "Arcseconds, a sky angle (the Moon is about 1,800″ across), and motion in arcseconds per hour.",
+  "Fit residual": "How far the measured positions scatter from a straight, steady path; small means a clean track.",
 } as const;
 
 export type Term = keyof typeof TERMS;
