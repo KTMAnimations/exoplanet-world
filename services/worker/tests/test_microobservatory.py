@@ -125,6 +125,17 @@ class DirectoryTests(unittest.TestCase):
                 self.assertEqual(result.json()["runs"], [])
 
 
+class RepeatedHourTests(unittest.TestCase):
+    def test_file_name_time_wins_over_the_listing_during_the_repeated_daylight_saving_hour(self):
+        # On 2026-11-01 the directory listed 06:00-07:00 UT frames an hour late; names and headers kept the true UT.
+        parsed = parse_directory(directory(row("WASP-52261101055716", "01-Nov-2026 05:57:16"), row("WASP-52261101060016", "01-Nov-2026 07:00:16"),
+                                           row("Dark-C-261101121815", "01-Nov-2026 12:18:15", filter="Opaque", target="Calibration"), row("a", "01-Nov-2026 07:03:00")))
+        self.assertEqual([item.observed_at for item in parsed], ["2026-11-01T05:57:16+00:00", "2026-11-01T06:00:16+00:00", "2026-11-01T12:18:15+00:00", "2026-11-01T07:03:00+00:00"])
+        self.assertEqual({item.night for item in parsed}, {"2026-10-31"})
+        # A name stamp far from the listed time is not trusted over the listing.
+        self.assertEqual(parse_directory(directory(row("X-260101000000", "01-Nov-2026 07:03:00")))[0].observed_at, "2026-11-01T07:03:00+00:00")
+
+
 class ImportTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -157,6 +168,16 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(review["calibrations"]["darks"], True)
         import_archive(self.root, lambda *_: None, Event())
         self.assertEqual(self.session.get.call_count, 2)
+
+    def test_manifest_saved_with_the_listing_late_hour_imports_against_the_header_time(self):
+        science = image("WASP-52261101060016", "2026-11-01T06:00:16+00:00")
+        run = group_runs([science, self.dark])[0]
+        run["files"] = [{**item, "observed_at": "2026-11-01T07:00:16+00:00"} if item["url"] == science.url else item for item in run["files"]]
+        (self.root / MANIFEST).write_text(json.dumps(run))
+        self.session.get.side_effect = lambda url, **kwargs: response(fits_data(science if url == science.url else self.dark))
+        import_archive(self.root, lambda *_: None, Event())
+        with zipfile.ZipFile(self.root/"microobservatory.zip") as bundle:
+            self.assertEqual(bundle.read("science/WASP-52261101060016.FITS"), fits_data(science))
 
     def test_failed_file_does_not_publish_partial_zip_and_retry_keeps_the_snapshot(self):
         self.session.get.side_effect = requests.Timeout("offline")

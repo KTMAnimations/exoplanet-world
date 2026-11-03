@@ -37,6 +37,23 @@ def safe_file(url: str) -> bool:
             and re.fullmatch(r"/ImageDirectory/[A-Za-z0-9_-]{1,100}\.FITS", parsed.path) is not None)
 
 
+def frame_time(name: str, listed: datetime) -> datetime:
+    """The frame's UT: the file name's YYMMDDhhmmss when it carries one close to the listed time.
+
+    The directory renders Eastern local time back to UT and misreads the repeated
+    hour when daylight saving ends, listing those frames an hour late. File names
+    and FITS headers keep the true UT second.
+    """
+    digits = re.search(r"(\d{12})$", name)
+    if not digits:
+        return listed
+    try:
+        named = datetime.strptime(digits.group(1), "%y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return listed
+    return named if abs((named - listed).total_seconds()) <= 2 * 3600 else listed
+
+
 @dataclass(frozen=True)
 class Image:
     url: str
@@ -104,6 +121,7 @@ class DirectoryParser(HTMLParser):
                     raise ValueError()
             except ValueError as exc:
                 raise ValueError("MicroObservatory returned an unreadable observation date or exposure.") from exc
+            stamp = frame_time(c[0], stamp)
             night = (stamp.astimezone(ZoneInfo(zone)) - timedelta(hours=12)).date().isoformat()
             dark = c[0].lower().startswith("dark-")
             if not dark and c[7].lower() == "calibration":
@@ -205,7 +223,9 @@ def import_archive(root: Path, progress, cancelled: Event) -> None:
     if not source.is_file() or destination.is_file():
         return
     manifest = json.loads(source.read_text())
-    files = manifest["files"]
+    # Manifests saved before the file-name rule may still carry the directory's late hour.
+    files = [{**image, "observed_at": frame_time(image["url"].rsplit("/", 1)[-1].removesuffix(".FITS"), datetime.fromisoformat(image["observed_at"])).isoformat()}
+             for image in manifest["files"]]
     temporary = root / ".microobservatory-downloading"
     max_bytes = min(int(os.environ.get("EXOPLANET_WORLD_MAX_UPLOAD_BYTES", os.environ.get("EXORELAY_MAX_UPLOAD_BYTES", str(1024**3)))),
                     int(os.environ.get("EXOPLANET_WORLD_MAX_UNPACKED_BYTES", os.environ.get("EXORELAY_MAX_UNPACKED_BYTES", str(2 * 1024**3)))))
