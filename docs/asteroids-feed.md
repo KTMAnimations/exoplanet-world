@@ -176,7 +176,8 @@ searches have an action, not a 0/0 viewer.
 FITS cutouts remain losslessly compressed and checksum verified. The field viewer
 is the exoplanet frame viewer itself: size and cursor readout, the Auto, Full range,
 Manual, Scale, Invert and zoom bar, the frame, playback and the histogram, with the
-asteroid markers drawn over the image. Each frame arrives as gzipped 16-bit steps
+asteroid markers drawn over the image. Space plays or pauses the blink and the
+arrow keys browse frames; frames are excluded from the list, not by keyboard. Each frame arrives as gzipped 16-bit steps
 over its finite range (0.4 counts per step on the reported field, well below sky
 noise). Auto uses each frame's own 5th–99.7th percentiles; Full range and the
 histogram span the whole field so they hold still while frames blink; Manual

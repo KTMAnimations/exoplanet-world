@@ -14,13 +14,15 @@ export function ignoresFrameKeys(event: KeyboardEvent): boolean {
   return Boolean(document.querySelector('dialog[open], [aria-modal="true"]'));
 }
 
-export function FrameReviewList({ frames, reference, excluded, transits = {}, index, filter, disabled, checksPending = false, checksCompleted = 0, minimumRetained = 1, purpose = "EXOTIC", showChecks = true, keyboardShortcuts = true, title = "Observation frames", children, onFrame, onFilter, onExclusions }: {
+export function FrameReviewList({ frames, reference, excluded, transits = {}, index, filter, disabled, checksPending = false, checksCompleted = 0, minimumRetained = 1, purpose = "EXOTIC", showChecks = true, keyboardShortcuts = true, title = "Observation frames", children, onFrame, onFilter, onExclusions, onSpace, spaceHelp }: {
   frames: ObservationFrame[]; reference?: ObservationFrame; excluded: string[]; transits?: Record<string, string>; index: number; disabled: boolean;
   filter: FrameReviewFilter; onFilter: (filter: FrameReviewFilter) => void;
   checksPending?: boolean;
   checksCompleted?: number;
   minimumRetained?: number; purpose?: string; showChecks?: boolean; keyboardShortcuts?: boolean; title?: string; children?: ReactNode;
   onFrame: (index: number) => void; onExclusions: (paths: string[]) => void;
+  /** Space does this instead of toggling the current frame; spaceHelp describes it in the hint. */
+  onSpace?: () => void; spaceHelp?: string;
 }) {
   const activeFilter = filter === "all" ? "selected" : filter;
   const rows = frames.map((frame, index) => ({ frame, index, warnings: frameWarnings(frame, reference, transits[frame.path]) }));
@@ -49,10 +51,11 @@ export function FrameReviewList({ frames, reference, excluded, transits = {}, in
         // Preserve Space activation for other buttons, but toggle the displayed
         // frame when focus is on a frame row or the preview itself.
         if (target?.closest('button, a, summary') && !target.closest('.frame-review-open, .frame-list-filters')) return;
-        const frame = frames[index];
-        if (!frame) return;
         event.preventDefault();
         if (event.repeat) return;
+        if (onSpace) { onSpace(); return; }
+        const frame = frames[index];
+        if (!frame) return;
         const isExcluded = excluded.includes(frame.path);
         if (!isExcluded && retained <= minimumRetained) return;
         onExclusions(isExcluded ? excluded.filter(path => path !== frame.path) : [...excluded, frame.path]);
@@ -65,7 +68,7 @@ export function FrameReviewList({ frames, reference, excluded, transits = {}, in
     };
     window.addEventListener("keydown", reviewKeys);
     return () => window.removeEventListener("keydown", reviewKeys);
-  }, [disabled, keyboardShortcuts, minimumRetained, frames, excluded, retained, index, visibleIndices, onFrame, onExclusions]);
+  }, [disabled, keyboardShortcuts, minimumRetained, frames, excluded, retained, index, visibleIndices, onFrame, onExclusions, onSpace]);
 
   return <aside className="review-frame-summary" aria-label="Frame exclusion">
     <h3>{title}</h3>
@@ -81,7 +84,7 @@ export function FrameReviewList({ frames, reference, excluded, transits = {}, in
       {(showChecks ? ["selected", "flagged", "excluded"] as const : ["selected", "excluded"] as const).map((value) => <button key={value} className={`${activeFilter === value ? "active" : ""}${value === "flagged" && flagged.length ? " frame-review-flagged" : ""}`}
         aria-pressed={activeFilter === value} disabled={disabled} onClick={() => onFilter(value)}>{value === "selected" ? excluded.length ? "Selected" : "All" : value === "flagged" ? "Flagged" : "Excluded"}</button>)}
     </div>
-    {keyboardShortcuts && <p className="review-help">Arrow keys browse this list. Space toggles the current frame.</p>}
+    {keyboardShortcuts && <p className="review-help">Arrow keys browse this list. {spaceHelp ?? "Space toggles the current frame."}</p>}
     <ul className="frame-review-list" aria-label="Observation frames">
       {visible.map(({ frame, index: frameIndex, warnings }) => <li key={frame.path} ref={frameIndex === index ? activeRow : undefined} className={`frame-review-row${frameIndex === index ? " active" : ""}${warnings.length ? " flagged" : ""}${excluded.includes(frame.path) ? " excluded" : ""}`}>
         <button className="frame-review-open" disabled={disabled} onClick={() => onFrame(frameIndex)} aria-current={frameIndex === index ? "true" : undefined}

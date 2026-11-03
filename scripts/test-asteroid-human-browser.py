@@ -91,6 +91,10 @@ async def main():
    return await page.evaluate("""()=>new Promise((resolve,reject)=>{setTimeout(()=>reject(Error('Frames did not blink')),15000);const box=document.querySelector('[aria-label="Archive field preview"]');let last='',times=[];const timer=setInterval(()=>{const img=[...box.querySelectorAll('canvas[role="img"]')].find(i=>i.style.visibility!=='hidden');if(img&&img.ariaLabel!==last){last=img.ariaLabel;times.push(performance.now());if(times.length===4){clearInterval(timer);resolve(times.slice(1).map((t,i)=>t-times[i]));}}},20);})""")
   await region.get_by_role('button',name='Fast',exact=True).click();fast=await blink();await region.get_by_role('button',name='Normal',exact=True).click();slow=await blink()
   assert sum(slow)/len(slow)>1.5*sum(fast)/len(fast),(fast,slow)
+  # Space plays or pauses the blink; it never excludes a frame here.
+  await page.evaluate('document.activeElement && document.activeElement.blur()');await page.keyboard.press('Space')
+  await region.get_by_role('button',name='Play field frames',exact=True).wait_for();assert await page.get_by_role('complementary',name='Frame exclusion').get_by_text('8 / 8',exact=True).count()==1
+  await page.keyboard.press('Space');await region.get_by_role('button',name='Pause field frames',exact=True).wait_for()
   async def mark_and_send(marks):
    await views.get_by_role('button',name='Review',exact=True).click()
    await region.get_by_role('button',name=re.compile('^Mark (an|another) object$')).click()

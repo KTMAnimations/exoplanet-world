@@ -134,12 +134,12 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
     const next = [...marks.filter(m => m.index !== shown.index), { index: shown.index, x, y }]; setMarks(next);
     if(next.length === 1) setFrame(shown.index === included.at(-1)?.index ? included[0].index : included.at(-1)!.index);
   };
-  // The frame list owns arrow and Space keys, as in reductions; marking borrows them.
+  // The frame list owns the arrow keys, as in reductions, and Space plays or pauses the blink; marking borrows the arrows and Enter.
   useEffect(() => {
     if (tab !== "review" || !decision) return;
     const keys = (event: KeyboardEvent) => {
-      if (!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"," ","Enter"].includes(event.key) || ignoresFrameKeys(event) || !frames.length) return;
-      if (event.key === " " || event.key === "Enter") {
+      if (!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Enter"].includes(event.key) || ignoresFrameKeys(event) || !frames.length) return;
+      if (event.key === "Enter") {
         if (event.target instanceof Element && event.target.closest("button, a, summary")) return;
         event.preventDefault(); setKeyboardCursor(true); mark(cursor.x, cursor.y); return;
       }
@@ -164,7 +164,7 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
     <div className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={previousListed===undefined||!!decision} onClick={()=>previousListed!==undefined&&goToFrame(previousListed)}><ArrowLeft /></button><label>Frame <select value={index} disabled={!!decision} onChange={e=>goToFrame(Number(e.target.value))}>{excluded.includes(index)&&<option value={index} disabled>{index+1} · {reviewFrames[index]?.name} (excluded)</option>}{selectedFrames.map(i=><option key={i} value={i}>{i+1} · {reviewFrames[i].name}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={nextListed===undefined||!!decision} onClick={()=>nextListed!==undefined&&goToFrame(nextListed)}><ArrowRight /></button></div>
     {shown && <div className="review-image-wrap"><FitsFrameViewer preview={fieldViewerFrame(shown, shown.index, field)} display={display} onDisplayChange={setDisplay} frameCount={preview.total} frameIndex={index} onFrame={goToFrame}
       disabled={false} excluded={excluded.includes(shown.index)} loading={false} loadError="" showFrameNavigation={false} viewportAspectRatio={1} selectionLabel={`Field exposure ${shown.index + 1}, ${shown.date_utc} UTC`}
-      overlay={<div className={`${styles.overlay} ${decision ? styles.marking : ""}`} tabIndex={0} role="group" aria-label={decision ? "Mark the moving object. Arrow keys move the crosshair; Enter marks a position." : "Field images. Arrow keys browse frames; Space toggles the current frame."}
+      overlay={<div className={`${styles.overlay} ${decision ? styles.marking : ""}`} tabIndex={0} role="group" aria-label={decision ? "Mark the moving object. Arrow keys move the crosshair; Enter marks a position." : "Field images. Arrow keys browse frames; Space plays or pauses."}
         onClick={decision ? event => { const bounds=event.currentTarget.getBoundingClientRect();mark(Math.max(0,Math.min(1,(event.clientX-bounds.left)/bounds.width)),Math.max(0,Math.min(1,(event.clientY-bounds.top)/bounds.height))); } : undefined}>
         {decision && keyboardCursor && <span className={styles.markCursor} style={{left:`${cursor.x*100}%`,top:`${cursor.y*100}%`}} aria-hidden="true">+</span>}
         {positions && (!decision || target) && predictions.filter(t => !target || t.id === target.id).flatMap(t => t.marks.filter(m => m.index === shown.index).map(m => <span key={`target:${t.id}`} className={`${styles.marker} ${styles.target}`} role="img" aria-label={`Predicted ${t.name}`} style={{ left: `${m.x * 100}%`, top: `${m.y * 100}%`, width: `${radiusPercent(t) * 2}%`, height: `${radiusPercent(t) * 2}%` }}><span className={`${styles.markerLabel}${m.x > .7 ? ` ${styles.markerLabelLeft}` : ""}`} aria-hidden="true">{t.name}</span></span>))}
@@ -204,7 +204,7 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
         {onNext && <button disabled={saving || frames.length !== preview.total || (busy && !canSkip)} onClick={onNext}>Next field</button>}
       </div>}
       {error && <p className={styles.error} role="alert">{error}</p>}
-    </section><FrameReviewList frames={reviewFrames} excluded={excludedPaths} index={index} filter={filter} disabled={reanalyzing||saving||!!decision} keyboardShortcuts={!decision} onFilter={value=>{setPlay(false);setFilter(value);}} onFrame={goToFrame} onExclusions={paths=>{setPlay(false);setExclusionDraft({id:selected?.id??'new',values:paths.map(Number)});}} title="Frames" purpose="asteroid measurements" minimumRetained={4} showChecks={false}>
+    </section><FrameReviewList frames={reviewFrames} excluded={excludedPaths} index={index} filter={filter} disabled={reanalyzing||saving||!!decision} keyboardShortcuts={!decision} onFilter={value=>{setPlay(false);setFilter(value);}} onFrame={goToFrame} onExclusions={paths=>{setPlay(false);setExclusionDraft({id:selected?.id??'new',values:paths.map(Number)});}} onSpace={()=>setPlay(!playing)} spaceHelp="Space plays or pauses." title="Frames" purpose="asteroid measurements" minimumRetained={4} showChecks={false}>
         <p className="review-help">Keep at least four frames. {selected?`Exclusions apply to ${objectLabel(selected,objects.indexOf(selected))}.`:"Exclusions apply to the next object you mark."}</p>
         {changedFrames&&<button className="primary-button" disabled={reanalyzing} onClick={()=>{if(!selected||!onReanalyze)return;setReanalyzing(true);setError('');void onReanalyze(selected,excluded).then(()=>setTab('results')).catch(e=>setError(e instanceof Error?e.message:'Could not reanalyze')).finally(()=>setReanalyzing(false));}}>{reanalyzing?'Saving…':'Apply & reanalyze'}</button>}
       </FrameReviewList></div></div></div>
