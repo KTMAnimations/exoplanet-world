@@ -35,28 +35,45 @@ def share(manager,path,track):
 
 
 def pending_rechecks(manager,limit=3):
-    """Saved flags SkyBoT leaves ambiguous that have no current JPL evidence yet."""
-    due=[]
+    """Ambiguous tracks, flagged by people or found in Rubin tiles, without current JPL evidence yet."""
+    def due(track):
+        check=track.get('jpl_check') or {}
+        if check.get('state') in {'complete','skipped'} or check.get('retry_after',0)>time.time():return False
+        return identification.resolve(track)['catalog_status']=='ambiguous'
+    items=[]
     for file in sorted(manager.root.glob('*/*/device/*/findings/*.json')):
         flag=read_json(file) or {};track=(flag.get('result') or {}).get('track')
-        if not track or flag.get('state')!='ready' or flag.get('decision') not in {'keep','unsure'}:continue
-        check=track.get('jpl_check') or {}
-        if check.get('state') in {'complete','skipped'} or check.get('retry_after',0)>time.time():continue
-        if identification.resolve(track)['catalog_status']!='ambiguous':continue
-        due.append((file.parents[3],file.parents[1].name,flag['id'],track))
-        if len(due)>=limit:break
-    return due
+        if track and flag.get('state')=='ready' and flag.get('decision') in {'keep','unsure'} and due(track):
+            items.append({'path':file.parents[3],'packet':file.parents[1].name,'flag':flag['id'],'track':track,'observer':'W84'})
+    # Rubin tiles keep their tracks only in the job result; their SkyBoT checks use X05.
+    for file in sorted(manager.root.glob('*/*/job.json')):
+        if not (read_json(file) or {}).get('rubin'):continue
+        for track in (read_json(file.parent/'result.json') or {}).get('tracks',[]):
+            if not track.get('human_flag') and due(track):items.append({'path':file.parent,'packet':None,'flag':None,'track':track,'observer':'X05'})
+    return items[:limit]
 
 
-def apply_recheck(manager,path,packet_id,identity,track_id,evidence):
-    """Save JPL evidence on a flag; an object it clears becomes a shared candidate."""
+def apply_recheck(manager,item,evidence):
+    """Save JPL evidence on a track; a flagged object it clears becomes a shared candidate."""
+    path,track_id=item['path'],item['track']['id']
     with manager.lock:
+        aggregate=read_json(path/'result.json',{})
+        if not item['flag']:
+            entry=next((t for t in aggregate.get('tracks',[]) if t['id']==track_id and not t.get('human_flag')),None)
+            if not entry:return
+            entry.update(identification.resolve({**entry,'catalog_status':'ambiguous','jpl_check':evidence}))
+            atomic_json(path/'result.json',aggregate)
+            count=sum(t['catalog_status']=='unmatched' for t in aggregate['tracks'])
+            message=read_json(path/'job.json',{}).get('message','')
+            if re.match(r'\d+ unlinked tracks to confirm',message):
+                manager._update(path,message=re.sub(r'^\d+',str(count),message))
+            return
+        packet_id,identity=item['packet'],item['flag']
         flag=get(path,packet_id,identity);track=(flag.get('result') or {}).get('track')
         if not track or track['id']!=track_id or flag['decision'] not in {'keep','unsure'}:return
         track=identification.resolve({**track,'catalog_status':'ambiguous','jpl_check':evidence})
         flag={**flag,'result':{**flag['result'],'track':track}}
         atomic_json(directory(path,packet_id)/f'{identity}.json',flag)
-        aggregate=read_json(path/'result.json',{})
         entry=next((t for t in aggregate.get('tracks',[]) if t['id']==track_id and t.get('human_flag')==identity),None)
         if not entry:return  # A repeat flag of an object already flagged keeps no candidate.
         entry.update({k:track.get(k) for k in ('catalog_status','catalog_id','catalog_name','known_object_check','jpl_check')})

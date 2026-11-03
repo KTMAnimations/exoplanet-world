@@ -270,6 +270,7 @@ def router(manager, authorize):
 
     @api.get("/jobs/{job}")
     def get(owner: UUID, job: UUID):
+        call(lambda: manager.offer_reviews(str(owner), str(job)))
         return call(lambda: manager.get(str(owner), str(job)))
 
     @api.post("/jobs/{job}")

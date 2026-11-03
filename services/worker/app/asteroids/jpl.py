@@ -30,10 +30,10 @@ def _receipt(endpoint, params, raw):
     return {"endpoint": endpoint, "parameters": params, "retrieved_at": now(), "sha256": hashlib.sha256(raw).hexdigest()}
 
 
-def horizons(identity, observations):
+def horizons(identity, observations, observer="W84"):
     """Predicted astrometric position and 3-sigma uncertainty at each measured epoch."""
     params = {"format": "json", "COMMAND": f"'{_command(identity)}'", "OBJ_DATA": "NO", "MAKE_EPHEM": "YES",
-              "EPHEM_TYPE": "OBSERVER", "CENTER": "'W84'", "TIME_TYPE": "'UT'", "QUANTITIES": "'1,36'",
+              "EPHEM_TYPE": "OBSERVER", "CENTER": f"'{observer}'", "TIME_TYPE": "'UT'", "QUANTITIES": "'1,36'",
               "ANG_FORMAT": "'DEG'", "EXTRA_PREC": "'YES'",
               "TLIST": " ".join(f"'{o['mjd_utc'] + 2400000.5:.9f}'" for o in observations)}
     raw = download(HORIZONS, params=params, limit=500_000)
@@ -52,12 +52,12 @@ def horizons(identity, observations):
     return {"identity": identity, "state": "complete", "epochs": epochs, "receipt": _receipt(HORIZONS, params, raw)}
 
 
-def field(observation):
+def field(observation, observer="W84"):
     """Every known small body JPL places near the track at its first exposure."""
     ra, dec = observation["ra"] / 15, abs(observation["dec"])
     hms = f"{int(ra):02d}-{int(ra * 60 % 60):02d}-{ra * 3600 % 60:05.2f}"
     dms = ("M" if observation["dec"] < 0 else "") + f"{int(dec):02d}-{int(dec * 60 % 60):02d}-{dec * 3600 % 60:04.1f}"
-    params = {"mpc-code": "W84", "obs-time": f"{observation['mjd_utc'] + 2400000.5:.9f}", "fov-ra-center": hms, "fov-dec-center": dms,
+    params = {"mpc-code": observer, "obs-time": f"{observation['mjd_utc'] + 2400000.5:.9f}", "fov-ra-center": hms, "fov-dec-center": dms,
               "fov-ra-hwidth": FIELD_DEGREES, "fov-dec-hwidth": FIELD_DEGREES, "two-pass": "true", "suppress-first-pass": "true",
               "req-elem": "false", "vmag-lim": 26}
     # The two-pass search integrates every nearby orbit and can take minutes.
@@ -72,30 +72,32 @@ def field(observation):
     return {"exposure": observation["exposure"], "objects": objects, "receipt": _receipt(IDENTIFY, params, raw)}
 
 
-def check(track):
+def check(track, observer="W84"):
     """Gather JPL evidence for an ambiguous track. Network only; decisions live in identification."""
     from .identification import identities
     items = [i for i in identities(track["observations"], (track.get("known_object_check") or {}).get("matches", []))
-             if i["result"] == "uncertain"]
+             if i["result"] in {"uncertain", "close"}]
     if len(items) > MAX_IDENTITIES: return {"state": "skipped", "checked_at": now(), "reason": f"{len(items)} uncertain catalog identities"}
     ends = [track["observations"][0], track["observations"][-1]]
-    return {"state": "complete", "service": "JPL Horizons and SB Identification", "checked_at": now(),
-            "identities": [horizons(i["id"], ends) for i in items], "field": field(track["observations"][0])}
+    return {"state": "complete", "service": "JPL Horizons and SB Identification", "checked_at": now(), "observer": observer,
+            "identities": [horizons(i["id"], ends, observer) for i in items], "field": field(track["observations"][0], observer)}
 
 
-def verdict(observations, evidence, lost_arcsec):
-    """Per identity: ruled out, lost (position unknown), or still possible."""
+def verdict(observations, evidence, lost_arcsec, close_arcsec=2.0, precise_arcsec=2.0):
+    """Per identity: on the track (match), ruled out, lost (position unknown), or still possible."""
     by_exposure = {o["exposure"]: o for o in observations}
     results = {}
     for item in evidence.get("identities", []):
         if item.get("state") != "complete": results[item["identity"]] = {"result": "possible"}; continue
         worst = max(e["sigma3_arcsec"] for e in item["epochs"])
-        far = []
+        far, offsets = [], []
         for epoch in item["epochs"]:
             obs = by_exposure[epoch["exposure"]]
             separation = math.hypot(((epoch["ra"] - obs["ra"] + 180) % 360 - 180) * math.cos(math.radians(obs["dec"])),
                                     epoch["dec"] - obs["dec"]) * 3600
-            far.append(separation > max(2.0, epoch["sigma3_arcsec"] + 3 * obs.get("uncertainty_arcsec", .3)))
-        results[item["identity"]] = {"result": "lost" if worst > lost_arcsec else "ruled_out" if any(far) else "possible",
-                                     "sigma3_arcsec": worst}
+            far.append(separation > max(close_arcsec, epoch["sigma3_arcsec"] + 3 * obs.get("uncertainty_arcsec", .3)))
+            offsets.append(separation)
+        on_track = worst <= precise_arcsec and max(offsets) <= close_arcsec
+        results[item["identity"]] = {"result": "lost" if worst > lost_arcsec else "ruled_out" if any(far) else "match" if on_track else "possible",
+                                     "sigma3_arcsec": worst, "max_separation_arcsec": max(offsets)}
     return results

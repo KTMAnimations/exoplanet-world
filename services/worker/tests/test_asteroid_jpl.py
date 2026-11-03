@@ -2,7 +2,9 @@ from pathlib import Path
 import json,sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from app.asteroids import device, findings, identification, jpl, known
+from app.rubin.storage import atomic_json, read_json
 from test_asteroid_device import prepared
+from test_asteroid_shared import account
 
 
 def observations(count=4):
@@ -61,8 +63,9 @@ def test_a_cleared_flag_becomes_a_shared_candidate_once(tmp_path,monkeypatch):
                                'analysis_revision':0,'result':{'track':track,'images':submission['images']['c'*20]}})
     assert measured['result']['track']['catalog_status']=='ambiguous'
     with m.shared.transaction() as state:assert not state['candidates']
-    assert [d[2] for d in findings.pending_rechecks(m)]==[flag['id']]
-    findings.apply_recheck(m,path,identity,flag['id'],measured['track_id'],evidence(obs,480,2.4))
+    due=findings.pending_rechecks(m)
+    assert [(d['flag'],d['observer']) for d in due]==[(flag['id'],'W84')]
+    findings.apply_recheck(m,due[0],evidence(obs,480,2.4))
     saved=findings.get(path,identity,flag['id'])['result']['track']
     assert saved['catalog_status']=='unmatched' and saved['jpl_check']['state']=='complete'
     assert m.get(owner,job)['result']['tracks'][0]['catalog_status']=='unmatched'
@@ -70,3 +73,48 @@ def test_a_cleared_flag_becomes_a_shared_candidate_once(tmp_path,monkeypatch):
         candidates=list(state['candidates'].values())
     assert len(candidates)==1 and candidates[0]['reviews'][owner]['decision']=='keep'
     assert findings.pending_rechecks(m)==[]
+
+
+def test_current_orbit_on_the_track_confirms_the_known_asteroid():
+    obs=observations()
+    saved={**known.classify(obs,skybot(obs,1.2,5569.65,'2024 WE105')),'observations':obs}
+    on_track={'state':'complete','identities':[{'identity':'2024 WE105','state':'complete','epochs':[
+        {'exposure':o['exposure'],'ra':o['ra']+.3/3600,'dec':o['dec'],'sigma3_arcsec':.8} for o in (obs[0],obs[-1])]}],
+        'field':{'exposure':obs[0]['exposure'],'objects':[{'name':'2024 WE105','separation_arcsec':.3}]}}
+    matched=identification.resolve({**saved,'jpl_check':on_track})
+    assert matched['catalog_status']=='catalog_match' and matched['catalog_id']=='2024 WE105'
+    assert "on JPL's current orbit" in matched['known_object_check']['summary']
+    # Another known object JPL places near the track keeps it ambiguous.
+    crowded={**on_track,'field':{**on_track['field'],'objects':[*on_track['field']['objects'],{'name':'2024 WG106','separation_arcsec':9.}]}}
+    assert identification.resolve({**saved,'jpl_check':crowded})['catalog_status']=='ambiguous'
+
+
+def test_rubin_tile_tracks_are_rechecked_from_x05_and_the_count_updates(tmp_path):
+    m,owner,job,path,identity,submission=prepared(tmp_path)
+    obs=submission['result']['tracks'][0]['observations']
+    tile=path.parent/'rubin-tile';tile.mkdir()
+    atomic_json(tile/'job.json',{**read_json(path/'job.json'),'id':'rubin-tile','rubin':{'key':'k','schema':'dp1'},'message':'0 unlinked tracks to confirm · 9 detections linked from 4 visits'})
+    track={'id':'d'*20,'observations':obs,**known.classify(obs,skybot(obs,480,5569.65))}
+    atomic_json(tile/'result.json',{'tracks':[track]})
+    due=findings.pending_rechecks(m)
+    assert [(d['flag'],d['observer']) for d in due]==[(None,'X05')]
+    findings.apply_recheck(m,due[0],evidence(obs,480,2.4))
+    assert read_json(tile/'result.json')['tracks'][0]['catalog_status']=='unmatched'
+    assert read_json(tile/'job.json')['message'].startswith('1 unlinked tracks to confirm')
+    assert findings.pending_rechecks(m)==[]
+
+
+def test_opening_search_offers_a_waiting_candidate_to_another_account(tmp_path,monkeypatch):
+    m,owner,job,path,identity,submission=prepared(tmp_path)
+    work=device.packet(path,identity);track=submission['result']['tracks'][0]
+    flag=findings.save(m,path,identity,[{'index':0,'x':.4,'y':.5},{'index':3,'x':.6,'y':.5}],'keep','FIRST',owner)
+    findings.complete(m,path,identity,flag['id'],{'packet_sha256':work['sha256'],'method_sha256':flag['method_sha256'],
+                      'analysis_revision':0,'result':{'track':track,'images':submission['images']['c'*20]}})
+    other,other_job,other_path=account(m)
+    assert not (m.get(other,other_job).get('result') or {}).get('tracks')
+    m.offer_reviews(other,other_job)
+    offered=m.get(other,other_job)['result']['tracks']
+    assert len(offered)==1 and offered[0]['catalog_status']=='unmatched' and not offered[0].get('review')
+    m.offer_reviews(owner,job)
+    mine=m.get(owner,job)['result']['tracks']
+    assert len(mine)==1 and mine[0]['review']['decision']=='keep'

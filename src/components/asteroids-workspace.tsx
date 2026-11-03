@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, Download, LoaderCircle, Pause, Play, RefreshCw, X, HelpCircle, LockKeyhole } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
-import { asteroidRunHref, BLINK_SPEEDS, type AsteroidCatalog, type AsteroidRunView, type AsteroidDecision, type AsteroidJob, type AsteroidTrack, type AsteroidReview, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary, type AsteroidTarget } from "@/lib/asteroids";
+import { asteroidObjectHref, asteroidRunHref, BLINK_SPEEDS, type AsteroidCatalog, type AsteroidRunView, type AsteroidDecision, type AsteroidJob, type AsteroidTrack, type AsteroidReview, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary, type AsteroidTarget } from "@/lib/asteroids";
 import { AsteroidPixels, type PixelState, type FieldPreview } from "@/lib/asteroid-pixels";
 import { AsteroidFieldPreview } from "./asteroid-field-preview";
 import { AsteroidObjects, AsteroidObjectPage } from "./asteroid-objects";
@@ -22,6 +22,8 @@ async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> 
     ...(method !== "GET" ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) } : {}) }), "Could not load asteroid evidence");
 }
 const timestamp = (value: string) => `${value.slice(0, 10)} · ${value.slice(11, 19)} UTC`;
+
+const REVIEW_STATE = { awaiting_review: "waiting for a second review", agreement: "confirmed by two reviewers", disagreement: "reviewers disagree", needs_review: "needs another look" } as const;
 
 export function AsteroidsPage(props: { userId?: string; accountLoading: boolean; onSignIn: () => void }) {
   return <PrivateAsteroids key={props.userId ?? "signed-out"} {...props} />;
@@ -250,6 +252,8 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const fieldPreview=shownPreview && <><AsteroidFieldPreview key={shownPreview.packetId} preview={shownPreview} tab={runView} onTabChange={showRunView} analyzing={findingState.busy} busy={pixelState.busy} canSkip={!!pixelState.canSkip} savedMarks={savedMarks} reports={findings.filter(f=>f.packet_id===shownPreview.packetId)} selectedFindingId={requestedFinding??selectedFinding} onSelectFinding={id=>{setSelectedFinding(id);showRunView(runView,id);}} onReanalyze={reanalyzeFinding} onChangeFinding={changeFinding} onUndoFinding={undoFinding} preliminary={preliminary} checkState={checkState} targets={targets[shownPreview.packetId]} onFramesReady={p=>{checkPreview(p);if(!(p.packetId in targets))void api<{items:AsteroidTarget[]}>(`jobs/${p.jobId}/device/${p.packetId}/targets`).then(t=>setTargets(known=>({...known,[p.packetId]:t.items}))).catch(()=>setTargets(known=>({...known,[p.packetId]:[]})));}} onCheck={()=>{checked.current.delete(shownPreview.packetId);checkPreview(shownPreview);}} onEngage={()=>{checkToken.current++;checkQueue.current?.stop();pixelQueue.current?.stop();}} onFlag={flagObject}
       onNext={readyJob?.survey || jobs.some(item => item.survey && item.execution === "browser") ? nextField : undefined} /><Guide /></>;
   const waiting = readyJob?.result?.tracks.filter(t => t.catalog_status === "unmatched" && (!t.review || t.review.decision === "unreviewed")).length ?? 0;
+  // Candidates you already judged stay listed, marked as yours; another account confirms them.
+  const yours = readyJob?.rubin ? [] : readyJob?.result?.tracks.filter(t => t.catalog_status === "unmatched" && t.review && t.review.decision !== "unreviewed") ?? [];
   const surveyJob = jobs.find(item => item.survey && item.execution === "browser");
   const queue = surveyJob?.survey;
   const rubinJob = readyJob?.rubin ? readyJob : [...jobs].filter(item => item.rubin).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
@@ -292,6 +296,10 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
           <p>A second, independent look at a track someone flagged as moving.</p>
           <p>{waiting ? `${waiting} waiting` : "None waiting"}</p>
           {waiting > 0 && <button className="secondary-button" onClick={() => setReviewing(true)}>Review</button>}
+          {!!yours.length && <ul className={styles.yours}>{yours.map(t => <li key={t.id}>
+            <Link href={asteroidObjectHref(`track-${t.id}`)}>{t.observations[0].date_utc.slice(0, 10)} · {t.observations[0].ra.toFixed(3)}°, {t.observations[0].dec.toFixed(3)}°</Link>
+            {` · ${t.shared_review?.role === "independent" ? "Reviewed" : "Flagged"} by you · ${REVIEW_STATE[t.shared_review?.state ?? "awaiting_review"]}`}
+          </li>)}</ul>}
         </section>}
         {rubinAccess?.allowed && <section className={styles.task} aria-label="Rubin tile">
           <h2>Rubin tile</h2>

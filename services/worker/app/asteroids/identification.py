@@ -4,6 +4,7 @@ known.py is versioned with the pixel search, so identity rules live here: changi
 them must not reopen completed fields. Saved evidence can be re-read at any time.
 """
 import math
+import re
 
 from . import known
 
@@ -76,14 +77,20 @@ def _targeted(track, items, total):
     return target
 
 
-def _cleared(items, observations, check):
-    """JPL verdicts when current orbits leave no known object that could be this track."""
+def _same(field_name, item):
+    return any(re.search(rf'(?<!\w){re.escape(value)}(?!\w)', field_name) for value in (item['id'], item['name']))
+
+
+def _jpl(items, observations, check):
+    """Decide with JPL's current orbits: (match, item, verdicts), (cleared, None, verdicts) or None."""
     from .jpl import verdict
-    if (check or {}).get('state') != 'complete' or any(i['result'] in {'match', 'close'} for i in items): return None
-    verdicts = verdict(observations, check, LOST_ARCSEC)
-    if any(verdicts.get(i['id'], {}).get('result') not in {'ruled_out', 'lost'} for i in items if i['result'] == 'uncertain'): return None
-    if any(o['separation_arcsec'] <= NEAR_ARCSEC for o in check['field']['objects']): return None
-    return verdicts
+    if (check or {}).get('state') != 'complete' or any(i['result'] == 'match' for i in items): return None
+    verdicts = verdict(observations, check, LOST_ARCSEC, CLOSE_ARCSEC, PRECISE_ARCSEC)
+    results = {i['id']: verdicts.get(i['id'], {}).get('result', 'possible') for i in items if i['result'] in {'uncertain', 'close'}}
+    matches = [i for i in items if results.get(i['id']) == 'match']
+    if 'possible' in results.values() or len(matches) > 1: return None
+    if any(o['separation_arcsec'] <= NEAR_ARCSEC and not (matches and _same(o['name'], matches[0])) for o in check['field']['objects']): return None
+    return ('match', matches[0], verdicts) if matches else ('cleared', None, verdicts)
 
 
 def _cleared_summary(items, verdicts):
@@ -116,11 +123,17 @@ def resolve(track):
                    f"predicted motion agrees within {item['motion_residual_arcsec']:.2f}″.")
         return {**track, 'catalog_status': 'catalog_match', 'catalog_id': item['id'], 'catalog_name': name,
                 'known_object_check': {**check, 'identities': items, 'summary': summary}}
-    # SkyBoT keeps orbits it cannot rule out; current JPL orbits often can.
-    verdicts = _cleared(items, track['observations'], track.get('jpl_check'))
-    if verdicts is not None:
+    # SkyBoT keeps orbits it cannot rule out; current JPL orbits often settle them.
+    decided = _jpl(items, track['observations'], track.get('jpl_check'))
+    if decided and decided[0] == 'match':
+        item = decided[1]; name = label(item['id'], item['name']); found = decided[2][item['id']]
+        summary = (f"Matches {name} on JPL's current orbit: within {found['max_separation_arcsec']:.2f}″ at the first and last exposures "
+                   f"(3-sigma {found['sigma3_arcsec']:.2f}″). SkyBoT's orbit for it was too uncertain to decide.")
+        return {**track, 'catalog_status': 'catalog_match', 'catalog_id': item['id'], 'catalog_name': name,
+                'known_object_check': {**check, 'identities': items, 'summary': summary}}
+    if decided:
         return {**track, 'catalog_status': 'unmatched', 'catalog_id': None, 'catalog_name': None,
-                'known_object_check': {**check, 'identities': items, 'summary': _cleared_summary(items, verdicts)}}
+                'known_object_check': {**check, 'identities': items, 'summary': _cleared_summary(items, decided[2])}}
     return {**track, 'catalog_status': 'ambiguous', 'catalog_id': None, 'catalog_name': None,
             'known_object_check': {**check, 'identities': items, 'summary': _unresolved(items, total)}}
 

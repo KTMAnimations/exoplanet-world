@@ -32,6 +32,7 @@ class AsteroidManager:
         self.stopping = threading.Event()
         self.thread, self.lease = None, None
         self.active_paths = set()
+        self._offered = {}
         from .shared import SharedQueue
         self.shared = SharedQueue(self)
 
@@ -47,6 +48,18 @@ class AsteroidManager:
 
     def jobs(self, owner):
         return sorted([read_json(p) for p in self.directory(owner).glob("*/job.json")], key=lambda j: j["created_at"], reverse=True)
+
+    def offer_reviews(self, owner, job):
+        # Opening Search hands this account candidates waiting for an independent look,
+        # not only after it loads a field. At most every 30 s per job.
+        path = self.directory(owner, job)
+        record = read_json(path / "job.json") or {}
+        if not (record.get("survey") and record.get("execution") == "browser") or time.monotonic() < self._offered.get(path, 0): return
+        self._offered[path] = time.monotonic() + 30
+        try:
+            with self.lock: self.shared.refill_reviews(path)
+        except ArchiveError:
+            logging.getLogger(__name__).exception("Waiting candidates were not offered; the next refresh retries")
 
     def get(self, owner, job):
         path = self.directory(owner, job)
@@ -287,11 +300,11 @@ class AsteroidManager:
         from .findings import apply_recheck, pending_rechecks
         while not self.stopping.wait(60):
             try:
-                for path, packet, identity, track in pending_rechecks(self):
+                for item in pending_rechecks(self):
                     if self.stopping.is_set(): return
-                    try: evidence = jpl.check(track)
+                    try: evidence = jpl.check(item["track"], item["observer"])
                     except ArchiveError as error: evidence = {"state": "failed", "checked_at": now(), "retry_after": time.time() + 3600, "error": str(error)}
-                    apply_recheck(self, path, packet, identity, track["id"], evidence)
+                    apply_recheck(self, item, evidence)
             except Exception:
                 logging.getLogger(__name__).exception("Asteroid identity recheck will retry")
 
