@@ -2,7 +2,7 @@
 .pageHead { align-items: start; margin-bottom: 1.25rem; }
 .workspace { max-width: 920px; }
 .workspace label { display: grid; gap: .45rem; font-size: .8rem; color: var(--muted); }
-.workspace select, .workspace input[type=search], .workspace input[type=date], .workspace input[type=number] { min-width: 0; min-height: 44px; border: 1px solid var(--line); background: var(--paper, #fff); color: var(--ink); border-radius: 5px; padding: .55rem .7rem; max-width: 100%; font: inherit; font-size: .8rem; }
+.workspace select, .workspace input:not([type]), .workspace input[type=text], .workspace input[type=search], .workspace input[type=date], .workspace input[type=number] { min-width: 0; min-height: 44px; border: 1px solid var(--line); background: var(--paper, #fff); color: var(--ink); border-radius: 5px; padding: .55rem .7rem; max-width: 100%; font: inherit; font-size: .8rem; }
 .error { color: #a12c22; font-size: .86rem; line-height: 1.6; }
 .wait { min-height: 80px; display: flex; flex-direction: column; gap: .8rem; align-items: center; justify-content: center; text-align: center; padding: 1rem 0; color: var(--muted); font-size: .85rem; }
 .wait p { margin: 0; }
@@ -115,7 +115,7 @@
 .runTabs button { padding:.5rem .65rem; border-radius:4px; }
 .runTabs button[aria-pressed=true] { color:var(--green-dark); background:var(--green-pale); }
 .workspace .runSearch { display:grid; max-width:340px; margin-bottom:1rem; }
-.runTable { overflow-x:auto; }
+.runTable { overflow-x:auto; position:relative; }
 .runTable table { width:100%; border-collapse:collapse; font-size:.8rem; text-align:left; font-variant-numeric:tabular-nums; }
 .runTable th,.runTable td { border-bottom:1px solid var(--line); padding:.8rem .65rem; white-space:nowrap; }
 .runTable th:first-child,.runTable td:first-child { padding-left:0; }
