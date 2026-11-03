@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 from uuid import uuid4
 import zipfile
 
@@ -319,9 +319,13 @@ class InvestigationTests(unittest.TestCase):
         survey.control(self.manager, self.a, 'start'); inv.maintain(self.manager)
         job_id = inv.read(self.a, record['id'])['job_id']
         before = survey.read(self.a)
-        with patch.object(self.manager, 'assessment', wraps=self.manager.assessment) as assessment:
+        busy_lock = MagicMock()
+        busy_lock.__enter__.side_effect = AssertionError('A status read must not wait for maintenance')
+        with patch.object(self.manager, 'lock', busy_lock), patch.object(self.manager, 'assessment', wraps=self.manager.assessment) as assessment:
             state = self.client.get(f'/discovery/{self.a}/survey').json()
-        self.assertEqual(assessment.call_count, 2, 'Only the active investigation and its parent assessment are read')
+        assessment.assert_not_called()
+        self.assertNotIn('owner', state['active_search'])
+        self.assertNotIn('remote_execution', state['active_search'])
         self.assertEqual(state['active_search']['operation'], 'investigate')
         self.assertEqual(state['active_search']['investigation_id'], record['id'])
         self.assertEqual(state['active_job'], job_id)
@@ -919,7 +923,7 @@ class InvestigationTests(unittest.TestCase):
         code = '''
 import errno, json, pathlib, resource, runpy, signal, sys, tempfile
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 from app.discovery import archive
 set_limit = resource.setrlimit
 def file_limit(kind, limits):

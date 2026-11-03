@@ -264,6 +264,19 @@ class DiscoveryManager:
                 self._evidence_cache_epoch = getattr(self, '_evidence_cache_epoch', 0)+1
             return job
 
+    def activity_status(self, owner, job_id):
+        """Read atomic progress records without waiting for queue maintenance or restoring evidence."""
+        job = self.read(owner, job_id)
+        progress = self.directory(owner, job_id, restore=False) / 'progress.json'
+        if job['state'] == 'running':
+            try:
+                job.update(json.loads(progress.read_text()))
+            except FileNotFoundError:
+                pass
+        fields = {'id', 'state', 'message', 'progress', 'targets', 'sectors', 'operation',
+                  'investigation_id', 'pause_reason', 'shared'}
+        return {key: value for key, value in job.items() if key in fields}
+
     def status(self, owner, job_id, detail=True):
         with self.lock:
             job = self.read(owner, job_id)

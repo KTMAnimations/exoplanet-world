@@ -216,22 +216,27 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
     @api.get("/survey")
     def survey_status(owner: UUID, page: int = Query(default=1, ge=1, le=100000), view: Literal["all", "review", "pending", "shortlist", "incomplete", "screened", "reported"] = "all"):
         from .survey import status, activity
-        with manager.lock:
-            state = status(owner, page, view)
-            if state.get("active_job"):
+        from . import ledger
+        # Status reads use atomic JSON and the ledger snapshot, never the queue's
+        # maintenance lock. A slow archive/retention pass must not block the page.
+        state = status(owner, page, view)
+        if state.get("active_job"):
+            try:
+                state["active_search"] = manager.activity_status(owner, state["active_job"])
+            except FileNotFoundError:
+                pass
+        if state.get('active_search', {}).get('state') not in {'queued', 'running', 'paused'}:
+            rows = ledger.jobs(owner=owner, state=('queued', 'running', 'paused'), operation='investigate', limit=1, newest=True)
+            rows += ledger.jobs(shared=True, state=('queued', 'running', 'paused'), operation='investigate', limit=1, newest=True)
+            if rows:
+                current = max(rows, key=lambda row: row['created'])
                 try:
-                    state["active_search"] = manager.status(owner, state["active_job"], detail=False)
+                    investigation = manager.activity_status(owner, current['id'])
+                    state.update(active_job=investigation['id'], active_search=investigation)
                 except FileNotFoundError:
                     pass
-            if state.get('active_search', {}).get('state') not in {'queued', 'running', 'paused'}:
-                # Investigations share the worker, but never replace the survey's
-                # persistent search cursor or become a newly screened star.
-                investigation = next(iter(manager.list(owner, limit=1,
-                    state=('queued', 'running', 'paused'), operation='investigate')), None)
-                if investigation:
-                    state.update(active_job=investigation['id'], active_search=investigation)
-            state["activity"] = activity(manager, state)
-            return state
+        state["activity"] = activity(manager, state)
+        return state
 
     @api.post("/survey")
     def survey_control(owner: UUID, request: SurveyAction):
