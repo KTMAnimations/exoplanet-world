@@ -4,13 +4,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { ArrowLeft, ArrowRight, Pause, Play } from "lucide-react";
 import { BLINK_SPEEDS, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary, type AsteroidRunView, type AsteroidTarget } from "@/lib/asteroids";
 import type { FieldPreview, PixelState } from "@/lib/asteroid-pixels";
-import { DEFAULT_FITS_DISPLAY, displayByte, displayLimits, type DisplayStretch, type FitsDisplaySettings } from "@/lib/fits-display";
+import { DEFAULT_FITS_DISPLAY, displayByte, type DisplayStretch, type FitsDisplaySettings, type ViewerFrame } from "@/lib/fits-display";
 import { frameReviewIndices } from "@/lib/frame-review";
 import { FrameReviewList, ignoresFrameKeys, type FrameReviewFilter } from "./frame-review";
 import { AsteroidEvidence, AsteroidSources } from "./asteroid-evidence";
 import { objectLabel } from "./asteroid-findings";
 import { AsteroidProgress } from "./asteroid-progress";
-import { FitsContrast, FitsDisplayToolbar } from "./fits-frame-viewer";
+import { FitsFrameViewer } from "./fits-frame-viewer";
 import styles from "./asteroids.module.css";
 import speedStyles from "./playback-speed.module.css";
 
@@ -41,6 +41,19 @@ export function frameHistogram(frames: Pick<FieldFrame, "minimum" | "maximum" | 
     for (let q = 1; q < 65536; q++) { const n = occurrences[q]; if (!n) continue; const value = f.minimum + (q - 1) * step; counts[Math.min(127, Math.floor((value - minimum) / span * 128))] += n; sum += value * n; count += n; }
   }
   return { minimum, maximum, counts, mean: count ? sum / count : minimum };
+}
+
+type FieldHistogram = NonNullable<ReturnType<typeof frameHistogram>>;
+const viewerFrames = new WeakMap<Uint16Array, { index: number; field: FieldHistogram | null; frame: ViewerFrame }>();
+/** The shared frame viewer reads an exposure's 16-bit steps. The histogram and full range are the whole field's, so they hold still while frames blink. */
+export function fieldViewerFrame(frame: Pick<FieldFrame, "width" | "minimum" | "maximum" | "auto_limits" | "values">, index: number, field: FieldHistogram | null): ViewerFrame {
+  const cached = viewerFrames.get(frame.values);
+  if (cached && cached.index === index && cached.field === field) return cached.frame;
+  const range = field ?? frameHistogram([frame])!;
+  const viewer: ViewerFrame = { index, width: frame.width, height: frame.width, minimum: range.minimum, maximum: range.maximum, mean: range.mean, constant: false, unit: "counts",
+    auto_limits: frame.auto_limits, histogram: { counts: range.counts }, steps: { values: frame.values, minimum: frame.minimum, maximum: frame.maximum } };
+  viewerFrames.set(frame.values, { index, field, frame: viewer });
+  return viewer;
 }
 
 // 16-bit steps map to grey through one table per frame; 0 marks no data.
@@ -78,10 +91,8 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
   const [cursor,setCursor]=useState({x:.5,y:.5}),[keyboardCursor,setKeyboardCursor]=useState(false);
   const [decision, setDecision] = useState<"keep" | "unsure" | null>(null), [marks, setMarks] = useState<AsteroidMark[]>(savedMarks ?? []), [target, setTarget] = useState<AsteroidTarget | null>(null);
   const [saving, setSaving] = useState(false), [error, setError] = useState("");
-  // Levels, scale and inversion come from the exoplanet viewer's toolbar; "fixed" applies one setting to every frame.
-  const [display, setDisplay] = useState<FitsDisplaySettings>(DEFAULT_FITS_DISPLAY), [levelError, setLevelError] = useState("");
-  const inverted = display.inverted;
-  const changeDisplay = (changes: Partial<FitsDisplaySettings>) => { setDisplay(current => ({ ...current, ...changes })); setLevelError(""); };
+  // The exoplanet frame viewer owns levels, scale, inversion and zoom; "fixed" applies one setting to every frame.
+  const [display, setDisplay] = useState<FitsDisplaySettings>(DEFAULT_FITS_DISPLAY);
   const reduceMotion = useSyncExternalStore(subscribe, reduced, () => true);
   const frames = preview.frames;
   const included=frames.filter(f=>!excluded.includes(f.index));
@@ -107,10 +118,6 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
     if(!preview.total||preview.frames.length!==preview.total)return null;
     return frameHistogram(preview.frames);
   },[preview.frames,preview.total]);
-  const editLevels=(next:[number,number])=>{
-    if(!next.every(Number.isFinite)||next[0]>=next[1]){setLevelError("Black must be lower than white.");return false;}
-    changeDisplay({ mode: "fixed", limits: next });return true;
-  };
   useEffect(() => {
     if (!playing) return;
     const indices=includedSequence.split(",").map(Number);
@@ -155,32 +162,31 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
     <div className="observation-review" hidden={tab!=='review'}><div className="review-layout"><div className="review-images">
     {frames.length < preview.total && <AsteroidProgress compact label="Loading frames" completed={frames.length} total={preview.total} />}
     <div className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={previousListed===undefined||!!decision} onClick={()=>previousListed!==undefined&&goToFrame(previousListed)}><ArrowLeft /></button><label>Frame <select value={index} disabled={!!decision} onChange={e=>goToFrame(Number(e.target.value))}>{excluded.includes(index)&&<option value={index} disabled>{index+1} · {reviewFrames[index]?.name} (excluded)</option>}{selectedFrames.map(i=><option key={i} value={i}>{i+1} · {reviewFrames[i].name}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={nextListed===undefined||!!decision} onClick={()=>nextListed!==undefined&&goToFrame(nextListed)}><ArrowRight /></button></div>
-    {shown && <div className={`fits-viewer ${styles.toolbar}`}><FitsDisplayToolbar display={display} onChange={changeDisplay} black={displayLimits(display, shown)[0]} white={displayLimits(display, shown)[1]} disabled={false} onManual={() => editLevels(displayLimits(display, shown))} /></div>}
-    <div className={`${styles.image} ${decision ? styles.marking : ""}`} onClick={event => { const bounds=event.currentTarget.getBoundingClientRect();mark(Math.max(0,Math.min(1,(event.clientX-bounds.left)/bounds.width)),Math.max(0,Math.min(1,(event.clientY-bounds.top)/bounds.height))); }} tabIndex={0} role="group" aria-label={decision ? "Mark the moving object. Arrow keys move the crosshair; Enter marks a position." : "Field images. Arrow keys browse frames; Space toggles the current frame."}>
-      {preview.frames.map(item => <FieldFrameCanvas key={item.index} frame={item} limits={displayLimits(display, item)} stretch={display.stretch} label={`Field exposure ${item.index + 1}, ${item.date_utc} UTC`}
-        className={`${styles.frame} ${inverted ? styles.inverted : ""}`} style={{ visibility: shown?.index === item.index ? "visible" : "hidden" }} />)}
-      {decision && keyboardCursor && <span className={styles.markCursor} style={{left:`${cursor.x*100}%`,top:`${cursor.y*100}%`}} aria-hidden="true">+</span>}
-      {shown && positions && (!decision || target) && predictions.filter(t => !target || t.id === target.id).flatMap(t => t.marks.filter(m => m.index === shown.index).map(m => <span key={`target:${t.id}`} className={`${styles.marker} ${styles.target}`} role="img" aria-label={`Predicted ${t.name}`} style={{ left: `${m.x * 100}%`, top: `${m.y * 100}%`, width: `${radiusPercent(t) * 2}%`, height: `${radiusPercent(t) * 2}%` }}><span className={`${styles.markerLabel}${m.x > .7 ? ` ${styles.markerLabelLeft}` : ""}`} aria-hidden="true">{t.name}</span></span>))}
-      {shown && positions && !decision && suggestions.flatMap(t=>t.marks.filter(m=>m.index===shown.index).map(m=><span key={`suggested:${t.id}`} className={`${styles.marker} ${styles.suggested}`} role="img" aria-label={`Suggested motion ${t.id}`} style={{left:`${m.x*100}%`,top:`${m.y*100}%`}} />))}
-      {shown && positions && objects.flatMap((f,i)=>markPath(f).filter(m=>m.index===shown.index).map(m=><span key={`object:${f.id}`} className={`${styles.marker}${f.id===selected?.id?` ${styles.selectedMarker}`:''}`} role="img" aria-label={objectLabel(f,i)} style={{left:`${m.x*100}%`,top:`${m.y*100}%`}}><span className={`${styles.markerLabel}${m.x>.5?` ${styles.markerLabelLeft}`:''}`} aria-hidden="true">{objectLabel(f,i)}</span></span>))}
-      {shown && (decision || !selected) && marks.filter(m => m.index === shown.index).map(m => <span key={m.index} className={styles.marker} role="img" aria-label="Your marked position" style={{left:`${m.x*100}%`,top:`${m.y*100}%`}} />)}
-      {shown && <span className={styles.orientation}>N ↑ &nbsp; E ←</span>}
-      {shown&&excluded.includes(shown.index)&&<span className={styles.excludedBadge}>Excluded from measurement</span>}
-    </div>
-    <div className="frame-playback" aria-label="Frame playback controls">
-      <div className="frame-playback-timeline">
-        <button className="secondary-button" disabled={included.length < 2 || !!decision} aria-label={playing ? "Pause field frames" : "Play field frames"} aria-pressed={playing} onClick={() => setPlay(!playing)}>{playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}{playing ? "Pause" : "Play"}</button>
-        <input type="range" aria-label="Field frame" min={0} max={Math.max(0, included.length - 1)} step={1} value={Math.max(0, position)} disabled={included.length < 2 || !!decision} onChange={e => { const next = included[Number(e.target.value)]; if (next) goToFrame(next.index); }} />
-        <output aria-label="Playback frame">{position >= 0 ? `${position + 1} / ${included.length}` : `Frame ${index + 1} excluded`}</output>
+    {shown && <div className="review-image-wrap"><FitsFrameViewer preview={fieldViewerFrame(shown, shown.index, field)} display={display} onDisplayChange={setDisplay} frameCount={preview.total} frameIndex={index} onFrame={goToFrame}
+      disabled={false} excluded={excluded.includes(shown.index)} loading={false} loadError="" showFrameNavigation={false} viewportAspectRatio={1} selectionLabel={`Field exposure ${shown.index + 1}, ${shown.date_utc} UTC`}
+      overlay={<div className={`${styles.overlay} ${decision ? styles.marking : ""}`} tabIndex={0} role="group" aria-label={decision ? "Mark the moving object. Arrow keys move the crosshair; Enter marks a position." : "Field images. Arrow keys browse frames; Space toggles the current frame."}
+        onClick={decision ? event => { const bounds=event.currentTarget.getBoundingClientRect();mark(Math.max(0,Math.min(1,(event.clientX-bounds.left)/bounds.width)),Math.max(0,Math.min(1,(event.clientY-bounds.top)/bounds.height))); } : undefined}>
+        {decision && keyboardCursor && <span className={styles.markCursor} style={{left:`${cursor.x*100}%`,top:`${cursor.y*100}%`}} aria-hidden="true">+</span>}
+        {positions && (!decision || target) && predictions.filter(t => !target || t.id === target.id).flatMap(t => t.marks.filter(m => m.index === shown.index).map(m => <span key={`target:${t.id}`} className={`${styles.marker} ${styles.target}`} role="img" aria-label={`Predicted ${t.name}`} style={{ left: `${m.x * 100}%`, top: `${m.y * 100}%`, width: `${radiusPercent(t) * 2}%`, height: `${radiusPercent(t) * 2}%` }}><span className={`${styles.markerLabel}${m.x > .7 ? ` ${styles.markerLabelLeft}` : ""}`} aria-hidden="true">{t.name}</span></span>))}
+        {positions && !decision && suggestions.flatMap(t=>t.marks.filter(m=>m.index===shown.index).map(m=><span key={`suggested:${t.id}`} className={`${styles.marker} ${styles.suggested}`} role="img" aria-label={`Suggested motion ${t.id}`} style={{left:`${m.x*100}%`,top:`${m.y*100}%`}} />))}
+        {positions && objects.flatMap((f,i)=>markPath(f).filter(m=>m.index===shown.index).map(m=><span key={`object:${f.id}`} className={`${styles.marker}${f.id===selected?.id?` ${styles.selectedMarker}`:''}`} role="img" aria-label={objectLabel(f,i)} style={{left:`${m.x*100}%`,top:`${m.y*100}%`}}><span className={`${styles.markerLabel}${m.x>.5?` ${styles.markerLabelLeft}`:''}`} aria-hidden="true">{objectLabel(f,i)}</span></span>))}
+        {(decision || !selected) && marks.filter(m => m.index === shown.index).map(m => <span key={m.index} className={styles.marker} role="img" aria-label="Your marked position" style={{left:`${m.x*100}%`,top:`${m.y*100}%`}} />)}
+        <span className={styles.orientation}>N ↑ &nbsp; E ←</span>
+      </div>}>
+      <div className="frame-playback" aria-label="Frame playback controls">
+        <div className="frame-playback-timeline">
+          <button className="secondary-button" disabled={included.length < 2 || !!decision} aria-label={playing ? "Pause field frames" : "Play field frames"} aria-pressed={playing} onClick={() => setPlay(!playing)}>{playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}{playing ? "Pause" : "Play"}</button>
+          <input type="range" aria-label="Field frame" min={0} max={Math.max(0, included.length - 1)} step={1} value={Math.max(0, position)} disabled={included.length < 2 || !!decision} onChange={e => { const next = included[Number(e.target.value)]; if (next) goToFrame(next.index); }} />
+          <output aria-label="Playback frame">{position >= 0 ? `${position + 1} / ${included.length}` : `Frame ${index + 1} excluded`}</output>
+        </div>
+        <div className="frame-playback-options">
+          <div className={speedStyles.buttons} role="group" aria-label="Blink speed">{BLINK_SPEEDS.map(([value,label]) => <button type="button" className="text-button" key={value} aria-pressed={speed===value} onClick={() => setSpeed(value)}>{label}</button>)}</div>
+          <label><input type="checkbox" checked={positions} onChange={e=>setPositions(e.target.checked)} /> Positions</label>
+          <span>6′ across</span>
+          <span>{shown.date_utc.replace("T", " · ")} UTC</span>
+        </div>
       </div>
-      <div className="frame-playback-options">
-        <div className={speedStyles.buttons} role="group" aria-label="Blink speed">{BLINK_SPEEDS.map(([value,label]) => <button type="button" className="text-button" key={value} aria-pressed={speed===value} onClick={() => setSpeed(value)}>{label}</button>)}</div>
-        {shown && <span>{shown.date_utc.replace("T", " · ")} UTC</span>}
-      </div>
-    </div>
-    <div className={styles.displayOptions}><label><input type="checkbox" checked={positions} onChange={e=>setPositions(e.target.checked)} /> Positions</label><span>6′ across</span></div>
-    {field&&shown&&<div className="fits-viewer"><FitsContrast minimum={field.minimum} maximum={field.maximum} counts={field.counts} mean={field.mean}
-      black={displayLimits(display, shown)[0]} white={displayLimits(display, shown)[1]} inverted={inverted} disabled={false} onEdit={editLevels} error={levelError} /></div>}
+    </FitsFrameViewer></div>}
     {currentSource?.startsWith('https://datalab.noirlab.edu/')&&<a className={styles.sourceLink} href={currentSource} target="_blank" rel="noreferrer">Source FITS · frame {index+1} ↗</a>}
     </div><div className={styles.reviewSide}><section className={styles.assessment} aria-label="Classification">
       <h2>{objects.length?"Another moving object?":"Moving object?"}</h2>

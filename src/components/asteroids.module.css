@@ -37,10 +37,6 @@
 .workspace .scrub { display: flex; align-items: center; gap: .7rem; color: var(--muted); }
 .scrub input { width: 100%; min-width: 0; flex: 1; accent-color: var(--green-dark); }
 .frameTime { text-align: center; color: var(--muted); font-size: .72rem; font-variant-numeric: tabular-nums; margin: .6rem 0; }
-.displayOptions { display: flex; gap: 1.2rem; align-items: center; }
-.displayOptions label { display: flex; gap: .4rem; align-items: center; min-height: 44px; }
-.displayOptions input { accent-color: var(--green-dark); }
-.displayOptions > span { margin-left: auto; color: var(--muted); font-size: .7rem; }
 .assessment { padding: .5rem 0; }
 .catalog { font-size: .75rem; color: var(--muted); }
 .assessment h2 { font-size: 1.4rem; line-height: 1.25; letter-spacing: -.025em; margin: .7rem 0 1.4rem; }
@@ -139,9 +135,12 @@
 .compactBody :global(.run-meter) { height:5px; margin-top:.3rem; }
 .compactBody :global(.task-controls) { justify-content:flex-start; margin-top:.4rem; }
 
-/* The exoplanet viewer's display bar above a blinked frame; the box border replaces the bar's own. */
-.toolbar:global(.fits-viewer) { margin:0 0 .5rem; }
-.toolbar :global(.fits-display-toolbar) { border-bottom:0; }
+/* Asteroid markers sit over the shared frame viewer's image; only marking takes the pointer. */
+.overlay { position:absolute; inset:0; pointer-events:none; }
+.overlay.marking { pointer-events:auto; }
+.overlay:focus-visible { outline:3px solid var(--green-dark); outline-offset:-3px; }
+/* The workspace lays labels out as grids; inside the shared viewer's playback row they stay inline like the exoplanet one. */
+.workspace :global(.frame-playback-options) label { display:flex; font-size:inherit; color:inherit; }
 
 .objectTabs { display:flex; flex-wrap:wrap; gap:.5rem 1rem; padding:.9rem 0; }
 .objectTabs button { padding:.5rem .7rem; border-radius:5px; }
@@ -158,7 +157,6 @@
 .measurements dt { color:var(--muted); font-size:.75rem; }
 .measurements dd { margin:.3rem 0 0; font-size:1rem; font-variant-numeric:tabular-nums; }
 .sourceLink { display:inline-block; margin:.5rem 1rem .5rem 0; font-size:.75rem; color:var(--green-dark); }
-.excludedBadge { position:absolute; inset:auto 0 0; padding:.7rem; background:#3b2a16dd; color:white; font-size:.8rem; text-align:center; pointer-events:none; }
 .fieldPreview :global(.observation-review) { margin-bottom:1.75rem; }
 .fieldPreview :global(.observation-review[hidden]) { display:none; }
 .reviewSide { min-width:0; border-left:1px solid var(--line); background:var(--soft); }

@@ -88,7 +88,7 @@ async def main():
   assert not await page.get_by_text('This field reservation expired. Load another field.',exact=True).count()
   assert await region.get_by_role('img',name='Measured motion position').count()==0
   async def blink():
-   return await page.evaluate("""()=>new Promise((resolve,reject)=>{setTimeout(()=>reject(Error('Frames did not blink')),15000);const box=document.querySelector('[aria-label="Archive field preview"]');let last='',times=[];const timer=setInterval(()=>{const img=[...box.querySelectorAll('canvas[role="img"]')].find(i=>i.style.visibility==='visible');if(img&&img.ariaLabel!==last){last=img.ariaLabel;times.push(performance.now());if(times.length===4){clearInterval(timer);resolve(times.slice(1).map((t,i)=>t-times[i]));}}},20);})""")
+   return await page.evaluate("""()=>new Promise((resolve,reject)=>{setTimeout(()=>reject(Error('Frames did not blink')),15000);const box=document.querySelector('[aria-label="Archive field preview"]');let last='',times=[];const timer=setInterval(()=>{const img=[...box.querySelectorAll('canvas[role="img"]')].find(i=>i.style.visibility!=='hidden');if(img&&img.ariaLabel!==last){last=img.ariaLabel;times.push(performance.now());if(times.length===4){clearInterval(timer);resolve(times.slice(1).map((t,i)=>t-times[i]));}}},20);})""")
   await region.get_by_role('button',name='Fast',exact=True).click();fast=await blink();await region.get_by_role('button',name='Normal',exact=True).click();slow=await blink()
   assert sum(slow)/len(slow)>1.5*sum(fast)/len(fast),(fast,slow)
   async def mark_and_send(marks):
@@ -219,7 +219,7 @@ async def main():
   results_url=page.url
   response=await page.reload();assert response and response.status==200
   await evidence.get_by_text('8 / 8 included frames',exact=True).wait_for()
-  await page.wait_for_function("document.querySelectorAll('canvas[aria-label^=\"Field exposure\"]').length===8")
+  await page.wait_for_function("!document.querySelector('[aria-label=\"Archive field preview\"] [role=progressbar][aria-label=\"Loading frames\"]')&&!!document.querySelector('[aria-label=\"Archive field preview\"] canvas[aria-label^=\"Field exposure\"]')")
   await page.wait_for_timeout(250)
   assert sum(q.endswith('/preliminary') for q in requests)==previous_checks,'Viewing results started a preliminary scan'
   await page.go_back();await page.get_by_role('region',name='Previous runs').wait_for()

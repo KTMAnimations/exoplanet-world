@@ -15,17 +15,36 @@ export function displayLimits(display: Pick<FitsDisplaySettings, "mode" | "limit
   return display.mode === "full" ? [frame.minimum, frame.maximum] : display.mode === "fixed" && display.limits ? display.limits : frame.auto_limits;
 }
 
-type RawFrame = { width: number; height: number; resolution?: "preview"; pixels: { dtype: string; encoding: string; data: string } };
+/** What the frame viewer needs from a frame; reduction previews and asteroid field exposures both satisfy it. */
+export type ViewerFrame = {
+  index: number; width: number; height: number; minimum: number; maximum: number; mean: number; constant?: boolean; unit?: string;
+  auto_limits: [number, number]; histogram: { counts: number[] };
+  resolution?: "preview"; sample_method?: "mean"; sample_stride?: number; source_width?: number; source_height?: number;
+  pixels?: { encoding: string; dtype: string; data: string };
+  /** 16-bit steps over [minimum, maximum] of the exposure itself; 0 marks no data. */
+  steps?: { values: Uint16Array; minimum: number; maximum: number };
+};
+
+type RawFrame = Pick<ViewerFrame, "width" | "height" | "pixels" | "steps">;
 const decodedFrames = new WeakMap<RawFrame, Float64Array>();
 
 export function pixelsForFrame(frame: RawFrame): Float64Array {
   const cached = decodedFrames.get(frame);
   if (cached) return cached;
-  // Full-detail frames may also use float32 transport when the producer has
-  // verified an exact float64 round trip. Always decode into Float64Array.
-  const compact = frame.pixels.dtype === "float32-le";
-  if ((!compact && frame.pixels.dtype !== "float64-le") || frame.pixels.encoding !== "base64") throw new Error("Unsupported FITS display format.");
-  const pixels = decodeFitsPixels(frame.pixels.data, frame.width, frame.height, compact ? 4 : 8);
+  let pixels: Float64Array;
+  if (frame.steps) {
+    const { values, minimum, maximum } = frame.steps, count = frame.width * frame.height;
+    if (values.length !== count) throw new Error("Incomplete FITS pixel buffer. Reload this frame.");
+    const step = (maximum - minimum) / 65534;
+    pixels = new Float64Array(count);
+    for (let index = 0; index < count; index++) { const q = values[index]; pixels[index] = q ? minimum + (q - 1) * step : NaN; }
+  } else if (frame.pixels) {
+    // Full-detail frames may also use float32 transport when the producer has
+    // verified an exact float64 round trip. Always decode into Float64Array.
+    const compact = frame.pixels.dtype === "float32-le";
+    if ((!compact && frame.pixels.dtype !== "float64-le") || frame.pixels.encoding !== "base64") throw new Error("Unsupported FITS display format.");
+    pixels = decodeFitsPixels(frame.pixels.data, frame.width, frame.height, compact ? 4 : 8);
+  } else throw new Error("Unsupported FITS display format.");
   decodedFrames.set(frame, pixels);
   return pixels;
 }

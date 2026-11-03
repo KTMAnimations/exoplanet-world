@@ -174,12 +174,13 @@ Saved search and coordinate controls are omitted from the main interface. Empty
 searches have an action, not a 0/0 viewer.
 
 FITS cutouts remain losslessly compressed and checksum verified. The field viewer
-receives each frame's resampled values as gzipped 16-bit steps over its finite range
-(0.4 counts per step on the reported field, well below sky noise), so the browser
-draws the histogram and applies black and white levels: each frame's own 5th–99.7th
-percentiles by default, or one shared setting for every frame. The bar above the
-frame is the exoplanet viewer's: Auto, Full range and Manual levels, the intensity
-scale (linear, sqrt, log, asinh) and Invert. Restart checkpoints avoid downloading or counting a completed field twice.
+is the exoplanet frame viewer itself: size and cursor readout, the Auto, Full range,
+Manual, Scale, Invert and zoom bar, the frame, playback and the histogram, with the
+asteroid markers drawn over the image. Each frame arrives as gzipped 16-bit steps
+over its finite range (0.4 counts per step on the reported field, well below sky
+noise). Auto uses each frame's own 5th–99.7th percentiles; Full range and the
+histogram span the whole field so they hold still while frames blink; Manual
+applies one setting to every frame. Restart checkpoints avoid downloading or counting a completed field twice.
 The browser reuses the pinned NumPy/SciPy/Astropy runtime already shipped for
 photometry. The Photutils-containing bundle is deferred until scientific analysis is requested and the device is available. Public source images use a checksum-verified device cache capped at 32 files /
 160 MiB, so retries can reuse downloaded FITS. Input transfer is capped at 160 MiB per field;
@@ -314,8 +315,8 @@ positions are Rubin catalog values from a different site, and the fit only
 carries the W84 observer position.
 
 Tile frames, like DECam candidate frames, are kept as 16-bit display steps
-beside the PNGs and drawn in the browser, so the review viewer has the same
-display bar, histogram and black/white cutoffs as a blinked field. A sequence rendered
+beside the PNGs and drawn in the browser through the same frame viewer as a
+blinked field. A sequence rendered
 before this is rendered again once; if that fails, the earlier render stays.
 
 Readiness lists Rubin entries as "Rubin reports X05 itself" and keeps them out

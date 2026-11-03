@@ -2,8 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, LoaderCircle, Maximize, ZoomIn, ZoomOut } from "lucide-react";
-import type { FramePreview } from "@/lib/frames";
-import { pixelsForFrame, displayRgba, displayLimits, fitsClickPixel, fitsPointerDragged, fitsMarkerPosition, type DisplayStretch, type FitsDisplaySettings } from "@/lib/fits-display";
+import { pixelsForFrame, displayRgba, displayLimits, fitsClickPixel, fitsPointerDragged, fitsMarkerPosition, type DisplayStretch, type FitsDisplaySettings, type ViewerFrame } from "@/lib/fits-display";
 
 const number = (value: number) => Number.isFinite(value) ? new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 }).format(value) : "—";
 
@@ -22,15 +21,20 @@ function CutoffInput({ label, value, disabled, onCommit }: {
     onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); commit(); } if (event.key === "Escape") setDraft(null); }} /></label>;
 }
 
+// Blinked sequences redraw the same frames many times a second; keep each frame's last rendering.
+const renderedFrames = new WeakMap<ViewerFrame, { key: string; image: ImageData }>();
+
 export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount, frameIndex, onFrame, disabled: locked, excluded, loading, loadError,
-  onSelectPixel, markers = [], selectionLabel, showFrameNavigation = true, viewportAspectRatio, preserveWhileLoading = false, children,
+  onSelectPixel, markers = [], selectionLabel, showFrameNavigation = true, viewportAspectRatio, preserveWhileLoading = false, overlay, children,
 }: {
-  preview: FramePreview; display: FitsDisplaySettings; onDisplayChange: (settings: FitsDisplaySettings) => void;
+  preview: ViewerFrame; display: FitsDisplaySettings; onDisplayChange: (settings: FitsDisplaySettings) => void;
   frameCount: number; frameIndex: number;
   onFrame: (index: number) => void; disabled: boolean; excluded: boolean; loading: boolean; loadError: string;
   onSelectPixel?: (pixel: [number, number]) => void;
   markers?: { pixel: [number, number]; label: string; kind: "target" | "comparison" | "catalog-target" | "catalog-comparison" | "suggested-comparison" }[];
   selectionLabel?: string; showFrameNavigation?: boolean; viewportAspectRatio?: number; preserveWhileLoading?: boolean;
+  /** Drawn over the image at its size; position children with percentages. */
+  overlay?: ReactNode;
   children?: ReactNode;
 }) {
   const disabled = locked || loading || !!loadError;
@@ -40,7 +44,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
   const [size, setSize] = useState({ width: 0, height: 0 });
   const { stretch, inverted, zoom } = display;
   const changeDisplay = (changes: Partial<FitsDisplaySettings>) => onDisplayChange({ ...display, ...changes });
-  const [cursor, setCursor] = useState<{ preview: FramePreview; x: number; y: number; value: number; clientX: number; clientY: number } | null>(null);
+  const [cursor, setCursor] = useState<{ preview: ViewerFrame; x: number; y: number; value: number; clientX: number; clientY: number } | null>(null);
   const [error, setError] = useState("");
   const decoded = useMemo(() => {
     try {
@@ -54,10 +58,16 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
     if (!decoded.pixels || !canvas.current) return;
     const context = canvas.current.getContext("2d");
     if (!context) return;
-    const image = context.createImageData(preview.width, preview.height);
-    image.data.set(displayRgba(decoded.pixels, preview.width, preview.height, black, white, stretch, inverted));
-    context.putImageData(image, 0, 0);
-  }, [decoded, preview.width, preview.height, black, white, stretch, inverted]);
+    const key = `${black}:${white}:${stretch}:${inverted}`;
+    let rendered = renderedFrames.get(preview);
+    if (!rendered || rendered.key !== key) {
+      const image = context.createImageData(preview.width, preview.height);
+      image.data.set(displayRgba(decoded.pixels, preview.width, preview.height, black, white, stretch, inverted));
+      rendered = { key, image };
+      renderedFrames.set(preview, rendered);
+    }
+    context.putImageData(rendered.image, 0, 0);
+  }, [preview, decoded, black, white, stretch, inverted]);
 
   useEffect(() => {
     const element = viewport.current;
@@ -122,6 +132,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
         } }}
         onPointerUp={releasePointer} onPointerCancel={() => { drag.current = null; setCursor(null); }} onLostPointerCapture={() => { drag.current = null; }} />
         {markers.map((marker) => <span key={`${marker.kind}:${marker.pixel.join(",")}`} className={`fits-star-marker fits-star-marker--${marker.kind}${marker.pixel[0] > preview.width * .75 ? " fits-star-marker--label-left" : ""}${marker.pixel[1] > preview.height * .92 ? " fits-star-marker--label-below" : ""}`} style={fitsMarkerPosition(marker.pixel, preview.width, preview.height)} aria-hidden="true"><span>{marker.label}</span></span>)}
+        {overlay}
       </div>}
       {(loading || loadError) && <div className={`fits-loading${loading && preserveWhileLoading && !loadError ? " fits-loading--buffering" : ""}`} role={loadError ? "alert" : "status"}>{loadError || <><LoaderCircle className="spin" aria-hidden="true" />Loading frame {frameIndex + 1}</>}</div>}
       {excluded && !loading && !loadError && <span className="frame-excluded-label">Excluded</span>}
