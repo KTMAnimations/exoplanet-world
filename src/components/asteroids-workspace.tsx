@@ -318,7 +318,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
         {rubinAccess?.allowed && <section className={styles.task} aria-label="Rubin tile">
           <h2>Rubin tile</h2>
           <p>Detections Rubin&apos;s pipeline left unlinked, in repeated visits near the ecliptic. Private to your account.</p>
-          {rubinJob?.rubin && <p>{rubinJob.rubin.date} · {rubinJob.rubin.ra.toFixed(2)}°, {rubinJob.rubin.dec.toFixed(2)}° · {rubinJob.rubin.schema.toUpperCase()} · {rubinJob.id === readyJob.id ? readyJob.message : rubinJob.message}</p>}
+          {rubinJob?.rubin && <p>{rubinJob.rubin.date} · {rubinJob.rubin.ra.toFixed(2)}°, {rubinJob.rubin.dec.toFixed(2)}° · {rubinJob.rubin.schema.toUpperCase()} · {rubinJob.state === "ready" ? `${jobs.find(item => item.id === rubinJob.id)?.waiting ?? 0} to confirm` : rubinJob.id === readyJob.id ? readyJob.message : rubinJob.message}</p>}
           <div className="action-row">
             <button className="primary-button" disabled={busy} onClick={() => void nextRubinTile()}>Next Rubin tile</button>
             {rubinJob && rubinJob.id !== readyJob.id && <button className="text-button" onClick={() => { selection.current = rubinJob.id; setSelected(rubinJob.id); setJob(null); }}>Open last tile</button>}

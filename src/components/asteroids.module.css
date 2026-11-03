@@ -121,6 +121,7 @@
 .runTable th,.runTable td { border-bottom:1px solid var(--line); padding:.8rem .65rem; white-space:nowrap; }
 .runTable th:first-child,.runTable td:first-child { padding-left:0; }
 .runTable th { font-weight:500; color:var(--muted); }
+.runTable .wrap { white-space:normal; min-width:8rem; }
 .runTable a { color:var(--green-dark); }
 .srOnly { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 .suggested { border-style:dashed; border-color:#e8b96b; }
