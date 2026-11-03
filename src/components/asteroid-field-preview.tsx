@@ -4,13 +4,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { ArrowLeft, ArrowRight, Pause, Play } from "lucide-react";
 import { BLINK_SPEEDS, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary, type AsteroidDecision, type AsteroidRunView, type AsteroidTarget } from "@/lib/asteroids";
 import type { FieldPreview, PixelState } from "@/lib/asteroid-pixels";
-import { displayByte } from "@/lib/fits-display";
+import { DEFAULT_FITS_DISPLAY, displayByte, displayLimits, type DisplayStretch, type FitsDisplaySettings } from "@/lib/fits-display";
 import { frameReviewIndices } from "@/lib/frame-review";
 import { FrameReviewList, ignoresFrameKeys, type FrameReviewFilter } from "./frame-review";
 import { AsteroidEvidence, AsteroidSources } from "./asteroid-evidence";
 import { objectLabel } from "./asteroid-findings";
 import { AsteroidProgress } from "./asteroid-progress";
-import { FitsContrast } from "./fits-frame-viewer";
+import { FitsContrast, FitsDisplayToolbar } from "./fits-frame-viewer";
 import styles from "./asteroids.module.css";
 import speedStyles from "./playback-speed.module.css";
 
@@ -44,18 +44,18 @@ export function frameHistogram(frames: Pick<FieldFrame, "minimum" | "maximum" | 
 }
 
 // 16-bit steps map to grey through one table per frame; 0 marks no data.
-export function FieldFrameCanvas({ frame, limits, label, className, style }: { frame: Pick<FieldFrame, "width" | "minimum" | "maximum" | "values">; limits: [number, number]; label: string; className: string; style: CSSProperties }) {
+export function FieldFrameCanvas({ frame, limits, stretch = "linear", label, className, style }: { frame: Pick<FieldFrame, "width" | "minimum" | "maximum" | "values">; limits: [number, number]; stretch?: DisplayStretch; label: string; className: string; style: CSSProperties }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [black, white] = limits;
   useLayoutEffect(() => {
     const context = canvas.current?.getContext("2d");
     if (!context) return;
     const step = (frame.maximum - frame.minimum) / 65534, table = new Uint8Array(65536);
-    for (let q = 1; q < 65536; q++) table[q] = displayByte(frame.minimum + (q - 1) * step, black, white, "linear", false);
+    for (let q = 1; q < 65536; q++) table[q] = displayByte(frame.minimum + (q - 1) * step, black, white, stretch, false);
     const image = context.createImageData(frame.width, frame.width), rgba = new Uint32Array(image.data.buffer);
     for (let i = 0; i < frame.values.length; i++) { const grey = table[frame.values[i]]; rgba[i] = 0xff000000 | grey << 16 | grey << 8 | grey; }
     context.putImageData(image, 0, 0);
-  }, [frame, black, white]);
+  }, [frame, black, white, stretch]);
   return <canvas ref={canvas} width={frame.width} height={frame.width} role="img" aria-label={label} className={className} style={style} />;
 }
 
@@ -78,9 +78,10 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
   const [cursor,setCursor]=useState({x:.5,y:.5}),[keyboardCursor,setKeyboardCursor]=useState(false);
   const [decision, setDecision] = useState<"keep" | "unsure" | null>(null), [marks, setMarks] = useState<AsteroidMark[]>(savedMarks ?? []), [target, setTarget] = useState<AsteroidTarget | null>(null);
   const [saving, setSaving] = useState(false), [error, setError] = useState("");
-  const [inverted, setInverted] = useState(false);
-  // null keeps each frame's own levels; set levels apply to every frame.
-  const [levels, setLevels] = useState<[number, number] | null>(null), [levelError, setLevelError] = useState("");
+  // Levels, scale and inversion come from the exoplanet viewer's toolbar; "fixed" applies one setting to every frame.
+  const [display, setDisplay] = useState<FitsDisplaySettings>(DEFAULT_FITS_DISPLAY), [levelError, setLevelError] = useState("");
+  const inverted = display.inverted;
+  const changeDisplay = (changes: Partial<FitsDisplaySettings>) => { setDisplay(current => ({ ...current, ...changes })); setLevelError(""); };
   const reduceMotion = useSyncExternalStore(subscribe, reduced, () => true);
   const frames = preview.frames;
   const included=frames.filter(f=>!excluded.includes(f.index));
@@ -108,7 +109,7 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
   },[preview.frames,preview.total]);
   const editLevels=(next:[number,number])=>{
     if(!next.every(Number.isFinite)||next[0]>=next[1]){setLevelError("Black must be lower than white.");return false;}
-    setLevels(next);setLevelError("");return true;
+    changeDisplay({ mode: "fixed", limits: next });return true;
   };
   useEffect(() => {
     if (!playing) return;
@@ -154,8 +155,9 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
     <div className="observation-review" hidden={tab!=='review'}><div className="review-layout"><div className="review-images">
     {frames.length < preview.total && <AsteroidProgress compact label="Loading frames" completed={frames.length} total={preview.total} />}
     <div className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={previousListed===undefined||!!decision} onClick={()=>previousListed!==undefined&&goToFrame(previousListed)}><ArrowLeft /></button><label>Frame <select value={index} disabled={!!decision} onChange={e=>goToFrame(Number(e.target.value))}>{excluded.includes(index)&&<option value={index} disabled>{index+1} · {reviewFrames[index]?.name} (excluded)</option>}{selectedFrames.map(i=><option key={i} value={i}>{i+1} · {reviewFrames[i].name}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={nextListed===undefined||!!decision} onClick={()=>nextListed!==undefined&&goToFrame(nextListed)}><ArrowRight /></button></div>
+    {shown && <div className={`fits-viewer ${styles.toolbar}`}><FitsDisplayToolbar display={display} onChange={changeDisplay} black={displayLimits(display, shown)[0]} white={displayLimits(display, shown)[1]} disabled={false} onManual={() => editLevels(displayLimits(display, shown))} /></div>}
     <div className={`${styles.image} ${decision ? styles.marking : ""}`} onClick={event => { const bounds=event.currentTarget.getBoundingClientRect();mark(Math.max(0,Math.min(1,(event.clientX-bounds.left)/bounds.width)),Math.max(0,Math.min(1,(event.clientY-bounds.top)/bounds.height))); }} tabIndex={0} role="group" aria-label={decision ? "Mark the moving object. Arrow keys move the crosshair; Enter marks a position." : "Field images. Arrow keys browse frames; Space toggles the current frame."}>
-      {preview.frames.map(item => <FieldFrameCanvas key={item.index} frame={item} limits={levels ?? item.auto_limits} label={`Field exposure ${item.index + 1}, ${item.date_utc} UTC`}
+      {preview.frames.map(item => <FieldFrameCanvas key={item.index} frame={item} limits={displayLimits(display, item)} stretch={display.stretch} label={`Field exposure ${item.index + 1}, ${item.date_utc} UTC`}
         className={`${styles.frame} ${inverted ? styles.inverted : ""}`} style={{ visibility: shown?.index === item.index ? "visible" : "hidden" }} />)}
       {decision && keyboardCursor && <span className={styles.markCursor} style={{left:`${cursor.x*100}%`,top:`${cursor.y*100}%`}} aria-hidden="true">+</span>}
       {shown && positions && (!decision || target) && predictions.filter(t => !target || t.id === target.id).flatMap(t => t.marks.filter(m => m.index === shown.index).map(m => <span key={`target:${t.id}`} className={`${styles.marker} ${styles.target}`} role="img" aria-label={`Predicted ${t.name}`} style={{ left: `${m.x * 100}%`, top: `${m.y * 100}%`, width: `${radiusPercent(t) * 2}%`, height: `${radiusPercent(t) * 2}%` }}><span className={`${styles.markerLabel}${m.x > .7 ? ` ${styles.markerLabelLeft}` : ""}`} aria-hidden="true">{t.name}</span></span>))}
@@ -176,9 +178,9 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
         {shown && <span>{shown.date_utc.replace("T", " · ")} UTC</span>}
       </div>
     </div>
-    <div className={styles.displayOptions}><label><input type="checkbox" checked={inverted} onChange={e => setInverted(e.target.checked)} /> Invert</label><label><input type="checkbox" checked={positions} onChange={e=>setPositions(e.target.checked)} /> Positions</label><span>6′ across</span>{levels&&<button className="text-button" onClick={()=>{setLevels(null);setLevelError("");}}>Auto levels</button>}</div>
+    <div className={styles.displayOptions}><label><input type="checkbox" checked={positions} onChange={e=>setPositions(e.target.checked)} /> Positions</label><span>6′ across</span></div>
     {field&&shown&&<div className="fits-viewer"><FitsContrast minimum={field.minimum} maximum={field.maximum} counts={field.counts} mean={field.mean}
-      black={(levels??shown.auto_limits)[0]} white={(levels??shown.auto_limits)[1]} inverted={inverted} disabled={false} onEdit={editLevels} error={levelError} /></div>}
+      black={displayLimits(display, shown)[0]} white={displayLimits(display, shown)[1]} inverted={inverted} disabled={false} onEdit={editLevels} error={levelError} /></div>}
     {currentSource?.startsWith('https://datalab.noirlab.edu/')&&<a className={styles.sourceLink} href={currentSource} target="_blank" rel="noreferrer">Source FITS · frame {index+1} ↗</a>}
     </div><div className={styles.reviewSide}><section className={styles.assessment} aria-label="Classification">
       <h2>{objects.length?"Another moving object?":"Moving object?"}</h2>

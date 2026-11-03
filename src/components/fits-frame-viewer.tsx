@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, LoaderCircle, Maximize, ZoomIn, ZoomOut } from "lucide-react";
 import type { FramePreview } from "@/lib/frames";
-import { pixelsForFrame, displayRgba, fitsClickPixel, fitsPointerDragged, fitsMarkerPosition, type DisplayStretch, type FitsDisplaySettings } from "@/lib/fits-display";
+import { pixelsForFrame, displayRgba, displayLimits, fitsClickPixel, fitsPointerDragged, fitsMarkerPosition, type DisplayStretch, type FitsDisplaySettings } from "@/lib/fits-display";
 
 const number = (value: number) => Number.isFinite(value) ? new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 }).format(value) : "—";
 
@@ -38,7 +38,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
   const viewport = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const { mode, stretch, inverted, zoom } = display;
+  const { stretch, inverted, zoom } = display;
   const changeDisplay = (changes: Partial<FitsDisplaySettings>) => onDisplayChange({ ...display, ...changes });
   const [cursor, setCursor] = useState<{ preview: FramePreview; x: number; y: number; value: number; clientX: number; clientY: number } | null>(null);
   const [error, setError] = useState("");
@@ -47,7 +47,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
       return { pixels: pixelsForFrame(preview), error: "" };
     } catch (reason) { return { pixels: null, error: reason instanceof Error ? reason.message : "Could not decode this FITS frame." }; }
   }, [preview]);
-  const limits: [number, number] = mode === "full" ? [preview.minimum, preview.maximum] : mode === "fixed" && display.limits ? display.limits : preview.auto_limits;
+  const limits = displayLimits(display, preview);
   const [black, white] = limits;
 
   useLayoutEffect(() => {
@@ -108,14 +108,9 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
 
   return <div className="fits-viewer" aria-label="FITS image display" aria-busy={loading}>
     <div className="fits-readout"><span>{preview.source_width ?? preview.width} × {preview.source_height ?? preview.height}{preview.resolution === "preview" && <small> Preview</small>}</span><span>X <output>{currentCursor?.x ?? "—"}</output></span><span>Y <output>{currentCursor?.y ?? "—"}</output></span><span>Value <output>{currentCursor ? number(currentCursor.value) : "—"}</output>{preview.unit && <small>{preview.unit}</small>}</span></div>
-    <div data-review-ui className="fits-display-toolbar" role="group" aria-label="Image display controls">
-      <button disabled={disabled} aria-pressed={mode === "auto"} title="Set black and white levels for each frame, keeping the sky dark and preserving star detail" onClick={() => { changeDisplay({ mode: "auto" }); setError(""); }}>Auto</button>
-      <button disabled={disabled} aria-pressed={mode === "full"} title="Use each frame's minimum and maximum pixel values" onClick={() => { changeDisplay({ mode: "full" }); setError(""); }}>Full range</button>
-      <button disabled={disabled || black >= white} aria-pressed={mode === "fixed"} title="Use the same black and white levels across frames" onClick={() => edit([black, white])}>Manual</button>
-      <label>Scale<select aria-label="Intensity scale" value={stretch} disabled={disabled} onChange={(event) => changeDisplay({ stretch: event.target.value as DisplayStretch })}><option value="linear">Linear</option><option value="sqrt">Sqrt</option><option value="log">Log</option><option value="asinh">Asinh</option></select></label>
-      <button disabled={disabled} aria-pressed={inverted} onClick={() => changeDisplay({ inverted: !inverted })}>Invert</button>
+    <FitsDisplayToolbar display={display} onChange={(changes) => { changeDisplay(changes); setError(""); }} black={black} white={white} disabled={disabled} onManual={() => edit([black, white])}>
       <div className="fits-zoom"><button disabled={disabled || zoom <= 1} aria-label="Zoom out" onClick={() => changeDisplay({ zoom: Math.max(1, zoom / 2) })}><ZoomOut /></button><button disabled={disabled} aria-label="Fit image to window" onClick={() => { changeDisplay({ zoom: 1 }); viewport.current?.scrollTo(0, 0); }}><Maximize />Fit</button><button disabled={disabled || zoom >= 8} aria-label="Zoom in" onClick={() => changeDisplay({ zoom: Math.min(8, zoom * 2) })}><ZoomIn /></button></div>
-    </div>
+    </FitsDisplayToolbar>
     <div ref={viewport} className={`fits-viewport${zoom > 1 ? " fits-viewport--zoomed" : ""}`} style={{ aspectRatio: viewportAspectRatio ?? preview.width / preview.height }}
       onScroll={() => { if (cursor) updateCursor(cursor.clientX, cursor.clientY); }}>
       {decoded.error ? <p role="alert">{decoded.error}</p> : <div className={`fits-image${onSelectPixel ? " fits-image--selectable" : zoom === 1 ? " fits-image--overview" : ""}`} style={imageStyle} aria-hidden={loading || !!loadError}>
@@ -135,6 +130,23 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
     {showFrameNavigation && <div className="fits-stack"><button aria-label="Previous frame" disabled={locked || frameIndex === 0} onClick={() => onFrame(frameIndex - 1)}><ChevronLeft /></button><input type="range" aria-label="Observation frame" min={1} max={frameCount} step={1} value={frameIndex + 1} disabled={locked} onChange={(event) => onFrame(Number(event.target.value) - 1)} /><button aria-label="Next frame" disabled={locked || frameIndex === frameCount - 1} onClick={() => onFrame(frameIndex + 1)}><ChevronRight /></button><output>{frameIndex + 1} / {frameCount}</output></div>}
     <FitsContrast minimum={preview.minimum} maximum={preview.maximum} counts={preview.histogram.counts} constant={preview.constant} mean={preview.mean}
       black={black} white={white} inverted={inverted} disabled={disabled || !!decoded.error} onEdit={edit} error={error} />
+  </div>;
+}
+
+/** Levels, intensity scale and inversion; the asteroid viewers mount the same bar above their frames. */
+export function FitsDisplayToolbar({ display, onChange, black, white, disabled, levelsDisabled = false, onManual, children }: {
+  display: Pick<FitsDisplaySettings, "mode" | "stretch" | "inverted">; onChange: (changes: Partial<FitsDisplaySettings>) => void;
+  black: number; white: number; disabled: boolean; levelsDisabled?: boolean; onManual: () => void; children?: ReactNode;
+}) {
+  const { mode, stretch, inverted } = display;
+  const fixed = disabled || levelsDisabled;
+  return <div data-review-ui className="fits-display-toolbar" role="group" aria-label="Image display controls">
+    <button disabled={fixed} aria-pressed={mode === "auto"} title="Set black and white levels for each frame, keeping the sky dark and preserving star detail" onClick={() => onChange({ mode: "auto" })}>Auto</button>
+    <button disabled={fixed} aria-pressed={mode === "full"} title="Use each frame's minimum and maximum pixel values" onClick={() => onChange({ mode: "full" })}>Full range</button>
+    <button disabled={fixed || black >= white} aria-pressed={mode === "fixed"} title="Use the same black and white levels across frames" onClick={onManual}>Manual</button>
+    <label>Scale<select aria-label="Intensity scale" value={stretch} disabled={fixed} onChange={(event) => onChange({ stretch: event.target.value as DisplayStretch })}><option value="linear">Linear</option><option value="sqrt">Sqrt</option><option value="log">Log</option><option value="asinh">Asinh</option></select></label>
+    <button disabled={disabled} aria-pressed={inverted} onClick={() => onChange({ inverted: !inverted })}>Invert</button>
+    {children}
   </div>;
 }
 

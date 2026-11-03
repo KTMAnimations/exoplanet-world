@@ -177,7 +177,9 @@ FITS cutouts remain losslessly compressed and checksum verified. The field viewe
 receives each frame's resampled values as gzipped 16-bit steps over its finite range
 (0.4 counts per step on the reported field, well below sky noise), so the browser
 draws the histogram and applies black and white levels: each frame's own 5th–99.7th
-percentiles by default, or one shared setting for every frame. Restart checkpoints avoid downloading or counting a completed field twice.
+percentiles by default, or one shared setting for every frame. The bar above the
+frame is the exoplanet viewer's: Auto, Full range and Manual levels, the intensity
+scale (linear, sqrt, log, asinh) and Invert. Restart checkpoints avoid downloading or counting a completed field twice.
 The browser reuses the pinned NumPy/SciPy/Astropy runtime already shipped for
 photometry. The Photutils-containing bundle is deferred until scientific analysis is requested and the device is available. Public source images use a checksum-verified device cache capped at 32 files /
 160 MiB, so retries can reuse downloaded FITS. Input transfer is capped at 160 MiB per field;
@@ -313,7 +315,7 @@ carries the W84 observer position.
 
 Tile frames, like DECam candidate frames, are kept as 16-bit display steps
 beside the PNGs and drawn in the browser, so the review viewer has the same
-histogram and black/white cutoffs as a blinked field. A sequence rendered
+display bar, histogram and black/white cutoffs as a blinked field. A sequence rendered
 before this is rendered again once; if that fails, the earlier render stays.
 
 Readiness lists Rubin entries as "Rubin reports X05 itself" and keeps them out

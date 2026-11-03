@@ -149,6 +149,10 @@
 .compactBody :global(.run-meter) { height:5px; margin-top:.3rem; }
 .compactBody :global(.task-controls) { justify-content:flex-start; margin-top:.4rem; }
 
+/* The exoplanet viewer's display bar above a blinked frame; the box border replaces the bar's own. */
+.toolbar:global(.fits-viewer) { margin:0 0 .5rem; }
+.toolbar :global(.fits-display-toolbar) { border-bottom:0; }
+
 .objectTabs { display:flex; flex-wrap:wrap; gap:.5rem 1rem; padding:.9rem 0; }
 .objectTabs button { padding:.5rem .7rem; border-radius:5px; }
 .objectTabs button[aria-pressed=true] { background:var(--green-pale); color:var(--green-dark); }

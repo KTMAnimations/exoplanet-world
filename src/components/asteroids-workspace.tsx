@@ -9,7 +9,8 @@ import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { asteroidObjectHref, asteroidRunHref, BLINK_SPEEDS, type AsteroidCatalog, type AsteroidRunView, type AsteroidDecision, type AsteroidJob, type AsteroidTrack, type AsteroidReview, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary, type AsteroidTarget } from "@/lib/asteroids";
 import { AsteroidPixels, type PixelState, type FieldPreview } from "@/lib/asteroid-pixels";
 import { AsteroidFieldPreview, FieldFrameCanvas, frameHistogram } from "./asteroid-field-preview";
-import { FitsContrast } from "./fits-frame-viewer";
+import { FitsContrast, FitsDisplayToolbar } from "./fits-frame-viewer";
+import { DEFAULT_FITS_DISPLAY, displayLimits, type FitsDisplaySettings } from "@/lib/fits-display";
 import { AsteroidObjects, AsteroidObjectPage } from "./asteroid-objects";
 import { AsteroidReports } from "./asteroid-reports";
 import { AsteroidZtf } from "./asteroid-ztf";
@@ -474,13 +475,15 @@ const reducedMotion = () => window.matchMedia(motionQuery).matches;
 function Track({ track, jobId, onRefresh, onSaved, onSaving }: { track: AsteroidTrack; jobId: string; onRefresh: () => Promise<void>; onSaved: (id: string, review: AsteroidReview) => void; onSaving: (value: boolean) => void }) {
   const [frame, setFrame] = useState(0), [playback, setPlayback] = useState<"auto" | "play" | "pause">("auto");
   const [speed,setSpeed]=useState(180);
-  const [inverted, setInverted] = useState(false), [marker, setMarker] = useState(true);
+  const [marker, setMarker] = useState(true);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [requested, setRequested] = useState(false);
   const [imageError, setImageError] = useState(false), [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Set<number>>(() => new Set());
   // 16-bit display pixels drive a canvas with a histogram and levels; PNGs remain the fallback for a sequence rendered without them.
   const [pixels, setPixels] = useState<Record<number, Uint16Array>>({}), [pixelError, setPixelError] = useState(false);
-  const [levels, setLevels] = useState<[number, number] | null>(null), [levelError, setLevelError] = useState("");
+  const [display, setDisplay] = useState<FitsDisplaySettings>(DEFAULT_FITS_DISPLAY), [levelError, setLevelError] = useState("");
+  const inverted = display.inverted;
+  const changeDisplay = (changes: Partial<FitsDisplaySettings>) => { setDisplay(current => ({ ...current, ...changes })); setLevelError(""); };
   const fetched = useRef(new Set<number>());
   const reduceMotion = useSyncExternalStore(subscribeMotion, reducedMotion, () => true);
   const count = track.observations.length;
@@ -491,6 +494,8 @@ function Track({ track, jobId, onRefresh, onSaved, onSaving }: { track: Asteroid
     ? { width: f.width, minimum: f.minimum!, maximum: f.maximum!, auto_limits: f.auto_limits!, values: pixels[i] } : null) : [], [usePixels, track.images.frames, pixels]);
   const pixelsReady = usePixels && pixelFrames.length === count && pixelFrames.every(Boolean);
   const histogram = useMemo(() => pixelsReady ? frameHistogram(pixelFrames.flatMap(f => f ? [f] : [])) : null, [pixelsReady, pixelFrames]);
+  const current = pixelFrames[frame];
+  const shownLevels: [number, number] = current ? displayLimits(display, current) : histogram ? [histogram.minimum, histogram.maximum] : [0, 1];
   const canPlay = imagesReady && !imageError && (usePixels ? pixelsReady : loaded.size === count);
   const widths = track.images.frames?.map(f => f.width).join(",") ?? "";
   const playing = canPlay && (playback === "play" || (playback === "auto" && !reduceMotion));
@@ -526,7 +531,7 @@ function Track({ track, jobId, onRefresh, onSaved, onSaving }: { track: Asteroid
   }, [usePixels, count, prefix, widths, attempt]);
   const editLevels = (next: [number, number]) => {
     if (!next.every(Number.isFinite) || next[0] >= next[1]) { setLevelError("Black must be lower than white."); return false; }
-    setLevelError(""); setLevels(next); return true;
+    changeDisplay({ mode: "fixed", limits: next }); return true;
   };
   useEffect(() => {
     if (!playing) return;
@@ -548,9 +553,10 @@ function Track({ track, jobId, onRefresh, onSaved, onSaving }: { track: Asteroid
   return <>
     {imagesReady && !imageError ? <div className={styles.review}>
       <div className={styles.viewer}>
+        <div className={`fits-viewer ${styles.toolbar}`}><FitsDisplayToolbar display={display} onChange={changeDisplay} black={shownLevels[0]} white={shownLevels[1]} disabled={!canPlay} levelsDisabled={!usePixels} onManual={() => editLevels(shownLevels)} /></div>
         <div className={styles.image} tabIndex={0} role="group" aria-label="Exposure viewer. Space to play or pause; left and right arrows change frames." onKeyDown={event => { if (!canPlay || event.target !== event.currentTarget) return; if (event.key === " ") { event.preventDefault(); toggle(); } if (event.key === "ArrowLeft") { event.preventDefault(); step(-1); } if (event.key === "ArrowRight") { event.preventDefault(); step(1); } }}>
           {/* Preload the complete sequence before blinking or allowing a review. */}
-          {usePixels ? pixelFrames.map((item, i) => item && <FieldFrameCanvas key={`${attempt}-${i}`} frame={item} limits={levels ?? item.auto_limits} label={`${track.station === "X05" ? "Rubin" : "DECam"} exposure ${i + 1}, ${timestamp(track.observations[i].date_utc)}`} className={`${styles.frame} ${inverted ? styles.inverted : ""}`} style={{ visibility: canPlay && frame === i ? "visible" : "hidden" }} />)
+          {usePixels ? pixelFrames.map((item, i) => item && <FieldFrameCanvas key={`${attempt}-${i}`} frame={item} limits={displayLimits(display, item)} stretch={display.stretch} label={`${track.station === "X05" ? "Rubin" : "DECam"} exposure ${i + 1}, ${timestamp(track.observations[i].date_utc)}`} className={`${styles.frame} ${inverted ? styles.inverted : ""}`} style={{ visibility: canPlay && frame === i ? "visible" : "hidden" }} />)
             : track.images.frames!.map((item, i) => <Image unoptimized loading="eager" key={`${attempt}-${i}`} src={`/api/asteroids/${prefix}/frames/${i}`} alt={`${track.station === "X05" ? "Rubin" : "DECam"} exposure ${i + 1}, ${timestamp(track.observations[i].date_utc)}`} width={item.width} height={item.width} className={`${styles.frame} ${inverted ? styles.inverted : ""}`} style={{ visibility: canPlay && frame === i ? "visible" : "hidden" }} onLoad={() => setLoaded(previous => new Set([...previous, i]))} onError={() => setImageError(true)} />)}
           {!canPlay && <span className={styles.imageLoading} role="status"><LoaderCircle className="spin" size={18} /> Loading images…</span>}
           {canPlay && marker && shown && <span className={styles.marker} role="img" aria-label="Detected candidate position" style={{ left: `${shown.marker[0] / shown.width * 100}%`, top: `${shown.marker[1] / shown.width * 100}%` }} />}
@@ -559,11 +565,10 @@ function Track({ track, jobId, onRefresh, onSaved, onSaving }: { track: Asteroid
         <div className={styles.playback}><button className="secondary-button" disabled={!canPlay} aria-label={playing ? "Pause frames" : "Play frames"} onClick={toggle}>{playing ? <Pause size={17} /> : <Play size={17} />}</button><button className="text-button" disabled={!canPlay} aria-label="Previous frame" onClick={() => step(-1)}><ArrowLeft size={16} /></button><label className={styles.scrub}><input type="range" disabled={!canPlay} aria-label="Exposure frame" min={0} max={count - 1} value={frame} onChange={e => { setPlayback("pause"); setFrame(Number(e.target.value)); }} /><span>{frame + 1} / {count}</span></label><button className="text-button" disabled={!canPlay} aria-label="Next frame" onClick={() => step(1)}><ArrowRight size={16} /></button></div>
         <div className={styles.speed} aria-label="Blink speed">{BLINK_SPEEDS.map(([value,label])=><button className="text-button" key={value} aria-pressed={speed===value} onClick={()=>setSpeed(value)}>{label}</button>)}</div>
         <p className={styles.frameTime}>{timestamp(track.observations[frame].date_utc)}</p>
-        <div className={styles.displayOptions}><label><input type="checkbox" checked={inverted} onChange={e => setInverted(e.target.checked)} /> Invert</label><label><input type="checkbox" checked={marker} onChange={e => setMarker(e.target.checked)} /> Position</label><span>{shown ? (shown.scale_arcsec_pixel * shown.width).toFixed(0) : "—"}″ across</span></div>
+        <div className={styles.displayOptions}><label><input type="checkbox" checked={marker} onChange={e => setMarker(e.target.checked)} /> Position</label><span>{shown ? (shown.scale_arcsec_pixel * shown.width).toFixed(0) : "—"}″ across</span></div>
         {histogram && <div className="fits-viewer"><FitsContrast minimum={histogram.minimum} maximum={histogram.maximum} counts={histogram.counts} mean={histogram.mean}
-          black={(levels ?? pixelFrames[frame]?.auto_limits ?? [histogram.minimum, histogram.maximum])[0]} white={(levels ?? pixelFrames[frame]?.auto_limits ?? [histogram.minimum, histogram.maximum])[1]}
-          inverted={inverted} disabled={!canPlay} onEdit={editLevels} error={levelError} />
-          {levels && <button className="text-button" onClick={() => { setLevels(null); setLevelError(""); }}>Auto levels</button>}</div>}
+          black={shownLevels[0]} white={shownLevels[1]}
+          inverted={inverted} disabled={!canPlay} onEdit={editLevels} error={levelError} /></div>}
       </div>
       {canPlay && <aside className={styles.assessment}>
         <h2>Moving object?</h2>

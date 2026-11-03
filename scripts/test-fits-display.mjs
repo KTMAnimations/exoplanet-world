@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
-import { decodeFitsPixels, displayByte, displayRgba, fitsPixelAt, pixelsForFrame, fitsClickPixel, fitsMarkerPosition, fitsPointerDragged } from "../src/lib/fits-display.ts";
+import { decodeFitsPixels, displayByte, displayLimits, displayRgba, fitsPixelAt, pixelsForFrame, fitsClickPixel, fitsMarkerPosition, fitsPointerDragged } from "../src/lib/fits-display.ts";
 
 const encode = (values) => {
   const bytes = Buffer.alloc(values.length * 8);
@@ -183,7 +183,7 @@ function viewerHarness(preview) {
   }).outputText;
   const exports = {};
   const mocks = { react, "react/jsx-runtime": { jsx, jsxs: jsx }, "lucide-react": {},
-    "@/lib/fits-display": { pixelsForFrame, displayRgba, fitsClickPixel, fitsPointerDragged, fitsMarkerPosition } };
+    "@/lib/fits-display": { pixelsForFrame, displayLimits, displayRgba, fitsClickPixel, fitsPointerDragged, fitsMarkerPosition } };
   vm.runInNewContext(source, { exports, require: name => mocks[name] });
   const props = { preview, display: { mode: "auto", limits: null, stretch: "linear", inverted: false, zoom: 1 },
     onDisplayChange() {}, frameCount: 1, frameIndex: 0, onFrame() {}, disabled: false, excluded: false, loading: false, loadError: "" };

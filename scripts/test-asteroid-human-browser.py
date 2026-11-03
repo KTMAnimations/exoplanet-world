@@ -65,6 +65,10 @@ async def main():
   frames_released.set()
   await region.get_by_role('button',name=re.compile('^Mark (an|another) object$')).wait_for();await page.wait_for_function("document.querySelector('[aria-label=\"Archive field preview\"] button') && [...document.querySelectorAll('[aria-label=\"Archive field preview\"] button')].some(b=>/^Mark (an|another) object$/.test(b.textContent)&&!b.disabled)")
   all_frames=time.monotonic()-started
+  controls=region.get_by_role('group',name='Image display controls')
+  await controls.get_by_role('button',name='Full range',exact=True).click();assert await controls.get_by_role('button',name='Full range',exact=True).get_attribute('aria-pressed')=='true'
+  await controls.get_by_role('combobox',name='Intensity scale').select_option('log');await controls.get_by_role('button',name='Auto',exact=True).click()
+  assert await controls.get_by_role('button',name='Auto',exact=True).get_attribute('aria-pressed')=='true'
   print(f"Viewer: first={first:.3f}s all={all_frames:.3f}s workers={len(workers)}",flush=True)
   assert not any('/known/' in q for q in requests),'Preliminary check requested catalog classification'
   await page.wait_for_url('**/asteroids/runs/*')

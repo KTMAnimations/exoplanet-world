@@ -8,6 +8,13 @@ export type FitsDisplaySettings = {
   zoom: number;
 };
 
+export const DEFAULT_FITS_DISPLAY: FitsDisplaySettings = { mode: "auto", limits: null, stretch: "linear", inverted: false, zoom: 1 };
+
+/** Black and white levels for one frame under the chosen mode. */
+export function displayLimits(display: Pick<FitsDisplaySettings, "mode" | "limits">, frame: { minimum: number; maximum: number; auto_limits: [number, number] }): [number, number] {
+  return display.mode === "full" ? [frame.minimum, frame.maximum] : display.mode === "fixed" && display.limits ? display.limits : frame.auto_limits;
+}
+
 type RawFrame = { width: number; height: number; resolution?: "preview"; pixels: { dtype: string; encoding: string; data: string } };
 const decodedFrames = new WeakMap<RawFrame, Float64Array>();
 
