@@ -18,6 +18,10 @@ let progressWindow: Window | null = null;
 let progressView: ProgressView | null = null;
 let opening: Promise<void> | null = null;
 let leaving = false;
+// An idle window closes itself after this delay; that is not the user opting out.
+const IDLE_CLOSE_MS = 3000;
+let idleClose: ReturnType<typeof setTimeout> | null = null;
+let autoClosed: Window | null = null;
 const attempted = new Set<symbol>();
 const dismissed = new Set<symbol>();
 // Browsers show one PiP window at a time and close it when another tab opens
@@ -173,6 +177,23 @@ function draw() {
   const hint = !current.size ? "No active tasks." : tabs > 1 ? "Keep each task's tab open." : tabs ? "Keep the main tab open." : "Local helper";
   if (view.hint.textContent !== hint) view.hint.textContent = hint;
   fit();
+  closeWhenIdle(!current.size);
+}
+
+// A short grace period keeps the window through the gap between consecutive
+// tasks, such as saving an observation and then starting its reduction.
+function closeWhenIdle(idle: boolean) {
+  if (!idle) {
+    if (idleClose) { clearTimeout(idleClose); idleClose = null; }
+    return;
+  }
+  if (idleClose) return;
+  idleClose = setTimeout(() => {
+    idleClose = null;
+    if (!hosting() || currentActivities().current.size) return;
+    autoClosed = progressWindow;
+    progressWindow!.close();
+  }, IDLE_CLOSE_MS);
 }
 
 // Resizing needs user activation in this tab or the window, so a task from
@@ -234,10 +255,15 @@ function requestProgressWindow(automatic: boolean): Promise<void> {
       if (progressWindow !== opened) return;
       progressWindow = null;
       progressView = null;
+      if (idleClose) { clearTimeout(idleClose); idleClose = null; }
+      const automatic = autoClosed === opened;
+      if (automatic) autoClosed = null;
       // Closing PiP opts out for the activities already running. A new Local
       // operation can open it again; progress ticks cannot reopen this one.
-      if (!leaving) for (const key of activities.keys()) dismissed.add(key);
-      post({ type: "closed", tab, dismissed: !leaving });
+      // An idle window that closed itself opts nothing out.
+      const optOut = !leaving && !automatic;
+      if (optOut) for (const key of activities.keys()) dismissed.add(key);
+      post({ type: "closed", tab, dismissed: optOut });
       changed();
     });
     progressWindow = opened;

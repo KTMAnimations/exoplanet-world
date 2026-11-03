@@ -1654,8 +1654,11 @@ function progressChannels() {
   };
 }
 
-function progressWindowHarness({ active = true, supported = true, deferred = false, denied = false, blocked = false, channels, dark } = {}) {
+function progressWindowHarness({ active = true, supported = true, deferred = false, denied = false, blocked = false, channels, dark, clock = false } = {}) {
   const pendingEffects=[],slots=[],windows=[];let cursor=0,requests=0,release;
+  // A manual clock makes the idle close deterministic without waiting for real seconds.
+  const timers=[];let now=0;
+  const fakeTimers={setTimeout(callback,ms=0){const timer={callback,at:now+ms};timers.push(timer);return timer;},clearTimeout(timer){const index=timers.indexOf(timer);if(index>=0)timers.splice(index,1);}};
   const activation={isActive:active};
   class Element {
     children=[];style={};id='';textContent='';attributes={};parent=null;
@@ -1681,12 +1684,13 @@ function progressWindowHarness({ active = true, supported = true, deferred = fal
     removeEventListener:(name,callback)=>parentListeners.set(name,(parentListeners.get(name)??[]).filter(other=>other!==callback))};
   const exports={};
   const source=ts.transpileModule(readFileSync(new URL('../src/components/keep-running.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
-  vm.runInNewContext(source,{exports,navigator:{userActivation:activation},window:parent,setTimeout,clearTimeout,...(channels?{BroadcastChannel:channels}:{}),require:name=>name==='react'?{
+  vm.runInNewContext(source,{exports,navigator:{userActivation:activation},window:parent,...(clock?fakeTimers:{setTimeout,clearTimeout}),...(channels?{BroadcastChannel:channels}:{}),require:name=>name==='react'?{
     useRef(value){const index=cursor++;return slots[index]??(slots[index]={current:value});},
     useSyncExternalStore(_subscribe,snapshot){cursor++;return snapshot();},
     useEffect(callback,deps){const index=cursor++,old=slots[index];if(!old||deps.some((value,i)=>!Object.is(value,old.deps[i])))pendingEffects.push(()=>{old?.cleanup?.();slots[index]={deps,cleanup:callback()};});},
   }:name==='react/jsx-runtime'?{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})}:{}});
   return {api:exports,windows,activation,picture,scheme,popups:()=>popups,leave:()=>(parentListeners.get("pagehide")??[]).forEach(callback=>callback({persisted:false})),unblock:()=>{blocked=false;},unmount:()=>{slots.forEach(slot=>slot?.cleanup?.());},requests:()=>requests,release:()=>release(),allow:()=>{denied=false;},
+    async tick(ms){now+=ms;for(const timer of [...timers].sort((a,b)=>a.at-b.at))if(timer.at<=now){timers.splice(timers.indexOf(timer),1);timer.callback();}await new Promise(resolve=>setImmediate(resolve));},
     async renderTasks(tasks){cursor=0;exports.useKeepRunningTasks(tasks);pendingEffects.splice(0).forEach(effect=>effect());await new Promise(resolve=>setImmediate(resolve));},
     async render(activity){cursor=0;const result=exports.useKeepRunning(activity);pendingEffects.splice(0).forEach(effect=>effect());await new Promise(resolve=>setImmediate(resolve));return result;}};
 }
@@ -1704,6 +1708,15 @@ test('closing automatic PiP opts out for that activity while allowing the next L
   const h=progressWindowHarness();await h.render(pipActivity(10));h.windows[0].close();
   await h.render(pipActivity(20));await h.render(pipActivity(30));assert.equal(h.requests(),1);
   await h.render(null);await h.render({title:'Another Local task',message:'Starting',percent:0});assert.equal(h.requests(),2);
+});
+
+test('an idle progress window closes itself after a short pause without opting out of the next task',async()=>{
+  const h=progressWindowHarness({clock:true});await h.render(pipActivity(10));
+  await h.render(null);assert.equal(h.windows[0].document.getElementById('hint').textContent,'No active tasks.');
+  await h.tick(2000);assert.equal(h.windows[0].closed,false,'A pause between consecutive tasks keeps the window');
+  await h.render(pipActivity(0));await h.tick(5000);assert.equal(h.windows[0].closed,false,'A new task cancels the idle close');
+  await h.render(null);await h.tick(3000);assert.equal(h.windows[0].closed,true);
+  await h.render({title:'Another Local task',message:'Starting',percent:0});assert.equal(h.requests(),2,'Closing an idle window is not a dismissal');
 });
 
 test('automatic PiP honours browser activation and keeps the manual fallback',async()=>{
