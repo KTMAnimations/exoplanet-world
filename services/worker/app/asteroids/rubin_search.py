@@ -284,5 +284,8 @@ def images(track, directory, checkpoint=lambda: None):
     for i, display in enumerate(displays):
         scaled = np.nan_to_num(np.clip((display - low) / (high - low), 0, 1), nan=0)
         Image.fromarray(np.uint8(np.flipud(scaled) * 255)).save(directory / f'frame-{i}.png')
-    atomic_json(directory / 'images.json', {'state': 'ready', 'version': METHOD, 'frames': frames, 'north_up': True, 'center': list(center),
+    from .steps import quantize
+    for frame, display in zip(frames, quantize(displays, directory)):
+        frame.update(display)
+    atomic_json(directory / 'images.json', {'state': 'ready', 'version': METHOD, 'frames': frames, 'north_up': True, 'center': list(center), 'pixels': True,
                                             'stretch': {'low': float(low), 'high': float(high)}, 'source': 'Rubin visit images'})

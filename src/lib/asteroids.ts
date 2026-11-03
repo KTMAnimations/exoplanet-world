@@ -9,14 +9,15 @@ export type AsteroidObservation = { id: string; exposure: string; ra: number; de
 export type AsteroidImages = {
   state: "not_loaded" | "queued" | "loading" | "ready" | "unavailable";
   message?: string;
-  frames?: { index: number; marker: [number, number]; width: number; date_utc: string; scale_arcsec_pixel: number; sha256: string }[];
+  frames?: { index: number; marker: [number, number]; width: number; date_utc: string; scale_arcsec_pixel: number; sha256: string; minimum?: number; maximum?: number; auto_limits?: [number, number]; mean?: number }[];
+  pixels?: boolean;
 };
 export type AsteroidFollowup = { state: "pending" | "queued" | "running" | "ready" | "failed" | "cancelled" | "shared"; message?: string; cursor: number;
   fields: { date: string; ra: number; dec: number }[]; groups: { date: string; tracks: AsteroidTrack[] }[]; failures: { date: string; reason: string }[] };
 export type AsteroidTrack = {
   id: string; catalog_status: "catalog_match" | "unidentified" | "conflicting_labels" | "unmatched" | "unchecked" | "ambiguous"; catalog_id: string | null;
   rate_arcsec_hour: number; rms_arcsec: number; prediction_error_arcsec: number; span_minutes: number;
-  observations: AsteroidObservation[]; images: AsteroidImages;
+  observations: AsteroidObservation[]; images: AsteroidImages; station?: string;
   catalog_name?: string | null;
   calibration?: { astrometric_catalog: string[] | null; photometric_catalog: string[] | null; bands: string[] | null; images: number };
   known_object_check?: { summary?: string; matches?: {name:string;exposure?:string;uncertainty_arcsec:number;separation_arcsec:number}[];

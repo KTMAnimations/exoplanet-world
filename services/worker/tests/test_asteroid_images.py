@@ -77,3 +77,17 @@ def test_image_requests_continue_past_twenty_objects_without_deleting_evidence(t
     atomic_json(path/'result.json',{'tracks':tracks})
     for t in tracks:assert manager.images(owner,job,t['id'])['state']=='queued'
     assert len(list(path.glob('*/images.json')))==25
+
+
+def test_display_steps_round_trip_with_no_data_as_zero(tmp_path):
+    import gzip
+    from app.asteroids import steps
+    first = np.full((4,4), 10.); first[0,0] = np.nan; first[3,3] = 110.
+    second = np.full((4,4), 50.)
+    metadata = steps.quantize([first, second], tmp_path)
+    assert [m['minimum'] for m in metadata] == [10., 50.] and metadata[0]['maximum'] == 110. and metadata[1]['maximum'] == 51.
+    assert metadata[0]['auto_limits'] == metadata[1]['auto_limits'] and 10. <= metadata[0]['auto_limits'][0] < metadata[0]['auto_limits'][1] <= 110.
+    decoded = np.frombuffer(gzip.decompress((tmp_path/'frame-0.u16.gz').read_bytes()), dtype='<u2').reshape(4,4)
+    # Top row first: the NaN at the array's row 0 lands on the bottom row of the display.
+    assert decoded[3,0] == 0 and decoded[0,3] == 65535 and decoded[1,1] == 1 and (decoded > 0).sum() == 15
+    assert np.frombuffer(gzip.decompress((tmp_path/'frame-1.u16.gz').read_bytes()), dtype='<u2').min() == 1

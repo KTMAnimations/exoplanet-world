@@ -30,8 +30,21 @@ const sameMotion = (a: AsteroidMark[], b: AsteroidMark[]) => {
 
 type FieldFrame = FieldPreview["frames"][number];
 
+// One histogram over a whole sequence: 128 bins across the frames' combined range.
+export function frameHistogram(frames: Pick<FieldFrame, "minimum" | "maximum" | "values">[]) {
+  if (!frames.length) return null;
+  const minimum = Math.min(...frames.map(f => f.minimum)), maximum = Math.max(...frames.map(f => f.maximum)), span = maximum - minimum || 1;
+  const counts = new Array<number>(128).fill(0); let sum = 0, count = 0;
+  for (const f of frames) {
+    const occurrences = new Uint32Array(65536), step = (f.maximum - f.minimum) / 65534;
+    for (let i = 0; i < f.values.length; i++) occurrences[f.values[i]]++;
+    for (let q = 1; q < 65536; q++) { const n = occurrences[q]; if (!n) continue; const value = f.minimum + (q - 1) * step; counts[Math.min(127, Math.floor((value - minimum) / span * 128))] += n; sum += value * n; count += n; }
+  }
+  return { minimum, maximum, counts, mean: count ? sum / count : minimum };
+}
+
 // 16-bit steps map to grey through one table per frame; 0 marks no data.
-export function FieldFrameCanvas({ frame, limits, label, className, style }: { frame: FieldFrame; limits: [number, number]; label: string; className: string; style: CSSProperties }) {
+export function FieldFrameCanvas({ frame, limits, label, className, style }: { frame: Pick<FieldFrame, "width" | "minimum" | "maximum" | "values">; limits: [number, number]; label: string; className: string; style: CSSProperties }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [black, white] = limits;
   useLayoutEffect(() => {
@@ -91,14 +104,7 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
   // One histogram for the whole field, so it stays still while frames blink.
   const field=useMemo(()=>{
     if(!preview.total||preview.frames.length!==preview.total)return null;
-    const minimum=Math.min(...preview.frames.map(f=>f.minimum)),maximum=Math.max(...preview.frames.map(f=>f.maximum)),span=maximum-minimum;
-    const counts=new Array<number>(128).fill(0);let sum=0,count=0;
-    for(const f of preview.frames){
-      const occurrences=new Uint32Array(65536),step=(f.maximum-f.minimum)/65534;
-      for(let i=0;i<f.values.length;i++)occurrences[f.values[i]]++;
-      for(let q=1;q<65536;q++){const n=occurrences[q];if(!n)continue;const value=f.minimum+(q-1)*step;counts[Math.min(127,Math.floor((value-minimum)/span*128))]+=n;sum+=value*n;count+=n;}
-    }
-    return {minimum,maximum,counts,mean:sum/count};
+    return frameHistogram(preview.frames);
   },[preview.frames,preview.total]);
   const editLevels=(next:[number,number])=>{
     if(!next.every(Number.isFinite)||next[0]>=next[1]){setLevelError("Black must be lower than white.");return false;}
@@ -146,7 +152,7 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
     {tab==='results'&&<AsteroidEvidence finding={selected} preview={preview} onChange={onChangeFinding} onUndo={onUndoFinding} analyzing={analyzing} onRetry={onReanalyze?f=>onReanalyze(f,f.excluded_frames??[]):undefined} onFrame={index=>{goToFrame(index);setTab('review');}}/>}
     {tab==='sources'&&<AsteroidSources preview={preview}/>}
     <div className="observation-review" hidden={tab!=='review'}><div className="review-layout"><div className="review-images">
-    {frames.length < preview.total && <AsteroidProgress label="Loading frames" message={`${frames.length} / ${preview.total}`} completed={frames.length} total={preview.total} />}
+    {frames.length < preview.total && <AsteroidProgress compact label="Loading frames" completed={frames.length} total={preview.total} />}
     <div className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={previousListed===undefined||!!decision} onClick={()=>previousListed!==undefined&&goToFrame(previousListed)}><ArrowLeft /></button><label>Frame <select value={index} disabled={!!decision} onChange={e=>goToFrame(Number(e.target.value))}>{excluded.includes(index)&&<option value={index} disabled>{index+1} · {reviewFrames[index]?.name} (excluded)</option>}{selectedFrames.map(i=><option key={i} value={i}>{i+1} · {reviewFrames[i].name}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={nextListed===undefined||!!decision} onClick={()=>nextListed!==undefined&&goToFrame(nextListed)}><ArrowRight /></button></div>
     <div className={`${styles.image} ${decision ? styles.marking : ""}`} onClick={event => { const bounds=event.currentTarget.getBoundingClientRect();mark(Math.max(0,Math.min(1,(event.clientX-bounds.left)/bounds.width)),Math.max(0,Math.min(1,(event.clientY-bounds.top)/bounds.height))); }} tabIndex={0} role="group" aria-label={decision ? "Mark the moving object. Arrow keys move the crosshair; Enter marks a position." : "Field images. Arrow keys browse frames; Space toggles the current frame."}>
       {preview.frames.map(item => <FieldFrameCanvas key={item.index} frame={item} limits={levels ?? item.auto_limits} label={`Field exposure ${item.index + 1}, ${item.date_utc} UTC`}
@@ -176,7 +182,7 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
     {currentSource?.startsWith('https://datalab.noirlab.edu/')&&<a className={styles.sourceLink} href={currentSource} target="_blank" rel="noreferrer">Source FITS · frame {index+1} ↗</a>}
     </div><div className={styles.reviewSide}><section className={styles.assessment} aria-label="Classification">
       <h2>{objects.length?"Another moving object?":"Moving object?"}</h2>
-      {checkState?.busy ? <AsteroidProgress label="Motion check" message={checkState.message} /> : <p className={styles.savedDecision} role="status">{preliminary?.state==='ready'?(suggestions.length?`${suggestions.length} motion suggestion${suggestions.length===1?'':'s'}`:objects.length?"No new motion suggested.":"No motion suggested. You can still mark an object."):checkState?.error||""}{!preliminary&&onCheck&&<button className="text-button" onClick={onCheck}>Check motion</button>}</p>}
+      {checkState?.busy ? <AsteroidProgress compact label="Motion check" message={checkState.message} /> : <p className={styles.savedDecision} role="status">{preliminary?.state==='ready'?(suggestions.length?`${suggestions.length} motion suggestion${suggestions.length===1?'':'s'}`:objects.length?"No new motion suggested.":"No motion suggested. You can still mark an object."):checkState?.error||""}{!preliminary&&onCheck&&<button className="text-button" onClick={onCheck}>Check motion</button>}</p>}
       {!decision&&!!suggestions.length&&<div className={styles.suggestionButtons}>{suggestions.map(t=><button className="text-button" key={t.id} onClick={()=>{onEngage?.();setDecision('keep');setKeyboardCursor(false);setMarks([t.marks[0],t.marks[t.marks.length-1]]);setFrame(Math.max(0,t.marks[0].index));setPlay(false);}}>Inspect suggestion {t.id}</button>)}</div>}
       {!decision&&!!predictions.length&&<div className={styles.predictions}><h3>Known asteroids predicted here</h3>{predictions.slice(0, 8).map(t => <div key={t.id}><span>{t.name}{t.magnitude != null ? ` · V ${t.magnitude.toFixed(1)}` : ""}{t.uncertainty_arcsec != null ? ` · ±${t.uncertainty_arcsec < 10 ? t.uncertainty_arcsec.toFixed(1) : Math.round(t.uncertainty_arcsec)}″` : ""}{t.worth_measuring ? " · orbit worth improving" : ""}</span><button className="text-button" disabled={!onFlag || frames.length !== preview.total || saving} onClick={() => engage("keep", t)}>Mark</button></div>)}</div>}
       {decision ? <><p className={styles.markHelp}>{marks.length < 2 ? `Click ${target ? target.name : "the object"} in ${marks.length ? "this second" : "the first"} frame.` : "Two positions marked."}</p>

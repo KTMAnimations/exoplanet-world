@@ -149,7 +149,10 @@ def prepare_images(observations, directory, checkpoint=lambda: None):
     for i, display in enumerate(pixels):
         scaled = np.nan_to_num(np.clip((display - lo) / (hi - lo), 0, 1), nan=0)
         Image.fromarray(np.uint8(np.flipud(scaled) * 255)).save(directory / f"frame-{i}.png")
-    result = {"state": "ready", "version": IMAGE_VERSION, "frames": provenance, "north_up": True, "center": [ra, dec],
+    from .steps import quantize
+    for record, display in zip(provenance, quantize(pixels, directory)):
+        record.update(display)
+    result = {"state": "ready", "version": IMAGE_VERSION, "frames": provenance, "north_up": True, "center": [ra, dec], "pixels": True,
               "stretch": {"low": float(lo), "high": float(hi)}, "source": SOURCE_URL}
     atomic_json(directory / "images.json", result)
     return result

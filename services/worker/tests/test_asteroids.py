@@ -108,7 +108,7 @@ def test_owner_scoping_private_frames_exports_reviews_and_strict_requests(tmp_pa
     prefix=f'/asteroids/{owner}/jobs/{job}'
     assert client.get(prefix).status_code == 401
     assert client.get(prefix,headers=headers).headers['cache-control']=='private, no-store'
-    for suffix in ['', '/export', '/tracks/'+ 'a'*20+'/frames/0']:
+    for suffix in ['', '/export', '/tracks/'+ 'a'*20+'/frames/0', '/tracks/'+ 'a'*20+'/frames/0/pixels']:
         assert client.get(f'/asteroids/{stranger}/jobs/{job}'+suffix,headers=headers).status_code==404
     review=prefix+'/tracks/'+'a'*20+'/review'
     assert client.post(review,json={'decision':'keep','owner':stranger},headers=headers).status_code==422

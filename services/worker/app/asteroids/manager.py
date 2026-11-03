@@ -244,9 +244,10 @@ class AsteroidManager:
                 raise ArchiveError("Candidate not found or sequence is not ready")
             path = self.directory(owner, job)
             existing = read_json(path / track / "images.json", {})
-            if existing.get("state") in {"ready", "queued", "loading"}:
+            # A sequence rendered before display pixels were kept is rendered again, so the viewer gets its histogram.
+            if existing.get("state") in {"queued", "loading"} or (existing.get("state") == "ready" and existing.get("pixels")):
                 return existing
-            state = {"state": "queued", "message": "Waiting to retrieve original exposures"}
+            state = {"state": "queued", "message": "Waiting to retrieve original exposures", **({"previous": existing} if existing.get("state") == "ready" else {})}
             atomic_json(path / track / "images.json", state)
             return state
 
@@ -604,9 +605,10 @@ class AsteroidManager:
 
     def _images(self, state_path):
         path, track_id = state_path.parent.parent, state_path.parent.name
+        previous = (read_json(state_path) or {}).get("previous")  # An earlier render without display pixels, kept if this one fails.
         try:
             self.checkpoint(path)
-            atomic_json(state_path, {"state": "loading", "message": "Checking and aligning original exposures"})
+            atomic_json(state_path, {"state": "loading", "message": "Checking and aligning original exposures", **({"previous": previous} if previous else {})})
             track = next(t for t in read_json(path / "result.json")["tracks"] if t["id"] == track_id)
             if read_json(path / "job.json").get('rubin'):
                 from .rubin_search import images as rubin_images
@@ -614,9 +616,10 @@ class AsteroidManager:
             else:
                 prepare_images(track["observations"], state_path.parent, lambda: self.checkpoint(path))
         except Cancelled:
-            atomic_json(state_path, {"state": "queued" if self.stopping.is_set() else "unavailable", "version": IMAGE_VERSION, "message": "Image retrieval interrupted"})
+            if self.stopping.is_set(): atomic_json(state_path, {"state": "queued", "message": "Image retrieval interrupted", **({"previous": previous} if previous else {})})
+            else: atomic_json(state_path, previous or {"state": "unavailable", "version": IMAGE_VERSION, "message": "Image retrieval interrupted"})
         except Exception as exc:
-            atomic_json(state_path, {"state": "unavailable", "version": IMAGE_VERSION, "message": str(exc) if isinstance(exc, ArchiveError) else "Images could not be verified; retry image retrieval"})
+            atomic_json(state_path, previous or {"state": "unavailable", "version": IMAGE_VERSION, "message": str(exc) if isinstance(exc, ArchiveError) else "Images could not be verified; retry image retrieval"})
 
 
 def TimeUTC(mjd):

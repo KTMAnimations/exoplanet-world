@@ -88,3 +88,39 @@ def test_manager_runs_rubin_tiles_on_the_server_and_reports_missing_image_access
     m._images(m.directory(owner,record['id'])/track['id']/'images.json')
     state=read_json(m.directory(owner,record['id'])/track['id']/'images.json')
     assert state['state']=='unavailable' and 'read:image' in state['message']
+
+
+def test_rubin_images_keep_display_pixels_and_an_older_render_is_redone_once(tmp_path,monkeypatch):
+    import gzip,io
+    import numpy as np
+    from astropy.io import fits
+    from astropy.wcs import WCS
+    m,owner,job,path=setup(tmp_path)
+    monkeypatch.setenv('RSP_TOKEN','t');monkeypatch.setenv('EXOPLANET_WORLD_RUBIN_ACCOUNTS',owner)
+    monkeypatch.setattr(rubin,'fields',lambda directory:[field()])
+    record=m.create(owner,rubin=True)
+    monkeypatch.setattr(rubin,'query',lambda adql,maxrec=0:rows() if 'DiaSource' in adql else [])
+    monkeypatch.setattr(rubin,'cone',lambda ra,dec,mjd,directory:([],{'sha256':'x'}))
+    m._run(m.directory(owner,record['id']))
+    track=m.get(owner,record['id'])['result']['tracks'][0]
+    assert track['station']=='X05'
+    def cutout(exposure,detector,ra,dec,size):
+        w=WCS(naxis=2);w.wcs.crpix=[200,200];w.wcs.crval=[ra,dec];w.wcs.cdelt=[-.2/3600,.2/3600];w.wcs.ctype=['RA---TAN','DEC--TAN']
+        data=np.random.default_rng(int(exposure)).normal(100.,5.,(400,400));data[195:205,195:205]=3000.
+        stream=io.BytesIO();fits.PrimaryHDU(data,w.to_header()).writeto(stream);return stream.getvalue()
+    monkeypatch.setattr(rubin,'_cutout',cutout)
+    assert m.images(owner,record['id'],track['id'])['state']=='queued'
+    directory=m.directory(owner,record['id'])/track['id']
+    m._images(directory/'images.json')
+    state=read_json(directory/'images.json')
+    assert state['state']=='ready' and state['pixels'] and len(state['frames'])==len(track['observations'])
+    frame=state['frames'][0]
+    assert frame['minimum']<frame['auto_limits'][0]<frame['auto_limits'][1]<=frame['maximum']
+    values=np.frombuffer(gzip.decompress((directory/'frame-0.u16.gz').read_bytes()),dtype='<u2')
+    assert values.shape==(320*320,) and values.max()==65535 and (values==0).sum()==0
+    assert m.images(owner,record['id'],track['id'])['state']=='ready'  # A render with pixels is not repeated.
+    atomic_json(directory/'images.json',{k:v for k,v in state.items() if k!='pixels'})
+    assert m.images(owner,record['id'],track['id'])['state']=='queued'  # An older render is redone...
+    monkeypatch.setattr(rubin,'_cutout',lambda *a:(_ for _ in ()).throw(ArchiveError('cutouts down')))
+    m._images(directory/'images.json')
+    assert read_json(directory/'images.json')['state']=='ready'  # ...and kept when the new one fails.

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -8,7 +8,8 @@ import { ArrowLeft, ArrowRight, Check, Download, LoaderCircle, Pause, Play, Refr
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { asteroidObjectHref, asteroidRunHref, BLINK_SPEEDS, type AsteroidCatalog, type AsteroidRunView, type AsteroidDecision, type AsteroidJob, type AsteroidTrack, type AsteroidReview, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary, type AsteroidTarget } from "@/lib/asteroids";
 import { AsteroidPixels, type PixelState, type FieldPreview } from "@/lib/asteroid-pixels";
-import { AsteroidFieldPreview } from "./asteroid-field-preview";
+import { AsteroidFieldPreview, FieldFrameCanvas, frameHistogram } from "./asteroid-field-preview";
+import { FitsContrast } from "./fits-frame-viewer";
 import { AsteroidObjects, AsteroidObjectPage } from "./asteroid-objects";
 import { AsteroidReports } from "./asteroid-reports";
 import { AsteroidZtf } from "./asteroid-ztf";
@@ -311,18 +312,17 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   };
   return <div className={styles.workspace}>
     <nav className={`record-tabs ${styles.views}`} aria-label="Asteroid views">{([["search", "Search", "/asteroids"], ["objects", "Objects", "/asteroids/objects"], ["runs", "Runs", "/asteroids/runs"], ["reports", "Reports", "/asteroids/reports"]] as const).map(([key, label, href]) => <Link key={key} href={href} aria-current={section === key ? "page" : undefined}>{label}</Link>)}</nav>
-    {findingState.busy && <AsteroidProgress label="Object analysis" message={findingState.message} action={<button className="text-button" onClick={()=>{pendingFindings.current=[];findingQueue.current?.stop();}}>Pause</button>} />}
+    {findingState.busy && <AsteroidProgress compact label="Object analysis" message={findingState.message} action={<button className="text-button" onClick={()=>{pendingFindings.current=[];findingQueue.current?.stop();}}>Pause</button>} />}
     {findingState.error && <p className={styles.error} role="alert">{findingState.error} Your flag is saved under Objects.</p>}
     {orbits.filter(item => ["queued", "loading", "computing"].includes(item.phase)).map(item =>
-      <AsteroidProgress key={item.key} label={`Orbit · ${item.label}`} message={item.phase === "queued" ? "Waiting for this device…" : item.phase === "loading" ? "Loading tools…" : "Fitting orbit…"} />)}
+      <AsteroidProgress compact key={item.key} label={`Orbit · ${item.label}`} message={item.phase === "queued" ? "Waiting for this device…" : item.phase === "loading" ? "Loading tools…" : "Fitting orbit…"} />)}
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button></p>}
     {section === "search" && <>
       {!error && !pixelState.error && !pixelState.busy && (!loaded || (selected && !readyJob)) && <AsteroidProgress label="Loading" />}
       {pixelState.busy && !shownPreview && <AsteroidProgress label="Loading frames" message={pixelState.message} />}
-      {readyJob && readyJob.execution !== "browser" && readyJob.state !== "ready" && !pixelState.busy && <div className={hasCandidates ? styles.searchProgress : styles.wait} role="status">
-        {["queued", "running"].includes(readyJob.state) && <LoaderCircle className="spin" size={22} />}<p>{readyJob.message}</p>
-        {["failed", "cancelled"].includes(readyJob.state) ? <button className="secondary-button" disabled={busy} onClick={() => void action("retry")}><RefreshCw size={15} /> Retry</button> : <button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>}
-      </div>}
+      {readyJob && readyJob.execution !== "browser" && readyJob.state !== "ready" && !pixelState.busy && (["queued", "running"].includes(readyJob.state)
+        ? <AsteroidProgress compact={hasCandidates} label={readyJob.message} action={<button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>} />
+        : <div className={styles.wait} role="status"><p>{readyJob.message}</p><button className="secondary-button" disabled={busy} onClick={() => void action("retry")}><RefreshCw size={15} /> Retry</button></div>)}
       {readyJob && !pixelState.busy && !shownPreview && !reviewing && measurer !== undefined && (measurer === null ? <MeasurerName measurer={null} reason="Set your name before loading fields." onSaved={setMeasurer} /> : <div className={styles.tasks}>
         {surveyJob && <section className={styles.task} aria-label="Blink a field">
           <h2>Blink a field</h2>
@@ -415,7 +415,7 @@ function Review({ job, running, initialTrack, onRefresh, onReviewed, onMore }: {
     <div className={styles.reviewHeading}><span className={styles.catalog}>{job.rubin ? "Rubin · unlinked tracks · unconfirmed" : current?.shared_review?.role === "independent" ? "Independent review · unconfirmed" : "Unmatched candidates · unconfirmed"}</span>
       <div className={styles.navigation}><button className="secondary-button" aria-label="Previous object" disabled={saving || !index} onClick={() => setIndex(i => i - 1)}><ArrowLeft size={16} /></button><span>{tracks.length ? Math.min(index + 1, tracks.length) : 0} / {tracks.length}</span><button className="secondary-button" aria-label="Next object" disabled={saving || index >= tracks.length - 1} onClick={() => setIndex(i => i + 1)}><ArrowRight size={16} /></button></div>
     </div>
-    {current ? <Track key={current.id} track={{ ...current, review: reviews[current.id] ?? current.review }} jobId={job.id} onRefresh={onRefresh} onSaved={saved} onSaving={setSaving} /> : <div className={styles.empty} role="status"><p>{running || ["queued", "running"].includes(job.state) ? "Searching for the next candidate…" : "Review complete."}</p>{!running && job.state === "ready" && <button className="primary-button" onClick={onMore}>Search more fields <ArrowRight size={15} /></button>}</div>}
+    {current ? <Track key={current.id} track={{ ...current, review: reviews[current.id] ?? current.review }} jobId={job.id} onRefresh={onRefresh} onSaved={saved} onSaving={setSaving} /> : (running || ["queued", "running"].includes(job.state) ? <AsteroidProgress compact label="Searching for the next candidate" /> : <div className={styles.empty} role="status"><p>Review complete.</p>{job.state === "ready" && <button className="primary-button" onClick={onMore}>Search more fields <ArrowRight size={15} /></button>}</div>)}
   </section>;
 }
 
@@ -478,19 +478,56 @@ function Track({ track, jobId, onRefresh, onSaved, onSaving }: { track: Asteroid
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [requested, setRequested] = useState(false);
   const [imageError, setImageError] = useState(false), [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Set<number>>(() => new Set());
+  // 16-bit display pixels drive a canvas with a histogram and levels; PNGs remain the fallback for a sequence rendered without them.
+  const [pixels, setPixels] = useState<Record<number, Uint16Array>>({}), [pixelError, setPixelError] = useState(false);
+  const [levels, setLevels] = useState<[number, number] | null>(null), [levelError, setLevelError] = useState("");
+  const fetched = useRef(new Set<number>());
   const reduceMotion = useSyncExternalStore(subscribeMotion, reducedMotion, () => true);
   const count = track.observations.length;
   const prefix = `jobs/${jobId}/tracks/${track.id}`;
   const imagesReady = track.images.state === "ready" && count > 1 && track.images.frames?.length === count;
-  const canPlay = imagesReady && !imageError && loaded.size === count;
+  const usePixels = imagesReady && !!track.images.pixels && !pixelError && track.images.frames!.every(f => f.minimum != null && f.maximum != null && f.auto_limits);
+  const pixelFrames = useMemo(() => usePixels ? track.images.frames!.map((f, i) => pixels[i] && pixels[i].length === f.width * f.width
+    ? { width: f.width, minimum: f.minimum!, maximum: f.maximum!, auto_limits: f.auto_limits!, values: pixels[i] } : null) : [], [usePixels, track.images.frames, pixels]);
+  const pixelsReady = usePixels && pixelFrames.length === count && pixelFrames.every(Boolean);
+  const histogram = useMemo(() => pixelsReady ? frameHistogram(pixelFrames.flatMap(f => f ? [f] : [])) : null, [pixelsReady, pixelFrames]);
+  const canPlay = imagesReady && !imageError && (usePixels ? pixelsReady : loaded.size === count);
+  const widths = track.images.frames?.map(f => f.width).join(",") ?? "";
   const playing = canPlay && (playback === "play" || (playback === "auto" && !reduceMotion));
   const loadImages = useCallback(async () => {
-    setRequested(true); setError(""); setImageError(false); setLoaded(new Set()); setAttempt(a => a + 1);
+    setRequested(true); setError(""); setImageError(false); setLoaded(new Set()); setPixels({}); setPixelError(false); fetched.current = new Set(); setAttempt(a => a + 1);
     try { await api(`${prefix}/images`, "POST"); await onRefresh(); }
     catch (error) { setError(apiErrorMessage(error, "Could not retrieve the images")); setRequested(false); }
   }, [prefix, onRefresh]);
   const once = useRef(false);
-  useEffect(() => { if (!once.current && track.images.state === "not_loaded") { once.current = true; void loadImages(); } }, [track.images.state, loadImages]);
+  // A sequence rendered before display pixels were kept is rendered again, once, so the viewer gets its histogram.
+  useEffect(() => { if (!once.current && (track.images.state === "not_loaded" || (track.images.state === "ready" && !track.images.pixels))) { once.current = true; void loadImages(); } }, [track.images.state, track.images.pixels, loadImages]);
+  useEffect(() => {
+    if (!usePixels) return;
+    const controller = new AbortController(); let next = 0;
+    const load = async (i: number) => {
+      const response = await fetch(`/api/asteroids/${prefix}/frames/${i}/pixels`, { signal: controller.signal, cache: "no-store" });
+      if (!response.ok) await readApiResponse(response, "Could not load frame pixels");
+      if (!response.body) throw new Error("Could not load frame pixels");
+      const values = new Uint16Array(await new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()), width = Number(widths.split(",")[i]);
+      if (values.length !== width * width) throw new Error("Incomplete frame pixels");
+      return values;
+    };
+    void Promise.all(Array.from({ length: 3 }, async () => {
+      while (next < count && !controller.signal.aborted) {
+        const i = next++;
+        if (fetched.current.has(i)) continue;
+        const values = await load(i);
+        if (controller.signal.aborted) return;
+        fetched.current.add(i); setPixels(previous => ({ ...previous, [i]: values }));
+      }
+    })).catch(() => { if (!controller.signal.aborted) setPixelError(true); });
+    return () => controller.abort();
+  }, [usePixels, count, prefix, widths, attempt]);
+  const editLevels = (next: [number, number]) => {
+    if (!next.every(Number.isFinite) || next[0] >= next[1]) { setLevelError("Black must be lower than white."); return false; }
+    setLevelError(""); setLevels(next); return true;
+  };
   useEffect(() => {
     if (!playing) return;
     const timer = window.setInterval(() => { if (!document.hidden) setFrame(f => (f + 1) % count); }, speed);
@@ -513,7 +550,8 @@ function Track({ track, jobId, onRefresh, onSaved, onSaving }: { track: Asteroid
       <div className={styles.viewer}>
         <div className={styles.image} tabIndex={0} role="group" aria-label="Exposure viewer. Space to play or pause; left and right arrows change frames." onKeyDown={event => { if (!canPlay || event.target !== event.currentTarget) return; if (event.key === " ") { event.preventDefault(); toggle(); } if (event.key === "ArrowLeft") { event.preventDefault(); step(-1); } if (event.key === "ArrowRight") { event.preventDefault(); step(1); } }}>
           {/* Preload the complete sequence before blinking or allowing a review. */}
-          {track.images.frames!.map((item, i) => <Image unoptimized loading="eager" key={`${attempt}-${i}`} src={`/api/asteroids/${prefix}/frames/${i}`} alt={`DECam exposure ${i + 1}, ${timestamp(track.observations[i].date_utc)}`} width={item.width} height={item.width} className={`${styles.frame} ${inverted ? styles.inverted : ""}`} style={{ visibility: canPlay && frame === i ? "visible" : "hidden" }} onLoad={() => setLoaded(previous => new Set([...previous, i]))} onError={() => setImageError(true)} />)}
+          {usePixels ? pixelFrames.map((item, i) => item && <FieldFrameCanvas key={`${attempt}-${i}`} frame={item} limits={levels ?? item.auto_limits} label={`${track.station === "X05" ? "Rubin" : "DECam"} exposure ${i + 1}, ${timestamp(track.observations[i].date_utc)}`} className={`${styles.frame} ${inverted ? styles.inverted : ""}`} style={{ visibility: canPlay && frame === i ? "visible" : "hidden" }} />)
+            : track.images.frames!.map((item, i) => <Image unoptimized loading="eager" key={`${attempt}-${i}`} src={`/api/asteroids/${prefix}/frames/${i}`} alt={`${track.station === "X05" ? "Rubin" : "DECam"} exposure ${i + 1}, ${timestamp(track.observations[i].date_utc)}`} width={item.width} height={item.width} className={`${styles.frame} ${inverted ? styles.inverted : ""}`} style={{ visibility: canPlay && frame === i ? "visible" : "hidden" }} onLoad={() => setLoaded(previous => new Set([...previous, i]))} onError={() => setImageError(true)} />)}
           {!canPlay && <span className={styles.imageLoading} role="status"><LoaderCircle className="spin" size={18} /> Loading images…</span>}
           {canPlay && marker && shown && <span className={styles.marker} role="img" aria-label="Detected candidate position" style={{ left: `${shown.marker[0] / shown.width * 100}%`, top: `${shown.marker[1] / shown.width * 100}%` }} />}
           {canPlay && <span className={styles.orientation}>N ↑ &nbsp; E ←</span>}
@@ -522,6 +560,10 @@ function Track({ track, jobId, onRefresh, onSaved, onSaving }: { track: Asteroid
         <div className={styles.speed} aria-label="Blink speed">{BLINK_SPEEDS.map(([value,label])=><button className="text-button" key={value} aria-pressed={speed===value} onClick={()=>setSpeed(value)}>{label}</button>)}</div>
         <p className={styles.frameTime}>{timestamp(track.observations[frame].date_utc)}</p>
         <div className={styles.displayOptions}><label><input type="checkbox" checked={inverted} onChange={e => setInverted(e.target.checked)} /> Invert</label><label><input type="checkbox" checked={marker} onChange={e => setMarker(e.target.checked)} /> Position</label><span>{shown ? (shown.scale_arcsec_pixel * shown.width).toFixed(0) : "—"}″ across</span></div>
+        {histogram && <div className="fits-viewer"><FitsContrast minimum={histogram.minimum} maximum={histogram.maximum} counts={histogram.counts} mean={histogram.mean}
+          black={(levels ?? pixelFrames[frame]?.auto_limits ?? [histogram.minimum, histogram.maximum])[0]} white={(levels ?? pixelFrames[frame]?.auto_limits ?? [histogram.minimum, histogram.maximum])[1]}
+          inverted={inverted} disabled={!canPlay} onEdit={editLevels} error={levelError} />
+          {levels && <button className="text-button" onClick={() => { setLevels(null); setLevelError(""); }}>Auto levels</button>}</div>}
       </div>
       {canPlay && <aside className={styles.assessment}>
         <h2>Moving object?</h2>

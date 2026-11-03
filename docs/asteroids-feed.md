@@ -246,9 +246,10 @@ All account APIs are intercepted even when validating the production frontend.
 The production user's classifications are never changed by these tests.
 
 
-The run page separates Review, Frames, Results and Sources. Browser loading and
-analysis progress stay inline; asteroid work never registers a picture-in-picture
-activity. Frame counts reflect decoded previews. Measurement progress counts only
+The run page separates Review, Frames, Results and Sources. Loading, searching
+and analysis progress use the same progress card as reductions: the full card
+while nothing else is on the page, a compact one beside other content. Asteroid
+work never registers a picture-in-picture activity. Frame counts reflect decoded previews. Measurement progress counts only
 completed exposures; unknown-duration stages remain indeterminate.
 
 Results show the selected object's full measured positions, residual, motion rate,
@@ -309,6 +310,11 @@ and an Objects measurement links back to the tile's review. Rubin tracks are
 not run through the DECam adjacent-night search or the local orbit fit: the
 positions are Rubin catalog values from a different site, and the fit only
 carries the W84 observer position.
+
+Tile frames, like DECam candidate frames, are kept as 16-bit display steps
+beside the PNGs and drawn in the browser, so the review viewer has the same
+histogram and black/white cutoffs as a blinked field. A sequence rendered
+before this is rendered again once; if that fails, the earlier render stays.
 
 Readiness lists Rubin entries as "Rubin reports X05 itself" and keeps them out
 of batches. The Rubin data policy (RDO-013) treats the observatory's own

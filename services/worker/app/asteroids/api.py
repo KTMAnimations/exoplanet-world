@@ -344,17 +344,27 @@ def router(manager, authorize):
     def followup(owner: UUID, job: UUID, track: str, request: FollowupAction):
         return call(lambda: manager.followup_action(str(owner), str(job), track_id(track), request.action,stream=request.stream))
 
-    @api.get("/jobs/{job}/tracks/{track}/frames/{frame}")
-    def frame(owner: UUID, job: UUID, track: str, frame: int):
+    def rendered_frame(owner, job, track, frame, name):
         record = call(lambda: manager.get(str(owner), str(job)))
         track_id(track)
         candidate = next((t for t in (record.get("result") or {}).get("tracks", []) if t["id"] == track), None)
         if not candidate or candidate["images"].get("state") != "ready" or not 0 <= frame < len(candidate["images"]["frames"]):
             raise HTTPException(404, detail="Frame not found")
-        path = manager.directory(str(owner), str(job)) / track / f"frame-{frame}.png"
+        path = manager.directory(str(owner), str(job)) / track / name.format(frame)
         if not path.is_file() or path.is_symlink():
             raise HTTPException(404, detail="Frame not found")
+        return path
+
+    @api.get("/jobs/{job}/tracks/{track}/frames/{frame}")
+    def frame(owner: UUID, job: UUID, track: str, frame: int):
+        path = rendered_frame(owner, job, track, frame, "frame-{}.png")
         return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+    @api.get("/jobs/{job}/tracks/{track}/frames/{frame}/pixels")
+    def frame_pixels(owner: UUID, job: UUID, track: str, frame: int):
+        """Gzipped little-endian uint16 display steps, top row first, as field previews serve them."""
+        path = rendered_frame(owner, job, track, frame, "frame-{}.u16.gz")
+        return Response(path.read_bytes(), media_type="application/octet-stream", headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
     @api.get("/jobs/{job}/export")
     def export(owner: UUID, job: UUID):
