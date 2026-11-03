@@ -261,3 +261,9 @@ def assess(dip, index):
     if uncertain or not index.checked(dip['tic'], saved['star']):
         return {'status': 'incomplete', 'matches': uncertain, 'reason': 'Catalog checks incomplete'}
     return {'status': 'unmatched', 'matches': [], 'reason': 'No match in checked catalogs'}
+
+
+def unavailable(index):
+    """Expose failed required checks separately from work that is still running."""
+    return sorted({check['source'] for check in index.data.get('checks', [])
+                   if not check.get('optional') and check.get('status') != 'checked'})

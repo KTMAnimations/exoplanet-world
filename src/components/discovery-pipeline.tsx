@@ -48,22 +48,23 @@ export function DiscoveryPipeline({ history, initialTool }: { history: ReactNode
   const inbox = useMemo(() => discoveryInbox(data.survey, data.systems, data.binaries), [data]);
   const load = useCallback(async () => {
     const id = ++request.current;
-    const responses = await Promise.allSettled([
-      api<DiscoverySurvey>(`survey?view=pending&page=${page}`),
-      api<DipPage>(`hunt/dips?campaign=systems&review=open&novel=true&page=${page}`),
-      api<DipPage>(`hunt/dips?campaign=binaries&review=open&novel=true&page=${page}`),
-    ]);
+    const sources = [
+      ["survey", "Repeating signals", `survey?view=pending&page=${page}`],
+      ["systems", "Dips around known systems", `hunt/dips?campaign=systems&review=open&novel=true&page=${page}`],
+      ["binaries", "Dips around binary stars", `hunt/dips?campaign=binaries&review=open&novel=true&page=${page}`],
+    ] as const;
+    await Promise.allSettled(sources.map(async ([key, name, path]) => {
+      try {
+        const value = await api<DiscoverySurvey | DipPage>(path);
+        if (id !== request.current) return;
+        setData(previous => ({ ...previous, [key]: value }));
+        setErrors(previous => previous.filter(error => !error.startsWith(`${name}:`)));
+      } catch (reason) {
+        if (id !== request.current) return;
+        setErrors(previous => [...previous.filter(error => !error.startsWith(`${name}:`)), `${name}: ${errorText(reason)}`]);
+      }
+    }));
     if (id !== request.current) return;
-    const keys = ["survey", "systems", "binaries"] as const;
-    const names = ["Repeating signals", "Dips around known systems", "Dips around binary stars"];
-    setData(previous => {
-      const next = { ...previous };
-      responses.forEach((response, index) => {
-        if (response.status === "fulfilled") Object.assign(next, { [keys[index]]: response.value });
-      });
-      return next;
-    });
-    setErrors(responses.flatMap((response, index) => response.status === "rejected" ? [`${names[index]}: ${errorText(response.reason)}`] : []));
     setLoading(false);
   }, [page]);
   useEffect(() => {
@@ -122,6 +123,7 @@ export function DiscoveryPipeline({ history, initialTool }: { history: ReactNode
     ? (survey.pending_count ?? 0) + data.systems.total + data.binaries.total : null;
   const hasMore = survey?.has_more || data.systems?.has_more || data.binaries?.has_more;
   const catalogPending = (survey?.catalog_pending ?? 0) + (data.systems?.catalog_pending ?? 0) + (data.binaries?.catalog_pending ?? 0);
+  const unavailableCatalogs = [...new Set([data.survey, data.systems, data.binaries].flatMap(source => source?.catalog_unavailable ?? []))];
   const current = session[position];
   if (current) return <section className={flow.focus} aria-label="Review candidates">
     <header className={flow.focusHeading}><h2>Review candidate</h2><span>{position + 1} / {session.length}</span></header>
@@ -130,7 +132,7 @@ export function DiscoveryPipeline({ history, initialTool }: { history: ReactNode
   </section>;
   return <>
     <section id="discovery-search" className={flow.search} aria-labelledby="search-title">
-      <div><h2 id="search-title">{activity?.title ?? "Loading…"}</h2>
+      <div><h2 id="search-title">{activity?.title ?? (errors.some(error => error.startsWith("Repeating signals:")) ? "Search status unavailable" : "Loading…")}</h2>
         {activity?.detail && <p className={styles.caption}>{activity.detail}</p>}
         {(activity?.state === "waiting_for_storage" || survey?.wait_reason === "storage") && <p><Link href="/contact">Contact support</Link></p>}
         {activity?.pauseAfterCurrent && <p className={styles.caption}>Pausing after the current star.</p>}
@@ -138,16 +140,17 @@ export function DiscoveryPipeline({ history, initialTool }: { history: ReactNode
       </div>
       <div className={flow.searchActions}><button className="secondary-button" title="Controls the shared search for everyone" disabled={busy || !survey} onClick={() => void control()}>
         {busy ? <LoaderCircle size={15} className="spin" /> : enabled ? <Pause size={15} /> : <Play size={15} />}{enabled ? "Pause search" : "Start search"}</button>
-        <small>{survey ? `${survey.screened.toLocaleString()} searches` : "Loading…"}</small><small>Shared search</small>
+        <small>{survey ? `${survey.screened.toLocaleString()} searches` : errors.some(error => error.startsWith("Repeating signals:")) ? "Status unavailable" : "Loading…"}</small><small>Shared search</small>
       </div>
     </section>
     <section id="discovery-review" className={flow.section} aria-labelledby="review-title">
       <header className={flow.sectionHeading}><h2 id="review-title">Review{total != null && <span className={flow.badge}>{total.toLocaleString()}</span>}</h2>
-        <button className="primary-button" disabled={loading || !inbox.length} onClick={() => start(0)}><Play size={15} /> Review next</button></header>
+        <button className="primary-button" disabled={!inbox.length} onClick={() => start(0)}><Play size={15} /> Review next</button></header>
       {!!errors.length && <div className={styles.error} role="alert"><strong>Could not refresh candidates.</strong>{errors.map((error, index) => <p key={index}>{error}</p>)}<button className="text-button" onClick={() => void load()}>Retry</button></div>}
+      {!!unavailableCatalogs.length && <p className={styles.error} role="status">Catalog checks unavailable: {unavailableCatalogs.join(", ")}. Retrying automatically.</p>}
       {finished && <p className={flow.saved} role="status"><Check size={16} /> Decisions saved.</p>}
-      {loading ? <p className={styles.empty}><LoaderCircle size={18} className="spin" /> Loading…</p> : inbox.length ? <Inbox items={inbox} onStart={start} />
-        : <div className={flow.empty}><p>{errors.length ? "Candidates unavailable." : catalogPending ? "Catalog checks in progress." : page > 1 ? "No candidates on this page." : "No candidates to review."}</p></div>}
+      {inbox.length ? <Inbox items={inbox} onStart={start} /> : loading ? <p className={styles.empty}><LoaderCircle size={18} className="spin" /> Loading…</p>
+        : <div className={flow.empty}><p>{errors.length ? "Candidates unavailable." : catalogPending ? unavailableCatalogs.length ? "Candidates are waiting for catalog checks to recover." : "Catalog checks in progress." : page > 1 ? "No candidates on this page." : "No candidates to review."}</p></div>}
       {!!catalogPending && !!inbox.length && <p className={styles.caption}>Catalog checks pending for {catalogPending.toLocaleString()} signals.</p>}
       {(page > 1 || hasMore) && <div className={styles.pagination}><button className="secondary-button" disabled={page === 1} onClick={() => { setPage(value => value - 1); setData(empty); setLoading(true); }}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={!hasMore} onClick={() => { setPage(value => value + 1); setData(empty); setLoading(true); }}>Next candidates</button></div>}
       {!!survey?.counts.incomplete && <p className={styles.caption}>{survey.counts.incomplete.toLocaleString()} awaiting evidence.</p>}

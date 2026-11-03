@@ -45,7 +45,7 @@ export type InvestigationGroup = "ready" | "followup" | "active" | "known";
 /** "mine": started by this account; "automatic": picked by the server or other accounts from shared work. */
 export type InvestigationScope = "mine" | "automatic";
 export type Investigations = {
-  catalog_pending?: number;
+  catalog_unavailable?: string[]; catalog_pending?: number;
   items: Investigation[]; page: number; has_more: boolean; enabled: boolean; total?: number; counts?: Record<InvestigationGroup, number>;
   scopes?: Record<InvestigationScope, number>;
 };

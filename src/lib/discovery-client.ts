@@ -1,12 +1,12 @@
 import { apiErrorMessage, readApiResponse } from "./api-response.ts";
 
 /** Longest a read waits for Discover to come back before showing its error. */
-const RESTART_WAIT_MS = 20 * 60_000;
+const RESTART_WAIT_MS = 15_000;
 const RESTART_TEXT = /restoring its search index|Discover is restarting/;
 let restart: Promise<void> | null = null;
 let restarting = false;
 
-const send = (path: string, method = "GET", data?: unknown) => fetch(`/api/discovery/${path}`, { method, cache: "no-store", signal: AbortSignal.timeout(35_000), headers: data ? { "Content-Type": "application/json" } : undefined, body: data ? JSON.stringify(data) : undefined });
+const send = (path: string, method = "GET", data?: unknown, timeout = 35_000) => fetch(`/api/discovery/${path}`, { method, cache: "no-store", signal: AbortSignal.timeout(timeout), headers: data ? { "Content-Type": "application/json" } : undefined, body: data ? JSON.stringify(data) : undefined });
 // The worker answers 503 with Retry-After while it restarts or its ledger is briefly busy.
 const retryable = (response: Response) => response.status === 503 && response.headers.has("Retry-After");
 const delay = (response: Response) => Math.min(30, Math.max(2, Number(response.headers.get("Retry-After")) || 5)) * 1000;
@@ -20,7 +20,9 @@ function waitForDiscovery(path: string, response: Response) {
       while (Date.now() < deadline) {
         if (!restarting && retryable(response) && RESTART_TEXT.test(await response.clone().text().catch(() => ""))) announce(true);
         await new Promise(resolve => setTimeout(resolve, delay(response)));
-        try { response = await send(path); } catch { continue; }
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) return;
+        try { response = await send(path, "GET", undefined, remaining); } catch { continue; }
         // The front server answers 502 while the web service itself restarts.
         if (!retryable(response) && response.status !== 502) return;
       }

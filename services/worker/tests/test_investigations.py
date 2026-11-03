@@ -319,7 +319,9 @@ class InvestigationTests(unittest.TestCase):
         survey.control(self.manager, self.a, 'start'); inv.maintain(self.manager)
         job_id = inv.read(self.a, record['id'])['job_id']
         before = survey.read(self.a)
-        state = self.client.get(f'/discovery/{self.a}/survey').json()
+        with patch.object(self.manager, 'assessment', wraps=self.manager.assessment) as assessment:
+            state = self.client.get(f'/discovery/{self.a}/survey').json()
+        self.assertEqual(assessment.call_count, 2, 'Only the active investigation and its parent assessment are read')
         self.assertEqual(state['active_search']['operation'], 'investigate')
         self.assertEqual(state['active_search']['investigation_id'], record['id'])
         self.assertEqual(state['active_job'], job_id)

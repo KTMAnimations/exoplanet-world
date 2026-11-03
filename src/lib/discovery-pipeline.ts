@@ -1,7 +1,7 @@
 import { discoveryGroup, type DiscoverySurvey, type SurveyEntry, type SurveySignal } from "./discovery.ts";
 import { newDiscoveryDip, type HuntDip } from "./hunt.ts";
 
-export type DipPage = { items: HuntDip[]; has_more: boolean; total: number; catalog_pending?: number };
+export type DipPage = { items: HuntDip[]; has_more: boolean; total: number; catalog_unavailable?: string[]; catalog_pending?: number };
 export type ReviewItem = { kind: "survey"; entry: SurveyEntry; signal: SurveySignal; investigation?: string; key: string }
   | { kind: "dip"; dip: HuntDip; key: string };
 

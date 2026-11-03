@@ -208,12 +208,12 @@ class DiscoveryManager:
         if self._supervisor_lock and not (self._maintenance and self._maintenance.is_alive()):
             self._supervisor_lock.close(); self._supervisor_lock=None
 
-    def list(self, owner, include_shared=True, limit=None):
+    def list(self, owner, include_shared=True, limit=None, *, state=None, operation=None):
         owner = identifier(owner)
         with self.lock:
-            rows = ledger.jobs(owner=owner,limit=limit,newest=True)
+            rows = ledger.jobs(owner=owner,limit=limit,newest=True,state=state,operation=operation)
             if include_shared and owner != SHARED_OWNER:
-                rows.extend(ledger.jobs(shared=True,limit=limit,newest=True))
+                rows.extend(ledger.jobs(shared=True,limit=limit,newest=True,state=state,operation=operation))
             result = []
             for row in sorted(rows, key=lambda row: row['created'], reverse=True)[:limit]:
                 job = row['data']

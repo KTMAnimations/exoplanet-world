@@ -294,7 +294,7 @@ def listing(manager, owner, page=1, group=None, scope=None, novel=False):
     rows = [r for r in visible(owner) if not removal_path(owner, r['id']).exists()]
     catalog_pending = 0
     if novel:
-        from .reported_signals import catalog_index, snapshot
+        from .reported_signals import catalog_index, snapshot, unavailable
         index = catalog_index(snapshot())
         catalog_pending = sum(not index.checked(row['tic']) for row in rows)
         rows = [row for row in rows if row['state'] != 'reported'
@@ -320,7 +320,7 @@ def listing(manager, owner, page=1, group=None, scope=None, novel=False):
                        **({'science_state': row.get('science_state') or _science_state(manager, owner, row)} if row['state'] in {'ready', 'needs_followup', 'reported'} else {})}
                       for row in rows[start:start + 20]],
             'page': page, 'has_more': start + 20 < len(rows), 'enabled': enabled(), 'counts': counts, 'total': total,
-            'scopes': scopes, **({'catalog_pending': catalog_pending} if novel else {})}
+            'scopes': scopes, **({'catalog_pending': catalog_pending, 'catalog_unavailable': unavailable(index)} if novel else {})}
 
 
 def source_result(manager, owner, job_id, tic):

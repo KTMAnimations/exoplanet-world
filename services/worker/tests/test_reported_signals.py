@@ -70,6 +70,14 @@ class ReportedSignalsTests(unittest.TestCase):
         self.assertEqual(reports.assess(dip, self.index([ref], complete=False))['status'], 'known')
         self.assertEqual(reports.assess({**dip, 'flags': ['known-period']}, self.index(complete=False))['status'], 'known')
 
+    def test_failed_required_catalogs_are_reported_without_claiming_complete_coverage(self):
+        index = reports.CatalogIndex({'rows': [], 'complete': False, 'checks': [
+            {'source': 'TOI', 'status': 'checked'},
+            {'source': 'TESS eclipsing binaries', 'status': 'unavailable'},
+            {'source': 'Published candidates', 'status': 'unavailable', 'optional': True}]})
+        self.assertEqual(reports.unavailable(index), ['TESS eclipsing binaries'])
+        self.assertFalse(index.checked('123'))
+
     def test_missing_epoch_is_an_unfinished_association_not_a_new_signal(self):
         dip = self.dip(period_days=10.)
         self.save(dip)

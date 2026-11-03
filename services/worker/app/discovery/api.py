@@ -226,8 +226,8 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
             if state.get('active_search', {}).get('state') not in {'queued', 'running', 'paused'}:
                 # Investigations share the worker, but never replace the survey's
                 # persistent search cursor or become a newly screened star.
-                investigation = next((job for job in manager.list(owner)
-                                      if job.get('operation') == 'investigate' and job['state'] in {'queued', 'running', 'paused'}), None)
+                investigation = next(iter(manager.list(owner, limit=1,
+                    state=('queued', 'running', 'paused'), operation='investigate')), None)
                 if investigation:
                     state.update(active_job=investigation['id'], active_search=investigation)
             state["activity"] = activity(manager, state)

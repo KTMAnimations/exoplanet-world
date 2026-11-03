@@ -103,3 +103,17 @@ test("the reviewed signal stays in the address and leaves with the review", asyn
   assert.equal(reviewParam(), null);
   assert.equal(window.location.href, "https://exoplanet.world/discover?tess=survey");
 });
+
+
+test("a persistently busy service stops hiding its error after a short retry window", async t => {
+  const timer = globalThis.setTimeout, now = Date.now;
+  let elapsed = 0;
+  Date.now = () => elapsed;
+  globalThis.setTimeout = (callback, ms) => { elapsed += ms; return timer(callback, 0); };
+  t.after(() => { globalThis.setTimeout = timer; Date.now = now; });
+  const { module, calls, events } = await client(Array.from({ length: 10 }, () => restoring));
+  await assert.rejects(module.discoveryApi("survey"), /restoring its search index/);
+  assert.ok(elapsed <= 15_000, `Retry window was ${elapsed} ms`);
+  assert.ok(calls.length <= 5);
+  assert.deepEqual(events, [true, false]);
+});

@@ -123,7 +123,7 @@ export function InvestigationLibrary({ id, embedded = false }: { id?: string; em
         : <p className={styles.empty}>{error ? "Report unavailable." : <><LoaderCircle size={18} className="spin" /> Loading…</>}</p>
       : !data ? <p className={styles.empty}>{error ? "Results unavailable." : <><LoaderCircle size={18} className="spin" /> Loading…</>}</p>
       : <>
-        {!data.items.length && data.catalog_pending ? <p className={styles.empty}>Catalog checks in progress.</p> : <DiscoveryReports items={data.items} enabled={data.enabled} busy={busy} onRemove={item => { if (item.source_type === "catalog" && !item.shared) { setError(""); setDeleting(item); } else void remove(item.id); }} />}
+        {!data.items.length && data.catalog_pending ? <p className={styles.empty}>{data.catalog_unavailable?.length ? `Catalog checks unavailable: ${data.catalog_unavailable.join(", ")}. Retrying automatically.` : "Catalog checks in progress."}</p> : <DiscoveryReports items={data.items} enabled={data.enabled} busy={busy} onRemove={item => { if (item.source_type === "catalog" && !item.shared) { setError(""); setDeleting(item); } else void remove(item.id); }} />}
         {(page > 1 || data.has_more) && <div className={styles.pagination}><button className="secondary-button" disabled={busy || page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={busy || !data.has_more} onClick={() => setPage(p => p + 1)}>Next</button></div>}
         <Terms terms={TERMS} />
       </>}

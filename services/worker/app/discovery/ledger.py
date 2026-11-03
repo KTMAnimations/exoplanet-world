@@ -473,7 +473,7 @@ def entry_page(owner, page=1, view='all'):
             db.execute('INSERT OR REPLACE INTO summaries VALUES(?,?)',(str(owner),json.dumps(metrics)))
         where, extra = '', ()
         if view == 'pending':
-            from .reported_signals import catalog_index, snapshot
+            from .reported_signals import catalog_index, snapshot, unavailable
             index = catalog_index(snapshot())
             db.create_function('unreported', 2, lambda tic, period: bool(index.checked(tic) and not index.period_association(tic, period)))
             where = " WHERE EXISTS(SELECT 1 FROM assessed a WHERE a.path=visible.path AND a.grp='shortlist' AND a.disposition='unreviewed' AND unreported(a.tic,a.period))"
@@ -485,6 +485,7 @@ def entry_page(owner, page=1, view='all'):
             # Filter before pagination: kept signals never hide later unreviewed work.
             matching = db.execute(cte+'SELECT COUNT(*) FROM visible'+where,params).fetchone()[0]
             pending['pending_count'] = db.execute(cte+"SELECT COUNT(*) FROM assessed WHERE grp='shortlist' AND disposition='unreviewed' AND unreported(tic,period)",params).fetchone()[0]
+            pending['catalog_unavailable'] = unavailable(index)
             pending['catalog_pending'] = 0 if index.data.get('complete') else metrics['counts']['shortlist']
         paths = [Path(r[0]) for r in db.execute(cte + 'SELECT path FROM visible' + where + ' ORDER BY updated DESC,path LIMIT 30 OFFSET ?', params + extra + (max(0, page-1)*30,))]
         return {k:v for k,v in metrics.items() if k!='matching_by_view'} | {'matching':matching,'paths':paths} | pending

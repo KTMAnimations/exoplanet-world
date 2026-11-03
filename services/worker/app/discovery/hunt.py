@@ -709,19 +709,20 @@ def binary_text(binary):
 def catalogs():
     from .archive import cached_json, request_bytes
     from . import hunt_catalog
+    from .vizier_catalog import table_csv
     def fetch():
         toi = request_bytes(TAP, params={'query': TOI_QUERY, 'format': 'csv'}, max_bytes=32 * 1024**2, timeout=120)
         planets = request_bytes(TAP, params={'query': PLANET_QUERY, 'format': 'csv'}, max_bytes=32 * 1024**2, timeout=120)
-        binaries = request_bytes(VIZIER, params={'request': 'doQuery', 'lang': 'ADQL', 'format': 'csv', 'query': BINARY_QUERY},
-                                 max_bytes=16 * 1024**2, timeout=120)
+        binaries = table_csv(BINARY_QUERY, 'J/ApJS/258/16/tess-ebs',
+            ['TIC', 'Tmag', 'BJD0', 'Per', 'Morph', 'Wp-pf', 'Ws-pf', 'Phis-pf', 'Wp-2g', 'Ws-2g', 'Phis-2g'])
         return {**parse_catalogs(toi, planets, binaries), 'checked_at': time.time()}
     # An unavailable extension must not stop the established campaigns. Keep
     # its cache independent so a failed optional fetch is retried after an hour.
     import copy
     data = copy.deepcopy(cached_json('hunt-catalogs:' + VERSION, 86400, fetch))
     def additional():
-        content = request_bytes(VIZIER, params={'request': 'doQuery', 'lang': 'ADQL', 'format': 'csv',
-                                'query': hunt_catalog.QUERY, 'MAXREC': 20000}, max_bytes=16 * 1024**2, timeout=120)
+        content = table_csv(hunt_catalog.QUERY, hunt_catalog.TABLE,
+            ['TIC', 'Tmag', 'Per', 'T0-pri', 'Dur-pri', 'T0-sec', 'Phase', 'Dur-sec'])
         extension = {'binaries': {}, 'tmag': {}}
         evidence = {**hunt_catalog.extend(extension, content), 'query': hunt_catalog.QUERY}
         return {**extension, 'evidence': evidence, 'checked_at': time.time()}
@@ -1209,7 +1210,7 @@ def listing(owner, campaign='systems', review='open', hidden=False, after=None, 
                 if (review == 'open' and row[0] not in chosen) or (wanted and chosen.get(row[0], (None,))[0] == wanted)]
     pending = known = 0
     if novel:
-        from .reported_signals import assess, catalog_index, snapshot
+        from .reported_signals import assess, catalog_index, snapshot, unavailable
         index = catalog_index(snapshot())
         for item in selected:
             item['catalog_assessment'] = assess(item, index)
@@ -1218,7 +1219,8 @@ def listing(owner, campaign='systems', review='open', hidden=False, after=None, 
         selected = [item for item in selected if item['catalog_assessment']['status'] == 'unmatched']
     start = (number - 1) * PAGE_SIZE
     return {'items': selected[start:start + PAGE_SIZE], 'page': number, 'has_more': len(selected) > start + PAGE_SIZE,
-            'total': len(selected), 'catalog_pending': pending, 'previously_reported': known}
+            'total': len(selected), 'catalog_pending': pending, 'previously_reported': known,
+            **({'catalog_unavailable': unavailable(index)} if novel else {})}
 
 
 def saved_overview(star):
