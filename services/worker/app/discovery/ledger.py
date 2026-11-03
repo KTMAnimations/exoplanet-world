@@ -436,13 +436,13 @@ def transient_failure(before, limit):
     return Path(row[0]) if row else None
 
 
-def entry_page(owner, page=1, view='all'):
+def entry_page(owner, page=1, view='all', *, readonly=False):
     """SQL aggregate/filter before reading at most one page of evidence JSON."""
     # Reused legacy entries are hidden by deterministic evidence identity.
     with connection() as db:
         # The first materialized summary and subsequent entry/review deltas must
         # observe one state, otherwise a concurrent first poll can cache old counts.
-        db.execute('BEGIN IMMEDIATE')
+        db.execute('BEGIN' if readonly else 'BEGIN IMMEDIATE')
         db.create_function('reused', 1, lambda value: __import__('uuid').uuid5(__import__('uuid').UUID(SHARED_OWNER), str(value)).__str__())
         cte = '''WITH visible AS (
             SELECT e.* FROM entries e WHERE (e.shared=1 OR e.owner=?)
@@ -470,7 +470,8 @@ def entry_page(owner, page=1, view='all'):
                 matching[group] = db.execute(cte+'SELECT COUNT(DISTINCT path) FROM assessed WHERE grp=?',params+(group,)).fetchone()[0]
             matching['review'] = db.execute(cte+'SELECT COUNT(DISTINCT path) FROM assessed WHERE monitoring=1',params).fetchone()[0]
             metrics = dict(summary) | {'counts':counts,'monitoring_count':monitoring,'matching_by_view':matching}
-            db.execute('INSERT OR REPLACE INTO summaries VALUES(?,?)',(str(owner),json.dumps(metrics)))
+            if not readonly:
+                db.execute('INSERT OR REPLACE INTO summaries VALUES(?,?)',(str(owner),json.dumps(metrics)))
         where, extra = '', ()
         if view == 'pending':
             from .reported_signals import catalog_index, snapshot, unavailable

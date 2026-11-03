@@ -29,6 +29,13 @@ class DiscoveryPipelineTests(unittest.TestCase):
     def decide(self, job, disposition):
         atomic_json(root() / 'surveys' / self.owner / 'reviews' / f'{job}.json', {'123:1': {'disposition': disposition}})
 
+    def test_status_reads_during_a_concurrent_progress_write(self):
+        self.entry()
+        with ledger.connection() as writer:
+            writer.execute('BEGIN IMMEDIATE')
+            writer.execute("INSERT OR REPLACE INTO meta VALUES('read-test','pending')")
+            self.assertEqual(survey.status(self.owner, view='pending')['pending_count'], 1)
+
     def test_saved_decisions_leave_pending_but_preserve_evidence_and_other_accounts(self):
         job, path = self.entry()
         original = path.read_bytes()

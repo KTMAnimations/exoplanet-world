@@ -208,7 +208,7 @@ def entries(owner):
 
 def status(owner, page=1, view="all"):
     state = read(owner)
-    summary = ledger.entry_page(owner, page, view)
+    summary = ledger.entry_page(owner, page, view, readonly=True)
     rows = [read_entry(path, owner) for path in summary.pop('paths')]
     if view == 'pending':
         from .reported_signals import catalog_index, snapshot
