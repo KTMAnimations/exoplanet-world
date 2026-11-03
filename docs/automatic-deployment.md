@@ -236,3 +236,44 @@ retention. GitHub frontend artifacts expire after three days. pip/uv installatio
 caches are disabled. Deployments refuse to start below 1 GiB free space. Unsubmitted
 observations and saved scientific results are not auto-expired; FITS inputs of
 confirmed submitted observations expire under the worker retention policy. Inspect disk with `df -h /`.
+
+## Zero-downtime web restarts
+
+Every release restarts `exoplanet-world-web`, and until 3 November 2026 the
+port was closed for the few seconds between the old process exiting and the
+new one listening, which Cloudflare showed as a 502. The fix is systemd socket
+activation. `scripts/package-native-web.mjs` prepends `scripts/socket-prelude.cjs`
+to the standalone `server.js`: when systemd passes a listening socket
+(`LISTEN_FDS`, `LISTEN_PID`), the server accepts on file descriptor 3 instead
+of binding `PORT`; without those variables it behaves as before, so the same
+package runs with or without the socket unit. `scripts/test-socket-prelude.mjs`
+covers both paths.
+
+The operator installs the socket once (root-owned, outside the release path):
+
+```ini
+# /etc/systemd/system/exoplanet-world-web.socket
+[Socket]
+ListenStream=127.0.0.1:3000
+Backlog=1024
+NoDelay=true
+[Install]
+WantedBy=sockets.target
+
+# /etc/systemd/system/exoplanet-world-web.service.d/socket.conf
+[Unit]
+Requires=exoplanet-world-web.socket
+After=exoplanet-world-web.socket
+```
+
+Switching on needs one last stop, because the running server owns the port:
+`systemctl daemon-reload && systemctl stop exoplanet-world-web && systemctl
+enable --now exoplanet-world-web.socket && systemctl start exoplanet-world-web`.
+From then on the receiver's `systemctl restart exoplanet-world-web` leaves the
+socket open: connections queue in the kernel backlog during the restart and are
+served by the new process, so a release costs a pause of a few seconds instead
+of refused connections. Only releases that carry the prelude may run under the
+socket; an older `server.js` would try to bind port 3000, fail with
+`EADDRINUSE`, and the service would not start. The worker on port 8001 is not
+socket-activated: the web layer's calls to it fail for a few seconds while it
+restarts, which the UI reports per request rather than as a dead site.
