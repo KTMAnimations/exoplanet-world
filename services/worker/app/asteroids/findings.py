@@ -44,7 +44,9 @@ def pending_rechecks(manager,limit=3):
             # Saved evidence the current rules decide without new lookups.
             return (check,) if identification.resolve({**track,'catalog_status':'ambiguous'})['catalog_status']!='ambiguous' else None
         if check.get('state')=='skipped' or check.get('retry_after',0)>time.time():return None
-        return ('fetch',) if identification.resolve(track)['catalog_status']=='ambiguous' else None
+        if identification.resolve(track)['catalog_status']=='ambiguous':return ('fetch',)
+        # A label saved under older rules that the current rules settle without JPL.
+        return ({},) if track.get('catalog_status')=='ambiguous' else None
     items=[]
     for file in sorted(manager.root.glob('*/*/device/*/findings/*.json')):
         flag=read_json(file) or {};track=(flag.get('result') or {}).get('track')
@@ -67,17 +69,17 @@ def apply_recheck(manager,item,evidence):
         if not item['flag']:
             entry=next((t for t in aggregate.get('tracks',[]) if t['id']==track_id and not t.get('human_flag')),None)
             if not entry:return
-            entry.update(identification.resolve({**entry,'catalog_status':'ambiguous','jpl_check':evidence}))
+            entry.update(identification.resolve({**entry,'catalog_status':'ambiguous',**({'jpl_check':evidence} if evidence else {})}))
             atomic_json(path/'result.json',aggregate)
             count=sum(t['catalog_status']=='unmatched' for t in aggregate['tracks'])
             message=read_json(path/'job.json',{}).get('message','')
-            if re.match(r'\d+ unlinked tracks to confirm',message):
-                manager._update(path,message=re.sub(r'^\d+',str(count),message))
+            if re.match(r'\d+ unlinked tracks? to confirm',message):
+                manager._update(path,message=re.sub(r'^\d+ unlinked tracks? to confirm',f"{count} unlinked track{'' if count==1 else 's'} to confirm",message))
             return
         packet_id,identity=item['packet'],item['flag']
         flag=get(path,packet_id,identity);track=(flag.get('result') or {}).get('track')
         if not track or track['id']!=track_id or flag['decision'] not in {'keep','unsure'}:return
-        track=identification.resolve({**track,'catalog_status':'ambiguous','jpl_check':evidence})
+        track=identification.resolve({**track,'catalog_status':'ambiguous',**({'jpl_check':evidence} if evidence else {})})
         flag={**flag,'result':{**flag['result'],'track':track}}
         atomic_json(directory(path,packet_id)/f'{identity}.json',flag)
         entry=next((t for t in aggregate.get('tracks',[]) if t['id']==track_id and t.get('human_flag')==identity),None)

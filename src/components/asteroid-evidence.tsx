@@ -8,6 +8,9 @@ import styles from "./asteroids.module.css";
 const number = (value: number | undefined, digits = 2) => Number.isFinite(value) ? value!.toFixed(digits) : "—";
 const external = { target: "_blank", rel: "noreferrer" };
 const catalogResult = { match: "Match", target: "Measured prediction · provisional", close: "Close, not unique", uncertain: "Orbit too uncertain to test", distant: "Too far" };
+// JPL's current orbit, when checked, settles what SkyBoT's catalog orbit could not.
+const jplResult = (jpl: { result: "match" | "ruled_out" | "lost" | "possible"; sigma3_arcsec: number; max_separation_arcsec?: number }) =>
+  jpl.result === "lost" ? "Lost orbit (JPL, 3σ over 1°)" : `${{ match: "Match on JPL's orbit", ruled_out: "Ruled out by JPL", possible: "Not ruled out by JPL" }[jpl.result]} · ${number(jpl.max_separation_arcsec)}″ away, 3σ ${number(jpl.sigma3_arcsec)}″`;
 const sourceURL = (value?: string) => value?.startsWith("https://datalab.noirlab.edu/") ? value : undefined;
 
 function download(value: string, filename: string, type: string) {
@@ -42,7 +45,7 @@ export function AsteroidEvidence({ finding, preview, onFrame, onChange, onUndo, 
         <div><dt>Magnitude (median)</dt><dd>{magnitudes.length ? `${number([...magnitudes].sort((a, b) => a - b)[Math.floor(magnitudes.length / 2)])} ${calibration?.bands?.join(", ") ?? ""}` : "—"}</dd></div>
         <div><dt>Reference catalogs</dt><dd>{calibration?.astrometric_catalog || calibration?.photometric_catalog ? `${calibration.astrometric_catalog?.join(", ") ?? "—"} positions · ${calibration.photometric_catalog?.join(", ") ?? "—"} photometry` : "—"}</dd></div>
       </dl>
-      {!!identities.length && <><h3>{track.catalog_status === "catalog_match" ? "Catalog check" : "Possible catalog matches"}</h3><div className={styles.runTable}><table><thead><tr><th>Object</th><th>Exposures</th><th>Largest separation</th><th>Largest catalog uncertainty</th><th>Result</th></tr></thead><tbody>{identities.map(item => <tr key={item.id}><td>{item.name}</td><td>{item.exposures} / {observations.length}</td><td>{number(item.max_separation_arcsec)} ″</td><td>{number(item.max_uncertainty_arcsec)} ″</td><td>{catalogResult[item.result]}</td></tr>)}</tbody></table></div></>}
+      {!!identities.length && <><h3>{track.catalog_status === "catalog_match" ? "Catalog check" : "Possible catalog matches"}</h3><div className={styles.runTable}><table><thead><tr><th>Object</th><th>Exposures</th><th>Largest separation</th><th>Largest catalog uncertainty</th><th>Result</th></tr></thead><tbody>{identities.map(item => <tr key={item.id}><td>{item.name}</td><td>{item.exposures} / {observations.length}</td><td>{number(item.max_separation_arcsec)} ″</td><td>{number(item.max_uncertainty_arcsec)} ″</td><td>{item.jpl ? jplResult(item.jpl) : catalogResult[item.result]}</td></tr>)}</tbody></table></div></>}
       <h3>Measured positions</h3>
       <div className={styles.runTable}><table><thead><tr><th>Frame</th><th>UTC midpoint</th><th>RA (°)</th><th>Dec (°)</th><th>Uncertainty (″)</th><th>S/N</th><th>Mag</th></tr></thead><tbody>{observations.map(o => {
         const index = preview.rows?.findIndex(r => r.obs_id === o.exposure) ?? -1;

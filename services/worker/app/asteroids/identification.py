@@ -84,8 +84,11 @@ def _same(field_name, item):
 def _jpl(items, observations, check):
     """Decide with JPL's current orbits: (match, item, verdicts), (cleared, None, verdicts) or None."""
     from .jpl import verdict
-    if (check or {}).get('state') != 'complete' or any(i['result'] == 'match' for i in items): return None
+    if (check or {}).get('state') != 'complete': return None
     verdicts = verdict(observations, check, LOST_ARCSEC, CLOSE_ARCSEC, PRECISE_ARCSEC)
+    for i in items:
+        if i['id'] in verdicts: i['jpl'] = verdicts[i['id']]  # Shown beside SkyBoT's view of the same orbit.
+    if any(i['result'] == 'match' for i in items): return None
     results = {i['id']: verdicts.get(i['id'], {}).get('result', 'possible') for i in items if i['result'] in {'uncertain', 'close'}}
     matches = [i for i in items if results.get(i['id']) == 'match']
     if 'possible' in results.values() or len(matches) > 1: return None

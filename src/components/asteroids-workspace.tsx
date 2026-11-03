@@ -17,6 +17,7 @@ import { AsteroidOrbits, type LocalOrbit } from "@/lib/asteroid-orbits";
 import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
 import styles from "./asteroids.module.css";
 import { AsteroidProgress } from "./asteroid-progress";
+import { MeasurerName, type AsteroidMeasurer } from "./asteroid-measurer";
 
 async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   return readApiResponse<T>(await fetch(`/api/asteroids/${path}`, { method, cache: "no-store", signal: AbortSignal.timeout(35_000),
@@ -69,6 +70,9 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const [pixelState, setPixelState] = useState<PixelState>({ busy: false, message: "" });
   const [findings,setFindings]=useState<AsteroidFinding[]>([]);
   const [rubinAccess,setRubinAccess]=useState<AsteroidCatalog["rubin"]>();
+  // null means no saved name yet; the Search tasks wait for one.
+  const [measurer,setMeasurer]=useState<AsteroidMeasurer|null>();
+  useEffect(()=>{let active=true;void api<{measurer:AsteroidMeasurer|null}>("measurer").then(v=>{if(active)setMeasurer(v.measurer);}).catch(()=>{if(active)setMeasurer(null);});return()=>{active=false;};},[userId]);
   const [targets,setTargets]=useState<Record<string,AsteroidTarget[]>>({});
   const [designation,setDesignation]=useState("");
   useEffect(()=>{const timer=window.setTimeout(()=>void api<AsteroidCatalog>("catalog").then(c=>setRubinAccess(c.rubin)).catch(()=>{}),0);return()=>window.clearTimeout(timer);},[]);
@@ -259,6 +263,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const surveyJob = jobs.find(item => item.survey && item.execution === "browser");
   const queue = surveyJob?.survey;
   const rubinJob = readyJob?.rubin ? readyJob : [...jobs].filter(item => item.rubin).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  const rubinWaiting = jobs.filter(item => item.rubin && (item.waiting ?? 0) > 0 && item.id !== readyJob?.id && item.id !== rubinJob?.id);
   const blink = () => {
     if (!surveyJob) return;
     if (surveyJob.id !== selected) { setSelected(surveyJob.id); setJob(null); }
@@ -292,7 +297,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
         {["queued", "running"].includes(readyJob.state) && <LoaderCircle className="spin" size={22} />}<p>{readyJob.message}</p>
         {["failed", "cancelled"].includes(readyJob.state) ? <button className="secondary-button" disabled={busy} onClick={() => void action("retry")}><RefreshCw size={15} /> Retry</button> : <button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>}
       </div>}
-      {readyJob && !pixelState.busy && !shownPreview && !reviewing && <div className={styles.tasks}>
+      {readyJob && !pixelState.busy && !shownPreview && !reviewing && measurer !== undefined && (measurer === null ? <MeasurerName measurer={null} reason="Set your name before loading fields." onSaved={setMeasurer} /> : <div className={styles.tasks}>
         {surveyJob && <section className={styles.task} aria-label="Blink a field">
           <h2>Blink a field</h2>
           <p>Find moving objects in 4–8 exposures of one spot. DECam · NOIRLab public archive.</p>
@@ -306,19 +311,22 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
           <p>{waiting ? `${waiting} waiting` : "None waiting"}</p>
           {waiting > 0 && <button className="secondary-button" onClick={() => setReviewing(true)}>Review</button>}
           {!!yours.length && <ul className={styles.yours}>{yours.map(t => <li key={t.id}>
-            <Link href={asteroidObjectHref(`track-${t.id}`)}>{t.observations[0].date_utc.slice(0, 10)} · {t.observations[0].ra.toFixed(3)}°, {t.observations[0].dec.toFixed(3)}°</Link>
+            <Link href={asteroidObjectHref(`track-${t.id}`)}>Candidate · {t.observations[0].date_utc.slice(0, 10)} · {t.id.slice(-6)}</Link>
             {` · ${t.shared_review?.role === "independent" ? "Reviewed" : "Flagged"} by you · ${REVIEW_STATE[t.shared_review?.state ?? "awaiting_review"]}`}
           </li>)}</ul>}
         </section>}
         {rubinAccess?.allowed && <section className={styles.task} aria-label="Rubin tile">
           <h2>Rubin tile</h2>
           <p>Detections Rubin&apos;s pipeline left unlinked, in repeated visits near the ecliptic. Private to your account.</p>
-          {rubinJob?.rubin && <p>{rubinJob.rubin.date} · {rubinJob.rubin.ra.toFixed(2)}°, {rubinJob.rubin.dec.toFixed(2)}° · {rubinJob.rubin.schema.toUpperCase()} · {rubinJob.id === readyJob.id ? readyJob.message : rubinJob.state}</p>}
+          {rubinJob?.rubin && <p>{rubinJob.rubin.date} · {rubinJob.rubin.ra.toFixed(2)}°, {rubinJob.rubin.dec.toFixed(2)}° · {rubinJob.rubin.schema.toUpperCase()} · {rubinJob.id === readyJob.id ? readyJob.message : rubinJob.message}</p>}
           <div className="action-row">
             <button className="primary-button" disabled={busy} onClick={() => void nextRubinTile()}>Next Rubin tile</button>
             {rubinJob && rubinJob.id !== readyJob.id && <button className="text-button" onClick={() => { selection.current = rubinJob.id; setSelected(rubinJob.id); setJob(null); }}>Open last tile</button>}
             {readyJob.rubin && waiting > 0 && <button className="secondary-button" onClick={() => setReviewing(true)}>Review · {waiting}</button>}
           </div>
+          {!!rubinWaiting.length && <ul className={styles.yours}>{rubinWaiting.map(tile => <li key={tile.id}>
+            <button className="text-button" onClick={() => { selection.current = tile.id; setSelected(tile.id); setJob(null); }}>{tile.rubin!.date} · {tile.rubin!.ra.toFixed(2)}°, {tile.rubin!.dec.toFixed(2)}°</button>{` · ${tile.waiting} to confirm`}
+          </li>)}</ul>}
         </section>}
         <section className={styles.task} aria-label="Check a known asteroid">
           <h2>Check a known asteroid</h2>
@@ -327,7 +335,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
           <button className="primary-button" disabled={busy || !designation.trim()} onClick={() => void checkAsteroid()}>Find ZTF images</button>
           {readyJob.ztf && <p>{readyJob.ztf.designation} · {readyJob.message}</p>}
         </section>
-      </div>}
+      </div>)}
       {pixelState.error && <p className={styles.error} role="alert">{pixelState.error}</p>}
       {fieldPreview}
       {readyJob?.ztf && <AsteroidZtf key={readyJob.id} job={readyJob} />}

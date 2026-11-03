@@ -47,7 +47,16 @@ class AsteroidManager:
         return read_json(DATA / "benchmark.json", {"state": "not_run"})
 
     def jobs(self, owner):
-        return sorted([read_json(p) for p in self.directory(owner).glob("*/job.json")], key=lambda j: j["created_at"], reverse=True)
+        records = []
+        for file in self.directory(owner).glob("*/job.json"):
+            record = read_json(file)
+            if record.get("rubin"):
+                # Unidentified tracks this account has not reviewed yet, so every tile with work stays reachable.
+                reviews = read_json(file.parent / "reviews.json", {})
+                record["waiting"] = sum(t["catalog_status"] == "unmatched" and reviews.get(t["id"], {}).get("decision", "unreviewed") == "unreviewed"
+                                        for t in (read_json(file.parent / "result.json") or {}).get("tracks", []))
+            records.append(record)
+        return sorted(records, key=lambda j: j["created_at"], reverse=True)
 
     def offer_reviews(self, owner, job):
         # Opening Search hands this account candidates waiting for an independent look,
@@ -401,7 +410,7 @@ class AsteroidManager:
                 with self.lock:
                     if read_json(path / "job.json")["state"] != "cancelled":
                         count = sum(t['catalog_status'] == 'unmatched' for t in result['tracks'])
-                        self._update(path, state="ready", message=f"{count} unlinked tracks to confirm · {result['rubin']['candidates']} detections linked from {result['rubin']['visits']} visits")
+                        self._update(path, state="ready", message=f"{count} unlinked track{'' if count == 1 else 's'} to confirm · {result['rubin']['candidates']} detections linked from {result['rubin']['visits']} visits")
                 return
             if record.get("mode") == "images":
                 from .pixels import run

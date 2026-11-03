@@ -20,7 +20,8 @@ export type AsteroidTrack = {
   catalog_name?: string | null;
   calibration?: { astrometric_catalog: string[] | null; photometric_catalog: string[] | null; bands: string[] | null; images: number };
   known_object_check?: { summary?: string; matches?: {name:string;exposure?:string;uncertainty_arcsec:number;separation_arcsec:number}[];
-    identities?: {id:string;name:string;exposures:number;max_separation_arcsec:number;max_uncertainty_arcsec:number;motion_residual_arcsec:number|null;result:"match"|"close"|"uncertain"|"distant"|"target"}[] };
+    identities?: {id:string;name:string;exposures:number;max_separation_arcsec:number;max_uncertainty_arcsec:number;motion_residual_arcsec:number|null;result:"match"|"close"|"uncertain"|"distant"|"target";
+      jpl?: { result: "match" | "ruled_out" | "lost" | "possible"; sigma3_arcsec: number; max_separation_arcsec?: number } }[] };
   review?: AsteroidReview;
   shared_id?: string;
   shared_review?: { role: "first" | "independent"; state: "awaiting_review" | "agreement" | "disagreement" | "needs_review"; available?: boolean;
@@ -33,6 +34,7 @@ export type AsteroidJob = {
   mode?: "images"; search?: { date: string; ra: number; dec: number; width_arcmin: number };
   execution?: "server" | "browser";
   rubin?: { key: string; schema: string; date: string; ra: number; dec: number; span_minutes: number; visits: unknown[] };
+  waiting?: number;
   ztf?: { designation: string };
   shared?: boolean;
   device_work?: AsteroidDeviceWork | null;
@@ -83,6 +85,6 @@ export type AsteroidZtfMeasurement = { skipped?: boolean; marked: { x: number; y
 export type AsteroidTarget = { id: string; name: string; magnitude: number | null; uncertainty_arcsec: number | null; class: string | null; marks: AsteroidMark[]; worth_measuring: boolean };
 export type AsteroidPreliminary = {state:"not_checked"|"ready";tracks:{id:string;marks:AsteroidMark[]}[]};
 
-// Blink intervals in milliseconds. Fast changes frames once per display
-// refresh, so a moving object flickers while the stars hold still.
-export const BLINK_SPEEDS = [[180, "Normal"], [17, "Fast"]] as const;
+// Blink intervals in milliseconds. Fast is brisk enough that a moving object
+// jumps while the stars hold still, yet every frame is still seen.
+export const BLINK_SPEEDS = [[180, "Normal"], [80, "Fast"]] as const;

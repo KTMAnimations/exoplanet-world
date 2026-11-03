@@ -9,6 +9,9 @@ import styles from "./asteroids.module.css";
 const number = (value: number | null | undefined, digits = 2) => value != null && Number.isFinite(value) ? value.toFixed(digits) : "—";
 const DECISION = { keep: "Yes", unsure: "Unsure", artifact: "No", unreviewed: "Undone" } as const;
 const catalogResult = { match: "Match", target: "Measured prediction · provisional", close: "Close, not unique", uncertain: "Orbit too uncertain to test", distant: "Too far" };
+// JPL's current orbit, when checked, settles what SkyBoT's catalog orbit could not.
+const jplResult = (jpl: { result: "match" | "ruled_out" | "lost" | "possible"; sigma3_arcsec: number; max_separation_arcsec?: number }) =>
+  jpl.result === "lost" ? "Lost orbit (JPL, 3σ over 1°)" : `${{ match: "Match on JPL's orbit", ruled_out: "Ruled out by JPL", possible: "Not ruled out by JPL" }[jpl.result]} · ${number(jpl.max_separation_arcsec)}″ away, 3σ ${number(jpl.sigma3_arcsec)}″`;
 export const objectName = (item: { name: string | null; nights: string[]; key: string }) => item.name ?? (item.key.startsWith("flag-") ? `Marked object · ${item.nights[0] ?? ""}` : `Candidate · ${item.nights[0] ?? ""} · ${item.key.slice(-6)}`);
 
 function useObjects<T>(path: string, fallback: string) {
@@ -60,7 +63,7 @@ export function AsteroidObjectPage({ objectKey }: { objectKey: string }) {
       <div><dt>Observers</dt><dd>{data.observers.join(", ")}</dd></div>
     </dl>
     {data.members.find(m => m.summary) && <p>{data.members.find(m => m.summary)!.summary}</p>}
-    {!!identities.length && <><h3>{data.status === "known" ? "Catalog check" : "Possible catalog matches"}</h3><div className={styles.runTable}><table><thead><tr><th>Object</th><th>Exposures</th><th>Largest separation</th><th>Largest catalog uncertainty</th><th>Result</th></tr></thead><tbody>{identities.map(item => <tr key={item.id}><td>{item.name}</td><td>{item.exposures}</td><td>{number(item.max_separation_arcsec)} ″</td><td>{number(item.max_uncertainty_arcsec)} ″</td><td>{catalogResult[item.result]}</td></tr>)}</tbody></table></div></>}
+    {!!identities.length && <><h3>{data.status === "known" ? "Catalog check" : "Possible catalog matches"}</h3><div className={styles.runTable}><table><thead><tr><th>Object</th><th>Exposures</th><th>Largest separation</th><th>Largest catalog uncertainty</th><th>Result</th></tr></thead><tbody>{identities.map(item => <tr key={item.id}><td>{item.name}</td><td>{item.exposures}</td><td>{number(item.max_separation_arcsec)} ″</td><td>{number(item.max_uncertainty_arcsec)} ″</td><td>{item.jpl ? jplResult(item.jpl) : catalogResult[item.result]}</td></tr>)}</tbody></table></div></>}
     {data.members.map((m, i) => <section key={`${m.run_id}:${m.observer_code}:${i}`} aria-label={`Measurement ${i + 1}`}>
       <h3>{m.source} · {m.search.date} · {m.observer_code} · {DECISION[m.decision]}</h3>
       {m.observations ? <>

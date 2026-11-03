@@ -28,6 +28,7 @@ def test_current_orbits_clear_identities_skybot_cannot_rule_out():
     cleared=identification.resolve({**saved,'jpl_check':evidence(obs,480,2.4)})
     assert cleared['catalog_status']=='unmatched'
     assert "JPL's current orbits rule out 2020 QN45" in cleared['known_object_check']['summary']
+    assert cleared['known_object_check']['identities'][0]['jpl']['result']=='ruled_out'
     lost=identification.resolve({**saved,'jpl_check':evidence(obs,480,524088.)})
     assert lost['catalog_status']=='unmatched' and 'lost orbit' in lost['known_object_check']['summary']
     # Still reachable, a known object nearby, or no answer: the track stays ambiguous.
@@ -102,7 +103,7 @@ def test_rubin_tile_tracks_are_rechecked_from_x05_and_the_count_updates(tmp_path
     assert [(d['flag'],d['observer']) for d in due]==[(None,'X05')]
     findings.apply_recheck(m,due[0],evidence(obs,480,2.4))
     assert read_json(tile/'result.json')['tracks'][0]['catalog_status']=='unmatched'
-    assert read_json(tile/'job.json')['message'].startswith('1 unlinked tracks to confirm')
+    assert read_json(tile/'job.json')['message'].startswith('1 unlinked track to confirm ·')
     assert findings.pending_rechecks(m)==[]
 
 
@@ -134,4 +135,21 @@ def test_saved_evidence_is_redecided_without_new_lookups(tmp_path):
     assert len(due)==1 and due[0]['evidence']==saved
     findings.apply_recheck(m,due[0],due[0]['evidence'])
     assert read_json(tile/'result.json')['tracks'][0]['catalog_status']=='unmatched'
+    assert findings.pending_rechecks(m)==[]
+
+
+def test_stale_labels_are_redecided_and_rubin_tiles_count_waiting_tracks(tmp_path):
+    m,owner,job,path,identity,submission=prepared(tmp_path)
+    obs=submission['result']['tracks'][0]['observations']
+    tile=path.parent/'rubin-tile';tile.mkdir()
+    atomic_json(tile/'job.json',{**read_json(path/'job.json'),'id':'rubin-tile','rubin':{'key':'k','schema':'dp1'},'message':'1 unlinked tracks to confirm · 9 detections linked from 4 visits'})
+    known_track={'id':'k'*20,'observations':obs,**known.classify(obs,{o['exposure']:[{'id':'1','name':'One','ra':o['ra'],'dec':o['dec'],'uncertainty_arcsec':.1}] for o in obs}),'catalog_status':'ambiguous'}
+    fresh={'id':'u'*20,'observations':obs,'catalog_status':'unmatched','known_object_check':{'state':'complete','matches':[]}}
+    atomic_json(tile/'result.json',{'tracks':[known_track,fresh]})
+    assert {j['id']:j.get('waiting') for j in m.jobs(owner)}['rubin-tile']==1
+    due=findings.pending_rechecks(m)
+    assert [(d['track']['id'],d['evidence']) for d in due]==[('k'*20,{})]
+    findings.apply_recheck(m,due[0],due[0]['evidence'])
+    saved=read_json(tile/'result.json')['tracks'][0]
+    assert saved['catalog_status']=='catalog_match' and 'jpl_check' not in saved
     assert findings.pending_rechecks(m)==[]

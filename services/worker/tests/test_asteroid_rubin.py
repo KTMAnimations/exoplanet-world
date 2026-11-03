@@ -81,7 +81,7 @@ def test_manager_runs_rubin_tiles_on_the_server_and_reports_missing_image_access
     monkeypatch.setattr(rubin,'cone',lambda ra,dec,mjd,directory:([],{'sha256':'x'}))
     m._run(m.directory(owner,record['id']))
     saved=m.get(owner,record['id'])
-    assert saved['state']=='ready' and saved['message'].startswith('1 unlinked tracks') and len(saved['result']['tracks'])==1
+    assert saved['state']=='ready' and saved['message'].startswith('1 unlinked track to confirm') and len(saved['result']['tracks'])==1
     track=saved['result']['tracks'][0]
     assert m.images(owner,record['id'],track['id'])['state']=='queued'
     monkeypatch.setattr(rubin,'_cutout',lambda *a:(_ for _ in ()).throw(ArchiveError('The Rubin token lacks image access (read:image)')))
