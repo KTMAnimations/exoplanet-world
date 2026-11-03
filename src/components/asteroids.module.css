@@ -139,6 +139,8 @@
 .overlay { position:absolute; inset:0; pointer-events:none; }
 .overlay.marking { pointer-events:auto; }
 .overlay:focus-visible { outline:3px solid var(--green-dark); outline-offset:-3px; }
+/* Blinked fields fill the column as they did before the shared viewer; its half-window height cap is for tall reduction frames. */
+.workspace :global(.fits-viewport) { max-height:none; }
 /* The workspace lays labels out as grids; inside the shared viewer's playback row they stay inline like the exoplanet one. */
 .workspace :global(.frame-playback-options) label { display:flex; font-size:inherit; color:inherit; }
 
