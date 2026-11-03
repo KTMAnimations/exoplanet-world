@@ -95,3 +95,20 @@ def test_unidentified_tracks_use_a_tracklet_label_and_skip_the_mpc_lookup(tmp_pa
     root=ET.fromstring(ades.document(value,entries))
     assert root.find('obsBlock/obsData/optical/trkSub').text.startswith('EW') and root.find('obsBlock/obsData/optical/permID') is None
     with pytest.raises(ArchiveError):ades.document({**value,'observers':[]},entries)
+
+
+def test_loading_fields_and_saving_measurements_wait_for_a_saved_name(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.asteroids.api import router
+    m,owner,job,path,packet,work=ready(tmp_path)
+    app=FastAPI();app.include_router(router(m,lambda:None));client=TestClient(app);base=f'/asteroids/{owner}'
+    assert client.get(base+'/measurer').json()=={'measurer':None}
+    flag={'decision':'keep','marks':MARKS,'observer_code':'FIRST','reviewer_id':owner}
+    refused=[client.post(f'{base}/jobs/{job}',json={'action':'load'}),client.post(f'{base}/jobs',json={'rubin':True,'execution':'server'}),
+             client.post(f'{base}/jobs/{job}/device/{packet}/flags',json=flag)]
+    assert all(r.status_code==422 and r.json()['detail'].startswith('Set your name') for r in refused),[r.text for r in refused]
+    assert client.post(base+'/measurer',json={'name':'T. Est','consent':True,'observer_code':'FIRST'}).json()['name']=='T. Est'
+    assert client.get(base+'/measurer').json()['measurer']['name']=='T. Est'
+    saved=client.post(f'{base}/jobs/{job}/device/{packet}/flags',json=flag)
+    assert saved.status_code==200 and saved.json()['decision']=='keep'

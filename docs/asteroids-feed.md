@@ -24,6 +24,10 @@ restarts. Existing completed evidence and attributed reviews are indexed without
 deleting or rewriting the original account records. Scientific code changes
 produce a new field identity, so obsolete computations are not silently reused.
 
+Loading fields, starting Rubin or ZTF runs and saving flags or ZTF measurements all
+require the account's saved measurer name (initials and surname, with consent, as in
+Reports); the Search view asks for it first, and the worker refuses without it.
+
 Load images offers an available field from the shared plan. Visual review can
 reopen previously processed fields using cached display images. A
 skipped preview is available to another account and is never a negative result.

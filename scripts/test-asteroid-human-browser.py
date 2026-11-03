@@ -43,6 +43,7 @@ async def main():
    await r.continue_()
   await context.route('**/api/**',route)
   page=await context.new_page();page.on('pageerror',lambda error:errors.append(str(error)));page.on('worker',lambda w:workers.append(w.url))
+  assert (await context.request.post(worker+'/measurer',headers=headers,data={'name':'T. Est','consent':True,'observer_code':'TEST'})).ok
   await page.goto(a.base_url+'/asteroids',wait_until='domcontentloaded')
   assert await page.get_by_role('checkbox',name='Auto search').count()==0
   await page.get_by_role('navigation',name='Asteroid views').get_by_role('link',name='Runs',exact=True).click()

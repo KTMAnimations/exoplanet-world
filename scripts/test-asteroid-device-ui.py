@@ -40,6 +40,7 @@ async def main():
   await context.route('**/api/**',routes)
   page=await context.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
   await page.goto(a.base_url+'/asteroids',wait_until='domcontentloaded')
+  assert (await context.request.post(worker+'/measurer',headers=headers,data={'name':'T. Est','consent':True,'observer_code':'TEST'})).ok
   await page.get_by_role('button',name='Load images',exact=True).wait_for()
   assert not source_gets and not saves
   await page.evaluate("() => { window.scienceHeld=false; navigator.locks.request('exoplanet-background-science-v1',async()=>{window.scienceHeld=true;await new Promise(r=>window.releaseScience=r);}); }")

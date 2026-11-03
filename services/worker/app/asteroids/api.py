@@ -199,6 +199,11 @@ def router(manager, authorize):
         from .reports import listing
         return call(lambda:listing(manager,str(owner)))
 
+    @api.get('/measurer')
+    def measurer_record(owner: UUID):
+        from .reports import measurer
+        return {'measurer': measurer(manager,str(owner))}
+
     @api.post('/measurer')
     def measurer(owner: UUID,request: Measurer):
         from .reports import save_measurer
@@ -245,6 +250,8 @@ def router(manager, authorize):
     @api.post('/jobs/{job}/device/{identity}/flags')
     def flag(owner: UUID, job: UUID, identity: str, request: Flag):
         from .findings import save
+        from .reports import require_measurer
+        call(lambda: require_measurer(manager,str(owner),'saving a measurement'))
         with manager.lock:
             return call(lambda:save(manager,manager.directory(str(owner),str(job)),identity,[m.model_dump() for m in request.marks],request.decision,request.observer_code,str(request.reviewer_id),request.excluded_frames,request.reanalyze,request.target))
 
@@ -278,7 +285,9 @@ def router(manager, authorize):
     @api.post('/jobs/{job}/ztf/finish')
     def ztf_finish(owner: UUID, job: UUID, request: ZtfFinish):
         from .ztf_review import finish
+        from .reports import require_measurer
         if str(request.reviewer_id) != str(owner): raise HTTPException(422, detail='The reviewer must own this workspace')
+        call(lambda: require_measurer(manager,str(owner),'saving measurements'))
         with manager.lock: return call(lambda: finish(manager.directory(str(owner),str(job)),request.observer_code,str(request.reviewer_id)))
 
     @api.get('/jobs/{job}/device/{identity}/targets')
@@ -304,6 +313,8 @@ def router(manager, authorize):
 
     @api.post("/jobs")
     def create(owner: UUID, request: Create):
+        from .reports import require_measurer
+        if request.rubin or request.ztf: call(lambda: require_measurer(manager,str(owner),'starting a run'))
         return call(lambda: manager.create(str(owner), request.dataset, search=request.search.model_dump() if request.search else None, survey=bool(request.survey), execution='browser' if request.survey else request.execution, rubin=bool(request.rubin), ztf=request.ztf))
 
     @api.get("/jobs/{job}")
@@ -313,6 +324,8 @@ def router(manager, authorize):
 
     @api.post("/jobs/{job}")
     def action(owner: UUID, job: UUID, request: Action):
+        from .reports import require_measurer
+        if request.action in ('load','next'): call(lambda: require_measurer(manager,str(owner)))
         return call(lambda: manager.action(str(owner), str(job), request.action,request.reason,stream=request.stream,discovery=True,visual=True))
 
     @api.delete("/jobs/{job}")

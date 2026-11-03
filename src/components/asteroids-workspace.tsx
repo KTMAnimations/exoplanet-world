@@ -17,6 +17,7 @@ import { AsteroidOrbits, type LocalOrbit } from "@/lib/asteroid-orbits";
 import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
 import styles from "./asteroids.module.css";
 import { AsteroidProgress } from "./asteroid-progress";
+import { MeasurerName, type AsteroidMeasurer } from "./asteroid-measurer";
 
 async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   return readApiResponse<T>(await fetch(`/api/asteroids/${path}`, { method, cache: "no-store", signal: AbortSignal.timeout(35_000),
@@ -69,6 +70,9 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const [pixelState, setPixelState] = useState<PixelState>({ busy: false, message: "" });
   const [findings,setFindings]=useState<AsteroidFinding[]>([]);
   const [rubinAccess,setRubinAccess]=useState<AsteroidCatalog["rubin"]>();
+  // null means no saved name yet; the Search tasks wait for one.
+  const [measurer,setMeasurer]=useState<AsteroidMeasurer|null>();
+  useEffect(()=>{let active=true;void api<{measurer:AsteroidMeasurer|null}>("measurer").then(v=>{if(active)setMeasurer(v.measurer);}).catch(()=>{if(active)setMeasurer(null);});return()=>{active=false;};},[userId]);
   const [targets,setTargets]=useState<Record<string,AsteroidTarget[]>>({});
   const [designation,setDesignation]=useState("");
   useEffect(()=>{const timer=window.setTimeout(()=>void api<AsteroidCatalog>("catalog").then(c=>setRubinAccess(c.rubin)).catch(()=>{}),0);return()=>window.clearTimeout(timer);},[]);
@@ -293,7 +297,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
         {["queued", "running"].includes(readyJob.state) && <LoaderCircle className="spin" size={22} />}<p>{readyJob.message}</p>
         {["failed", "cancelled"].includes(readyJob.state) ? <button className="secondary-button" disabled={busy} onClick={() => void action("retry")}><RefreshCw size={15} /> Retry</button> : <button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>}
       </div>}
-      {readyJob && !pixelState.busy && !shownPreview && !reviewing && <div className={styles.tasks}>
+      {readyJob && !pixelState.busy && !shownPreview && !reviewing && measurer !== undefined && (measurer === null ? <MeasurerName measurer={null} reason="Set your name before loading fields." onSaved={setMeasurer} /> : <div className={styles.tasks}>
         {surveyJob && <section className={styles.task} aria-label="Blink a field">
           <h2>Blink a field</h2>
           <p>Find moving objects in 4–8 exposures of one spot. DECam · NOIRLab public archive.</p>
@@ -331,7 +335,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
           <button className="primary-button" disabled={busy || !designation.trim()} onClick={() => void checkAsteroid()}>Find ZTF images</button>
           {readyJob.ztf && <p>{readyJob.ztf.designation} · {readyJob.message}</p>}
         </section>
-      </div>}
+      </div>)}
       {pixelState.error && <p className={styles.error} role="alert">{pixelState.error}</p>}
       {fieldPreview}
       {readyJob?.ztf && <AsteroidZtf key={readyJob.id} job={readyJob} />}

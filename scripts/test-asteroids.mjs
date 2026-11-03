@@ -57,7 +57,7 @@ test("object listings and detail keys are allowed; other keys are not",async()=>
 });
 test("report readiness, batches and measurer consent use the session's observer code",async()=>{
  const calls=setup();
- for(const path of ['reports','reports/batches/0123456789ab/ades'])assert.equal((await route.GET(request(path),context(path))).status,200);
+ for(const path of ['reports','measurer','reports/batches/0123456789ab/ades'])assert.equal((await route.GET(request(path),context(path))).status,200);
  assert.equal((await route.POST(request('measurer','POST',{name:'J. Doe',consent:true,observer_code:'FORGED'}),context('measurer'))).status,200);
  assert.deepEqual(JSON.parse(calls.at(-1).options.body),{name:'J. Doe',consent:true,observer_code:'RVBA'});
  for(const path of ['reports/approve','reports/check','reports/batches','reports/batches/0123456789ab'])assert.equal((await route.POST(request(path,'POST',{key:'known-1'}),context(path))).status,200);

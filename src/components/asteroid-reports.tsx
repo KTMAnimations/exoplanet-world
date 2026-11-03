@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { readApiResponse, apiErrorMessage } from "@/lib/api-response";
 import { asteroidObjectHref, REPORT_STATUS, type AsteroidBatch, type AsteroidReport } from "@/lib/asteroids";
 import { objectName } from "./asteroid-objects";
+import { MeasurerName } from "./asteroid-measurer";
 import styles from "./asteroids.module.css";
 
 const yes = (value: boolean) => value ? "✓" : "—";
@@ -13,7 +14,6 @@ const mpcText = (check: AsteroidReport["items"][number]["mpc"]) => check.state =
 
 export function AsteroidReports() {
   const [report, setReport] = useState<AsteroidReport | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState("");
-  const [name, setName] = useState(""), [consent, setConsent] = useState(false), [editing, setEditing] = useState(false);
   const [submissionIds, setSubmissionIds] = useState<Record<string, string>>({}), [observerDrafts, setObserverDrafts] = useState<Record<string, string>>({});
   useEffect(() => {
     const controller = new AbortController();
@@ -33,15 +33,7 @@ export function AsteroidReports() {
   const batchLabel = (batch: AsteroidBatch) => `Batch ${batch.id} · ${batch.objects.length} object${batch.objects.length === 1 ? "" : "s"} · ${batch.state}`;
   return <section className={styles.history} aria-label="Reports">
     {error && <p className={styles.error} role="alert">{error}</p>}
-    <section className={styles.task} aria-label="Your name for MPC records">
-      <h2>Your name on submissions</h2>
-      {report.measurer && !editing ? <p>Listed as <strong>{report.measurer.name}</strong> · agreed {report.measurer.consent_at.slice(0, 10)}. <button className="text-button" onClick={() => { setName(report.measurer!.name); setEditing(true); }}>Change</button></p> : <>
-        <p>Minor Planet Center records are public and permanent. Measurements are only submitted under a real name, given as initials and surname.</p>
-        <label className={styles.runSearch}>Name<input value={name} maxLength={80} placeholder="A. Smith" onChange={e => setName(e.target.value)} /></label>
-        <label className={styles.consent}><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} /> I agree to this name appearing in MPC submissions of my measurements.</label>
-        <div className="action-row"><button className="primary-button" disabled={!!busy || !consent || name.trim().length < 2} onClick={() => void post("measurer", "measurer", { name: name.trim(), consent }).then(() => setEditing(false))}>Save</button>{editing && <button className="text-button" onClick={() => setEditing(false)}>Cancel</button>}</div>
-      </>}
-    </section>
+    <MeasurerName measurer={report.measurer} onSaved={value => setReport(current => current && { ...current, measurer: value })} />
     <div className={styles.runHeading}><h2>Readiness</h2>{report.admin && <button className="secondary-button" disabled={!!busy || !ready} onClick={() => void post("batch", "reports/batches", {})}>Create batch{ready ? ` · ${ready}` : ""}</button>}</div>
     <div className={styles.runTable}><table><thead><tr><th scope="col">Object</th><th scope="col">Yes reviews</th><th scope="col">Catalogs</th><th scope="col">Mag</th><th scope="col">At the MPC</th><th scope="col">Name</th><th scope="col">Approved</th><th scope="col">Status</th>{report.admin && <th scope="col"><span className={styles.srOnly}>Actions</span></th>}</tr></thead><tbody>
       {report.items.map(item => <tr key={item.key}><td><Link href={asteroidObjectHref(item.key)}>{objectName(item)}</Link></td><td>{item.reviews.yes} / {item.reviews.needed}</td><td>{yes(item.catalogs)}</td><td>{yes(item.magnitudes)}</td><td>{mpcText(item.mpc)}</td><td>{yes(item.names)}</td><td>{item.approval ? item.approval.approved_at.slice(0, 10) : "—"}</td><td>{REPORT_STATUS[item.status]}{item.batch ? ` · ${item.batch.id}` : ""}</td>

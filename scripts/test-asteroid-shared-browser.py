@@ -43,6 +43,7 @@ async def main():
    await context.route('**/*',routes)
   # Restore only these explicitly disposable fixture decisions for repeat runs.
   for account,context in zip(f['accounts'],contexts):
+   assert (await context.request.post(worker+account['owner']+'/measurer',headers=headers,data={'name':'T. Est','consent':True,'observer_code':account['code']})).ok
    response=await context.request.get(worker+account['owner']+'/jobs/'+account['job'],headers=headers)
    for t in ((await response.json()).get('result') or {}).get('tracks',[]):
     if t.get('review') and t['review']['decision']!='unreviewed':

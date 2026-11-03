@@ -38,6 +38,10 @@ def measurer(manager, owner):
     return read_json(manager.directory(owner)/'measurer.json')
 
 
+def require_measurer(manager, owner, activity='loading fields'):
+    if not measurer(manager, owner): raise ArchiveError(f'Set your name in Reports before {activity}')
+
+
 def save_measurer(manager, owner, name, consent, observer_code):
     name = ' '.join(str(name).split())
     if not NAME.fullmatch(name): raise ArchiveError('Enter your name as it should appear in MPC records')
