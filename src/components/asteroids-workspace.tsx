@@ -256,17 +256,11 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     if(job?.id===flag.job_id&&flag.result?.track)orbitQueue.current?.update(job,flag.result.track,{decision:'unreviewed',updated_at:next.updated_at});
     await loadFindings();await refresh();void analyzeFinding(next);
   };
-  const changeFinding=async(flag:AsteroidFinding,decision:AsteroidDecision)=>{
-    if(decision==='artifact'||decision==='unreviewed'){findingQueue.current?.stop();pendingFindings.current=pendingFindings.current.filter(f=>f.id!==flag.id);}
-    const next=await api<AsteroidFinding>(`jobs/${flag.job_id}/device/${flag.packet_id}/flags`,"POST",{decision,marks:flag.marks});
-    await loadFindings();await refresh();
-    if((decision==='keep'||decision==='unsure')&&next.state!=='ready')void analyzeFinding(next);
-  };
   const undoFinding=async(flag:AsteroidFinding)=>{
     findingQueue.current?.stop();pendingFindings.current=pendingFindings.current.filter(f=>f.id!==flag.id);
     await api(`jobs/${flag.job_id}/device/${flag.packet_id}/flags`,"POST",{decision:"unreviewed",marks:flag.marks});await loadFindings();await refresh();
   };
-  const fieldPreview=shownPreview && <><AsteroidFieldPreview key={shownPreview.packetId} preview={shownPreview} tab={runView} onTabChange={showRunView} analyzing={findingState.busy} busy={pixelState.busy} canSkip={!!pixelState.canSkip} savedMarks={savedMarks} reports={findings.filter(f=>f.packet_id===shownPreview.packetId)} selectedFindingId={requestedFinding??selectedFinding} onSelectFinding={id=>{setSelectedFinding(id);showRunView(runView,id);}} onReanalyze={reanalyzeFinding} onChangeFinding={changeFinding} onUndoFinding={undoFinding} preliminary={preliminary} checkState={checkState} targets={targets[shownPreview.packetId]} onFramesReady={p=>{checkPreview(p);if(!(p.packetId in targets))void api<{items:AsteroidTarget[]}>(`jobs/${p.jobId}/device/${p.packetId}/targets`).then(t=>setTargets(known=>({...known,[p.packetId]:t.items}))).catch(()=>setTargets(known=>({...known,[p.packetId]:[]})));}} onCheck={()=>{checked.current.delete(shownPreview.packetId);checkPreview(shownPreview);}} onEngage={()=>{checkToken.current++;checkQueue.current?.stop();pixelQueue.current?.stop();}} onFlag={flagObject}
+  const fieldPreview=shownPreview && <><AsteroidFieldPreview key={shownPreview.packetId} preview={shownPreview} tab={runView} onTabChange={showRunView} analyzing={findingState.busy} busy={pixelState.busy} canSkip={!!pixelState.canSkip} savedMarks={savedMarks} reports={findings.filter(f=>f.packet_id===shownPreview.packetId)} selectedFindingId={requestedFinding??selectedFinding} onSelectFinding={id=>{setSelectedFinding(id);showRunView(runView,id);}} onReanalyze={reanalyzeFinding} onUndoFinding={undoFinding} preliminary={preliminary} checkState={checkState} targets={targets[shownPreview.packetId]} onFramesReady={p=>{checkPreview(p);if(!(p.packetId in targets))void api<{items:AsteroidTarget[]}>(`jobs/${p.jobId}/device/${p.packetId}/targets`).then(t=>setTargets(known=>({...known,[p.packetId]:t.items}))).catch(()=>setTargets(known=>({...known,[p.packetId]:[]})));}} onCheck={()=>{checked.current.delete(shownPreview.packetId);checkPreview(shownPreview);}} onEngage={()=>{checkToken.current++;checkQueue.current?.stop();pixelQueue.current?.stop();}} onFlag={flagObject}
       onNext={readyJob?.survey || jobs.some(item => item.survey && item.execution === "browser") ? nextField : undefined} /><Guide /></>;
   const surveyJob = jobs.find(item => item.survey && item.execution === "browser");
   const surveyId = surveyJob?.id;

@@ -83,7 +83,7 @@ identification is ambiguous, with that uncertainty explicitly labeled.
 
 **Mark an object** (**Mark another object** once a suggestion or flag exists) pauses
 the field and asks the observer to mark the object in two frames. It saves as Yes;
-Results changes it to No or Unsure. **Send for analysis** persists those marks, the decision and the
+Results can remove it. **Send for analysis** persists those marks, the decision and the
 session's observer code before doing any computation. **Objects** lists every flagged asteroid across runs and reviewers, merging
 known asteroids by catalog identity, and links each measurement to its run. An object's page
 blinks the frames of its run with a circle at the measured position, or at the reviewer's
@@ -160,8 +160,8 @@ of scientific-code revisions or account IDs. Reload, bookmarks and browser Back
 reopen the same sequence. **View results** links directly to the selected object's
 analysis using `?view=results&object=<finding-id>`; reload preserves both selections.
 Opening results selects the exact personal packet carrying that finding, even if
-the same public field was loaded in several workspaces. Yes / No / Unsure and Undo
-controls preserve authenticated attribution and revision history.
+the same public field was loaded in several workspaces. Remove result
+preserves authenticated attribution and revision history.
 
 All runs retains checksum-verified public DECam sources separately from account
 workspaces, using hard links where possible. Opening another observer's run creates

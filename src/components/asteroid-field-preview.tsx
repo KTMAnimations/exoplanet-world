@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { ArrowLeft, ArrowRight, Pause, Play } from "lucide-react";
-import { BLINK_SPEEDS, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary, type AsteroidDecision, type AsteroidRunView, type AsteroidTarget } from "@/lib/asteroids";
+import { BLINK_SPEEDS, type AsteroidFinding, type AsteroidMark, type AsteroidPreliminary, type AsteroidRunView, type AsteroidTarget } from "@/lib/asteroids";
 import type { FieldPreview, PixelState } from "@/lib/asteroid-pixels";
 import { DEFAULT_FITS_DISPLAY, displayByte, displayLimits, type DisplayStretch, type FitsDisplaySettings } from "@/lib/fits-display";
 import { frameReviewIndices } from "@/lib/frame-review";
@@ -59,9 +59,9 @@ export function FieldFrameCanvas({ frame, limits, stretch = "linear", label, cla
   return <canvas ref={canvas} width={frame.width} height={frame.width} role="img" aria-label={label} className={className} style={style} />;
 }
 
-export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyzing, busy, canSkip, onNext, onBack, onEngage, onFlag, savedMarks, reports = [], selectedFindingId, onSelectFinding, onReanalyze, onChangeFinding, onUndoFinding, preliminary, checkState, onFramesReady, onCheck, targets = [] }: {
+export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyzing, busy, canSkip, onNext, onBack, onEngage, onFlag, savedMarks, reports = [], selectedFindingId, onSelectFinding, onReanalyze, onUndoFinding, preliminary, checkState, onFramesReady, onCheck, targets = [] }: {
   tab:AsteroidRunView; onTabChange:(tab:AsteroidRunView)=>void; analyzing?:boolean;
-  preview: FieldPreview; busy: boolean; canSkip: boolean; onNext?: () => void; onBack?: () => void; onEngage?: () => void; onFlag?: (decision: "keep" | "unsure", marks: AsteroidMark[], excluded: number[], target?: string) => Promise<void>; targets?: AsteroidTarget[]; savedMarks?: AsteroidMark[]; reports?: AsteroidFinding[]; selectedFindingId?:string|null; onSelectFinding?:(id:string)=>void; onReanalyze?:(finding:AsteroidFinding,excluded:number[])=>Promise<void>; onChangeFinding?:(finding:AsteroidFinding,decision:AsteroidDecision)=>Promise<void>; onUndoFinding?:(finding:AsteroidFinding)=>Promise<void>; preliminary?: AsteroidPreliminary | null; checkState?: PixelState; onFramesReady?: (preview:FieldPreview)=>void; onCheck?:()=>void;
+  preview: FieldPreview; busy: boolean; canSkip: boolean; onNext?: () => void; onBack?: () => void; onEngage?: () => void; onFlag?: (decision: "keep" | "unsure", marks: AsteroidMark[], excluded: number[], target?: string) => Promise<void>; targets?: AsteroidTarget[]; savedMarks?: AsteroidMark[]; reports?: AsteroidFinding[]; selectedFindingId?:string|null; onSelectFinding?:(id:string)=>void; onReanalyze?:(finding:AsteroidFinding,excluded:number[])=>Promise<void>; onUndoFinding?:(finding:AsteroidFinding)=>Promise<void>; preliminary?: AsteroidPreliminary | null; checkState?: PixelState; onFramesReady?: (preview:FieldPreview)=>void; onCheck?:()=>void;
 }) {
   const [filter,setFilter]=useState<FrameReviewFilter>("selected");
   // Undone, rejected and repeated flags are not separate objects.
@@ -150,7 +150,7 @@ export function AsteroidFieldPreview({ preview, tab, onTabChange: setTab, analyz
     <div className={styles.runHeading}><div><h2>{preview.search.date} · {preview.search.ra.toFixed(3)}°, {preview.search.dec.toFixed(3)}°</h2><p className={styles.savedDecision}>DECam · <a href="https://astroarchive.noirlab.edu/" target="_blank" rel="noreferrer">NOIRLab archive ↗</a> · {preview.total} exposures</p></div>{onBack&&<button className="text-button" onClick={onBack}>Back to current</button>}</div>
     <div className="record-tabs" role="group" aria-label="Run views">{([['review','Review'],['results','Results'],['sources','Sources']] as const).map(([value,label])=><button key={value} className={tab===value?'active':''} aria-pressed={tab===value} onClick={()=>setTab(value)}>{label}{value==='results'&&objects.length?` · ${objects.length}`:''}</button>)}</div>
     {!!objects.length&&<div className={styles.objectTabs} aria-label="Objects">{objects.map((f,i)=><button className="text-button" key={f.id} aria-pressed={selected?.id===f.id} onClick={()=>{onSelectFinding?.(f.id);setPlay(true);}}>{objectLabel(f,i)}{f.state!=='ready'?' · pending':''}</button>)}</div>}
-    {tab==='results'&&<AsteroidEvidence finding={selected} preview={preview} onChange={onChangeFinding} onUndo={onUndoFinding} analyzing={analyzing} onRetry={onReanalyze?f=>onReanalyze(f,f.excluded_frames??[]):undefined} onFrame={index=>{goToFrame(index);setTab('review');}}/>}
+    {tab==='results'&&<AsteroidEvidence finding={selected} preview={preview} onUndo={onUndoFinding} analyzing={analyzing} onRetry={onReanalyze?f=>onReanalyze(f,f.excluded_frames??[]):undefined} onFrame={index=>{goToFrame(index);setTab('review');}}/>}
     {tab==='sources'&&<AsteroidSources preview={preview}/>}
     <div className="observation-review" hidden={tab!=='review'}><div className="review-layout"><div className="review-images">
     {frames.length < preview.total && <AsteroidProgress compact label="Loading frames" completed={frames.length} total={preview.total} />}

@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import type { AsteroidFinding, AsteroidDecision } from "@/lib/asteroids";
+import type { AsteroidFinding } from "@/lib/asteroids";
 import type { FieldPreview } from "@/lib/asteroid-pixels";
 import { findingStatus } from "./asteroid-findings";
 import styles from "./asteroids.module.css";
@@ -19,10 +19,10 @@ function download(value: string, filename: string, type: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function AsteroidEvidence({ finding, preview, onFrame, onChange, onUndo, onRetry, analyzing }: { finding?: AsteroidFinding; preview: FieldPreview; onFrame: (index: number) => void; onChange?:(finding:AsteroidFinding,decision:AsteroidDecision)=>Promise<void>; onUndo?:(finding:AsteroidFinding)=>Promise<void>; onRetry?:(finding:AsteroidFinding)=>Promise<void>; analyzing?:boolean }) {
+export function AsteroidEvidence({ finding, preview, onFrame, onUndo, onRetry, analyzing }: { finding?: AsteroidFinding; preview: FieldPreview; onFrame: (index: number) => void; onUndo?:(finding:AsteroidFinding)=>Promise<void>; onRetry?:(finding:AsteroidFinding)=>Promise<void>; analyzing?:boolean }) {
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
-  const revise=async(action:()=>Promise<void>)=>{setBusy(true);setError("");try{await action();}catch(e){setError(e instanceof Error?e.message:"Could not update classification");}finally{setBusy(false);}};
-  if (!finding) return <p className={styles.savedDecision}>Mark an object with Yes or Unsure to measure its motion.</p>;
+  const revise=async(action:()=>Promise<void>)=>{setBusy(true);setError("");try{await action();}catch(e){setError(e instanceof Error?e.message:"Could not remove the result");}finally{setBusy(false);}};
+  if (!finding) return <p className={styles.savedDecision}>Mark an object in Review to measure its motion.</p>;
   const track = finding.result?.track;
   const observations = track?.observations ?? [];
   const check = track?.known_object_check;
@@ -52,11 +52,10 @@ export function AsteroidEvidence({ finding, preview, onFrame, onChange, onUndo, 
         return <tr key={o.exposure}><td>{index >= 0 ? <button className="text-button" onClick={() => onFrame(index)}>{index + 1}</button> : o.exposure}</td><td>{o.date_utc.replace("T", " ").replace("Z", "")}</td><td>{number(o.ra, 7)}</td><td>{number(o.dec, 7)}</td><td>{number(o.uncertainty_arcsec, 3)}</td><td>{number(o.snr, 1)}</td><td>{o.mag != null ? `${number(o.mag)} ± ${number(o.mag_uncertainty ?? undefined)} ${o.band ?? ""}` : "—"}</td></tr>;
       })}</tbody></table></div>
       {!!magnitudes.length && <p>Aperture magnitudes on each image&apos;s {calibration?.photometric_catalog?.join(", ") ?? "archive"} zero point, without aperture correction.</p>}
-      {track.catalog_status !== "catalog_match" && <p>{track.catalog_status !== "unmatched" ? "Orbit fitting waits for an unmatched candidate accepted as Yes." : finding.decision !== "keep" ? "Accept this object as Yes to request an orbit fit." : "Orbit fit status appears below when available."}</p>}
+      {track.catalog_status !== "catalog_match" && <p>{track.catalog_status !== "unmatched" ? "Orbit fitting waits for an unmatched candidate." : finding.decision !== "keep" ? "Mark this object again to request an orbit fit." : "Orbit fit status appears below when available."}</p>}
     </>}
     {!!finding.result?.failed_exposures?.length && <><h3>Unmeasured frames</h3>{finding.result.failed_exposures.map(f => <p key={f.exposure}>{f.exposure}: {f.reason}</p>)}</>}
-    {track?.catalog_status !== "catalog_match" ? <div className={styles.runTabs} aria-label="Object classification"><span>Your call</span>{([['keep','Yes'],['artifact','No'],['unsure','Unsure']] as const).map(([decision,label])=><button className="text-button" key={decision} disabled={busy||!onChange} aria-pressed={finding.decision===decision} onClick={()=>void revise(()=>onChange!(finding,decision))}>{label}</button>)}{finding.decision!=='unreviewed'&&onUndo&&<button className="text-button" disabled={busy} onClick={()=>void revise(()=>onUndo(finding))}>Undo</button>}</div>
-      : finding.decision!=='unreviewed'&&onUndo&&<div className={styles.runTabs}><button className="text-button" disabled={busy} onClick={()=>void revise(()=>onUndo(finding))}>Remove flag</button></div>}
+    {finding.decision!=='unreviewed'&&onUndo&&<div className={styles.runTabs}><button className="text-button" disabled={busy} onClick={()=>void revise(()=>onUndo(finding))}>Remove result</button></div>}
     {error&&<p role="alert" className={styles.error}>{error}</p>}
     <div className={styles.evidenceActions}>
       {!!observations.length && <button className="secondary-button" onClick={() => download(csv, `asteroid-${finding.id}.csv`, "text/csv")}>Download positions</button>}
