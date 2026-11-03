@@ -18,7 +18,7 @@ async def main():
   context=await browser.new_context(viewport={'width':1440,'height':1000});context.set_default_timeout(120000)
   errors=[];workers=[];requests=[];saved=[];heartbeats=[];frames_released=asyncio.Event()
   await context.add_init_script("const interval=window.setInterval;window.setInterval=(fn,ms,...args)=>interval(fn,ms===60000?250:ms,...args)")
-  await context.add_init_script("window.__pipRequests=0;Object.defineProperty(window,'documentPictureInPicture',{configurable:true,value:{requestWindow:async()=>{window.__pipRequests++;throw Error('Unexpected asteroid popup')}}});window.__progress=[];new MutationObserver(()=>{for(const p of document.querySelectorAll('progress'))window.__progress.push({label:p.getAttribute('aria-label'),value:p.value,max:p.max})}).observe(document,{subtree:true,childList:true,attributes:true})")
+  await context.add_init_script("window.__pipRequests=0;Object.defineProperty(window,'documentPictureInPicture',{configurable:true,value:{requestWindow:async()=>{window.__pipRequests++;throw Error('Unexpected asteroid popup')}}});window.__progress=[];new MutationObserver(()=>{for(const p of document.querySelectorAll('[role=progressbar]'))window.__progress.push({label:p.getAttribute('aria-label'),value:Number(p.getAttribute('aria-valuenow')),max:Number(p.getAttribute('aria-valuemax'))})}).observe(document,{subtree:true,childList:true,attributes:true})")
   async def route(r):
    req=r.request;path=urlparse(req.url).path;requests.append(path)
    if path.startswith('/api/browser/runtime/'):return await r.continue_()
@@ -58,7 +58,8 @@ async def main():
   evidence=region.get_by_role('region',name='Object results')
   await images.first.wait_for();first=time.monotonic()-started
   meter=region.get_by_role('progressbar',name='Loading frames',exact=True)
-  await page.wait_for_function("[...document.querySelectorAll('progress')].some(p=>p.getAttribute('aria-label')==='Loading frames'&&p.value===3&&p.max===8)")
+  await page.wait_for_function("[...document.querySelectorAll('[role=progressbar]')].some(p=>p.getAttribute('aria-label')==='Loading frames'&&p.getAttribute('aria-valuenow')==='3'&&p.getAttribute('aria-valuemax')==='8')")
+  assert await meter.evaluate("p=>p.closest('.single-task')?.querySelector('.single-task__icon svg')!==null"),'Loading frames should use the reductions progress card'
   await page.evaluate('window.scrollTo(0,0)')
   await page.screenshot(path=str(a.output/'image-loading.png'),full_page=True)
   frames_released.set()
