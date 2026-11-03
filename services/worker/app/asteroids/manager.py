@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 from .archive import ArchiveError, SOURCE_URL, field_query, normalize, query
 from .linker import associate
 from .images import IMAGE_VERSION, prepare_images
+from .steps import DISPLAY
 from ..rubin.storage import atomic_json, digest, file_hash, now, read_json
 
 DATA = Path(__file__).parent / "data"
@@ -92,6 +93,9 @@ class AsteroidManager:
         state = read_json(path / "images.json", {"state": "not_loaded"})
         if state.get("state") == "unavailable" and state.get("version", 1) < IMAGE_VERSION:
             return {"state": "not_loaded"}
+        # Display pixels from before each frame's sky was removed are withheld, so the viewer asks for a new render once.
+        if state.get("state") == "ready" and state.get("pixels") and state.get("display", 1) < DISPLAY:
+            return {**state, "pixels": False}
         return state
 
     def create(self, owner, dataset=None, *, search=None, survey=False, execution="server", rubin=False, ztf=None):
@@ -244,8 +248,8 @@ class AsteroidManager:
                 raise ArchiveError("Candidate not found or sequence is not ready")
             path = self.directory(owner, job)
             existing = read_json(path / track / "images.json", {})
-            # A sequence rendered before display pixels were kept is rendered again, so the viewer gets its histogram.
-            if existing.get("state") in {"queued", "loading"} or (existing.get("state") == "ready" and existing.get("pixels")):
+            # A sequence rendered without current display pixels is rendered again: before they were kept, or before each frame's sky was removed.
+            if existing.get("state") in {"queued", "loading"} or (existing.get("state") == "ready" and existing.get("pixels") and existing.get("display", 1) >= DISPLAY):
                 return existing
             state = {"state": "queued", "message": "Waiting to retrieve original exposures", **({"previous": existing} if existing.get("state") == "ready" else {})}
             atomic_json(path / track / "images.json", state)

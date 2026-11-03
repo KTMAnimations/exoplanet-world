@@ -116,6 +116,7 @@ def test_rubin_images_keep_display_pixels_and_an_older_render_is_redone_once(tmp
     assert state['state']=='ready' and state['pixels'] and len(state['frames'])==len(track['observations'])
     frame=state['frames'][0]
     assert frame['minimum']<frame['auto_limits'][0]<frame['auto_limits'][1]<=frame['maximum']
+    assert state['display']==2 and all(abs(f['sky']-100.)<1 for f in state['frames'])  # Each visit's sky is removed before the stretch.
     values=np.frombuffer(gzip.decompress((directory/'frame-0.u16.gz').read_bytes()),dtype='<u2')
     assert values.shape==(320*320,) and values.max()==65535 and (values==0).sum()==0
     assert m.images(owner,record['id'],track['id'])['state']=='ready'  # A render with pixels is not repeated.

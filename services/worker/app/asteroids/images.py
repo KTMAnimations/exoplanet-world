@@ -139,8 +139,11 @@ def prepare_images(observations, directory, checkpoint=lambda: None):
         px, py = target.all_world2pix(observation["ra"], observation["dec"], 0)
         provenance.append({**record, "index": index, "marker": [float(px), float(width - 1 - py)],
                            "mjd_utc": observation["mjd_utc"], "width": width, "scale_arcsec_pixel": scale})
-    # Common robust stretch for all frames; independently normalizing each
-    # object's peak can make noise look like constant-brightness detections.
+    # Each frame's own sky is removed, then one robust stretch serves all
+    # frames; independently normalizing each object's peak can make noise
+    # look like constant-brightness detections.
+    from .steps import DISPLAY, level, quantize
+    pixels, skies = level(pixels)
     stack = np.stack(pixels)
     finite = stack[np.isfinite(stack)]
     lo, hi = np.percentile(finite, [5, 99.5])
@@ -149,10 +152,9 @@ def prepare_images(observations, directory, checkpoint=lambda: None):
     for i, display in enumerate(pixels):
         scaled = np.nan_to_num(np.clip((display - lo) / (hi - lo), 0, 1), nan=0)
         Image.fromarray(np.uint8(np.flipud(scaled) * 255)).save(directory / f"frame-{i}.png")
-    from .steps import quantize
-    for record, display in zip(provenance, quantize(pixels, directory)):
+    for record, display in zip(provenance, quantize(pixels, directory, skies)):
         record.update(display)
-    result = {"state": "ready", "version": IMAGE_VERSION, "frames": provenance, "north_up": True, "center": [ra, dec], "pixels": True,
+    result = {"state": "ready", "version": IMAGE_VERSION, "frames": provenance, "north_up": True, "center": [ra, dec], "pixels": True, "display": DISPLAY,
               "stretch": {"low": float(lo), "high": float(hi)}, "source": SOURCE_URL}
     atomic_json(directory / "images.json", result)
     return result

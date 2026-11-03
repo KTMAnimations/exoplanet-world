@@ -91,3 +91,55 @@ def test_display_steps_round_trip_with_no_data_as_zero(tmp_path):
     # Top row first: the NaN at the array's row 0 lands on the bottom row of the display.
     assert decoded[3,0] == 0 and decoded[0,3] == 65535 and decoded[1,1] == 1 and (decoded > 0).sum() == 15
     assert np.frombuffer(gzip.decompress((tmp_path/'frame-1.u16.gz').read_bytes()), dtype='<u2').min() == 1
+
+
+def test_sky_level_ignores_stars_and_missing_pixels():
+    from app.asteroids import steps
+    frame = np.random.default_rng(1).normal(500., 5., (100, 100)); frame[40:50, 40:50] = 20000.; frame[:10] = np.nan
+    assert abs(steps.sky_level(frame) - 500.) < 1 and steps.sky_level(np.full((3, 3), np.nan)) == 0.
+
+
+def test_frames_with_different_skies_are_shown_at_the_same_background(tmp_path,monkeypatch):
+    """Twilight or moonlight in early exposures must not wash them out under the shared stretch."""
+    import gzip
+    from PIL import Image
+    from app.asteroids import steps
+    start = Time('2016-05-04T01:17:15.735', scale='utc')
+    rows, files, observations = [], {}, []
+    for i, sky in enumerate((1000., 200.)):
+        stamp = Time(start.mjd + i * 600 / 86400, format='mjd', scale='utc')
+        url = f'https://datalab.noirlab.edu/svc/cutout?siaRef=example-{i}.fits.fz&extn=46'
+        rows.append({'access_url': url, 'date_obs': stamp.isot, 'exptime': 40, 'proctype': 'InstCal', 'prodtype': 'image'})
+        w = WCS(naxis=2); w.wcs.crpix = [200, 200]; w.wcs.crval = [205.89, -13.195]; w.wcs.cdelt = [-.0001, .0001]; w.wcs.ctype = ['RA---TAN', 'DEC--TAN']
+        h = w.to_header(); h['DATE-OBS'] = stamp.isot; h['EXPTIME'] = 40; h['TIMESYS'] = 'UTC'
+        data = np.random.default_rng(i).normal(sky, 5., (400, 400)); data[150:156, 150:156] += 300.
+        stream = io.BytesIO(); fits.PrimaryHDU(data, h).writeto(stream); files[url] = stream.getvalue()
+        observations.append({'ra': 205.89, 'dec': -13.195 + i * 2e-4, 'mjd_utc': stamp.mjd + 20 / 86400, 'exptime': 40})
+    monkeypatch.setattr(images, 'exposure_metadata', lambda *args: rows)
+    monkeypatch.setattr(images, 'download', lambda url, **k: files[url])
+    result = images.prepare_images(observations, tmp_path)
+    assert result['display'] == steps.DISPLAY and [round(f['sky']) for f in result['frames']] == [1000, 200]
+    assert result['frames'][0]['auto_limits'] == result['frames'][1]['auto_limits']
+    backgrounds = []
+    for i, frame in enumerate(result['frames']):
+        q = np.frombuffer(gzip.decompress((tmp_path/f'frame-{i}.u16.gz').read_bytes()), dtype='<u2')
+        values = frame['minimum'] + (q[q > 0].astype(float) - 1) * (frame['maximum'] - frame['minimum']) / 65534
+        backgrounds.append(float(np.median(values)))
+        assert values.max() > 250  # The star keeps its brightness above the sky.
+    assert all(abs(b) < 2 for b in backgrounds)
+    greys = [float(np.median(np.asarray(Image.open(tmp_path/f'frame-{i}.png'))[np.asarray(Image.open(tmp_path/f'frame-{i}.png')) > 0])) for i in range(2)]
+    assert abs(greys[0] - greys[1]) <= 2
+
+
+def test_renders_from_before_sky_removal_are_rendered_again_once(tmp_path):
+    from app.asteroids import steps
+    manager=AsteroidManager(root=tmp_path);owner,job=str(uuid4()),str(uuid4());path=manager.directory(owner,job)
+    atomic_json(path/'job.json',{'id':job,'dataset':'test','state':'ready','created_at':'2026-01-01'})
+    track='0'*20;atomic_json(path/'result.json',{'tracks':[{'id':track,'observations':[]}]})
+    stale={'state':'ready','pixels':True,'frames':[]}
+    atomic_json(path/track/'images.json',stale)
+    assert AsteroidManager._image_state(path/track)['pixels'] is False  # The viewer asks for a new render...
+    state=manager.images(owner,job,track)
+    assert state['state']=='queued' and state['previous']==stale  # ...which keeps the old one if it fails.
+    atomic_json(path/track/'images.json',{**stale,'display':steps.DISPLAY})
+    assert AsteroidManager._image_state(path/track)['pixels'] is True and manager.images(owner,job,track)['state']=='ready'

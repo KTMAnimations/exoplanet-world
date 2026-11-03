@@ -277,6 +277,8 @@ def images(track, directory, checkpoint=lambda: None):
         mx, my = skycoord_to_pixel(SkyCoord(obs['ra'] * u.deg, obs['dec'] * u.deg), target)
         frames.append({'index': index, 'marker': [float(mx), float(width - 1 - my)], 'width': width, 'scale_arcsec_pixel': scale,
                        'date_utc': obs['date_utc'], 'mjd_utc': obs['mjd_utc'], 'sha256': digest(raw.hex()), 'visit': obs['exposure']})
+    from .steps import DISPLAY, level, quantize
+    displays, skies = level(displays)  # Each visit's own sky, removed before the common stretch.
     stack = np.stack(displays); finite = stack[np.isfinite(stack)]
     if not len(finite): raise ArchiveError('Rubin cutouts have no usable pixels')
     low, high = np.percentile(finite, [5, 99.5])
@@ -284,8 +286,7 @@ def images(track, directory, checkpoint=lambda: None):
     for i, display in enumerate(displays):
         scaled = np.nan_to_num(np.clip((display - low) / (high - low), 0, 1), nan=0)
         Image.fromarray(np.uint8(np.flipud(scaled) * 255)).save(directory / f'frame-{i}.png')
-    from .steps import quantize
-    for frame, display in zip(frames, quantize(displays, directory)):
+    for frame, display in zip(frames, quantize(displays, directory, skies)):
         frame.update(display)
-    atomic_json(directory / 'images.json', {'state': 'ready', 'version': METHOD, 'frames': frames, 'north_up': True, 'center': list(center), 'pixels': True,
+    atomic_json(directory / 'images.json', {'state': 'ready', 'version': METHOD, 'frames': frames, 'north_up': True, 'center': list(center), 'pixels': True, 'display': DISPLAY,
                                             'stretch': {'low': float(low), 'high': float(high)}, 'source': 'Rubin visit images'})

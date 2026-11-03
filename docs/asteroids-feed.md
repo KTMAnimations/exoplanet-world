@@ -321,8 +321,12 @@ carries the W84 observer position.
 
 Tile frames, like DECam candidate frames, are kept as 16-bit display steps
 beside the PNGs and drawn in the browser through the same frame viewer as a
-blinked field. A sequence rendered
-before this is rendered again once; if that fails, the earlier render stays.
+blinked field. Each frame's own sky level (a median after clipping stars) is
+subtracted first, so twilight, moonlight or a filter change does not wash out
+early frames and black out later ones; the stretch itself stays common to the
+sequence, so noise is never scaled up to look like a detection. A sequence
+rendered before this is rendered again once; if that fails, the earlier
+render stays.
 
 Readiness lists Rubin entries as "Rubin reports X05 itself" and keeps them out
 of batches. The Rubin data policy (RDO-013) treats the observatory's own
