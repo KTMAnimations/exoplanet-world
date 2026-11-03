@@ -308,8 +308,10 @@ class AsteroidManager:
             try:
                 for item in pending_rechecks(self):
                     if self.stopping.is_set(): return
-                    try: evidence = jpl.check(item["track"], item["observer"])
-                    except ArchiveError as error: evidence = {"state": "failed", "checked_at": now(), "retry_after": time.time() + 3600, "error": str(error)}
+                    evidence = item["evidence"]
+                    if evidence is None:
+                        try: evidence = jpl.check(item["track"], item["observer"])
+                        except ArchiveError as error: evidence = {"state": "failed", "checked_at": now(), "retry_after": time.time() + 3600, "error": str(error)}
                     apply_recheck(self, item, evidence)
             except Exception:
                 logging.getLogger(__name__).exception("Asteroid identity recheck will retry")

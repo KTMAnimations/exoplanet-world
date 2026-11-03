@@ -37,19 +37,25 @@ def share(manager,path,track):
 def pending_rechecks(manager,limit=3):
     """Ambiguous tracks, flagged by people or found in Rubin tiles, without current JPL evidence yet."""
     def due(track):
+        """('fetch',) for a new lookup, (evidence,) to re-decide saved evidence, or None."""
         check=track.get('jpl_check') or {}
-        if check.get('state') in {'complete','skipped'} or check.get('retry_after',0)>time.time():return False
-        return identification.resolve(track)['catalog_status']=='ambiguous'
+        if check and track.get('catalog_status')!='ambiguous':return None
+        if check.get('state')=='complete':
+            # Saved evidence the current rules decide without new lookups.
+            return (check,) if identification.resolve({**track,'catalog_status':'ambiguous'})['catalog_status']!='ambiguous' else None
+        if check.get('state')=='skipped' or check.get('retry_after',0)>time.time():return None
+        return ('fetch',) if identification.resolve(track)['catalog_status']=='ambiguous' else None
     items=[]
     for file in sorted(manager.root.glob('*/*/device/*/findings/*.json')):
         flag=read_json(file) or {};track=(flag.get('result') or {}).get('track')
-        if track and flag.get('state')=='ready' and flag.get('decision') in {'keep','unsure'} and due(track):
-            items.append({'path':file.parents[3],'packet':file.parents[1].name,'flag':flag['id'],'track':track,'observer':'W84'})
+        if track and flag.get('state')=='ready' and flag.get('decision') in {'keep','unsure'} and (need:=due(track)):
+            items.append({'path':file.parents[3],'packet':file.parents[1].name,'flag':flag['id'],'track':track,'observer':'W84','evidence':None if need[0]=='fetch' else need[0]})
     # Rubin tiles keep their tracks only in the job result; their SkyBoT checks use X05.
     for file in sorted(manager.root.glob('*/*/job.json')):
         if not (read_json(file) or {}).get('rubin'):continue
         for track in (read_json(file.parent/'result.json') or {}).get('tracks',[]):
-            if not track.get('human_flag') and due(track):items.append({'path':file.parent,'packet':None,'flag':None,'track':track,'observer':'X05'})
+            if not track.get('human_flag') and (need:=due(track)):
+                items.append({'path':file.parent,'packet':None,'flag':None,'track':track,'observer':'X05','evidence':None if need[0]=='fetch' else need[0]})
     return items[:limit]
 
 

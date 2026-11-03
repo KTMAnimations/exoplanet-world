@@ -33,6 +33,8 @@ def test_current_orbits_clear_identities_skybot_cannot_rule_out():
     # Still reachable, a known object nearby, or no answer: the track stays ambiguous.
     assert identification.resolve({**saved,'jpl_check':evidence(obs,480,600.)})['catalog_status']=='ambiguous'
     assert identification.resolve({**saved,'jpl_check':evidence(obs,480,2.4,near=[('Other',12.)])})['catalog_status']=='ambiguous'
+    # A nearby object whose current orbit was tested and ruled out does not block.
+    assert identification.resolve({**saved,'jpl_check':evidence(obs,480,2.4,near=[('(2020 QN45)',12.)])})['catalog_status']=='unmatched'
     assert identification.resolve({**saved,'jpl_check':{'state':'failed'}})['catalog_status']=='ambiguous'
     # A second close catalog object is never overridden by JPL evidence.
     close={**known.classify(obs,{o['exposure']:[*skybot([o],480,5569.65)[o['exposure']],{'id':'1','name':'One','ra':o['ra']+1.5/3600,'dec':o['dec'],'uncertainty_arcsec':5.}] for o in obs}),'observations':obs}
@@ -118,3 +120,18 @@ def test_opening_search_offers_a_waiting_candidate_to_another_account(tmp_path,m
     m.offer_reviews(owner,job)
     mine=m.get(owner,job)['result']['tracks']
     assert len(mine)==1 and mine[0]['review']['decision']=='keep'
+
+
+def test_saved_evidence_is_redecided_without_new_lookups(tmp_path):
+    m,owner,job,path,identity,submission=prepared(tmp_path)
+    obs=submission['result']['tracks'][0]['observations']
+    tile=path.parent/'rubin-tile';tile.mkdir()
+    atomic_json(tile/'job.json',{**read_json(path/'job.json'),'id':'rubin-tile','rubin':{'key':'k','schema':'dp1'},'message':'0 unlinked tracks to confirm · 9 detections linked from 4 visits'})
+    saved=evidence(obs,480,2.4,near=[('(2020 QN45)',12.)])
+    track={'id':'d'*20,'observations':obs,**known.classify(obs,skybot(obs,480,5569.65)),'jpl_check':saved}
+    atomic_json(tile/'result.json',{'tracks':[track]})
+    due=findings.pending_rechecks(m)
+    assert len(due)==1 and due[0]['evidence']==saved
+    findings.apply_recheck(m,due[0],due[0]['evidence'])
+    assert read_json(tile/'result.json')['tracks'][0]['catalog_status']=='unmatched'
+    assert findings.pending_rechecks(m)==[]

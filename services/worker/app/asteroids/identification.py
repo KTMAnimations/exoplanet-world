@@ -89,7 +89,9 @@ def _jpl(items, observations, check):
     results = {i['id']: verdicts.get(i['id'], {}).get('result', 'possible') for i in items if i['result'] in {'uncertain', 'close'}}
     matches = [i for i in items if results.get(i['id']) == 'match']
     if 'possible' in results.values() or len(matches) > 1: return None
-    if any(o['separation_arcsec'] <= NEAR_ARCSEC and not (matches and _same(o['name'], matches[0])) for o in check['field']['objects']): return None
+    # A nearby object counts unless its current orbit was already tested above.
+    settled = [i for i in items if results.get(i['id']) in {'ruled_out', 'match'}]
+    if any(o['separation_arcsec'] <= NEAR_ARCSEC and not any(_same(o['name'], i) for i in settled) for o in check['field']['objects']): return None
     return ('match', matches[0], verdicts) if matches else ('cleared', None, verdicts)
 
 
