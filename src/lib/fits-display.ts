@@ -37,7 +37,11 @@ export function pixelsForFrame(frame: RawFrame): Float64Array {
     if (values.length !== count) throw new Error("Incomplete FITS pixel buffer. Reload this frame.");
     const step = (maximum - minimum) / 65534;
     pixels = new Float64Array(count);
-    for (let index = 0; index < count; index++) { const q = values[index]; pixels[index] = q ? minimum + (q - 1) * step : NaN; }
+    // Steps arrive with the top row first; the viewer draws FITS order, bottom row first.
+    for (let row = 0; row < frame.height; row++) {
+      const source = row * frame.width, target = (frame.height - 1 - row) * frame.width;
+      for (let x = 0; x < frame.width; x++) { const q = values[source + x]; pixels[target + x] = q ? minimum + (q - 1) * step : NaN; }
+    }
   } else if (frame.pixels) {
     // Full-detail frames may also use float32 transport when the producer has
     // verified an exact float64 round trip. Always decode into Float64Array.
