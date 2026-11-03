@@ -12,7 +12,7 @@
 .review { display: grid; grid-template-columns: minmax(280px, 560px) minmax(180px, 1fr); gap: clamp(1.5rem, 4vw, 3rem); align-items: start; margin-bottom: 1.75rem; }
 .viewer { min-width: 0; }
 .fieldPreview { margin: 1rem 0; }
-.marking { cursor: crosshair; }
+.marking { cursor: var(--mark-cursor); }
 .markHelp { color: var(--muted); font-size: .85rem; line-height: 1.6; }
 .speed { display:flex; gap:.35rem; margin:.5rem 0; }
 .speed button { padding:.35rem .7rem; border-radius:4px; }
@@ -115,7 +115,7 @@
 .ztfGrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:1rem; margin:1rem 0; }
 .ztfImage { margin:0; font-size:.75rem; color:var(--muted); }
 .ztfImage figcaption { display:grid; gap:.2rem; padding:.4rem 0; }
-.ztfFrame { position:relative; display:block; width:100%; aspect-ratio:1; padding:0; border:1px solid var(--line); border-radius:4px; background:#0b1114; overflow:hidden; cursor:crosshair; }
+.ztfFrame { position:relative; display:block; width:100%; aspect-ratio:1; padding:0; border:1px solid var(--line); border-radius:4px; background:#0b1114; overflow:hidden; cursor:var(--mark-cursor); }
 .ztfFrame img { display:block; width:100%; height:100%; object-fit:contain; }
 .predictions { margin:.6rem 0 1rem; font-size:.8rem; }
 .predictions h3 { font-size:.8rem; font-weight:600; margin:0 0 .3rem; }
