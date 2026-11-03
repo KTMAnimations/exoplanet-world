@@ -257,10 +257,27 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   };
   const fieldPreview=shownPreview && <><AsteroidFieldPreview key={shownPreview.packetId} preview={shownPreview} tab={runView} onTabChange={showRunView} analyzing={findingState.busy} busy={pixelState.busy} canSkip={!!pixelState.canSkip} savedMarks={savedMarks} reports={findings.filter(f=>f.packet_id===shownPreview.packetId)} selectedFindingId={requestedFinding??selectedFinding} onSelectFinding={id=>{setSelectedFinding(id);showRunView(runView,id);}} onReanalyze={reanalyzeFinding} onChangeFinding={changeFinding} onUndoFinding={undoFinding} preliminary={preliminary} checkState={checkState} targets={targets[shownPreview.packetId]} onFramesReady={p=>{checkPreview(p);if(!(p.packetId in targets))void api<{items:AsteroidTarget[]}>(`jobs/${p.jobId}/device/${p.packetId}/targets`).then(t=>setTargets(known=>({...known,[p.packetId]:t.items}))).catch(()=>setTargets(known=>({...known,[p.packetId]:[]})));}} onCheck={()=>{checked.current.delete(shownPreview.packetId);checkPreview(shownPreview);}} onEngage={()=>{checkToken.current++;checkQueue.current?.stop();pixelQueue.current?.stop();}} onFlag={flagObject}
       onNext={readyJob?.survey || jobs.some(item => item.survey && item.execution === "browser") ? nextField : undefined} /><Guide /></>;
-  const waiting = readyJob?.result?.tracks.filter(t => t.catalog_status === "unmatched" && (!t.review || t.review.decision === "unreviewed")).length ?? 0;
-  // Candidates you already judged stay listed, marked as yours; another account confirms them.
-  const yours = readyJob?.rubin ? [] : readyJob?.result?.tracks.filter(t => t.catalog_status === "unmatched" && t.review && t.review.decision !== "unreviewed") ?? [];
   const surveyJob = jobs.find(item => item.survey && item.execution === "browser");
+  const surveyId = surveyJob?.id;
+  // The DECam candidate queue belongs to the survey job. Keep its record while a Rubin tile or ZTF search is selected so the card stays put.
+  const [surveyRecord, setSurveyRecord] = useState<AsteroidJob | null>(null);
+  useEffect(() => {
+    if (!surveyId || surveyId === selected) return;
+    let active = true;
+    void api<AsteroidJob>(`jobs/${surveyId}`).then(next => { if (active) setSurveyRecord(next); }).catch(() => {});
+    return () => { active = false; };
+  }, [surveyId, selected]);
+  const confirmJob = readyJob?.id === surveyId ? readyJob : surveyRecord?.id === surveyId ? surveyRecord : null;
+  const unmatched = (record: AsteroidJob | null) => record?.result?.tracks.filter(t => t.catalog_status === "unmatched") ?? [];
+  const waitingIn = (record: AsteroidJob | null) => unmatched(record).filter(t => !t.review || t.review.decision === "unreviewed").length;
+  const waiting = confirmJob ? waitingIn(confirmJob) : surveyJob?.waiting ?? 0;
+  // Candidates you already judged stay listed, marked as yours; another account confirms them.
+  const yours = unmatched(confirmJob).filter(t => t.review && t.review.decision !== "unreviewed");
+  const tileWaiting = readyJob?.rubin ? waitingIn(readyJob) : 0;
+  const reviewCandidates = () => {
+    if (surveyId && surveyId !== selected) { selection.current = surveyId; setSelected(surveyId); setJob(null); }
+    setReviewing(true);
+  };
   const queue = surveyJob?.survey;
   const rubinJob = readyJob?.rubin ? readyJob : [...jobs].filter(item => item.rubin).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
   const rubinWaiting = jobs.filter(item => item.rubin && (item.waiting ?? 0) > 0 && item.id !== readyJob?.id && item.id !== rubinJob?.id);
@@ -305,16 +322,16 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
           <button className="primary-button" disabled={busy} onClick={blink}>{surveyJob.device_work ? "Load images" : surveyJob.result ? "Load next field" : "Load images"}</button>
           {pixelState.error && readyJob.survey && <button className="text-button" onClick={() => void action("skip")}>Skip field</button>}
         </section>}
-        {!readyJob.rubin && <section className={styles.task} aria-label="Confirm a candidate">
+        <section className={styles.task} aria-label="Confirm a candidate">
           <h2>Confirm a candidate</h2>
           <p>A second, independent look at a track someone flagged as moving.</p>
           <p>{waiting ? `${waiting} waiting` : "None waiting"}</p>
-          {waiting > 0 && <button className="secondary-button" onClick={() => setReviewing(true)}>Review</button>}
+          {waiting > 0 && <button className="secondary-button" onClick={reviewCandidates}>Review</button>}
           {!!yours.length && <ul className={styles.yours}>{yours.map(t => <li key={t.id}>
             <Link href={asteroidObjectHref(`track-${t.id}`)}>Candidate · {t.observations[0].date_utc.slice(0, 10)} · {t.id.slice(-6)}</Link>
             {` · ${t.shared_review?.role === "independent" ? "Reviewed" : "Flagged"} by you · ${REVIEW_STATE[t.shared_review?.state ?? "awaiting_review"]}`}
           </li>)}</ul>}
-        </section>}
+        </section>
         {rubinAccess?.allowed && <section className={styles.task} aria-label="Rubin tile">
           <h2>Rubin tile</h2>
           <p>Detections Rubin&apos;s pipeline left unlinked, in repeated visits near the ecliptic. Private to your account.</p>
@@ -322,7 +339,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
           <div className="action-row">
             <button className="primary-button" disabled={busy} onClick={() => void nextRubinTile()}>Next Rubin tile</button>
             {rubinJob && rubinJob.id !== readyJob.id && <button className="text-button" onClick={() => { selection.current = rubinJob.id; setSelected(rubinJob.id); setJob(null); }}>Open last tile</button>}
-            {readyJob.rubin && waiting > 0 && <button className="secondary-button" onClick={() => setReviewing(true)}>Review · {waiting}</button>}
+            {tileWaiting > 0 && <button className="secondary-button" onClick={() => setReviewing(true)}>Review · {tileWaiting}</button>}
           </div>
           {!!rubinWaiting.length && <ul className={styles.yours}>{rubinWaiting.map(tile => <li key={tile.id}>
             <button className="text-button" onClick={() => { selection.current = tile.id; setSelected(tile.id); setJob(null); }}>{tile.rubin!.date} · {tile.rubin!.ra.toFixed(2)}°, {tile.rubin!.dec.toFixed(2)}°</button>{` · ${tile.waiting} to confirm`}
