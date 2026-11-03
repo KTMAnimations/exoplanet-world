@@ -26,11 +26,12 @@ class Create(Strict):
     search: Search | None = None
     survey: Literal[True] | None = None
     rubin: Literal[True] | None = None
+    ztf: str | None = Field(default=None,min_length=1,max_length=30)
     execution: Literal['server','browser'] = 'browser'
 
     @model_validator(mode="after")
     def one_source(self):
-        if sum(value is not None for value in (self.dataset, self.search, self.survey, self.rubin)) != 1:
+        if sum(value is not None for value in (self.dataset, self.search, self.survey, self.rubin, self.ztf)) != 1:
             raise ValueError("Choose an archive survey, image field or archive sequence")
         return self
 
@@ -99,6 +100,16 @@ class BatchAction(Strict):
     submission_id: str | None = Field(default=None,max_length=60,pattern=r'^[A-Za-z0-9_.:-]+$')
     observers: list[str] | None = Field(default=None,max_length=30)
     submitter: str | None = Field(default=None,max_length=80)
+
+
+class ZtfMark(Strict):
+    x: float = Field(ge=0,le=1)
+    y: float = Field(ge=0,le=1)
+
+
+class ZtfFinish(Strict):
+    observer_code: str = Field(pattern=r"^[A-Z0-9]{1,10}$")
+    reviewer_id: UUID
 
 
 class RunOpen(Strict):
@@ -243,6 +254,33 @@ def router(manager, authorize):
         with manager.lock:
             return call(lambda:complete(manager,manager.directory(str(owner),str(job)),identity,flag,request.model_dump()))
 
+    @api.get('/jobs/{job}/ztf/measurements')
+    def ztf_measurements(owner: UUID, job: UUID):
+        from .ztf_review import measurements
+        return call(lambda: measurements(manager.directory(str(owner),str(job))))
+
+    @api.get('/jobs/{job}/ztf/{image}/preview')
+    def ztf_preview(owner: UUID, job: UUID, image: str):
+        from .ztf_review import preview
+        file = call(lambda: preview(manager.directory(str(owner),str(job)),image))
+        return FileResponse(file, media_type='image/png', headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
+
+    @api.post('/jobs/{job}/ztf/{image}/measure')
+    def ztf_measure(owner: UUID, job: UUID, image: str, request: ZtfMark):
+        from .ztf_review import measure
+        with manager.lock: return call(lambda: measure(manager.directory(str(owner),str(job)),image,request.x,request.y))
+
+    @api.post('/jobs/{job}/ztf/{image}/skip')
+    def ztf_skip(owner: UUID, job: UUID, image: str):
+        from .ztf_review import skip
+        with manager.lock: return call(lambda: skip(manager.directory(str(owner),str(job)),image))
+
+    @api.post('/jobs/{job}/ztf/finish')
+    def ztf_finish(owner: UUID, job: UUID, request: ZtfFinish):
+        from .ztf_review import finish
+        if str(request.reviewer_id) != str(owner): raise HTTPException(422, detail='The reviewer must own this workspace')
+        with manager.lock: return call(lambda: finish(manager.directory(str(owner),str(job)),request.observer_code,str(request.reviewer_id)))
+
     @api.get('/jobs/{job}/device/{identity}/targets')
     def predicted_targets(owner: UUID, job: UUID, identity: str):
         from .targets import predicted
@@ -266,7 +304,7 @@ def router(manager, authorize):
 
     @api.post("/jobs")
     def create(owner: UUID, request: Create):
-        return call(lambda: manager.create(str(owner), request.dataset, search=request.search.model_dump() if request.search else None, survey=bool(request.survey), execution='browser' if request.survey else request.execution, rubin=bool(request.rubin)))
+        return call(lambda: manager.create(str(owner), request.dataset, search=request.search.model_dump() if request.search else None, survey=bool(request.survey), execution='browser' if request.survey else request.execution, rubin=bool(request.rubin), ztf=request.ztf))
 
     @api.get("/jobs/{job}")
     def get(owner: UUID, job: UUID):

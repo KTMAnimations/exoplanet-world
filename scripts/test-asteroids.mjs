@@ -73,6 +73,15 @@ test("predicted targets are readable and a flag's target reaches the worker",asy
  assert.equal((await route.POST(request(flags,'POST',{decision:'keep',marks:[{index:0,x:.1,y:.2},{index:3,x:.2,y:.2}],target:'2024 AP1',reviewer_id:'forged'}),context(flags))).status,200);
  assert.deepEqual(JSON.parse(calls.at(-1).options.body),{decision:'keep',marks:[{index:0,x:.1,y:.2},{index:3,x:.2,y:.2}],target:'2024 AP1',observer_code:'RVBA',reviewer_id:owner});
 });
+test("ZTF measurements, previews and finishing stay bound to the session owner",async()=>{
+ const calls=setup();const image='20201001600000_000452_zg_c16_q4';
+ for(const path of [`jobs/${job}/ztf/measurements`,`jobs/${job}/ztf/${image}/preview`])assert.equal((await route.GET(request(path),context(path))).status,200);
+ for(const path of [`jobs/${job}/ztf/${image}/measure`,`jobs/${job}/ztf/${image}/skip`])assert.equal((await route.POST(request(path,'POST',{x:.5,y:.5}),context(path))).status,200);
+ const finish=`jobs/${job}/ztf/finish`;
+ assert.equal((await route.POST(request(finish,'POST',{observer_code:'FORGED',reviewer_id:job}),context(finish))).status,200);
+ assert.deepEqual(JSON.parse(calls.at(-1).options.body),{observer_code:'RVBA',reviewer_id:owner});
+ for(const path of [`jobs/${job}/ztf/../export`,`jobs/${job}/ztf/x y/preview`]){const before=calls.length;assert.equal((await route.GET(request(path),context(path))).status,404);assert.equal(calls.length,before);}
+});
 test("unlinked accounts cannot create an unattributed classification",async()=>{
  const calls=setup();globalThis.asteroidFixture.observerCode=null;
  const path=`jobs/${job}/tracks/${track}/review`;

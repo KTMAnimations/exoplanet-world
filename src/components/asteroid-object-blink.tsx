@@ -20,6 +20,7 @@ export function AsteroidObjectBlink({ member }: { member: AsteroidObjectMember }
   const reduceMotion = useSyncExternalStore(subscribe, reduced, () => true);
   const { run_id: runId, finding_id: findingId } = member;
   useEffect(() => {
+    if (!runId) return;  // ZTF measurements have no run to blink.
     let active = true;
     const queue = new AsteroidPixels(next => { if (active) setState(next); }, () => {}, { preview: value => { if (active) setPreview(value); } });
     void fetch(`/api/asteroids/runs/${encodeURIComponent(runId)}/open`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ finding_id: findingId ?? null }), cache: "no-store" })

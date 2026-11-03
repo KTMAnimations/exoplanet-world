@@ -8,6 +8,7 @@ import statistics
 
 from . import findings, runs
 from .archive import ArchiveError
+from ..rubin.storage import read_json
 
 KEY = re.compile(r'(known|track|flag)-[A-Za-z0-9_.-]{1,60}')
 STATUS = {'catalog_match': 'known', 'unmatched': 'unidentified', 'ambiguous': 'uncertain', 'unchecked': 'unchecked'}
@@ -26,6 +27,11 @@ def _rows(manager, owner):
             for flag in runs.decisions(path, work):
                 try: rows.append((path.parent.name == owner, run, work, findings.present(path, flag), path.parent.name))
                 except ArchiveError: continue
+    for file in manager.root.glob('*/*/ztf-findings/*.json'):
+        record = read_json(file)
+        if not record or record.get('decision') not in {'keep', 'unsure'} or not (record.get('result') or {}).get('track'): continue
+        account = file.parents[2].name
+        rows.append((account == owner, None, {'search': record['search'], 'source': 'ZTF', 'id': record['id'], 'job': file.parents[1].name}, record, account))
     return sorted(rows, key=lambda r: (r[3].get('created_at', r[3]['updated_at']), r[3]['id']))
 
 
@@ -38,7 +44,8 @@ def _member(mine, run, work, flag, full):
     track = (flag.get('result') or {}).get('track')
     item = {'run_id': run, 'source': work.get('source', 'DECam'), 'search': {k: work['search'][k] for k in ('date', 'ra', 'dec')},
             'observer_code': flag['observer_code'], 'decision': flag['decision'], 'updated_at': flag['updated_at'],
-            'state': flag['state'], 'mine': mine, **({'finding_id': flag['id']} if mine else {})}
+            'state': flag['state'], 'mine': mine, **({'finding_id': flag['id']} if mine else {}), **({'ztf_job': work['job']} if mine and work.get('job') else {}),
+            'station': ((flag.get('result') or {}).get('track') or {}).get('station', 'W84')}
     if full:
         # Positions on the run's frames: measured when a track exists, otherwise the reviewer's marks.
         item['marks'] = flag.get('measured_marks') or flag.get('marks') or []
@@ -62,7 +69,7 @@ def groups(manager, owner):
             continue
         known = track.get('catalog_status') == 'catalog_match' and track.get('catalog_id')
         key = 'known-' + slug(track['catalog_id']) if known else None
-        match = next((o for o in objects if o['track'] and ((key and o['key'] == key) or (not key and o['run'] == run and findings.same_track(o['track'], track)))), None)
+        match = next((o for o in objects if o['track'] and ((key and o['key'] == key) or (not key and run and o['run'] == run and findings.same_track(o['track'], track)))), None)
         if match:
             match['members'].append((mine, run, work, flag, account))
             continue
@@ -81,8 +88,8 @@ def _summary(group):
             'mag': statistics.median(mags) if mags else None, 'bands': sorted({b for t in tracks for b in (t.get('calibration') or {}).get('bands') or []}),
             'updated_at': max(m[3]['updated_at'] for m in members), 'observers': sorted({m[3]['observer_code'] for m in members}),
             'votes': {d: sum(m[3]['decision'] == d for m in members) for d in ('keep', 'unsure', 'artifact')},
-            'mine': any(m[0] for m in members), 'runs': sorted({m[1] for m in members}),
-            'finding_id': next((m[3]['id'] for m in members if m[0]), None), 'run_id': next((m[1] for m in members if m[0]), members[0][1])}
+            'mine': any(m[0] for m in members), 'runs': sorted({m[1] for m in members if m[1]}),
+            'finding_id': next((m[3]['id'] for m in members if m[0] and m[1]), None), 'run_id': next((m[1] for m in members if m[0] and m[1]), next((m[1] for m in members if m[1]), None))}
 
 
 def listing(manager, owner):

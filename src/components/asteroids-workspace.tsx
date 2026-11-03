@@ -11,6 +11,7 @@ import { AsteroidPixels, type PixelState, type FieldPreview } from "@/lib/astero
 import { AsteroidFieldPreview } from "./asteroid-field-preview";
 import { AsteroidObjects, AsteroidObjectPage } from "./asteroid-objects";
 import { AsteroidReports } from "./asteroid-reports";
+import { AsteroidZtf } from "./asteroid-ztf";
 import { AsteroidHistory } from "./asteroid-history";
 import { AsteroidOrbits, type LocalOrbit } from "@/lib/asteroid-orbits";
 import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
@@ -69,6 +70,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const [findings,setFindings]=useState<AsteroidFinding[]>([]);
   const [rubinAccess,setRubinAccess]=useState<AsteroidCatalog["rubin"]>();
   const [targets,setTargets]=useState<Record<string,AsteroidTarget[]>>({});
+  const [designation,setDesignation]=useState("");
   useEffect(()=>{const timer=window.setTimeout(()=>void api<AsteroidCatalog>("catalog").then(c=>setRubinAccess(c.rubin)).catch(()=>{}),0);return()=>window.clearTimeout(timer);},[]);
   const [savedMarks,setSavedMarks]=useState<AsteroidMark[]>([]);
   const [selectedFinding,setSelectedFinding]=useState<string|null>(null);
@@ -263,6 +265,13 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     setSavedMarks([]); setSelectedFinding(null); setReviewing(false);
     void pixelQueue.current?.browse(surveyJob.id);
   };
+  const checkAsteroid = async () => {
+    if (!designation.trim()) return;
+    setBusy(true);
+    try { const created = await api<AsteroidJob>("jobs", "POST", { ztf: designation.trim(), execution: "server" }); setJobs(items => [created, ...items.filter(i => i.id !== created.id)]); selection.current = created.id; setSelected(created.id); setJob(created); setReviewing(false); setError(""); }
+    catch (error) { setError(apiErrorMessage(error, "Could not start the ZTF search")); }
+    finally { setBusy(false); }
+  };
   const nextRubinTile = async () => {
     setBusy(true);
     try { const created = await api<AsteroidJob>("jobs", "POST", { rubin: true, execution: "server" }); setJobs(items => [created, ...items.filter(i => i.id !== created.id)]); selection.current = created.id; setSelected(created.id); setJob(created); setReviewing(false); setError(""); }
@@ -311,9 +320,17 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
             {readyJob.rubin && waiting > 0 && <button className="secondary-button" onClick={() => setReviewing(true)}>Review · {waiting}</button>}
           </div>
         </section>}
+        <section className={styles.task} aria-label="Check a known asteroid">
+          <h2>Check a known asteroid</h2>
+          <p>Find a catalogued asteroid in public ZTF images since 2018 and measure it; poorly known orbits gain the most.</p>
+          <label className={styles.runSearch}>Number or designation<input value={designation} maxLength={30} placeholder="2009 SD403" onChange={e => setDesignation(e.target.value)} onKeyDown={e => { if (e.key === "Enter") void checkAsteroid(); }} /></label>
+          <button className="primary-button" disabled={busy || !designation.trim()} onClick={() => void checkAsteroid()}>Find ZTF images</button>
+          {readyJob.ztf && <p>{readyJob.ztf.designation} · {readyJob.message}</p>}
+        </section>
       </div>}
       {pixelState.error && <p className={styles.error} role="alert">{pixelState.error}</p>}
       {fieldPreview}
+      {readyJob?.ztf && <AsteroidZtf key={readyJob.id} job={readyJob} />}
       {readyJob && reviewing && hasCandidates && <><button className="text-button" onClick={() => setReviewing(false)}><ArrowLeft size={14} /> Search</button><Review key={readyJob.id} job={readyJob} running={!!pixelState.running} onRefresh={refresh} onReviewed={reviewed} onMore={more} /></>}
       <OrbitResults items={orbits} onRetry={key => orbitQueue.current?.retry(key)} onFollowup={(item, action) => void followupAction(item, action)} />
       <footer className={styles.links}>

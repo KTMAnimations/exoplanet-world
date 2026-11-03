@@ -309,3 +309,19 @@ the targeted object inside its own uncertainty when nothing closer competes,
 labelled provisional until the MPC fits the orbit. Independently, a prediction
 within 0.5″ at every exposure is accepted whatever uncertainty SkyBoT quotes,
 since only an orbit built from those observations can agree that closely.
+
+## ZTF precovery (Check a known asteroid)
+
+`ztf.py` asks JPL Horizons for a daily ephemeris from Palomar (I41) since ZTF
+began, keeps the nights when the object was brighter than magnitude 21, searches
+IRSA's public ZTF science images over each bright stretch, and keeps the images
+whose quadrant footprint holds the exact Horizons prediction at the exposure
+time (at most 40). Science and mask cutouts around the prediction are cached
+with receipts and shown north-up with a circle of the 3-sigma uncertainty. A
+reviewer clicks the object in each image; `ztf_review.py` measures it on the
+server with the same centroid code as DECam flags, carrying ZTF's zero point.
+Two or more measurements become a finding identified through SkyBoT at Palomar
+with the typed designation as the target, listed under Objects and Reports
+with station I41; ADES files carry one obsBlock per station. ZTF's public
+survey rarely revisits a field four times in a night, which is why it serves
+precovery rather than blind blinking.

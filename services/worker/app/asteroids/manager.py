@@ -85,12 +85,16 @@ class AsteroidManager:
             return {"state": "not_loaded"}
         return state
 
-    def create(self, owner, dataset=None, *, search=None, survey=False, execution="server", rubin=False):
+    def create(self, owner, dataset=None, *, search=None, survey=False, execution="server", rubin=False, ztf=None):
         with self.lock:
             if not self.thread or not self.thread.is_alive():
                 raise ArchiveError("The asteroid worker is starting; retry in a moment")
-            field = None
-            if rubin:
+            field = None; precovery = None
+            if ztf:
+                from . import ztf as ztf_search
+                precovery = {'designation': ztf_search.clean(ztf)}
+                dataset, execution = f"ztf-{ztf_search.slug(precovery['designation'])}", 'server'
+            elif rubin:
                 from . import rubin_search
                 rubin_search.require(owner)
                 field = rubin_search.next_field(self, owner)
@@ -127,6 +131,8 @@ class AsteroidManager:
             record = {"id": job, "dataset": dataset, "state": "queued", "message": "Waiting for the archive worker", "created_at": now()}
             if search is not None:
                 record.update(mode="images", search=search)
+            if precovery is not None:
+                record.update(mode='images', ztf=precovery, message='Waiting for the ZTF search')
             if field is not None:
                 # Rubin tiles run on the server from catalog rows; nothing is shared or downloaded to a device.
                 record.update(mode='images', rubin=field, search={'date': field['date'], 'ra': field['ra'], 'dec': field['dec'], 'width_arcmin': 36},
@@ -374,6 +380,16 @@ class AsteroidManager:
                 return
             if record.get('survey'):
                 self._survey(path)
+                return
+            if record.get('ztf'):
+                from .ztf import run as ztf_run
+                result = ztf_run(record['ztf'], path, lambda: self.checkpoint(path), lambda message: self._update(path, message=message))
+                self.checkpoint(path)
+                atomic_json(path / "result.json", {**result, 'tracks': []})
+                with self.lock:
+                    if read_json(path / "job.json")["state"] != "cancelled":
+                        usable = sum(1 for i in result['images'] if i.get('available'))
+                        self._update(path, state="ready", message=f"{usable} ZTF images hold the prediction · {result['bright_days']} nights brighter than {result['limit_magnitude']:.0f}")
                 return
             if record.get('rubin'):
                 from .rubin_search import run as rubin_run

@@ -76,9 +76,10 @@ def check(manager, owner, key):
             response.raise_for_status()
             rows = response.json()[0].get('ADES_DF') or []
             ours = [_seconds(o['date_utc']) for o in measurement[3]['result']['track']['observations']]
-            station = [r for r in rows if r.get('stn') == STATION and r.get('obstime')]
+            code = measurement[3]['result']['track'].get('station', STATION)
+            station = [r for r in rows if r.get('stn') == code and r.get('obstime')]
             matches = sum(any(abs(_seconds(r['obstime']) - t) <= SAME_EXPOSURE_SECONDS for r in station) for t in ours)
-            record = {'state': 'reported' if matches else 'clear', 'checked_at': now(), 'designation': target, 'mpc_observations': len(rows),
+            record = {'state': 'reported' if matches else 'clear', 'checked_at': now(), 'designation': target, 'station': code, 'mpc_observations': len(rows),
                       'station_observations': len(station), 'matching_exposures': matches, 'our_exposures': len(ours)}
         except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
             record = {'state': 'unavailable', 'checked_at': now(), 'designation': target, 'note': 'The MPC observation service did not answer; retry later'}
@@ -118,7 +119,7 @@ def _entry(manager, owner, group, approvals, checks, batched, names):
     measurer_name = names.get(measurement[4]) if measurement else None
     approval = approvals.get(group['key'])
     in_batch = batched.get(group['key'])
-    item = {**summary, 'reviews': {'yes': len(reviewers), 'needed': REVIEWS_NEEDED},
+    item = {**summary, 'station': (track or {}).get('station', STATION), 'reviews': {'yes': len(reviewers), 'needed': REVIEWS_NEEDED},
             'catalogs': bool(observations) and bool(calibration.get('astrometric_catalog')) and all(o.get('band') for o in observations),
             'magnitudes': bool(observations) and all(o.get('mag') is not None for o in observations),
             'mpc': mpc, 'names': bool(measurer_name), 'approval': approval, 'batch': in_batch}
@@ -191,5 +192,5 @@ def batch_entries(manager, owner, identifier):
         if not name: raise ArchiveError('A measurer in this batch has not given a name')
         track = measurement[3]['result']['track']
         entries.append({'key': key, 'designation': designation(group), 'track_id': track['id'], 'observations': track['observations'],
-                        'calibration': track.get('calibration') or {}, 'measurer': name})
+                        'calibration': track.get('calibration') or {}, 'measurer': name, 'station': track.get('station', STATION)})
     return value, entries

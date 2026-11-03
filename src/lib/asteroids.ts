@@ -33,6 +33,7 @@ export type AsteroidJob = {
   mode?: "images"; search?: { date: string; ra: number; dec: number; width_arcmin: number };
   execution?: "server" | "browser";
   rubin?: { key: string; schema: string; date: string; ra: number; dec: number; span_minutes: number; visits: unknown[] };
+  ztf?: { designation: string };
   shared?: boolean;
   device_work?: AsteroidDeviceWork | null;
   survey?: { cursor: number; searched: number; failed: number; skipped?: number; known: number; unchecked: number; duplicates: number; total: number | null; batch: number };
@@ -63,7 +64,7 @@ export function asteroidRunHref(run:string,view:AsteroidRunView='review',finding
 export type AsteroidObjectStatus = "known" | "unidentified" | "uncertain" | "unchecked" | "pending";
 export type AsteroidObject = { key: string; name: string | null; status: AsteroidObjectStatus; nights: string[]; sources: string[]; mag: number | null; bands: string[];
   updated_at: string; observers: string[]; votes: Record<"keep" | "unsure" | "artifact", number>; mine: boolean; runs: string[]; finding_id: string | null; run_id: string };
-export type AsteroidObjectMember = { run_id: string; source: string; search: { date: string; ra: number; dec: number }; observer_code: string; decision: AsteroidDecision; updated_at: string;
+export type AsteroidObjectMember = { run_id: string | null; ztf_job?: string; station?: string; source: string; search: { date: string; ra: number; dec: number }; observer_code: string; decision: AsteroidDecision; updated_at: string;
   state: AsteroidFinding["state"]; mine: boolean; finding_id?: string; observations?: Pick<AsteroidObservation, "exposure" | "date_utc" | "mjd_utc" | "ra" | "dec" | "uncertainty_arcsec" | "snr" | "mag" | "mag_uncertainty" | "band">[];
   rate_arcsec_hour?: number; rms_arcsec?: number; span_minutes?: number; calibration?: AsteroidTrack["calibration"]; catalog_status?: AsteroidTrack["catalog_status"];
   identities?: NonNullable<AsteroidTrack["known_object_check"]>["identities"]; summary?: string; reason?: string; marks?: AsteroidMark[] };
@@ -76,6 +77,9 @@ export type AsteroidReport = { admin: boolean; measurer: { name: string; consent
 export const REPORT_STATUS: Record<AsteroidReportStatus, string> = { already_reported: "Already at the MPC", needs_measurement: "Needs a Yes measurement", needs_review: "Needs a second review", needs_calibration: "Missing catalog or magnitude", needs_mpc_check: "Check the MPC", needs_names: "Needs the measurer's name", needs_approval: "Needs approval", ready: "Ready for a batch", batch_draft: "In a draft batch", batch_submitted: "Submitted", batch_accepted: "Accepted by the MPC", batch_rejected: "Rejected by the MPC" };
 export const asteroidObjectHref = (key: string) => `/asteroids/objects/${encodeURIComponent(key)}`;
 export const OBJECT_STATUS: Record<AsteroidObjectStatus, string> = { known: "Known asteroid", unidentified: "Unidentified · unconfirmed", uncertain: "Catalog match uncertain", unchecked: "Catalog check incomplete", pending: "Awaiting analysis" };
+export type AsteroidZtfImage = { id: string; obsjd: number; filter: string; band: string; maglimit: number | null; seeing: number | null; available: boolean; reason?: string;
+  predicted: { ra: number; dec: number; sigma3_arcsec: number | null; vmag: number | null }; render?: { width: number; scale_arcsec_pixel: number; marker: [number, number] } };
+export type AsteroidZtfMeasurement = { skipped?: boolean; marked: { x: number; y: number }; ra?: number; dec?: number; snr?: number; mag?: number | null; measured_at: string };
 export type AsteroidTarget = { id: string; name: string; magnitude: number | null; uncertainty_arcsec: number | null; class: string | null; marks: AsteroidMark[]; worth_measuring: boolean };
 export type AsteroidPreliminary = {state:"not_checked"|"ready";tracks:{id:string;marks:AsteroidMark[]}[]};
 
