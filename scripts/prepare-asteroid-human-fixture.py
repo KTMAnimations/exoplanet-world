@@ -10,12 +10,15 @@ from unittest.mock import Mock
 from uuid import uuid4
 sys.path.insert(0,'services/worker')
 from app.asteroids.manager import AsteroidManager
+from app.asteroids.device import source_hashes
 from app.rubin.storage import read_json,atomic_json,digest,now
 source=Path('runtime/asteroids-20201021-public-evidence');old=read_json(next(source.glob('device/*/packet.json')))
 root=Path('runtime')/('asteroids-human-fixture-'+uuid4().hex[:10]);root.mkdir();m=AsteroidManager(root=root);m.thread=Mock()
 owner=str(uuid4());job=m.create(owner,survey=True,execution='browser');path=m.directory(owner,job['id'])
 shutil.copytree(source/'fields',path/'fields',copy_function=os.link)
-work=copy.deepcopy(old);work['id']=uuid4().hex[:20];work['target']={'kind':'survey','index':0};work.pop('shared_claim',None);work.pop('sha256',None);work['prepared_at']=now();work['sha256']=digest(work)
+work=copy.deepcopy(old);work['id']=uuid4().hex[:20];work['target']={'kind':'survey','index':0};work.pop('shared_claim',None);work.pop('sha256',None);work['prepared_at']=now()
+# The device refuses a field prepared by other tool versions, so stamp the current ones.
+work['implementation_sha256']=source_hashes();work['sha256']=digest(work)
 packet_dir=path/'device'/work['id'];packet_dir.mkdir(parents=True)
 for f in (source/'device'/old['id']).glob('*.json'):
  if f.name.startswith(('file-','known-')):shutil.copyfile(f,packet_dir/f.name)
