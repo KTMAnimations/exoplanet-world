@@ -85,6 +85,6 @@ export type AsteroidZtfMeasurement = { skipped?: boolean; marked: { x: number; y
 export type AsteroidTarget = { id: string; name: string; magnitude: number | null; uncertainty_arcsec: number | null; class: string | null; marks: AsteroidMark[]; worth_measuring: boolean };
 export type AsteroidPreliminary = {state:"not_checked"|"ready";tracks:{id:string;marks:AsteroidMark[]}[]};
 
-// Blink intervals in milliseconds. Fast is brisk enough that a moving object
-// jumps while the stars hold still, yet every frame is still seen.
-export const BLINK_SPEEDS = [[180, "Normal"], [80, "Fast"]] as const;
+// Blink intervals in milliseconds. Fast changes frames once per display
+// refresh, so a moving object flickers while the stars hold still.
+export const BLINK_SPEEDS = [[180, "Normal"], [17, "Fast"]] as const;
