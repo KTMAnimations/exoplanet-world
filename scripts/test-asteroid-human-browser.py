@@ -193,10 +193,10 @@ async def main():
    await detail.get_by_role('link',name='Open run →',exact=True).first.click();await evidence.get_by_text('8 / 8 included frames',exact=True).wait_for()
   await open_first_object_run()
   async with page.expect_response(lambda response:response.url.endswith('/flags') and response.request.method=='POST'):
-   await evidence.get_by_role('button',name=re.compile('^(Remove flag|Undo)$')).click()
+   await evidence.get_by_role('button',name=re.compile('^(Remove result|Remove flag|Undo)$')).click()
   listed=await my_objects();assert len(listed)==1,listed
   await open_first_object_run()
-  await evidence.get_by_role('button',name=re.compile('^(Remove flag|Undo)$')).wait_for()
+  await evidence.get_by_role('button',name=re.compile('^(Remove result|Remove flag|Undo)$')).wait_for()
   await views.get_by_role('button',name='Review',exact=True).click()
   await region.get_by_role('img',name=re.compile('GP163|SS336|^Object [12]$')).first.wait_for()
   await page.evaluate('window.scrollTo(0,0)')
@@ -224,7 +224,7 @@ async def main():
   assert sum(q.endswith('/preliminary') for q in requests)==previous_checks,'Viewing results started a preliminary scan'
   await page.go_back();await page.get_by_role('region',name='Previous runs').wait_for()
   await page.goto(results_url);await evidence.get_by_text('8 / 8 included frames',exact=True).wait_for()
-  await evidence.get_by_role('button',name=re.compile('^(Remove flag|Undo)$')).click()
+  await evidence.get_by_role('button',name=re.compile('^(Remove result|Remove flag|Undo)$')).click()
   await tabs.get_by_role('link',name='Runs',exact=True).click()
   await page.get_by_text('No decisions yet. Runs appear here after you save Yes, No, or Unsure.',exact=True).wait_for()
   assert not (await (await context.request.get(worker+'/runs',headers=headers)).json())['items']
@@ -234,7 +234,7 @@ async def main():
   assert not errors,errors
   assert await page.evaluate('window.__pipRequests')==0
   assert not heartbeats,'Historical viewing renewed an unrelated or expired field reservation'
-  report={'results_do_not_start_motion_scan':True,'history_decisions_only':True,'yes_opens_analysis':True,'results_link_reload_and_back':True,'undo_removes_history':True,'permalink':permalink,'historical_reservation_untouched':True,'first_frame_seconds':round(first,3),'all_eight_frames_seconds':round(all_frames,3),'preliminary_suggestions':2,'preliminary_does_not_advance_or_vote':True,'permalink_reload_and_back':True,'historical_reclassification':True,'fast_blink_ms':fast,'slow_blink_ms':slow,'expired_field_flaggable':True,'old_automatic_astrometry_not_reused':True,'multiple_objects_same_field':len({f['id'] for f in saved}),'all_measured_circles':8,'reanalysis_excludes_frame':True,'restoring_frames_recomputes':True,'no_asteroid_popup':True,'source_links':8,'frame_progress':True,'flags_survive_reload_and_undo':True,'browser_guided_positions':len(saved[-1]['result']['track']['observations']),'catalog_uncertainty_preserved':True,'observer_code':'TEST','page_errors':errors,'fixture_only':True}
+  report={'results_do_not_start_motion_scan':True,'history_decisions_only':True,'yes_opens_analysis':True,'results_link_reload_and_back':True,'undo_removes_history':True,'permalink':permalink,'historical_reservation_untouched':True,'first_frame_seconds':round(first,3),'all_eight_frames_seconds':round(all_frames,3),'preliminary_suggestions':3,'preliminary_does_not_advance_or_vote':True,'permalink_reload_and_back':True,'historical_reclassification':True,'fast_blink_ms':fast,'slow_blink_ms':slow,'expired_field_flaggable':True,'old_automatic_astrometry_not_reused':True,'multiple_objects_same_field':len({f['id'] for f in saved}),'all_measured_circles':8,'reanalysis_excludes_frame':True,'restoring_frames_recomputes':True,'no_asteroid_popup':True,'source_links':8,'frame_progress':True,'flags_survive_reload_and_undo':True,'browser_guided_positions':len(saved[-1]['result']['track']['observations']),'catalog_uncertainty_preserved':True,'observer_code':'TEST','page_errors':errors,'fixture_only':True}
   (a.output/'report.json').write_text(json.dumps(report,indent=2));print(json.dumps(report,indent=2))
   await context.close();await browser.close()
 asyncio.run(main())
