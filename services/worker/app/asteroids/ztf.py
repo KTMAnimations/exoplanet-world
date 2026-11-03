@@ -213,11 +213,11 @@ def render(image, loaded, directory):
 def measure(image, loaded, x, y):
     """Centroid at the marked preview spot; the result carries ZTF's own zero point."""
     from astropy.wcs.utils import pixel_to_skycoord
-    from .manual_pixels import centroid
+    from .manual_pixels import measure as measure_source
     target = grid((image['predicted']['ra'], image['predicted']['dec']))
     sky = pixel_to_skycoord(x * WIDTH - .5, (1 - y) * WIDTH - .5, target).icrs
-    found = centroid(loaded, (float(sky.ra.deg), float(sky.dec.deg)))
-    if not found: raise ArchiveError('No measurable source at that spot; mark the object more precisely or skip this image')
+    found, reason = measure_source(loaded, (float(sky.ra.deg), float(sky.dec.deg)))
+    if not found: raise ArchiveError(f'No measurable source at that spot: {reason[0].lower()}{reason[1:]}. Mark the object more precisely or skip this image')
     from astropy.time import Time
     flux = found['flux']
     return {**{k: found[k] for k in ('id', 'exposure', 'mjd_utc', 'ra', 'dec', 'snr', 'flux', 'uncertainty_arcsec')}, 'exptime': loaded['exptime'],

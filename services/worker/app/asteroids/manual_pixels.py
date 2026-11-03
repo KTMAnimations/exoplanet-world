@@ -18,32 +18,61 @@ from .browser_pixels import sky_marks
 from ..rubin.storage import read_json, file_hash, digest
 
 
-def centroid(frame, expected):
+# A reviewer's track across four or more frames is already strong evidence, so
+# guided measurements accept a lower per-frame floor than blind detection.
+GUIDED_MIN_SNR = 5.0
+# Preview clicks are good to about an arcsecond; recentre within one FWHM of the guide.
+SEARCH_FWHM = 1.0
+
+
+def recentre(frame, x, y, search):
+    """Brightest PSF-smoothed peak within `search` pixels of (x, y), else (x, y) itself."""
+    from scipy.ndimage import gaussian_filter
+    sigma=frame['fwhm']/2.355;pad=math.ceil(search+3*sigma);ix,iy=round(x),round(y)
+    y0,y1,x0,x1=iy-pad,iy+pad+1,ix-pad,ix+pad+1
+    if y0<0 or x0<0 or y1>frame['data'].shape[0] or x1>frame['data'].shape[1]: return x,y
+    data=frame['data'][y0:y1,x0:x1];bad=frame['mask'][y0:y1,x0:x1]|~np.isfinite(data)
+    if bad.all(): return x,y
+    background=float(np.median(data[~bad]))
+    smooth=gaussian_filter(np.where(bad,background,data)-background,sigma)
+    yy,xx=np.mgrid[y0:y1,x0:x1]
+    smooth=np.where(((xx-x)**2+(yy-y)**2<=search**2)&~bad,smooth,-np.inf)
+    k=np.unravel_index(int(np.argmax(smooth)),smooth.shape)
+    return (float(xx[k]),float(yy[k])) if np.isfinite(smooth[k]) and smooth[k]>0 else (x,y)
+
+
+def measure(frame, expected, *, min_snr=GUIDED_MIN_SNR):
+    """Aperture centroid beside a reviewer's guide: (measurement, None) or (None, reason)."""
     x,y=skycoord_to_pixel(SkyCoord(expected[0]*u.deg,expected[1]*u.deg),frame['wcs'])
-    x,y=float(x),float(y);radius=max(5,math.ceil(frame['fwhm']*2));ix,iy=round(x),round(y)
-    if ix-radius<0 or iy-radius<0 or ix+radius>=frame['data'].shape[1] or iy+radius>=frame['data'].shape[0]: return None
+    x,y=float(x),float(y);fwhm=frame['fwhm'];radius=max(5,math.ceil(fwhm*2))
+    sx,sy=recentre(frame,x,y,fwhm*SEARCH_FWHM);ix,iy=round(sx),round(sy)
+    if ix-radius<0 or iy-radius<0 or ix+radius>=frame['data'].shape[1] or iy+radius>=frame['data'].shape[0]: return None,'Too close to the image edge'
     data=frame['data'][iy-radius:iy+radius+1,ix-radius:ix+radius+1]
     mask=frame['mask'][iy-radius:iy+radius+1,ix-radius:ix+radius+1]
     yy,xx=np.mgrid[-radius:radius+1,-radius:radius+1];rr=xx**2+yy**2
     outer=(rr>=(radius*.75)**2)&~mask&np.isfinite(data)
-    if outer.sum()<16: return None
+    if outer.sum()<16: return None,'Too few clean background pixels around the position'
     background=float(np.median(data[outer]));noise=float(1.4826*np.median(np.abs(data[outer]-background)))
-    if not math.isfinite(noise) or noise<=0: return None
-    aperture=rr<=(frame['fwhm']*1.5)**2
-    if np.any(mask[aperture]) or not np.all(np.isfinite(data[aperture])): return None
+    if not math.isfinite(noise) or noise<=0: return None,'Background noise could not be estimated'
+    aperture=rr<=(fwhm*1.5)**2
+    if np.any(mask[aperture]) or not np.all(np.isfinite(data[aperture])): return None,'Masked or invalid pixels inside the aperture'
     residual=data-background;weights=np.where(aperture,np.maximum(residual-2*noise,0),0)
-    if weights.sum()<=0: return None
+    if weights.sum()<=0: return None,'No signal above the background'
     cx=ix+float((weights*xx).sum()/weights.sum());cy=iy+float((weights*yy).sum()/weights.sum())
     flux=float(residual[aperture].sum());gain=max(float(frame['header'].get('GAINA',1)),.1)
     snr=flux/math.sqrt(noise**2*aperture.sum()+max(flux,0)/gain)
-    if snr<pixels.SETTINGS['min_snr'] or math.hypot(cx-x,cy-y)>frame['fwhm']*1.5: return None
+    if snr<min_snr: return None,f'Signal {snr:.1f} sigma, below the {min_snr:g} sigma floor'
+    if math.hypot(cx-x,cy-y)>fwhm*(SEARCH_FWHM+1.5): return None,'Centroid moved away from the marked track'
     coord=pixel_to_skycoord(cx,cy,frame['wcs']).icrs
     scale=float(coord.separation(pixel_to_skycoord(cx+1,cy,frame['wcs']).icrs).arcsec)
     return {'id':digest([frame['id'],cx,cy])[:24],'exposure':frame['id'],'mjd_utc':frame['mjd_utc'],
             'ra':float(coord.ra.deg),'dec':float(coord.dec.deg),'x':cx,'y':cy,'snr':snr,'flux':flux,
             'uncertainty_arcsec':math.hypot(.3,frame['fwhm']*scale/(2.355*snr)),
-            'exptime':frame['exptime'],'date_utc':Time(frame['mjd_utc'],format='mjd',scale='utc').isot+'Z','catalog_id':'','expname':frame['id']}
+            'exptime':frame['exptime'],'date_utc':Time(frame['mjd_utc'],format='mjd',scale='utc').isot+'Z','catalog_id':'','expname':frame['id']},None
 
+
+def centroid(frame, expected, **limits):
+    return measure(frame, expected, **limits)[0]
 
 def analyze(encoded, flag_encoded, root, progress=lambda message:None):
     work=json.loads(encoded);flag=json.loads(flag_encoded);root=Path(root)
@@ -72,12 +101,12 @@ def analyze(encoded, flag_encoded, root, progress=lambda message:None):
                 detections,_=pixels.detect(frame);groups.append(detections);frames.append(frame)
                 xy=model[0]+model[1]*((frame['mjd_utc']-t0)*24)
                 coord=pixel_to_skycoord(xy[0],xy[1],guide).icrs
-                measured=centroid(frame,(float(coord.ra.deg),float(coord.dec.deg)))
+                measured,reason=measure(frame,(float(coord.ra.deg),float(coord.dec.deg)))
                 if measured: observations.append(measured)
-                else: failed.append({'exposure':row['obs_id'],'reason':'Marked source did not pass signal, mask or centroid checks'})
+                else: failed.append({'exposure':row['obs_id'],'reason':reason})
             except (ArchiveError,ValueError) as error: failed.append({'exposure':row['obs_id'],'reason':str(error)})
     finally: fields.fetch=previous
-    result={'excluded_exposures':[r['obs_id'] for i,r in enumerate(work['rows']) if i in flag.get('excluded_frames',[])],'method':'human-guided-centroid-v1','failed_exposures':failed,'source':'Human-guided measurements in calibrated DECam pixels','track':None}
+    result={'excluded_exposures':[r['obs_id'] for i,r in enumerate(work['rows']) if i in flag.get('excluded_frames',[])],'method':'human-guided-centroid-v2','failed_exposures':failed,'source':'Human-guided measurements in calibrated DECam pixels','track':None}
     if len(observations)<4:
         return {**result,'reason':'Fewer than four reliable positions. Your marks are saved for further review.'}
     try: _,registration=pixels.moving_sources(groups,center)

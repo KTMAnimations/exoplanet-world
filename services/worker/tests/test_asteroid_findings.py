@@ -68,6 +68,27 @@ def test_guided_centroid_recovers_subpixel_source_and_rejects_noise_or_mask():
     frame['mask'][:]=False;frame['data']=background;assert centroid(frame,(seed.ra.deg,seed.dec.deg)) is None
 
 
+
+def test_guided_measurement_recentres_on_a_faint_source_beside_the_mark_and_names_the_failed_check():
+    from app.asteroids.manual_pixels import measure
+    rng=np.random.default_rng(471);yy,xx=np.mgrid[:80,:80];wcs=WCS(naxis=2)
+    wcs.wcs.crpix=[40.5,40.5];wcs.wcs.cdelt=[-.26/3600,.26/3600];wcs.wcs.crval=[150,2];wcs.wcs.ctype=['RA---TAN','DEC--TAN']
+    from astropy.wcs.utils import pixel_to_skycoord
+    seed=pixel_to_skycoord(40,40,wcs).icrs
+    background=rng.normal(100,2,(80,80))
+    # About an arcsecond (2.8 px) from the mark and too faint for the blind 7-sigma floor.
+    faint=background+11*np.exp(-((xx-42.2)**2+(yy-38.2)**2)/(2*1.3**2))
+    frame={'data':faint,'mask':np.zeros((80,80),dtype=bool),'wcs':wcs,'fwhm':3.1,'header':{'GAINA':1},'id':'frame','mjd_utc':59000.,'exptime':60}
+    found,reason=measure(frame,(seed.ra.deg,seed.dec.deg))
+    assert found and reason is None and abs(found['x']-42.2)<.5 and abs(found['y']-38.2)<.5 and 5<=found['snr']<7
+    rejected,reason=measure(frame,(seed.ra.deg,seed.dec.deg),min_snr=7)
+    assert rejected is None and reason.endswith('below the 7 sigma floor')
+    frame['mask'][38,42]=True
+    assert measure(frame,(seed.ra.deg,seed.dec.deg))==(None,'Masked or invalid pixels inside the aperture')
+    frame['mask'][:]=False;frame['data']=background
+    nothing,reason=measure(frame,(seed.ra.deg,seed.dec.deg))
+    assert nothing is None and (reason=='No signal above the background' or reason.endswith('below the 5 sigma floor'))
+
 def test_retired_whole_field_result_api_cannot_restore_automatic_results(tmp_path):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient

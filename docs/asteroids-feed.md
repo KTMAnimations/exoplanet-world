@@ -95,8 +95,12 @@ measurements run locally in a separate browser queue, while image browsing remai
 available. The clicks seed measurements; they are not themselves astrometry.
 
 The human-guided path uses the existing masks, registration and motion-consistency
-gates, requires four measured exposures and signal-to-noise of at least seven,
-and records failed exposures. Its aperture centroid and the existing 0.3-arcsecond
+gates. Each frame is recentred on the brightest source within one FWHM of the
+interpolated track, because preview clicks are only good to about an arcsecond,
+then measured with the aperture centroid. It requires four measured exposures and
+a per-frame signal-to-noise of at least five (blind detection keeps seven; a
+straight track across four or more frames is the stronger test), and records
+which check each failed exposure did not pass. Its aperture centroid and the existing 0.3-arcsecond
 uncertainty floor need broader empirical calibration; a successful example is not
 an accuracy/completeness benchmark. Inadequate signal or inconsistent motion leaves
 a saved **Needs further review** flag, never a negative classification. The server
