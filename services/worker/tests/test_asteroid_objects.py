@@ -75,3 +75,28 @@ def test_pending_and_rejected_flags_do_not_become_objects_for_other_people(tmp_p
     findings.save(m,otherpath,opened['packet_id'],rejected,'artifact','SECOND',other)
     assert [o['key'] for o in objects.listing(m,owner)]==['flag-'+pending['id']]
     assert objects.listing(m,other)==[]
+
+
+def test_rubin_tile_decisions_become_objects_with_station_x05(tmp_path,monkeypatch):
+    from uuid import uuid4
+    from app.asteroids import reports
+    from app.rubin.storage import atomic_json
+    m,owner,job,path,packet,work=ready(tmp_path)
+    tile_id=str(uuid4());tile=m.directory(owner,tile_id);tile.mkdir(parents=True)
+    atomic_json(tile/'job.json',{'id':tile_id,'mode':'images','state':'ready','execution':'server','created_at':'2026-11-03T00:00:00Z','message':'',
+        'rubin':{'key':'k','schema':'dp1','date':'2024-11-20','ra':53.1,'dec':-28.1,'span_minutes':40,'visits':[]}})
+    track={'id':'f'*20,'catalog_status':'unmatched','catalog_id':None,'catalog_name':None,'rate_arcsec_hour':12.,'rms_arcsec':.1,'span_minutes':40.,
+           'observations':[{'id':str(i),'exposure':str(1000+i),'mjd_utc':60634.1+i*.01,'ra':53.1+i*.0005,'dec':-28.1,'uncertainty_arcsec':.15,'snr':12.,'band':'r','date_utc':f'2024-11-20T02:{i*14:02d}:00Z'} for i in range(4)]}
+    atomic_json(tile/'result.json',{'tracks':[track],'observatory':{'mpc_code':'X05'}})
+    m.review(owner,tile_id,'f'*20,'keep',observer_code='RVBA',reviewer_id=owner)
+    assert not (tile/('f'*20)/'followup.json').exists()  # No DECam adjacent-night search for a Rubin track.
+    item=next(o for o in objects.listing(m,owner) if o['key']=='track-'+'f'*20)
+    assert item['sources']==['Rubin'] and item['nights']==['2024-11-20'] and item['status']=='unidentified' and item['mine'] and item['observers']==['RVBA']
+    member=objects.detail(m,owner,item['key'])['members'][0]
+    assert member['station']=='X05' and member['source']=='Rubin' and member['rubin_job']==tile_id and member['track_id']=='f'*20 and member['run_id'] is None
+    assert len(member['observations'])==4 and member['observations'][0]['band']=='r'
+    other,_,_=account(m)
+    theirs=objects.detail(m,other,item['key'])['members'][0]
+    assert not theirs['mine'] and 'rubin_job' not in theirs and 'finding_id' not in theirs
+    report=next(i for i in reports.listing(m,owner)['items'] if i['key']==item['key'])
+    assert report['station']=='X05' and report['status']=='rubin_held'

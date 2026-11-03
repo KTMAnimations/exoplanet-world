@@ -79,7 +79,8 @@ export class AsteroidOrbits {
     // A delayed poll must not resurrect an undone/revised decision.
     if (previous && previous.updated_at > review.updated_at) return;
     this.latest.set(key, review);
-    if (review.decision !== "keep" || job.mode !== "images" || track.catalog_status !== "unmatched") {
+    // Rubin tiles carry X05 catalog positions; the local fit only has the DECam observer position.
+    if (review.decision !== "keep" || job.mode !== "images" || job.rubin || track.catalog_status !== "unmatched") {
       this.items.delete(key); this.persist(null, key);
       if (this.active?.key === key) this.stop();
       this.emit(); void this.pump(); return;

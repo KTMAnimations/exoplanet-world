@@ -201,7 +201,7 @@ def run(field, directory, checkpoint=lambda: None, progress=lambda message: None
                                  'uncertainty_arcsec': max(.1, .7 / max(snr, 1)) if snr else .3, 'snr': snr, 'flux': r.get('psfFlux'), 'flux_error': r.get('psfFluxErr'),
                                  'band': r.get('band') or visit.get('band'), 'trail_length': r.get('trailLength'), 'date_utc': _utc(mjd), 'exptime': visit.get('exptime'),
                                  'catalog_id': '', 'expname': str(r['visit'])})
-        tracks.append({**track, 'id': digest(track['detection_ids'])[:20], 'observations': observations, **identification.classify(observations, catalogs)})
+        tracks.append({**track, 'id': digest(track['detection_ids'])[:20], 'station': STATION, 'observations': observations, **identification.classify(observations, catalogs)})
     tracks.sort(key=lambda t: ({'unmatched': 0, 'unchecked': 1, 'ambiguous': 2, 'catalog_match': 3}[t['catalog_status']], t['id']))
     return {**result, 'tracks': tracks, 'search': {'date': field['date'], 'ra': field['ra'], 'dec': field['dec'], 'width_arcmin': TILE_RADIUS * 120},
             'method': METHOD, 'schema': schema, 'rubin': {'detections': len(rows), 'linked_by_rubin': len(linked), 'candidates': len(candidates), 'visits': len(visits)},

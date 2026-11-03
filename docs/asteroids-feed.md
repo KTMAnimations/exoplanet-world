@@ -300,6 +300,25 @@ visit-image cutouts through datalink, which need a token with `read:image`;
 with `read:tap` alone the search runs but images report as unavailable. Rubin
 jobs stay in the account that created them and never enter the shared queue.
 
+### Where tile decisions go
+
+A Yes, No or Unsure on a tile track is saved in that tile job's reviews under
+the account that made it. Since 3 November 2026 those decisions also appear
+under Objects (source Rubin, station X05) and in the Reports readiness table,
+and an Objects measurement links back to the tile's review. Rubin tracks are
+not run through the DECam adjacent-night search or the local orbit fit: the
+positions are Rubin catalog values from a different site, and the fit only
+carries the W84 observer position.
+
+Readiness lists Rubin entries as "Rubin reports X05 itself" and keeps them out
+of batches. The Rubin data policy (RDO-013) treats the observatory's own
+Solar System astrometry as reported to the MPC and public, and small derived
+products such as the positions of one object as shareable, so the policy is
+not the obstacle. The reasons are practical: the positions are Rubin's own
+pipeline measurements under Rubin's station code, and Rubin has said it will
+submit unlinked tracklets of three or more detections itself. Coordinate with
+the Rubin Solar System team before sending any X05 positions.
+
 ## Known asteroids predicted in a field
 
 `targets.py` re-reads the SkyBoT response the catalog check cached at the

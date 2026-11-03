@@ -48,6 +48,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   const objectKey=typeof params.object==='string'?params.object:undefined;
   const section=objectKey||pathname.startsWith('/asteroids/objects')?'objects':runId||pathname.startsWith('/asteroids/runs')?'runs':pathname.startsWith('/asteroids/reports')?'reports':'search';
   const requestedFinding=query.get('object');
+  const requestedTile=query.get('tile'),requestedTrack=query.get('track');
   const runView:AsteroidRunView=query.get('view')==='results'?'results':query.get('view')==='sources'?'sources':'review';
   const openedRun=useRef<string|null>(null);
   const [preliminary,setPreliminary]=useState<AsteroidPreliminary|null>(null),[checkState,setCheckState]=useState<PixelState>({busy:false,message:""});
@@ -155,9 +156,10 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
       }
       if (!mounted.current) return;
       setLoaded(true); setJobs(searches);
-      setSelected(value => started?.id || value || searches.find(item => item.survey && item.execution === "browser")?.id || ""); setError("");
+      const tile = requestedTile && searches.some(item => item.id === requestedTile) ? requestedTile : "";
+      setSelected(value => tile || started?.id || value || searches.find(item => item.survey && item.execution === "browser")?.id || ""); setError("");
     } catch (error) { if (mounted.current) setError(apiErrorMessage(error, "Could not load the archive list")); }
-  }, []);
+  }, [requestedTile]);
   useEffect(() => { mounted.current = true; const timer = window.setTimeout(() => void load(), 0); return () => { mounted.current = false; window.clearTimeout(timer); }; }, [load]);
   useEffect(() => {
     if (!selected) return;
@@ -202,6 +204,13 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
   };
   const readyJob = job?.id === selected && job.mode === "images" ? job : null;
   const hasCandidates = !!readyJob?.result?.tracks.some(t => t.catalog_status === "unmatched");
+  // An Objects link to a tile measurement opens that tile's review at the track.
+  const openedTile = useRef<string | null>(null);
+  useEffect(() => {
+    if (!requestedTile || !requestedTrack || readyJob?.id !== requestedTile || !hasCandidates || openedTile.current === requestedTile) return;
+    openedTile.current = requestedTile;
+    queueMicrotask(() => setReviewing(true));
+  }, [requestedTile, requestedTrack, readyJob?.id, hasCandidates]);
   const shownPreview = !reviewing && preview?.jobId === selected ? preview : null;
   const more = () => {
     if (readyJob?.execution === "browser") {
@@ -356,7 +365,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
       {pixelState.error && <p className={styles.error} role="alert">{pixelState.error}</p>}
       {fieldPreview}
       {readyJob?.ztf && <AsteroidZtf key={readyJob.id} job={readyJob} />}
-      {readyJob && reviewing && hasCandidates && <><button className="text-button" onClick={() => setReviewing(false)}><ArrowLeft size={14} /> Search</button><Review key={readyJob.id} job={readyJob} running={!!pixelState.running} onRefresh={refresh} onReviewed={reviewed} onMore={more} /></>}
+      {readyJob && reviewing && hasCandidates && <><button className="text-button" onClick={() => setReviewing(false)}><ArrowLeft size={14} /> Search</button><Review key={readyJob.id} job={readyJob} running={!!pixelState.running} initialTrack={readyJob.id === requestedTile ? requestedTrack ?? undefined : undefined} onRefresh={refresh} onReviewed={reviewed} onMore={more} /></>}
       <OrbitResults items={orbits} onRetry={key => orbitQueue.current?.retry(key)} onFollowup={(item, action) => void followupAction(item, action)} />
       <footer className={styles.links}>
         {readyJob && <a href={`/api/asteroids/jobs/${readyJob.id}/export`} download><Download size={14} /> Export</a>}

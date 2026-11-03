@@ -32,6 +32,21 @@ def _rows(manager, owner):
         if not record or record.get('decision') not in {'keep', 'unsure'} or not (record.get('result') or {}).get('track'): continue
         account = file.parents[2].name
         rows.append((account == owner, None, {'search': record['search'], 'source': 'ZTF', 'id': record['id'], 'job': file.parents[1].name}, record, account))
+    # Rubin tile decisions live in each tile job's reviews; positions are Rubin catalog values from station X05.
+    for file in manager.root.glob('*/*/job.json'):
+        record = read_json(file) or {}
+        if not record.get('rubin'): continue
+        reviews = read_json(file.parent/'reviews.json', {})
+        if not reviews: continue
+        tracks = {t['id']: t for t in (read_json(file.parent/'result.json') or {}).get('tracks', [])}
+        account = file.parents[1].name
+        for track_id, review in reviews.items():
+            track = tracks.get(track_id)
+            if not track or review.get('decision') not in {'keep', 'unsure', 'artifact'}: continue
+            flag = {'id': f'rubin-{track_id}', 'decision': review['decision'], 'observer_code': review.get('observer_code', ''), 'updated_at': review['updated_at'],
+                    'state': 'ready', 'result': {'track': {'station': 'X05', **track}}}
+            work = {'search': {k: record['rubin'][k] for k in ('date', 'ra', 'dec')}, 'source': 'Rubin', 'id': record['id'], 'job': record['id']}
+            rows.append((account == owner, None, work, flag, account))
     return sorted(rows, key=lambda r: (r[3].get('created_at', r[3]['updated_at']), r[3]['id']))
 
 
@@ -44,7 +59,8 @@ def _member(mine, run, work, flag, full):
     track = (flag.get('result') or {}).get('track')
     item = {'run_id': run, 'source': work.get('source', 'DECam'), 'search': {k: work['search'][k] for k in ('date', 'ra', 'dec')},
             'observer_code': flag['observer_code'], 'decision': flag['decision'], 'updated_at': flag['updated_at'],
-            'state': flag['state'], 'mine': mine, **({'finding_id': flag['id']} if mine else {}), **({'ztf_job': work['job']} if mine and work.get('job') else {}),
+            'state': flag['state'], 'mine': mine, **({'finding_id': flag['id']} if mine else {}), **({'ztf_job': work['job']} if mine and work.get('job') and work.get('source') == 'ZTF' else {}),
+            **({'rubin_job': work['job'], 'track_id': track['id']} if mine and track and work.get('source') == 'Rubin' else {}),
             'station': ((flag.get('result') or {}).get('track') or {}).get('station', 'W84')}
     if full:
         # Positions on the run's frames: measured when a track exists, otherwise the reviewer's marks.

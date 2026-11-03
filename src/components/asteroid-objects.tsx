@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { readApiResponse, apiErrorMessage } from "@/lib/api-response";
-import { asteroidObjectHref, asteroidRunHref, OBJECT_STATUS, type AsteroidObject, type AsteroidObjectDetail } from "@/lib/asteroids";
+import { asteroidObjectHref, asteroidRunHref, asteroidTileHref, OBJECT_STATUS, type AsteroidObject, type AsteroidObjectDetail } from "@/lib/asteroids";
 import { AsteroidObjectBlink } from "./asteroid-object-blink";
 import styles from "./asteroids.module.css";
 
@@ -72,7 +72,7 @@ export function AsteroidObjectPage({ objectKey }: { objectKey: string }) {
           {m.observations.map(o => <tr key={o.exposure}><td>{o.exposure}</td><td>{o.date_utc?.replace("T", " ").replace("Z", "")}</td><td>{number(o.ra, 7)}</td><td>{number(o.dec, 7)}</td><td>{number(o.uncertainty_arcsec, 3)}</td><td>{number(o.snr, 1)}</td><td>{o.mag != null ? `${number(o.mag)} ± ${number(o.mag_uncertainty)} ${o.band ?? ""}` : "—"}</td></tr>)}
         </tbody></table></div>
       </> : <p>{m.reason ?? (m.state === "ready" ? "No measurement saved." : "Measurement pending on the reviewer's device.")}</p>}
-      {m.run_id ? <Link className={styles.sourceLink} href={asteroidRunHref(m.run_id, m.mine ? "results" : "review", m.finding_id)}>Open run →</Link> : <span>{m.source}{m.station ? ` · station ${m.station}` : ""}</span>}
+      {m.run_id ? <Link className={styles.sourceLink} href={asteroidRunHref(m.run_id, m.mine ? "results" : "review", m.finding_id)}>Open run →</Link> : m.rubin_job ? <Link className={styles.sourceLink} href={asteroidTileHref(m.rubin_job, m.track_id)}>Open tile →</Link> : <span>{m.source}{m.station ? ` · station ${m.station}` : ""}</span>}
     </section>)}
   </section>;
 }

@@ -214,7 +214,9 @@ class AsteroidManager:
             self.shared.review(path.parent, track, reviews[track])
             atomic_json(path, reviews)
             followup = path.parent / track / 'followup.json'
-            if decision == 'keep' and candidate.get('catalog_status') == 'unmatched':
+            record = read_json(path.parent/'job.json')
+            # Rubin tiles hold X05 catalog positions; the DECam adjacent-night search does not apply to them.
+            if decision == 'keep' and candidate.get('catalog_status') == 'unmatched' and not record.get('rubin'):
                 existing = read_json(followup, {})
                 if existing.get('state') not in {'ready', 'queued', 'running'}:
                     from .survey import followup_fields
@@ -227,7 +229,6 @@ class AsteroidManager:
                             'message': 'The saved measurements cannot support an additional-night search'})
             elif followup.exists():
                 atomic_json(followup, {**read_json(followup), 'state': 'cancelled', 'message': 'Classification revised'})
-            record = read_json(path.parent/'job.json')
             if record.get('survey') and record.get('execution') == 'browser' and decision != 'unreviewed':
                 self.shared.refill_reviews(path.parent)
             if record.get('survey') and record['state'] == 'ready' and record.get('execution') != 'browser':

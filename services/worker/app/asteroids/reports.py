@@ -127,8 +127,11 @@ def _entry(manager, owner, group, approvals, checks, batched, names):
             'catalogs': bool(observations) and bool(calibration.get('astrometric_catalog')) and all(o.get('band') for o in observations),
             'magnitudes': bool(observations) and all(o.get('mag') is not None for o in observations),
             'mpc': mpc, 'names': bool(measurer_name), 'approval': approval, 'batch': in_batch}
+    # Rubin tile positions are the observatory's own pipeline values under its station code, which Rubin reports
+    # to the MPC itself; they stay listed for review and MPC checks but out of batches.
+    rubin = bool(measurement) and measurement[2].get('source') == 'Rubin'
     item['status'] = ('already_reported' if mpc.get('state') == 'reported' else f"batch_{in_batch['state']}" if in_batch
-                      else 'needs_measurement' if not measurement else 'needs_review' if len(reviewers) < REVIEWS_NEEDED
+                      else 'needs_measurement' if not measurement else 'rubin_held' if rubin else 'needs_review' if len(reviewers) < REVIEWS_NEEDED
                       else 'needs_calibration' if not (item['catalogs'] and item['magnitudes'])
                       else 'needs_mpc_check' if known and mpc.get('state') in {'unchecked', 'unavailable'}
                       else 'needs_names' if not measurer_name else 'needs_approval' if not approval else 'ready')

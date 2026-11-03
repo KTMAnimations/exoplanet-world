@@ -145,6 +145,15 @@ def test_accepted_review_queues_followup_and_revision_cancels_it(tmp_path):
     with pytest.raises(ArchiveError): m.followup_action(owner,job,'a'*20,'retry')
 
 
+def test_rubin_tile_reviews_do_not_start_a_decam_followup(tmp_path):
+    m,owner,job,path = manager(tmp_path)
+    atomic_json(path/'job.json', {**read_json(path/'job.json'), 'survey': None, 'rubin': {'key':'k','schema':'dp1','date':'2024-11-20','ra':1.,'dec':2.,'span_minutes':30,'visits':[]}})
+    atomic_json(path/'result.json', {'tracks':[track()]})
+    m._update(path,state='ready')
+    review = m.review(owner,job,'a'*20,'keep',observer_code='TEST',reviewer_id=owner)
+    assert review['decision'] == 'keep' and not (path/('a'*20)/'followup.json').exists()
+
+
 def test_followup_proposals_are_not_asserted_as_links(tmp_path, monkeypatch):
     m,owner,job,path = manager(tmp_path)
     atomic_json(path/'result.json', {'tracks':[track()]}); m._update(path,state='ready')

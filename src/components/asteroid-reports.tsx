@@ -10,7 +10,7 @@ import styles from "./asteroids.module.css";
 const yes = (value: boolean) => value ? "✓" : "—";
 const fetchReport = async (signal?: AbortSignal) => readApiResponse<AsteroidReport>(await fetch("/api/asteroids/reports", { cache: "no-store", signal }), "Could not load reports");
 const mpcText = (check: AsteroidReport["items"][number]["mpc"]) => check.state === "reported" ? `${check.matching_exposures} / ${check.our_exposures} exposures already reported`
-  : check.state === "clear" ? `Not reported (${check.station_observations} W84 observations on record)` : check.state === "unavailable" ? "Lookup failed" : check.state === "not_applicable" ? "No designation" : "Not checked";
+  : check.state === "clear" ? `Not reported (${check.station_observations} ${check.station ?? "W84"} observations on record)` : check.state === "unavailable" ? "Lookup failed" : check.state === "not_applicable" ? "No designation" : "Not checked";
 
 export function AsteroidReports() {
   const [report, setReport] = useState<AsteroidReport | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState("");

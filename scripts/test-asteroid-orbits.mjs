@@ -27,6 +27,15 @@ test('only accepted unmatched image evidence runs; observatory comes from measur
   assert.deepEqual(h.workers[0].posts[0].specification, orbitSpecification(job, track));
   h.queue.dispose();
 });
+test('Rubin tile tracks never queue a fit, and a tile flag drops a stale entry', async () => {
+  const h = harness();
+  h.queue.update(job, track); await tick(); assert.equal(h.workers.length, 1); assert.equal(h.state.length, 1);
+  const tile = { ...job, id: 'tile1', rubin: { date: '2024-11-20' }, result: { ...job.result, observatory: { mpc_code: 'X05' } } };
+  h.queue.update(tile, track); await tick(); assert.equal(h.workers.length, 1); assert.equal(h.state.length, 1);
+  h.queue.update({ ...job, rubin: tile.rubin }, track, { ...kept, updated_at: '2026-10-28T12:00:01.000Z' }); await tick();
+  assert.equal(h.state.length, 0); assert.ok(h.workers[0].stopped);
+  h.queue.dispose();
+});
 test('serial queue survives next object; persisted result includes attributable inputs and is reused', async () => {
   const h = harness(); h.queue.update(job, track); h.queue.update(job, { ...track, id: 'def' }); await tick();
   assert.equal(h.workers[0].posts.length, 1); assert.deepEqual(h.state.map(e => e.phase), ['loading', 'queued']);
