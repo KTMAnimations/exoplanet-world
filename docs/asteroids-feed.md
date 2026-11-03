@@ -265,7 +265,7 @@ fresh measurements in the browser. An analysis revision rejects late submissions
 from older selections. Excluded frames cannot occur in accepted astrometry. Other
 reviewers and source images are unchanged. Restoring frames and reanalyzing is
 supported. Reductions and asteroid viewers both use Normal / Fast speed buttons; asteroid
-blinking defaults to Normal (180 ms per frame) and Fast changes frames every display refresh.
+blinking defaults to Normal (180 ms per frame); Fast is 80 ms.
 
 ## Reports and MPC readiness
 

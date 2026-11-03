@@ -83,7 +83,7 @@ async def main():
   async def blink():
    return await page.evaluate("""()=>new Promise((resolve,reject)=>{setTimeout(()=>reject(Error('Frames did not blink')),15000);const box=document.querySelector('[aria-label="Archive field preview"]');let last='',times=[];const timer=setInterval(()=>{const img=[...box.querySelectorAll('canvas[role="img"]')].find(i=>i.style.visibility==='visible');if(img&&img.ariaLabel!==last){last=img.ariaLabel;times.push(performance.now());if(times.length===4){clearInterval(timer);resolve(times.slice(1).map((t,i)=>t-times[i]));}}},20);})""")
   await region.get_by_role('button',name='Fast',exact=True).click();fast=await blink();await region.get_by_role('button',name='Normal',exact=True).click();slow=await blink()
-  assert sum(slow)/len(slow)>2*sum(fast)/len(fast),(fast,slow)
+  assert sum(slow)/len(slow)>1.5*sum(fast)/len(fast),(fast,slow)
   async def mark_and_send(marks):
    await views.get_by_role('button',name='Review',exact=True).click()
    await region.get_by_role('button',name=re.compile('^Mark (an|another) object$')).click()
