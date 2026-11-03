@@ -233,8 +233,9 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     if (target.id !== readyJob?.id) setJob(null);
     void pixelQueue.current?.next(target.id, shownPreview.packetId);
   };
+  const [followupKey, setFollowupKey] = useState<string | null>(null);
   const followupAction = async (item: LocalOrbit, action: "retry" | "cancel" | "load") => {
-    if (action === "load" || (action === "retry" && readyJob?.execution === "browser")) { void pixelQueue.current?.run(item.jobId, item.trackId); return; }
+    if (action === "load" || (action === "retry" && readyJob?.execution === "browser")) { setFollowupKey(item.key); void pixelQueue.current?.run(item.jobId, item.trackId); return; }
     if (action === "cancel") pixelQueue.current?.stop();
     try { await api(`jobs/${item.jobId}/tracks/${item.trackId}/followup`, "POST", { action }); await refresh(); }
     catch (error) { setError(apiErrorMessage(error, "Could not update the additional-night search")); }
@@ -309,8 +310,6 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
     <nav className={`record-tabs ${styles.views}`} aria-label="Asteroid views">{([["search", "Search", "/asteroids"], ["objects", "Objects", "/asteroids/objects"], ["runs", "Runs", "/asteroids/runs"], ["reports", "Reports", "/asteroids/reports"]] as const).map(([key, label, href]) => <Link key={key} href={href} aria-current={section === key ? "page" : undefined}>{label}</Link>)}</nav>
     {findingState.busy && <AsteroidProgress compact label="Object analysis" message={findingState.message} action={<button className="text-button" onClick={()=>{pendingFindings.current=[];findingQueue.current?.stop();}}>Pause</button>} />}
     {findingState.error && <p className={styles.error} role="alert">{findingState.error} Your flag is saved under Objects.</p>}
-    {orbits.filter(item => ["queued", "loading", "computing"].includes(item.phase)).map(item =>
-      <AsteroidProgress compact key={item.key} label={`Orbit · ${item.label}`} message={item.phase === "queued" ? "Waiting for this device…" : item.phase === "loading" ? "Loading tools…" : "Fitting orbit…"} />)}
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button></p>}
     {section === "search" && <>
       {!error && !pixelState.error && !pixelState.busy && (!loaded || (selected && !readyJob)) && <AsteroidProgress label="Loading" />}
@@ -361,7 +360,6 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
       {fieldPreview}
       {readyJob?.ztf && <AsteroidZtf key={readyJob.id} job={readyJob} />}
       {readyJob && reviewing && hasCandidates && <><button className="text-button" onClick={() => setReviewing(false)}><ArrowLeft size={14} /> Search</button><Review key={readyJob.id} job={readyJob} running={!!pixelState.running} initialTrack={readyJob.id === requestedTile ? requestedTrack ?? undefined : undefined} onRefresh={refresh} onReviewed={reviewed} onMore={more} /></>}
-      <OrbitResults items={orbits} onRetry={key => orbitQueue.current?.retry(key)} onFollowup={(item, action) => void followupAction(item, action)} />
       <footer className={styles.links}>
         {readyJob && <a href={`/api/asteroids/jobs/${readyJob.id}/export`} download><Download size={14} /> Export</a>}
         {readyJob?.state === "ready" && !!readyJob.result?.known_object_failures?.length && <button className="text-button" disabled={busy} onClick={() => void action("retry")}>Retry known-object checks</button>}
@@ -372,9 +370,8 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
       {pixelState.busy && !shownPreview && <AsteroidProgress label="Loading frames" message={pixelState.message} />}
       {pixelState.error && <p className={styles.error} role="alert">{pixelState.error}</p>}
       {fieldPreview}
-      <OrbitResults items={orbits} onRetry={key => orbitQueue.current?.retry(key)} onFollowup={(item, action) => void followupAction(item, action)} />
     </> : <AsteroidHistory />)}
-    {section === "objects" && (objectKey ? <AsteroidObjectPage key={objectKey} objectKey={objectKey} /> : <AsteroidObjects />)}
+    {section === "objects" && (objectKey ? <AsteroidObjectPage key={objectKey} objectKey={objectKey} orbits={orbits} search={followupKey ? { key: followupKey, state: pixelState } : undefined} onRetryOrbit={key => orbitQueue.current?.retry(key)} onFollowup={(item, action) => void followupAction(item, action)} /> : <AsteroidObjects />)}
     {section === "reports" && <AsteroidReports />}
   </div>;
 }
@@ -412,39 +409,6 @@ function Review({ job, running, initialTrack, onRefresh, onReviewed, onMore }: {
     </div>
     {current ? <Track key={current.id} track={{ ...current, review: reviews[current.id] ?? current.review }} jobId={job.id} onRefresh={onRefresh} onSaved={saved} onSaving={setSaving} /> : (running || ["queued", "running"].includes(job.state) ? <AsteroidProgress compact label="Searching for the next candidate" /> : <div className={styles.empty} role="status"><p>Review complete.</p>{job.state === "ready" && <button className="primary-button" onClick={onMore}>Search more fields <ArrowRight size={15} /></button>}</div>)}
   </section>;
-}
-
-function OrbitResults({ items, onRetry, onFollowup }: { items: LocalOrbit[]; onRetry: (key: string) => void; onFollowup: (item: LocalOrbit, action: "retry" | "cancel" | "load") => void }) {
-  if (!items.length) return null;
-  const download = (item: LocalOrbit) => {
-    const { jobId, trackId, review, specification, result, workerVersion, followup } = item;
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ jobId, trackId, review, specification, result, workerVersion, followup }, null, 2)], { type: "application/json" }));
-    const link = document.createElement("a"); link.href = url; link.download = `orbit-${trackId}.json`; link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-  return <details className={styles.orbits}>
-    <summary>Orbit results · {items.length}<span>On this device</span></summary>
-    {items.map(item => <article key={item.key} aria-label={`Orbit ${item.trackId}`}>
-      <div className={styles.orbitHeading}><span>{item.label}{item.review.observer_code ? ` · ${item.review.observer_code}` : ""}</span>
-        <span role="status">{item.phase === "done" ? item.result?.message : item.phase === "error" ? "Could not compute" : item.phase === "queued" ? "Queued" : item.phase === "loading" ? "Loading tools…" : "Computing…"}</span></div>
-      {item.result?.elements && <>
-        <dl>{([
-          ["a_au", "Semi-major axis", "AU"], ["e", "Eccentricity", ""], ["i_deg", "Inclination", "°"],
-          ["node_deg", "Ascending node", "°"], ["perihelion_deg", "Argument of perihelion", "°"], ["mean_anomaly_deg", "Mean anomaly", "°"],
-        ] as const).map(([key, label, unit]) => { const value = item.result!.elements![key], sigma = item.result?.formal_element_sigma?.[key];
-          return <div key={key}><dt>{label}</dt><dd>{value === null ? "Undefined" : `${value.toFixed(key === "a_au" || key === "e" ? 4 : 2)}${sigma != null ? ` ± ${sigma.toPrecision(2)}` : ""} ${unit}`}</dd></div>; })}</dl>
-        <p>Epoch JD {item.result.epoch_jd_tdb?.toFixed(6)} TDB · ecliptic J2000. Uncertainties are formal estimates.</p>
-      </>}
-      {(item.result?.reason || item.error) && <p>{item.error ?? item.result?.reason}</p>}
-      {item.followup && <p>{["queued", "running"].includes(item.followup.state) ? `Searching additional nights · ${item.followup.cursor} / ${item.followup.fields.length}` : item.followup.state === "ready" ? `Additional nights searched: ${item.followup.cursor}. Nights with unmatched tracks: ${item.followup.groups.length}.` : item.followup.message}
-        {item.followup.state === "pending" && <> <button className="text-button" onClick={() => onFollowup(item, "load")}>Search on this device</button></>}
-        {(["failed", "cancelled"].includes(item.followup.state)) && <> <button className="text-button" onClick={() => onFollowup(item, "retry")}>Retry search</button></>}
-        {["queued", "running"].includes(item.followup.state) && <> <button className="text-button" onClick={() => onFollowup(item, "cancel")}>Stop search</button></>}
-      </p>}
-      {item.phase === "done" && <button className="text-button" onClick={() => download(item)}><Download size={13} /> Download orbit</button>}
-      {item.phase === "error" && <button className="text-button" onClick={() => onRetry(item.key)}>Retry orbit</button>}
-    </article>)}
-  </details>;
 }
 
 function Guide() {

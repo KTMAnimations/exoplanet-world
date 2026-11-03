@@ -111,16 +111,12 @@ async def main():
         await page.get_by_role('button', name='Yes', exact=True).click()
         await nav.get_by_text('2 / 3', exact=True).wait_for()
         await page.get_by_role('button', name='Pause frames', exact=True).wait_for()
-        await page.get_by_text('Orbit results ·', exact=False).click()
-        await page.get_by_text('More nights needed', exact=True).first.wait_for(timeout=180000)
-        await page.screenshot(path=str(args.output/'local-orbit-result.png'), full_page=True)
         await page.get_by_role('button', name='Previous object', exact=True).click()
         await page.get_by_role('button', name='Yes', exact=True).wait_for()
         assert await page.get_by_role('button', name='Yes', exact=True).get_attribute('aria-pressed') == 'true'
         await page.get_by_text('Saved · TEST.', exact=False).wait_for()
         await page.get_by_role('button', name='Artifact', exact=True).click()
         await nav.get_by_text('2 / 3', exact=True).wait_for()
-        assert await page.get_by_text('Orbit results ·', exact=False).count() == 0
         await page.get_by_role('button', name='Unsure', exact=True).wait_for()
         state['fail_save'] = True
         await page.get_by_role('button', name='Unsure', exact=True).click()

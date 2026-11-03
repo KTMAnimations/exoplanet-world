@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import { readApiResponse, apiErrorMessage } from "@/lib/api-response";
 import { asteroidObjectHref, asteroidRunHref, asteroidTileHref, OBJECT_STATUS, type AsteroidObject, type AsteroidObjectDetail } from "@/lib/asteroids";
 import { AsteroidObjectBlink } from "./asteroid-object-blink";
+import { AsteroidOrbit, objectOrbits, type FollowupAction } from "./asteroid-orbit";
+import type { LocalOrbit } from "@/lib/asteroid-orbits";
+import type { PixelState } from "@/lib/asteroid-pixels";
 import styles from "./asteroids.module.css";
 
 const number = (value: number | null | undefined, digits = 2) => value != null && Number.isFinite(value) ? value.toFixed(digits) : "—";
@@ -41,7 +44,7 @@ export function AsteroidObjects() {
   </section>;
 }
 
-export function AsteroidObjectPage({ objectKey }: { objectKey: string }) {
+export function AsteroidObjectPage({ objectKey, orbits, search, onRetryOrbit, onFollowup }: { objectKey: string; orbits: LocalOrbit[]; search?: { key: string; state: PixelState }; onRetryOrbit: (key: string) => void; onFollowup: (item: LocalOrbit, action: FollowupAction) => void }) {
   const { data, error } = useObjects<AsteroidObjectDetail>(`objects/${encodeURIComponent(objectKey)}`, "Could not load this object");
   if (error) return <p className={styles.error} role="alert">{error}</p>;
   if (!data) return <p role="status">Loading object…</p>;
@@ -64,6 +67,7 @@ export function AsteroidObjectPage({ objectKey }: { objectKey: string }) {
     </dl>
     {data.members.find(m => m.summary) && <p>{data.members.find(m => m.summary)!.summary}</p>}
     {!!identities.length && <><h3>{data.status === "known" ? "Catalog check" : "Possible catalog matches"}</h3><div className={styles.runTable}><table><thead><tr><th>Object</th><th>Exposures</th><th>Largest separation</th><th>Largest catalog uncertainty</th><th>Result</th></tr></thead><tbody>{identities.map(item => <tr key={item.id}><td>{item.name}</td><td>{item.exposures}</td><td>{number(item.max_separation_arcsec)} ″</td><td>{number(item.max_uncertainty_arcsec)} ″</td><td>{item.jpl ? jplResult(item.jpl) : catalogResult[item.result]}</td></tr>)}</tbody></table></div></>}
+    {objectOrbits(orbits, data.members).map(item => <AsteroidOrbit key={item.key} item={item} search={search?.key === item.key ? search.state : undefined} onRetry={() => onRetryOrbit(item.key)} onFollowup={action => onFollowup(item, action)} />)}
     {data.members.map((m, i) => <section key={`${m.run_id}:${m.observer_code}:${i}`} aria-label={`Measurement ${i + 1}`}>
       <h3>{m.source} · {m.search.date} · {m.observer_code} · {DECISION[m.decision]}</h3>
       {m.observations ? <>

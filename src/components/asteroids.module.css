@@ -68,16 +68,6 @@
 .guide p { max-width: 360px; line-height: 1.6; }
 .guide img { display: block; width: min(320px, 100%); height: auto; border-radius: 4px; }
 .guide button { margin: .5rem 0; }
-.orbits { margin: 1rem 0; font-size: .8rem; }
-.orbits summary { cursor: pointer; padding: .6rem 0; }
-.orbits summary span { margin-left: 1rem; color: var(--muted); font-size: .72rem; }
-.orbits article { border-top: 1px solid var(--line); padding: 1rem 0; }
-.orbitHeading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1rem; }
-.orbitHeading > span:first-child { color: var(--muted); font-variant-numeric: tabular-nums; }
-.orbits p { color: var(--muted); line-height: 1.6; max-width: 70ch; font-size: .75rem; }
-.orbits dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .8rem 1.4rem; margin: 1.2rem 0; }
-.orbits dt { color: var(--muted); font-size: .72rem; margin-bottom: .3rem; }
-.orbits dd { margin: 0; font-variant-numeric: tabular-nums; }
 .searchCounts { color: var(--muted); font-size: .75rem; line-height: 1.6; }
 .empty { display: grid; justify-items: start; gap: .6rem; padding: .75rem 0; font-size: .85rem; color: var(--muted); }
 .empty p { margin: 0 0 .5rem; }
@@ -160,6 +150,7 @@
 .evidence h2 { font-size:1.15rem; font-weight:500; }
 .evidence h3 { font-size:.9rem; font-weight:500; margin:1.5rem 0 .6rem; }
 .evidence p { color:var(--muted); max-width:75ch; }
+.evidence p.error { color:#a12c22; }
 .evidence .runHeading { margin:.2rem 0 .6rem; }
 .evidence .runHeading > span { font-size:.75rem; color:var(--muted); }
 .evidenceActions { display:flex; flex-wrap:wrap; gap:.8rem 1.2rem; align-items:center; margin-top:1rem; }

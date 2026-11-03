@@ -52,7 +52,7 @@ export function AsteroidEvidence({ finding, preview, onFrame, onUndo, onRetry, a
         return <tr key={o.exposure}><td>{index >= 0 ? <button className="text-button" onClick={() => onFrame(index)}>{index + 1}</button> : o.exposure}</td><td>{o.date_utc.replace("T", " ").replace("Z", "")}</td><td>{number(o.ra, 7)}</td><td>{number(o.dec, 7)}</td><td>{number(o.uncertainty_arcsec, 3)}</td><td>{number(o.snr, 1)}</td><td>{o.mag != null ? `${number(o.mag)} ± ${number(o.mag_uncertainty ?? undefined)} ${o.band ?? ""}` : "—"}</td></tr>;
       })}</tbody></table></div>
       {!!magnitudes.length && <p>Aperture magnitudes on each image&apos;s {calibration?.photometric_catalog?.join(", ") ?? "archive"} zero point, without aperture correction.</p>}
-      {track.catalog_status !== "catalog_match" && <p>{track.catalog_status !== "unmatched" ? "Orbit fitting waits for an unmatched candidate." : finding.decision !== "keep" ? "Mark this object again to request an orbit fit." : "Orbit fit status appears below when available."}</p>}
+      {track.catalog_status !== "catalog_match" && <p>{track.catalog_status !== "unmatched" ? "Orbit fitting waits for an unmatched candidate." : finding.decision !== "keep" ? "Mark this object again to request an orbit fit." : "The orbit fit is on this object's page under Objects."}</p>}
     </>}
     {!!finding.result?.failed_exposures?.length && <><h3>Unmeasured frames</h3>{finding.result.failed_exposures.map(f => <p key={f.exposure}>{f.exposure}: {f.reason}</p>)}</>}
     {finding.decision!=='unreviewed'&&onUndo&&<div className={styles.runTabs}><button className="text-button" disabled={busy} onClick={()=>void revise(()=>onUndo(finding))}>Remove result</button></div>}
