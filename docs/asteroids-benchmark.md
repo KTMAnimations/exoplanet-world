@@ -364,3 +364,42 @@ feed are described in [asteroids-feed.md](asteroids-feed.md). The separate
 [48-injection sensitivity receipt](asteroids-feed-sensitivity.json) records its
 misses and limited controls; historical benchmark receipts from earlier versions
 are not retroactively relabelled as validation of this release.
+
+## Detector v3: slow movers and a lower peak threshold, 3 November 2026
+
+`decam-pixels-v3` changes two things in `pixels.py`. The stationary-source
+filter now treats a detection as a star only when sources sit within 0.8″ of it
+in at least three exposures that together span at least 75% of the night's
+sequence. The previous rule counted epochs alone, so an asteroid moving less
+than about 19″/hour matched itself in neighbouring 2.5-minute frames and was
+deleted as stationary, leaving at most its first and last detections. On a real
+field (2020-10-21, 353.36°, −3.27°) 2012 CH26 at V 21.0 was detected in all
+eight frames at S/N 42–54 and still produced no track for this reason; with v3
+it links. The DAOStarFinder peak threshold drops from 5 to 4 sky sigma; the
+aperture S/N floor of 7 is unchanged.
+
+`scripts/benchmark-asteroid-pixel-injections.py --version 3` freezes the v3
+code (`docs/asteroids-pixel-pilot-v3-plan.json`) and extends the October plan
+with 15 and 20″/hour and a 4-sigma peak: 96 injections into the same real
+DECam exposures, four positions each (`docs/asteroids-pixel-real-injections-v3.json`).
+Results, recovered of injected:
+
+| peak σ | 10″/h | 15″/h | 20″/h | 35″/h | 80″/h | 140″/h |
+|---|---|---|---|---|---|---|
+| 4 | 1/4 | 3/4 | 1/4 | 2/4 | 2/4 | 0/4 |
+| 5 | 2/4 | 4/4 | 3/4 | 1/4 | 3/4 | 0/4 |
+| 10 | 4/4 | 4/4 | 4/4 | 4/4 | 3/4 | 3/4 |
+| 20 | 4/4 | 4/4 | 4/4 | 4/4 | 4/4 | 4/4 |
+
+On the October grid (5, 10, 20 σ at 10, 35, 80, 140″/hour) recovery rises from
+25/48 to 36/48; the 5-sigma row goes from 0/16 to 6/16 and 10″/hour at 20 sigma
+from 1/4 to 4/4. Purity is unchanged: no extra tracks in any case and no false
+tracks in either shuffled-timestamp control. Astrometric p95 error grows from
+0.13″ to 0.27″ because fainter detections now enter tracks; it stays under the
+0.3″ uncertainty floor. Objects detected in fewer than four frames still do not
+link: 2006 DH137 at V 22.7 reaches S/N 8–9.5 in three of eight frames and
+remains a case for the predicted-position **Mark** flow.
+
+Because `pixels.py` is hash-versioned, this release re-keys every DECam field
+identity: earlier completed analyses are not reused, saved motion suggestions
+are recomputed, and open review tabs must reload before loading a field.

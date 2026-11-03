@@ -56,3 +56,13 @@ def test_flags_remember_their_target_and_measurements_resolve_to_it(tmp_path,mon
     done=findings.complete(m,path,packet,flag['id'],{'packet_sha256':work['sha256'],'method_sha256':flag['method_sha256'],'analysis_revision':0,
         'result':{'track':{'id':'c'*20,'observations':observations(work['rows'])},'images':{'manifest':{'frames':[{'index':i,'width':320} for i in range(4)]},'frames':__import__('test_asteroid_objects').track_frames()}}})
     assert seen['target']=='2024 AP1' and done['result']['track']['target']=='2024 AP1' and done['result']['track']['catalog_name']=='2024 AP1'
+
+
+def test_a_broken_catalog_cache_is_a_clear_error_not_a_crash(tmp_path,monkeypatch):
+    m,owner,job,path,packet,work=ready(tmp_path)
+    monkeypatch.setattr(known,'download',lambda *a,**k:json.dumps(ROWS).encode())
+    targets.predicted(path,packet)
+    cached=next((path/'device'/packet/'known').glob('*.json'))
+    cached.write_text('<html>busy</html>')
+    monkeypatch.setattr(known,'cone',lambda *a:None)
+    with pytest.raises(ArchiveError,match='no usable predictions'):targets.predicted(path,packet)

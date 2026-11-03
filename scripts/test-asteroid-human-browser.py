@@ -124,7 +124,7 @@ async def main():
   for i in range(8):
    await slider.press('Home')
    for _ in range(i):await slider.press('ArrowRight')
-   await region.get_by_role('img',name='Measured object 1',exact=True).wait_for()
+   await region.get_by_role('img',name=re.compile('GP163|^Object 1$')).first.wait_for()  # markers carry the object's name once identified
   views=region.get_by_role('group',name='Run views')
   await views.get_by_role('button',name='Results · 2',exact=True).click()
   evidence=region.get_by_role('region',name='Object results')
@@ -187,7 +187,7 @@ async def main():
   await evidence.get_by_text('8 / 8 included frames',exact=True).wait_for()
   await page.wait_for_function("[...document.querySelectorAll('button')].some(b=>b.textContent==='Yes'&&!b.disabled)")
   await views.get_by_role('button',name='Review',exact=True).click()
-  await region.get_by_role('img',name=re.compile('Measured object')).wait_for()
+  await region.get_by_role('img',name=re.compile('GP163|SS336|^Object [12]$')).first.wait_for()
   await page.evaluate('window.scrollTo(0,0)')
   await page.screenshot(path=str(a.output/'field-review.png'),full_page=True)
   await page.set_viewport_size({'width':390,'height':844})

@@ -30,9 +30,12 @@ from .known import classify, cone
 from .linker import Limits, associate, project
 from ..rubin.storage import atomic_json, digest, file_hash, now
 
-VERSION = "decam-pixels-v2"
-SETTINGS = {"peak_sigma": 5.0, "min_snr": 7.0, "stationary_radius_arcsec": .8,
-            "stationary_epochs": 3, "registration_p95_arcsec": .8, "min_registration_stars": 12,
+VERSION = "decam-pixels-v3"
+# A detection is stationary only when sources sit at its position in at least three
+# exposures that span most of the night: a slow mover matches itself in neighbouring
+# frames, so counting epochs alone discarded everything below ~19"/hour.
+SETTINGS = {"peak_sigma": 4.0, "min_snr": 7.0, "stationary_radius_arcsec": .8,
+            "stationary_epochs": 3, "stationary_span_fraction": .75, "registration_p95_arcsec": .8, "min_registration_stars": 12,
             "astrometric_floor_arcsec": .3, "max_sources_per_frame": 2500,
             "min_motion_arcsec": 3.0, "min_exposures": 4, "max_candidates": 100}
 LIMITS = Limits(max_rate=150, max_residual=.8, max_prediction_error=1.2)
@@ -107,10 +110,13 @@ def moving_sources(groups, center):
         registration.append({"reference_stars": len(residuals), "median_arcsec": float(np.median(residuals)),
                              "p95_arcsec": float(np.percentile(residuals,95))})
     moving, stationary = [], 0
+    times = [float(np.median([s["mjd_utc"] for s in group])) if group else 0.0 for group in groups]
+    span = max(times) - min(times)
     for i, group in enumerate(groups):
         for point, source in zip(points[i],group):
-            epochs = sum(bool(tree.query_ball_point(point,SETTINGS["stationary_radius_arcsec"])) for tree in trees)
-            if epochs >= SETTINGS["stationary_epochs"]:
+            matched = [j for j, tree in enumerate(trees) if tree.query_ball_point(point,SETTINGS["stationary_radius_arcsec"])]
+            spread = max(times[j] for j in matched) - min(times[j] for j in matched) if matched else 0.0
+            if len(matched) >= SETTINGS["stationary_epochs"] and (span <= 0 or spread >= SETTINGS["stationary_span_fraction"] * span):
                 stationary += 1
             else:
                 moving.append(source)

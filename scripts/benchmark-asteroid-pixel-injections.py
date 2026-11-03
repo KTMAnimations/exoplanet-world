@@ -38,14 +38,22 @@ def same_track(track,truth):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output',type=Path,default=ROOT/'docs/asteroids-pixel-real-injections-v2.json')
+    parser.add_argument('--version',type=int,default=2,help='2 reproduces the frozen October plan; 3 freezes the current code with slower rates and a 4-sigma peak')
+    parser.add_argument('--output',type=Path)
     args=parser.parse_args()
-    frozen=json.loads((ROOT/'docs/asteroids-pixel-pilot-v2-plan.json').read_text())
+    args.output=args.output or ROOT/f'docs/asteroids-pixel-real-injections-v{args.version}.json'
+    plan_file=ROOT/f'docs/asteroids-pixel-pilot-v{args.version}-plan.json'
+    if args.version>=3 and not plan_file.exists():
+        previous=json.loads((ROOT/'docs/asteroids-pixel-pilot-v2-plan.json').read_text())
+        atomic_json(plan_file,{**previous,'created_at':now(),'implementation_sha256':{path:file_hash(ROOT/path) for path in previous['implementation_sha256']},
+                               'note':'v3 freezes decam-pixels-v3: a 4-sigma peak threshold and a stationary filter that needs matches across most of the night.'})
+    frozen=json.loads(plan_file.read_text())
     for path,sha in frozen['implementation_sha256'].items():
         if file_hash(ROOT/path)!=sha:raise SystemExit('Frozen implementation changed: '+path)
     field=frozen['fields'][0]
+    peaks,rates=([5,10,20],[10,35,80,140]) if args.version==2 else ([4,5,10,20],[10,15,20,35,80,140])
     plan={'field':field['search'],'implementation_sha256':frozen['implementation_sha256'],
-          'script_sha256':file_hash(Path(__file__)),'peak_sky_sigma':[5,10,20],'rates_arcsec_hour':[10,35,80,140],
+          'script_sha256':file_hash(Path(__file__)),'peak_sky_sigma':peaks,'rates_arcsec_hour':rates,
           'offsets_east_north_arcsec':[[-45,-45],[-45,45],[45,-45],[45,45]],'exposure_integration_samples':21,
           'photon_noise':'Poisson electrons using GAINA; seed = 20261028 + peak_sky_sigma*1000 + rate',
           'scope':'Fixed Gaussian PSF injections with photon noise, trailed during each real exposure, added to native calibrated pixels with original quality masks. v2 declares four grid positions after v1 revealed a blend at its single fixed position. v1 misses are preserved; no detector or linker thresholds changed. This is a development sensitivity experiment on one field, not survey-wide completeness. Unexplained extra tracks count conservatively as false. Timestamp permutations are negative controls, not new observations.'}

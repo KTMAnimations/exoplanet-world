@@ -143,3 +143,15 @@ def test_partial_exposure_failures_remain_in_exported_manifest(tmp_path,monkeypa
         pixels.run({'date':'2016-05-04','ra':205,'dec':-13},tmp_path)
     manifest=json.loads((tmp_path/'field-manifest.json').read_text())
     assert len(manifest['failed_exposures'])==5 and manifest['frames']==[]
+
+
+def test_slow_movers_survive_the_stationary_filter_while_stars_do_not():
+    at=lambda i:57512+i*2.5/1440
+    stars=[[{'id':f'star-{i}-{k}','exposure':str(i),'mjd_utc':at(i),'ra':205+k*.01,'dec':-13+(k%7)*.004} for k in range(60)] for i in range(8)]
+    slow=[{'id':f'slow-{i}','exposure':str(i),'mjd_utc':at(i),'ra':205.0005+i*0.7/3600,'dec':-13.02} for i in range(8)]  # 0.7″ per frame, below the 0.8″ radius
+    moving,registration=pixels.moving_sources([stars[i]+[slow[i]] for i in range(8)],(205,-13))
+    assert registration['stationary_detections_removed']==60*8
+    assert sorted(m['id'] for m in moving)==[s['id'] for s in slow]
+    flicker=[g+([{'id':f'flicker-{i}','exposure':str(i),'mjd_utc':at(i),'ra':205.0005,'dec':-13.03}] if i in (0,4,7) else []) for i,g in enumerate(stars)]
+    moving,registration=pixels.moving_sources(flicker,(205,-13))
+    assert not moving  # a star seen in only three frames spread across the night is still a star

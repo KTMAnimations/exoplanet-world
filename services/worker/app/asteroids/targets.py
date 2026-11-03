@@ -28,7 +28,12 @@ def raw_catalog(ra, dec, mjd, directory):
     path = Path(directory) / (digest(params) + ".json")
     if not path.exists(): known.cone(ra, dec, mjd, directory)
     if not path.exists(): raise ArchiveError('The catalog cache layout changed; predictions are unavailable')
-    return json.loads(path.read_bytes())
+    try:
+        rows = json.loads(path.read_bytes())
+        if not isinstance(rows, list): raise ValueError()
+        return rows
+    except (ValueError, UnicodeDecodeError):
+        raise ArchiveError('The catalog service gave no usable predictions for this field') from None
 
 
 def _number(row, key):
