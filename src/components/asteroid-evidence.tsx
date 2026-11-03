@@ -71,6 +71,6 @@ export function AsteroidSources({ preview }: { preview: FieldPreview }) {
       <td>{frame.index + 1}</td><td>{frame.source?.exposure ?? preview.rows?.[frame.index]?.obs_id}</td><td>{frame.date_utc.replace("T", " ")}</td><td>{frame.source?.exptime ?? preview.rows?.[frame.index]?.exptime}</td><td>{frame.source?.filter ?? preview.rows?.[frame.index]?.obs_bandpass}</td>
       <td>{Object.entries(frame.source?.products ?? {}).map(([kind, product]) => sourceURL(product.url) && <a key={kind} className={styles.sourceLink} {...external} href={sourceURL(product.url)}>{kind === "image" ? "FITS image" : "Quality mask"} ↗</a>)}</td>
     </tr>)}</tbody></table></div>
-    <a {...external} href="https://astroarchive.noirlab.edu/">Open NOIRLab archive ↗</a>
+    <a className={styles.sourceLink} {...external} href="https://astroarchive.noirlab.edu/">Open NOIRLab archive ↗</a>
   </section>;
 }

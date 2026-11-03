@@ -56,7 +56,7 @@ export function AsteroidObjectPage({ objectKey }: { objectKey: string }) {
       <div><dt>Sources</dt><dd>{data.sources.join(", ")}</dd></div>
       <div><dt>Magnitude (median)</dt><dd>{data.mag != null ? `${number(data.mag)} ${data.bands.join(", ")}` : "—"}</dd></div>
       <div><dt>Reference catalogs</dt><dd>{calibration?.astrometric_catalog || calibration?.photometric_catalog ? `${calibration.astrometric_catalog?.join(", ") ?? "—"} positions · ${calibration.photometric_catalog?.join(", ") ?? "—"} photometry` : "—"}</dd></div>
-      <div><dt>Decisions</dt><dd>{(["keep", "unsure", "artifact"] as const).filter(d => data.votes[d]).map(d => `${DECISION[d]} × ${data.votes[d]}`).join(" · ") || "—"}</dd></div>
+      <div><dt>Decisions</dt><dd>{(["keep", "unsure", "artifact"] as const).filter(d => data.votes[d]).map(d => `${data.votes[d]} ${DECISION[d]}`).join(" · ") || "—"}</dd></div>
       <div><dt>Observers</dt><dd>{data.observers.join(", ")}</dd></div>
     </dl>
     {data.members.find(m => m.summary) && <p>{data.members.find(m => m.summary)!.summary}</p>}
@@ -69,7 +69,7 @@ export function AsteroidObjectPage({ objectKey }: { objectKey: string }) {
           {m.observations.map(o => <tr key={o.exposure}><td>{o.exposure}</td><td>{o.date_utc?.replace("T", " ").replace("Z", "")}</td><td>{number(o.ra, 7)}</td><td>{number(o.dec, 7)}</td><td>{number(o.uncertainty_arcsec, 3)}</td><td>{number(o.snr, 1)}</td><td>{o.mag != null ? `${number(o.mag)} ± ${number(o.mag_uncertainty)} ${o.band ?? ""}` : "—"}</td></tr>)}
         </tbody></table></div>
       </> : <p>{m.reason ?? (m.state === "ready" ? "No measurement saved." : "Measurement pending on the reviewer's device.")}</p>}
-      {m.run_id ? <Link href={asteroidRunHref(m.run_id, m.mine ? "results" : "review", m.finding_id)}>Open run →</Link> : <span>{m.source}{m.station ? ` · station ${m.station}` : ""}</span>}
+      {m.run_id ? <Link className={styles.sourceLink} href={asteroidRunHref(m.run_id, m.mine ? "results" : "review", m.finding_id)}>Open run →</Link> : <span>{m.source}{m.station ? ` · station ${m.station}` : ""}</span>}
     </section>)}
   </section>;
 }

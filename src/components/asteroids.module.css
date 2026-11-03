@@ -34,7 +34,8 @@
 .playback { display: flex; align-items: center; gap: .8rem; padding-top: .9rem; }
 .playback button { min-width: 44px; min-height: 44px; justify-content: center; }
 .scrub { flex: 1; text-align: center; font-variant-numeric: tabular-nums; }
-.scrub input { width: 100%; accent-color: var(--green-dark); }
+.workspace .scrub { display: flex; align-items: center; gap: .7rem; color: var(--muted); }
+.scrub input { width: 100%; min-width: 0; flex: 1; accent-color: var(--green-dark); }
 .frameTime { text-align: center; color: var(--muted); font-size: .72rem; font-variant-numeric: tabular-nums; margin: .6rem 0; }
 .displayOptions { display: flex; gap: 1.2rem; align-items: center; }
 .displayOptions label { display: flex; gap: .4rem; align-items: center; min-height: 44px; }

@@ -53,7 +53,7 @@ export function AsteroidObjectBlink({ member }: { member: AsteroidObjectMember }
     {!complete && preview && <AsteroidProgress label="Loading frames" message={`${frames.length} / ${preview.total}`} completed={frames.length} total={preview.total} />}
     <div className={styles.playback}>
       <button className="secondary-button" disabled={!complete} aria-label={playing ? "Pause frames" : "Play frames"} onClick={() => setPlay(!playing)}>{playing ? <Pause size={17} /> : <Play size={17} />}</button>
-      <label className={styles.scrub}><span>{frames.length ? current + 1 : 0} / {preview?.total ?? 0}</span><input type="range" disabled={!complete} aria-label="Exposure frame" min={0} max={Math.max(0, frames.length - 1)} value={current} onChange={event => { setPlay(false); setFrame(Number(event.target.value)); }} /></label>
+      <label className={styles.scrub}><input type="range" disabled={!complete} aria-label="Exposure frame" min={0} max={Math.max(0, frames.length - 1)} value={current} onChange={event => { setPlay(false); setFrame(Number(event.target.value)); }} /><span>{frames.length ? current + 1 : 0} / {preview?.total ?? 0}</span></label>
     </div>
     <div className={styles.speed} role="group" aria-label="Blink speed">{BLINK_SPEEDS.map(([value, label]) => <button type="button" className="text-button" key={value} aria-pressed={speed === value} onClick={() => setSpeed(value)}>{label}</button>)}</div>
     {shown && <p className={styles.frameTime}>{shown.date_utc.replace("T", " · ")} UTC</p>}
