@@ -212,7 +212,8 @@ def run(field, directory, checkpoint=lambda: None, progress=lambda message: None
 
 
 def _cutout(visit, detector, ra, dec, radius):
-    """A FITS cutout of one visit image through datalink; needs a token with read:image."""
+    """A FITS cutout of one visit image through datalink and SODA; needs a token with read:image."""
+    import xml.etree.ElementTree as ET
     rows = query(f"SELECT access_url FROM ivoa.ObsCore WHERE dataproduct_subtype='lsst.visit_image' AND lsst_visit={int(visit)} AND lsst_detector={int(detector)}", 5)
     if not rows: raise ArchiveError('Rubin serves no image for this visit yet')
     headers = {'Authorization': 'Bearer ' + token()}
@@ -220,15 +221,32 @@ def _cutout(visit, detector, ra, dec, radius):
         links = requests.get(rows[0]['access_url'], headers=headers, timeout=(20, 120))
         if links.status_code == 403: raise ArchiveError('The Rubin token lacks image access (read:image)')
         links.raise_for_status()
-        service = re.search(r'name="accessURL" value="([^"]+)"', links.text)
-        identifier = re.search(r'<TD>(ivo://[^<]+|butler://[^<]+)</TD>', links.text)
-        if not service or not identifier: raise ArchiveError('Rubin returned no cutout service for this image')
-        cut = requests.get(service.group(1), params={'ID': identifier.group(1), 'POS': f'CIRCLE {ra} {dec} {radius}'}, headers=headers, timeout=(20, 300))
+        service = _soda(links.content)
+        cut = requests.get(service['url'], params={'ID': service['id'], 'CIRCLE': f'{ra} {dec} {radius}'}, headers=headers, timeout=(20, 300))
         if cut.status_code == 403: raise ArchiveError('The Rubin token lacks image access (read:image)')
         cut.raise_for_status()
+        if not cut.content.startswith(b'SIMPLE'): raise ArchiveError('Rubin returned no FITS cutout for this visit')
         return cut.content
     except requests.RequestException:
         raise ArchiveError('Rubin image service did not answer; retry later') from None
+
+
+def _soda(document):
+    """The image-pixels SODA service and dataset ID from a datalink VOTable."""
+    import xml.etree.ElementTree as ET
+    ns = '{http://www.ivoa.net/xml/VOTable/v1.3}'
+    try: root = ET.fromstring(document)
+    except ET.ParseError: raise ArchiveError('Rubin returned an unreadable datalink document') from None
+    chosen = None
+    for resource in root.iter(ns + 'RESOURCE'):
+        if resource.attrib.get('utype') != 'adhoc:service': continue
+        params = {p.attrib.get('name'): p.attrib.get('value') for p in resource.iter(ns + 'PARAM')}
+        if not params.get('accessURL') or not params.get('ID'): continue
+        if 'SODA' not in (params.get('standardID') or ''): continue
+        detail = params.get('CUTOUTDETAIL', 'Image')
+        if chosen is None or detail == 'Image': chosen = {'url': params['accessURL'], 'id': params['ID']}
+    if not chosen: raise ArchiveError('Rubin returned no cutout service for this image')
+    return chosen
 
 
 def images(track, directory, checkpoint=lambda: None):
