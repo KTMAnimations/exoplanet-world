@@ -72,7 +72,8 @@ async def main():
   await region.get_by_role('progressbar',name='Motion check',exact=True).wait_for()
   await page.evaluate('window.scrollTo(0,0)')
   await page.screenshot(path=str(a.output/'motion-check.png'),full_page=True)
-  await region.get_by_text('2 motion suggestions',exact=True).wait_for()
+  # decam-pixels-v3 also finds 2015 BP506 (mag 21.4) on this field, within 0.2" of its SkyBoT prediction on all eight frames.
+  await region.get_by_text('3 motion suggestions',exact=True).wait_for()
   assert await region.get_by_role('button',name='Next field',exact=True).is_enabled()
   assert page.url==permalink and not saved,'Preliminary check advanced or classified the field'
   assert not (await (await context.request.get(worker+'/runs',headers=headers)).json())['items'],'Automatic check appeared in history'
