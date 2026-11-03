@@ -178,20 +178,25 @@ async def main():
 
   assert await page.evaluate('window.__pipRequests')==0
   assert any(p['label']=='Motion check' and p['max']>1 and p['value']>0 for p in await page.evaluate('window.__progress'))
-  await page.get_by_role('button',name='My findings · 2',exact=True).click()
-  panel=page.get_by_role('region',name='My findings')
-  await panel.get_by_text('Yes · TEST',exact=True).first.wait_for();assert await panel.get_by_text('Yes · TEST',exact=True).count()==2
+  # Findings live under Objects since the tab reorganisation; a catalogue-identified object offers only "Remove flag" on its results, not Yes/No/Unsure.
+  tabs=page.get_by_role('navigation',name='Asteroid views');objects=page.get_by_role('region',name='Objects');rows=objects.locator('tbody tr')
+  async def my_objects():
+   await tabs.get_by_role('link',name='Objects',exact=True).click();await objects.get_by_role('button',name='Mine',exact=True).click();await rows.first.wait_for()
+   return await rows.all_text_contents()
+  listed=await my_objects();assert len(listed)==2 and all('TEST' in t for t in listed),listed
   await page.evaluate('window.scrollTo(0,0)')
   await page.screenshot(path=str(a.output/'findings.png'),full_page=True)
-  await page.reload(wait_until='domcontentloaded');await page.get_by_role('button',name='My findings · 2',exact=True).click()
-  article=panel.locator('article').first
-  await article.get_by_role('button',name='No',exact=True).click();await article.get_by_text('No · TEST',exact=True).wait_for()
-  await article.get_by_role('button',name='Unsure',exact=True).click();await article.get_by_text('Unsure · TEST',exact=True).wait_for()
-  await panel.get_by_role('button',name='Undo',exact=True).first.click();await page.get_by_role('button',name='My findings · 1',exact=True).wait_for()
-  assert await panel.get_by_text('Yes · TEST',exact=True).count()==1
-  await panel.get_by_role('button',name='View analysis',exact=True).click()
-  await evidence.get_by_text('8 / 8 included frames',exact=True).wait_for()
-  await page.wait_for_function("[...document.querySelectorAll('button')].some(b=>b.textContent==='Yes'&&!b.disabled)")
+  await page.reload(wait_until='domcontentloaded');assert len(await my_objects())==2
+  detail=page.get_by_role('region',name='Object')
+  async def open_first_object_run():
+   await rows.first.get_by_role('link').click();await detail.get_by_text('1 Yes',exact=True).wait_for()
+   await detail.get_by_role('link',name='Open run →',exact=True).first.click();await evidence.get_by_text('8 / 8 included frames',exact=True).wait_for()
+  await open_first_object_run()
+  async with page.expect_response(lambda response:response.url.endswith('/flags') and response.request.method=='POST'):
+   await evidence.get_by_role('button',name=re.compile('^(Remove flag|Undo)$')).click()
+  listed=await my_objects();assert len(listed)==1,listed
+  await open_first_object_run()
+  await evidence.get_by_role('button',name=re.compile('^(Remove flag|Undo)$')).wait_for()
   await views.get_by_role('button',name='Review',exact=True).click()
   await region.get_by_role('img',name=re.compile('GP163|SS336|^Object [12]$')).first.wait_for()
   await page.evaluate('window.scrollTo(0,0)')
@@ -201,9 +206,9 @@ async def main():
   await page.evaluate('window.scrollTo(0,0)')
   await page.screenshot(path=str(a.output/'field-review-mobile.png'),full_page=True)
   await page.set_viewport_size({'width':1440,'height':1000})
-  await page.get_by_role('link',name='← Previous runs',exact=True).click();await page.get_by_role('region',name='Previous runs').wait_for()
+  await tabs.get_by_role('link',name='Runs',exact=True).click();await page.get_by_role('region',name='Previous runs').wait_for()
   assert not await page.get_by_text('This field reservation expired. Load another field.',exact=True).count()
-  assert urlparse(page.url).path=='/asteroids','Browser Back reopened the run automatically'
+  assert urlparse(page.url).path=='/asteroids/runs','Browser Back reopened the run automatically'
   await page.get_by_role('button',name='All runs',exact=True).click()
   await page.get_by_role('columnheader',name='Observed',exact=False).get_by_role('button').click()
   await page.evaluate('window.scrollTo(0,0)')
@@ -214,13 +219,13 @@ async def main():
   results_url=page.url
   response=await page.reload();assert response and response.status==200
   await evidence.get_by_text('8 / 8 included frames',exact=True).wait_for()
-  await page.wait_for_function("document.querySelectorAll('img[alt^=\"Field exposure\"]').length===8")
+  await page.wait_for_function("document.querySelectorAll('canvas[aria-label^=\"Field exposure\"]').length===8")
   await page.wait_for_timeout(250)
   assert sum(q.endswith('/preliminary') for q in requests)==previous_checks,'Viewing results started a preliminary scan'
   await page.go_back();await page.get_by_role('region',name='Previous runs').wait_for()
   await page.goto(results_url);await evidence.get_by_text('8 / 8 included frames',exact=True).wait_for()
-  await evidence.get_by_role('button',name='Undo',exact=True).click()
-  await page.get_by_role('link',name='← Previous runs',exact=True).click()
+  await evidence.get_by_role('button',name=re.compile('^(Remove flag|Undo)$')).click()
+  await tabs.get_by_role('link',name='Runs',exact=True).click()
   await page.get_by_text('No decisions yet. Runs appear here after you save Yes, No, or Unsure.',exact=True).wait_for()
   assert not (await (await context.request.get(worker+'/runs',headers=headers)).json())['items']
   await page.goto(permalink)
