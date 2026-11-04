@@ -116,6 +116,32 @@ class RunOpen(Strict):
     finding_id: str | None = Field(default=None,pattern=r'^[a-f0-9]{20}$')
 
 
+class Timing(Strict):
+    seconds: float | None = Field(default=None, ge=0, lt=86400)
+    download_seconds: float | None = Field(default=None, ge=0, lt=86400)
+    analysis_seconds: float | None = Field(default=None, ge=0, lt=86400)
+    catalog_seconds: float | None = Field(default=None, ge=0, lt=86400)
+    upload_seconds: float | None = Field(default=None, ge=0, lt=86400)
+    startup_seconds: float | None = Field(default=None, ge=0, lt=86400)
+
+
+class AutoClaim(Strict):
+    runtime: Literal['browser', 'native']
+    implementation_sha256: dict[str, str] | None = None
+
+
+class AutoResult(DeviceResult):
+    timing: Timing | None = None
+
+
+class AutoFailure(Strict):
+    packet_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
+    message: str = Field(max_length=500)
+    kind: Literal['field', 'transient']
+    field_manifest: dict | None = None
+    timing: Timing | None = None
+
+
 class FlagResult(Strict):
     analysis_revision: int = Field(default=0,ge=0)
     packet_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
@@ -134,10 +160,77 @@ def router(manager, authorize):
         except ArchiveError as exc:
             raise HTTPException(404 if "not found" in str(exc) else 422, detail=str(exc)) from None
 
+    def contributor(key, packet=None):
+        from .autonomous import KEY
+        if not KEY.fullmatch(key) or (packet is not None and not re.fullmatch(r'[a-f0-9]{20}', packet)):
+            raise HTTPException(404, detail='Contributor not found')
+
+    def automatic(fn):
+        from .autonomous import Outdated
+        def guarded():
+            try:
+                return fn()
+            except Outdated as exc:
+                raise HTTPException(409, detail=str(exc)) from None
+        return call(guarded)
+
     def track_id(track):
         if not re.fullmatch(r"[a-f0-9]{20}", track):
             raise HTTPException(404, detail="Candidate not found")
         return track
+
+    # Unattended contributors: one browser or one helper worker slot per key.
+    @api.get('/auto')
+    def auto_summary(owner: UUID):
+        return manager.autonomous.summary(str(owner))
+
+    @api.post('/auto/{key}/claim')
+    def auto_claim(owner: UUID, key: str, request: AutoClaim):
+        contributor(key)
+        return automatic(lambda: manager.autonomous.claim(str(owner), key, request.runtime, request.implementation_sha256))
+
+    @api.post('/auto/{key}/heartbeat')
+    def auto_heartbeat(owner: UUID, key: str):
+        contributor(key)
+        return automatic(lambda: manager.autonomous.heartbeat(str(owner), key))
+
+    @api.post('/auto/{key}/release')
+    def auto_release(owner: UUID, key: str):
+        contributor(key)
+        return automatic(lambda: manager.autonomous.release(str(owner), key))
+
+    @api.get('/auto/{key}/fields/{identity}/sources/{slot}')
+    def auto_source(owner: UUID, key: str, identity: str, slot: int):
+        from .device import source
+        contributor(key, identity)
+        return automatic(lambda: source(manager, manager.autonomous.directory(str(owner), key, identity), identity, slot))
+
+    @api.get('/auto/{key}/fields/{identity}/files/{slot}')
+    def auto_file(owner: UUID, key: str, identity: str, slot: int):
+        from .device import asset
+        contributor(key, identity)
+        path = automatic(lambda: asset(manager.autonomous.directory(str(owner), key, identity), identity, slot))
+        return FileResponse(path, media_type='application/gzip', headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
+
+    @api.get('/auto/{key}/fields/{identity}/known/{row}')
+    def auto_known(owner: UUID, key: str, identity: str, row: int):
+        from .device import catalog
+        contributor(key, identity)
+        return automatic(lambda: catalog(manager.autonomous.directory(str(owner), key, identity), identity, row))
+
+    @api.post('/auto/{key}/fields/{identity}/result')
+    def auto_result(owner: UUID, key: str, identity: str, request: AutoResult):
+        contributor(key, identity)
+        submission = request.model_dump(exclude={'timing'})
+        timing = request.timing.model_dump(exclude_none=True) if request.timing else None
+        return automatic(lambda: manager.autonomous.result(str(owner), key, identity, submission, timing))
+
+    @api.post('/auto/{key}/fields/{identity}/failure')
+    def auto_failure(owner: UUID, key: str, identity: str, request: AutoFailure):
+        contributor(key, identity)
+        timing = request.timing.model_dump(exclude_none=True) if request.timing else None
+        return automatic(lambda: manager.autonomous.failure(str(owner), key, identity, request.packet_sha256, request.message,
+                                                            request.kind, request.field_manifest, timing))
 
     @api.get("/catalog")
     def catalog(owner: UUID):
@@ -392,7 +485,7 @@ def router(manager, authorize):
     def device_result(owner: UUID, job: UUID, identity: str, request: DeviceResult):
         from .device import commit, packet
         work=call(lambda:packet(manager.directory(str(owner),str(job)),identity))
-        if work['target']['kind']!='followup':raise HTTPException(410,detail='Automatic field searches were retired. Reload and mark an object.')
+        if work['target']['kind']!='followup':raise HTTPException(410,detail='Whole-field results are accepted only from automatic search. Reload and mark an object.')
         with manager.lock:
             call(lambda: commit(manager,manager.directory(str(owner),str(job)),identity,request.model_dump()))
             return manager.get(str(owner),str(job))

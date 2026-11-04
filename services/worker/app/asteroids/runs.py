@@ -46,10 +46,13 @@ def register(manager,path,work):
 
 def packets(manager,owner=None):
     base=manager.directory(owner) if owner else manager.root
-    pattern='*/device/*/packet.json' if owner else '*/*/device/*/packet.json'
-    for file in base.glob(pattern):
-        work=read_json(file)
-        if work and work['target']['kind']!='followup':yield file.parents[2],work
+    # Automatic contributor workspaces hold many machine-searched fields and no
+    # human decisions, so runs never enumerate them.
+    for job in base.glob('*/job.json' if owner else '*/*/job.json'):
+        if (read_json(job) or {}).get('autonomous'):continue
+        for file in job.parent.glob('device/*/packet.json'):
+            work=read_json(file)
+            if work and work['target']['kind']!='followup':yield file.parents[2],work
 
 
 def decisions(path,work):

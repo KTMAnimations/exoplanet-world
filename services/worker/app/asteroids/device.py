@@ -79,7 +79,8 @@ def prepare(manager, path):
         if read_json(path/'reviews.json',{}).get(target['track'],{}).get('decision') != 'keep': raise ArchiveError('Classification revised')
         search = state['fields'][index]; directory = path/target['track']/'nights'/f'{index:02d}'
     elif target['kind'] == 'survey':
-        allocation = manager.shared.allocate(path, check, reviews=not record.get('device_discovery', False),visual=record.get('device_visual',False))
+        allocation = manager.shared.allocate(path, check, reviews=not record.get('device_discovery', False),visual=record.get('device_visual',False),
+                                             refill=not record.get('autonomous'))
         if allocation is None: return
         search, claim = allocation
         inventory = read_json(path/'search-plan.json', {'fields': [], 'sources': []})
@@ -327,7 +328,7 @@ def _commit(manager, path, identity, submission):
     manager._update(path,state='ready',message='Field analyzed on this device')
 
 
-def skip(manager,path,reason, *, viewed=False):
+def skip(manager,path,reason, *, viewed=False, retry_seconds=3600, reporter=None):
     record=read_json(path/'job.json'); work=read_json(path/'device-work.json',{})
     if record.get('execution')!='browser' or record['state'] in {'queued','running'}: raise ArchiveError('Wait for image retrieval before skipping a field')
     target=record.get('device_target')
@@ -341,7 +342,7 @@ def skip(manager,path,reason, *, viewed=False):
         state['cursor']+=1; state['state']='ready' if state['cursor']==len(state['fields']) else 'pending'; atomic_json(p,state)
         manager.shared.publish_followup(path, target['track'])
     elif target['kind']=='survey':
-        manager.shared.release(path, viewed=viewed, failed=not viewed)
+        manager.shared.release(path, viewed=viewed, failed=not viewed, retry_seconds=retry_seconds, reporter=reporter)
         inventory=read_json(path/'search-plan.json')
         if not inventory or index>=len(inventory['fields']): raise ArchiveError('No field was selected; retry archive planning')
         status=record['survey']

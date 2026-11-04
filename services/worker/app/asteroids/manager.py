@@ -36,6 +36,8 @@ class AsteroidManager:
         self._offered = {}
         from .shared import SharedQueue
         self.shared = SharedQueue(self)
+        from .autonomous import Autonomous
+        self.autonomous = Autonomous(self)
 
     def directory(self, owner, job=None):
         base = self.root / str(UUID(str(owner)))
@@ -51,6 +53,8 @@ class AsteroidManager:
         records = []
         for file in self.directory(owner).glob("*/job.json"):
             record = read_json(file)
+            # Automatic contributor workspaces are internal; see autonomous.py.
+            if not record or record.get("autonomous"): continue
             if record.get("rubin"):
                 # Unidentified tracks this account has not reviewed yet, so every tile with work stays reachable.
                 reviews = read_json(file.parent / "reviews.json", {})

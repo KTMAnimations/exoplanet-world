@@ -96,7 +96,7 @@ def test_retired_whole_field_result_api_cannot_restore_automatic_results(tmp_pat
     m,owner,job,path,identity,submission=prepared(tmp_path)
     app=FastAPI();app.include_router(router(m,lambda:None))
     response=TestClient(app).post(f'/asteroids/{owner}/jobs/{job}/device/{identity}/result',json=submission)
-    assert response.status_code==410 and 'retired' in response.json()['detail']
+    assert response.status_code==410 and 'only from automatic search' in response.json()['detail']
     assert not (path/'result.json').exists()
 
 

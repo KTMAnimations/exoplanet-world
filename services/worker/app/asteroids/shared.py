@@ -117,10 +117,15 @@ class SharedQueue:
         key = field_key(search)
         return state['fields'].setdefault(key, {'search': copy.deepcopy(search), 'attempts': 0, 'viewed_by': []})
 
-    def _retain_result(self, path, search, result, folder=None):
+    def _retain_result(self, path, search, result, folder=None, *, sources=True):
         folder = folder or self.root / 'fields' / field_key(search)
         retained = copy.deepcopy(result)
         for item in retained.get('source_files', []):
+            if not sources:
+                # Public archive bytes stay re-fetchable by URL and checksum;
+                # automatic fields without reviewable tracks keep receipts only.
+                item.update(stored_path=None, retained=False)
+                continue
             source = path / item['stored_path']
             if not source.resolve().is_relative_to(path.resolve()) or source.is_symlink() or file_hash(source) != item['stored_sha256']:
                 raise ArchiveError('Shared source evidence failed its checksum')
@@ -166,15 +171,22 @@ class SharedQueue:
         return next((c for c in state['candidates'].values() if origin in c['origins']), None)
 
     def publish(self, path, work, result, directory):
+        from .autonomous import retains_sources
+        automatic = bool(read_json(path / 'job.json', {}).get('autonomous'))
         with self.transaction() as state:
             entry = self._field(state, work['search'])
-            self._retain_result(path, work['search'], result)
+            self._retain_result(path, work['search'], result, sources=not automatic or retains_sources(result))
             entry.update(complete=True, source=self.identity(path), completed_at=now(), lease=None)
+            if automatic: entry['automatic'] = True
             tracks = []
             for track in result['tracks']:
                 if track['catalog_status'] != 'unmatched': continue
                 candidate = self._candidate(state, path, track, directory / track['id'])
                 if not candidate: continue
+                if automatic:
+                    # A computer is not a reviewer: both review slots stay open.
+                    tracks.append({**track, 'shared_id': candidate['id']})
+                    continue
                 owner = path.parent.name
                 occupied = self._occupied(candidate)
                 if owner not in candidate['reviews'] and owner not in occupied and len(occupied) >= REVIEWERS:
@@ -248,17 +260,18 @@ class SharedQueue:
     def cached_source(self, search, url):
         result=read_json(self.root/'fields'/field_key(search)/'result.json',{})
         for record in result.get('source_files',[]):
-            if record['archive_url']!=url:continue
+            if record['archive_url']!=url or not record.get('stored_path'):continue
             source=self.root/record['stored_path']
             if source.resolve().is_relative_to(self.root.resolve()) and not source.is_symlink() and source.is_file() and file_hash(source)==record['stored_sha256']:
                 return source,record
         return None
 
-    def allocate(self, path, check, *, reviews=True, visual=False):
+    def allocate(self, path, check, *, reviews=True, visual=False, refill=True):
         self.bootstrap()
         # Make saved independent reviews available alongside contributed compute,
         # without letting an unclassified candidate replace the next field.
-        if not reviews: self.refill_reviews(path)
+        # Automatic contributors never hold review assignments.
+        if not reviews and refill: self.refill_reviews(path)
         # Archive planning has its own lock, so slow archive I/O never blocks
         # classification, heartbeat or result transactions.
         with (self.root / '.planning.lock').open('a') as lock:
@@ -268,7 +281,7 @@ class SharedQueue:
                     self._recover_commits(state)
                     if reviews and self._assign_review(state, path): return None
                     available = [(key, f) for key, f in state['fields'].items() if (visual or not f.get('complete'))
-                        and not self.alive(f.get('lease')) and f.get('retry_after', 0) <= time.time()
+                        and not f.get('unusable') and not self.alive(f.get('lease')) and f.get('retry_after', 0) <= time.time()
                         and path.parent.name not in f.get('viewed_by', [])]
                     available.sort(key=lambda item: (0 if visual and item[1].get('complete') else 1,item[1]['attempts']))
                     if available:
@@ -321,7 +334,7 @@ class SharedQueue:
                 raise ArchiveError('This field reservation expired. Load another field.')
             return lease
 
-    def release(self, path, *, viewed=False, failed=False):
+    def release(self, path, *, viewed=False, failed=False, retry_seconds=3600, reporter=None):
         with self.transaction() as state:
             claim = read_json(path / 'job.json', {}).get('shared_claim')
             if claim:
@@ -330,7 +343,13 @@ class SharedQueue:
                 if lease and lease['holder'] == self.identity(path) and lease['token'] == claim['token']:
                     entry['lease'] = None
                     if viewed and path.parent.name not in entry['viewed_by']: entry['viewed_by'].append(path.parent.name)
-                    if failed: entry['retry_after'] = time.time() + 3600
+                    if failed: entry['retry_after'] = time.time() + retry_seconds
+                    if failed and reporter:
+                        # Two separate contributors reproducing a pixel-gate
+                        # failure retire the field for this science version.
+                        reporters = entry.setdefault('field_failures', [])
+                        if reporter not in reporters: reporters.append(reporter)
+                        if len(reporters) >= 2: entry['unusable'] = True
                     work = read_json(path / 'device-work.json', {})
                     if work.get('shared_claim') == claim and not work.get('committed'):
                         atomic_json(path / 'device-work.json', {**work, 'superseded': True})

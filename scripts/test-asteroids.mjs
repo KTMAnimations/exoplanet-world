@@ -26,7 +26,7 @@ test("asteroid catalog, imagery, reviews and exports stay private",async()=>{
 });
 test("asteroid paths, request sizes and origins are bounded",async()=>{
   const calls=setup();
-  for(const path of ['../../health',`jobs/${job}/tracks/../frames/0`,`jobs/${job}/tracks/${track}/frames/../../../env`,`jobs/${job}/tracks/${track}/images`])assert.equal((await route.GET(request(path),context(path))).status,404);
+  for(const path of ['auto/nope/claim',`auto/browser-${'a'.repeat(16)}/claim`,`auto/browser-${'a'.repeat(16)}/fields/${track}/../result`,`auto/device-${job}-0/fields/${track}/files/0`,'../../health',`jobs/${job}/tracks/../frames/0`,`jobs/${job}/tracks/${track}/frames/../../../env`,`jobs/${job}/tracks/${track}/images`])assert.equal((await route.GET(request(path),context(path))).status,404);
   assert.equal((await route.POST(request('jobs','POST',{},'https://other.invalid'),context('jobs'))).status,403);
   assert.equal((await route.POST(request('jobs','POST',{data:'x'.repeat(4097)}),context('jobs'))).status,413);
   assert.equal(calls.length,0);

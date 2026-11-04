@@ -25,6 +25,10 @@ type Account = { server: string; user: { id: string; observerCode: string } | nu
   moons?: { enabled: boolean; automatic: boolean; workers: number; max_workers: number; memory_mib: number; max_memory_mib: number;
     running_count: number; message: string; error: string; submitted: number;
     cache: { stored_bytes: number; limit_bytes: number }; tasks: (MoonProgress & { id: string; target: string; name: string; progress: number | null; message: string })[]; recent: { id: string; target: string; name: string; stage: string }[] };
+  asteroids?: { enabled: boolean; workers: number; max_workers: number; running_count: number; error: string; mean_seconds: number | null;
+    totals: { fields: number; failed: number; unmatched: number; catalog_match: number };
+    slots: { index: number; state: string; message: string; field: { date: string; ra: number; dec: number } | null }[];
+    recent: { search: { date: string; ra: number; dec: number }; state: string; tracks: Record<string, number>; reason?: string; seconds: number }[] };
   discovery?: { enabled: boolean; running: boolean; message: string; error: string;
     worker_count?: number; running_count?: number; synced_count?: number } };
 const requestedJob = () => new URLSearchParams(location.hash.slice(1)).get("job");
@@ -94,6 +98,7 @@ function Workspace() {
     ...(uploadProgress !== null ? [{ id: "upload", title: "Opening observation", message: "Reading file", percent: uploadProgress }] : []),
     ...(account?.moons?.tasks ?? []).map(task => ({ id: `moon:${task.id}`, title: `Exomoons · ${task.name}`, message: moonActivityText(task, progressNow), percent: task.progress, showPercent: false })),
     ...(account?.moons?.enabled && !account.moons.tasks.length ? [{ id: "moons", title: "Exomoons", message: account.moons.message, percent: null }] : []),
+    ...(account?.asteroids?.slots ?? []).filter(slot => slot.field).map(slot => ({ id: `asteroids:${slot.index}`, title: `Asteroids · ${slot.field!.date}`, message: slot.message, percent: null })),
     ...(account?.discovery?.enabled || account?.discovery?.running ? [{ id: "discovery", title: "TESS Discovery", message: account.discovery.message, percent: null }] : []),
   ].map(task => ({ ...task, runtime: "helper", ...(connectionError ? { message: "Helper disconnected. Reconnecting…", percent: null } : {}) }));
   return <InvestigationSiteContext value={account?.server || "https://exoplanet.world"}><div className="local-workspace">
@@ -145,6 +150,20 @@ function Workspace() {
           <p>Pause to change settings. Observations take priority.</p>
         </details>
         {!!account.moons.recent?.length && <details><summary>Completed tasks</summary>{account.moons.recent.map(run => <p key={run.id}><a href={run.stage.includes('control') ? `${account.server}/moons/${run.target}#sensitivity` : `${account.server}/moons/${run.target}/runs/${run.id}#light-curves`} target="_blank" rel="noreferrer">{run.name} · View results ↗</a></p>)}</details>}
+      </section>}
+      {account?.user && !account.revoked && account.asteroids && <section className="local-card" id="asteroids"><h2>Asteroids</h2>
+        <p role="status">{account.asteroids.enabled ? `${account.asteroids.running_count} of ${account.asteroids.workers} workers searching public DECam fields` : "Paused"}</p>
+        <div className="local-actions">
+          <button className="primary-button" disabled={busy} onClick={() => void action('/api/local/asteroids', { enabled: !account.asteroids!.enabled }).catch(() => {})}>{account.asteroids.enabled ? 'Pause asteroid search' : 'Start asteroid search'}</button>
+          <a className="secondary-button" href={`${account.server}/asteroids`} target="_blank" rel="noreferrer">Review candidates ↗</a>
+        </div>
+        {account.asteroids.totals.fields + account.asteroids.totals.failed > 0 && <p>{account.asteroids.totals.fields} fields searched this session · {account.asteroids.totals.unmatched} unmatched · {account.asteroids.totals.catalog_match} known{account.asteroids.totals.failed ? ` · ${account.asteroids.totals.failed} unusable` : ""}{account.asteroids.mean_seconds ? ` · ${(account.asteroids.mean_seconds / 60).toFixed(1)} min per field` : ""}</p>}
+        {account.asteroids.slots.filter(slot => slot.field).map(slot => <p key={slot.index}>{slot.field!.date} · RA {slot.field!.ra.toFixed(2)}° · Dec {slot.field!.dec.toFixed(2)}° · {slot.message}</p>)}
+        {account.asteroids.error && <p className="star-error" role="alert">{account.asteroids.error}</p>}
+        <label>Workers <select aria-label="Asteroid workers" disabled={busy || account.asteroids.enabled} value={account.asteroids.workers}
+          onChange={event => void action('/api/local/asteroids', { enabled: false, workers: Number(event.target.value) }).catch(() => {})}>
+          {Array.from({ length: account.asteroids.max_workers }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n}</option>)}</select></label>
+        {!!account.asteroids.recent.length && <details><summary>Recent fields</summary>{account.asteroids.recent.map((entry, i) => <p key={i}>{entry.search.date} · RA {entry.search.ra.toFixed(2)}° · {entry.state === 'failed' ? entry.reason : `${entry.tracks.unmatched ?? 0} unmatched, ${entry.tracks.catalog_match ?? 0} known`} · {Math.round(entry.seconds)} s</p>)}</details>}
       </section>}
       {account?.user && !account.revoked && <section className="local-card"><h2>Shared discovery survey</h2>
         <p role="status">{account.discovery?.message || "Connecting to discovery…"}</p>

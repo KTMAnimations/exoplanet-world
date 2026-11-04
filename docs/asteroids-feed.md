@@ -119,10 +119,10 @@ existing masks, registration checks and motion linker, without catalog requests.
 Suggestions are dashed circles, not saved classifications or discoveries. Selecting
 one prefills two marked positions for human inspection; the observer still explicitly
 sends the object for analysis. An empty or failed check leaves the current field open.
-Only an explicit **Next field** action advances; no result or error starts another field automatically.
+When blinking by hand, only an explicit **Next field** action advances; no result or error starts another field automatically.
 Preliminary outputs have a separate packet/version-checked store and do not mark
 survey work complete, populate discovery candidates, cast votes or start orbit fits.
-The old whole-field result endpoint remains closed for survey submissions.
+Manual workspaces still cannot submit whole-field results; only automatic search (below) can.
 
 A field can contain several moving objects. Each Yes/Unsure report has its own
 two marked positions, persistent ID, attribution and measurement result. Saving
@@ -279,6 +279,49 @@ from older selections. Excluded frames cannot occur in accepted astrometry. Othe
 reviewers and source images are unchanged. Restoring frames and reanalyzing is
 supported. Reductions and asteroid viewers both use Normal / Fast speed buttons; asteroid
 blinking defaults to Normal (180 ms per frame); Fast is 80 ms.
+
+## Automatic search
+
+**Search automatically** (Search tab) and **Start asteroid search** (helper,
+Asteroids section) search public DECam fields with no clicks per field. Each
+contributor — one per browser profile, one per helper worker slot — repeats:
+
+1. Lease the next field from the same site-wide plan human blinking uses. The
+   server checks the exposures and builds the packet; the lease lasts 20 minutes
+   and is renewed every minute while the field is being worked on.
+2. Download every image and quality mask through the server, verifying each
+   against its archive receipt.
+3. Run the unchanged pixel pipeline on the device (`browser_pixels` → `pixels.run`,
+   Pyodide in the browser, an isolated child process in the helper).
+4. Fetch SkyBoT known-object checks only if moving tracklets were found.
+5. Upload measurements, frames and timing. The server repeats source, timestamp,
+   bounds, image and catalog validation exactly as for device follow-up, then
+   records the field complete.
+
+Unmatched tracks enter **Confirm a candidate** with both review slots open: an
+automatic search is never counted as a human review, and nothing is submitted to
+MPC. Known, ambiguous and unchecked tracks stay distinct. Ambiguous automatic
+tracks do not yet get the JPL recheck used for manual flags.
+
+A field whose pixels fail a pipeline check (registration, masks, unreadable FITS)
+is offered to someone else after 24 hours, and retired once two separate
+contributors reproduce it. Download, memory, upload and other transient failures
+retry after one hour and never retire a field. **Stop** returns the current field
+immediately without penalty. Observation reductions take priority: the browser
+returns its field; the helper suspends its child for up to 15 minutes, keeping
+the lease, then returns it. A science update stops outdated contributors until
+the page is reloaded or the helper is replaced.
+
+Automatic workspaces are internal and do not appear in Runs. Their measurements,
+receipts and logs are kept. Source FITS bytes are kept only for fields with a
+track that is not a secure catalog match; for known-only or empty fields, inputs
+are released after the result is saved, while receipts let anyone re-fetch the
+public originals. Each contributor's workspace rotates at 1.5 GiB. Automatic
+search pauses when its data reaches `EXOPLANET_WORLD_ASTEROID_AUTONOMOUS_BYTES`
+(default 20 GiB) or the disk has less than 4 GiB free.
+
+See [asteroid-autonomy-benchmark.md](asteroid-autonomy-benchmark.md) for native
+versus browser timing on the same fields.
 
 ## Reports and MPC readiness
 

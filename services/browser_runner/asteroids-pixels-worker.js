@@ -65,26 +65,42 @@ async function loadFile(slot) {
   const bytes=await source(file,`${prefix}/files/${slot}`);
   python.FS.writeFile(path,bytes);
 }
-async function analyzeField(progress, preliminaryOnly = false) {
+// Python exceptions are outcomes of this field's pixels; network/storage errors are retried.
+class FieldError extends Error { constructor(message,kind){super(message);this.kind=kind;} }
+function science(code) {
+  try { return python.runPython(code); }
+  catch (error) {
+    const text=String(error?.message||error),line=text.trim().split('\n').pop()||text;
+    const message=line.replace(/^[\w.]*ArchiveError: /,'').slice(0,500);
+    if(/Scientific source version/.test(message))throw new FieldError(message,'version');
+    if(/MemoryError|RangeError|out of memory/i.test(text))throw new FieldError('This browser ran out of memory for the field','transient');
+    const unreadable=/^OSError: .*FITS/m.test(text);
+    throw new FieldError(message.replace(/^OSError: /,''),unreadable||/ArchiveError/.test(text)&&!/checksum/i.test(message)?'field':'transient');
+  }
+}
+async function analyzeField(progress, preliminaryOnly = false, timing = {}) {
   if(!scienceReady)scienceReady=bundle(`/browser/python.zip?sha256=${manifest.pythonSha256}`,manifest.pythonSha256,'/science');
   const {packet,prefix}=current;
-  const slots=packet.files.map((_,i)=>i);let loaded=0;
+  const slots=packet.files.map((_,i)=>i);let loaded=0,began=performance.now();
   progress('Loading quality masks…');
   await parallel(slots,async slot=>{await loadFile(slot);progress(`Preparing analysis ${++loaded} / ${slots.length}`);});
   await scienceReady;
-  python.runPython('import importlib; importlib.invalidate_caches()');
+  timing.download_seconds=(performance.now()-began)/1000;began=performance.now();
+  python.runPython('import importlib, shutil; importlib.invalidate_caches(); shutil.rmtree("/field/result", ignore_errors=True)');
   python.globals.set('_packet',JSON.stringify(packet));
   python.globals.set('_progress',message=>progress(`${message} · on this device`));
-  const measured=JSON.parse(python.runPython("analyze(_packet,'/field',_progress)"));
+  const measured=JSON.parse(science("analyze(_packet,'/field',_progress)"));
+  timing.analysis_seconds=(performance.now()-began)/1000;
   if(preliminaryOnly)return JSON.parse(python.runPython('preliminary()'));
-  const checks=[];let checked=0;
+  const checks=[];let checked=0;began=performance.now();
   if(measured.tracks)await parallel(packet.rows,async(row,i)=>{
     try{checks[i]=await(await get(`${prefix}/known/${i}`)).json();}
     catch(error){checks[i]={exposure:row.obs_id,reason:error.message};}
     progress(`Checking known objects ${++checked} / ${packet.rows.length}`);
   });
+  if(measured.tracks)timing.catalog_seconds=(performance.now()-began)/1000;
   python.globals.set('_checks',JSON.stringify(checks));
-  return JSON.parse(python.runPython('finalize(_checks)'));
+  return JSON.parse(science('finalize(_checks)'));
 }
 async function analyzeFlag(flag,progress) {
   if(!scienceReady)scienceReady=bundle(`/browser/python.zip?sha256=${manifest.pythonSha256}`,manifest.pythonSha256,'/science');
@@ -106,15 +122,28 @@ self.onmessage = async ({data}) => {
   active=true;
   const progress=message=>send({id:data.id,event:'progress',message});
   try {
-    if(data.mode!=='flag' && data.mode!=='preliminary' && !(data.mode==='followup' && data.packet?.target.kind==='followup'))throw new Error('Mark an object before requesting analysis.');
+    // Automatic search analyzes a whole leased field; manual flags remain human-seeded.
+    const automatic=data.mode==='auto' && data.packet?.target.kind==='survey' && /^\/api\/asteroids\/auto\/browser-[a-f0-9]{16}\/fields\/[a-f0-9]{20}$/.test(data.prefix??'');
+    if(data.mode!=='flag' && data.mode!=='preliminary' && !automatic && !(data.mode==='followup' && data.packet?.target.kind==='followup'))throw new Error('Mark an object before requesting analysis.');
     progress('Loading analysis tools…');
-    if(!ready)ready=initialize();await ready;
-    current={packet:data.packet,prefix:`/api/asteroids/jobs/${data.jobId}/device/${data.packet.id}`,bytes:0};
+    const started=performance.now(),timing={};
+    if(!ready)ready=initialize();
+    // Failing to start the runtime says nothing about the field.
+    try{await ready;}catch(error){ready=null;throw new FieldError(String(error?.message||error).slice(0,500),'runtime');}
+    timing.startup_seconds=(performance.now()-started)/1000;
+    current={packet:data.packet,prefix:automatic?data.prefix:`/api/asteroids/jobs/${data.jobId}/device/${data.packet.id}`,bytes:0};
     python.FS.mkdirTree('/field');
-    send({id:data.id,event:'result',submission:data.mode==='flag'?await analyzeFlag(data.flag,progress):await analyzeField(progress,data.mode==='preliminary')});
+    // A field interrupted during download must never lend its inputs to the next one.
+    if(automatic)for(const name of python.FS.readdir('/field'))if(name.startsWith('input-'))python.FS.unlink(`/field/${name}`);
+    const submission=data.mode==='flag'?await analyzeFlag(data.flag,progress):await analyzeField(progress,data.mode==='preliminary',timing);
+    send({id:data.id,event:'result',submission,...(automatic?{timing}:{})});
   }catch(error){
     let evidence;
     try{evidence=JSON.parse(python.FS.readFile('/field/result/field-manifest.json',{encoding:'utf8'}));}catch{}
-    send({id:data.id,event:'error',message:error.message||'Device analysis failed. Retry this field.',evidence});
-  }finally{active=false;}
+    send({id:data.id,event:'error',message:error.message||'Device analysis failed. Retry this field.',kind:error.kind||'transient',evidence});
+  }finally{
+    // Inputs are deleted by the adapter; rendered results are not kept between fields.
+    try{if(data.mode==='auto')python.runPython('import shutil; shutil.rmtree("/field/result", ignore_errors=True)');}catch{}
+    active=false;
+  }
 };

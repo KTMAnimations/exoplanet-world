@@ -21,6 +21,7 @@ import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-wor
 import styles from "./asteroids.module.css";
 import { AsteroidProgress } from "./asteroid-progress";
 import { MeasurerName, type AsteroidMeasurer } from "./asteroid-measurer";
+import { AsteroidAutomatic } from "./asteroid-automatic";
 
 async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   return readApiResponse<T>(await fetch(`/api/asteroids/${path}`, { method, cache: "no-store", signal: AbortSignal.timeout(35_000),
@@ -319,6 +320,7 @@ function AsteroidsWorkspace({ userId }: { userId: string }) {
         ? <AsteroidProgress compact={hasCandidates} label={readyJob.message} action={<button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>} />
         : <div className={styles.wait} role="status"><p>{readyJob.message}</p><button className="secondary-button" disabled={busy} onClick={() => void action("retry")}><RefreshCw size={15} /> Retry</button></div>)}
       {readyJob && !pixelState.busy && !shownPreview && !reviewing && measurer !== undefined && (measurer === null ? <MeasurerName measurer={null} reason="Set your name before loading fields." onSaved={setMeasurer} /> : <div className={styles.tasks}>
+        <AsteroidAutomatic onReview={reviewCandidates} />
         {surveyJob && <section className={styles.task} aria-label="Blink a field">
           <h2>Blink a field</h2>
           <p>Find moving objects in 4–8 exposures of one spot. DECam · NOIRLab public archive.</p>

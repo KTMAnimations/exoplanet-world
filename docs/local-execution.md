@@ -300,6 +300,18 @@ After a Moons science update, replace the extracted helper with the current
 download and restart it. Existing runtime data and the private Python environment
 can remain; unchanged dependencies do not need reinstalling.
 
+## Automatic asteroid search
+
+In the local workspace, **Start asteroid search** searches public DECam fields
+continuously (see [Automatic search](asteroids-feed.md#automatic-search)). Each
+worker slot downloads one field at a time (under 160 MiB), runs the same pixel
+pipeline as the browser in an isolated child process and deletes its scratch
+copy after the upload. Worker choices respect CPU count and allow about 1.5 GiB
+of RAM per worker; pause to change them. Each asteroid worker reserves one
+Discovery slot, and observation reductions take priority. If the website's
+science version changes, the helper pauses itself until it is replaced with the
+current download.
+
 ## Operator activation
 
 The feature is opt-in and does not apply a database migration at startup.
