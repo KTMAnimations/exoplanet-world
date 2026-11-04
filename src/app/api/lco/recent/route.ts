@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireDiscovery } from "@/lib/discovery-access";
+import { requireUser } from "@/lib/session";
 import { isBadArchiveDataset, badArchiveDatasets, archiveDatasetFlagKeys } from "@/lib/archive-flags";
 import { archiveImportHistory } from "@/lib/observation-history";
 import { aavsoObservations } from "@/lib/aavso-observations";
@@ -12,7 +12,7 @@ const headers = { "Cache-Control": "private, no-store" };
 
 export async function GET(request: Request) {
   try {
-    const user = await requireDiscovery("LCO");
+    const user = await requireUser();
     const params = new URL(request.url).searchParams;
     const checks = params.get("checks") === "1";
     const ids = params.get("ids")?.split(",") ?? [];

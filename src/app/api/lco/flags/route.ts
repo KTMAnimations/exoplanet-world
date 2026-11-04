@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { flagArchiveDataset } from "@/lib/archive-flags";
 import { lcoQuery } from "@/lib/lco";
-import { assertSameOrigin } from "@/lib/session";
-import { requireDiscovery } from "@/lib/discovery-access";
+import { assertSameOrigin, requireUser } from "@/lib/session";
 import { browseLco } from "@/lib/worker";
 
 export const runtime = "nodejs";
@@ -11,7 +10,7 @@ export const dynamic = "force-dynamic";
 export async function PUT(request: Request) {
   try {
     assertSameOrigin(request);
-    const user = await requireDiscovery("LCO");
+    const user = await requireUser();
     const raw = await request.text();
     if (raw.length > 1024) throw new Response("Invalid dataset flag.", { status: 422 });
     const body = JSON.parse(raw);

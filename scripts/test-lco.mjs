@@ -3,24 +3,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
-import * as discoverySecurity from "../src/lib/discovery-security.ts";
 import { lcoQuery } from "../src/lib/lco.ts";
 import { archiveDatasetKey, archiveDatasetFlagKeys } from "../src/lib/archive-flags.ts";
 import { archiveHistory } from "../src/lib/microobservatory.ts";
 import { matchingAavsoObservations } from "../src/lib/aavso-observations.ts";
 import { jobStatusLabel } from "../src/lib/jobs.ts";
 
-const passwordHash = await discoverySecurity.hashDiscoveryPassword("test-only-password");
-const signingSecret = "test-only-signing-key-".repeat(3);
-const unlockToken = discoverySecurity.discoveryToken("owner", "session", passwordHash, signingSecret);
-
 const search = { target: "HAT-P-32", start: "2020-11-13", end: "2020-11-13" };
 const run = { id: "a".repeat(64), provider: "lco", dataset_scope: "123", target: "HAT-P-32", night: "2020-11-13", telescope: "LCO ELP 0m4a", site: "elp", camera: "kb92", exposure: 20, filter: "V", frames: 120, darks: 0, calibrated: true, status: "confirmed", science_files: ["a.fits.fz"] };
-function routes({ signedIn = true, unlock = unlockToken, origin = true, active = false, bad = false, runs = [run], truncated = false, submissions = [], history = [], workerError = false, receiptError = null, submissionError = false, cookiePrefix = "exorelay", profiles = {} } = {}) {
+function routes({ signedIn = true, origin = true, active = false, bad = false, runs = [run], truncated = false, submissions = [], history = [], workerError = false, receiptError = null, submissionError = false, profiles = {} } = {}) {
   const calls = [];
   const mocks = {
-    "next/headers": { cookies: async () => ({ get: name => name === cookiePrefix + "_session" ? { value: "session" } : name === cookiePrefix + "_discovery" && unlock ? { value: unlock } : undefined }) },
-    "@/lib/discovery-security": discoverySecurity,
     "node:fs/promises": {},
     "node:path": {},
     "node:crypto": { randomUUID: () => "new-job" },
@@ -47,11 +40,9 @@ function routes({ signedIn = true, unlock = unlockToken, origin = true, active =
   const load = file => {
     const exports = {};
     vm.runInNewContext(ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-      { exports, require: name => mocks[name], Response, URL, URLSearchParams,
-        process: { env: { EXORELAY_DISCOVERY_PASSWORD_HASH: passwordHash, EXORELAY_SESSION_SECRET: signingSecret } } });
+      { exports, require: name => mocks[name], Response, URL, URLSearchParams, process: { env: {} } });
     return exports;
   };
-  mocks["@/lib/discovery-access"] = load("../src/lib/discovery-access.ts");
   mocks["@/lib/archive-submission-matches"] = load("../src/lib/archive-submission-matches.ts");
   const route = load("../src/app/api/lco/route.ts"), flags = load("../src/app/api/lco/flags/route.ts"), recent = load("../src/app/api/lco/recent/route.ts");
   return { calls, recent: (refresh = false, ids, filters = {}) => recent.GET(new Request("https://example.test/api/lco/recent?" + new URLSearchParams({ ...filters, ...(refresh ? { refresh: "true" } : {}), ...(ids ? { checks: "1", ids: ids.join(",") } : {}) }))),
@@ -76,12 +67,12 @@ test("LCO search dates are valid and cannot be used to request arbitrary URLs", 
   for (const dates of [{ start: "2026-02-30" }, { start: "2026-10-20", end: "2026-10-10" }, { end: "9999-12-31" }]) assert.throws(() => lcoQuery({ ...search, ...dates }));
 });
 
-test("recent LCO browsing requires the same signed-in private access before querying the archive", async () => {
-  for (const options of [{ signedIn: false }, { unlock: null }, {}]) {
+test("recent LCO browsing requires a signed-in account, and no separate unlock, before querying the archive", async () => {
+  for (const options of [{ signedIn: false }, {}]) {
     const r = routes(options);
     const result = await r.recent();
-    assert.equal(result.status, options.signedIn === false ? 401 : options.unlock === null ? 403 : 200);
-    assert.equal(r.calls.filter(call => call.recent).length, Object.keys(options).length ? 0 : 1);
+    assert.equal(result.status, options.signedIn === false ? 401 : 200);
+    assert.equal(r.calls.filter(call => call.recent).length, options.signedIn === false ? 0 : 1);
     if (result.status === 200) assert.equal(result.headers["Cache-Control"], "private, no-store");
   }
 });
@@ -90,9 +81,9 @@ test("explicit host refresh reaches the worker without bypassing access", async 
   const unlocked = routes();
   assert.equal((await unlocked.recent(true)).status, 200);
   assert.equal(unlocked.calls.find(call => call.recent).refresh, true);
-  const locked = routes({ unlock: null });
-  assert.equal((await locked.recent(true)).status, 403);
-  assert.equal(locked.calls.length, 0);
+  const signedOut = routes({ signedIn: false });
+  assert.equal((await signedOut.recent(true)).status, 401);
+  assert.equal(signedOut.calls.length, 0);
 });
 
 test("indexed datasets carry personal flags without leaking files or affecting other accounts", async () => {
@@ -286,29 +277,16 @@ test("LCO workspace duplicates require explicit confirmation before creating ano
 });
 
 
-test("LCO rejects missing, tampered, expired and other-account unlocks before any work", async () => {
-  for (const unlock of ["", unlockToken + "bad",
-    discoverySecurity.discoveryToken("other", "session", passwordHash, signingSecret),
-    discoverySecurity.discoveryToken("owner", "old-session", passwordHash, signingSecret),
-    discoverySecurity.discoveryToken("owner", "session", passwordHash, signingSecret, Date.now() - 13 * 60 * 60 * 1000)]) {
-    for (const action of [r => r.get(), r => r.get(search, false), r => r.post(),
-      r => r.post({ runId: run.id, query: search, confirmImport: true }),
-      r => r.flag({ runId: run.id, query: search, bad: true })]) {
-      const r = routes({ unlock });
-      const result = await action(r);
-      assert.equal(result.status, 403);
-      assert.equal(result.headers["Cache-Control"], "private, no-store");
-      assert.equal(r.calls.length, 0);
-    }
-  }
-});
-
-test("the same valid Discover cookie unlocks LCO browsing, import and flags", async () => {
-  for (const cookiePrefix of ["exorelay", "exoplanet_world"]) {
-    const r = routes({ unlock: unlockToken, cookiePrefix });
-    assert.equal((await r.get()).status, 200);
-    assert.equal((await r.post()).status, 202);
-    assert.equal((await r.flag({ runId: run.id, query: search, bad: true })).status, 200);
+test("LCO browsing, import and flags need a signed-in account and no Discover unlock", async () => {
+  for (const action of [r => r.get(), r => r.get(search, false), r => r.post(),
+    r => r.post({ runId: run.id, query: search, confirmImport: true }),
+    r => r.flag({ runId: run.id, query: search, bad: true })]) {
+    const signedOut = routes({ signedIn: false });
+    const result = await action(signedOut);
+    assert.equal(result.status, 401);
+    assert.equal(result.headers["Cache-Control"], "private, no-store");
+    assert.equal(signedOut.calls.length, 0);
+    assert.ok([200, 202].includes((await action(routes())).status));
   }
 });
 
@@ -392,7 +370,6 @@ test('recent LCO status checks preserve night request membership and isolate oth
     assert.equal(invalid.calls.some(c=>c.recent||c.observer||c.historyOwner),false);
   }
   assert.equal((await routes({signedIn:false}).recent(false,[run.id])).status,401);
-  assert.equal((await routes({unlock:null}).recent(false,[run.id])).status,403);
 });
 
 test('recent LCO rows stay importable while loading personal labels, then link to workspace and AAVSO', async () => {

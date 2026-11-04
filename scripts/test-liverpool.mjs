@@ -11,15 +11,16 @@ const run = { id: "a".repeat(64), provider: "liverpool", target: "WASP-12", nigh
   telescope: "Liverpool Telescope", site: "ORM", camera: "IO:O", filter: "clear,sdss-i", exposure: 40,
   dataset_scope: "PL19A22:44", frames: 286, query: search, files: [{ url: "private transport" }], science_files: ["original.fits.gz"] };
 
-function routes({ access = true, sameOrigin = true, active = false, truncated = false, importError = null,
+function routes({ signedIn = true, sameOrigin = true, active = false, truncated = false, importError = null,
   history = [], submissions = [], workerFailure = false } = {}) {
   const calls = [];
   const bad = new Set();
   const mocks = {
     "node:crypto": { randomUUID: () => "new-job" },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
-    "@/lib/discovery-access": { discoveryBody: async request => request.json(), requireDiscovery: async label => { calls.push({ gate: label }); if (!access) throw new Response("Coming soon", { status: 403 }); return { id: "owner", observerCode: "TEST" }; } },
-    "@/lib/session": { assertSameOrigin: () => { if (!sameOrigin) throw new Response("Wrong origin", { status: 403 }); } },
+    "@/lib/discovery-access": { discoveryBody: async request => request.json() },
+    "@/lib/session": { requireUser: async () => { calls.push({ signIn: true }); if (!signedIn) throw new Response("Authentication required.", { status: 401 }); return { id: "owner", observerCode: "TEST" }; },
+      assertSameOrigin: () => { if (!sameOrigin) throw new Response("Wrong origin", { status: 403 }); } },
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "active" }] : [] : [{ id: "new-job" }] }; } },
     "@/lib/jobs": { serializeJob: job => job },
     "@/lib/liverpool": { liverpoolQuery },
@@ -47,12 +48,12 @@ test("Liverpool query only accepts explicit supported instruments and a real nig
     assert.throws(() => liverpoolQuery({ ...search, ...change }));
 });
 
-test("Liverpool access wall protects both search and import before archive or account I/O", async () => {
-  const r = routes({ access: false });
-  assert.equal((await r.get()).status, 403);
-  assert.equal((await r.post()).status, 403);
-  assert.equal((await r.get(true)).status, 403);
-  assert.deepEqual(r.calls, [{ gate: "Liverpool" }, { gate: "Liverpool" }, { gate: "Liverpool" }]);
+test("Liverpool needs a signed-in account, and no separate unlock, before archive or account I/O", async () => {
+  const r = routes({ signedIn: false });
+  assert.equal((await r.get()).status, 401);
+  assert.equal((await r.post()).status, 401);
+  assert.equal((await r.get(true)).status, 401);
+  assert.deepEqual(r.calls, [{ signIn: true }, { signIn: true }, { signIn: true }]);
   const crossOrigin = routes({ sameOrigin: false });
   assert.equal((await crossOrigin.post()).status, 403);
   assert.deepEqual(crossOrigin.calls, []);
@@ -112,8 +113,8 @@ test("Liverpool flags stay with the owner and exact dataset", async () => {
   assert.equal((await r.get(true)).body.runs[0].badData, false);
   assert.equal((await r.post()).status, 202, 'Undo permits importing again');
   assert.equal((await r.flag({runId:run.id,query:search,bad:"yes"})).status,422);
-  const locked=routes({access:false});
-  assert.equal((await locked.flag({runId:run.id,query:search,bad:false})).status,403);
+  const locked=routes({signedIn:false});
+  assert.equal((await locked.flag({runId:run.id,query:search,bad:false})).status,401);
   assert.equal(locked.calls.some(c=>c.flag || c.browse),false);
 });
 
@@ -141,9 +142,9 @@ test("Liverpool checks submission receipts separately from the cached list", asy
   assert.equal(result.body.runs[0].target, undefined);
   assert.equal(result.body.runs[0].files, undefined);
   assert.equal(result.body.submissionCheckError, null);
-  const locked = routes({ access: false });
-  assert.equal((await locked.get("checks")).status, 403);
-  assert.deepEqual(locked.calls, [{ gate: "Liverpool" }]);
+  const locked = routes({ signedIn: false });
+  assert.equal((await locked.get("checks")).status, 401);
+  assert.deepEqual(locked.calls, [{ signIn: true }]);
 });
 
 test("Liverpool skips AAVSO reads when none of the datasets has an owned submission receipt", async () => {

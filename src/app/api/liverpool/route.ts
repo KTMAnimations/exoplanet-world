@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
-import { requireDiscovery, discoveryBody } from "@/lib/discovery-access";
-import { assertSameOrigin } from "@/lib/session";
+import { discoveryBody } from "@/lib/discovery-access";
+import { assertSameOrigin, requireUser } from "@/lib/session";
 import { query } from "@/lib/db";
 import { serializeJob, type JobRow } from "@/lib/jobs";
 import { liverpoolQuery } from "@/lib/liverpool";
@@ -23,7 +23,7 @@ async function failure(error: unknown, fallback: string) {
 
 export async function GET(request: Request) {
   try {
-    const user = await requireDiscovery("Liverpool");
+    const user = await requireUser();
     const params = new URL(request.url).searchParams;
     const checks = params.get("checks") === "1" && params.size === 1;
     if (!params.size) {
@@ -53,7 +53,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
-    const user = await requireDiscovery("Liverpool");
+    const user = await requireUser();
     const body = await discoveryBody(request, 1024);
     const search = liverpoolQuery(body?.query);
     if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId))
@@ -89,7 +89,7 @@ export async function POST(request: Request) {
 export async function PUT(request: Request) {
   try {
     assertSameOrigin(request);
-    const user = await requireDiscovery("Liverpool");
+    const user = await requireUser();
     const body = await discoveryBody(request, 1024);
     const search = liverpoolQuery(body?.query);
     if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId) || typeof body?.bad !== "boolean")

@@ -196,8 +196,18 @@ class LocalRunnerTests(unittest.TestCase):
         lco = {**run, "provider": "lco", "dataset_scope": "123"}
         self.assertNotEqual(archive_flag_key(lco), archive_flag_key({**lco, "dataset_scope": "124"}))
 
-    def test_lco_requires_an_online_account_and_device_bound_private_unlock(self):
+    def test_lco_browses_with_a_connected_account_and_no_private_unlock(self):
         from app.lco_recent import recent_targets
+        with patch.object(self.cloud, "request", side_effect=AssertionError("LCO must not check the private workspace")) as request, \
+             patch.object(self.worker.lco, "listing", return_value={"runs": []}) as listing, \
+             patch.object(recent_targets, "listing", return_value={"targets": []}) as recent:
+            self.assertEqual(self.client.get("/api/lco?target=CoRoT-2").status_code, 200)
+            listing.assert_called_once()
+            self.assertEqual(self.client.get("/api/lco/recent").json(), {"targets": []})
+            recent.assert_called_once()
+            request.assert_not_called()
+
+    def test_private_access_grants_stay_out_of_local_state_and_responses(self):
         def request(method, path, **kwargs):
             self.assertEqual(path, "/api/local/access")
             if method == "POST":
@@ -205,27 +215,15 @@ class LocalRunnerTests(unittest.TestCase):
                     raise CloudError("Incorrect password.", 403)
                 return {"unlocked": True, "token": "test-only-private-grant"}
             return {"signed_in": True, "unlocked": kwargs["headers"]["x-private-workspace-token"] == "test-only-private-grant"}
-        with patch.object(self.cloud, "request", side_effect=request), patch.object(self.worker.lco, "listing", return_value={"runs": []}) as listing, \
-             patch.object(recent_targets, "listing", return_value={"targets": []}) as recent:
+        with patch.object(self.cloud, "request", side_effect=request):
             self.assertFalse(self.client.get("/api/discovery/access").json()["unlocked"])
-            self.assertEqual(self.client.get("/api/lco?target=CoRoT-2").status_code, 403)
-            self.assertEqual(self.client.post("/api/lco", json={}).status_code, 403)
-            self.assertEqual(self.client.get("/api/lco/recent").status_code, 403)
-            recent.assert_not_called()
-            listing.assert_not_called()
             self.assertEqual(self.client.post("/api/discovery/access", json={"password": "incorrect"}).status_code, 403)
             unlocked = self.client.post("/api/discovery/access", json={"password": "test-only-password"})
             self.assertEqual(unlocked.status_code, 200, unlocked.text)
             self.assertNotIn("token", unlocked.json())
             self.assertNotIn("test-only-password", self.cloud.path.read_text())
             self.assertNotIn("private_access_token", self.client.get("/api/local/account").json())
-            self.assertEqual(self.client.get("/api/lco?target=CoRoT-2").status_code, 200)
-            listing.assert_called_once()
-            self.assertEqual(self.client.get("/api/lco/recent").json(), {"targets": []})
-            recent.assert_called_once()
-            with patch.object(self.cloud, "request", return_value={"unlocked": False}):
-                for method, path in (("GET", "/api/lco?target=CoRoT-2"), ("GET", "/api/lco/recent"), ("POST", "/api/lco"), ("POST", "/api/lco/flags")):
-                    self.assertEqual(self.client.request(method, path).status_code, 403)
+            self.assertTrue(self.client.get("/api/discovery/access").json()["unlocked"])
             with patch.object(self.cloud, "request", side_effect=CloudError("Offline")):
                 self.assertEqual(self.client.delete("/api/discovery/access").status_code, 200)
             self.assertNotIn("private_access_token", self.cloud.connection)

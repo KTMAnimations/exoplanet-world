@@ -29,12 +29,10 @@ export function LiverpoolBrowser({ onImported, active = true }: { onImported: (j
     async function refresh() {
       try {
         const response = await fetch("/api/liverpool", { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]) });
-        if ([401, 403].includes(response.status)) window.dispatchEvent(new Event("discovery-locked"));
         const result = await readApiResponse<LiverpoolListing>(response, "Could not load Liverpool observations.");
         if (!abort.signal.aborted) { setListing(result); setError(""); setCheckingSubmissions(true); setSubmissionError(""); }
         try {
           const check = await fetch("/api/liverpool?checks=1", { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(50_000)]) });
-          if ([401, 403].includes(check.status)) window.dispatchEvent(new Event("discovery-locked"));
           const checked = await readApiResponse<{ runs: Pick<LiverpoolRun, "id" | "history" | "submissions">[]; submissionCheckError?: string | null }>(check, "Could not check AAVSO submissions.");
           if (!abort.signal.aborted) {
             const statuses = new Map(checked.runs.map(run => [run.id, run]));
@@ -66,7 +64,6 @@ export function LiverpoolBrowser({ onImported, active = true }: { onImported: (j
     setBusy("search"); setError(""); setListing(null); setConfirmation(null);
     try {
       const response = await fetch(`/api/liverpool?${new URLSearchParams(search)}`, { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(95_000)]) });
-      if ([401, 403].includes(response.status)) window.dispatchEvent(new Event("discovery-locked"));
       const result = await readApiResponse<LiverpoolListing>(response, "Could not search Liverpool.");
       setListing(result);
     } catch (error) { if (!abort.signal.aborted) setError(apiErrorMessage(error, "Liverpool search timed out. Try again.")); }
@@ -79,7 +76,6 @@ export function LiverpoolBrowser({ onImported, active = true }: { onImported: (j
     try {
       const response = await fetch("/api/liverpool", { method: "POST", headers: { "Content-Type": "application/json" },
         signal: AbortSignal.any([abort.signal, AbortSignal.timeout(120_000)]), body: JSON.stringify({ runId: run.id, query: run.query, confirmImport }) });
-      if ([401, 403].includes(response.status)) window.dispatchEvent(new Event("discovery-locked"));
       if (response.status === 409) {
         const result = await response.json();
         if (result.confirmationRequired) { setConfirmation(run); return; }
@@ -97,7 +93,6 @@ export function LiverpoolBrowser({ onImported, active = true }: { onImported: (j
     try {
       const response = await fetch("/api/liverpool", { method: "PUT", headers: { "Content-Type": "application/json" },
         signal: AbortSignal.any([abort.signal, AbortSignal.timeout(95_000)]), body: JSON.stringify({ runId: run.id, query: run.query, bad: !run.badData }) });
-      if ([401, 403].includes(response.status)) window.dispatchEvent(new Event("discovery-locked"));
       await readApiResponse(response, "Could not save your flag.");
       setListing(previous => previous && { ...previous, runs: previous.runs.map(item => item.id === run.id ? { ...item, badData: !run.badData } : item) });
     } catch (error) { if (!abort.signal.aborted) setError(apiErrorMessage(error, "Could not save your flag.")); }

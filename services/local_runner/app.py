@@ -248,10 +248,6 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
                 raise HTTPException(400, "Enter the password.")
         return await asyncio.to_thread(cloud.private_access, request.method, password)
 
-    async def require_lco_access():
-        if not (await asyncio.to_thread(cloud.private_access)).get("unlocked"):
-            raise HTTPException(403, "Unlock LCO to continue.")
-
     @app.get("/api/jobs")
     async def jobs():
         if not cloud.user:
@@ -310,7 +306,6 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
     async def recent_lco(refresh: bool = False):
         if not cloud.user:
             raise HTTPException(428, "Connect your account first.")
-        await require_lco_access()
         response = await native("GET", "/lco/recent?refresh=true" if refresh else "/lco/recent")
         if response.status_code == 200:
             listing = json.loads(response.body)
@@ -326,8 +321,6 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
         provider = request.url.path.rsplit("/", 1)[-1]
         if not cloud.user:
             raise HTTPException(428, "Connect your account first.")
-        if provider == "lco":
-            await require_lco_access()
         if request.method == "GET":
             response = await native("GET", f"/{provider}", params=request.query_params)
             if response.status_code == 200:
@@ -365,8 +358,6 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
     async def flag(request: Request, provider: str):
         if provider not in {"microobservatory", "lco"} or not cloud.user:
             raise HTTPException(404, "Archive not found.")
-        if provider == "lco":
-            await require_lco_access()
         body = await json_body(request, 4096)
         run = body.get("runId")
         if not isinstance(run, str) or not re.fullmatch(r"[a-f0-9]{64}", run) or not isinstance(body.get("bad"), bool):

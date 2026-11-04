@@ -41,7 +41,6 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
     async function load(force = false) {
       try {
         const response = await fetch(`/api/lco/recent?${requestQuery}${force ? "&refresh=true" : ""}`, { signal: controller.signal, cache: "no-store" });
-        if ([401, 403].includes(response.status)) window.dispatchEvent(new Event("discovery-locked"));
         const payload = await readApiResponse<LcoRecentListing>(response, "Could not load LCO hosts");
         if (controller.signal.aborted) return;
         setListing(payload);

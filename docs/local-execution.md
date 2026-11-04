@@ -26,9 +26,7 @@ does not independently certify its scientific correctness.
    follow the website link, sign in and approve the matching connection code.
 5. Choose a ZIP/report or import directly from MicroObservatory/LCO. Review frames,
    select the target/comparisons and start EXOTIC in the local workspace.
-   LCO uses the website's private workspace password. Its unlock is bound to this
-   account and computer, expires after twelve hours, and is checked online before
-   browsing, importing or flagging LCO data. The password is not saved locally.
+   LCO needs only the connected account; there is no separate access code.
 6. Keep the helper running and the computer awake. You can close and reopen its
    browser tab without stopping the computation. After results sync, use **Review
    and submit on the website** for the normal AAVSO workflow.
