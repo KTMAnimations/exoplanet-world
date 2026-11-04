@@ -262,3 +262,56 @@ def test_unexpected_preparation_fault_never_charges_the_field(tmp_path, monkeypa
     assert not any(f.get('field_failures') or f.get('lease') for f in state['fields'].values())
     assert m.autonomous.summary(owner)['totals']['failed'] == 0
     assert m.autonomous.claim(owner, BROWSER, 'browser')['state'] == 'waiting'
+
+
+def test_jpl_recheck_shares_an_automatic_track_skybot_left_ambiguous(tmp_path, monkeypatch):
+    from app.asteroids import findings
+    m = manager(tmp_path, monkeypatch); owner = account(m)
+    work = ready(m, owner)
+    # One poorly known orbit whose SkyBoT uncertainty covers the whole field.
+    monkeypatch.setattr(known, 'cone', lambda ra, dec, mjd, directory: (
+        [{'id': '2020 QN45', 'name': '2020 QN45', 'ra': ra, 'dec': dec, 'uncertainty_arcsec': 5569.65}], {'sha256': 'catalog', 'mjd': mjd}))
+    path = download(m, owner, BROWSER, work)
+    outcome = m.autonomous.result(owner, BROWSER, work['id'], submission(work), {})
+    assert outcome['tracks']['ambiguous'] == 1 and outcome['inputs_released_bytes'] == 0
+    assert read_json(m.shared.root / 'registry.json')['candidates'] == {}
+    item, = findings.pending_rechecks(m)
+    assert item['field'] == work['target']['index'] and item['evidence'] is None
+    obs = item['track']['observations']
+    cleared = {'state': 'complete', 'identities': [{'identity': '2020 QN45', 'state': 'complete', 'epochs': [
+        {'exposure': o['exposure'], 'ra': o['ra'] + 480 / 3600, 'dec': o['dec'], 'sigma3_arcsec': 2.4} for o in (obs[0], obs[-1])]}],
+        'field': {'exposure': obs[0]['exposure'], 'objects': []}}
+    findings.apply_recheck(m, item, cleared)
+    candidate, = read_json(m.shared.root / 'registry.json')['candidates'].values()
+    assert candidate['assignments'] == {} and candidate['track']['catalog_status'] == 'unmatched'
+    saved = read_json(path / 'fields' / f"{work['target']['index']:04d}" / 'result.json')
+    assert saved['tracks'][0]['shared_id'] == candidate['id']
+    retained = read_json(m.shared.root / 'fields' / field_key(work['search']) / 'result.json')
+    assert retained['tracks'][0]['catalog_status'] == 'unmatched' and all(f['stored_path'] for f in retained['source_files'])
+    assert m.autonomous.summary(owner)['totals']['unmatched'] == 1 and m.autonomous.summary(owner)['totals']['ambiguous'] == 0
+    assert findings.pending_rechecks(m) == []
+
+
+def test_jpl_recheck_identifying_an_automatic_track_releases_its_inputs(tmp_path, monkeypatch):
+    from app.asteroids import findings
+    m = manager(tmp_path, monkeypatch); owner = account(m)
+    work = ready(m, owner)
+    monkeypatch.setattr(known, 'cone', lambda ra, dec, mjd, directory: (
+        [{'id': '2020 QN45', 'name': '2020 QN45', 'ra': ra, 'dec': dec, 'uncertainty_arcsec': 5569.65}], {'sha256': 'catalog', 'mjd': mjd}))
+    path = download(m, owner, BROWSER, work)
+    m.autonomous.result(owner, BROWSER, work['id'], submission(work), {})
+    item, = findings.pending_rechecks(m)
+    obs = item['track']['observations']
+    on_track = {'state': 'complete', 'identities': [{'identity': '2020 QN45', 'state': 'complete', 'epochs': [
+        {'exposure': o['exposure'], 'ra': o['ra'], 'dec': o['dec'], 'sigma3_arcsec': 1.} for o in (obs[0], obs[-1])]}],
+        'field': {'exposure': obs[0]['exposure'], 'objects': [{'name': '2020 QN45', 'separation_arcsec': .2}]}}
+    findings.apply_recheck(m, item, on_track)
+    assert read_json(m.shared.root / 'registry.json')['candidates'] == {}
+    folder = path / 'fields' / f"{work['target']['index']:04d}"
+    assert read_json(folder / 'result.json')['tracks'][0]['catalog_id'] == '2020 QN45'
+    assert not list((folder / 'fields').glob('*.fits.gz')) and read_json(folder / 'inputs-released.json')['bytes'] > 0
+    retained = read_json(m.shared.root / 'fields' / field_key(work['search']) / 'result.json')
+    assert all(f['stored_path'] is None for f in retained['source_files'])
+    assert not list((m.shared.root / 'fields' / field_key(work['search']) / 'sources').glob('*'))
+    totals = m.autonomous.summary(owner)['totals']
+    assert totals['catalog_match'] == 1 and totals['ambiguous'] == 0

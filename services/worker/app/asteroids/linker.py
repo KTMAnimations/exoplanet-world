@@ -139,14 +139,20 @@ def associate(detections, *, limits=DEFAULT_LIMITS):
                     "rms_arcsec": float(np.sqrt(np.mean(residuals**2))), "max_residual_arcsec": float(residuals.max()),
                     "prediction_error_arcsec": error, "span_minutes": float(elapsed)}
     # A longer identical track supersedes its own subset. Other overlaps are
-    # ambiguous; refusing them sacrifices recall explicitly to protect purity.
+    # ambiguous; refusing them sacrifices recall explicitly to protect purity,
+    # except that a track clearly better than every rival keeps its sightings:
+    # at least two more of them and a fit no worse (within 0.05″). A bright asteroid otherwise
+    # loses its whole track to a short chance alignment through a few of its points.
     sets = {k: frozenset(k) for k in candidates}
     maximal = [k for k in candidates if not any(sets[k] < s for s in sets.values())]
     uses = {}
     for k in maximal:
         for detection in k:
             uses.setdefault(detection, []).append(k)
-    ambiguous = {k for owners in uses.values() if len(owners) > 1 for k in owners}
+    rivals = {k: {r for d in k for r in uses[d] if r != k} for k in maximal}
+    dominant = lambda a, b: len(a) >= len(b) + 2 and candidates[a]["rms_arcsec"] <= candidates[b]["rms_arcsec"] + .05
+    kept = {k for k in maximal if rivals[k] and all(dominant(k, r) for r in rivals[k])}
+    ambiguous = {k for k in maximal if rivals[k] and k not in kept}
     tracks = [candidates[k] for k in maximal if k not in ambiguous]
     tracks.sort(key=lambda t: tuple(t["detection_ids"]))
     return {**empty, "tracks": tracks, "ambiguous_tracks": len(ambiguous), "seed_pairs": seeds,

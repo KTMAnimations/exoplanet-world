@@ -34,18 +34,37 @@ def _motion_residual(observations, rows):
     return max(math.hypot(x - mean[0], y - mean[1]) for x, y in zip(*offsets))
 
 
+def _grouped(matches):
+    """Rows per object. SkyBoT can list one object under its number at some
+    exposures and under its designation at others; both name the same object."""
+    parent = {}
+    def root(key):
+        while parent.setdefault(key, key) != key: key = parent[key]
+        return key
+    for row in matches: parent[root(str(row['id']))] = root(str(row['name']))
+    members, grouped = {}, {}
+    for row in matches:
+        key = root(str(row['id'])); members.setdefault(key, set()).add(str(row['id']))
+        rows = grouped.setdefault(key, {})
+        if row['exposure'] not in rows or row['separation_arcsec'] < rows[row['exposure']]['separation_arcsec']:
+            rows[row['exposure']] = row
+    for key, rows in grouped.items():
+        aliases = members[key] | {str(r['name']) for r in rows.values()}
+        # Prefer the permanent number when SkyBoT gave one.
+        identity = min(members[key], key=lambda value: (not value.isdigit(), value))
+        yield identity, sorted(aliases), rows
+
+
 def identities(observations, matches):
-    grouped = {}
-    for row in matches: grouped.setdefault(row['id'], {})[row['exposure']] = row
     result = []
-    for identity, rows in grouped.items():
+    for identity, aliases, rows in _grouped(matches):
         separation = max(r['separation_arcsec'] for r in rows.values())
         uncertainty = max(r['uncertainty_arcsec'] for r in rows.values())
         residual = _motion_residual(observations, rows)
         close = any(r['separation_arcsec'] <= CLOSE_ARCSEC for r in rows.values())
         complete = all(o['exposure'] in rows for o in observations)
         fits = complete and residual <= MOTION_ARCSEC and (separation <= CLOSE_ARCSEC and uncertainty <= PRECISE_ARCSEC or separation <= TIGHT_ARCSEC)
-        result.append({'id': identity, 'name': next(iter(rows.values()))['name'], 'exposures': len(rows),
+        result.append({'id': identity, 'name': next(iter(rows.values()))['name'], 'aliases': aliases, 'exposures': len(rows),
                        'max_separation_arcsec': separation, 'max_uncertainty_arcsec': uncertainty, 'motion_residual_arcsec': residual,
                        'result': 'match' if fits else 'close' if close else 'uncertain' if uncertainty > PRECISE_ARCSEC else 'distant'})
     return sorted(result, key=lambda item: (item['result'] != 'match', item['max_separation_arcsec']))
@@ -70,7 +89,7 @@ def _unresolved(items, total):
 
 def _targeted(track, items, total):
     """A reviewer measured a named prediction: accept it inside its own quoted uncertainty."""
-    target = next((i for i in items if i['id'] == str(track.get('target'))), None)
+    target = next((i for i in items if str(track.get('target')) in i.get('aliases', [i['id']])), None)
     if not target or target['exposures'] < total or target['motion_residual_arcsec'] is None: return None
     if target['max_separation_arcsec'] > max(target['max_uncertainty_arcsec'], CLOSE_ARCSEC) or target['motion_residual_arcsec'] > 3 * MOTION_ARCSEC: return None
     if any(i is not target and i['result'] in {'match', 'close'} for i in items): return None
@@ -85,17 +104,30 @@ def _jpl(items, observations, check):
     """Decide with JPL's current orbits: (match, item, verdicts), (cleared, None, verdicts) or None."""
     from .jpl import verdict
     if (check or {}).get('state') != 'complete': return None
-    verdicts = verdict(observations, check, LOST_ARCSEC, CLOSE_ARCSEC, PRECISE_ARCSEC)
+    found = verdict(observations, check, LOST_ARCSEC, CLOSE_ARCSEC, PRECISE_ARCSEC)
+    # Evidence saved before aliases were merged may be keyed by the designation.
+    verdicts = {i['id']: next(found[a] for a in [i['id'], *i.get('aliases', [])] if a in found)
+                for i in items if any(a in found for a in [i['id'], *i.get('aliases', [])])}
     for i in items:
         if i['id'] in verdicts: i['jpl'] = verdicts[i['id']]  # Shown beside SkyBoT's view of the same orbit.
     if any(i['result'] == 'match' for i in items): return None
     results = {i['id']: verdicts.get(i['id'], {}).get('result', 'possible') for i in items if i['result'] in {'uncertain', 'close'}}
-    matches = [i for i in items if results.get(i['id']) == 'match']
-    if 'possible' in results.values() or len(matches) > 1: return None
+    # Objects SB Identification listed near the track that SkyBoT omitted.
+    listed = [{'id': e['identity'], 'name': e.get('name') or e['identity'], 'aliases': [e['identity'], e.get('name') or e['identity']],
+               'exposures': 0, 'max_separation_arcsec': None, 'max_uncertainty_arcsec': None, 'motion_residual_arcsec': None,
+               'result': 'listed_by_jpl', 'jpl': found.get(e['identity'], {'result': 'possible'})}
+              for e in check.get('identities', []) if e.get('source') == 'field']
+    candidates = items + listed
+    results.update({i['id']: i['jpl']['result'] for i in listed})
+    matches = [i for i in candidates if results.get(i['id']) == 'match']
+    if len(matches) > 1: return None
+    # One current orbit on the track decides only if nothing else stays possible.
+    if 'possible' in results.values(): return None
     # A nearby object counts unless its current orbit was already tested above.
-    settled = [i for i in items if results.get(i['id']) in {'ruled_out', 'match'}]
+    settled = [i for i in candidates if results.get(i['id']) in {'ruled_out', 'match'}]
     if any(o['separation_arcsec'] <= NEAR_ARCSEC and not any(_same(o['name'], i) for i in settled) for o in check['field']['objects']): return None
-    return ('match', matches[0], verdicts) if matches else ('cleared', None, verdicts)
+    items.extend(listed)
+    return ('match', matches[0], {**verdicts, **{i['id']: i['jpl'] for i in listed}}) if matches else ('cleared', None, {**verdicts, **{i['id']: i['jpl'] for i in listed}})
 
 
 def _cleared_summary(items, verdicts):
@@ -133,7 +165,7 @@ def resolve(track):
     if decided and decided[0] == 'match':
         item = decided[1]; name = label(item['id'], item['name']); found = decided[2][item['id']]
         summary = (f"Matches {name} on JPL's current orbit: within {found['max_separation_arcsec']:.2f}″ at the first and last exposures "
-                   f"(3-sigma {found['sigma3_arcsec']:.2f}″). SkyBoT's orbit for it was too uncertain to decide.")
+                   f"(3-sigma {found['sigma3_arcsec']:.2f}″). " + ("SkyBoT did not list it here." if item['result'] == 'listed_by_jpl' else "SkyBoT's orbit for it was too uncertain to decide."))
         return {**track, 'catalog_status': 'catalog_match', 'catalog_id': item['id'], 'catalog_name': name,
                 'known_object_check': {**check, 'identities': items, 'summary': summary}}
     if decided:

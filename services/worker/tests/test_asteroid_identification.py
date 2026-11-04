@@ -61,3 +61,16 @@ def test_a_half_arcsecond_match_at_every_exposure_identifies_a_short_arc_discove
     assert result['catalog_status']=='catalog_match' and result['catalog_name']=='2024 WR108'
     loose=identification.classify(obs,catalogs(obs,('2024 WR108','2024 WR108',1.2,112655.)))
     assert loose['catalog_status']=='ambiguous' and 'looser than 0.5' in loose['known_object_check']['summary']
+
+
+def test_one_object_listed_by_number_and_by_designation_is_one_identity():
+    # SkyBoT listed 2006 BJ199 under its number at one exposure and its
+    # designation at the others; that is one object, not two close ones.
+    obs=observations(5)
+    cats={o['exposure']:[row('812934' if i==0 else '2006 BJ199','2006 BJ199',o,.1)] for i,o in enumerate(obs)}
+    result=identification.classify(obs,cats)
+    assert result['catalog_status']=='catalog_match' and result['catalog_id']=='812934'
+    item,=result['known_object_check']['identities']
+    assert item['exposures']==5 and set(item['aliases'])=={'812934','2006 BJ199'}
+    # Different objects still compete.
+    assert identification.classify(obs,catalogs(obs,('1','One',.1),('2','Two',.2)))['catalog_status']=='ambiguous'

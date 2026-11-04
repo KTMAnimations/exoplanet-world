@@ -14,17 +14,19 @@ import numpy as np
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'services/worker'))
 from app.asteroids import fields,pixels
-from app.asteroids.linker import associate
 from app.rubin.storage import atomic_json,digest,file_hash,now
+
+
+NOTES={3:'v3 freezes decam-pixels-v3: a 4-sigma peak threshold and a stationary filter that needs matches across most of the night.',
+       4:'v4 freezes decam-pixels-v4: track measurements that sit on a fixed source are dropped before relinking. Same grid as v3.'}
 
 
 def measure(fs,center):
     groups=[pixels.detect(f)[0] for f in fs]
     moving,_=pixels.moving_sources(groups,center)
-    blind=[{k:s[k] for k in ('id','exposure','ra','dec','mjd_utc')} for s in moving]
-    result=associate(blind,limits=pixels.LIMITS)
+    _,tracks=pixels.link(moving,fs)
     by_id={s['id']:s for s in moving}
-    return [[by_id[i] for i in track['detection_ids']] for track in result['tracks']]
+    return [[by_id[i] for i in track['detection_ids']] for track in tracks]
 
 
 def same_track(track,truth):
@@ -38,7 +40,7 @@ def same_track(track,truth):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--version',type=int,default=2,help='2 reproduces the frozen October plan; 3 freezes the current code with slower rates and a 4-sigma peak')
+    parser.add_argument('--version',type=int,default=2,help='2 reproduces the frozen October plan; 3 adds slower rates and a 4-sigma peak; 4 freezes the fixed-source track check')
     parser.add_argument('--output',type=Path)
     args=parser.parse_args()
     args.output=args.output or ROOT/f'docs/asteroids-pixel-real-injections-v{args.version}.json'
@@ -46,7 +48,7 @@ def main():
     if args.version>=3 and not plan_file.exists():
         previous=json.loads((ROOT/'docs/asteroids-pixel-pilot-v2-plan.json').read_text())
         atomic_json(plan_file,{**previous,'created_at':now(),'implementation_sha256':{path:file_hash(ROOT/path) for path in previous['implementation_sha256']},
-                               'note':'v3 freezes decam-pixels-v3: a 4-sigma peak threshold and a stationary filter that needs matches across most of the night.'})
+                               'note':NOTES[args.version]})
     frozen=json.loads(plan_file.read_text())
     for path,sha in frozen['implementation_sha256'].items():
         if file_hash(ROOT/path)!=sha:raise SystemExit('Frozen implementation changed: '+path)

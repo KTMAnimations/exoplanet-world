@@ -37,6 +37,7 @@ RETRY_SECONDS = 60
 FIELD_RETRY_SECONDS = 24 * 3600
 LOG_ENTRIES = 400
 STATUSES = ('unmatched', 'ambiguous', 'unchecked', 'catalog_match')
+RECHECKS = 'autonomous-rechecks.json'
 
 
 class Outdated(ArchiveError):
@@ -282,9 +283,10 @@ class Autonomous:
             saved = read_json(path / 'fields' / f'{index:04d}' / 'result.json', {})
             counts = {status: sum(t.get('catalog_status') == status for t in saved.get('tracks', [])) for status in STATUSES}
             released = self._release_inputs(path, index) if not retains_sources(saved) else 0
+            if counts['ambiguous']: self._queue_recheck(path, index)
             outcome = {'state': 'searched', 'tracks': counts, 'detections': saved.get('detections', 0),
                        'inputs_released_bytes': released}
-            self._log(path, {**outcome, 'search': work['search'], 'packet': packet_id, **self._timing(timing)})
+            self._log(path, {**outcome, 'search': work['search'], 'packet': packet_id, 'field': index, **self._timing(timing)})
             self._measure(owner, key, path)
             manager._update(path, message=self._message(counts))
             return {**outcome, 'search': work['search']}
@@ -326,6 +328,55 @@ class Autonomous:
         if counts['catalog_match']:
             return f"{counts['catalog_match']} known object{'' if counts['catalog_match'] == 1 else 's'} matched"
         return 'Field searched'
+
+    # JPL rechecks --------------------------------------------------------
+
+    @staticmethod
+    def _queue_recheck(path, index):
+        # findings.pending_rechecks reads only queued fields, not every result.
+        queue = read_json(path / RECHECKS, {'fields': []})
+        if index not in queue['fields']:
+            queue['fields'].append(index); atomic_json(path / RECHECKS, queue)
+
+    def rechecked(self, path, index):
+        """Apply a saved JPL decision to an automatic field. Caller holds manager.lock.
+
+        Tracks JPL clears join the shared review queue with both slots open, as
+        at commit; counts, retained copies and stored inputs follow the new labels.
+        """
+        from .shared import field_key
+        directory = path / 'fields' / f'{index:04d}'
+        saved = read_json(directory / 'result.json', {}) or {}
+        tracks = saved.get('tracks', [])
+        shared = self.manager.shared
+        with shared.transaction() as state:
+            for track in tracks:
+                if track.get('catalog_status') == 'unmatched' and not track.get('shared_id'):
+                    candidate = shared._candidate(state, path, track, directory / track['id'])
+                    if candidate: track['shared_id'] = candidate['id']
+        atomic_json(directory / 'result.json', saved)
+        counts = {status: sum(t.get('catalog_status') == status for t in tracks) for status in STATUSES}
+        log = read_json(path / 'autonomous-log.json', {'entries': []})
+        entry = next((e for e in reversed(log['entries']) if e.get('state') == 'searched' and e.get('field') == index), None)
+        released = 0 if retains_sources(saved) else self._release_inputs(path, index)
+        if entry:
+            entry.update(tracks=counts, rechecked_at=now(), inputs_released_bytes=entry.get('inputs_released_bytes', 0) + released)
+            atomic_json(path / 'autonomous-log.json', log)
+            folder = shared.root / 'fields' / field_key(entry['search'])
+            retained = read_json(folder / 'result.json')
+            if retained and retained.get('device_packet_sha256') == saved.get('device_packet_sha256'):
+                retained['tracks'] = tracks
+                if not retains_sources(saved):
+                    for item in retained.get('source_files', []):
+                        stored = shared.root / item['stored_path'] if item.get('stored_path') else None
+                        if stored and stored.parent == folder / 'sources' and stored.is_file() and not stored.is_symlink(): stored.unlink()
+                        item.update(stored_path=None, retained=False)
+                atomic_json(folder / 'result.json', retained)
+        waiting = any(t.get('catalog_status') == 'ambiguous' and (t.get('jpl_check') or {}).get('state') not in {'complete', 'skipped'} for t in tracks)
+        queue = read_json(path / RECHECKS, {'fields': []})
+        if not waiting and index in queue['fields']:
+            queue['fields'].remove(index); atomic_json(path / RECHECKS, queue)
+        return counts
 
     def _release_inputs(self, path, index):
         """Remove this workspace's copy of public inputs; receipts remain."""

@@ -155,3 +155,44 @@ def test_slow_movers_survive_the_stationary_filter_while_stars_do_not():
     flicker=[g+([{'id':f'flicker-{i}','exposure':str(i),'mjd_utc':at(i),'ra':205.0005,'dec':-13.03}] if i in (0,4,7) else []) for i,g in enumerate(stars)]
     moving,registration=pixels.moving_sources(flicker,(205,-13))
     assert not moving  # a star seen in only three frames spread across the night is still a star
+
+
+
+def test_measurements_on_fixed_sources_are_flagged_and_real_motion_is_not():
+    # A close pair detected one component at a time can pass the stationary
+    # filter and link into a plausible track; its points sit on fixed sources.
+    fs,truth=frames()
+    yy,xx=np.mgrid[:384,:384]
+    for f in fs:
+        f['data']=f['data']+400*np.exp(-((xx-260)**2+(yy-90)**2)/(2*1.6**2))+400*np.exp(-((xx-272)**2+(yy-93)**2)/(2*1.6**2))
+    def point(i,x,y):
+        c=pixel_to_skycoord(x,y,fs[i]['wcs']).icrs
+        return {'id':f'p{i}','exposure':fs[i]['id'],'mjd_utc':fs[i]['mjd_utc'],'ra':c.ra.deg,'dec':c.dec.deg}
+    pair=[point(i,*((260,90) if i<2 else (272,93))) for i in range(5)]
+    assert pixels.static_points(pair,fs)=={p['id'] for p in pair}
+    mover=[{'id':f'm{i}','exposure':f['id'],'mjd_utc':f['mjd_utc'],'ra':ra,'dec':dec} for i,(f,(ra,dec)) in enumerate(zip(fs,truth))]
+    assert pixels.static_points(mover,fs)==set()
+    groups=[pixels.detect(f)[0] for f in fs]
+    moving,_=pixels.moving_sources(groups,(205,-13))
+    result,tracks=pixels.link(moving,fs)
+    assert len(tracks)==1 and len(tracks[0]['detection_ids'])==5 and result['static_tracks_withheld']==0
+
+
+def test_full_field_run_links_renders_and_reports_fixed_source_accounting(tmp_path,monkeypatch):
+    fs,_=frames()
+    for f in fs:f['provenance']={'image':{'url':f['id'],'sha256':'0'*64}}
+    by_id={f['id']:f for f in fs}
+    monkeypatch.setattr(pixels,'metadata',lambda search,directory:([{'obs_id':f['id']} for f in fs],{}))
+    monkeypatch.setattr(pixels,'load_frame',lambda row,search,directory:by_id[row['obs_id']])
+    monkeypatch.setattr(pixels,'cone',lambda ra,dec,mjd,directory:([],{'sha256':'empty'}))
+    result=pixels.run({'date':'2016-05-04','ra':205,'dec':-13},tmp_path)
+    track,=result['tracks']
+    assert track['catalog_status']=='unmatched' and len(track['observations'])==5
+    assert result['method']=='decam-pixels-v4' and result['static_detections_removed']==0 and result['static_tracks_withheld']==0
+    assert json.loads((tmp_path/track['id']/'images.json').read_text())['state']=='ready'
+
+
+def test_split_peaks_of_one_source_become_one_measurement():
+    a={'id':'a','x':100.,'y':100.,'snr':20.};b={'id':'b','x':101.,'y':100.4,'snr':25.};c={'id':'c','x':110.,'y':100.,'snr':9.}
+    assert [m['id'] for m in pixels.unique([a,b,c],fwhm=4.5)]==['b','c']
+    assert pixels.unique([],fwhm=4.5)==[]

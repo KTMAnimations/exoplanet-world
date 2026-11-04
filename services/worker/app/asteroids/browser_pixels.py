@@ -88,7 +88,8 @@ def finalize(encoded):
     images={}
     if _work['target']['kind']!='followup':
         for t in result['tracks']:
-            if t['catalog_status']!='unmatched': continue
+            # Ambiguous tracks may be cleared later by the JPL recheck; send their images too.
+            if t['catalog_status'] not in {'unmatched','ambiguous'}: continue
             directory=_root/'result'/t['id']; manifest=read_json(directory/'images.json')
             images[t['id']]={'manifest':manifest,'frames':[base64.b64encode((directory/f'frame-{i}.png').read_bytes()).decode() for i in range(len(manifest['frames']))]}
     return json.dumps({'packet_sha256':_work['sha256'],'result':result,'images':images},allow_nan=False)

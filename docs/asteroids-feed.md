@@ -6,11 +6,13 @@ old default of one manually chosen six-arcminute field. These are archival image
 not necessarily recently taken or previously unexamined. Only a moving track with
 complete, unmatched SkyBoT checks at every measured epoch enters review. SkyBoT can
 quote orbit uncertainties far larger than current orbits support, so a human-flagged
-track it leaves ambiguous only through uncertain orbits is rechecked in the background
+or automatic track it leaves ambiguous only through uncertain orbits is rechecked in the background
 against JPL: Horizons gives each named orbit's current position and 3-sigma uncertainty
 at the first and last exposures, and SB Identification lists known objects within 72″.
-When every named orbit is ruled out or lost (3-sigma over 1°) and none lies within 30″,
-the track is unmatched and enters review. Known, ambiguous and unchecked tracks remain
+SkyBoT's cone can also omit an object JPL lists: any object listed within 30″ gets
+its own Horizons check, and a current orbit on the track identifies it. When every
+named orbit is ruled out or lost (3-sigma over 1°) and none lies within 30″, the
+track is unmatched and enters review. Known, ambiguous and unchecked tracks remain
 in evidence and human findings, outside the unmatched-candidate queue.
 Nothing is submitted automatically to MPC or AAVSO.
 
@@ -300,8 +302,12 @@ contributor — one per browser profile, one per helper worker slot — repeats:
 
 Unmatched tracks enter **Confirm a candidate** with both review slots open: an
 automatic search is never counted as a human review, and nothing is submitted to
-MPC. Known, ambiguous and unchecked tracks stay distinct. Ambiguous automatic
-tracks do not yet get the JPL recheck used for manual flags.
+MPC. Known, ambiguous and unchecked tracks stay distinct. A track SkyBoT leaves
+ambiguous gets the same background JPL recheck as a manual flag. If JPL clears
+it, it enters review; if JPL identifies it, the field's counts and stored inputs
+follow the new label. SkyBoT sometimes lists one asteroid under its number at
+some exposures and under its designation at others. Those rows count as one
+object.
 
 A field whose pixels fail a pipeline check (registration, masks, unreadable FITS)
 is offered to someone else after 24 hours, and retired once two separate

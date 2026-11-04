@@ -135,3 +135,20 @@ def test_single_queue_supervisor_and_interrupted_image_recovery(tmp_path):
             manager.delete(owner,job)
     finally:
         second.stop(); manager.stop()
+
+
+def test_a_clearly_better_track_keeps_a_sighting_a_short_chance_alignment_shares():
+    times = [0, 5, 10, 15, 20, 25, 30, 35]
+    real = moving(ra=10, dec=0, times=times)
+    # Three unrelated detections line up, moving north, with the real object's last sighting.
+    last = real[-1]
+    junk = [{"id": f"j-{i}", "exposure": str(i), "mjd_utc": 60000 + times[i] / 1440,
+             "ra": last["ra"], "dec": last["dec"] - 40 * (times[-1] - times[i]) / 60 / 3600} for i in range(3)]
+    result = associate(real + junk)
+    assert [len(t["detection_ids"]) for t in result["tracks"]] == [8] and result["ambiguous_tracks"] == 1
+    assert all(i.startswith("m-") for i in result["tracks"][0]["detection_ids"])
+    # A rival only one sighting shorter still withholds both.
+    longer = [{**d, "id": f"k-{i}"} for i, d in enumerate(
+        {"exposure": str(i), "mjd_utc": 60000 + times[i] / 1440, "ra": last["ra"],
+         "dec": last["dec"] - 40 * (times[-1] - times[i]) / 60 / 3600} for i in range(6))]
+    assert associate(real + longer)["tracks"] == []

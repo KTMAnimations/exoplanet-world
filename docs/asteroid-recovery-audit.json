@@ -1,0 +1,2371 @@
+{
+ "created_at": "2026-11-04T02:39:02Z",
+ "method": "decam-pixels-v4",
+ "rules": {
+  "precise_arcsec": 2.0,
+  "on_track_arcsec": 2.0,
+  "blind_snr": 7.0,
+  "min_exposures": 4
+ },
+ "summary": {
+  "fields": 36,
+  "searched": 36,
+  "rejected": [],
+  "known_objects_on_image": 49,
+  "imprecise_catalog_positions": 6,
+  "recovered": 41,
+  "missed": 1,
+  "too_faint": 2,
+  "blended": 3,
+  "off_image": 2,
+  "recall_when_detectable": 0.9761904761904762,
+  "missed_by_stage": {
+   "detection": 1,
+   "stationary_rejection": 0,
+   "rate_limits": 0,
+   "linking": 0
+  },
+  "by_v_magnitude": {
+   "16–17": {
+    "objects": 1,
+    "recovered": 1,
+    "too_faint": 0,
+    "blended": 0,
+    "missed": 0,
+    "off_image": 0
+   },
+   "17–18": {
+    "objects": 1,
+    "recovered": 1,
+    "too_faint": 0,
+    "blended": 0,
+    "missed": 0,
+    "off_image": 0
+   },
+   "19–20": {
+    "objects": 3,
+    "recovered": 3,
+    "too_faint": 0,
+    "blended": 0,
+    "missed": 0,
+    "off_image": 0
+   },
+   "20–21": {
+    "objects": 7,
+    "recovered": 7,
+    "too_faint": 0,
+    "blended": 0,
+    "missed": 0,
+    "off_image": 0
+   },
+   "21–22": {
+    "objects": 13,
+    "recovered": 13,
+    "too_faint": 0,
+    "blended": 0,
+    "missed": 0,
+    "off_image": 0
+   },
+   "22–23": {
+    "objects": 19,
+    "recovered": 14,
+    "too_faint": 1,
+    "blended": 2,
+    "missed": 1,
+    "off_image": 1
+   },
+   "23–24": {
+    "objects": 4,
+    "recovered": 2,
+    "too_faint": 0,
+    "blended": 1,
+    "missed": 0,
+    "off_image": 1
+   },
+   "24–25": {
+    "objects": 1,
+    "recovered": 0,
+    "too_faint": 1,
+    "blended": 0,
+    "missed": 0,
+    "off_image": 0
+   }
+  },
+  "recovered_status_current_rules": {
+   "catalog_match": 40,
+   "ambiguous": 1
+  },
+  "recovered_max_offset_arcsec_p95": 0.2720311937810525,
+  "unexplained_tracks": 8,
+  "unexplained_by_status": {
+   "unmatched": 6,
+   "ambiguous": 2,
+   "catalog_match": 0,
+   "unchecked": 0
+  }
+ },
+ "fields": [
+  {
+   "search": {
+    "date": "2020-10-17",
+    "ra": 351.232,
+    "dec": -3.85621,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-17T00:13:44.834338"
+   },
+   "state": "searched",
+   "detections": 221,
+   "tracks": 2,
+   "exposures": 8,
+   "fwhm_px": 4.4366295000000004,
+   "objects": [
+    {
+     "name": "2001 SG147",
+     "number": "380231",
+     "v": 20.0,
+     "error_arcsec": 0.083,
+     "rate_arcsec_hour": 15.630553043638603,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 7,
+     "blended": 1,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 133.5248164906954,
+     "outcome": "recovered",
+     "track": "ce35f520491a7340bde0",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "380231",
+     "max_offset_arcsec": 0.1626042553274274
+    },
+    {
+     "name": "2007 RL27",
+     "number": "364574",
+     "v": 19.9,
+     "error_arcsec": 0.556,
+     "rate_arcsec_hour": 14.60388072705334,
+     "on_image": 8,
+     "usable": 7,
+     "bright": 5,
+     "blended": 2,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 128.03432885287478,
+     "outcome": "recovered",
+     "track": "355379c458345ce5afa1",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "364574",
+     "max_offset_arcsec": 0.1212495377023084
+    },
+    {
+     "name": "2016 UC224",
+     "number": "",
+     "v": 22.6,
+     "error_arcsec": 389805.0,
+     "rate_arcsec_hour": 20.743276169641092,
+     "on_image": 1,
+     "usable": 0,
+     "bright": 0,
+     "blended": 0,
+     "detected": 0,
+     "moving": 0,
+     "median_snr": null,
+     "outcome": "imprecise"
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 27.71623662498314
+  },
+  {
+   "search": {
+    "date": "2020-10-17",
+    "ra": 351.541,
+    "dec": -4.51461,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-17T00:13:44.834338"
+   },
+   "state": "searched",
+   "detections": 365,
+   "tracks": 4,
+   "exposures": 8,
+   "fwhm_px": 4.4642935,
+   "objects": [
+    {
+     "name": "2020 TW121",
+     "number": "",
+     "v": 23.2,
+     "error_arcsec": 282575.0,
+     "rate_arcsec_hour": 16.601097800145627,
+     "on_image": 8,
+     "usable": 7,
+     "bright": 7,
+     "blended": 0,
+     "detected": 7,
+     "moving": 7,
+     "median_snr": 12.189917552698317,
+     "outcome": "recovered",
+     "track": "fc22bfed801fd66728b8",
+     "track_observations": 7,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "2020 TW121",
+     "max_offset_arcsec": 0.19928710352020942
+    },
+    {
+     "name": "2015 XN158",
+     "number": "",
+     "v": 21.9,
+     "error_arcsec": 0.28,
+     "rate_arcsec_hour": 24.141526238620457,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 21.16736146532483,
+     "outcome": "recovered",
+     "track": "e3a0bb5527106d0b49e5",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "2015 XN158",
+     "max_offset_arcsec": 0.06214532286878205
+    },
+    {
+     "name": "2019 JX54",
+     "number": "809430",
+     "v": 22.0,
+     "error_arcsec": 0.798,
+     "rate_arcsec_hour": 17.94422260812655,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 7,
+     "moving": 7,
+     "median_snr": 12.88327433226097,
+     "outcome": "recovered",
+     "track": "adef84e713e75ef8f798",
+     "track_observations": 7,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "809430",
+     "max_offset_arcsec": 0.06651331241371558
+    }
+   ],
+   "unexplained_tracks": [
+    {
+     "track": "acfad96dbbb9916759d0",
+     "status": "ambiguous",
+     "status_current_rules": "ambiguous",
+     "observations": 6,
+     "rate_arcsec_hour": 20.220246391970825,
+     "median_snr": 8.707086582409568,
+     "rms_arcsec": 0.06892138452548346,
+     "summary": "No catalog object passes within 2″. These orbits are too uncertain to rule out: 2016 CW246, 2020 TW121, 2020 TA95. This is not a confirmed new asteroid.",
+     "positions": [
+      [
+       351.55933033706793,
+       -4.535265427337505,
+       59139.01196769536
+      ],
+      [
+       351.5591853902565,
+       -4.535395763844015,
+       59139.013684681115
+      ],
+      [
+       351.5588082395191,
+       -4.535699830462445,
+       59139.017116342424
+      ],
+      [
+       351.55861579491204,
+       -4.5358461178792355,
+       59139.0188465875
+      ],
+      [
+       351.5584651205493,
+       -4.535972226455464,
+       59139.02055229059
+      ],
+      [
+       351.55826930645185,
+       -4.536167969125284,
+       59139.0222786604
+      ]
+     ],
+     "status_after_jpl": "unmatched",
+     "jpl_summary": "JPL's current orbits rule out 2020 TW121, 2020 TA95, 2018 BZ98 and 2 more; 2016 CW246 has a lost orbit (position unknown by over 1°); JPL lists no known object within 30″. This is not a confirmed new asteroid.",
+     "catalog_id_after_jpl": null
+    }
+   ],
+   "seconds": 199.8889988749288
+  },
+  {
+   "search": {
+    "date": "2020-10-17",
+    "ra": 351.542,
+    "dec": -4.02147,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-17T00:13:44.834338"
+   },
+   "state": "searched",
+   "detections": 222,
+   "tracks": 1,
+   "exposures": 8,
+   "fwhm_px": 4.378465,
+   "objects": [
+    {
+     "name": "2024 JB12",
+     "number": "847373",
+     "v": 22.6,
+     "error_arcsec": 0.415,
+     "rate_arcsec_hour": 19.344116513813702,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 6,
+     "moving": 6,
+     "median_snr": 13.90215630852069,
+     "outcome": "recovered",
+     "track": "98ebdbd923e84598724c",
+     "track_observations": 6,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "847373",
+     "max_offset_arcsec": 0.12875063526329575
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 26.51330766605679
+  },
+  {
+   "search": {
+    "date": "2020-10-17",
+    "ra": 351.696,
+    "dec": -4.67925,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-17T00:13:44.834338"
+   },
+   "state": "searched",
+   "detections": 245,
+   "tracks": 0,
+   "exposures": 8,
+   "fwhm_px": 4.4480640000000005,
+   "objects": [],
+   "unexplained_tracks": [],
+   "seconds": 21.12832391599659
+  },
+  {
+   "search": {
+    "date": "2020-10-17",
+    "ra": 351.698,
+    "dec": -3.69268,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-17T00:13:44.834338"
+   },
+   "state": "searched",
+   "detections": 261,
+   "tracks": 2,
+   "exposures": 8,
+   "fwhm_px": 4.3254045,
+   "objects": [
+    {
+     "name": "2001 SH23",
+     "number": "139979",
+     "v": 20.3,
+     "error_arcsec": 0.387,
+     "rate_arcsec_hour": 19.793645917061365,
+     "on_image": 6,
+     "usable": 6,
+     "bright": 6,
+     "blended": 0,
+     "detected": 6,
+     "moving": 6,
+     "median_snr": 97.9264571258075,
+     "outcome": "recovered",
+     "track": "790d353db0deac8014d8",
+     "track_observations": 7,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "139979",
+     "max_offset_arcsec": 0.24409861024280338
+    }
+   ],
+   "unexplained_tracks": [
+    {
+     "track": "e94a6e1b392c7850880f",
+     "status": "ambiguous",
+     "status_current_rules": "ambiguous",
+     "observations": 6,
+     "rate_arcsec_hour": 23.82903543820536,
+     "median_snr": 18.8151092233825,
+     "rms_arcsec": 0.036634890304631774,
+     "summary": "No catalog object passes within 2″. These orbits are too uncertain to rule out: 2023 HD2, 2025 NW135, 2020 RV113. This is not a confirmed new asteroid.",
+     "positions": [
+      [
+       351.69067386154876,
+       -3.6977993177787103,
+       59139.010241138174
+      ],
+      [
+       351.690383369931,
+       -3.6978012153870417,
+       59139.01196769536
+      ],
+      [
+       351.69011097226917,
+       -3.697763591115788,
+       59139.013684681115
+      ],
+      [
+       351.68956230456985,
+       -3.6977525669559457,
+       59139.017116342424
+      ],
+      [
+       351.6892973172056,
+       -3.697729758672117,
+       59139.0188465875
+      ],
+      [
+       351.68903037300396,
+       -3.6977238353764834,
+       59139.02055229059
+      ]
+     ],
+     "status_after_jpl": "ambiguous",
+     "jpl_summary": "No catalog object passes within 2″. These orbits are too uncertain to rule out: 2023 HD2, 2025 NW135, 2020 RV113. This is not a confirmed new asteroid.",
+     "catalog_id_after_jpl": null
+    }
+   ],
+   "seconds": 21.39760237489827
+  },
+  {
+   "search": {
+    "date": "2020-10-17",
+    "ra": 352.01,
+    "dec": -3.52838,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-17T00:13:44.834338"
+   },
+   "state": "searched",
+   "detections": 285,
+   "tracks": 3,
+   "exposures": 8,
+   "fwhm_px": 4.516668,
+   "objects": [
+    {
+     "name": "1991 FL4",
+     "number": "9338",
+     "v": 16.7,
+     "error_arcsec": 0.178,
+     "rate_arcsec_hour": 21.4721668682972,
+     "on_image": 8,
+     "usable": 5,
+     "bright": 4,
+     "blended": 1,
+     "detected": 6,
+     "moving": 6,
+     "median_snr": 556.3540897889076,
+     "outcome": "recovered",
+     "track": "9924d7203a4d350ac21c",
+     "track_observations": 6,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "9338",
+     "max_offset_arcsec": 0.18099128531826467
+    },
+    {
+     "name": "Patrickmartin",
+     "number": "5919",
+     "v": 17.7,
+     "error_arcsec": 0.135,
+     "rate_arcsec_hour": 19.475407275073863,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 6,
+     "blended": 2,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 503.66454450496536,
+     "outcome": "recovered",
+     "track": "b16c60978f015bb40a22",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "5919",
+     "max_offset_arcsec": 0.09263925018283466
+    }
+   ],
+   "unexplained_tracks": [
+    {
+     "track": "ad8ff22a8ef768456096",
+     "status": "ambiguous",
+     "status_current_rules": "ambiguous",
+     "observations": 5,
+     "rate_arcsec_hour": 14.107753082845099,
+     "median_snr": 11.099770717538316,
+     "rms_arcsec": 0.06314647758085129,
+     "summary": "No catalog object passes within 2″. These orbits are too uncertain to rule out: 2020 RC114, 2020 TR85, 2020 RM108. This is not a confirmed new asteroid.",
+     "positions": [
+      [
+       352.0502603292192,
+       -3.524186220285655,
+       59139.010241138174
+      ],
+      [
+       352.0500670106409,
+       -3.524214082790413,
+       59139.01196769536
+      ],
+      [
+       352.0497462915874,
+       -3.5242999657583756,
+       59139.01539851778
+      ],
+      [
+       352.04962797678775,
+       -3.5243429765667043,
+       59139.017116342424
+      ],
+      [
+       352.0493047053967,
+       -3.5244262264387642,
+       59139.02055229059
+      ]
+     ],
+     "status_after_jpl": "unmatched",
+     "jpl_summary": "JPL's current orbits rule out 2020 RC114, 2020 TR85, 2020 RM108 and 3 more; 2013 TY215 has a lost orbit (position unknown by over 1°); JPL lists no known object within 30″. This is not a confirmed new asteroid.",
+     "catalog_id_after_jpl": null
+    }
+   ],
+   "seconds": 95.94072795903776
+  },
+  {
+   "search": {
+    "date": "2020-10-17",
+    "ra": 352.167,
+    "dec": -3.03675,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-17T00:13:44.834338"
+   },
+   "state": "searched",
+   "detections": 197,
+   "tracks": 2,
+   "exposures": 8,
+   "fwhm_px": 4.41239,
+   "objects": [
+    {
+     "name": "2013 AK142",
+     "number": "",
+     "v": 22.0,
+     "error_arcsec": 0.097,
+     "rate_arcsec_hour": 29.118833178717857,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 23.232488470466556,
+     "outcome": "recovered",
+     "track": "94fdc586eb7da6bde527",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "2013 AK142",
+     "max_offset_arcsec": 0.10736451183531644
+    }
+   ],
+   "unexplained_tracks": [
+    {
+     "track": "0efec861caedd875227e",
+     "status": "ambiguous",
+     "status_current_rules": "ambiguous",
+     "observations": 8,
+     "rate_arcsec_hour": 30.066712399279663,
+     "median_snr": 18.20505316627343,
+     "rms_arcsec": 0.06944177648417887,
+     "summary": "No catalog object passes within 2″. These orbits are too uncertain to rule out: 2022 GM2, 2020 TB95, 2019 QB125. This is not a confirmed new asteroid.",
+     "positions": [
+      [
+       352.1423437395208,
+       -3.002093392239506,
+       59139.010241138174
+      ],
+      [
+       352.1422358981135,
+       -3.002412929081217,
+       59139.01196769536
+      ],
+      [
+       352.14209732398325,
+       -3.0026915257027356,
+       59139.013684681115
+      ],
+      [
+       352.1419699072266,
+       -3.00305197351831,
+       59139.01539851778
+      ],
+      [
+       352.1418640790753,
+       -3.0033402109877967,
+       59139.017116342424
+      ],
+      [
+       352.14170243818955,
+       -3.003695082458765,
+       59139.0188465875
+      ],
+      [
+       352.14159425620596,
+       -3.004001833055541,
+       59139.02055229059
+      ],
+      [
+       352.14144241535575,
+       -3.00432348654428,
+       59139.0222786604
+      ]
+     ],
+     "status_after_jpl": "ambiguous",
+     "jpl_summary": "No catalog object passes within 2″. These orbits are too uncertain to rule out: 2022 GM2, 2020 TB95, 2019 QB125. This is not a confirmed new asteroid.",
+     "catalog_id_after_jpl": null
+    }
+   ],
+   "seconds": 86.58001041598618
+  },
+  {
+   "search": {
+    "date": "2020-10-17",
+    "ra": 352.475,
+    "dec": -4.84507,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-17T00:13:44.834338"
+   },
+   "state": "searched",
+   "detections": 187,
+   "tracks": 0,
+   "exposures": 8,
+   "fwhm_px": 4.3231020000000004,
+   "objects": [],
+   "unexplained_tracks": [],
+   "seconds": 27.129024332971312
+  },
+  {
+   "search": {
+    "date": "2020-10-17",
+    "ra": 352.633,
+    "dec": -4.18824,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-17T00:13:44.834338"
+   },
+   "state": "searched",
+   "detections": 246,
+   "tracks": 2,
+   "exposures": 8,
+   "fwhm_px": 4.2887895,
+   "objects": [
+    {
+     "name": "2005 EB248",
+     "number": "848874",
+     "v": 22.6,
+     "error_arcsec": 0.143,
+     "rate_arcsec_hour": 26.675696519866165,
+     "on_image": 8,
+     "usable": 0,
+     "bright": 0,
+     "blended": 0,
+     "detected": 0,
+     "moving": 0,
+     "median_snr": null,
+     "outcome": "off_image"
+    },
+    {
+     "name": "2011 UX404",
+     "number": "362754",
+     "v": 21.1,
+     "error_arcsec": 0.154,
+     "rate_arcsec_hour": 23.672138007581825,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 55.376571522873306,
+     "outcome": "recovered",
+     "track": "18b9848cb856f78f450b",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "362754",
+     "max_offset_arcsec": 0.19647474449549823
+    },
+    {
+     "name": "2016 ES395",
+     "number": "",
+     "v": 23.7,
+     "error_arcsec": 811.5,
+     "rate_arcsec_hour": 17.90105349553484,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 0,
+     "blended": 0,
+     "detected": 0,
+     "moving": 0,
+     "median_snr": 1.9287956108873352,
+     "outcome": "imprecise"
+    }
+   ],
+   "unexplained_tracks": [
+    {
+     "track": "59f4965c01b4cd7f8cb0",
+     "status": "ambiguous",
+     "status_current_rules": "ambiguous",
+     "observations": 5,
+     "rate_arcsec_hour": 22.70939374532407,
+     "median_snr": 8.554012630870039,
+     "rms_arcsec": 0.09522018295875465,
+     "summary": "No catalog object passes within 2″. These orbits are too uncertain to rule out: 2020 RR173, 2016 ES395, 2020 RY113. This is not a confirmed new asteroid.",
+     "positions": [
+      [
+       352.65737083879185,
+       -4.161064151268998,
+       59139.010241138174
+      ],
+      [
+       352.6572715075795,
+       -4.161645374197218,
+       59139.013684681115
+      ],
+      [
+       352.65723386321037,
+       -4.161890544946801,
+       59139.01539851778
+      ],
+      [
+       352.6571756901667,
+       -4.162383610346589,
+       59139.0188465875
+      ],
+      [
+       352.65714183607986,
+       -4.162621874141328,
+       59139.02055229059
+      ]
+     ],
+     "status_after_jpl": "unmatched",
+     "jpl_summary": "JPL's current orbits rule out 2020 RR173, 2020 RY113; 2016 ES395, 2017 BZ241 have lost orbits (position unknown by over 1°); JPL lists no known object within 30″. This is not a confirmed new asteroid.",
+     "catalog_id_after_jpl": null
+    }
+   ],
+   "seconds": 133.6512370419223
+  },
+  {
+   "search": {
+    "date": "2020-10-17",
+    "ra": 352.633,
+    "dec": -3.20143,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-17T00:13:44.834338"
+   },
+   "state": "searched",
+   "detections": 280,
+   "tracks": 2,
+   "exposures": 8,
+   "fwhm_px": 4.4264975,
+   "objects": [
+    {
+     "name": "2020 RX110",
+     "number": "",
+     "v": 22.1,
+     "error_arcsec": 0.088,
+     "rate_arcsec_hour": 23.641235159145133,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 6,
+     "moving": 6,
+     "median_snr": 14.121750879437908,
+     "outcome": "recovered",
+     "track": "4d4ab0cf1a81a44f8359",
+     "track_observations": 6,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "2020 RX110",
+     "max_offset_arcsec": 0.20727545260121183
+    },
+    {
+     "name": "2020 UF74",
+     "number": "",
+     "v": 25.5,
+     "error_arcsec": 4.665,
+     "rate_arcsec_hour": 2.5607007029326954,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 0,
+     "moving": 0,
+     "median_snr": 20.273911967602153,
+     "outcome": "imprecise"
+    }
+   ],
+   "unexplained_tracks": [
+    {
+     "track": "ed247846ed33b0d248c4",
+     "status": "ambiguous",
+     "status_current_rules": "ambiguous",
+     "observations": 6,
+     "rate_arcsec_hour": 14.835942446670678,
+     "median_snr": 13.983518923941489,
+     "rms_arcsec": 0.09311865978442573,
+     "summary": "No catalog object passes within 2″. These orbits are too uncertain to rule out: 2020 RK111, 2019 QF110. This is not a confirmed new asteroid.",
+     "positions": [
+      [
+       352.6624089471697,
+       -3.197932564254466,
+       59139.010241138174
+      ],
+      [
+       352.66219726386447,
+       -3.1980084039356957,
+       59139.01196769536
+      ],
+      [
+       352.6620516020478,
+       -3.1980505856407726,
+       59139.013684681115
+      ],
+      [
+       352.66187250299345,
+       -3.1981001820889707,
+       59139.01539851778
+      ],
+      [
+       352.6617319223046,
+       -3.1981781694402396,
+       59139.017116342424
+      ],
+      [
+       352.6615837813861,
+       -3.198169371691072,
+       59139.0188465875
+      ]
+     ],
+     "status_after_jpl": "unmatched",
+     "jpl_summary": "JPL's current orbits rule out 2020 RK111, 2019 QF110; JPL lists no known object within 30″. This is not a confirmed new asteroid.",
+     "catalog_id_after_jpl": null
+    }
+   ],
+   "seconds": 124.0161515410291
+  },
+  {
+   "search": {
+    "date": "2020-10-17",
+    "ra": 353.099,
+    "dec": -4.02401,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-17T00:13:44.834338"
+   },
+   "state": "searched",
+   "detections": 186,
+   "tracks": 2,
+   "exposures": 8,
+   "fwhm_px": 4.457731,
+   "objects": [
+    {
+     "name": "2019 BY9",
+     "number": "756351",
+     "v": 20.3,
+     "error_arcsec": 0.132,
+     "rate_arcsec_hour": 60.31711681148229,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 7,
+     "moving": 7,
+     "median_snr": 79.17544240159904,
+     "outcome": "recovered",
+     "track": "e6fa6181804fdd31da26",
+     "track_observations": 7,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "756351",
+     "max_offset_arcsec": 0.31526739911149826
+    },
+    {
+     "name": "2025 OP712",
+     "number": "",
+     "v": 23.9,
+     "error_arcsec": 0.0,
+     "rate_arcsec_hour": 19.983720366338197,
+     "on_image": 1,
+     "usable": 0,
+     "bright": 0,
+     "blended": 0,
+     "detected": 0,
+     "moving": 0,
+     "median_snr": null,
+     "outcome": "off_image"
+    }
+   ],
+   "unexplained_tracks": [
+    {
+     "track": "29bc74c5f3f664d2ecd5",
+     "status": "ambiguous",
+     "status_current_rules": "ambiguous",
+     "observations": 5,
+     "rate_arcsec_hour": 21.738195417721702,
+     "median_snr": 9.003216317860296,
+     "rms_arcsec": 0.08549375446081962,
+     "summary": "No catalog object passes within 2″. These orbits are too uncertain to rule out: 2020 UY73, 2019 SL235. This is not a confirmed new asteroid.",
+     "positions": [
+      [
+       353.12100696617506,
+       -4.020269339486937,
+       59139.01196769536
+      ],
+      [
+       353.12074344527105,
+       -4.02041536405501,
+       59139.013684681115
+      ],
+      [
+       353.1203365508203,
+       -4.020672300677209,
+       59139.017116342424
+      ],
+      [
+       353.11993065089445,
+       -4.020939825282847,
+       59139.02055229059
+      ],
+      [
+       353.11974473811216,
+       -4.021110226845409,
+       59139.0222786604
+      ]
+     ],
+     "status_after_jpl": "unmatched",
+     "jpl_summary": "JPL's current orbits rule out 2020 UY73, 2019 SL235; JPL lists no known object within 30″. This is not a confirmed new asteroid.",
+     "catalog_id_after_jpl": null
+    }
+   ],
+   "seconds": 22.498317875084467
+  },
+  {
+   "search": {
+    "date": "2020-10-18",
+    "ra": 353.436,
+    "dec": -4.61167,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-18T00:15:50.563056"
+   },
+   "state": "searched",
+   "detections": 229,
+   "tracks": 3,
+   "exposures": 8,
+   "fwhm_px": 4.229741000000001,
+   "objects": [
+    {
+     "name": "2015 HU79",
+     "number": "473042",
+     "v": 20.2,
+     "error_arcsec": 0.035,
+     "rate_arcsec_hour": 18.973011000365755,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 136.98503656694584,
+     "outcome": "recovered",
+     "track": "3bf279843f008c8eb710",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "473042",
+     "max_offset_arcsec": 0.11751665027904787
+    },
+    {
+     "name": "2015 HT165",
+     "number": "603957",
+     "v": 21.2,
+     "error_arcsec": 0.097,
+     "rate_arcsec_hour": 16.487700440024984,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 5,
+     "blended": 3,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 54.95377523191108,
+     "outcome": "recovered",
+     "track": "4314d48ee8832907efed",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "603957",
+     "max_offset_arcsec": 0.05738641148433258
+    }
+   ],
+   "unexplained_tracks": [
+    {
+     "track": "42b3fe05048febb6e998",
+     "status": "ambiguous",
+     "status_current_rules": "ambiguous",
+     "observations": 5,
+     "rate_arcsec_hour": 20.747354943345794,
+     "median_snr": 9.552948868555358,
+     "rms_arcsec": 0.05764632704579477,
+     "summary": "No catalog object passes within 2″. These orbits are too uncertain to rule out: 2015 KY455, 2020 RM44, 2020 RK69. This is not a confirmed new asteroid.",
+     "positions": [
+      [
+       353.48336099804874,
+       -4.596947404142418,
+       59140.01169633167
+      ],
+      [
+       353.4832621347744,
+       -4.59716954122692,
+       59140.01340642047
+      ],
+      [
+       353.4831807419671,
+       -4.597393199266691,
+       59140.01513097958
+      ],
+      [
+       353.4829415921988,
+       -4.59779710631538,
+       59140.01855942689
+      ],
+      [
+       353.48270679086767,
+       -4.598219376682335,
+       59140.02199814017
+      ]
+     ],
+     "status_after_jpl": "unmatched",
+     "jpl_summary": "JPL's current orbits rule out 2020 RM44, 2020 RK69, 2015 RM405; 2015 KY455 has a lost orbit (position unknown by over 1°); JPL lists no known object within 30″. This is not a confirmed new asteroid.",
+     "catalog_id_after_jpl": null
+    }
+   ],
+   "seconds": 13.741880874964409
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 352.273,
+    "dec": -2.44156,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 211,
+   "tracks": 1,
+   "exposures": 8,
+   "fwhm_px": 5.46862,
+   "objects": [
+    {
+     "name": "2008 QG15",
+     "number": "664451",
+     "v": 21.0,
+     "error_arcsec": 0.017,
+     "rate_arcsec_hour": 15.682217925408382,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 45.362672841507056,
+     "outcome": "recovered",
+     "track": "01ea49f1743c10266fa2",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "664451",
+     "max_offset_arcsec": 0.21390300168604806
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 40.8426474169828
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 352.429,
+    "dec": -2.27726,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 201,
+   "tracks": 1,
+   "exposures": 8,
+   "fwhm_px": 5.398528499999999,
+   "objects": [
+    {
+     "name": "2020 UX59",
+     "number": "",
+     "v": 22.3,
+     "error_arcsec": 0.309,
+     "rate_arcsec_hour": 38.27997079061059,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 14.681790741361496,
+     "outcome": "recovered",
+     "track": "5ddf4008e1a2a86f4c9b",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "2020 UX59",
+     "max_offset_arcsec": 0.2720311937810525
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 40.73642229207326
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 352.43,
+    "dec": -2.11316,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 199,
+   "tracks": 1,
+   "exposures": 8,
+   "fwhm_px": 5.417082000000001,
+   "objects": [
+    {
+     "name": "2003 UZ280",
+     "number": "115874",
+     "v": 20.4,
+     "error_arcsec": 0.175,
+     "rate_arcsec_hour": 21.976157335849233,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 77.69505668554751,
+     "outcome": "recovered",
+     "track": "b709163508fc76041acb",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "115874",
+     "max_offset_arcsec": 0.16289125317695174
+    },
+    {
+     "name": "2020 RK155",
+     "number": "",
+     "v": 22.8,
+     "error_arcsec": 242470.0,
+     "rate_arcsec_hour": 18.51760496662568,
+     "on_image": 7,
+     "usable": 7,
+     "bright": 6,
+     "blended": 0,
+     "detected": 4,
+     "moving": 4,
+     "median_snr": 9.099730561222827,
+     "outcome": "imprecise"
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 36.55812095897272
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 352.738,
+    "dec": -2.93614,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 208,
+   "tracks": 1,
+   "exposures": 8,
+   "fwhm_px": 5.2852785,
+   "objects": [
+    {
+     "name": "2020 QX67",
+     "number": "",
+     "v": 22.4,
+     "error_arcsec": 6.952,
+     "rate_arcsec_hour": 16.72917380506282,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 6,
+     "moving": 6,
+     "median_snr": 11.472147708428729,
+     "outcome": "recovered",
+     "track": "7833f1f3d9fd209993e1",
+     "track_observations": 6,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "2020 QX67",
+     "max_offset_arcsec": 0.16117445491899243
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 28.505238250014372
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 352.738,
+    "dec": -2.77177,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 225,
+   "tracks": 1,
+   "exposures": 8,
+   "fwhm_px": 5.2902515,
+   "objects": [
+    {
+     "name": "2009 BM183",
+     "number": "614372",
+     "v": 23.0,
+     "error_arcsec": 0.131,
+     "rate_arcsec_hour": 20.209053627025686,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 4,
+     "blended": 0,
+     "detected": 4,
+     "moving": 4,
+     "median_snr": 6.810001764799604,
+     "outcome": "recovered",
+     "track": "0c69504daddba83f961f",
+     "track_observations": 4,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "614372",
+     "max_offset_arcsec": 0.21828167016567987
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 26.45936283294577
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 352.741,
+    "dec": -1.78485,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 188,
+   "tracks": 1,
+   "exposures": 8,
+   "fwhm_px": 5.4765815,
+   "objects": [
+    {
+     "name": "2017 VS73",
+     "number": "",
+     "v": 22.9,
+     "error_arcsec": 2883100.0,
+     "rate_arcsec_hour": 23.579896841589445,
+     "on_image": 8,
+     "usable": 7,
+     "bright": 0,
+     "blended": 0,
+     "detected": 0,
+     "moving": 0,
+     "median_snr": 0.24545358912778475,
+     "outcome": "imprecise"
+    },
+    {
+     "name": "2001 RE1",
+     "number": "155993",
+     "v": 19.5,
+     "error_arcsec": 0.095,
+     "rate_arcsec_hour": 18.925769877339203,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 153.37862317979022,
+     "outcome": "recovered",
+     "track": "ea11c66ff0744b56e46b",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "155993",
+     "max_offset_arcsec": 0.18870841887936096
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 34.735859666951
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 352.893,
+    "dec": -3.42898,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 180,
+   "tracks": 0,
+   "exposures": 8,
+   "fwhm_px": 5.4078345,
+   "objects": [],
+   "unexplained_tracks": [],
+   "seconds": 34.77362233295571
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 352.893,
+    "dec": -3.1009,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 230,
+   "tracks": 3,
+   "exposures": 8,
+   "fwhm_px": 5.353622,
+   "objects": [
+    {
+     "name": "2005 UK1",
+     "number": "242708",
+     "v": 24.1,
+     "error_arcsec": 0.131,
+     "rate_arcsec_hour": 26.552382702311295,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 0,
+     "blended": 0,
+     "detected": 0,
+     "moving": 0,
+     "median_snr": 2.1619557367525504,
+     "outcome": "too_faint"
+    },
+    {
+     "name": "1998 SK43",
+     "number": "49143",
+     "v": 19.0,
+     "error_arcsec": 0.055,
+     "rate_arcsec_hour": 22.229346112065468,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 6,
+     "blended": 2,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 238.43903595317434,
+     "outcome": "recovered",
+     "track": "274cf99fd744b108a503",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "49143",
+     "max_offset_arcsec": 0.16621068575664597
+    },
+    {
+     "name": "2005 SJ40",
+     "number": "250724",
+     "v": 21.1,
+     "error_arcsec": 0.622,
+     "rate_arcsec_hour": 17.8466745165591,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 45.02127647297627,
+     "outcome": "recovered",
+     "track": "a7ff3157d7ade4a38a1a",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "250724",
+     "max_offset_arcsec": 0.040034120820922905
+    },
+    {
+     "name": "2007 UH40",
+     "number": "",
+     "v": 21.9,
+     "error_arcsec": 1.748,
+     "rate_arcsec_hour": 24.363968481756007,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 21.0081273219185,
+     "outcome": "recovered",
+     "track": "7c44ee63bdbf8125a032",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "2007 UH40",
+     "max_offset_arcsec": 0.22180216472114495
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 31.354635083000176
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 352.894,
+    "dec": -2.6075,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 199,
+   "tracks": 3,
+   "exposures": 8,
+   "fwhm_px": 5.295802500000001,
+   "objects": [
+    {
+     "name": "2007 EU96",
+     "number": "611710",
+     "v": 21.5,
+     "error_arcsec": 0.112,
+     "rate_arcsec_hour": 20.07661954040072,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 26.4787764829266,
+     "outcome": "recovered",
+     "track": "17f77b497d4742326b32",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "611710",
+     "max_offset_arcsec": 0.1430013009496454
+    },
+    {
+     "name": "2013 GG76",
+     "number": "449365",
+     "v": 22.3,
+     "error_arcsec": 0.113,
+     "rate_arcsec_hour": 18.25403705622403,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 6,
+     "blended": 2,
+     "detected": 3,
+     "moving": 3,
+     "median_snr": 13.07901368626737,
+     "outcome": "missed",
+     "stage": "detection",
+     "epochs": [
+      {
+       "exposure": "ct4m20201021t000442",
+       "snr": 11.682063725780589,
+       "background_snr": 0.5329044959608836,
+       "masked": false,
+       "detected": true,
+       "moving": true,
+       "measure_failure": null,
+       "x": 940.3748970268642,
+       "y": 589.4761535509235
+      },
+      {
+       "exposure": "ct4m20201021t000710",
+       "snr": 11.532370073483758,
+       "background_snr": 0.6740446859218862,
+       "masked": false,
+       "detected": false,
+       "moving": false,
+       "measure_failure": null,
+       "x": 939.500430804651,
+       "y": 586.6972126043387
+      },
+      {
+       "exposure": "ct4m20201021t000938",
+       "snr": 12.442187653485684,
+       "background_snr": null,
+       "masked": false,
+       "detected": false,
+       "moving": false,
+       "measure_failure": null,
+       "x": 938.3862661375825,
+       "y": 583.6300587994483
+      },
+      {
+       "exposure": "ct4m20201021t001206",
+       "snr": 15.135748958990161,
+       "background_snr": null,
+       "masked": false,
+       "detected": false,
+       "moving": false,
+       "measure_failure": null,
+       "x": 936.6519384214469,
+       "y": 581.6072488349678
+      },
+      {
+       "exposure": "ct4m20201021t001434",
+       "snr": 17.89415373654091,
+       "background_snr": null,
+       "masked": false,
+       "detected": true,
+       "moving": true,
+       "measure_failure": null,
+       "x": 936.4293353778033,
+       "y": 578.4298347104824
+      },
+      {
+       "exposure": "ct4m20201021t001704",
+       "snr": 13.653971075355269,
+       "background_snr": null,
+       "masked": false,
+       "detected": false,
+       "moving": false,
+       "measure_failure": null,
+       "x": 934.8220804086043,
+       "y": 575.9740468530259
+      },
+      {
+       "exposure": "ct4m20201021t001932",
+       "snr": 12.50405629717947,
+       "background_snr": 14.46039034956447,
+       "masked": false,
+       "detected": true,
+       "moving": true,
+       "measure_failure": null,
+       "x": 933.5881238361766,
+       "y": 573.0481690476793
+      },
+      {
+       "exposure": "ct4m20201021t002202",
+       "snr": 35.52790159005342,
+       "background_snr": 23.710143415700223,
+       "masked": false,
+       "detected": false,
+       "moving": false,
+       "measure_failure": null,
+       "x": 932.4698643560622,
+       "y": 570.370155592804
+      }
+     ]
+    },
+    {
+     "name": "2011 DV58",
+     "number": "",
+     "v": 23.0,
+     "error_arcsec": 0.157,
+     "rate_arcsec_hour": 21.695889543643975,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 1,
+     "blended": 3,
+     "detected": 2,
+     "moving": 2,
+     "median_snr": 6.187089547697195,
+     "outcome": "blended"
+    },
+    {
+     "name": "2020 RT127",
+     "number": "",
+     "v": 22.4,
+     "error_arcsec": 9.217,
+     "rate_arcsec_hour": 21.981414143089157,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 7,
+     "moving": 7,
+     "median_snr": 11.01588094414765,
+     "outcome": "recovered",
+     "track": "8ebccdebd75f30772b03",
+     "track_observations": 7,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "2020 RT127",
+     "max_offset_arcsec": 0.15762407240645804
+    },
+    {
+     "name": "2013 UA25",
+     "number": "",
+     "v": 22.1,
+     "error_arcsec": 0.084,
+     "rate_arcsec_hour": 21.09698923780358,
+     "on_image": 8,
+     "usable": 7,
+     "bright": 7,
+     "blended": 0,
+     "detected": 6,
+     "moving": 6,
+     "median_snr": 12.364992884694042,
+     "outcome": "recovered",
+     "track": "55b4a15f715a90b81628",
+     "track_observations": 6,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "2013 UA25",
+     "max_offset_arcsec": 0.21745998613001088
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 33.886443166062236
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 352.897,
+    "dec": -1.62103,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 242,
+   "tracks": 0,
+   "exposures": 8,
+   "fwhm_px": 5.619301500000001,
+   "objects": [],
+   "unexplained_tracks": [],
+   "seconds": 34.97079325001687
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 353.048,
+    "dec": -3.26543,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 199,
+   "tracks": 2,
+   "exposures": 8,
+   "fwhm_px": 5.290844,
+   "objects": [
+    {
+     "name": "2007 BU13",
+     "number": "703071",
+     "v": 22.6,
+     "error_arcsec": 0.598,
+     "rate_arcsec_hour": 19.12836642946804,
+     "on_image": 8,
+     "usable": 7,
+     "bright": 7,
+     "blended": 0,
+     "detected": 4,
+     "moving": 4,
+     "median_snr": 9.719203166605823,
+     "outcome": "recovered",
+     "track": "29466f4ffecd1cc0e77d",
+     "track_observations": 4,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "703071",
+     "max_offset_arcsec": 0.3094977895200361
+    },
+    {
+     "name": "2020 RT111",
+     "number": "",
+     "v": 22.2,
+     "error_arcsec": 1622.6,
+     "rate_arcsec_hour": 20.953850331860252,
+     "on_image": 3,
+     "usable": 3,
+     "bright": 1,
+     "blended": 2,
+     "detected": 3,
+     "moving": 3,
+     "median_snr": 20.45514227204102,
+     "outcome": "recovered",
+     "track": "559a7c85d6fede6907a9",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "ambiguous",
+     "catalog_id": null,
+     "max_offset_arcsec": 0.23982253696288583
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 35.42533166601788
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 353.206,
+    "dec": -2.44322,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 150,
+   "tracks": 0,
+   "exposures": 8,
+   "fwhm_px": 5.248914,
+   "objects": [],
+   "unexplained_tracks": [],
+   "seconds": 28.5480385000119
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 353.207,
+    "dec": -1.94958,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 226,
+   "tracks": 2,
+   "exposures": 8,
+   "fwhm_px": 5.2518015,
+   "objects": [
+    {
+     "name": "2005 YT288",
+     "number": "662346",
+     "v": 21.2,
+     "error_arcsec": 0.059,
+     "rate_arcsec_hour": 16.533953395966737,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 39.61861014594902,
+     "outcome": "recovered",
+     "track": "1ec7c4229fe91f15ea1c",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "662346",
+     "max_offset_arcsec": 0.2253551116351651
+    },
+    {
+     "name": "2006 FZ57",
+     "number": "625644",
+     "v": 22.3,
+     "error_arcsec": 0.757,
+     "rate_arcsec_hour": 24.686041863571404,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 13.921020636159774,
+     "outcome": "recovered",
+     "track": "7df9450eea4e340697db",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "625644",
+     "max_offset_arcsec": 0.15522162391302638
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 37.4368625410134
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 353.36,
+    "dec": -3.26607,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 254,
+   "tracks": 2,
+   "exposures": 8,
+   "fwhm_px": 5.2514,
+   "objects": [
+    {
+     "name": "2006 DH137",
+     "number": "875821",
+     "v": 22.8,
+     "error_arcsec": 1.602,
+     "rate_arcsec_hour": 22.108197918871635,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 3,
+     "blended": 3,
+     "detected": 3,
+     "moving": 3,
+     "median_snr": 10.219427528463282,
+     "outcome": "blended"
+    },
+    {
+     "name": "2012 CH26",
+     "number": "398633",
+     "v": 21.0,
+     "error_arcsec": 0.582,
+     "rate_arcsec_hour": 17.579473594507885,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 45.90633689539497,
+     "outcome": "recovered",
+     "track": "e0e0a93d59911d7fa8b4",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "398633",
+     "max_offset_arcsec": 0.07278808019745396
+    },
+    {
+     "name": "2011 ST306",
+     "number": "707925",
+     "v": 21.9,
+     "error_arcsec": 0.243,
+     "rate_arcsec_hour": 19.161075045518714,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 7,
+     "moving": 7,
+     "median_snr": 14.363346247131698,
+     "outcome": "recovered",
+     "track": "beec7cc4b3732e12f9da",
+     "track_observations": 7,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "707925",
+     "max_offset_arcsec": 0.21880256914400298
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 31.18272812489886
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 353.362,
+    "dec": -2.27867,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 199,
+   "tracks": 1,
+   "exposures": 8,
+   "fwhm_px": 5.246702,
+   "objects": [
+    {
+     "name": "2015 PU336",
+     "number": "",
+     "v": 22.2,
+     "error_arcsec": 0.245,
+     "rate_arcsec_hour": 18.582877367350836,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 7,
+     "moving": 7,
+     "median_snr": 13.06225530076645,
+     "outcome": "recovered",
+     "track": "d8e029b8328896d6d515",
+     "track_observations": 7,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "2015 PU336",
+     "max_offset_arcsec": 0.19187946433857592
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 38.400651375064626
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 353.362,
+    "dec": -2.11432,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 169,
+   "tracks": 1,
+   "exposures": 8,
+   "fwhm_px": 5.263491,
+   "objects": [
+    {
+     "name": "2005 UW143",
+     "number": "250837",
+     "v": 20.6,
+     "error_arcsec": 0.478,
+     "rate_arcsec_hour": 15.83655238775157,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 62.16009159290861,
+     "outcome": "recovered",
+     "track": "1e066c3ff4eff15a4d1e",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "250837",
+     "max_offset_arcsec": 0.12840943119419584
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 36.27510604204144
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 353.515,
+    "dec": -3.43026,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 235,
+   "tracks": 3,
+   "exposures": 8,
+   "fwhm_px": 5.4279275,
+   "objects": [
+    {
+     "name": "2009 KC1",
+     "number": "263972",
+     "v": 21.3,
+     "error_arcsec": 0.358,
+     "rate_arcsec_hour": 20.444025946471502,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 7,
+     "moving": 7,
+     "median_snr": 38.777137235650386,
+     "outcome": "recovered",
+     "track": "5e77cef802236a5edd68",
+     "track_observations": 7,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "263972",
+     "max_offset_arcsec": 0.09638338689389397
+    },
+    {
+     "name": "2007 ET130",
+     "number": "518556",
+     "v": 22.6,
+     "error_arcsec": 0.25,
+     "rate_arcsec_hour": 18.85802487139096,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 5,
+     "moving": 5,
+     "median_snr": 11.963231081055643,
+     "outcome": "recovered",
+     "track": "bfc915de0066bfbb5393",
+     "track_observations": 5,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "518556",
+     "max_offset_arcsec": 0.22945467237433578
+    },
+    {
+     "name": "2003 UH233",
+     "number": "608466",
+     "v": 20.8,
+     "error_arcsec": 0.069,
+     "rate_arcsec_hour": 17.39367478424269,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 50.601249898038276,
+     "outcome": "recovered",
+     "track": "e1c6266c98d9db1a3d57",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "608466",
+     "max_offset_arcsec": 0.1641318622867772
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 31.357809375040233
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 353.516,
+    "dec": -3.10222,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 189,
+   "tracks": 0,
+   "exposures": 8,
+   "fwhm_px": 5.2606895,
+   "objects": [
+    {
+     "name": "2007 EB244",
+     "number": "",
+     "v": 22.9,
+     "error_arcsec": 0.31,
+     "rate_arcsec_hour": 22.39477921168235,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 1,
+     "blended": 4,
+     "detected": 4,
+     "moving": 4,
+     "median_snr": 17.381263519506795,
+     "outcome": "blended"
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 27.88109091692604
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 353.672,
+    "dec": -2.77343,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 205,
+   "tracks": 1,
+   "exposures": 8,
+   "fwhm_px": 5.261986,
+   "objects": [
+    {
+     "name": "2017 FF90",
+     "number": "",
+     "v": 29.0,
+     "error_arcsec": 55875.5,
+     "rate_arcsec_hour": 36.28450596742362,
+     "on_image": 8,
+     "usable": 7,
+     "bright": 0,
+     "blended": 0,
+     "detected": 0,
+     "moving": 0,
+     "median_snr": 0.08689138905017338,
+     "outcome": "imprecise"
+    },
+    {
+     "name": "2009 SE154",
+     "number": "451164",
+     "v": 21.1,
+     "error_arcsec": 0.388,
+     "rate_arcsec_hour": 17.983711177618485,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 45.96396361430669,
+     "outcome": "recovered",
+     "track": "8f3513d0313257454c46",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "451164",
+     "max_offset_arcsec": 0.050641872653621856
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 27.069691792014055
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 353.673,
+    "dec": -1.78661,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 181,
+   "tracks": 1,
+   "exposures": 8,
+   "fwhm_px": 5.4634985,
+   "objects": [
+    {
+     "name": "2014 HH452",
+     "number": "",
+     "v": 22.7,
+     "error_arcsec": 0.008,
+     "rate_arcsec_hour": 19.780591298795898,
+     "on_image": 8,
+     "usable": 7,
+     "bright": 0,
+     "blended": 0,
+     "detected": 0,
+     "moving": 0,
+     "median_snr": 0.23050368335409285,
+     "outcome": "too_faint"
+    },
+    {
+     "name": "2008 KS36",
+     "number": "598318",
+     "v": 22.2,
+     "error_arcsec": 0.646,
+     "rate_arcsec_hour": 19.173792930977427,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 12.396478308763943,
+     "outcome": "recovered",
+     "track": "f3d8428938f19e4ecfd3",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "598318",
+     "max_offset_arcsec": 0.2586821448650041
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 34.58178858400788
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 353.827,
+    "dec": -3.10215,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 175,
+   "tracks": 0,
+   "exposures": 8,
+   "fwhm_px": 5.3906855,
+   "objects": [],
+   "unexplained_tracks": [],
+   "seconds": 32.47800120792817
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 353.828,
+    "dec": -2.60891,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 251,
+   "tracks": 0,
+   "exposures": 8,
+   "fwhm_px": 5.320341000000001,
+   "objects": [],
+   "unexplained_tracks": [],
+   "seconds": 25.601462249993347
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 353.982,
+    "dec": -2.93783,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 213,
+   "tracks": 1,
+   "exposures": 8,
+   "fwhm_px": 5.4660115000000005,
+   "objects": [
+    {
+     "name": "2015 TL301",
+     "number": "842232",
+     "v": 21.5,
+     "error_arcsec": 0.446,
+     "rate_arcsec_hour": 19.04387058898479,
+     "on_image": 8,
+     "usable": 8,
+     "bright": 8,
+     "blended": 0,
+     "detected": 8,
+     "moving": 8,
+     "median_snr": 26.42587599685349,
+     "outcome": "recovered",
+     "track": "34aa0259d1c35c1b74a2",
+     "track_observations": 8,
+     "status": "ambiguous",
+     "status_current_rules": "catalog_match",
+     "catalog_id": "842232",
+     "max_offset_arcsec": 0.12003594347181888
+    }
+   ],
+   "unexplained_tracks": [],
+   "seconds": 28.799948791973293
+  },
+  {
+   "search": {
+    "date": "2020-10-21",
+    "ra": 354.139,
+    "dec": -2.44477,
+    "width_arcmin": 6,
+    "start_utc": "2020-10-21T00:04:42.889648"
+   },
+   "state": "searched",
+   "detections": 234,
+   "tracks": 0,
+   "exposures": 8,
+   "fwhm_px": 5.543908500000001,
+   "objects": [],
+   "unexplained_tracks": [],
+   "seconds": 28.166289584012702
+  }
+ ],
+ "baseline": {
+  "method": "decam-pixels-v3",
+  "summary": {
+   "fields": 36,
+   "searched": 36,
+   "rejected": [],
+   "known_objects_on_image": 48,
+   "imprecise_catalog_positions": 6,
+   "recovered": 36,
+   "missed": 4,
+   "too_faint": 2,
+   "blended": 3,
+   "off_image": 3,
+   "recall_when_detectable": 0.9,
+   "missed_by_stage": {
+    "detection": 2,
+    "stationary_rejection": 0,
+    "rate_limits": 0,
+    "linking": 2
+   },
+   "by_v_magnitude": {
+    "16–17": {
+     "objects": 1,
+     "recovered": 1,
+     "too_faint": 0,
+     "blended": 0,
+     "missed": 0,
+     "off_image": 0
+    },
+    "17–18": {
+     "objects": 1,
+     "recovered": 0,
+     "too_faint": 0,
+     "blended": 0,
+     "missed": 1,
+     "off_image": 0
+    },
+    "19–20": {
+     "objects": 3,
+     "recovered": 3,
+     "too_faint": 0,
+     "blended": 0,
+     "missed": 0,
+     "off_image": 0
+    },
+    "20–21": {
+     "objects": 7,
+     "recovered": 6,
+     "too_faint": 0,
+     "blended": 0,
+     "missed": 0,
+     "off_image": 1
+    },
+    "21–22": {
+     "objects": 13,
+     "recovered": 13,
+     "too_faint": 0,
+     "blended": 0,
+     "missed": 0,
+     "off_image": 0
+    },
+    "22–23": {
+     "objects": 18,
+     "recovered": 11,
+     "too_faint": 1,
+     "blended": 2,
+     "missed": 3,
+     "off_image": 1
+    },
+    "23–24": {
+     "objects": 4,
+     "recovered": 2,
+     "too_faint": 0,
+     "blended": 1,
+     "missed": 0,
+     "off_image": 1
+    },
+    "24–25": {
+     "objects": 1,
+     "recovered": 0,
+     "too_faint": 1,
+     "blended": 0,
+     "missed": 0,
+     "off_image": 0
+    }
+   },
+   "recovered_status_current_rules": {
+    "catalog_match": 33,
+    "unchecked": 3
+   },
+   "recovered_max_offset_arcsec_p95": 0.2620194070940162,
+   "unexplained_tracks": 8,
+   "unexplained_by_status": {
+    "unmatched": 6,
+    "ambiguous": 1,
+    "catalog_match": 1,
+    "unchecked": 0
+   }
+  },
+  "note": "Same 36 fields and cached inputs, rescored with the same audit rules."
+ },
+ "note": "Known-object recovery audit of automatic search on public DECam fields from the shared survey plan: 24 from the newest plan page (2020-10-21/22) and 12 spread across an older page (2020-10-17/18). Development evidence on two nights near RA 352°, Dec −3°; not survey-wide completeness."
+}

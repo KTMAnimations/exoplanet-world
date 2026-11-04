@@ -19,6 +19,7 @@ HORIZONS = "https://ssd.jpl.nasa.gov/api/horizons.api"
 IDENTIFY = "https://ssd-api.jpl.nasa.gov/sb_ident.api"
 FIELD_DEGREES = .02  # half-width; any listed object this close stays a possible identity
 MAX_IDENTITIES = 20
+NEAR_ARCSEC = 30.0  # as identification.NEAR_ARCSEC: a listed object this close must be tested
 
 
 def _command(identity):
@@ -79,8 +80,29 @@ def check(track, observer="W84"):
              if i["result"] in {"uncertain", "close"}]
     if len(items) > MAX_IDENTITIES: return {"state": "skipped", "checked_at": now(), "reason": f"{len(items)} uncertain catalog identities"}
     ends = [track["observations"][0], track["observations"][-1]]
+    nearby = field(track["observations"][0], observer)
+    # SkyBoT's cone can omit an object JPL lists on the track; test those orbits too.
+    tested = {a for i in items for a in [i["id"], *i.get("aliases", [])]}
+    extra = []
+    for item in nearby["objects"]:
+        identity = designation(item["name"])
+        if item["separation_arcsec"] <= NEAR_ARCSEC and identity and not tested & set(identity) and identity[0] not in [e[0] for e in extra]:
+            extra.append(identity)
+    if len(items) + len(extra) > MAX_IDENTITIES: return {"state": "skipped", "checked_at": now(), "reason": f"{len(items) + len(extra)} uncertain catalog identities"}
     return {"state": "complete", "service": "JPL Horizons and SB Identification", "checked_at": now(), "observer": observer,
-            "identities": [horizons(i["id"], ends, observer) for i in items], "field": field(track["observations"][0], observer)}
+            "identities": [horizons(i["id"], ends, observer) for i in items]
+                          + [{**horizons(e[0], ends, observer), "name": e[-1], "source": "field"} for e in extra],
+            "field": nearby}
+
+
+def designation(name):
+    """(identity, designation) from an SB Identification name: '12345 Name (2000 AB1)', '(2020 RT111)' or 'C/2020 F3'."""
+    text = name.strip()
+    number = re.match(r"^(\d+)\b", text)
+    inner = re.search(r"\(([^()]+)\)\s*$", text)
+    provisional = inner.group(1).strip() if inner else None if number else text
+    if number: return (number.group(1), provisional) if provisional else (number.group(1),)
+    return (provisional,) if provisional else None
 
 
 def verdict(observations, evidence, lost_arcsec, close_arcsec=2.0, precise_arcsec=2.0):

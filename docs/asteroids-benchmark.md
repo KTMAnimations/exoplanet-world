@@ -403,3 +403,74 @@ remains a case for the predicted-position **Mark** flow.
 Because `pixels.py` is hash-versioned, this release re-keys every DECam field
 identity: earlier completed analyses are not reused, saved motion suggestions
 are recomputed, and open review tabs must reload before loading a field.
+
+## Detector v4: fixed sources, split peaks and dominant tracks, 4 November 2026
+
+`scripts/audit-asteroid-recovery.py` runs the automatic-search pipeline on real
+fields from the shared plan. It checks every SkyBoT object predicted on the
+image: recovered, too faint (fewer than four clean exposures at the 7σ floor),
+blended with a star, off the usable image, or missed, with the stage that lost
+it. It also rechecks every other track with JPL. The audit covers 36 fields:
+24 from the newest plan page (2020-10-21/22) and 12 spread across an older page
+(2020-10-17/18). Results are in
+[asteroid-recovery-audit.json](asteroid-recovery-audit.json). This is
+development evidence from two nights in one sky region, not survey-wide
+completeness.
+
+On v3 it found three defects, all fixed in `decam-pixels-v4`:
+
+- **Close pairs of fixed sources became tracks.** A star pair 2.6″ apart was
+  detected one component at a time, so neither passed the stationary filter, and
+  the linker joined them at 14.6″/hour. Each track point is now measured in every
+  exposure where the track is at least 2 FWHM away. If the median flux there is at
+  least 0.8× the point's own at S/N ≥ 5, the point is a fixed source: it is dropped
+  and the field relinked once. The median matters: another object crossing the
+  position in some exposures is not fixed.
+- **One source detected twice broke its track.** DAOStarFinder split 2013 AK142
+  into two peaks 0.26″ apart in one exposure. The linker abandons a track at a
+  blended next sighting, so only conflicting six-point subsets remained, and all
+  were withheld. Detections within 0.5 FWHM in one exposure now merge, keeping the
+  higher S/N.
+- **A short chance alignment hid a bright asteroid.** (16765) Patrickmartin
+  (V 17.7, S/N ~500) formed a clean eight-point track (RMS 0.012″). Three of its
+  points also fit a 0.49″-RMS four-point line, and the conflict rule withheld
+  both. A track with at least two more sightings than every rival and a fit no
+  worse (within 0.05″) now keeps its sightings. Rivals closer in length still
+  withhold each other.
+
+| Same 36 fields | v3 | v4 |
+|---|---|---|
+| Known objects recovered / detectable | 36 / 40 | **41 / 42** |
+| Missed in linking | 2 | 0 |
+| Missed in detection | 2 | 1 |
+| Too faint / blended with a star / off image | 2 / 3 / 3 | 2 / 3 / 2 |
+| 95th-percentile offset from SkyBoT, recovered | 0.26″ | 0.27″ |
+| Tracks matching no SkyBoT object | 8 | 8 |
+| — fixed-source artifact | 1 | 0 |
+
+The remaining miss, 2013 GG76 (V 22.3), peaks at 2.6–4.7σ in the frames where it
+was not detected. That is the threshold, not a logic failure.
+
+v4 leaves 8 tracks unexplained by SkyBoT. JPL clears 6 as unmatched: each shows
+a point source at every marked position, with 5–6 sightings at S/N 9–14 and fit
+RMS ≤ 0.1″. These are review candidates, not confirmed discoveries. The other 2
+stay ambiguous because short-arc orbits (2022 GM2, 2025 NW135) still reach them
+within JPL's current 3σ uncertainty. One more v3 track is 2020 RT111, which
+SkyBoT omitted. JPL listed it 0.43″ away, but its orbit was never tested, so the
+track stayed ambiguous. The recheck now tests every object JPL lists within 30″:
+2020 RT111 matches within 0.63″. SkyBoT also lists 2006 BJ199 under its number at
+some exposures and its designation at others. Those rows now count as one object
+rather than two close rivals.
+
+The v4 injection plan
+(`--version 4`, [plan](asteroids-pixel-pilot-v4-plan.json),
+[receipt](asteroids-pixel-real-injections-v4.json)) repeats the v3 grid:
+**68/96 recovered, the same as v3**, with no extra tracks, no false tracks in
+either timestamp control, and the same 0.27″ worst p95 error. During
+development, a single-exposure version of the fixed-source test lost one 4σ
+injection. Another object crossed its position in two exposures. The median over
+all far exposures fixed that.
+
+`pixels.py` and `linker.py` are hash-versioned, so this release re-keys DECam
+field identities as v3 did. Completed v3 fields are searched again, and
+existing review candidates are unaffected.

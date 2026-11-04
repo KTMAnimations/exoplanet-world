@@ -323,15 +323,20 @@ class AsteroidManager:
         # minutes, so they run on their own thread and outside the lock.
         from . import jpl
         from .findings import apply_recheck, pending_rechecks
-        while not self.stopping.wait(60):
+        delay = 60
+        while not self.stopping.wait(delay):
+            delay = 60
             try:
-                for item in pending_rechecks(self):
+                items = pending_rechecks(self)
+                for item in items:
                     if self.stopping.is_set(): return
                     evidence = item["evidence"]
                     if evidence is None:
                         try: evidence = jpl.check(item["track"], item["observer"])
                         except ArchiveError as error: evidence = {"state": "failed", "checked_at": now(), "retry_after": time.time() + 3600, "error": str(error)}
                     apply_recheck(self, item, evidence)
+                # Automatic search can queue faster than one batch a minute.
+                if len(items) >= 3: delay = 1
             except Exception:
                 logging.getLogger(__name__).exception("Asteroid identity recheck will retry")
 

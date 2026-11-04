@@ -153,3 +153,40 @@ def test_stale_labels_are_redecided_and_rubin_tiles_count_waiting_tracks(tmp_pat
     saved=read_json(tile/'result.json')['tracks'][0]
     assert saved['catalog_status']=='catalog_match' and 'jpl_check' not in saved
     assert findings.pending_rechecks(m)==[]
+
+
+def test_an_object_jpl_lists_on_the_track_but_skybot_omitted_is_tested_and_identified():
+    obs=observations()
+    saved={**known.classify(obs,skybot(obs,880,149865.,name='2020 RB155')),'observations':obs}
+    ruled={'identity':'2020 RB155','state':'complete','epochs':[{'exposure':o['exposure'],'ra':o['ra']+880/3600,'dec':o['dec'],'sigma3_arcsec':2.1} for o in (obs[0],obs[-1])]}
+    listed={'identity':'2020 RT111','name':'2020 RT111','source':'field','state':'complete',
+            'epochs':[{'exposure':o['exposure'],'ra':o['ra']+.3/3600,'dec':o['dec'],'sigma3_arcsec':.5} for o in (obs[0],obs[-1])]}
+    field={'exposure':obs[0]['exposure'],'objects':[{'name':'(2020 RT111)','separation_arcsec':.43}]}
+    # Without testing the listed orbit, the nearby object keeps the track ambiguous.
+    assert identification.resolve({**saved,'jpl_check':{'state':'complete','identities':[ruled],'field':field}})['catalog_status']=='ambiguous'
+    matched=identification.resolve({**saved,'jpl_check':{'state':'complete','identities':[ruled,listed],'field':field}})
+    assert matched['catalog_status']=='catalog_match' and matched['catalog_id']=='2020 RT111'
+    assert 'SkyBoT did not list it' in matched['known_object_check']['summary']
+    # A listed orbit that is far from the track clears it like any other.
+    away={**listed,'epochs':[{**e,'ra':e['ra']+60/3600} for e in listed['epochs']]}
+    assert identification.resolve({**saved,'jpl_check':{'state':'complete','identities':[ruled,away],'field':field}})['catalog_status']=='unmatched'
+    # An untestable listed orbit stays possible.
+    assert identification.resolve({**saved,'jpl_check':{'state':'complete','identities':[ruled,{**listed,'state':'unresolved'}],'field':field}})['catalog_status']=='ambiguous'
+
+
+def test_sb_identification_names_parse_to_horizons_identities():
+    assert jpl.designation('(2020 RT111)')==('2020 RT111',)
+    assert jpl.designation('12345 Eros (A898 PA)')==('12345','A898 PA')
+    assert jpl.designation('812934 (2006 BJ199)')==('812934','2006 BJ199')
+    assert jpl.designation('C/2020 F3')==('C/2020 F3',)
+
+
+def test_check_also_queries_listed_objects_skybot_omitted(monkeypatch):
+    obs=observations()
+    saved={**known.classify(obs,skybot(obs,880,149865.,name='2020 RB155')),'observations':obs}
+    asked=[]
+    monkeypatch.setattr(jpl,'horizons',lambda identity,ends,observer:asked.append(identity) or {'identity':identity,'state':'complete','epochs':[]})
+    monkeypatch.setattr(jpl,'field',lambda o,observer:{'exposure':o['exposure'],'objects':[{'name':'(2020 RT111)','separation_arcsec':.4},
+        {'name':'(2020 RB155)','separation_arcsec':20.},{'name':'(1999 XX1)','separation_arcsec':300.}]})
+    evidence=jpl.check(saved)
+    assert asked==['2020 RB155','2020 RT111'] and evidence['identities'][1]['source']=='field'

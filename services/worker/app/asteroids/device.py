@@ -268,7 +268,9 @@ def _commit(manager, path, identity, submission):
     # originate on the device; source/shape checks do not prove their truth.
     staged = []
     for t in sanitized:
-        if t['catalog_status'] != 'unmatched' or target['kind']=='followup': continue
+        if t['catalog_status'] not in {'unmatched','ambiguous'} or target['kind']=='followup': continue
+        # Ambiguous tracks' images are optional: older pages do not send them.
+        if t['catalog_status'] == 'ambiguous' and t['id'] not in images: continue
         display = images.get(t['id'],{}); frames = display.get('frames',[]); info = display.get('manifest',{})
         if len(frames) != len(t['observations']) or len(info.get('frames',[])) != len(frames): raise ArchiveError('Complete candidate images are required')
         for i,encoded in enumerate(frames):

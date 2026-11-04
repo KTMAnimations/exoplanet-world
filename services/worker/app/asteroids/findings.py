@@ -58,6 +58,13 @@ def pending_rechecks(manager,limit=3):
         for track in (read_json(file.parent/'result.json') or {}).get('tracks',[]):
             if not track.get('human_flag') and (need:=due(track)):
                 items.append({'path':file.parent,'packet':None,'flag':None,'track':track,'observer':'X05','evidence':None if need[0]=='fetch' else need[0]})
+    # Automatic searches queue the fields whose tracks SkyBoT left ambiguous.
+    for file in sorted(manager.root.glob('*/*/autonomous-rechecks.json')):
+        for index in (read_json(file) or {}).get('fields',[]):
+            for track in (read_json(file.parent/'fields'/f'{index:04d}'/'result.json') or {}).get('tracks',[]):
+                if (need:=due(track)):
+                    items.append({'path':file.parent,'packet':None,'flag':None,'field':index,'track':track,'observer':'W84','evidence':None if need[0]=='fetch' else need[0]})
+            if len(items)>=limit:break
     return items[:limit]
 
 
@@ -65,6 +72,14 @@ def apply_recheck(manager,item,evidence):
     """Save JPL evidence on a track; a flagged object it clears becomes a shared candidate."""
     path,track_id=item['path'],item['track']['id']
     with manager.lock:
+        if item.get('field') is not None:
+            file=path/'fields'/f"{item['field']:04d}"/'result.json';saved=read_json(file,{}) or {}
+            entry=next((t for t in saved.get('tracks',[]) if t['id']==track_id),None)
+            if not entry:return
+            entry.update(identification.resolve({**entry,'catalog_status':'ambiguous',**({'jpl_check':evidence} if evidence else {})}))
+            atomic_json(file,saved)
+            manager.autonomous.rechecked(path,item['field'])
+            return
         aggregate=read_json(path/'result.json',{})
         if not item['flag']:
             entry=next((t for t in aggregate.get('tracks',[]) if t['id']==track_id and not t.get('human_flag')),None)
