@@ -124,15 +124,17 @@ test("finder charts use the selected host and the same field/orientation as plat
   assert.equal(new URL(finderChartPageUrl("Host + name")).searchParams.get("star"), "Host + name");
 });
 
-test("finder chart images are limited to the real AAVSO chart endpoint", () => {
+test("finder charts keep AAVSO's sequence but never load its unreliable chart renderer", () => {
   const payload = { chartid: "X43202YS", image_uri: "https://apps.aavso.org/vsp/chart/X43202YS.png?format=json" };
-  assert.deepEqual(normalizeFinderChart(payload, "WASP-12"), {
-    host: "WASP-12", chart_id: "X43202YS", image_url: payload.image_uri, chart_url: payload.image_uri,
-  });
-  for (const image_uri of ["https://other.example/chart.png", "javascript:alert(1)", "http://apps.aavso.org/vsp/chart/X.png", "https://apps.aavso.org/v2/accounts/settings/", "https://user:pass@apps.aavso.org/vsp/chart/X.png"]) {
-    assert.throws(() => normalizeFinderChart({ ...payload, image_uri }, "WASP-12"));
+  assert.deepEqual(normalizeFinderChart(payload, "WASP-12"), { host: "WASP-12", chart_id: "X43202YS" });
+  for (const chartid of ["", "../X", "X".repeat(41), 7, null]) {
+    assert.throws(() => normalizeFinderChart({ ...payload, chartid }, "WASP-12"));
   }
   assert.throws(() => normalizeFinderChart({}, "WASP-12"));
+  const image = new URL(finderCharts.finderChartImageUrl("WASP-12 b"), "https://exoplanet.world");
+  assert.equal(image.origin, "https://exoplanet.world");
+  assert.equal(image.pathname, "/api/finder-chart");
+  assert.equal(image.searchParams.get("planet_name"), "WASP-12 b");
 });
 
 test("finder-chart failures stay separate from frame inspection and EXOTIC", async () => {
@@ -163,7 +165,7 @@ test("HTML gateway failures explain the external chart source without exposing p
   await assert.rejects(finderCharts.readFinderChartPayload(new Response('<html>Denied</html>', {status:403})), /access denied/);
   const target = await finderCharts.readFinderChartPayload(Response.json({error:'Check the full planet name'}, {status:422}));
   assert.equal(target.error, 'Check the full planet name');
-  const chart = {host:'HAT-P-32',chart_id:'X1',image_url:'https://apps.aavso.org/vsp/chart/X1.png',chart_url:'https://apps.aavso.org/vsp/chart/X1.png'};
+  const chart = {host:'HAT-P-32',chart_id:'X1',image_url:'/api/finder-chart?planet_name=HAT-P-32+b'};
   assert.deepEqual(await finderCharts.readFinderChartPayload(Response.json(chart)), chart);
 });
 
@@ -322,6 +324,63 @@ function chartRoute(fetcher, { signedIn = true, owned = true } = {}) {
   }) };
 }
 
+function finderImageRoute(image, { signedIn = true } = {}) {
+  const exports = {}, requested = [];
+  const mocks = {
+    "next/server": { NextResponse: Response },
+    "@/lib/session": { requireUser: async () => {
+      if (!signedIn) throw new Response("Sign in", {status:401});
+      return {id:"owner"};
+    } },
+    "@/lib/reference-aids": { catalogHost },
+    "@/lib/worker": { finderChartImage: async planet => { requested.push(planet); return image(planet); } },
+  };
+  const source = ts.transpileModule(readFileSync(new URL("../src/app/api/finder-chart/route.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL });
+  return { requested, get: planet => exports.GET(new Request(`https://example.test/api/finder-chart?${new URLSearchParams({planet_name:planet})}`)) };
+}
+
+test("the drawn finder-chart image requires sign-in and a full planet name", async () => {
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  let route = finderImageRoute(async () => png);
+  let response = await route.get(" WASP-12 b ");
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "image/png");
+  assert.equal(response.headers.get("cache-control"), "private, max-age=3600");
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), png);
+  assert.deepEqual(route.requested, ["WASP-12 b"]);
+  for (const planet of ["WASP-12", "", `${"x".repeat(79)} b`, "WASP/12 b"]) {
+    response = await route.get(planet);
+    assert.equal(response.status, 422);
+  }
+  assert.equal(route.requested.length, 1);
+  route = finderImageRoute(async () => png, { signedIn: false });
+  assert.equal((await route.get("WASP-12 b")).status, 401);
+  assert.equal(route.requested.length, 0);
+  route = finderImageRoute(async () => { throw new Response("Sky survey image unavailable. Try again.", { status: 502 }); });
+  response = await route.get("WASP-12 b");
+  assert.equal(response.status, 502);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.equal((await response.json()).error, "Sky survey image unavailable. Try again.");
+  route = finderImageRoute(async () => { throw new TypeError("fetch failed"); });
+  response = await route.get("WASP-12 b");
+  assert.equal(response.status, 502);
+  assert.doesNotMatch((await response.json()).error, /fetch failed/);
+});
+
+test("every execution host shows the drawn chart instead of AAVSO's chart image", () => {
+  const engine = readFileSync(new URL("../services/browser_runner/engine.py", import.meta.url), "utf8");
+  const local = readFileSync(new URL("../services/local_runner/finder_chart.py", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../services/local_runner/app.py", import.meta.url), "utf8");
+  for (const source of [engine, local]) {
+    assert.match(source, /"image_url": "\/api\/finder-chart\?" \+ urlencode\(\{"planet_name": planet\.strip\(\)\}\)/);
+    assert.doesNotMatch(source, /"image_url": image/);
+  }
+  assert.ok(app.indexOf('@app.get("/api/finder-chart")') < app.indexOf('@app.get("/{path:path}")'));
+});
+
 test("the chart endpoint loads and caches HATP-32 b without changing the requested host", async () => {
   const requested = [];
   const route = chartRoute(async url => {
@@ -334,7 +393,10 @@ test("the chart endpoint loads and caches HATP-32 b without changing the request
     const response = await route.get(planet);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "private, no-store");
-    assert.equal((await response.json()).host, planet.slice(0,-2));
+    const chart = await response.json();
+    assert.equal(chart.host, planet.slice(0,-2));
+    assert.equal(chart.chart_id, "X123");
+    assert.equal(chart.image_url, finderCharts.finderChartImageUrl(planet));
   }
   assert.equal(requested.length, 3);
   assert.equal(requested[0].searchParams.get("star"), "HATP-32");
@@ -474,7 +536,7 @@ test("AAVSO failures offer a direct SkyView image centered on the verified targe
     () => { throw new DOMException("Timed out", "TimeoutError"); },
     () => new Response("<html>Unavailable</html>"),
     () => Response.json({}),
-    () => Response.json({chartid:"X123", image_uri:"https://other.example/chart.png"}),
+    () => Response.json({chartid:"../X123", image_uri:"https://apps.aavso.org/vsp/chart/X123.png"}),
   ]) {
     const requests = [];
     const route = chartRoute(async (url, options) => {

@@ -17,7 +17,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import JSONResponse, FileResponse, Response
 from starlette.background import BackgroundTask
 from pydantic import Field
 
@@ -979,6 +979,18 @@ def browse_recent_liverpool(_: Auth):
         return liverpool_recent.listing()
     except ValueError as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
+
+
+@app.get("/finder-chart")
+def finder_chart(_: Auth, planet_name: str):
+    from .finder_chart_image import FinderChartTargetError, FinderChartUnavailable, finder_chart_png
+    try:
+        image = finder_chart_png(planet_name, store.path.parent / "finder-charts")
+    except FinderChartTargetError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except FinderChartUnavailable as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    return Response(image, media_type="image/png")
 
 
 @app.get("/lco")

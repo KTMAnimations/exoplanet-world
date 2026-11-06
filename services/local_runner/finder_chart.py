@@ -1,10 +1,10 @@
 """The existing AAVSO finder-chart contract, fetched by the local computer."""
 import re
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode
 
 import requests
 from fastapi import HTTPException
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 
 
 def finder_chart(planet, source=None):
@@ -39,11 +39,19 @@ def finder_chart(planet, source=None):
             response = requests.get("https://apps.aavso.org/vsp/api/chart/", params=params, timeout=(5, 30))
         response.raise_for_status()
         chart = response.json()
-        image = urlparse(chart["image_uri"])
-        if (image.scheme != "https" or image.netloc != "apps.aavso.org"
-                or not re.fullmatch(r"/vsp/chart/[A-Za-z0-9-]+\.png", image.path)
-                or not re.fullmatch(r"[A-Za-z0-9-]{1,40}", chart["chartid"])):
+        if not re.fullmatch(r"[A-Za-z0-9-]{1,40}", chart["chartid"]):
             raise ValueError
-        return {"host": host, "chart_id": chart["chartid"], "image_url": image.geturl(), "chart_url": image.geturl()}
+        # AAVSO's renderer can fail while its sequence answers; draw it locally.
+        return {"host": host, "chart_id": chart["chartid"], "image_url": "/api/finder-chart?" + urlencode({"planet_name": planet.strip()})}
     except (requests.RequestException, ValueError, KeyError, TypeError):
         raise HTTPException(502, "Finder chart unavailable. Retry or open AAVSO; manual star selection remains available.") from None
+
+
+def finder_chart_image(planet, cache):
+    from app.finder_chart_image import FinderChartTargetError, FinderChartUnavailable, finder_chart_png
+    try:
+        return Response(finder_chart_png(planet, cache), media_type="image/png")
+    except FinderChartTargetError as error:
+        raise HTTPException(422, str(error)) from None
+    except FinderChartUnavailable as error:
+        raise HTTPException(502, str(error)) from None

@@ -1046,8 +1046,7 @@ test('a comparison-catalog outage does not describe a verified target as unavail
   assert.match(message, /Target verified/);
 });
 
-const finderPayload = { host: 'WASP-52', chart_id: 'X1', image_url: 'https://apps.aavso.org/vsp/chart/X1.png',
-  chart_url: 'https://apps.aavso.org/vsp/chart/X1.png' };
+const finderPayload = { host: 'WASP-52', chart_id: 'X1', image_url: '/api/finder-chart?planet_name=WASP-52+b' };
 
 function finderHarness(fetch) {
   const timers = new Map();
@@ -1128,11 +1127,11 @@ test('finder-chart image failures retry a fresh image URL and keep the loading s
     tree = await harness.next(); image = nodes(tree).find(node => node.type === 'img'); urls.push(image.props.src);
   }
   assert.equal(new Set(urls).size, 3, 'Failed image responses must not be reused from the cache');
-  assert.ok(urls.every(url => new URL(url).pathname === '/vsp/chart/X1.png'));
+  assert.ok(urls.every(url => new URL(url, 'https://exoplanet.world').pathname === '/api/finder-chart'));
   assert.equal(calls, 1, 'Image retries reuse the verified chart metadata');
   image.props.onLoad(); tree = await harness.settle();
   assert.equal(nodes(tree).find(node => 'aria-busy' in node.props).props['aria-busy'], false);
-  assert.equal(nodes(tree).find(node => node.props['aria-label']?.startsWith('Enlarge AAVSO')).props.href, image.props.src);
+  assert.equal(nodes(tree).find(node => node.props['aria-label']?.startsWith('Enlarge finder chart')).props.href, image.props.src);
   assert.equal(harness.timers.size, 0);
   harness.cleanup();
 });

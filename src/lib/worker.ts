@@ -179,6 +179,16 @@ export async function browseMicroObservatory() {
   return payload as import("@/lib/microobservatory").ArchiveListing;
 }
 
+// Public catalog data only: a finder chart drawn from the planet's AAVSO
+// comparison sequence over a DSS2 sky image.
+export async function finderChartImage(planetName: string): Promise<Uint8Array<ArrayBuffer>> {
+  const response = await workerFetch(`/finder-chart?${new URLSearchParams({ planet_name: planetName })}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
+  if (response.ok && response.headers.get("content-type")?.startsWith("image/png")) return new Uint8Array(await response.arrayBuffer());
+  if (response.ok) { await response.body?.cancel(); throw new Response("Finder chart unavailable. Try again.", { status: 502 }); }
+  const payload = await workerPayload(response, "Finder chart unavailable. Try again.");
+  throw new Response(payload.detail ?? "Finder chart unavailable. Try again.", { status: response.status === 422 ? 422 : 502 });
+}
+
 export async function browseLco(search: import("@/lib/lco").LcoQuery) {
   const response = await workerFetch(`/lco?${new URLSearchParams(search)}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
   const payload = await workerPayload(response, "Could not load the worker response");

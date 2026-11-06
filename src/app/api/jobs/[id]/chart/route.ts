@@ -2,13 +2,13 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { catalogHost } from "@/lib/reference-aids";
-import { fetchFinderChart, finderChartPageUrl, FinderChartServiceError, FinderChartTargetError, resolvePlanetCoordinates, skyViewFinderUrl, type FinderChart } from "@/lib/finder-chart";
+import { fetchFinderChart, finderChartImageUrl, finderChartPageUrl, FinderChartServiceError, FinderChartTargetError, resolvePlanetCoordinates, skyViewFinderUrl, type FinderChartSequence } from "@/lib/finder-chart";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // Public catalog data only. Coalesce requests without caching user/job details.
-const charts = new Map<string, { expires: number; result: Promise<FinderChart> }>();
+const charts = new Map<string, { expires: number; result: Promise<FinderChartSequence> }>();
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
@@ -45,7 +45,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       charts.set(key, cached);
       void result.catch(() => { if (charts.get(key)?.result === result) charts.delete(key); });
     }
-    return NextResponse.json({ ...await cached.result, host }, { headers: { "Cache-Control": "private, no-store" } });
+    return NextResponse.json({ ...await cached.result, host, image_url: finderChartImageUrl(planet.trim()) }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
     if (error instanceof FinderChartTargetError) return NextResponse.json({ error: error.message }, { status: 422 });

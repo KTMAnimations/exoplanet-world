@@ -225,7 +225,7 @@ def prepare_frames(root, *, incremental=False):
 
 
 def chart(root, planet, *, display=False):
-    from urllib.parse import urlencode, urlparse
+    from urllib.parse import urlencode
     from app.preview import reference_chart
     from app.catalog_targets import planet_host
     host = planet_host(planet)
@@ -234,9 +234,11 @@ def chart(root, planet, *, display=False):
     result = reference_chart(root / "dataset", host, planet)
     if not display:
         return result
-    image = urlparse(str(result.get("image_uri", "")))
-    if image.scheme == "https" and image.netloc == "apps.aavso.org" and re.fullmatch(r"/vsp/chart/[A-Za-z0-9-]+\.png", image.path):
-        return {"host": host, "chart_id": str(result.get("chartid", ""))[:40], "image_url": image.geturl(), "chart_url": image.geturl()}
+    chart_id = result.get("chartid")
+    if isinstance(chart_id, str) and re.fullmatch(r"[A-Za-z0-9-]{1,40}", chart_id):
+        # AAVSO's renderer can fail while its sequence answers. The site draws
+        # this public-catalog chart; no observation data leaves the browser.
+        return {"host": host, "chart_id": chart_id, "image_url": "/api/finder-chart?" + urlencode({"planet_name": planet.strip()})}
     atlas = "https://skyview.gsfc.nasa.gov/"
     if result.get("ra") is not None and result.get("dec") is not None:
         atlas = "https://skyview.gsfc.nasa.gov/cgi-bin/images?" + urlencode({"Survey": "DSS2 Red", "Position": f"{result['ra']},{result['dec']}",

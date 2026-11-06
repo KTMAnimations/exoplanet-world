@@ -1,0 +1,174 @@
+"""Drawn finder charts use synthetic survey images, never public downloads."""
+import io
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+from astropy.io import fits
+from astropy.wcs import WCS
+from PIL import Image
+
+from app import finder_chart_image
+from app.finder_chart_image import FinderChartTargetError, FinderChartUnavailable, finder_chart_png
+
+TARGET = (97.6366, 29.6723)
+FIELD = finder_chart_image.FIELD_ARCMIN / 60
+
+
+def survey(size):
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    wcs.wcs.crval = TARGET
+    wcs.wcs.crpix = [(size + 1) / 2, (size + 1) / 2]
+    wcs.wcs.cdelt = [-FIELD / size, FIELD / size]
+    data = np.random.default_rng(4).normal(1000, 5, (size, size)).astype(np.float32)
+    buffer = io.BytesIO()
+    fits.PrimaryHDU(data, header=wcs.to_header()).writeto(buffer)
+    return buffer.getvalue()
+
+
+def sequence(state="ready"):
+    north = {"ra": "06:30:32.78", "dec": "29:45:20.3", "label": "95", "bands": []}
+    east = {"ra": "06:30:55.78", "dec": "29:40:20.3", "label": "109", "bands": []}
+    return {"chartid": "X1", "ra": "06:30:32.78", "dec": "29:40:20.3", "comparison_catalog_state": state,
+            "photometry": [north, east] if state == "ready" else []}
+
+
+class Download(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+class FinderChartImageTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.cache = Path(self.temporary.name)
+        self.requested = []
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def draw(self, chart, downloads, planet="WASP-12 b"):
+        def urlopen(url, timeout=None):
+            self.requested.append(url)
+            for host, content in downloads.items():
+                if host in url:
+                    if isinstance(content, Exception):
+                        raise content
+                    return Download(content)
+            raise OSError("unexpected download")
+        with patch("app.preview.aavso_reference_chart", return_value=chart) as lookup, \
+                patch("urllib.request.urlopen", urlopen):
+            image = finder_chart_png(planet, self.cache)
+        return image, lookup
+
+    @staticmethod
+    def color(image, color, box):
+        pixels = np.asarray(Image.open(io.BytesIO(image)).convert("RGB")).astype(int)
+        left, top, right, bottom = box
+        region = pixels[top:bottom, left:right]
+        return int((np.abs(region - np.array(color)).sum(axis=2) < 60).sum())
+
+    def assert_orientation(self, image):
+        self.assertEqual(Image.open(io.BytesIO(image)).size, (900, 900))
+        blue, red = (31, 95, 191), (214, 39, 40)
+        # 5' is 79.7 px. North is drawn down and east to the left (AAVSO "D" orientation).
+        self.assertGreater(self.color(image, red, (400, 400, 500, 500)), 50)
+        self.assertGreater(self.color(image, blue, (430, 510, 470, 550)), 20)
+        self.assertEqual(self.color(image, blue, (430, 350, 470, 390)), 0)
+        self.assertGreater(self.color(image, blue, (350, 430, 390, 470)), 20)
+        self.assertEqual(self.color(image, blue, (510, 430, 550, 470)), 0)
+
+    def test_draws_the_aavso_sequence_north_down_east_left_and_reuses_the_cache(self):
+        image, lookup = self.draw(sequence(), {"skyview.gsfc.nasa.gov": survey(300)})
+        self.assertTrue(image.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assert_orientation(image)
+        lookup.assert_called_once_with("WASP-12", "WASP-12 b")
+        self.assertEqual(len(self.requested), 1)
+        self.assertIn("Survey=DSS2+Red", self.requested[0])
+        self.assertLess(len(image), 600_000)
+        again, lookup = self.draw(sequence(), {})
+        self.assertEqual(again, image)
+        lookup.assert_not_called()
+        self.assertEqual(len(self.requested), 1)
+
+    def test_bins_the_full_resolution_stsci_image_when_skyview_is_down(self):
+        image, _ = self.draw(sequence(), {"skyview.gsfc.nasa.gov": OSError("timed out"), "archive.stsci.edu": survey(1800)})
+        self.assertEqual([url.split("?")[0] for url in self.requested],
+                         ["https://skyview.gsfc.nasa.gov/cgi-bin/images", "https://archive.stsci.edu/cgi-bin/dss_search"])
+        self.assert_orientation(image)
+
+    def test_a_chart_without_aavso_labels_is_drawn_again_next_time(self):
+        self.draw(sequence("unavailable"), {"skyview.gsfc.nasa.gov": survey(300)})
+        self.draw(sequence("unavailable"), {"skyview.gsfc.nasa.gov": survey(300)})
+        self.assertEqual(len(self.requested), 2)
+        self.assertEqual(list(self.cache.glob("*.png")), [])
+
+    def test_invalid_names_and_outages_are_reported_without_a_chart(self):
+        for planet in ["WASP-12", "", "WASP/12 b", f"{'x' * 79} b"]:
+            with self.assertRaises(FinderChartTargetError):
+                self.draw(sequence(), {}, planet)
+        self.assertEqual(self.requested, [])
+        with self.assertRaises(FinderChartUnavailable):
+            self.draw({}, {"skyview.gsfc.nasa.gov": survey(300)})
+        with self.assertRaises(FinderChartUnavailable):
+            self.draw(sequence(), {"skyview.gsfc.nasa.gov": OSError("down"), "archive.stsci.edu": b"<html>Busy</html>"})
+        self.assertEqual(list(self.cache.glob("*.png")), [])
+
+
+class BrowserFinderChartTests(unittest.TestCase):
+    def test_browser_reviews_show_the_drawn_chart_without_sending_observation_data(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("browser_chart_engine", Path(__file__).resolve().parents[2] / "browser_runner" / "engine.py")
+        engine = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(engine)
+        with patch("app.preview.reference_chart", return_value=sequence()) as lookup:
+            chart = engine.chart(Path("/observation"), " WASP-12 b ", display=True)
+        self.assertEqual(chart, {"host": "WASP-12", "chart_id": "X1", "image_url": "/api/finder-chart?planet_name=WASP-12+b"})
+        self.assertEqual(lookup.call_args.args, (Path("/observation/dataset"), "WASP-12", " WASP-12 b "))
+        with patch("app.preview.reference_chart", return_value={**sequence("unavailable"), "chartid": None}):
+            chart = engine.chart(Path("/observation"), "WASP-12 b", display=True)
+        self.assertNotIn("image_url", chart)
+        self.assertIn("skyview.gsfc.nasa.gov", chart["atlas_url"])
+
+
+class FinderChartEndpointTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.environment = patch.dict(os.environ, {"EXORELAY_WORK_ROOT": self.temporary.name, "EXORELAY_WORKER_TOKEN": "fixture-token"})
+        self.environment.start()
+        from fastapi.testclient import TestClient
+        from app import main
+        self.client = TestClient(main.app)
+
+    def tearDown(self):
+        self.environment.stop()
+        self.temporary.cleanup()
+
+    def test_endpoint_requires_the_worker_token_and_maps_failures(self):
+        headers = {"Authorization": "Bearer fixture-token"}
+        with patch("app.finder_chart_image.finder_chart_png", return_value=b"\x89PNG fixture") as draw:
+            self.assertEqual(self.client.get("/finder-chart", params={"planet_name": "WASP-12 b"}).status_code, 401)
+            draw.assert_not_called()
+            response = self.client.get("/finder-chart", params={"planet_name": "WASP-12 b"}, headers=headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "image/png")
+        self.assertEqual(response.content, b"\x89PNG fixture")
+        self.assertEqual(draw.call_args.args[0], "WASP-12 b")
+        self.assertEqual(draw.call_args.args[1].name, "finder-charts")
+        for error, status in ((FinderChartTargetError("Enter the complete planet name."), 422),
+                              (FinderChartUnavailable("Sky survey image unavailable. Try again."), 502)):
+            with patch("app.finder_chart_image.finder_chart_png", side_effect=error):
+                response = self.client.get("/finder-chart", params={"planet_name": "WASP-12 b"}, headers=headers)
+            self.assertEqual(response.status_code, status)
+            self.assertEqual(response.json()["detail"], str(error))
+
+
+if __name__ == "__main__":
+    unittest.main()

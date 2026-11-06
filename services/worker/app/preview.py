@@ -179,6 +179,17 @@ def reference_chart(dataset: Path, host: str, planet_name: str | None = None) ->
                     return chart
         except (OSError, ValueError, AttributeError):
             pass
+    chart = aavso_reference_chart(host, planet_name)
+    if chart.get("comparison_catalog_state") == "ready":
+        try:
+            path.write_text(json.dumps({"host": host, "planet_name": planet_name, "chart": chart}))
+        except OSError:
+            pass
+    return chart
+
+
+def aavso_reference_chart(host: str, planet_name: str | None = None) -> dict:
+    """AAVSO's comparison sequence for the chosen target, without caching."""
     params = {"star": host, "scale": "D", "orientation": "CCD", "fov": 56.44,
               "maglimit": 15, "resolution": 150, "north": "down", "east": "left", "format": "json"}
 
@@ -192,7 +203,6 @@ def reference_chart(dataset: Path, host: str, planet_name: str | None = None) ->
         chart = request_chart()
         if isinstance(chart, dict) and chart.get("ra") is not None and chart.get("dec") is not None:
             chart["comparison_catalog_state"] = "ready"
-            path.write_text(json.dumps({"host": host, "planet_name": planet_name, "chart": chart}))
             return chart
     except (OSError, ValueError, TypeError, KeyError):
         pass
@@ -209,7 +219,6 @@ def reference_chart(dataset: Path, host: str, planet_name: str | None = None) ->
                 chart = request_chart()
                 if isinstance(chart, dict) and chart.get("ra") is not None and chart.get("dec") is not None:
                     chart["comparison_catalog_state"] = "ready"
-                    path.write_text(json.dumps({"host": host, "planet_name": planet_name, "chart": chart}))
                     return chart
             except (OSError, ValueError, TypeError, KeyError):
                 pass
@@ -223,7 +232,6 @@ def reference_chart(dataset: Path, host: str, planet_name: str | None = None) ->
             chart = request_chart()
             if isinstance(chart, dict) and isinstance(chart.get("photometry"), list):
                 chart.update(ra=params["ra"], dec=params["dec"], target_catalog="NASA Exoplanet Archive", comparison_catalog_state="ready")
-                path.write_text(json.dumps({"host": host, "planet_name": planet_name, "chart": chart}))
                 return chart
         except (OSError, ValueError, TypeError, KeyError):
             pass

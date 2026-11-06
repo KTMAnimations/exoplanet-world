@@ -2,7 +2,6 @@ export type FinderChart = {
   host: string;
   chart_id: string;
   image_url: string;
-  chart_url: string;
   atlas_url?: string;
   mast_url?: string;
 };
@@ -36,6 +35,12 @@ export class FinderChartServiceError extends Error {
 
 export function finderChartBackupUrl(jobId: string, planetName: string): string {
   return `/api/jobs/${encodeURIComponent(jobId)}/chart?${new URLSearchParams({ planet_name: planetName, source: "skyview" })}`;
+}
+
+// AAVSO's chart renderer can fail while its sequence API answers. Draw the
+// chart from that sequence over DSS2 (public data; same origin in every host).
+export function finderChartImageUrl(planetName: string): string {
+  return `/api/finder-chart?${new URLSearchParams({ planet_name: planetName })}`;
 }
 
 export function finderChartOpenUrl(jobId: string, planetName: string): string {
@@ -116,18 +121,15 @@ export function finderChartApiUrl(host: string, coordinates?: SkyCoordinates): s
   return `https://apps.aavso.org/vsp/api/chart/?${params}`;
 }
 
-export function normalizeFinderChart(payload: unknown, host: string): FinderChart {
+export type FinderChartSequence = Omit<FinderChart, "image_url">;
+
+export function normalizeFinderChart(payload: unknown, host: string): FinderChartSequence {
   if (!payload || typeof payload !== "object") throw new Error("AAVSO did not return a finder chart.");
-  const chart = payload as { image_uri?: unknown; chartid?: unknown };
-  if (typeof chart.image_uri !== "string" || typeof chart.chartid !== "string" || !/^[A-Za-z0-9-]{1,40}$/.test(chart.chartid)) {
+  const chart = payload as { chartid?: unknown };
+  if (typeof chart.chartid !== "string" || !/^[A-Za-z0-9-]{1,40}$/.test(chart.chartid)) {
     throw new Error("AAVSO did not return a finder chart for this target.");
   }
-  const image = new URL(chart.image_uri);
-  if (image.protocol !== "https:" || image.hostname !== "apps.aavso.org" || image.port || image.username || image.password
-    || !/^\/vsp\/chart\/[A-Za-z0-9-]+\.png$/.test(image.pathname)) {
-    throw new Error("AAVSO returned an unsupported chart image.");
-  }
-  return { host, chart_id: chart.chartid, image_url: image.href, chart_url: image.href };
+  return { host, chart_id: chart.chartid };
 }
 
 export function planetCoordinatesUrl(planetName: string): string {
@@ -185,7 +187,7 @@ export async function resolvePlanetCoordinates(planetName: string, fetcher: type
   return resolved;
 }
 
-export async function fetchFinderChart(host: string, fetcher: typeof fetch = fetch, planetName?: string): Promise<FinderChart> {
+export async function fetchFinderChart(host: string, fetcher: typeof fetch = fetch, planetName?: string): Promise<FinderChartSequence> {
   const signal = AbortSignal.timeout(30_000);
   let coordinates: CatalogCoordinates | null = null;
   async function request(url: string) {
@@ -207,7 +209,7 @@ export async function fetchFinderChart(host: string, fetcher: typeof fetch = fet
       if (!response.ok) response = await request(finderChartApiUrl(host, coordinates));
     }
     if (!response.ok) throw new FinderChartServiceError("aavso");
-    let chart: FinderChart;
+    let chart: FinderChartSequence;
     try { chart = normalizeFinderChart(await response.json(), host); }
     catch { throw new FinderChartServiceError("aavso"); }
     return coordinates ? { ...chart, atlas_url: skyViewFinderUrl(coordinates), mast_url: mastFinderUrl(host, coordinates) } : chart;

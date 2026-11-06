@@ -11,7 +11,7 @@ import styles from "./finder-chart.module.css";
 
 export function FinderChart({ jobId, planetName }: { jobId: string; planetName: string }) {
   const host = catalogHost(planetName);
-  return <aside data-review-ui className={styles.panel} aria-label="AAVSO finder chart">
+  return <aside data-review-ui className={styles.panel} aria-label="Finder chart">
     <ChartContent key={`${jobId}:${planetName.trim()}`} jobId={jobId} host={host} planetName={planetName.trim()} />
   </aside>;
 }
@@ -63,24 +63,24 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
 
   useEffect(() => {
     if (!imageFailures) return;
-    // A newly generated AAVSO image can briefly fail even after its metadata
-    // succeeds. Avoid reusing that failed response from the browser's cache.
+    // A survey or catalog outage can fail the drawn image even after its
+    // metadata succeeds. Avoid reusing that failed response from the cache.
     const timer = setTimeout(() => setImageVersion(`${Date.now()}-${imageFailures}`), imageFailures * 1000);
     return () => clearTimeout(timer);
   }, [imageFailures]);
 
   const retry = () => { setChart(null); setLoadedImage(""); setError(""); setAtlasUrl(""); setMastUrl(""); setImageFailures(0); setImageVersion(""); setAttempt((value) => value + 1); };
-  const url = chart?.chart_url ?? (host ? browser ? finderChartPageUrl(host) : finderChartOpenUrl(jobId, planetName) : "https://apps.aavso.org/vsp/");
+  const url = host ? browser ? finderChartPageUrl(host) : finderChartOpenUrl(jobId, planetName) : "https://apps.aavso.org/vsp/";
   const imageSrc = chart ? chart.image_url + (imageVersion ? `${chart.image_url.includes("?") ? "&" : "?"}chart_retry=${imageVersion}` : "") : "";
   const imageLoaded = !!chart && loadedImage === imageSrc;
   return <>
     <div className={styles.heading}><strong>Finder chart{host && <span> · {host}</span>}</strong><a href={url} target="_blank" rel="noreferrer" className="text-button" aria-label="Open finder chart in AAVSO">Open <ArrowUpRight size={13} /></a></div>
     {chart && !error ? <div className={styles.imageStage} aria-busy={!imageLoaded}>
-      <a className={`${styles.image}${imageLoaded ? "" : ` ${styles.imagePending}`}`} href={imageSrc} target="_blank" rel="noreferrer" aria-label={`Enlarge AAVSO finder chart for ${host}`} aria-hidden={!imageLoaded} tabIndex={imageLoaded ? 0 : -1}>
-        <Image key={imageSrc} src={imageSrc} alt={`AAVSO finder chart for ${host}; crosshairs mark the target and numbered labels identify comparison stars`} width={1230} height={1530} unoptimized loading="eager"
+      <a className={`${styles.image}${imageLoaded ? "" : ` ${styles.imagePending}`}`} href={imageSrc} target="_blank" rel="noreferrer" aria-label={`Enlarge finder chart for ${host}`} aria-hidden={!imageLoaded} tabIndex={imageLoaded ? 0 : -1}>
+        <Image key={imageSrc} src={imageSrc} alt={`Finder chart for ${host}; crosshairs mark the target and numbered labels identify AAVSO comparison stars`} width={900} height={900} unoptimized loading="eager"
           onLoad={() => setLoadedImage(imageSrc)} onError={() => {
             if (imageFailures < 2) setImageFailures(value => value + 1);
-            else setError(new FinderChartServiceError("aavso").message);
+            else setError("Finder chart image unavailable. Try again.");
           }} />
       </a>
       {!imageLoaded && <div className={`${styles.status} ${styles.imageLoading}`} role="status"><LoaderCircle className="spin" /><span>Loading finder chart</span></div>}
@@ -91,6 +91,6 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
       <a href={mastUrl || mastFinderUrl(host)} target="_blank" rel="noreferrer" className="text-button">Open MAST sky viewer <ArrowUpRight size={13} /></a>
       <a href={atlasUrl || (browser ? "https://skyview.gsfc.nasa.gov/" : finderChartBackupUrl(jobId, planetName))} target="_blank" rel="noreferrer" className="text-button">Open NASA SkyView <ArrowUpRight size={13} /></a>
     </div>}
-    {chart && !error && imageLoaded && <p className={styles.caption}>AAVSO · {chart.chart_id} · N ↓ · E ←</p>}
+    {chart && !error && imageLoaded && <p className={styles.caption}>DSS2 Red · AAVSO {chart.chart_id} · N ↓ · E ←</p>}
   </>;
 }

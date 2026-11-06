@@ -99,6 +99,25 @@ class LocalRunnerTests(unittest.TestCase):
             time.sleep(.02)
         self.fail("Local worker did not reach the expected state")
 
+    def test_finder_chart_image_is_drawn_locally_for_the_local_session(self):
+        from app.finder_chart_image import FinderChartTargetError, FinderChartUnavailable
+        anonymous = TestClient(self.app, base_url="http://127.0.0.1:8765")
+        with patch("app.finder_chart_image.finder_chart_png", return_value=b"\x89PNG fixture") as draw:
+            self.assertEqual(anonymous.get("/api/finder-chart?planet_name=WASP-12+b").status_code, 401)
+            draw.assert_not_called()
+            response = self.client.get("/api/finder-chart?planet_name=WASP-12+b")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "image/png")
+        self.assertEqual(response.content, b"\x89PNG fixture")
+        self.assertEqual(draw.call_args.args, ("WASP-12 b", self.root / "work/finder-charts"))
+        for error, status in ((FinderChartTargetError("Enter the complete planet name."), 422),
+                              (FinderChartUnavailable("Sky survey image unavailable. Try again."), 502)):
+            with patch("app.finder_chart_image.finder_chart_png", side_effect=error):
+                response = self.client.get("/api/finder-chart?planet_name=WASP-12+b")
+            self.assertEqual(response.status_code, status)
+            self.assertEqual(response.json()["error"], str(error))
+        anonymous.close()
+
     def test_loopback_session_origin_and_owner_boundaries(self):
         anonymous = TestClient(self.app, base_url="http://127.0.0.1:8765")
         self.assertEqual(anonymous.get("/api/local/account").status_code, 401)
