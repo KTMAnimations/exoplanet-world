@@ -319,6 +319,18 @@ def writer_barrier():
 
 def _reconcile(db, base):
     # Explicit startup/recovery operation; never on the status hot path.
+    # SQLite's small default page cache repeatedly spills the same B-tree pages
+    # while rebuilding a large evidence index. Bound temporary rebuild memory
+    # to 256 MiB, then restore the connection's ordinary cache policy.
+    previous = db.execute('PRAGMA cache_size').fetchone()[0]
+    db.execute('PRAGMA cache_size=-262144')
+    try:
+        _reconcile_rows(db, base)
+    finally:
+        db.execute(f'PRAGMA cache_size={int(previous)}')
+
+
+def _reconcile_rows(db, base):
     db.execute('DELETE FROM reference_coverage'); db.execute('DELETE FROM coverage'); db.execute('DELETE FROM summaries'); db.execute('DELETE FROM jobs'); db.execute('DELETE FROM entries'); db.execute('DELETE FROM signals'); db.execute('DELETE FROM reviews')
     db.execute('DELETE FROM files'); db.execute('DELETE FROM blocks'); db.execute('DELETE FROM source_retries')
     db.execute("UPDATE meta SET value='0' WHERE key='evidence_bytes'")

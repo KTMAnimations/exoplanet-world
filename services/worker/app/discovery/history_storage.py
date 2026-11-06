@@ -233,24 +233,30 @@ def share_sources(directory, commit, stopped=lambda: False):
         return 0
     paths = [p for folder in SOURCE_FOLDERS for p in (directory / folder).rglob('*.py')
              if not any(part.startswith('.') for part in p.relative_to(directory).parts)]
-    saved = 0
-    tracked = []
-    for path in paths:
+    saved, tracked = 0, []
+    for offset in range(0, len(paths), 32):
         if stopped():
             ledger.track_files(tracked)
             return saved
-        if path.is_symlink() or any(p.is_symlink() for p in path.parents if p != directory and p.is_relative_to(directory)):
-            raise ValueError('Linked source directories cannot be deduplicated.')
-        info = _identity(path)
-        content = path.read_bytes()
-        stored = root() / 'artifacts' / 'source-files' / f'{hashlib.sha256(content).hexdigest()}.py'
-        allocated = path.stat().st_blocks * 512 if path.stat().st_nlink == 1 and stored.exists() else 0
+        batch = []
+        for path in paths[offset:offset+32]:
+            if path.is_symlink() or any(p.is_symlink() for p in path.parents if p != directory and p.is_relative_to(directory)):
+                raise ValueError('Linked source directories cannot be deduplicated.')
+            info = _identity(path)
+            content = path.read_bytes()
+            stored = root() / 'artifacts' / 'source-files' / f'{hashlib.sha256(content).hexdigest()}.py'
+            allocated = path.stat().st_blocks * 512 if path.stat().st_nlink == 1 and stored.exists() else 0
+            batch.append((path, info, content, stored, allocated))
         def publish():
-            if stopped() or _identity(path) != info:
+            if stopped() or any(_identity(path) != info for path, info, *_ in batch):
                 return None
-            share_source_file(content, path)
-            tracked.extend((path, stored))
-            return allocated if path.stat().st_nlink > 1 else 0
+            released = 0
+            for path, info, content, stored, allocated in batch:
+                share_source_file(content, path)
+                tracked.extend((path, stored))
+                if path.stat().st_nlink > 1:
+                    released += allocated
+            return released
         result = commit(publish)
         if result is None:
             ledger.track_files(tracked)
@@ -274,7 +280,15 @@ def maintain(manager, stopped=lambda: False):
     with manager.lock:
         epoch = getattr(manager, '_evidence_cache_epoch', 0)
         snapshot = profile(manager)
-    jobs = sorted((job for job in snapshot['jobs'].values() if job['state'] in TERMINAL and job.get('shared')),
+    # The file index identifies the few thousand copied source trees. Do not
+    # traverse or rewrite tens of thousands of already compact screening records.
+    prefix = str(root() / 'shared' / 'jobs') + '/'
+    with ledger.connection() as db:
+        source_jobs = {row[0][len(prefix):].split('/', 1)[0] for row in db.execute(
+            "SELECT path FROM files WHERE path>=? AND path<? AND path LIKE '%.py'", (prefix, prefix+'\uffff'))}
+    jobs = sorted((job for job in snapshot['jobs'].values() if job['state'] in TERMINAL and job.get('shared')
+                   and ((job['id'] in snapshot['candidates'] and not compacted(job))
+                        or (job['id'] in source_jobs and job.get('source_storage_version') != 1))),
                   key=lambda job: (job['id'] not in snapshot['candidates'], job.get('created_at', 0)))
     if configuration.get('history_jobs') is not None:
         jobs = [job for job in jobs if job['id'] in configuration['history_jobs']]
@@ -308,7 +322,8 @@ def maintain(manager, stopped=lambda: False):
                 if result:
                     report['compacted_jobs'] += 1
                     report['saved_bytes'] += result['saved_bytes']
-                    manager._evidence_cache_profile = None
+                    # Its existing 30-second expiry batches protection changes.
+                    # Clearing it after every job rebuilt the full index each time.
         except (OSError, ValueError, KeyError, zipfile.BadZipFile):
             import logging
             report['errors'] += 1

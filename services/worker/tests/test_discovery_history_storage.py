@@ -243,6 +243,31 @@ class HistoryStorageTests(unittest.TestCase):
             self.assertEqual((current/name).read_bytes(), content)
         self.assertFalse(storage.compacted(self.manager.read(SHARED_OWNER, latest['id'])))
 
+    def test_maintenance_does_not_rewrite_screening_records_without_copied_sources(self):
+        job, folder = self.job(operation='search', investigation_id=None)
+        (folder/'investigation-source/app/discovery/exact.py').unlink()
+        ledger.sync_files(folder)
+        before = (folder/'job.json').read_bytes()
+        self.enable(); storage.maintain(self.manager)
+        self.assertEqual((folder/'job.json').read_bytes(), before)
+        progress = json.loads((archive.root()/'history-storage-status.json').read_text())
+        self.assertEqual(progress['total_jobs'], 0)
+
+    def test_rebuild_cache_is_bounded_and_restored_after_success_and_failure(self):
+        self.job()
+        with ledger.connection() as db:
+            original = db.execute('PRAGMA cache_size').fetchone()[0]
+            rebuild = ledger._reconcile_rows
+            def check(connection, base):
+                self.assertEqual(connection.execute('PRAGMA cache_size').fetchone()[0], -262144)
+                return rebuild(connection, base)
+            with patch.object(ledger, '_reconcile_rows', side_effect=check):
+                ledger._reconcile(db, archive.root())
+            self.assertEqual(db.execute('PRAGMA cache_size').fetchone()[0], original)
+            with patch.object(ledger, '_reconcile_rows', side_effect=OSError('interrupted')), self.assertRaises(OSError):
+                ledger._reconcile(db, archive.root())
+            self.assertEqual(db.execute('PRAGMA cache_size').fetchone()[0], original)
+
 
 if __name__ == '__main__':
     unittest.main()
