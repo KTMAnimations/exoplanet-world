@@ -64,7 +64,7 @@ export type DiscoveryReview = { disposition: "unreviewed" | "follow-up" | "known
 export type DiscoveryFollowupJob = { id: string; state: string; sectors: number[]; measured_sectors: number[]; completed_at: number };
 export type DiscoveryJob = {
   cache_rebuild_of?: string;
-  evidence?: { state: "ready" | "expired" | "rebuilt" | "queued" | "running" | "paused" | "failed"; job_id?: string; message?: string; progress?: number };
+  evidence?: { state: "ready" | "expired" | "rebuilt" | "queued" | "running" | "paused" | "failed"; job_id?: string; message?: string; progress?: number; summary_only?: boolean };
   render_job?: string;
   stage_jobs?: { id: string; operation: string; state: string; message?: string }[];
   latest_recheck?: string; rechecks?: { id: string; state: string; completed_at: number }[];

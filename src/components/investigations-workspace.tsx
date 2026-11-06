@@ -198,7 +198,7 @@ function Detail({ item, enabled, busy, onRetry, onRemove, onDelete }: { item: In
       <a href={`https://exofop.ipac.caltech.edu/tess/target.php?id=${item.tic}`} target="_blank" rel="noreferrer">Follow-up notes (ExoFOP) <ArrowUpRight size={13} /></a>
       <a href={`https://ui.adsabs.harvard.edu/search/q=${encodeURIComponent(`"TIC ${item.tic}"`)}`} target="_blank" rel="noreferrer">Papers (ADS) <ArrowUpRight size={13} /></a>
     </nav>
-    {item.history.length > 1 && <details className={styles.methods}><summary>Earlier reports</summary>{item.history.map(attempt => <p key={attempt.job_id}><a href={`/api/discovery/jobs/${attempt.job_id}/export`}>{new Date(attempt.at * 1000).toLocaleString()} <Download size={12} /></a></p>)}</details>}
+    {item.history.length > 1 && <details className={styles.methods}><summary>Earlier reports</summary>{item.history.map(attempt => <p key={attempt.job_id}><a href={`/api/discovery/jobs/${attempt.job_id}/export?summary=true`}>{new Date(attempt.at * 1000).toLocaleString()} <Download size={12} /></a></p>)}</details>}
     <p className={styles.caption}>Automated checks do not confirm a planet.</p>
     <Terms terms={TERMS} />
   </article>;
