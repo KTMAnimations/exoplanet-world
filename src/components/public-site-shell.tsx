@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
-import { HomeSectionLink } from "@/components/home-section-link";
 import { PublicSiteNavigation } from "@/components/public-site-navigation";
 import { HCB_DONATION_URL } from "@/lib/nonprofit";
 import styles from "@/app/home.module.css";
@@ -21,17 +20,8 @@ export function PublicSiteShell({ children, home = false, activePage }: { childr
     </header>
     {children}
     <footer className={styles.footer}>
-      <nav aria-label="Footer navigation">
-        <HomeSectionLink section="mission">Our mission</HomeSectionLink>
-        <HomeSectionLink section="get-involved">Get involved</HomeSectionLink>
-        <a href={HCB_DONATION_URL}>Donate</a>
-        <Link href="/observations">Research workspace</Link>
-        <Link href="/gallery">Observation gallery</Link>
-        <Link href="/guides">Research guides</Link>
-        <Link href="/contact">Contact us</Link>
-      </nav>
-      <p className={styles.fiscalNotice}>Exoplanet World is a nonprofit project fiscally sponsored by HCB.</p>
       <p className={styles.copyright}>© 2026 Exoplanet World</p>
+      <Link href="/contact">Contact</Link>
     </footer>
   </div>;
 }

@@ -23,7 +23,7 @@ The public donation checkout was verified on 5 November 2026:
 - [Donate once or monthly](https://hcb.hackclub.com/donations/start/exoplanet-world).
 - Shareable donation URL: [exoplanet.world/donate](https://exoplanet.world/donate), which redirects to the HCB checkout.
 
-The homepage, public navigation, footer and contact page use the donation URL in
+The homepage, public navigation and contact page use the donation URL in
 `src/lib/nonprofit.ts`. The site does not link to the public finances page.
 HCB handles payments and emails donation receipts;
 the site does not collect payment details or require HCB credentials.

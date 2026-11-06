@@ -83,11 +83,9 @@
 .supportBody { min-width: 0; }
 .supportBody > p { margin: 0; max-width: 560px; }
 .supportBody > .primaryLink { margin-top: 24px; }
-.footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 32px; padding: 24px 0; }
-.footer nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; font-size: 13px; }
-.footer nav a { display: flex; align-items: center; min-height: 40px; text-decoration: none; }
-.footer nav a:hover { text-decoration: underline; }
-.fiscalNotice { flex-basis: 100%; max-width: 850px; margin: 0; font-size: 12px; line-height: 1.8; }
+.footer { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 12px 0; }
+.footer > a { display: flex; align-items: center; min-height: 44px; font-size: 13px; text-decoration: none; }
+.footer > a:hover { text-decoration: underline; }
 .copyright { margin: 0; font-size: 12px; white-space: nowrap; }
 .contactPage { width: min(1100px, calc(100% - 96px)); margin: 0 auto; padding: 72px 0 80px; }
 .contactPage h1 { margin: 0; font-size: 48px; font-weight: 800; letter-spacing: -.04em; line-height: 1.15; text-transform: uppercase; }
@@ -114,7 +112,6 @@
   .involvementRows > a { grid-template-columns: 160px 1fr 25px; gap: 28px; }
   .support { gap: 40px; padding-inline: 32px; }
   .affiliationLogos { gap: 28px 40px; max-width: 760px; }
-  .footer nav { column-gap: 16px; }
   .contactPage { width: calc(100% - 64px); }
   .contactGrid { column-gap: 40px; }
   .contactEmail { font-size: 20px; }
@@ -160,8 +157,6 @@
   .involvementRows h3 { font-size: 20px; }
   .involvementRows p { font-size: 14px; }
   .support { grid-template-columns: 1fr; gap: 24px; padding: 40px 20px; }
-  .footer { gap: 16px; }
-  .footer nav { gap: 4px 20px; }
   .contactPage { width: calc(100% - 40px); padding: 44px 0 50px; }
   .contactPage h1 { font-size: 36px; }
   .contactIntro { font-size: 16px; margin: 20px 0 30px; }
