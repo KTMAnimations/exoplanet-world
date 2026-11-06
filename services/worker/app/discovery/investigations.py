@@ -502,6 +502,8 @@ def create(manager, owner, job_id, tic, rank, automatic=False, *, _prepared=None
             # stage can rewrite the source search's result in place; its old hash
             # would fail every attempt with "evidence changed".
             if digest != record['source_hash'] and (job['created_at'] > record['source_created_at'] or job['id'] == record['source_job']):
+                from .history_storage import changed
+                changed(manager)
                 record.update(source_job=job['id'], source_hash=digest, source_created_at=job['created_at'], updated_at=now,
                               period_days=candidate['period_days'], **catalog_fields(candidate, tic))
                 if record['state'] not in ACTIVE or not record.get('job_id'):
@@ -510,6 +512,8 @@ def create(manager, owner, job_id, tic, rank, automatic=False, *, _prepared=None
         else:
             if automatic and not eligible(result, candidate):
                 return None
+            from .history_storage import changed
+            changed(manager)
             record = {'id': inv_id, 'tic': tic, 'rank': rank, 'parent_job': parent['id'], 'source_job': job['id'],
                       'source_hash': digest, 'source_created_at': job['created_at'], 'period_days': candidate['period_days'],
                       **catalog_fields(candidate, tic), 'shared': bool(job.get('shared')),
@@ -526,6 +530,8 @@ def create(manager, owner, job_id, tic, rank, automatic=False, *, _prepared=None
                 record['related_ranks'] = candidate['_related_ranks']
             atomic_json(path, record)
         if not automatic:
+            from .history_storage import changed
+            changed(manager)
             if record.get('automatic') and not record.get('user_requested'):
                 record['user_requested'] = True
                 atomic_json(path, record)
@@ -693,6 +699,8 @@ def maintain(manager):
                     record['history'].append({'job_id': job['id'], 'at': time.time(), 'source_job': job['source_job'], 'source_hash': job['source_hash']})
                     if stale or needs_retry:
                         record['job_id'] = None
+                    from .history_storage import changed
+                    changed(manager)
                     atomic_json(path, record)
             if retired and record['state'] in ACTIVE and not record.get('job_id'):
                 record.update(state='needs_followup', message='Automatic review discontinued.', retry_at=0,
@@ -734,7 +742,10 @@ def maintain(manager):
             else:
                 parent = manager.read(owner, record['source_job'])
                 request = {k: parent[k] for k in ('source', 'sectors', 'period_min', 'period_max', 'trend_days', 'mask_known')}
-            reusable = next((h['job_id'] for h in reversed(record['history']) if h.get('source_hash') == record['source_hash']), None)
+            from .history_storage import compacted
+            reusable = next((h['job_id'] for h in reversed(record['history'])
+                             if h.get('source_hash') == record['source_hash']
+                             and not compacted(manager.read(owner, h['job_id']))), None)
             try:
                 job = manager.create(owner, {**request, 'targets': [record['tic']], 'survey': True, 'shared': record['shared'],
                     'operation': 'investigate', 'investigation_id': record['id'], 'rank': record['rank'],

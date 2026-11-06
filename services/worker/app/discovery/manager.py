@@ -556,7 +556,9 @@ class DiscoveryManager:
                     next_maintenance = time.monotonic() + 1
                     from .remote import capacity
                     remote_only = self.blocked_by_observations
-                    remote_archive = not remote_only or (enabled() and bool(capacity()))
+                    # Pausing stops the catalog/history scans as well as science
+                    # dispatch. Storage maintenance below still releases space.
+                    remote_archive = enabled() and (not remote_only or bool(capacity()))
                     # A foreground server reduction pauses its numerical pool,
                     # while a bounded archive pass can still feed other devices.
                     def maintain(remote_only=remote_only, remote_archive=remote_archive):

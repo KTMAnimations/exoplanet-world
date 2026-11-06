@@ -52,6 +52,9 @@ def cached_file(path):
 
 
 def status(manager, job, viewer=None):
+    from .history_storage import compacted
+    if compacted(job):
+        return {'state': 'ready', 'summary_only': True, 'message': 'Earlier attempt; reports retained.'}
     if not expired(job):
         return {'state': 'ready'}
     child_id = job.get('details_job')
@@ -211,9 +214,10 @@ def _profile(manager, now):
     jobs = {job['id']:job for row in cached_rows if (job := json.loads(row['payload']))}
     for row in ledger.jobs(state=ACTIVE) + ledger.jobs(operation='investigate'):
         jobs[row['id']] = row['data']
+    from .history_storage import compacted
     protected = {key for key, job in jobs.items() if job['state'] in ACTIVE
-                 or job.get('evidence_pinned') or job.get('operation') == 'investigate'
-                 or job.get('investigation_id')}
+                 or job.get('evidence_pinned') or ((job.get('operation') == 'investigate'
+                 or job.get('investigation_id')) and not compacted(job))}
     with ledger.connection() as db:
         protected.update(row[0] for row in db.execute("SELECT DISTINCT job FROM reviews WHERE disposition='follow-up'"))
     # A search a queued investigation is waiting on keeps its details until that investigation
@@ -288,7 +292,8 @@ def compact(manager, job):
         raise ValueError('Only automatic Discovery evidence can expire.')
     if (directory / '.remote-publication.json').exists():
         return False
-    if any(row['state'] in ACTIVE or row['data'].get('operation') == 'investigate'
+    from .history_storage import compacted
+    if any(row['state'] in ACTIVE or (row['data'].get('operation') == 'investigate' and not compacted(row['data']))
            for row in ledger.descendant_jobs(job['id'])):
         return False
     reports = [path for path in directory.glob('result-*.json') if not path.is_symlink()]

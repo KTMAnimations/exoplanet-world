@@ -372,6 +372,27 @@ were all screened out expire first, then the least recently used. Until 27 Oct t
 was a fixed 2 GiB for 24 hours: follow-up stages then rebuilt 275 searches 427 times in
 12 hours, which filled the queue and kept the survey from starting new stars.
 
+Automatic investigation history has a separate, explicitly enabled storage policy
+(`detail-cache-policy.json`, `history_enabled: true`). After 24 hours, superseded
+attempts can discard FITS, cadence arrays, CSV inputs and timing kernels while
+retaining their exact JSON reports/results, original-source documents, figures,
+source code and per-file deletion hashes. The latest displayable report, latest
+reusable attempt for the current source hash, current source searches, active
+dependencies, pinned evidence, account notes and user-requested investigations
+are protected. Missing or unreadable investigation records never qualify an
+attempt for cleanup. A historical summary export remains available; the API does
+not offer a complete reproduction export once its inputs have expired.
+
+The low-priority compression thread performs this work without restoring cold
+archives. Replacement archives are checksum-verified before publication, and
+interrupted input expiry resumes from `history-storage.json`. It also deduplicates
+legacy Python snapshots by verified content while preserving every path and byte.
+`history_jobs` optionally restricts the first pass to a reviewed canary set;
+`history-storage-status.json` records progress and errors. Completed historical
+attempts no longer permanently pin their obsolete parent searches. Ordinary
+observations, current candidates and research/benchmark archives are outside this
+cleanup.
+
 With no computer connected, follow-up stages may fill the queue's 12 places only up to
 one place per server worker; those stay for new stars (`manager.create`,
 `ledger.fresh_search_count`). Until 27 Oct, 450 waiting follow-up requests kept all 12

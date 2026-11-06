@@ -93,6 +93,13 @@ class RemoteRefillTests(unittest.TestCase):
         self.assertEqual(result['schedule'], 0)
         self.assertEqual(ledger.jobs(state={'queued'}), [])
 
+    def test_paused_idle_server_skips_catalog_and_historical_scans(self):
+        self.manager.busy = lambda: False
+        survey.control(self.manager, self.owner, 'pause')
+        result = self.cycle()
+        self.assertEqual(result, {'ticks': [(False, False)], 'schedule': 0, 'drain': 0,
+                                  'investigate': 0, 'monitor': 0, 'storage': 0})
+
     def test_offline_or_busy_helpers_do_not_start_foreground_maintenance(self):
         for extra in ({'last_seen_at': time.time()-46}, {'busy': True}, {'enabled': False}, {'update_required': True}):
             with self.subTest(extra=extra):

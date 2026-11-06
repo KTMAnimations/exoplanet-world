@@ -339,6 +339,9 @@ def start(manager):
             if not configuration:
                 manager.stopping.wait(5)
                 continue
+            from .history_storage import maintain as maintain_history, policy as history_policy
+            history_configuration = history_policy()
+            maintain_history(manager, manager.stopping.is_set)
             report = {'state': 'running', 'visited': 0, 'compressed_jobs': 0, 'saved_bytes': 0, 'input_bytes': 0, 'archive_bytes': 0, 'errors': 0}
             with ledger.connection() as db:
                 candidates = [dict(row) for row in db.execute("""SELECT id,owner,path FROM jobs j
@@ -354,7 +357,7 @@ def start(manager):
                     pass
                 if manager.stopping.is_set():
                     return
-                if policy() != configuration:
+                if policy() != configuration or history_policy() != history_configuration:
                     break
                 try:
                     with manager.lock:
@@ -387,7 +390,7 @@ def start(manager):
             atomic_json(root() / 'compression-status.json', {**report, 'updated_at': time.time()})
             # Policy changes wake a new pass without a restart (including canary rollout).
             deadline = time.monotonic() + 1800
-            while time.monotonic() < deadline and policy() == configuration:
+            while time.monotonic() < deadline and policy() == configuration and history_policy() == history_configuration:
                 if manager.stopping.wait(5):
                     return
 

@@ -330,6 +330,8 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
             return Response(json.dumps({'schema':1,'kind':'screening-record','job':compact_result(job)}, allow_nan=False),
                 media_type='application/json', headers={'Content-Disposition':f'attachment; filename="discovery-{job_id}-screening.json"',
                                                        'Cache-Control':'private, no-store'})
+        if job.get('evidence', {}).get('summary_only'):
+            raise HTTPException(409, 'This earlier attempt retains reports only. Export the summary or open the latest investigation.')
         if job.get('evidence', {}).get('state', 'ready') != 'ready':
             raise HTTPException(409, 'Open this result to rebuild its detailed data before exporting.')
         if not job.get("results"):
