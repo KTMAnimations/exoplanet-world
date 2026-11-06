@@ -955,9 +955,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         </div>
         <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
         <nav className="site-nav" aria-label="Main navigation">
-          <NavItem active={view === "observations"} href="/observations">Observations</NavItem>
-          <NavItem active={view === "workbench"} href="/observations/new" onNavigate={prepareNew}>New reduction</NavItem>
           <NavItem active={view === "gallery"} href="/gallery">Gallery</NavItem>
+          <NavItem active={view === "workbench"} href="/observations/new" onNavigate={prepareNew}>New reductions</NavItem>
+          <NavItem active={view === "observations"} href="/observations">Observations</NavItem>
           <ComingSoonNav active={view} activity={<MoonsActivity />} />
           <NavItem active={view === "settings"} href="/settings">Settings</NavItem>
         </nav>
@@ -973,9 +973,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         <div className="mobile-drawer">
           <div className="mobile-drawer__head"><Wordmark /><button onClick={() => setMobileNav(false)} aria-label="Close navigation"><X /></button></div>
           <nav aria-label="Mobile navigation">
-            <Link href="/observations" onNavigate={() => setMobileNav(false)}>Observations</Link>
-            <Link href="/observations/new" onNavigate={prepareNew}>New reduction</Link>
             <Link href="/gallery" onNavigate={() => setMobileNav(false)}>Gallery</Link>
+            <Link href="/observations/new" onNavigate={prepareNew}>New reductions</Link>
+            <Link href="/observations" onNavigate={() => setMobileNav(false)}>Observations</Link>
             <ComingSoonNav active={view} mobile onNavigate={() => setMobileNav(false)} />
             <Link href="/settings" onNavigate={() => setMobileNav(false)}>Settings</Link>
           </nav>

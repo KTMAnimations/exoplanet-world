@@ -69,7 +69,7 @@ export default function Home() {
                 <h4>Access to telescope data</h4><p>Use public telescope data or upload observations of your own. You can start without owning a telescope.</p>
                 <h4>Data analysis and submission</h4><p>Review frames and use <a href="https://github.com/rzellem/EXOTIC" target="_blank" rel="noreferrer">EXOTIC</a> to produce light curves in our browser workspace. After reviewing your results, submit them to AAVSO for astronomers to use in their research.</p>
               </div>
-              <Link className={styles.textLink} href="/observations">Open the research workspace <ArrowUpRight size={17} aria-hidden="true" /></Link>
+              <Link className={styles.textLink} href="/gallery">Open the research workspace <ArrowUpRight size={17} aria-hidden="true" /></Link>
             </div>
             <figure className={styles.curveFigure}>
               <div className={styles.curveImage}><Image src="/contributions/exotic-wasp-39b-2024-06-07-submitted.png" alt="Light curve of WASP-39 b showing the star’s brightness decreasing during a planetary transit, with measurement uncertainties and fit residuals." width={611} height={429} sizes="(max-width: 760px) 100vw, 50vw" /></div>
