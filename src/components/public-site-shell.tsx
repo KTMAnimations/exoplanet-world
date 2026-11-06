@@ -13,9 +13,6 @@ export function PublicSiteShell({ children, home = false, activePage }: { childr
     <header className={styles.header}>
       <Link className={styles.brand} href="/" aria-label="Exoplanet World home" aria-current={home ? "page" : undefined}><BrandLogo /></Link>
       <PublicSiteNavigation>
-        <HomeSectionLink section="mission">Our mission</HomeSectionLink>
-        <HomeSectionLink section="our-work">Our work</HomeSectionLink>
-        <HomeSectionLink section="get-involved">Get involved</HomeSectionLink>
         <Link href="/guides" aria-current={activePage === "guides" ? "page" : undefined}>Guides</Link>
         <Link href="/contact" aria-current={activePage === "contact" ? "page" : undefined}>Contact</Link>
         <a className={styles.donateLink} href={HCB_DONATION_URL}>Donate <ArrowUpRight size={14} aria-hidden="true" /></a>
