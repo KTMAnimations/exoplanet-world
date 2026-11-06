@@ -6,6 +6,7 @@
 // seconds; Next's own shutdown only waits for them, which left the queue
 // waiting until systemd's stop timeout.
 {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- Prepended to Next's CommonJS server before it loads.
   const http = require("node:http");
   const servers = new Set();
   const activated = process.env.LISTEN_FDS && (!process.env.LISTEN_PID || Number(process.env.LISTEN_PID) === process.pid);
