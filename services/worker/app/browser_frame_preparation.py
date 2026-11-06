@@ -1,0 +1,202 @@
+"""Collect independent browser frame checks in the owning interpreter.
+
+The extra interpreter owns only read-only inputs and disposable outputs. Only
+the observation's original worker commits checkpoints or screens the sequence.
+"""
+import hashlib
+import gzip
+import json
+from pathlib import Path
+import re
+import uuid
+
+from app.calibration import CalibrationSession
+from app.frame_preparation import FramePreparation, VERSION
+from app.reference_context import review_revision
+from app.sequence_screening import VERSION as SCREENING_VERSION, screen_sequence
+from app.image_preview_cache import MAX_BYTES, preview_cache_path, save_preview
+from app.science_protocol import calibration_runtime
+
+contexts = {}
+
+
+def read_json(path, default=None):
+    return json.loads(path.read_text()) if path.is_file() else default
+
+
+def preview_path(root, index, revision):
+    # Disposable display data never enters the scientific input sequence.
+    review = read_json(root / "observation-review.json")
+    source = root / "dataset" / review["frames"][index]["path"]
+    identity = hashlib.sha256(json.dumps([revision, VERSION, SCREENING_VERSION, calibration_runtime()], sort_keys=True).encode()).hexdigest()
+    return preview_cache_path(root / "previews" / "prepared" / identity, source, True, 512)
+
+
+def cached_preview(root, index, revision):
+    try:
+        with gzip.open(preview_path(root, index, revision), "rb") as source:
+            data = source.read(MAX_BYTES + 1)
+        if len(data) <= MAX_BYTES:
+            saved = json.loads(data)
+            if (isinstance(saved, dict) and saved.get("index") == index
+                    and saved.get("frame_review_revision") == revision
+                    and all(key in saved for key in ("file", "width", "height", "pixels", "calibration", "histogram", "auto_limits"))):
+                return saved
+    except (OSError, ValueError, EOFError):
+        pass
+    return None
+
+
+class Preparation:
+    def __init__(self, root, revision):
+        self.root = root
+        self.dataset = root / "dataset"
+        self.review = read_json(root / "observation-review.json")
+        if revision != review_revision(self.review):
+            raise ValueError("The observation changed. Reload its review.")
+        self.revision = revision
+        self.session = CalibrationSession(self.dataset)
+        manager = FramePreparation()
+        try:
+            identity = manager.identity(self.session, revision)
+        finally:
+            manager.pool.shutdown(wait=False)
+        saved = read_json(FramePreparation.path(self.dataset), {})
+        compatible = (saved.get("revision") == revision and saved.get("version") == VERSION
+                      and saved.get("screening_version") == SCREENING_VERSION and saved.get("identity") == identity)
+        completed = compatible and saved.get("state") == "succeeded"
+        measurements = saved.get("_measurements", {}) if compatible else {}
+        frames = {frame["path"]: saved["frames"][frame["path"]] for frame in self.review["frames"]
+                  if compatible and frame["path"] in saved.get("frames", {})
+                  and (completed or frame["path"] in measurements)
+                  and FramePreparation.frame_cached(self.dataset, saved["frames"][frame["path"]])}
+        if completed and len(frames) != len(self.review["frames"]):
+            # Finished checkpoints no longer carry the raw background samples.
+            frames = {}
+            completed = False
+        self.payload = {"version": VERSION, "screening_version": SCREENING_VERSION, "revision": revision,
+                        "identity": identity, "frames": frames, "completed": len(frames),
+                        "total": len(self.review["frames"]), "state": "preparing",
+                        "message": f"Preparing frames {len(frames)} / {len(self.review['frames'])}…",
+                        "_measurements": {name: measurements[name] for name in frames if name in measurements}}
+        if completed and len(frames) == len(self.review["frames"]):
+            self.payload = saved
+        self.token = str(uuid.uuid4())
+        self.source_hashes = {}
+
+    def plan(self):
+        return {"token": self.token, "revision": self.revision, "identity": self.payload["identity"],
+                "review": self.review, "status": FramePreparation.public(self.payload),
+                "calibrations": [{"path": file.relative_to(self.dataset).as_posix(), "bytes": file.stat().st_size}
+                                 for file in self.session.files],
+                "remaining": [index for index, frame in enumerate(self.review["frames"])
+                              if frame["path"] not in self.payload["frames"]]}
+
+    def validate(self, request):
+        if request.get("token") != self.token or request.get("revision") != self.revision:
+            raise ValueError("Frame preparation changed. Reopen its review.")
+        index = request.get("index")
+        if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(self.review["frames"]):
+            raise ValueError("Invalid preparation frame")
+        return self.review["frames"][index]
+
+    def measure(self, index):
+        frame = self.review["frames"][index]
+        info, measurement = FramePreparation.measure(frame, self.session, self.revision, warm_previews=True)
+        result = {"index": index, "token": self.token, "revision": self.revision,
+                  "info": info, "measurement": measurement, "artifacts": []}
+        if not frame.get("error") and not info.get("calibration_error"):
+            report = info["calibration"]
+            directory = self.root / "preview-calibration" / report["cache_key"]
+            result["artifacts"] = [path.relative_to(self.root).as_posix()
+                                   for name in ("reference.fits", "report.json")
+                                   if (path := directory / name).is_file()]
+            try:
+                from .preview import calibrated_selection_preview
+                reference = {"reference_file": frame["path"], "revision": self.revision,
+                             "files": [frame["path"] for frame in self.review["frames"]]}
+                result["preview"] = {**calibrated_selection_preview(self.dataset, reference, prepared=report,
+                                                                   max_size=512, lossless_full=True),
+                                     "preview_view": info["view"]}
+            except (OSError, ValueError, TypeError):
+                # A failed disposable preview can be retried by the viewer.
+                pass
+        return result
+
+    def validate_result(self, request):
+        frame = self.validate(request)
+        info, measurement = request.get("info"), request.get("measurement")
+        if not isinstance(info, dict) or not isinstance(measurement, dict):
+            raise ValueError("Incomplete frame preparation result")
+        artifacts = request.get("artifacts", [])
+        report = info.get("calibration", {})
+        key = report.get("cache_key", "")
+        if artifacts and (not re.fullmatch("[a-f0-9]{64}", key)
+                          or any(path not in {f"preview-calibration/{key}/reference.fits", f"preview-calibration/{key}/report.json"}
+                                 for path in artifacts)):
+            raise ValueError("Invalid prepared image cache")
+        expected = self.source_hashes.get(request["index"])
+        if expected and report and report.get("source_sha256") != expected:
+            raise ValueError("Prepared pixels do not match the original frame")
+        image = request.get("preview")
+        if image is not None and (image.get("file") != frame["path"] or image.get("index") != request["index"]
+                                  or image.get("frame_review_revision") != self.revision
+                                  or image.get("calibration", {}).get("cache_key") != key):
+            raise ValueError("Prepared preview belongs to another frame")
+        return frame
+
+    def commit(self, request):
+        frame = self.validate_result(request)
+        if frame["path"] in self.payload["frames"]:
+            return FramePreparation.public(self.payload)
+        if not FramePreparation.frame_cached(self.dataset, request["info"]):
+            raise ValueError("Prepared image cache is incomplete")
+        if request.get("preview"):
+            path = preview_path(self.root, request["index"], self.revision)
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                save_preview(path, request["preview"])
+            except OSError:
+                pass  # Checks remain valid when the disposable display cache is full.
+        payload = self.payload
+        payload["frames"][frame["path"]] = request["info"]
+        payload["_measurements"][frame["path"]] = request["measurement"]
+        payload.update(completed=len(payload["frames"]),
+                       message=f"Preparing frames {len(payload['frames'])} / {payload['total']}…")
+        if payload["completed"] == payload["total"]:
+            # Collect in original sequence order, regardless of completion order.
+            measurements = {frame["path"]: payload["_measurements"][frame["path"]]
+                            for frame in self.review["frames"]}
+            screened = screen_sequence(measurements)
+            payload["frames"] = {frame["path"]: {**payload["frames"][frame["path"]], "screening": screened[frame["path"]]}
+                                 for frame in self.review["frames"]}
+            payload.pop("_measurements", None)
+            payload.update(state="succeeded", message="Frame calibration and background checks complete.")
+            self.session.read.cache_clear()
+        FramePreparation.write(FramePreparation.path(self.dataset), payload)
+        return FramePreparation.public(payload)
+
+
+def start(root, revision):
+    for context in contexts.values():
+        context.session.read.cache_clear()
+    contexts.clear()
+    context = Preparation(root, revision)
+    contexts[str(root)] = context
+    return context.plan()
+
+
+def context_for(root, request):
+    context = contexts.get(str(root))
+    if context is None:
+        raise ValueError("Frame preparation was interrupted. Retry its review.")
+    context.validate(request)
+    return context
+
+
+def source(root, request):
+    context = context_for(root, request)
+    frame = context.review["frames"][request["index"]]
+    path = context.dataset / frame["path"]
+    context.source_hashes[request["index"]] = context.session.digest(path)
+    return path.relative_to(root).as_posix()

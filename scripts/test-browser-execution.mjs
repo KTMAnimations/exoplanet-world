@@ -209,7 +209,7 @@ test('a pinned science manifest stays available after its deployment files are r
   assert.equal(requests.length, 2, 'Missing retired assets need a reload, not repeated download attempts');
 });
 
-function browserAdapter({ diagnosticsStatus = { state: "idle" }, timers = { setTimeout, clearTimeout }, channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdLocalSolve = false, holdMount = false, requireReview = false, networkOverride, targetCheckResult = { state: 'clear' }, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
+function browserAdapter({ diagnosticsStatus = { state: "idle" }, timers = { setTimeout, clearTimeout }, channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdLocalSolve = false, holdMount = false, holdPreparation = false, requireReview = false, networkOverride, targetCheckResult = { state: 'clear' }, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
   const exports = {}, workers = [], commands = [], networkCalls = [];
   let releaseSolve, solveStarted = false;
   const solveGate = new Promise(resolve => { releaseSolve = resolve; });
@@ -229,6 +229,11 @@ function browserAdapter({ diagnosticsStatus = { state: "idle" }, timers = { setT
         return;
       }
       let result = {};
+      if (request.command === 'preparation-plan') result = {token:'token',revision:'rev',identity:'identity',review:{frames:[0,1,2].map(i=>({path:`${i}.fits`}))},remaining:[0,1,2],calibrations:[],status:{state:'preparing',completed:0,total:3,frames:{}}};
+      if (request.command === 'preparation-local') {
+        result = {state:request.index===2?'succeeded':'preparing',completed:request.index+1,total:3,frames:{}};
+        if (holdPreparation) { this.preparationPending = {request,result}; return; }
+      }
       if (request.command === "diagnostics-status") result = diagnosticsStatus;
       if (request.command === 'inspect') { this.inspected = true; result = { metadata: { target: 'Target', telescope: 'Camera', observed_at: '2026-10-21', frame_count: 45 }, sourceSha256: 'a'.repeat(64), pixelScale: 1.1 }; }
       if (request.command === 'workspace-export') result = workspaceState;
@@ -257,8 +262,13 @@ function browserAdapter({ diagnosticsStatus = { state: "idle" }, timers = { setT
   };
   const source = ts.transpileModule(readFileSync(new URL('../services/browser_runner/client.ts', import.meta.url), 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const preparation = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../services/browser_runner/frame-preparation.ts', import.meta.url), 'utf8'),
+    {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
+    {exports:preparation,Worker,Blob,navigator:{hardwareConcurrency:8},location:{origin:'https://example.test'},...timers});
   vm.runInNewContext(source + '\nexports.restoredBrowserJob = restoredBrowserJob; exports.useSavedRecords = records => { stored = async (_mode, _operation, name = "observations") => name === "observations" ? records : undefined; };', { exports, require: name => ({
     '@/lib/jobs': { serializeQuality },
+    './frame-preparation': preparation,
     '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async response => {
       const data = await response.json(); if (!response.ok) throw new ApiResponseError(response.status,data.error); return data;
     }, ApiResponseError, scienceRuntimeNeedsReload }, '@/lib/browser-reference-image': { browserReferenceImage }, '@/lib/observation-review-draft': { seedReviewSession() {} },
@@ -858,6 +868,32 @@ test('background frame checks yield to foreground computation and never start a 
   h.workspace.dispose();
 });
 
+test('frame preparation continues to completion without status polling',async()=>{
+  const h=browserAdapter();
+  const url='/api/jobs/job/review/preparation?revision=rev';
+  assert.equal((await h.workspace.fetch(url)).status,200);
+  for(let i=0;i<30&&h.workspace.preparation;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal((await(await h.workspace.fetch(url)).json()).state,'succeeded');
+  assert.deepEqual(h.commands.filter(item=>item.command==='preparation-local').map(item=>item.index),[0,1,2]);
+  assert.equal(h.commands.filter(item=>item.command==='preparation-plan').length,1);
+  h.workspace.dispose();
+});
+
+test('foreground computation cancels optional preparation and ignores its late status',async()=>{
+  const h=browserAdapter({holdPreparation:true});
+  const url='/api/jobs/job/review/preparation?revision=rev';
+  await h.workspace.fetch(url);
+  for(let i=0;i<30&&!h.workers[0]?.preparationPending;i++)await new Promise(resolve=>setImmediate(resolve));
+  const worker=h.workers[0],pending=worker.preparationPending;
+  assert.ok(pending);
+  await h.workspace.fetch('/api/jobs/job/diagnostics',{method:'POST',body:'{}'});
+  worker.onmessage({data:{id:pending.request.id,result:pending.result}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.workspace.preparation,null);
+  assert.equal(h.commands.filter(item=>item.command==='preparation-local').length,1);
+  h.workspace.dispose();
+});
+
 
 test('a completed lazy mount unlocks the execution choice without waiting for another status event',async()=>{
   const h=browserAdapter();const busy=[];h.workspace.onChange=()=>busy.push(h.workspace.isBusy('job'));
@@ -1272,21 +1308,21 @@ test('closing a workspace cancels its transfers and cannot resurrect a scientifi
   assert.equal(h.workspace.files.get(h.job.id), h.file);
 });
 
-function browserLoader({ fetch, cache } = {}) {
+function browserLoader({ fetch, cache, packages = [] } = {}) {
   const bytes = new Uint8Array([1, 9, 3]);
   return crypto.subtle.digest('SHA-256', bytes).then(hash => {
-    const manifest = { indexURL: '/runtime/', packages: [], pythonSha256: Buffer.from(hash).toString('hex') };
-    let downloads = 0, unpacked;
+    const manifest = { indexURL: '/runtime/', packages, pythonSha256: Buffer.from(hash).toString('hex') };
+    let downloads = 0, unpacked, loadedPackages;
     const context = { Uint8Array, TextDecoder, URL, Response, AbortSignal, crypto, setTimeout: fn => { fn(); },
       postMessage() {}, importScripts() {},
       caches: { open: async () => cache },
       fetch: fetch ?? (async url => { if (url.includes('runtime.json')) return Response.json(manifest); downloads++; return new Response(bytes); }),
       loadPyodide: async () => ({ FS: { mkdirTree() {}, filesystems: { WORKERFS: { stream_ops: { read() {} } } } },
-        loadPackage: async () => {}, unpackArchive: data => { unpacked = data; }, globals: { set() {} }, runPython() {} }),
+        loadPackage: async names => { loadedPackages = names; }, unpackArchive: data => { unpacked = data; }, globals: { set() {} }, runPython() {} }),
     };
     vm.createContext(context);
     vm.runInContext(readFileSync(new URL('../services/browser_runner/worker.js', import.meta.url), 'utf8') + '\nglobalThis.loader = {initialize, download};', context);
-    return { ...context.loader, bytes, downloaded: () => downloads, unpacked: () => unpacked };
+    return { ...context.loader, bytes, downloaded: () => downloads, unpacked: () => unpacked, packages: () => loadedPackages };
   });
 }
 
@@ -1297,6 +1333,16 @@ test('corrupt cached science bytes are replaced before interpreter initializatio
   await h.initialize('https://example.test');
   assert.equal(h.downloaded(), 1); assert.equal(deleted, 1); assert.equal(saved, 1);
   assert.deepEqual(h.unpacked(), h.bytes);
+});
+
+test('extra monochrome workers load calibration libraries while Bayer and reduction workers keep the full environment', async () => {
+  const packages=['numpy','scipy','astropy','pydantic','pyyaml','requests','ssl','matplotlib','pandas','pillow','bokeh','scikit-image'];
+  const monochrome=await browserLoader({packages}); await monochrome.initialize('https://example.test',true,false);
+  assert.deepEqual(Array.from(monochrome.packages()),[...packages.slice(0,7),'python-dateutil']);
+  for(const [preparation,color] of [[true,true],[false,false]]) {
+    const h=await browserLoader({packages}); await h.initialize('https://example.test',preparation,color);
+    assert.deepEqual(Array.from(h.packages()),packages);
+  }
 });
 
 test('disabled or failing Cache Storage does not prevent a verified science download', async () => {

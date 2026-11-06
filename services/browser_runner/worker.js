@@ -8,6 +8,8 @@ let diskStore;
 let diskFailure;
 let diskRoot;
 let chain = Promise.resolve();
+let preparationInput = null;
+let preparationOnly = false;
 const send = value => globalThis.postMessage(value);
 const sourceError = error => `The browser could not read the saved observation file (${error.name}: ${error.message}). Restore the observation to retry, or reconnect the original file below. Your saved review choices are preserved.`;
 
@@ -47,7 +49,7 @@ function protectSourceReads() {
   };
 }
 
-async function initialize(origin) {
+async function initialize(origin, framePreparationOnly = false, colorFrames = false) {
   send({ event: "progress", message: "Loading scientific libraries…" });
   const manifestURL = globalThis.browserRuntimeManifestURL ?? "/browser/runtime.json";
   // Older workers prune every other v1 entry. Keep the pinned manifest/source
@@ -67,7 +69,13 @@ async function initialize(origin) {
     stderr: text => send({ event: "progress", log: text }),
   });
   protectSourceReads();
-  await python.loadPackage(manifest.packages, {
+  // Monochrome calibration uses NumPy/SciPy/Astropy, not plotting, catalogue
+  // tables or registration libraries. Bayer images retain the complete set
+  // used by colour-demosaicing and its optional imports.
+  const packages = framePreparationOnly && !colorFrames
+    ? [...manifest.packages.filter(name => !['pandas', 'matplotlib', 'pillow', 'scikit-image', 'bokeh'].includes(name)), 'python-dateutil']
+    : manifest.packages;
+  await python.loadPackage(packages, {
     messageCallback: () => send({ event: "progress", message: "Loading scientific libraries…" }), checkIntegrity: true,
   });
   send({ event: "progress", message: "Loading EXOTIC and comparison analysis…" });
@@ -93,18 +101,19 @@ async function initialize(origin) {
   python.unpackArchive(data, "zip", { extractDir: "/science" });
   python.globals.set("_origin", origin);
   python.globals.set("_runtime_digest", manifest.pythonSha256);
+  python.globals.set("_preparation_only", framePreparationOnly);
   python.globals.set("_emit", message => send({ event: "progress", ...JSON.parse(message) }));
   python.runPython(`
 import sys, json
 sys.path.insert(0, '/science')
 from browser_support import initialize
-initialize(_origin)
+initialize(_origin, frame_preparation_only=bool(_preparation_only))
 import engine
 engine.emit_callback = _emit
 engine.runtime_sha256 = _runtime_digest
 `);
   // Bundled into the pinned worker; unsupported SIMD keeps the SciPy selector.
-  await globalThis.AlignmentMedianKernel?.installAlignmentMedian(python);
+  if (!framePreparationOnly) await globalThis.AlignmentMedianKernel?.installAlignmentMedian(python);
   initialized = true;
   send({ event: "ready", manifest });
 }
@@ -136,12 +145,61 @@ _source_checksum
 }
 
 async function execute(message) {
-  if (!boot) boot = initialize(message.origin);
+  if (!boot) {
+    preparationOnly = message.command === 'preparation-setup';
+    boot = initialize(message.origin, preparationOnly, message.review?.frames?.some(frame => frame.bayer_pattern));
+  }
   await boot;
   const { id, command, jobId } = message;
+  if (preparationOnly && !['preparation-setup', 'preparation-measure'].includes(command)) throw new Error('This interpreter only prepares frames.');
   if (!/^[a-f0-9-]{36}$/.test(jobId)) throw new Error("Invalid browser observation");
   const root = `/observations/${jobId}`;
   python.FS.mkdirTree(root);
+  if (command === 'preparation-setup') {
+    if (diskStore) throw new Error('Parallel checks require an isolated interpreter.');
+    const fs = python.FS;
+    const dataset = `${root}/dataset`;
+    const inputs = `${dataset}/.browser-preparation-inputs/calibrations`;
+    fs.mkdirTree(inputs);
+    const files = message.calibrations;
+    if (!Array.isArray(files) || files.some(file => !(file.data instanceof Blob))) throw new Error('Calibration inputs unavailable.');
+    fs.mount(fs.filesystems.WORKERFS, { blobs: files.map((file, index) => ({name: String(index), data: file.data})) }, inputs);
+    for (const [index, file] of files.entries()) {
+      const path = preparationSourcePath(dataset, file.path);
+      fs.mkdirTree(path.slice(0, path.lastIndexOf('/')));
+      fs.symlink(`${inputs}/${index}`, path);
+    }
+    fs.writeFile(`${root}/observation-review.json`, JSON.stringify(message.review));
+  }
+  if (command === 'preparation-measure') {
+    const fs = python.FS;
+    const dataset = `${root}/dataset`;
+    const inputs = `${dataset}/.browser-preparation-inputs/frame`;
+    if (!(message.source instanceof Blob)) throw new Error('Original frame unavailable.');
+    if (preparationInput) {
+      fs.unlink(preparationInput);
+      fs.unmount(inputs);
+    }
+    fs.mkdirTree(inputs);
+    fs.mount(fs.filesystems.WORKERFS, { blobs: [{name:'current', data:message.source}] }, inputs);
+    preparationInput = preparationSourcePath(dataset, message.path);
+    fs.mkdirTree(preparationInput.slice(0, preparationInput.lastIndexOf('/')));
+    fs.symlink(`${inputs}/current`, preparationInput);
+  }
+  if (command === 'preparation-commit') {
+    // Validate the observation/frame identity before writing disposable pixels.
+    const {files, ...request} = message;
+    python.globals.set('_request_json', JSON.stringify({...request, command:'preparation-validate'}));
+    python.runPython('engine.dispatch(json.loads(_request_json))');
+    if (!Array.isArray(files) || files.length !== request.artifacts.length) throw new Error('Prepared image files are incomplete.');
+    for (const file of files) {
+      if (!request.artifacts.includes(file.path) || !(file.data instanceof Uint8Array)) throw new Error('Invalid prepared image file.');
+      const path = `${root}/${file.path}`;
+      python.FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
+      python.FS.writeFile(`${path}.incoming`, file.data);
+      python.FS.rename(`${path}.incoming`, path);
+    }
+  }
   if (command === 'mount' && message.storageKey && diskRoot !== root) {
     if (diskRoot) throw new Error('Reopen the worker before opening another local filesystem.');
     send({ event: 'progress', message: 'Opening local disk storage…' });
@@ -215,10 +273,24 @@ async function execute(message) {
     const data = python.FS.readFile(`${root}/${path}`);
     return globalThis.postMessage({ id, result: data }, [data.buffer]);
   }
-  python.globals.set("_request_json", JSON.stringify(message));
+  // Binary inputs travel as transferable arrays/Blobs, never JSON byte lists.
+  const request = {...message};
+  if (command.startsWith('preparation-')) for (const key of ['source','files','calibrations','review']) delete request[key];
+  python.globals.set("_request_json", JSON.stringify(request));
   const result = JSON.parse(python.runPython("json.dumps(engine.dispatch(json.loads(_request_json)), allow_nan=False)"));
   if (diskFailure) throw new Error(diskFailure);
   if (sourceReadFailure) throw new Error(sourceReadFailure);
+  if (command === 'preparation-source') {
+    const data = python.FS.readFile(`${root}/${result}`);
+    return globalThis.postMessage({id, result:data}, [data.buffer]);
+  }
+  if (command === 'preparation-measure') {
+    const files = result.artifacts.map(path => ({path, data:python.FS.readFile(`${root}/${path}`)}));
+    // The side worker retains calibration inputs, not a growing image sequence.
+    python.globals.set('_preparation_root', root);
+    python.runPython("__import__('shutil').rmtree(__import__('pathlib').Path(_preparation_root) / 'preview-calibration', ignore_errors=True)\n__import__('shutil').rmtree(__import__('pathlib').Path(_preparation_root) / 'previews', ignore_errors=True)");
+    return globalThis.postMessage({id, result:{...result,files}}, files.map(file => file.data.buffer));
+  }
   if (command === "solve-export") {
     const image = python.FS.readFile(result.path);
     python.FS.unlink(result.path);
@@ -249,3 +321,10 @@ globalThis.onmessage = event => {
     send({ id: message.id, error: description, fatal, sourceUnavailable: Boolean(sourceReadFailure) });
   });
 };
+
+function preparationSourcePath(dataset, path) {
+  if (typeof path !== 'string' || path.startsWith('/') || path.split('/').some(part => ['', '.', '..', '.browser-preparation-inputs'].includes(part))) {
+    throw new Error('Invalid preparation input path.');
+  }
+  return `${dataset}/${path}`;
+}

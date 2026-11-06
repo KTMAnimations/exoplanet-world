@@ -181,6 +181,48 @@ class FramePreparation:
         # recreate its directories after the owned data has been removed.
         future.result()
 
+    @staticmethod
+    def measure(frame, session, revision, *, warm_previews=False):
+        """One independent frame; sequence screening runs only after collection."""
+        info = {"view": "uploaded", "warning": frame.get("warning"), "uploaded_warning": frame.get("warning")}
+        if frame.get("error"):
+            return {**info, "error": frame["error"]}, {"unavailable": frame["error"]}
+        try:
+            file, report = session.prepare({"reference_file": frame["path"], "revision": revision})
+            pixels = None
+            if report.get("on_demand") or (warm_previews and report.get("applied") and not report.get("unchanged_pixels")):
+                # Newly calibrated FITS already contain float64 pixels. Reuse
+                # the exact warning analysis for their display preview and
+                # background check, instead of rereading the image three times.
+                # Unchanged raw images retain frame_warning's original dtype.
+                pixels, header = read_image(file, calibrated=True)
+                from .color_camera import identification_pixels
+                display_pixels = identification_pixels(pixels, header)
+                analysis = ImageAnalysis(display_pixels)
+                statistics = image_statistics(display_pixels, analysis=analysis)
+                warning = statistics["warning"]
+                from .preview import warm_lco_preview
+                try:
+                    warm_lco_preview(file, session.dataset.parent / "preview-calibration", display_pixels, header, statistics, analysis=analysis)
+                except (OSError, ValueError):
+                    pass  # A disposable preview must not stop scientific checks.
+                del display_pixels, analysis
+            else:
+                warning = frame_warning(file)
+            info.update(view=preview_view(report), calibration=report, warning=warning)
+            try:
+                measured = measure_background_pixels(pixels, header) if pixels is not None else measure_background(file)
+            except (OSError, ValueError, TypeError) as exc:
+                measured = {"unavailable": str(exc)}
+            if "unavailable" not in measured:
+                # Never mix different calibration steps in the sequence baseline.
+                basis = [report.get("applied", []), report.get("existing_steps", []), bool(report.get("approximate"))]
+                measured["group"] = json.dumps([measured["group"], basis])
+                measured["pixel_basis"] = info["view"]
+            return info, measured
+        except (OSError, ValueError, TypeError) as exc:
+            return {**info, "calibration_error": str(exc), "warning": f"Calibration unavailable: {exc}"}, {"unavailable": str(exc)}
+
     def run(self, dataset, review, session, payload, cancelled, *, max_frames=None, identity=None):
         path = self.path(dataset)
         try:
@@ -198,47 +240,7 @@ class FramePreparation:
                     continue
                 if cancelled.is_set():
                     return payload
-                info = {"view": "uploaded", "warning": frame.get("warning"), "uploaded_warning": frame.get("warning")}
-                if frame.get("error"):
-                    info["error"] = frame["error"]
-                    measurements[frame["path"]] = {"unavailable": frame["error"]}
-                else:
-                    try:
-                        file, report = session.prepare({"reference_file": frame["path"], "revision": payload["revision"]})
-                        pixels = None
-                        if report.get("on_demand"):
-                            pixels, header = read_image(file, calibrated=True)
-                            from .color_camera import identification_pixels
-                            display_pixels = identification_pixels(pixels, header)
-                            analysis = ImageAnalysis(display_pixels)
-                            statistics = image_statistics(display_pixels, analysis=analysis)
-                            warning = statistics["warning"]
-                            from .preview import warm_lco_preview
-                            try:
-                                warm_lco_preview(file, dataset.parent / "preview-calibration", display_pixels, header, statistics, analysis=analysis)
-                            except (OSError, ValueError):
-                                pass  # A disposable preview must not stop scientific checks.
-                            del display_pixels, analysis
-                        else:
-                            warning = frame_warning(file)
-                        info.update(view=preview_view(report), calibration=report, warning=warning)
-                        try:
-                            measured = measure_background_pixels(pixels, header) if pixels is not None else measure_background(file)
-                        except (OSError, ValueError, TypeError) as exc:
-                            measurements[frame["path"]] = {"unavailable": str(exc)}
-                            measured = None
-                        # Do not mix uncorrected pixels with corrected images,
-                        # or different sets of calibration steps in one baseline.
-                        basis = [report.get("applied", []), report.get("existing_steps", []), bool(report.get("approximate"))]
-                        if measured is not None:
-                            measured["group"] = json.dumps([measured["group"], basis])
-                            measured["pixel_basis"] = info["view"]
-                            measurements[frame["path"]] = measured
-                    except (OSError, ValueError, TypeError) as exc:
-                        info.update(calibration_error=str(exc), warning=f"Calibration unavailable: {exc}")
-                        measurements[frame["path"]] = {"unavailable": str(exc)}
-                if not frame.get("error"):
-                    pixels = None  # Retain measurements, never a sequence of image arrays.
+                info, measurements[frame["path"]] = self.measure(frame, session, payload["revision"])
                 payload["frames"][frame["path"]] = info
                 if cancelled.is_set():
                     return payload

@@ -1,0 +1,107 @@
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+
+from app.browser_frame_preparation import Preparation, cached_preview
+from app.reference_context import review_revision
+from services.browser_runner import engine
+from services.worker.tests import test_browser_frame_preview as fixtures
+
+
+class BrowserParallelPreparationTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.expected = self.root / "expected"
+        self.owner = self.root / "owner"
+        self.remote = self.root / "remote"
+        fixtures.BrowserFramePreviewTests.preparation_dataset(self.expected, 6)
+        fixtures.BrowserFramePreviewTests.preparation_dataset(self.owner, 6)
+        self.review = json.loads((self.owner / "observation-review.json").read_text())
+        self.revision = review_revision(self.review)
+        self.context = Preparation(self.owner, self.revision)
+        (self.remote / "dataset").mkdir(parents=True)
+        (self.remote / "observation-review.json").write_text(json.dumps(self.review))
+        for file in self.context.session.files:
+            destination = self.remote / "dataset" / file.relative_to(self.context.dataset)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file, destination)
+        self.remote_context = Preparation(self.remote, self.revision)
+        self.remote_context.token = self.context.token
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def remote_frame(self, index):
+        name = self.review["frames"][index]["path"]
+        source = self.owner / "dataset" / name
+        destination = self.remote / "dataset" / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+        self.context.source_hashes[index] = self.context.session.digest(source)
+        result = self.remote_context.measure(index)
+        self.context.validate_result(result)
+        for path in result["artifacts"]:
+            destination = self.owner / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.remote / path, destination)
+        return result
+
+    def test_out_of_order_workers_preserve_checks_calibration_and_preview_pixels(self):
+        expected = engine.prepare_frames(self.expected)
+        self.assertEqual(self.context.plan()["identity"], self.remote_context.plan()["identity"])
+        originals = {path: path.read_bytes() for path in self.owner.rglob("*.fits")}
+        for index in [3, 0, 5, 1, 4, 2]:
+            result = self.remote_frame(index) if index % 2 else self.context.measure(index)
+            self.assertIn("preview", result)
+            actual = self.context.commit(result)
+        self.assertEqual(actual["state"], "succeeded")
+        self.assertEqual(actual["frames"], expected["frames"])
+        for index in range(6):
+            preview = cached_preview(self.owner, index, self.revision)
+            expected_preview = engine.frame(self.expected, {"index": index, "revision": self.revision, "resolution": "preview"}, calibrated=True)
+            self.assertEqual(preview, expected_preview)
+        for path, data in originals.items():
+            self.assertEqual(path.read_bytes(), data)
+
+    def test_partial_checkpoint_resumes_without_repeating_completed_frames(self):
+        self.context.commit(self.remote_frame(4))
+        resumed = Preparation(self.owner, self.revision)
+        self.assertEqual(resumed.plan()["remaining"], [0, 1, 2, 3, 5])
+        for index in resumed.plan()["remaining"]:
+            actual = resumed.commit(resumed.measure(index))
+        self.assertEqual(actual["frames"], engine.prepare_frames(self.expected)["frames"])
+        self.assertEqual(Preparation(self.owner, self.revision).plan()["remaining"], [])
+
+    def test_stale_or_wrong_frame_results_cannot_modify_a_checkpoint(self):
+        result = self.remote_frame(1)
+        for patch in [{"token": "old-run"}, {"revision": "old-review"}, {"index": -1},
+                      {"artifacts": ["../../original.fits"]},
+                      {"preview": {**result["preview"], "file": "science/999.fits"}},
+                      {"info": {**result["info"], "calibration": {**result["info"]["calibration"], "source_sha256": "wrong"}}}]:
+            with self.assertRaises(ValueError):
+                self.context.commit({**result, **patch})
+        self.assertEqual(self.context.payload["completed"], 0)
+
+    def test_duplicate_result_does_not_repeat_screening_or_advance_progress(self):
+        result = self.remote_frame(1)
+        self.context.commit(result)
+        actual = self.context.commit(result)
+        self.assertEqual(actual["completed"], 1)
+
+    def test_unavailable_calibration_keeps_uploaded_preview_pixels(self):
+        for root in (self.owner, self.expected):
+            shutil.rmtree(root / "dataset" / "darks")
+        context = Preparation(self.owner, self.revision)
+        for index in range(6):
+            context.commit(context.measure(index))
+            self.assertEqual(cached_preview(self.owner, index, self.revision),
+                             engine.frame(self.expected, {"index": index, "revision": self.revision,
+                                                        "resolution": "preview"}, calibrated=True))
+        self.assertEqual(context.payload["frames"], engine.prepare_frames(self.expected)["frames"])
+
+
+if __name__ == "__main__":
+    unittest.main()

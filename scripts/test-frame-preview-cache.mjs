@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { FramePreviewCache, framePreviewBytes, framePreviewKey, framePreloadIndices } from "../src/lib/frame-preview-cache.ts";
+import { FramePreviewCache, framePreviewBytes, framePreviewKey, framePreloadIndices, allFramePreloadIndices } from "../src/lib/frame-preview-cache.ts";
 import { catalogHost, validateAidReference } from "../src/lib/reference-aids.ts";
 
 const frame = (index) => ({
@@ -137,4 +137,37 @@ test("the preload window prioritizes nearby frames, wraps and never duplicates t
   assert.deepEqual(framePreloadIndices(0, 2), [1]);
   assert.deepEqual(framePreloadIndices(1, 2), [0]);
   assert.deepEqual(framePreloadIndices(0, 1), []);
+});
+
+test("full-sequence preloading covers every frame once, starting at the next frame", () => {
+  assert.deepEqual(allFramePreloadIndices(2, 6), [3, 4, 5, 0, 1, 2]);
+  assert.deepEqual(allFramePreloadIndices(-1, 3), [0, 1, 2]);
+  assert.deepEqual(allFramePreloadIndices(0, 0), []);
+});
+
+test("preloaded frames survive memory eviction without another image request", async () => {
+  const disk = new Map();
+  const storage = {get: async key => structuredClone(disk.get(key)), put: async (key, frame) => {disk.set(key, structuredClone(frame));}, clear: async () => disk.clear()};
+  const cache = new FramePreviewCache(framePreviewBytes(frame(0)) * 2, storage);
+  let requests = 0;
+  for (let index = 0; index < 200; index++) await cache.load(String(index), async () => {requests++; return frame(index);});
+  assert.equal(cache.get('0'), undefined);
+  assert.equal(disk.size, 200);
+  for (let index = 0; index < 200; index++) {
+    const value = await cache.load(String(index), async () => {throw new Error('Playback went back to the server');});
+    assert.equal(value.index, index);
+  }
+  assert.equal(requests, 200);
+  cache.clear();
+  assert.equal(disk.size, 0);
+});
+
+test("a failed disk write is retryable and never marks an evictable frame as preloaded", async () => {
+  const disk = new Map(); let fail = true;
+  const cache = new FramePreviewCache(1, {get: async key => disk.get(key), clear: async () => disk.clear(),
+    put: async (key, value) => {if (fail) throw new Error('Storage full'); disk.set(key, value);}});
+  await assert.rejects(cache.load('first', async () => frame(0)), /Storage full/);
+  assert.equal(cache.get('first'), undefined);
+  fail = false;
+  assert.equal((await cache.load('first', async () => frame(0))).index, 0);
 });

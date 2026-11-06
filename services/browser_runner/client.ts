@@ -7,7 +7,8 @@ import { browserDiskAvailable, browserStorageBudget, localStorageKey, readLocalS
   removeLocalSources, type LocalSource, type LocalDirectory, type LocalDirectoryDescriptor } from "@/lib/browser-disk-storage";
 import { downloadDirectoryFrames } from "@/lib/browser-directory-transfer";
 import { receiptUrl } from "@/lib/aavso-receipt";
-import type { ObservationReview } from "@/lib/reduction-selection";
+import type { FramePreparation, ObservationReview } from "@/lib/reduction-selection";
+import { BrowserFramePreparation } from "./frame-preparation";
 
 declare const __BROWSER_WORKER_URL__: string;
 const workerUrl = typeof __BROWSER_WORKER_URL__ === "undefined" ? "/browser/worker.js" : __BROWSER_WORKER_URL__;
@@ -269,6 +270,7 @@ export class BrowserWorkspace {
   private active: string | null = null;
   private transferring: string | null = null;
   private backgroundAnalysis: { jobId: string; key: string; ready: Promise<void> } | null = null;
+  private preparation: { jobId: string; revision: string; runner: BrowserFramePreparation } | null = null;
   private registering = new Map<string, Promise<void>>();
   private artifactLoads = new Map<string, Promise<void>>();
   private importing = new Map<string, AbortController>();
@@ -442,6 +444,7 @@ export class BrowserWorkspace {
   }
 
   private stopWorker(error = new Error("Browser computation stopped")) {
+    this.preparation?.runner.cancel(); this.preparation = null;
     if (this.startupTimer) clearTimeout(this.startupTimer);
     this.startupTimer = null;
     this.worker?.terminate(); this.worker = null; this.mounted = null; this.inspected = null;
@@ -470,8 +473,9 @@ export class BrowserWorkspace {
     this.onChange();
   }
 
-  private rpc<T>(command: string, job: BrowserJob, body: Json = {}): Promise<T> {
+  private rpc<T>(command: string, job: BrowserJob, body: Json = {}, transfer: Transferable[] = []): Promise<T> {
     if (this.disposed) return Promise.reject(new Error("Browser workspace closed"));
+    if (this.active && this.preparation) { this.preparation.runner.cancel(); this.preparation = null; }
     if (!this.worker) {
       const worker = new Worker(this.workerURL);
       this.worker = worker;
@@ -528,7 +532,7 @@ export class BrowserWorkspace {
     const id = ++this.serial;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { jobId: job.id, resolve: value => resolve(value as T), reject });
-      try { this.worker!.postMessage({ ...body, id, command, jobId: job.id, origin: location.origin }); }
+      try { this.worker!.postMessage({ ...body, id, command, jobId: job.id, origin: location.origin }, transfer); }
       catch (error) { this.pending.delete(id); reject(new Error(detail(error))); }
     });
   }
@@ -1350,6 +1354,28 @@ export class BrowserWorkspace {
       if (action === "review/preparation" && (this.active || this.mounting)) return json(this.cache.get(key) ?? {
         revision: parameters.revision, state: "preparing", completed: 0, total: job.frameCount ?? 0, frames: {}, message: "Frame checks will continue after the current operation.",
       });
+      if (action === "review/preparation") {
+        const cached = this.cache.get(key) as FramePreparation | undefined;
+        if (method !== "POST" && cached && ["succeeded", "failed"].includes(cached.state)) return json(cached);
+        const revision = String(parameters.revision ?? "");
+        await this.mount(job);
+        if (method === "POST" || this.preparation?.jobId !== id || this.preparation.revision !== revision) {
+          this.preparation?.runner.cancel();
+          const runner: BrowserFramePreparation = new BrowserFramePreparation({jobId:id, workerURL:this.workerURL,
+            rpc: (command, body, transfer) => this.rpc(command, job, body, transfer),
+            current: () => this.preparation?.runner === runner && !this.disposed && !this.active && !this.mounting,
+            progress: status => { this.cache.set(key, status); },
+          });
+          this.preparation = {jobId:id, revision, runner};
+          this.cache.set(key, {revision, state:"preparing", completed:cached?.completed ?? 0,
+            total:job.frameCount ?? 0, frames:cached?.frames ?? {}, message:"Preparing frames…"});
+          void runner.run(revision).catch(error => {
+            if (this.preparation?.runner === runner) this.cache.set(key, {...this.cache.get(key) as FramePreparation,
+              state:"failed", message:detail(error)});
+          }).finally(() => { if (this.preparation?.runner === runner) this.preparation = null; });
+        }
+        return json(this.cache.get(key));
+      }
       if (this.cache.has(key) && method === "GET" && action !== "review/preparation") return json(this.cache.get(key));
       if (action === "transit-model") {
         if (this.active) throw new Error("Wait for the current calculation to finish before loading transit parameters.");

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { LoaderCircle, Pause, Play } from "lucide-react";
 import type { FramePreview } from "@/lib/frames";
 import type { ObservationReview } from "@/lib/reduction-selection";
-import { framePreloadIndices } from "@/lib/frame-preview-cache";
+import { allFramePreloadIndices } from "@/lib/frame-preview-cache";
 import { apiErrorMessage } from "@/lib/api-response";
 import styles from "./playback-speed.module.css";
 
@@ -18,7 +18,9 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
 }) {
   const [session, setSession] = useState<number | null>(null);
   const [speed, setSpeed] = useState<"fast" | "normal">("normal");
-  const [prepared, setPrepared] = useState<number | null>(null);
+  const buffer = useMemo(() => ({loader:loadFrame, frames:new Set<number>()}), [loadFrame]);
+  const [loaded, setLoaded] = useState<{buffer:typeof buffer; count:number} | null>(null);
+  const [preloadAttempt, setPreloadAttempt] = useState(0);
   const [error, setError] = useState("");
   const preloading = useRef(0);
   const pump = useRef<() => void>(() => {});
@@ -30,6 +32,9 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
   const lastIndex = indices.at(-1);
   const playing = session === pauseKey && !disabled;
   const frameDelay = speed === "fast" ? 0 : 500;
+  const loadableIndices = indices.filter(i => !frames[i].error);
+  const loadedCount = loaded?.buffer === buffer ? loadableIndices.filter(i => buffer.frames.has(i)).length : 0;
+  const allReady = loadedCount === loadableIndices.length;
 
   useEffect(() => {
     onPlayingChange?.(playing);
@@ -39,26 +44,29 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
   useEffect(() => {
     if (!ready || disabled || indices.length < 2 || position >= 0 && frames[index]?.error) return;
     let cancelled = false;
-    const queue = framePreloadIndices(anchor, indices.length).map(i => indices[i])
-      .filter(i => !frames[i].error && (!preloadable || preloadable[frames[i].path]));
+    const queue = allFramePreloadIndices(anchor, indices.length).map(i => indices[i])
+      .filter(i => !buffer.frames.has(i) && !frames[i].error && (!preloadable || preloadable[frames[i].path]));
     const preload = () => {
       while (!cancelled && preloading.current < 2 && queue.length) {
         const next = queue.shift()!;
         preloading.current++;
         void loadFrame(next).then(() => {
-          if (!cancelled && next === nextIndex) setPrepared(next);
-        }).catch(() => {
-          // Playback retries a failed preload and reports it without skipping it.
+          if (!cancelled) { buffer.frames.add(next); setLoaded({buffer, count:buffer.frames.size}); }
+        }).catch(reason => {
+          if (!cancelled) {
+            setSession(null);
+            setError(`Playback paused. ${apiErrorMessage(reason, `Could not preload frame ${next + 1}. Press Play to retry.`)}`);
+          }
         }).finally(() => { preloading.current--; pump.current(); });
       }
     };
     // Keep background work bounded so the selected frame has network capacity.
     pump.current = preload; preload();
     return () => { cancelled = true; pump.current = () => {}; };
-  }, [ready, disabled, frames, indices, position, anchor, index, nextIndex, preloadable, loadFrame]);
+  }, [ready, disabled, frames, indices, position, anchor, index, preloadable, loadFrame, buffer, preloadAttempt]);
 
   useEffect(() => {
-    if (!playing || !ready || nextIndex === undefined || indices.length < 2) return;
+    if (!playing || !ready || !allReady || nextIndex === undefined || indices.length < 2) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       if (frames[nextIndex].error) {
@@ -75,7 +83,7 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
       });
     }, index === lastIndex ? 0 : frameDelay);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [playing, ready, index, nextIndex, lastIndex, indices, frameDelay, frames, loadFrame, onAdvance]);
+  }, [playing, ready, allReady, index, nextIndex, lastIndex, indices, frameDelay, frames, loadFrame, onAdvance]);
 
   useEffect(() => {
     const pauseWhenHidden = () => {
@@ -98,7 +106,7 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
     <div className="frame-playback-timeline">
       <button className="secondary-button" aria-label={playing ? "Pause frame playback" : "Play frames"} aria-pressed={playing}
         disabled={disabled || !ready || indices.length < 2 || position >= 0 && Boolean(frames[index]?.error)}
-        onClick={() => { setError(""); setSession(playing ? null : pauseKey); }}>
+        onClick={() => { setError(""); setPreloadAttempt(value => value + 1); setSession(playing ? null : pauseKey); }}>
         {playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}{playing ? "Pause" : "Play"}
       </button>
       <input type="range" aria-label="Frame review timeline" aria-valuetext={position >= 0 ? `Frame ${index + 1}, ${position + 1} of ${indices.length} selected` : `Frame ${index + 1} excluded; ${indices.length} selected`}
@@ -116,7 +124,7 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
         {(["normal", "fast"] as const).map(value => <button type="button" key={value} className="text-button" disabled={disabled}
           aria-pressed={speed === value} onClick={() => setSpeed(value)}>{value === "normal" ? "Normal" : "Fast"}</button>)}
       </div>
-      {playing && nextIndex !== undefined && prepared !== nextIndex && !frames[nextIndex].error && <span role="status"><LoaderCircle className="spin" aria-hidden="true" /> Preloading next frame…</span>}
+      {!allReady && <span role="status"><LoaderCircle className="spin" aria-hidden="true" /> Preloading frames {loadedCount} / {loadableIndices.length}</span>}
     </div>
     {error && <p className="field-note field-note--error" role="alert">{error}</p>}
   </div>;

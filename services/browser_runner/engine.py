@@ -153,10 +153,20 @@ def inspect(root, request):
 def frame(root, request, calibrated=False, *, strict_calibration=False):
     from app.reference_context import reference_context
     from app.preview import frame_pixels, calibrated_selection_preview
-    review = observation_review(root)
+    # Reading a frame does not need to revalidate the entire calibration
+    # inventory. Reference identity below still checks its review and source.
+    review = read_json(root / "observation-review.json")
+    if not review:
+        raise ValueError("Inspect this observation first")
     name = request.get("reference_file") or review["frames"][int(request.get("index", 0))]["path"]
     reference = reference_context(root / "dataset", name, request.get("revision"))
     size = 512 if request.get("resolution") == "preview" else None
+    if calibrated and size and not strict_calibration:
+        from app.browser_frame_preparation import cached_preview
+        index = next(i for i, item in enumerate(review["frames"]) if item["path"] == name)
+        saved = cached_preview(root, index, reference["revision"])
+        if saved is not None:
+            return saved
     from app.frame_preparation import preview_view
     if calibrated and strict_calibration:
         result = calibrated_selection_preview(root / "dataset", reference, max_size=size, lossless_full=True)
@@ -546,6 +556,29 @@ def snapshot(root, destination):
 def dispatch(request):
     root = root_for(request["jobId"])
     command = request["command"]
+    if command.startswith("preparation-"):
+        from app import browser_frame_preparation as preparation
+        if command == "preparation-plan":
+            return preparation.start(root, request["revision"])
+        if command == "preparation-setup":
+            plan = preparation.start(root, request["revision"])
+            if plan["identity"] != request["identity"]:
+                raise ValueError("Calibration inputs changed during frame preparation")
+            preparation.contexts[str(root)].token = request["token"]
+            return True
+        if command == "preparation-source":
+            return preparation.source(root, request)
+        context = preparation.context_for(root, request)
+        if command == "preparation-local":
+            return context.commit(context.measure(request["index"]))
+        if command == "preparation-measure":
+            return context.measure(request["index"])
+        if command == "preparation-validate":
+            context.validate_result(request)
+            return True
+        if command == "preparation-commit":
+            return context.commit(request)
+        raise ValueError("Unknown frame preparation operation")
     if command == "transit-model":
         from app.transit_model import saved_result, nasa_parameters
         planet = request["planet_name"]

@@ -18,7 +18,8 @@ import { mayPrefillPlanet, recommendPlanet, restoredPlanetChoice, type PlanetCho
 import type { PlanetIdentity } from "@/lib/planet-identity";
 import { planetCatalogKey } from "@/lib/finder-chart";
 import { catalogHost, plateSolveActive, type PlateSolution, type ReferenceActivity } from "@/lib/reference-aids";
-import { FramePreviewCache, framePreviewKey, framePreloadIndices } from "@/lib/frame-preview-cache";
+import { FramePreviewCache, framePreviewKey } from "@/lib/frame-preview-cache";
+import { FramePreviewDiskStorage } from "@/lib/frame-preview-storage";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { KeepRunningAction } from "@/components/keep-running";
 import { pixelsForFrame, type FitsDisplaySettings } from "@/lib/fits-display";
@@ -129,9 +130,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [frameError, setFrameError] = useState("");
   const [display, setDisplay] = useState<FitsDisplaySettings>({ mode: "auto", limits: null, stretch: "linear", inverted: false, zoom: 1 });
   const cache = useRef(new FramePreviewCache());
-  // Eleven 512-square previews, including decoded pixels, fit independently of
-  // the full image cache; loading detail must not evict the scrub buffer.
-  const scrubCache = useRef(new FramePreviewCache(96 * 1024 * 1024));
+  // Keep the full sequence on disk and only a bounded decoded window in memory.
+  const scrubCache = useRef(new FramePreviewCache(96 * 1024 * 1024, new FramePreviewDiskStorage()));
   const frameResolution = step === "frames" ? "preview" : "full";
   const inspectDetail = display.zoom > 1;
   const previewPanel = useRef<HTMLDivElement>(null);
@@ -305,9 +305,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const abort = new AbortController();
     const fullKey = framePreviewKey(job.id, review.revision, loadAttempt, index, effectiveFrameView, "full");
     cache.current.retainRequests(step === "frames" && (playbackActive || !inspectDetail) ? [] : [fullKey]);
-    const position = navigationIndices.indexOf(index);
-    const anchor = position >= 0 ? position : navigationIndices.findLastIndex(i => i < index);
-    scrubCache.current.retainRequests((step === "frames" ? [index, ...framePreloadIndices(anchor, navigationIndices.length).map(i => navigationIndices[i])] : [])
+    // Every retained preview is useful for playback, including distant frames.
+    // Seeking cancels only requests for another view/revision or excluded inputs.
+    scrubCache.current.retainRequests((step === "frames" ? [index, ...navigationIndices] : [])
       .map(i => framePreviewKey(job.id, review.revision, loadAttempt, i, effectiveFrameView, "preview")));
     if (currentFrame.error || effectiveFrameView === "calibrated" && !preparedCurrent && !review.on_demand_calibration) return;
     const apply = (next: FramePreview) => {
@@ -363,10 +363,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         if (next.revision !== preparationRevision) throw new Error("The observation changed. Reload its review.");
         if (abort.signal.aborted) return;
         setFramePreparation(next); setPreparationError(""); failures = 0;
-        // Each browser poll prepares the next frames. Pace it from a worker so
-        // preparation continues at full rate while this tab is hidden.
+        // Browser preparation runs independently. Poll just for progress, using
+        // a worker timer so a hidden tab does not stall its preload queue.
         if (["idle", "queued", "preparing"].includes(next.state)) {
-          if (execution === "browser") stopTick = backgroundTimeout(() => void poll(), 20);
+          if (execution === "browser") stopTick = backgroundTimeout(() => void poll(), 200);
           else timer = setTimeout(() => void poll(), 1000);
         }
       } catch (reason) {
@@ -785,7 +785,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const progressSummary = progressPercent === null ? "" :
     `${activityLabel === "Comparison-star check" ? `${activity!.completed} of ${activity!.total} frames · ` : ""}${Math.round(progressPercent)}%`;
   const playback = step === "frames" ? <FramePlayback frames={review.frames} frameIndices={navigationIndices} index={index} ready={Boolean(rawPreview)} disabled={disabled}
-    preloadable={effectiveFrameView === "calibrated" && !review.on_demand_calibration ? framePreparation?.frames : undefined} pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} onPlayingChange={setPlaybackActive} /> : null;
+    preloadable={review.frame_preparation ? framePreparation?.frames ?? {} : undefined} pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} onPlayingChange={setPlaybackActive} /> : null;
 
   return <section className="observation-review">
     {activity && createPortal(<div className="star-preparation" role="status" aria-live="polite">

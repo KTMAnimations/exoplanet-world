@@ -45,9 +45,9 @@ parser.add_argument("--output", type=Path, help="Keep synthetic validation artif
 args = parser.parse_args() if __name__ == "__main__" else parser.parse_args([])
 
 
-def fixture(destination):
+def fixture(destination, size=128):
     rng = np.random.default_rng(20261021)
-    yy, xx = np.mgrid[:128, :128]
+    yy, xx = np.mgrid[:size, :size]
     center = 2459550.24314946 + 1000 * 1.0914186657
     stars = [(42, 42, 16000), (90, 42, 14500), (42, 90, 13000), (90, 90, 8000),
              (65, 65, 6000), (20, 20, 3000), (110, 110, 3500), (20, 110, 4000), (110, 20, 4500)]
@@ -55,7 +55,7 @@ def fixture(destination):
     with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
         for index, timestamp in enumerate(np.linspace(center - .12, center + .12, 45)):
             depth = 1 - .124**2 * np.exp(-((timestamp - center) / .045)**8)
-            pixels = np.full((128, 128), 300.)
+            pixels = np.full((size, size), 300.)
             for star, (x, y, peak) in enumerate(stars):
                 pixels += peak * (depth if star == 0 else 1) * np.exp(-(
                     (xx-x-.2*np.sin(index/9))**2 + (yy-y-.2*np.cos(index/9))**2) / (2*1.5**2))
@@ -74,7 +74,7 @@ def fixture(destination):
             calibration_header["IMAGETYP"] = kind
             calibration_header["EXPTIME"] = exposure
             data = io.BytesIO()
-            fits.writeto(data, np.full((128, 128), value, dtype=np.float32), calibration_header)
+            fits.writeto(data, np.full((size, size), value, dtype=np.float32), calibration_header)
             archive.writestr(f"{folder}/raw.fits", data.getvalue())
     return float(CircularAperture((42.2, 41.8), r=4.3).do_photometry(first.astype(float))[0][0])
 
@@ -144,6 +144,8 @@ python.FS.filesystems.WORKERFS.reader={readAsArrayBuffer(){throw new DOMExceptio
                 self.send_response(200)
                 self.send_header("Content-Type", "text/javascript" if name.endswith(".js") else "application/wasm" if name.endswith(".wasm") else "application/octet-stream")
                 self.send_header("Content-Encoding", "br")
+                self.send_header("Content-Length", str(asset.stat().st_size))
+                self.send_header("Cache-Control", "public, max-age=31536000, immutable")
                 self.end_headers()
                 try:
                     self.wfile.write(asset.read_bytes())
@@ -582,13 +584,15 @@ async def tests(directory, handler, origin, expected):
         assert "frames" in review, (job_id, review, await page.locator("body").inner_text())
         assert len(review["frames"]) == 45 and review["on_demand_calibration"], review
         # Opening a review does not wait for all frame checks. The same checks
-        # proceed one frame per worker command, yielding to foreground actions.
+        # proceed independently of polling, yielding to foreground actions.
         preparation = review["frame_preparation"]
         assert preparation["completed"] < 45, preparation
-        for _ in range(45):
+        for _ in range(900):
             preparation = await page.evaluate("async ({id,revision})=>(await fetch('/api/jobs/'+id+'/review/preparation?revision='+revision)).json()", {"id": job_id, "revision": review["revision"]})
             if preparation["state"] == "succeeded":
                 break
+            assert preparation["state"] != "failed", preparation
+            await asyncio.sleep(.2)
         assert preparation["state"] == "succeeded", preparation
         assert preparation["frames"][review["frames"][0]["path"]]["calibration"]["applied"] == ["bias", "dark", "flat"]
         print("Review opens before optional checks; incremental preparation preserves native calibration and sequence screening: PASS", flush=True)

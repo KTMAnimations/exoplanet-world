@@ -37,7 +37,7 @@ test('frame preparation reconnects after exhausted network retries without reope
 
 const frame = (changes = {}) => ({path:"science.fits", name:"science.fits", width:120, height:100, observed_at:null, error:null, warning:null, ...changes});
 
-test('local preparation continues promptly, even in a hidden tab, while server preparation retains its polling interval', async () => {
+test('browser preparation progress updates in hidden tabs while server status retains its polling interval', async () => {
   const source = readFileSync(new URL('../src/components/observation-selection.tsx', import.meta.url), 'utf8');
   const start = source.indexOf('  useEffect(() => {\n    if (!preparationRevision)');
   const end = source.indexOf('\n\n  const aidReference', start);
@@ -56,7 +56,7 @@ test('local preparation continues promptly, even in a hidden tab, while server p
     assert.equal(delays.length, 1);
     const [timer, delay] = delays[0];
     assert.equal(timer, execution === 'browser' ? 'worker' : 'page');
-    assert.ok(execution === 'browser' ? delay < 100 : delay >= 1000);
+    assert.ok(execution === 'browser' ? delay <= 250 : delay >= 1000);
     next(); await new Promise(setImmediate);
     assert.equal(states.at(-1).state, 'succeeded');
     assert.equal(calls, 2); cleanup();

@@ -11,19 +11,31 @@ export function framePreloadIndices(index: number, count: number) {
     .filter(next => next !== index);
 }
 
+/** The complete sequence, with forward playback first and the current frame last. */
+export function allFramePreloadIndices(index: number, count: number) {
+  return Array.from({length: count}, (_, offset) => ((index + offset + 1) % count + count) % count);
+}
+
+export type FramePreviewStorage = {
+  get: (key: string) => Promise<FramePreview | undefined>;
+  put: (key: string, frame: FramePreview) => Promise<void>;
+  clear: () => Promise<void>;
+};
+
 export function framePreviewBytes(frame: FramePreview) {
   return frame.pixels.data.length * 2 + frame.width * frame.height * 8 + 1024;
 }
 
-/** Private, memory-only LRU. A page reload or leaving review releases the cache. */
+/** Bounded decoded-frame LRU, optionally backed by the review's private disk cache. */
 export class FramePreviewCache {
   private frames = new Map<string, { frame: FramePreview; bytes: number }>();
   private pending = new Map<string, { controller: AbortController; promise: Promise<FramePreview> }>();
   private bytes = 0;
   private generation = 0;
   private readonly budget: number;
+  private readonly storage?: FramePreviewStorage;
 
-  constructor(budget = 64 * 1024 * 1024) { this.budget = budget; }
+  constructor(budget = 64 * 1024 * 1024, storage?: FramePreviewStorage) { this.budget = budget; this.storage = storage; }
 
   get(key: string): FramePreview | undefined {
     const entry = this.frames.get(key);
@@ -54,7 +66,15 @@ export class FramePreviewCache {
     if (pending) return pending.promise;
     const generation = this.generation;
     const controller = new AbortController();
-    const request = { controller, promise: Promise.resolve().then(() => loader(controller.signal)).then((frame) => {
+    const resolveFrame = this.storage ? async () => {
+      const saved = await this.storage?.get(key);
+      controller.signal.throwIfAborted();
+      const frame = saved ?? await loader(controller.signal);
+      controller.signal.throwIfAborted();
+      if (!saved && generation === this.generation) await this.storage?.put(key, frame);
+      return frame;
+    } : () => loader(controller.signal);
+    const request = { controller, promise: Promise.resolve().then(resolveFrame).then((frame) => {
       if (!controller.signal.aborted && generation === this.generation) this.remember(key, frame);
       return frame;
     }).finally(() => { if (this.pending.get(key) === request) this.pending.delete(key); }) };
@@ -72,5 +92,6 @@ export class FramePreviewCache {
   clear() {
     this.retainRequests([]);
     this.frames.clear(); this.bytes = 0; this.generation++;
+    void this.storage?.clear().catch(() => {});
   }
 }

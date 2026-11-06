@@ -162,7 +162,7 @@ def install_transport(origin):
     astropy_data._try_url_open = lambda source_url, **_options: urlopen(source_url)
 
 
-def install_serial_runtime():
+def install_serial_runtime(*, frame_preparation_only=False):
     """Disable only native process/thread accelerators in this isolated worker."""
     from app import file_lock, storage
     import shutil
@@ -175,6 +175,11 @@ def install_serial_runtime():
         except NotImplementedError:
             shutil.copyfile(source, destination)
     os.link = link
+    file_lock.exclusive_file_lock = lambda _path: nullcontext()
+    # MEMFS has no OS free-disk statistic; JavaScript checks persistence.
+    storage.require_space = lambda *_args, **_kwargs: None
+    if frame_preparation_only:
+        return
     import sys
     from types import ModuleType
     # Keep geometry reuse when native process pools are unavailable. The
@@ -184,10 +189,6 @@ def install_serial_runtime():
     sys.modules[photometry.__name__] = photometry
     from app import exotic_process
     from app.exotic_alignment import accelerated_alignment
-    file_lock.exclusive_file_lock = lambda _path: nullcontext()
-    # MEMFS has no OS free-disk statistic. Input/expanded-size limits and a
-    # single active worker bound this runtime; browser persistence is checked JS-side.
-    storage.require_space = lambda *_args, **_kwargs: None
     # Keep bounded exact median windows in WASM too. Disabling the whole
     # adapter allocates ~800 MiB per 2048-square alignment fallback; only its
     # optional thread pool is incompatible with the shared serial runtime.
@@ -297,7 +298,7 @@ def install_phoenix_transport():
     ldtk.client.FTP = PhoenixHTTPS
 
 
-def initialize(origin=None):
+def initialize(origin=None, *, frame_preparation_only=False):
     import sys
     if sys.platform == 'emscripten':
         from browser_storage import install_pyodide_files
@@ -307,7 +308,15 @@ def initialize(origin=None):
     Path("/observations").mkdir(exist_ok=True)
     if origin:
         install_transport(origin)
-    install_serial_runtime()
-    install_phoenix_transport()
-    from app.science_protocol import configure
-    configure()
+    install_serial_runtime(frame_preparation_only=frame_preparation_only)
+    if not frame_preparation_only:
+        install_phoenix_transport()
+        from app.science_protocol import configure
+        configure()
+    else:
+        # This interpreter only calibrates pixels and screens backgrounds. It
+        # never converts exposure times or sky coordinates, so parsing the full
+        # Earth-orientation table here adds startup work with no consumer. The
+        # owning interpreter retains the pinned table for every scientific run.
+        from astropy.utils import iers
+        iers.conf.auto_download = False

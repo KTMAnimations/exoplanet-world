@@ -188,6 +188,12 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     '@/components/frame-review': child('FrameReviewList'), '@/components/frame-review-confirmation': child('FrameReviewConfirmation'),
     '@/components/finder-chart': child('FinderChart'), '@/components/finder-chart.module.css': { default: {} }, './observation-settings.module.css': { default: {} },
     '@/lib/fits-display': { pixelsForFrame: () => {} },
+    '@/lib/frame-preview-storage': { FramePreviewDiskStorage: class {
+      frames = new Map();
+      async get(key) { return this.frames.get(key); }
+      async put(key, frame) { this.frames.set(key, frame); }
+      async clear() { this.frames.clear(); }
+    } },
     '@/lib/execution-context': { ExecutionContext: { value:execution }, ObservationLoadingContext: { value: "" }, useObservationFetch: () => globals.fetch, useObservationActivity() {} },
     '@/components/activity-elapsed': child('ActivityElapsed'), '@/components/keep-running': child('KeepRunningAction'),
   };

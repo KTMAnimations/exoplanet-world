@@ -175,14 +175,35 @@ review and does not gate EXOTIC; known invalid frames and unreviewed warnings
 still require review. The reduction validates and calibrates its retained inputs
 independently of this preview cache.
 
+Browser frame review prepares independent frames in two interpreters when the
+device has at least four logical cores and four GiB of reported memory (or no
+memory estimate), at least twelve remaining frames contain at least 16 megapixels
+in total, and its
+calibration inputs fit within 128 MiB. One extra worker receives read-only
+calibration inputs and one original frame at a time. The owning worker alone
+commits results and screens the complete sequence in its original order. Failed
+extra workers fall back to the owner; short sequences never wait for unused
+worker startup. Foreground science and Stop cancel optional preparation.
+Calibrated-image checks, background measurements and previews reuse the same
+decoded pixels and analysis. The extra monochrome worker loads calibration
+dependencies without starting EXOTIC fitting or plotting libraries; Bayer images
+retain the full dependency set used by their green-channel conversion.
+
+The frame timeline preloads every retained, readable preview before advancing
+playback. A bounded memory cache is backed by session-scoped, losslessly
+compressed IndexedDB records, so long sequences do not repeatedly recalibrate
+or download evicted frames. Closing review clears that session's display cache;
+abandoned records expire after a day. Original images, saved results, full-pixel
+inspection and scientific reduction inputs remain separate.
+
 ## Implementation and validation
 
 The browser runs the upstream EXOTIC CLI and scientific functions. Photutils
 2.0.2, SEP 1.4.1 and UltraNest 3.6.5 are compiled to WebAssembly. Pyodide 0.26.4 supplies Python
 3.12.1, NumPy 1.26.4 and its scientific wheels. LDTk's NumPy bodies run without
 Numba acceleration. PHOENIX FTP transport uses the observatory's HTTPS mirror.
-Native thread/process accelerators are disabled; the worker owns a private serial
-filesystem. Immutable calibration masters use private symbolic cache aliases in
+Native thread/process accelerators are disabled; each interpreter owns a private
+serial filesystem. Immutable calibration masters use private symbolic cache aliases in
 place of native hard links. Unused pylightcurve catalogue initialization and Gaia startup notices
 are suppressed. The analytic transit model is preserved. Both runtimes use the same
 pinned UltraNest 3.6.5 sampler, EXOTIC 4.3.1 fitting code, 200,000-call budget and
