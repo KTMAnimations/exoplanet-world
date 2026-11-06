@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
 import { HomeSectionLink } from "@/components/home-section-link";
-import { FISCAL_SPONSOR_EIN, HCB_DONATION_URL, HCB_PROJECT_URL } from "@/lib/nonprofit";
+import { FISCAL_SPONSOR_EIN, HCB_DONATION_URL } from "@/lib/nonprofit";
 import styles from "@/app/home.module.css";
 
 export function PublicSiteShell({ children, home = false, activePage }: { children: ReactNode; home?: boolean; activePage?: "contact" | "guides" }) {
@@ -27,13 +27,12 @@ export function PublicSiteShell({ children, home = false, activePage }: { childr
         <HomeSectionLink section="mission">Our mission</HomeSectionLink>
         <HomeSectionLink section="get-involved">Get involved</HomeSectionLink>
         <a href={HCB_DONATION_URL}>Donate</a>
-        <a href={HCB_PROJECT_URL}>Public finances</a>
         <Link href="/observations">Research workspace</Link>
         <Link href="/gallery">Observation gallery</Link>
         <Link href="/guides">Research guides</Link>
         <Link href="/contact">Contact us</Link>
       </nav>
-      <p className={styles.fiscalNotice}>Exoplanet World is fiscally sponsored by The Hack Foundation (d.b.a. Hack Club), a 501(c)(3) nonprofit (EIN: {FISCAL_SPONSOR_EIN}), through <a href={HCB_PROJECT_URL}>HCB</a>.</p>
+      <p className={styles.fiscalNotice}>Exoplanet World is fiscally sponsored by The Hack Foundation (d.b.a. Hack Club), a 501(c)(3) nonprofit (EIN: {FISCAL_SPONSOR_EIN}), through HCB.</p>
       <p className={styles.copyright}>© 2026 Exoplanet World</p>
     </footer>
   </div>;

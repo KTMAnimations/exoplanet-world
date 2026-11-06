@@ -18,14 +18,14 @@ and AAVSO logos alongside Caltech and UC Santa Barbara wordmarks in a banner.
 
 Exoplanet World is fiscally sponsored through HCB by The Hack Foundation
 (d.b.a. Hack Club), a 501(c)(3) nonprofit (EIN: 81-2908499).
-The public donation checkout and transparent finances were verified on 5 November 2026:
+The public donation checkout was verified on 5 November 2026:
 
 - [Donate once or monthly](https://hcb.hackclub.com/donations/start/exoplanet-world).
-- [Public finances](https://hcb.hackclub.com/exoplanet-world).
 - Shareable donation URL: [exoplanet.world/donate](https://exoplanet.world/donate), which redirects to the HCB checkout.
 
-The homepage, public navigation, footer and contact page use the destinations in
-`src/lib/nonprofit.ts`. HCB handles payments and emails donation receipts;
+The homepage, public navigation, footer and contact page use the donation URL in
+`src/lib/nonprofit.ts`. The site does not link to the public finances page.
+HCB handles payments and emails donation receipts;
 the site does not collect payment details or require HCB credentials.
 Keep fiscal-sponsorship wording consistent with [HCB's brand guidelines](https://hcb.hackclub.com/branding);
 the sponsor's EIN is not a separate EIN for Exoplanet World.
