@@ -242,7 +242,7 @@ def pack(directory, commit, stopped=lambda: False):
     files, total = {}, 0
     for path in sorted(directory.rglob('*')):
         name = path.relative_to(directory).as_posix()
-        if not _safe(name) or name.endswith('.meta.json') or path.is_symlink() or not path.is_file():
+        if not _safe(name) or name == 'history-storage.json' or name.endswith('.meta.json') or path.is_symlink() or not path.is_file():
             continue
         info = path.stat()
         # A private archive must never duplicate storage already shared by hard links.

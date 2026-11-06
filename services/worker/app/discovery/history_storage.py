@@ -131,7 +131,8 @@ def compact(directory, commit, stopped=lambda: False):
     if (directory / '.remote-publication.json').exists() or compression._recent(directory):
         return None
     receipt_path = directory / RECEIPT
-    receipt = json.loads(receipt_path.read_text()) if receipt_path.exists() else {'schema': 1, 'removed': {}}
+    receipt = (json.loads(compression.stored_bytes(directory, RECEIPT))
+               if compression.stored_exists(directory, RECEIPT) else {'schema': 1, 'removed': {}})
     removed = dict(receipt['removed'])
     loose = {}
     for path in directory.rglob('*'):
@@ -154,7 +155,9 @@ def compact(directory, commit, stopped=lambda: False):
         if archive_identity:
             with compression._bundle(archive) as source:
                 manifest = compression._manifest(source)
-                discarded = {name for name in manifest if removable(name)}
+                # Older storage releases could bundle the journal. Recover it
+                # above, then keep its mutable replacement outside the archive.
+                discarded = {name for name in manifest if removable(name) or name == RECEIPT}
                 if discarded:
                     fd, name = tempfile.mkstemp(prefix='.history-', dir=directory)
                     os.close(fd)
@@ -177,7 +180,7 @@ def compact(directory, commit, stopped=lambda: False):
                                         output.close()
                             if digest.hexdigest() != record['sha256']:
                                 raise ValueError('History checksum mismatch; originals retained.')
-                            if name in discarded:
+                            if name in discarded and name != RECEIPT:
                                 removed[name] = {'sha256': record['sha256'], 'bytes': record['bytes']}
                         target.writestr(compression.MANIFEST, json.dumps({'version': 1, 'files': retained}, separators=(',', ':')))
                     with replacement.open('rb') as stream:

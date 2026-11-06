@@ -117,6 +117,33 @@ class HistoryStorageTests(unittest.TestCase):
         self.assertIn('curve-123.npz', receipt['removed'])
         self.assertTrue(compression.stored_exists(folder, 'investigation.json'))
 
+    def test_cold_storage_keeps_recovery_journal_loose(self):
+        _, folder = self.job()
+        storage.compact(folder, lambda publish: publish())
+        before = (folder/storage.RECEIPT).read_bytes()
+        compression.pack(folder, lambda publish: publish())
+        self.assertEqual((folder/storage.RECEIPT).read_bytes(), before)
+
+    def test_resume_recovers_a_legacy_bundled_journal_without_conflicting_copies(self):
+        _, folder = self.job()
+        compression.pack(folder, lambda publish: publish())
+        packed = folder/compression.ARCHIVE
+        receipt = {'schema': 1, 'state': 'compacting', 'removed': {'earlier.fits': {'sha256': 'f'*64, 'bytes': 42}}}
+        data = json.dumps(receipt).encode()
+        with zipfile.ZipFile(packed) as source:
+            manifest = compression._manifest(source)
+            members = {name: source.read(name) for name in manifest}
+        members[storage.RECEIPT] = data
+        manifest[storage.RECEIPT] = {'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
+        with zipfile.ZipFile(packed, 'w', compression=zipfile.ZIP_DEFLATED) as target:
+            for name, content in members.items():
+                target.writestr(name, content)
+            target.writestr(compression.MANIFEST, json.dumps({'version': 1, 'files': manifest}))
+        storage.compact(folder, lambda publish: publish())
+        self.assertIn('earlier.fits', json.loads((folder/storage.RECEIPT).read_text())['removed'])
+        compression.restore(folder)
+        self.assertTrue((folder/'investigation.json').exists())
+
     def test_corrupt_archive_aborts_before_deletion(self):
         _, folder = self.job()
         compression.pack(folder, lambda publish: publish())
