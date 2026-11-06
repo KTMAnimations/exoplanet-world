@@ -94,10 +94,7 @@ export default function Home() {
           </div>
           <div className={styles.supportBody}>
             <p>Donations support access to astronomy and exoplanet research for high-school students.</p>
-            <div className={styles.supportActions}>
-              <a className={styles.primaryLink} href={HCB_DONATION_URL}>Donate via HCB <ArrowUpRight size={18} aria-hidden="true" /></a>
-            </div>
-            <p className={styles.donationDetails}>Give once or monthly. HCB emails a receipt for your tax records.</p>
+            <a className={styles.primaryLink} href={HCB_DONATION_URL}>Donate <ArrowUpRight size={18} aria-hidden="true" /></a>
           </div>
         </section>
       </main>

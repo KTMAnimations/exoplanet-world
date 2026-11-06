@@ -30,7 +30,7 @@ export default function ContactPage() {
         <section className={styles.contactTopic} id="support" aria-labelledby="contact-support-heading">
           <h2 id="contact-support-heading">Donations and collaboration</h2>
           <p>Donate through HCB, or email us about equipment, institutional funding, or research collaboration.</p>
-          <a className={styles.textLink} href={HCB_DONATION_URL}>Donate via HCB <ArrowUpRight size={16} aria-hidden="true" /></a>
+          <a className={styles.textLink} href={HCB_DONATION_URL}>Donate <ArrowUpRight size={16} aria-hidden="true" /></a>
         </section>
       </div>
     </main>
