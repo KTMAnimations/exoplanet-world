@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { PublicSiteShell } from "@/components/public-site-shell";
 import { HomeSectionLink } from "@/components/home-section-link";
+import { HCB_DONATION_URL, HCB_PROJECT_URL } from "@/lib/nonprofit";
 import styles from "./home.module.css";
 
 export const metadata: Metadata = {
@@ -92,7 +93,12 @@ export default function Home() {
             <h2 id="support-heading">Support our work</h2>
           </div>
           <div className={styles.supportBody}>
-            <Link className={styles.primaryLink} href="/contact">Get in touch <ArrowRight size={18} aria-hidden="true" /></Link>
+            <p>Donations support access to astronomy and exoplanet research for high-school students.</p>
+            <div className={styles.supportActions}>
+              <a className={styles.primaryLink} href={HCB_DONATION_URL}>Donate via HCB <ArrowUpRight size={18} aria-hidden="true" /></a>
+              <a className={styles.textLink} href={HCB_PROJECT_URL}>View public finances <ArrowUpRight size={16} aria-hidden="true" /></a>
+            </div>
+            <p className={styles.donationDetails}>Give once or monthly. HCB emails a receipt for your tax records.</p>
           </div>
         </section>
       </main>

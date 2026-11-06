@@ -14,13 +14,21 @@ Exoplanet World connects students with NASA Exoplanet Watch data and prepares
 their research contributions for AAVSO. The homepage includes NASA/JPL/Caltech
 and AAVSO logos alongside Caltech and UC Santa Barbara wordmarks in a banner.
 
-## HCB application follow-up
+## HCB fiscal sponsorship
 
-As of **20 October 2026**, HCB fiscal sponsorship is **pending**, not approved.
-**Ask Jane in a few days (around 23 October 2026) whether Exoplanet World was accepted.**
-After acceptance, ask for the public project/donation URL and update the support link
-using [HCB's fiscal sponsorship wording](https://hcb.hackclub.com/branding).
-The application status and HCB information link are omitted from the public page.
+Exoplanet World is fiscally sponsored through HCB by The Hack Foundation
+(d.b.a. Hack Club), a 501(c)(3) nonprofit (EIN: 81-2908499).
+The public donation checkout and transparent finances were verified on 5 November 2026:
+
+- [Donate once or monthly](https://hcb.hackclub.com/donations/start/exoplanet-world).
+- [Public finances](https://hcb.hackclub.com/exoplanet-world).
+- Shareable donation URL: [exoplanet.world/donate](https://exoplanet.world/donate), which redirects to the HCB checkout.
+
+The homepage, public navigation, footer and contact page use the destinations in
+`src/lib/nonprofit.ts`. HCB handles payments and emails donation receipts;
+the site does not collect payment details or require HCB credentials.
+Keep fiscal-sponsorship wording consistent with [HCB's brand guidelines](https://hcb.hackclub.com/branding);
+the sponsor's EIN is not a separate EIN for Exoplanet World.
 
 ## What works
 

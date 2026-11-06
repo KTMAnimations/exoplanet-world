@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { ArrowUpRight } from "lucide-react";
 import { PublicSiteShell } from "@/components/public-site-shell";
 import { SUPPORT_EMAIL } from "@/lib/support";
+import { HCB_DONATION_URL } from "@/lib/nonprofit";
 import styles from "../home.module.css";
 
 export const metadata: Metadata = {
@@ -26,7 +27,11 @@ export default function ContactPage() {
           <a className={styles.textLink} href={`mailto:${SUPPORT_EMAIL}?subject=Schedule%20an%20Exoplanet%20World%20meeting`}>Schedule a meeting <ArrowUpRight size={16} aria-hidden="true" /></a>
         </section>
         <section className={styles.contactTopic} id="students" aria-labelledby="students-heading"><h2 id="students-heading">Help with a reduction</h2><p>Include the planet name and a link to your observation when you email us.</p></section>
-        <section className={styles.contactTopic} id="support" aria-labelledby="contact-support-heading"><h2 id="contact-support-heading">Support and collaboration</h2><p>Contact us about funding, equipment, or research collaboration.</p></section>
+        <section className={styles.contactTopic} id="support" aria-labelledby="contact-support-heading">
+          <h2 id="contact-support-heading">Donations and collaboration</h2>
+          <p>Donate through HCB, or email us about equipment, institutional funding, or research collaboration.</p>
+          <a className={styles.textLink} href={HCB_DONATION_URL}>Donate via HCB <ArrowUpRight size={16} aria-hidden="true" /></a>
+        </section>
       </div>
     </main>
   </PublicSiteShell>;

@@ -21,6 +21,7 @@
 .nav a, .workspaceLink { font-size: 13px; font-weight: 750; text-decoration: none; white-space: nowrap; }
 .nav a:hover { color: var(--home-green); text-decoration: underline; }
 .nav a[aria-current="page"] { color: var(--home-green); }
+.donateLink { display: inline-flex; align-items: center; gap: 5px; color: var(--home-green); }
 .workspaceLink { display: inline-flex; align-items: center; gap: 12px; padding: 11px 18px; color: white; background: var(--home-green); }
 .workspaceLink:hover { background: var(--green-dark); }
 .hero { position: relative; display: flex; align-items: center; min-height: 660px; padding: 74px 48px 84px; color: white; background: #101010; }
@@ -77,10 +78,15 @@
 .involvementRows p { max-width: 680px; margin: 0; color: var(--home-muted); font-size: 14px; }
 .involvementRows svg { width: 22px; height: 22px; margin-top: 6px; }
 .support { display: grid; grid-template-columns: 1fr 1fr; gap: 90px; align-items: start; padding: 60px max(48px, calc((100% - 1280px) / 2)); background: var(--white); border-block: 1px solid var(--line); }
+.supportBody { min-width: 0; }
+.supportBody > p { margin: 0; max-width: 560px; }
+.supportActions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; margin-block: 24px 16px; }
+.supportBody .donationDetails { font-size: 13px; }
 .footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 32px; padding: 24px 0; }
 .footer nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; font-size: 13px; }
 .footer nav a { display: flex; align-items: center; min-height: 40px; text-decoration: none; }
 .footer nav a:hover { text-decoration: underline; }
+.fiscalNotice { flex-basis: 100%; max-width: 850px; margin: 0; font-size: 12px; line-height: 1.8; }
 .copyright { margin: 0; font-size: 12px; white-space: nowrap; }
 .contactPage { width: min(1100px, calc(100% - 96px)); margin: 0 auto; padding: 72px 0 80px; }
 .contactPage h1 { margin: 0; font-size: 48px; font-weight: 800; letter-spacing: -.04em; line-height: 1.15; text-transform: uppercase; }
@@ -90,7 +96,7 @@
 .contactGrid h2 { margin: 0 0 12px; font-size: 22px; line-height: 1.4; }
 .contactGrid p { margin: 0; font-size: 15px; }
 .contactEmail { font-size: 22px; color: var(--green-dark); overflow-wrap: anywhere; }
-.contactMeeting .textLink { margin-top: 20px; }
+.contactMeeting .textLink, .contactTopic .textLink { margin-top: 20px; }
 .contactTopic h2 { font-size: 20px; }
 .contactPage + .footer { border-top: 1px solid var(--line); }
 
@@ -113,11 +119,16 @@
   .contactEmail { font-size: 20px; }
 }
 
-@media (max-width: 760px) {
-  .work, .involvement, .footer { width: calc(100% - 40px); }
+@media (max-width: 940px) {
   .header { align-items: flex-start; gap: 0; flex-wrap: wrap; padding-top: 21px; }
   .workspaceLink { padding: 8px 10px; gap: 6px; font-size: 11px; }
   .nav { order: 3; flex-wrap: wrap; justify-content: space-between; gap: 10px; width: 100%; padding: 20px 0 15px; }
+}
+
+@media (max-width: 760px) {
+  .work, .involvement, .footer { width: calc(100% - 40px); }
+  .nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 12px; }
+  .nav a { display: inline-flex; align-items: center; min-height: 32px; }
   .nav a { font-size: 12px; }
   .hero { min-height: 630px; padding: 48px 20px 70px; }
   .hero h1 { max-width: 560px; font-size: clamp(37px, 7.8vw, 54px); line-height: 1.13; letter-spacing: -.04em; }
