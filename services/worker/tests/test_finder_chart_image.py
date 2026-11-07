@@ -1,5 +1,6 @@
 """Drawn finder charts use synthetic survey images, never public downloads."""
 import io
+import math
 import os
 import tempfile
 import unittest
@@ -109,6 +110,33 @@ class FinderChartImageTests(unittest.TestCase):
         self.draw(sequence("unavailable"), {"skyview.gsfc.nasa.gov": survey(300)})
         self.assertEqual(len(self.requested), 2)
         self.assertEqual(list(self.cache.glob("*.png")), [])
+
+    def test_crowded_labels_avoid_each_other_the_crosshair_and_other_stars(self):
+        radius, width, height = 10.4, 900, 900
+        # A tight group like HAT-P-23's sequence around the target crosshair.
+        markers = [(450 + dx, 450 + dy, label) for dx, dy, label in (
+            (-40, 50, "127"), (-32, 52, "121"), (10, 55, "125"), (-60, 20, "126"), (-80, 10, "125"), (25, 25, "128"),
+            (60, 2, "132"), (-35, -30, "131"), (-33, -50, "121"), (20, -40, "130"), (35, -45, "128"), (445, 0, "142"))]
+        crosshair = [(458, 447, 488, 453), (412, 447, 442, 453), (447, 458, 453, 488), (447, 412, 453, 442)]
+        measure = lambda text: (6.5 * len(text), 11)  # noqa: E731
+        placed = finder_chart_image._label_positions(markers, crosshair, radius, width, height, measure)
+        self.assertEqual(sorted(label for *_, label in placed), sorted(label for *_, label in markers))
+        boxes = [(left, bottom, left + measure(label)[0], bottom + measure(label)[1]) for left, bottom, label in placed]
+
+        def overlaps(first, second):
+            return min(first[2], second[2]) > max(first[0], second[0]) and min(first[3], second[3]) > max(first[1], second[1])
+
+        def gap(box, x, y):
+            return math.dist((x, y), (min(max(x, box[0]), box[2]), min(max(y, box[1]), box[3])))
+        for index, (box, (*_, label)) in enumerate(zip(boxes, placed)):
+            self.assertFalse(any(overlaps(box, other) for other in boxes[index + 1:]))
+            self.assertFalse(any(overlaps(box, other) for other in crosshair))
+            self.assertTrue(all(gap(box, x, y) >= radius for x, y, _ in markers), label)
+            self.assertTrue(0 <= box[0] and box[2] <= width and 0 <= box[1] and box[3] <= height)
+            self.assertLessEqual(min(gap(box, x, y) for x, y, name in markers if name == label), radius + 12)
+        # Labels sit beside their own star: right of it when nothing is in the way.
+        lone = finder_chart_image._label_positions([(200, 200, "95")], [], radius, width, height, measure)
+        self.assertEqual(lone, [(200 + radius + 2, 200 - 5.5, "95")])
 
     def test_invalid_names_and_outages_are_reported_without_a_chart(self):
         for planet in ["WASP-12", "", "WASP/12 b", f"{'x' * 79} b"]:

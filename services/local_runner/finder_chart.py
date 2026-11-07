@@ -15,12 +15,17 @@ def finder_chart(planet, source=None):
     params = {"star": host, "scale": "D", "orientation": "CCD", "fov": "56.44", "maglimit": "15",
               "resolution": "150", "north": "down", "east": "left"}
     try:
-        if source in {"skyview", "aavso"}:
+        if source in {"skyview", "aavso", "nextfinder"}:
             identity = resolve_planet_coordinates(planet)
             if not identity:
                 raise ValueError
             if source == "aavso":
                 return RedirectResponse("https://apps.aavso.org/vsp/?" + urlencode({**params, "star": identity.get("host_name") or host}), status_code=303)
+            if source == "nextfinder":
+                ra, dec = f"{float(identity['ra']):.6f}", f"{float(identity['dec']):.6f}"
+                return RedirectResponse("https://arbiter.nextastro.org/toolkit/star-chart?" + urlencode({
+                    "target": identity.get("host_name") or host, "fov": "0.940667", "mag": "15",
+                    "ra": ra, "dec": dec, "target_ra": ra, "target_dec": dec}), status_code=303)
             return RedirectResponse("https://skyview.gsfc.nasa.gov/cgi-bin/images?" + urlencode({
                 "Survey": "DSS2 Red", "Position": f"{identity['ra']},{identity['dec']}", "Coordinates": "J2000",
                 "Size": "0.940667", "Pixels": "900", "Scaling": "Log", "Return": "GIF",

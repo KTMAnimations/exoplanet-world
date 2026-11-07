@@ -426,6 +426,30 @@ test("the SkyView fallback resolves the selected planet without contacting AAVSO
   assert.equal(requested[0].hostname, "exoplanetarchive.ipac.caltech.edu");
 });
 
+test("NextFinder links open the same field with verified coordinates instead of a guessed name", async () => {
+  const id = "3ac16b2d-5d61-4475-a507-bb07f62a1663";
+  const url = new URL(finderCharts.nextFinderOpenUrl(id, "HATP-32 b"), "https://example.test");
+  assert.equal(url.pathname, `/api/jobs/${id}/chart`);
+  assert.equal(url.searchParams.get("source"), "nextfinder");
+  const requested = [];
+  const route = chartRoute(async url => {
+    requested.push(new URL(url));
+    return Response.json([{pl_name:"HAT-P-32 b",hostname:"HAT-P-32",ra:31.0427614,dec:46.6878512}]);
+  });
+  const response = await route.get(url.searchParams.get("planet_name"), url.searchParams.get("source"));
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  const chart = new URL(response.headers.get("location"));
+  assert.equal(`${chart.origin}${chart.pathname}`, "https://arbiter.nextastro.org/toolkit/star-chart");
+  assert.deepEqual(Object.fromEntries(chart.searchParams), {
+    target: "HAT-P-32", fov: "0.940667", mag: "15", ra: "31.042761", dec: "46.687851", target_ra: "31.042761", target_dec: "46.687851",
+  });
+  assert.deepEqual(requested.map(url => url.hostname), ["exoplanetarchive.ipac.caltech.edu"]);
+  // Browser reviews have no server observation: link the host by name.
+  assert.deepEqual(Object.fromEntries(new URL(finderCharts.nextFinderUrl(" WASP-12 ")).searchParams), { target: "WASP-12", fov: "0.940667", mag: "15" });
+  assert.throws(() => finderCharts.nextFinderUrl("WASP-12", { ra: 400, dec: 0 }));
+});
+
 test("AAVSO Open links use verified canonical names without waiting for its chart API", async () => {
   const id = "3ac16b2d-5d61-4475-a507-bb07f62a1663";
   for (const [entered, canonical] of [["HATP-32 b", "HAT-P-32 b"], ["WASP12 b", "WASP-12 b"], ["TRES2 b", "TrES-2 b"]]) {

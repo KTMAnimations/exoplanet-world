@@ -5,7 +5,7 @@ import { ExecutionContext } from "@/lib/execution-context";
 import Image from "next/image";
 import { ArrowUpRight, LoaderCircle, RotateCcw } from "lucide-react";
 import { catalogHost } from "@/lib/reference-aids";
-import { FinderChartServiceError, finderChartBackupUrl, finderChartOpenUrl, finderChartPageUrl, mastFinderUrl, readFinderChartPayload, type FinderChart as Chart } from "@/lib/finder-chart";
+import { FinderChartServiceError, finderChartBackupUrl, finderChartOpenUrl, finderChartPageUrl, mastFinderUrl, nextFinderOpenUrl, nextFinderUrl, readFinderChartPayload, type FinderChart as Chart } from "@/lib/finder-chart";
 import { apiErrorMessage } from "@/lib/api-response";
 import styles from "./finder-chart.module.css";
 
@@ -71,6 +71,7 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
 
   const retry = () => { setChart(null); setLoadedImage(""); setError(""); setAtlasUrl(""); setMastUrl(""); setImageFailures(0); setImageVersion(""); setAttempt((value) => value + 1); };
   const url = host ? browser ? finderChartPageUrl(host) : finderChartOpenUrl(jobId, planetName) : "https://apps.aavso.org/vsp/";
+  const nextFinder = host ? browser ? nextFinderUrl(host) : nextFinderOpenUrl(jobId, planetName) : "";
   const imageSrc = chart ? chart.image_url + (imageVersion ? `${chart.image_url.includes("?") ? "&" : "?"}chart_retry=${imageVersion}` : "") : "";
   const imageLoaded = !!chart && loadedImage === imageSrc;
   return <>
@@ -87,10 +88,13 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
     </div> : <div className={styles.status} role="status">
       {!host ? <p>Confirm the planet name to load its finder chart.</p> : error ? <><p>{error}</p><button className="secondary-button" onClick={retry}><RotateCcw /> Retry chart</button></> : <><LoaderCircle className="spin" /><span>Loading finder chart</span></>}
     </div>}
-    {host && (!imageLoaded || !!error) && <div className={styles.backup}>
-      <a href={mastUrl || mastFinderUrl(host)} target="_blank" rel="noreferrer" className="text-button">Open MAST sky viewer <ArrowUpRight size={13} /></a>
-      <a href={atlasUrl || (browser ? "https://skyview.gsfc.nasa.gov/" : finderChartBackupUrl(jobId, planetName))} target="_blank" rel="noreferrer" className="text-button">Open NASA SkyView <ArrowUpRight size={13} /></a>
-    </div>}
     {chart && !error && imageLoaded && <p className={styles.caption}>DSS2 Red · AAVSO {chart.chart_id} · N ↓ · E ←</p>}
+    {host && <div className={styles.backup}>
+      {(!imageLoaded || !!error) && <>
+        <a href={mastUrl || mastFinderUrl(host)} target="_blank" rel="noreferrer" className="text-button">Open MAST sky viewer <ArrowUpRight size={13} /></a>
+        <a href={atlasUrl || (browser ? "https://skyview.gsfc.nasa.gov/" : finderChartBackupUrl(jobId, planetName))} target="_blank" rel="noreferrer" className="text-button">Open NASA SkyView <ArrowUpRight size={13} /></a>
+      </>}
+      <a href={nextFinder} target="_blank" rel="noreferrer" className="text-button">Open NextFinder <ArrowUpRight size={13} /></a>
+    </div>}
   </>;
 }

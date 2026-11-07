@@ -118,6 +118,18 @@ class LocalRunnerTests(unittest.TestCase):
             self.assertEqual(response.json()["error"], str(error))
         anonymous.close()
 
+    def test_nextfinder_link_opens_the_verified_field(self):
+        from urllib.parse import parse_qsl, urlsplit
+        from local_runner.finder_chart import finder_chart
+        identity = {"ra": 31.0427614, "dec": 46.6878512, "planet_name": "HAT-P-32 b", "host_name": "HAT-P-32"}
+        with patch("app.catalog_targets.resolve_planet_coordinates", return_value=identity):
+            response = finder_chart("HATP-32 b", "nextfinder")
+        self.assertEqual(response.status_code, 303)
+        location = urlsplit(response.headers["location"])
+        self.assertEqual(f"{location.scheme}://{location.netloc}{location.path}", "https://arbiter.nextastro.org/toolkit/star-chart")
+        self.assertEqual(dict(parse_qsl(location.query)), {"target": "HAT-P-32", "fov": "0.940667", "mag": "15",
+            "ra": "31.042761", "dec": "46.687851", "target_ra": "31.042761", "target_dec": "46.687851"})
+
     def test_loopback_session_origin_and_owner_boundaries(self):
         anonymous = TestClient(self.app, base_url="http://127.0.0.1:8765")
         self.assertEqual(anonymous.get("/api/local/account").status_code, 401)

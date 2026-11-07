@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import math
 import os
 import re
 import threading
@@ -19,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-VERSION = 1
+VERSION = 2
 # The AAVSO "D"-scale field and orientation used by the plate-solve guides.
 FIELD_ARCMIN = 56.44
 PIXELS = 900
@@ -28,6 +29,10 @@ CACHE_FILES = 400
 MAX_DOWNLOAD = 48 * 1024**2
 TARGET_COLOR = "#d62728"
 COMPARISON_COLOR = "#1f5fbf"
+MARKER_AREA = 100  # points squared
+LABEL_POINTS = 8.5
+# Label positions tried around each star, nearest first (display axes, y up).
+LABEL_DIRECTIONS = ((1, 0), (-1, 0), (0.7, 0.7), (0.7, -0.7), (-0.7, 0.7), (-0.7, -0.7), (0, 1), (0, -1))
 
 _guard = threading.Lock()
 _locks: dict[str, threading.Lock] = {}
@@ -140,6 +145,8 @@ def _plot(data, wcs, target, stars) -> bytes:
     from matplotlib import patheffects
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
+    from matplotlib.font_manager import FontProperties
+    from matplotlib.transforms import IdentityTransform
     from PIL import Image
 
     rows, columns = data.shape
@@ -156,31 +163,69 @@ def _plot(data, wcs, target, stars) -> bytes:
         coordinate.set_ticks_visible(False)
         coordinate.set_ticklabel_visible(False)
         coordinate.set_axislabel("")
-    outline = [patheffects.withStroke(linewidth=4, foreground="white")]
+    canvas = FigureCanvasAgg(figure)
+    outline = [patheffects.withStroke(linewidth=2.5, foreground="white")]
+    display = axes.transData.transform
+    obstacles = []
     # Comparison stars stay visible where they sit under the target crosshair.
     x, y = wcs.world_to_pixel(target)
     gap, arm = columns * 0.012, columns * 0.03
     for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-        axes.plot([x + dx * gap, x + dx * (gap + arm)], [y + dy * gap, y + dy * (gap + arm)],
-                  color=TARGET_COLOR, linewidth=2.4, solid_capstyle="butt", path_effects=outline, zorder=3)
+        ends = [(x + dx * gap, y + dy * gap), (x + dx * (gap + arm), y + dy * (gap + arm))]
+        axes.plot(*zip(*ends), color=TARGET_COLOR, linewidth=1.8, solid_capstyle="butt", path_effects=outline, zorder=3)
+        (x0, y0), (x1, y1) = display(ends)
+        obstacles.append((min(x0, x1) - 3, min(y0, y1) - 3, max(x0, x1) + 3, max(y0, y1) + 3))
+    markers = []
     for position, label in stars:
         x, y = wcs.world_to_pixel(position)
-        if not (0 <= x < columns and 0 <= y < rows):
-            continue
-        axes.scatter([x], [y], s=150, facecolors="none", edgecolors=COMPARISON_COLOR, linewidths=1.6,
-                     path_effects=outline, zorder=4)
-        if label:
-            axes.annotate(label, (x, y), xytext=(9, 0), textcoords="offset points", color=COMPARISON_COLOR,
-                          fontsize=11, fontweight="bold", va="center", path_effects=outline, zorder=5)
+        if 0 <= x < columns and 0 <= y < rows:
+            markers.append((*display((x, y)), label))
+    radius = math.sqrt(MARKER_AREA) / 2 * figure.dpi / 72
+    axes.scatter([display_x for display_x, _, _ in markers], [display_y for _, display_y, _ in markers],
+                 transform=IdentityTransform(), s=MARKER_AREA, facecolors="none", edgecolors=COMPARISON_COLOR,
+                 linewidths=1.2, path_effects=outline, zorder=4)
+    font = FontProperties(size=LABEL_POINTS)
+    for left, bottom, label in _label_positions(markers, obstacles, radius, figure.bbox.width, figure.bbox.height,
+                                                 lambda text: canvas.get_renderer().get_text_width_height_descent(text, font, ismath=False)[:2]):
+        axes.text(left, bottom, label, transform=IdentityTransform(), fontproperties=font, color=COMPARISON_COLOR,
+                  ha="left", va="bottom", path_effects=outline, zorder=5)
     add_scalebar(axes, 10 * u.arcmin, label="10'", corner="bottom right", color="black",
-                 fontproperties={"size": 11, "weight": "bold"}, size_vertical=1)
-    canvas = FigureCanvasAgg(figure)
+                 fontproperties={"size": LABEL_POINTS}, size_vertical=1)
     canvas.draw()
     # A small palette keeps the labelled chart lossless at a fraction of RGBA size.
     pixels = Image.fromarray(np.asarray(canvas.buffer_rgba())[..., :3])
     buffer = io.BytesIO()
     pixels.quantize(colors=128, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save(buffer, format="PNG", optimize=True)
     return buffer.getvalue()
+
+
+def _label_positions(markers, obstacles, radius, width, height, measure):
+    """Lower-left corners that keep each label beside its star and off other marks."""
+    def overlap(first, second):
+        return (max(0., min(first[2], second[2]) - max(first[0], second[0]))
+                * max(0., min(first[3], second[3]) - max(first[1], second[1])))
+
+    circles = [(x - radius - 1, y - radius - 1, x + radius + 1, y + radius + 1) for x, y, _ in markers]
+    placed, labels = [], []
+    # Stars in crowded groups choose first, while their surroundings are free.
+    crowding = [sum(math.hypot(x - other_x, y - other_y) < 80 for other_x, other_y, _ in markers) for x, y, _ in markers]
+    for index in sorted((index for index, marker in enumerate(markers) if marker[2]), key=lambda index: -crowding[index]):
+        x, y, label = markers[index]
+        text_width, text_height = measure(label)
+        others = [*obstacles, *labels, *(circle for other, circle in enumerate(circles) if other != index)]
+        best = None
+        for step, distance in enumerate((radius + 2, radius + 12)):
+            for rank, (dx, dy) in enumerate(LABEL_DIRECTIONS):
+                left = x + dx * distance - (text_width if dx < 0 else 0 if dx > 0 else text_width / 2)
+                bottom = y + dy * distance - (text_height if dy < 0 else 0 if dy > 0 else text_height / 2)
+                box = (left - 1.5, bottom - 1.5, left + text_width + 1.5, bottom + text_height + 1.5)
+                outside = text_height * (max(0, -box[0]) + max(0, box[2] - width)) + text_width * (max(0, -box[1]) + max(0, box[3] - height))
+                cost = sum(overlap(box, other) for other in others) + 10 * outside + rank + 40 * step
+                if best is None or cost < best[0]:
+                    best = (cost, left, bottom, box)
+        labels.append(best[3])
+        placed.append((best[1], best[2], label))
+    return placed
 
 
 def _store(path: Path, image: bytes) -> None:

@@ -47,6 +47,24 @@ export function finderChartOpenUrl(jobId: string, planetName: string): string {
   return `/api/jobs/${encodeURIComponent(jobId)}/chart?${new URLSearchParams({ planet_name: planetName, source: "aavso" })}`;
 }
 
+export function nextFinderOpenUrl(jobId: string, planetName: string): string {
+  return `/api/jobs/${encodeURIComponent(jobId)}/chart?${new URLSearchParams({ planet_name: planetName, source: "nextfinder" })}`;
+}
+
+// NextAstro's NextFinder draws Gaia charts with optional camera footprints. It
+// has north-up views only; open the same field and magnitude limit. Verified
+// coordinates skip its name lookup, which does not know every survey alias.
+export function nextFinderUrl(host: string, coordinates?: SkyCoordinates): string {
+  const params = new URLSearchParams({ target: host.trim(), fov: (56.44 / 60).toFixed(6), mag: "15" });
+  if (coordinates) {
+    coordinateString(coordinates.ra, true);
+    coordinateString(coordinates.dec);
+    const ra = coordinates.ra.toFixed(6), dec = coordinates.dec.toFixed(6);
+    for (const [key, value] of [["ra", ra], ["dec", dec], ["target_ra", ra], ["target_dec", dec]]) params.set(key, value);
+  }
+  return `https://arbiter.nextastro.org/toolkit/star-chart?${params}`;
+}
+
 export async function readFinderChartPayload(response: Response): Promise<FinderChart & { error?: string; code?: string }> {
   const unavailable = new FinderChartServiceError("aavso").message;
   const fallback = response.status === 401 ? "Sign in to load the finder chart."

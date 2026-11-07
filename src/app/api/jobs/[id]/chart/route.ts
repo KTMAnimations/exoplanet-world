@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { catalogHost } from "@/lib/reference-aids";
-import { fetchFinderChart, finderChartImageUrl, finderChartPageUrl, FinderChartServiceError, FinderChartTargetError, resolvePlanetCoordinates, skyViewFinderUrl, type FinderChartSequence } from "@/lib/finder-chart";
+import { fetchFinderChart, finderChartImageUrl, finderChartPageUrl, FinderChartServiceError, FinderChartTargetError, nextFinderUrl, resolvePlanetCoordinates, skyViewFinderUrl, type FinderChartSequence } from "@/lib/finder-chart";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,13 +24,13 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     // The backup must work even when the AAVSO response (including its backup
     // URL) was lost at a gateway, or the chart's image failed after a named lookup.
     const source = params.get("source");
-    if (source === "skyview" || source === "aavso") {
+    if (source === "skyview" || source === "aavso" || source === "nextfinder") {
       const coordinates = await resolvePlanetCoordinates(planet.trim(), fetch);
       // Use the verified canonical name even while VSP's API is unavailable.
       const canonicalHost = coordinates.host_name ?? catalogHost(coordinates.planet_name);
       if (!canonicalHost) throw new FinderChartTargetError("The catalog did not return a valid planet name.");
-      const location = source === "aavso"
-        ? finderChartPageUrl(canonicalHost)
+      const location = source === "aavso" ? finderChartPageUrl(canonicalHost)
+        : source === "nextfinder" ? nextFinderUrl(canonicalHost, coordinates)
         : skyViewFinderUrl(coordinates);
       return new Response(null, { status: 303, headers: {
         Location: location, "Cache-Control": "private, no-store",

@@ -1176,6 +1176,22 @@ function targetCheckHarness(fetch, { timeoutSignal } = {}) {
   return { component, effects, updates, timers, notifications, props, lib };
 }
 
+test('NextFinder stays linked beside the drawn chart while backups appear only until it loads', async () => {
+  const harness = finderHarness(async () => Response.json(finderPayload));
+  const link = (tree, text) => nodes(tree).find(node => node.type === 'a' && JSON.stringify(node.props.children).includes(text));
+  let tree = await harness.settle();
+  assert.equal(link(tree, 'Open NextFinder').props.href, '/api/jobs/job/chart?planet_name=WASP-52+b&source=nextfinder');
+  assert.equal(link(tree, 'Open NextFinder').props.target, '_blank');
+  assert.ok(link(tree, 'Open MAST sky viewer'));
+  tree = await harness.next();
+  nodes(tree).find(node => node.type === 'img').props.onLoad();
+  tree = await harness.settle();
+  assert.ok(link(tree, 'Open NextFinder'));
+  assert.equal(link(tree, 'Open MAST sky viewer'), undefined);
+  assert.equal(link(tree, 'Open NASA SkyView'), undefined);
+  harness.cleanup();
+});
+
 test('MAST backup is available while AAVSO loads and uses verified coordinates after an outage', async () => {
   const mast='https://mast.stsci.edu/portal/Mashup/Clients/Mast/Portal.html?searchQuery='+encodeURIComponent(JSON.stringify({service:'CAOMDB',inputText:'31 -46 r=1m'}));
   const h=finderHarness(async()=>Response.json({error:'Unavailable',mast_url:mast},{status:503}));
