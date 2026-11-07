@@ -512,6 +512,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: windowMocks.browserJobs ?? [], workspace: windowMocks.workspace ?? null, error: '', cancelOpening: windowMocks.cancelOpening ?? (async () => windowMocks.workspace ?? null), open: windowMocks.openBrowser ?? (async () => {}) }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
     '@/lib/gallery': { publicGraphs: () => [] },
     '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),
+    '@/lib/aavso-observations': compile('../src/lib/aavso-observations.ts', {}, { URLSearchParams }),
     '@/lib/reduction-execution': reductionExecution,
     '@/lib/browser-archive-limit': { checkBrowserArchive: windowMocks.checkBrowserArchive ?? (async () => 'fits') },
     '../../services/browser_runner/client': { stageBrowserUpload: windowMocks.stageBrowserUpload, releaseSubmittedOriginals: async () => {} },
@@ -792,7 +793,22 @@ test('settings shows the observer code and direct contact links without service 
   const emails = settings.filter(node => node.type === 'a' && node.props.href.startsWith('mailto:'));
   assert.equal(emails.length, 1);
   assert.equal(emails[0].props.href, 'mailto:royvaid@ucsb.edu');
-  assert.ok(settings.some(node => node.type === 'a' && node.props.href.includes('obscode=REAL')));
+  const submissions = settings.find(node => node.type?.name === 'AavsoSubmissionsLink');
+  assert.equal(submissions.props.observerCode, 'REAL');
+  const link = submissions.type(submissions.props);
+  assert.equal(link.type, 'a');
+  assert.match(link.props.href, /^https:\/\/apps\.aavso\.org\/exosite\/\?.*obscode=REAL/);
+  assert.equal(link.props.target, '_blank');
+});
+
+test('observations lead with the same AAVSO submissions link for connected observers', () => {
+  const d = dashboard({}, async () => {});
+  const page = user => d.nodes(d.exports.index({ loading: false, user, jobs: [], onNew: () => {}, onSignIn: () => {} }));
+  const header = page({ id: 'owner', observerCode: 'REAL' }).find(node => node.type === 'header');
+  const submissions = d.nodes(header.props.children).find(node => node.type?.name === 'AavsoSubmissionsLink');
+  assert.equal(submissions.props.observerCode, 'REAL');
+  assert.equal(page({ id: 'owner', observerCode: null }).some(node => node.type?.name === 'AavsoSubmissionsLink'), false);
+  assert.equal(page(null).some(node => node.type?.name === 'AavsoSubmissionsLink'), false);
 });
 
 

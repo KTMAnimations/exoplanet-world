@@ -62,6 +62,7 @@ import { AavsoVerification } from "@/components/aavso-verification";
 import { AavsoConnection } from "@/components/aavso-connection";
 import { ObservationSelection } from "@/components/observation-selection";
 import { AccountSubmittedObservations } from "@/components/account-submitted-observations";
+import { aavsoSearchUrl as aavsoSubmissionsUrl } from "@/lib/aavso-observations";
 import { SubmittedObservationHistory } from "@/components/submitted-observation-history";
 import { PublicArchiveBrowser } from "@/components/public-archive-browser";
 import { DeleteObservationOptions } from "@/components/delete-observation-options";
@@ -1035,7 +1036,7 @@ function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onNew, onS
   const visible = jobs.filter((job) => job.submission?.state !== "submitted")
     .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id));
   return <div className="product-page page-enter">
-    <header className="page-head"><h1>Observations</h1></header>
+    <header className="page-head"><h1>Observations</h1>{user?.observerCode && <AavsoSubmissionsLink observerCode={user.observerCode} />}</header>
     {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button></div>}
     {loading ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading observations</strong></section>
       : !user ? <section className="records-empty records-empty--message"><strong>Sign in with AAVSO to see your observations</strong><button className="secondary-button" onClick={onSignIn}>Sign in</button></section>
@@ -1245,10 +1246,11 @@ function ContributionCard({ contribution }: { contribution: PublicContribution }
   </article>;
 }
 
+function AavsoSubmissionsLink({ observerCode }: { observerCode: string }) {
+  return <a className="text-button aavso-submissions-link" href={aavsoSubmissionsUrl(observerCode)} target="_blank" rel="noreferrer">Your AAVSO submissions <ArrowUpRight size={14} /></a>;
+}
+
 function Settings({ user, onConnect, onSignIn, onSignOut }: { user: User | null; onConnect: () => void; onSignIn: () => void; onSignOut: () => void }) {
-  const submissionsUrl = user?.observerCode ? `https://apps.aavso.org/exosite/?${new URLSearchParams({
-    obscode: user.observerCode, in_notes: "", star_name: "", exoplanet_name: "", start_date: "", end_date: "", results_per_page: "", search: "true",
-  })}` : null;
   return <div className="product-page settings-page page-enter">
     <header className="page-head"><h1>Settings</h1></header>
     <div className="settings-layout">
@@ -1257,7 +1259,7 @@ function Settings({ user, onConnect, onSignIn, onSignOut }: { user: User | null;
           <header className="settings-section-heading"><UserRound /><h2 id="account-settings-heading">AAVSO account</h2></header>
           {user?.observerCode ? <dl className="settings-identity"><dt>Observer code</dt><dd>{user.observerCode}</dd></dl>
             : <p className="settings-note">{user ? "Connect your AAVSO observer code." : "Sign in with your AAVSO account."}</p>}
-          {submissionsUrl && <a className="text-button settings-submissions" href={submissionsUrl} target="_blank" rel="noreferrer">Your AAVSO submissions <ArrowUpRight size={14} /></a>}
+          {user?.observerCode && <AavsoSubmissionsLink observerCode={user.observerCode} />}
           <div className="settings-account-actions">
             {user && <button className="secondary-button" onClick={onConnect}>{user.observerCode ? "Manage connection" : "Connect AAVSO"}</button>}
             <button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button>

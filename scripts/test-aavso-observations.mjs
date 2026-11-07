@@ -101,3 +101,11 @@ test('a slow or briefly unavailable AAVSO list is retried once',async t=>{
   await assert.rejects(aavsoObservations('RVBA'));
   assert.equal(calls,1,'A changed page is not retried');
 });
+
+test('the submissions link searches only the observer\'s own AAVSO records', async () => {
+  const { aavsoSearchUrl } = await import('../src/lib/aavso-observations.ts');
+  const url = new URL(aavsoSearchUrl('KVAA'));
+  assert.equal(`${url.origin}${url.pathname}`, 'https://apps.aavso.org/exosite/');
+  assert.equal(url.searchParams.get('obscode'), 'KVAA');
+  assert.equal(url.searchParams.get('search'), 'true');
+});
