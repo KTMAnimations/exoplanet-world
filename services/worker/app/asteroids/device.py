@@ -16,6 +16,7 @@ from astropy.time import Time
 from PIL import Image
 from .archive import ArchiveError
 from . import fields, identification, known
+from .storage import storage_full
 from ..rubin.storage import atomic_json, read_json, digest, file_hash, now
 
 SOURCES = ('pixels.py','fields.py','known.py','linker.py')
@@ -153,7 +154,7 @@ def source(manager, path, identity, slot):
         if not flagged and (current.get('id') != identity or current.get('superseded')):
             raise ArchiveError('This field is no longer selected')
         if not flagged: manager.checkpoint(path)
-        elif sum(p.stat().st_size for p in path.rglob('*') if p.is_file())>2*1024**3 or shutil.disk_usage(manager.root).free<512*1024**2:
+        elif storage_full(path, manager.root):
             raise ArchiveError('Image retrieval paused at the storage limit; your flag is retained')
         target = work['target']; index = target['index']
         directory = path/target['track']/'nights'/f'{index:02d}' if target['kind']=='followup' else path/'fields'/f'{index:04d}' if target['kind']=='survey' else path

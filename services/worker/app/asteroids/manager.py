@@ -16,6 +16,7 @@ from .archive import ArchiveError, SOURCE_URL, field_query, normalize, query
 from .linker import associate
 from .images import IMAGE_VERSION, prepare_images
 from .steps import DISPLAY
+from .storage import storage_full
 from ..rubin.storage import atomic_json, digest, file_hash, now, read_json
 
 DATA = Path(__file__).parent / "data"
@@ -314,8 +315,7 @@ class AsteroidManager:
                 raise Cancelled()
             if read_json(path / "job.json")["state"] == "cancelled":
                 raise Cancelled()
-        size = sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
-        if size > 2 * 1024**3 or shutil.disk_usage(self.root).free < 512 * 1024**2:
+        if storage_full(path, self.root):
             raise ArchiveError("Image retrieval paused at the storage limit; existing evidence is retained")
 
     def _recheck_identities(self):

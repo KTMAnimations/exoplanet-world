@@ -5,9 +5,38 @@ import gzip
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import tempfile
 
 from .archive import ArchiveError
+
+SEARCH_BYTES = 2 * 1024**3
+FREE_BYTES = 512 * 1024**2
+
+
+def held_bytes(path):
+    """Disk space that only this search folder holds.
+
+    Archive files hard-linked with the shared cache or another search take no
+    extra space here, so each file counts once, and only when every link to it
+    is inside this folder.
+    """
+    files = {}
+    for item in Path(path).rglob('*'):
+        try:
+            if item.is_symlink() or not item.is_file():
+                continue
+            stat = item.stat()
+        except OSError:
+            continue
+        key = (stat.st_dev, stat.st_ino)
+        seen, size, links = files.get(key, (0, stat.st_size, stat.st_nlink))
+        files[key] = (seen + 1, size, links)
+    return sum(size for seen, size, links in files.values() if seen >= links)
+
+
+def storage_full(path, root):
+    return held_bytes(path) > SEARCH_BYTES or shutil.disk_usage(root).free < FREE_BYTES
 
 
 def resolve(path):
