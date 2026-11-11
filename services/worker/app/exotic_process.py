@@ -153,8 +153,8 @@ class ArchiveDownload:
         return selected.sort_values("pl_pubdate", ascending=False, na_position="first", kind="stable")[columns].copy()
 
 
-def download_query(client, query, dataframe):
-    download = getattr(client, "_archive_download", None) or ArchiveDownload()
+def download_query(client, query, dataframe, download=None):
+    download = download or getattr(client, "_archive_download", None) or ArchiveDownload()
     table = download.query(query)
     if table.empty and re.search(r"\band\s+pl_name\s*=", query.get("where", "")):
         raise NasaCatalogError("NASA recognizes the selected identity but has no transiting-planet parameter row for this reduction.")
@@ -319,8 +319,7 @@ def catalog_query(self, base_url, query, dataframe=True):
         saved = saved_catalog()
         if saved is None:
             raise NasaCatalogError(reason + " NASA's table download is also unavailable. Retry this observation later.") from error
-    self._archive_download = saved
-    return download_query(self, query, dataframe)
+    return download_query(self, query, dataframe, saved)
 
 
 def run_exotic():

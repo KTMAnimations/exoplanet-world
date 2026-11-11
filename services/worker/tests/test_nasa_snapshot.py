@@ -154,6 +154,11 @@ class ReductionFallbackTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in self.get.call_args_list].count(nasa_snapshot.SAVED_URL), 1)
         self.assertEqual(client._archive_download.retrieved_at, float(self.saved.headers["x-exoplanet-world-retrieved-at"]))
 
+    def test_unnamed_queries_without_a_client_also_read_the_saved_table(self):
+        names = {"select": "pl_name", "from": "ps", "where": "tran_flag = 1 and default_flag = 1",
+                 "order by": "pl_pubdate desc", "format": "csv"}
+        self.assertEqual(sorted(catalog_query(None, BASE, names).pl_name), ["TrES-5 b", "WASP-39 b"])
+
     def test_offline_identity_check_uses_an_exact_saved_name_only(self):
         self.identity.side_effect = OSError("HTTP Error 503: Service Unavailable")
         client = SimpleNamespace(planet="TRES-5 B")
