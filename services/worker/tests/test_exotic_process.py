@@ -41,6 +41,10 @@ class NasaCatalogTests(unittest.TestCase):
         download = patch("app.exotic_process.download_query", side_effect=ValueError("Download also unavailable"))
         self.download = download.start()
         self.addCleanup(download.stop)
+        # The saved-table fallback has its own tests in test_nasa_snapshot.py.
+        saved = patch("app.exotic_process.saved_catalog", return_value=None)
+        saved.start()
+        self.addCleanup(saved.stop)
 
     def test_named_queries_use_verified_aliases_and_quote_apostrophes(self):
         from types import SimpleNamespace
@@ -254,6 +258,9 @@ class ArchiveDownloadTests(unittest.TestCase):
         read = patch("app.exotic_process.archive_text", side_effect=[PAGE, METADATA, EXPORT])
         self.read = read.start()
         self.addCleanup(read.stop)
+        saved = patch("app.exotic_process.saved_catalog", return_value=None)
+        saved.start()
+        self.addCleanup(saved.stop)
 
     def test_filters_and_publication_order_preserve_original_numeric_values(self):
         download = ArchiveDownload()

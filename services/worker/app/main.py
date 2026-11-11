@@ -12,7 +12,7 @@ import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Event, Lock
+from threading import Event, Lock, Thread
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -90,7 +90,12 @@ async def lifespan(_app):
                 logging.getLogger(__name__).exception("Storage maintenance failed")
             await asyncio.sleep(300)
     startup = None
+    catalog_stopping = Event()
     if os.environ.get('EXOPLANET_WORLD_LOCAL_HELPER') != '1':
+        from . import nasa_snapshot
+        # Reductions fall back to this copy only while NASA is offline.
+        Thread(target=nasa_snapshot.maintain, args=(nasa_snapshot.folder(store.path.parent), catalog_stopping),
+               name="nasa-catalog-copy", daemon=True).start()
         startup = asyncio.create_task(start_discovery())
         await asyncio.to_thread(rubin.start)
         await asyncio.to_thread(asteroids.start)
@@ -102,6 +107,7 @@ async def lifespan(_app):
         yield
     finally:
         stopping.set()
+        catalog_stopping.set()
         liverpool_recent.close()
         if startup is not None:
             # Do not cancel a live to_thread scan and race stop() against it.
@@ -991,6 +997,17 @@ def finder_chart(_: Auth, planet_name: str):
     except FinderChartUnavailable as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
     return Response(image, media_type="image/png")
+
+
+@app.get("/nasa-ps")
+def saved_nasa_catalog(_: Auth):
+    from . import nasa_snapshot
+    saved = nasa_snapshot.saved(nasa_snapshot.folder(store.path.parent))
+    if saved is None:
+        raise HTTPException(status_code=404, detail="No saved NASA catalog is available.")
+    path, metadata = saved
+    return FileResponse(path, media_type="text/csv", headers={
+        "X-Exoplanet-World-Retrieved-At": repr(metadata["retrieved_at"]), "X-Exoplanet-World-Sha256": metadata["sha256"]})
 
 
 @app.get("/lco")

@@ -141,9 +141,12 @@ def cached_catalog_scrape(original, catalog_error, saved_identity):
             try:
                 rows = read_json(path)
                 if valid_rows(rows, saved_identity(self.planet)):
+                    # A saved NASA table keeps its own retrieval time, so a retry
+                    # asks NASA again instead of treating old rows as fresh.
+                    retrieved = getattr(getattr(self, "_archive_download", None), "retrieved_at", None) or time.time()
                     atomic_json(root / "nasa-parameters.json", {
                         "version": 1, "source": SOURCE, "selection": SELECTION,
-                        "retrieved_at": time.time(), "rows": rows})
+                        "retrieved_at": retrieved, "rows": rows})
             except (OSError, ValueError, TypeError, KeyError):
                 pass  # Optional cache storage cannot fail a successful lookup.
         return result

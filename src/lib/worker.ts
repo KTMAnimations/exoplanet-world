@@ -189,6 +189,15 @@ export async function finderChartImage(planetName: string): Promise<Uint8Array<A
   throw new Response(payload.detail ?? "Finder chart unavailable. Try again.", { status: response.status === 422 ? 422 : 502 });
 }
 
+// NASA's saved PS table, read by browser reductions only while NASA is offline.
+export async function savedNasaCatalog(): Promise<Response> {
+  const response = await workerFetch("/nasa-ps", { headers: headers(), cache: "no-store" }, 1, 60_000);
+  const retrieved = response.headers.get("x-exoplanet-world-retrieved-at"), checksum = response.headers.get("x-exoplanet-world-sha256");
+  if (response.ok && retrieved && checksum) return response;
+  await response.body?.cancel();
+  throw new Response("No saved NASA catalog is available.", { status: response.status === 404 ? 404 : 502 });
+}
+
 export async function browseLco(search: import("@/lib/lco").LcoQuery) {
   const response = await workerFetch(`/lco?${new URLSearchParams(search)}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
   const payload = await workerPayload(response, "Could not load the worker response");

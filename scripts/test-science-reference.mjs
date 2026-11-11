@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { downloadReference } from "../services/worker/app/exotic_reference.mjs";
-import { mkdtempSync, symlinkSync, rmSync } from "node:fs";
+import { downloadReference, SAVED_NASA_URL } from "../services/worker/app/exotic_reference.mjs";
+import { mkdtempSync, symlinkSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,5 +80,29 @@ test("the reference CLI executes through a symlinked release path", () => {
     assert.match(result.stderr, /Invalid public reference request/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the server reads NASA's saved table from the worker's disk, never the network", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "saved-nasa-"));
+  const previous = process.env.EXOPLANET_WORLD_WORK_ROOT;
+  process.env.EXOPLANET_WORLD_WORK_ROOT = root;
+  try {
+    const fetchImpl = async () => assert.fail("The saved table was requested from the network");
+    assert.equal((await downloadReference({ url: SAVED_NASA_URL, method: "GET" }, { fetchImpl })).status, 404);
+    const csv = "pl_name,tran_flag\nTrES-5 b,1\n", sha256 = createHash("sha256").update(csv).digest("hex");
+    mkdirSync(path.join(root, "nasa-ps"));
+    writeFileSync(path.join(root, "nasa-ps", `ps-${sha256.slice(0, 16)}.csv`), csv);
+    writeFileSync(path.join(root, "nasa-ps", "ps.json"), JSON.stringify({ sha256, file: `ps-${sha256.slice(0, 16)}.csv`, retrieved_at: 1762900000.5 }));
+    const saved = await downloadReference({ url: SAVED_NASA_URL, method: "GET" }, { fetchImpl });
+    assert.equal(saved.status, 200);
+    assert.equal(Buffer.from(saved.data, "base64").toString(), csv);
+    assert.equal(saved.headers["x-exoplanet-world-sha256"], sha256);
+    assert.equal(saved.headers["x-exoplanet-world-retrieved-at"], "1762900000.5");
+    writeFileSync(path.join(root, "nasa-ps", "ps.json"), JSON.stringify({ sha256, file: "../../etc/passwd", retrieved_at: 1 }));
+    assert.equal((await downloadReference({ url: SAVED_NASA_URL, method: "GET" }, { fetchImpl })).status, 404);
+  } finally {
+    if (previous === undefined) delete process.env.EXOPLANET_WORLD_WORK_ROOT; else process.env.EXOPLANET_WORLD_WORK_ROOT = previous;
+    rmSync(root, { recursive: true, force: true });
   }
 });

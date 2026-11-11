@@ -18,7 +18,10 @@ from io import StringIO
 from contextlib import contextmanager
 from functools import wraps
 import builtins
+from datetime import datetime, timezone
+import hashlib
 import json
+import math
 import logging
 import os
 from pathlib import Path
@@ -35,6 +38,7 @@ import numpy as np
 
 try:
     from .catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
+    from .nasa_snapshot import MAX_AGE_SECONDS as SAVED_CATALOG_AGE, SAVED_URL, valid_table
     from .lco_inputs import native_lco_inputs
     from .exotic_centroids import NonFiniteReferenceStar, guarded_centroid, initial_target_measurement, target_measurement_available
     from .exotic_catalog_cache import cached_catalog_scrape
@@ -48,6 +52,7 @@ try:
     from .quick_look import quick_look
 except ImportError:  # The production runner invokes this file as a child script.
     from catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
+    from nasa_snapshot import MAX_AGE_SECONDS as SAVED_CATALOG_AGE, SAVED_URL, valid_table
     from lco_inputs import native_lco_inputs
     from exotic_centroids import NonFiniteReferenceStar, guarded_centroid, initial_target_measurement, target_measurement_available
     from exotic_catalog_cache import cached_catalog_scrape
@@ -158,6 +163,54 @@ def download_query(client, query, dataframe):
     return table if dataframe else table.to_csv(index=False)
 
 
+_saved_catalog = []
+
+
+def saved_catalog():
+    """NASA's PS table as saved by Exoplanet World, used only while NASA is unavailable.
+
+    The server host reads the worker's copy from disk; a browser reduction
+    fetches the same file from its own site. Returns an ArchiveDownload whose
+    table holds the saved rows, so EXOTIC's queries keep NASA's exact filters.
+    """
+    if _saved_catalog:
+        return _saved_catalog[0]
+    try:
+        response = requests.get(SAVED_URL, timeout=(5, 60))
+        response.raise_for_status()
+        retrieved = float(response.headers["x-exoplanet-world-retrieved-at"])
+        if (not math.isfinite(retrieved) or not 0 <= time.time() - retrieved <= SAVED_CATALOG_AGE
+                or hashlib.sha256(response.content).hexdigest() != response.headers["x-exoplanet-world-sha256"]):
+            return None
+        table = pandas.read_csv(StringIO(response.content.decode("utf-8-sig")))
+        if not valid_table(table):
+            return None
+    except (requests.RequestException, KeyError, ValueError, UnicodeError,
+            pandas.errors.ParserError, pandas.errors.EmptyDataError):
+        return None
+    download = ArchiveDownload()
+    download.table, download.retrieved_at = table, retrieved
+    date = datetime.fromtimestamp(retrieved, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    print(f"NASA is unavailable. Using NASA's Planetary Systems table (PS; DOI 10.26133/NEA12) as saved by Exoplanet World on {date}.", flush=True)
+    _saved_catalog.append(download)
+    return download
+
+
+def saved_catalog_identity(name):
+    """A unique exact NASA planet name from the saved table, without aliases."""
+    download = saved_catalog()
+    if download is None:
+        return None
+    key = planet_catalog_key(name)
+    rows = download.table.loc[[planet_catalog_key(value) == key for value in download.table.pl_name], ["pl_name", "hostname"]]
+    names = set(rows.pl_name)
+    if len(names) != 1:
+        return None
+    hosts = {host for host in rows.hostname if isinstance(host, str) and host.strip()}
+    planet = names.pop()
+    return {"planet_name": planet, **({"host_name": hosts.pop()} if len(hosts) == 1 else {})}
+
+
 def saved_planet_identity(name):
     """Reuse this job's verified NASA name, never its scientific parameters."""
     root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))
@@ -188,7 +241,10 @@ def catalog_query(self, base_url, query, dataframe=True):
             try:
                 identity = saved_planet_identity(original) or resolve_planet_coordinates(original)
             except (OSError, ValueError, TypeError, KeyError) as error:
-                raise NasaCatalogError("The selected planet's catalog identity could not be verified. Retry the lookup before reducing.") from error
+                # Only an unreachable NASA falls back; a conflicting answer never does.
+                identity = saved_catalog_identity(original) if isinstance(error, (OSError, json.JSONDecodeError)) else None
+                if not identity:
+                    raise NasaCatalogError("The selected planet's catalog identity could not be verified. Retry the lookup before reducing.") from error
             if not identity:
                 raise NasaCatalogError("No unique catalog planet matches the selected name. Confirm its full designation.")
             if root := os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT")):
@@ -260,7 +316,11 @@ def catalog_query(self, base_url, query, dataframe=True):
     try:
         return download_query(self, query, dataframe)
     except (requests.RequestException, ValueError, KeyError, TypeError) as error:
-        raise NasaCatalogError(reason + " NASA's table download is also unavailable. Retry this observation later.") from error
+        saved = saved_catalog()
+        if saved is None:
+            raise NasaCatalogError(reason + " NASA's table download is also unavailable. Retry this observation later.") from error
+    self._archive_download = saved
+    return download_query(self, query, dataframe)
 
 
 def run_exotic():

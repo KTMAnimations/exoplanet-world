@@ -76,6 +76,7 @@ def install_transport(origin):
     import requests
     import urllib.request
     import js
+    from app.nasa_snapshot import SAVED_URL
 
     def request(_session, method, url, **options):
         if not isinstance(url, str) or not url.startswith(("http://", "https://")):
@@ -84,7 +85,8 @@ def install_transport(origin):
         if params:
             url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
         method = method.upper()
-        address = origin + "/api/browser/catalog?" + urllib.parse.urlencode({"url": url})
+        # NASA's saved table is served by this site itself, never relayed.
+        address = origin + "/api/nasa-ps" if url == SAVED_URL else origin + "/api/browser/catalog?" + urllib.parse.urlencode({"url": url})
         data = options.get("data")
         if isinstance(data, dict):
             data = urllib.parse.urlencode(data)
