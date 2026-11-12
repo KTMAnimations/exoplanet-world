@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import requests
 from astropy.io import fits
+from astropy.time import Time
 
 from app.executions import ReductionCancelled
 from app.microobservatory import Archive, DIRECTORY, FILE_ROOT, MANIFEST, Image, group_runs, import_archive, parse_directory, read_response, safe_file
@@ -178,6 +179,40 @@ class ImportTests(unittest.TestCase):
         import_archive(self.root, lambda *_: None, Event())
         with zipfile.ZipFile(self.root/"microobservatory.zip") as bundle:
             self.assertEqual(bundle.read("science/WASP-52261101060016.FITS"), fits_data(science))
+
+    def test_adjacent_filename_second_keeps_the_original_fractional_fits_timestamp(self):
+        # Real WASP-10 exposure: the name ended 261112050315, while UT-OBS
+        # was 2026-11-12T05:03:16.001-0000. The old 1 s check missed by 1 ms.
+        science = image("WASP-10261112050315", "2026-11-12T05:03:15+00:00", target="WASP-10")
+        with fits.open(io.BytesIO(fits_data(science))) as hdus:
+            hdus[0].header["UT-OBS"] = "2026-11-12T05:03:16.001-0000"
+            hdus[0].header["DATE-OBS"] = "2026-11-11T22:03:16.001-0700"
+            output = io.BytesIO()
+            hdus.writeto(output)
+            original = output.getvalue()
+        (self.root / MANIFEST).write_text(json.dumps(group_runs([science, self.dark])[0]))
+        self.session.get.side_effect = lambda url, **kwargs: response(original if url == science.url else fits_data(self.dark))
+        import_archive(self.root, lambda *_: None, Event())
+        with zipfile.ZipFile(self.root / "microobservatory.zip") as bundle:
+            saved = bundle.read("science/WASP-10261112050315.FITS")
+            self.assertEqual(saved, original)
+            self.assertEqual(fits.getheader(io.BytesIO(saved))["UT-OBS"], "2026-11-12T05:03:16.001-0000")
+            provenance = json.loads(bundle.read("microobservatory-provenance.json"))
+            self.assertEqual(provenance["files"][0]["sha256"], hashlib.sha256(original).hexdigest())
+            from app.inspector import prepare_observation
+            metadata = prepare_observation(archive=self.root/"microobservatory.zip", dataset=self.root/"dataset", output=self.root/"output", observer_code="TEST", build_initialization=False)
+            self.assertEqual(metadata.frame_count, 1)
+            review = json.loads((self.root / "observation-review.json").read_text())
+            self.assertAlmostEqual(review["frames"][0]["jd"], Time("2026-11-12T05:03:46.001", scale="utc").jd, places=9)
+
+    def test_larger_timestamp_mismatches_still_reject_the_entire_import(self):
+        for offset in ["2026-10-18T06:00:02.001+00:00", "2026-10-18T05:59:57.999+00:00", "2026-10-18T07:00:00+00:00"]:
+            with self.subTest(timestamp=offset):
+                self.session.get.side_effect = lambda url, **kwargs: response(fits_data(replace(self.science, observed_at=offset)))
+                with self.assertRaisesRegex(ValueError, "WASP-52-one.FITS.*two seconds"):
+                    import_archive(self.root, lambda *_: None, Event())
+                self.assertFalse((self.root / "microobservatory.zip").exists())
+                self.assertFalse((self.root / ".microobservatory-downloading").exists())
 
     def test_failed_file_does_not_publish_partial_zip_and_retry_keeps_the_snapshot(self):
         self.session.get.side_effect = requests.Timeout("offline")

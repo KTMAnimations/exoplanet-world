@@ -28,6 +28,10 @@ FILE_ROOT = "https://mo-www.cfa.harvard.edu/ImageDirectory/"
 MANIFEST = "microobservatory-source.json"
 MAX_FILE = 32 * 1024**2
 MAX_DIRECTORY = 16 * 1024**2
+# File names have whole-second precision and can be assigned just before the
+# exposure header. Allow the adjacent second, including its fractional part.
+# Scientific timing still comes from the unchanged original FITS header.
+MAX_TIMESTAMP_SKEW = 2.0
 
 
 def safe_file(url: str) -> bool:
@@ -263,8 +267,8 @@ def import_archive(root: Path, progress, cancelled: Event) -> None:
                     timestamp = datetime.fromisoformat(str(header.get("UT-OBS", header.get("DATE-OBS", ""))).replace("Z", "+00:00"))
                     if timestamp.tzinfo is None:
                         timestamp = timestamp.replace(tzinfo=timezone.utc)
-                    if abs((timestamp - datetime.fromisoformat(image["observed_at"])).total_seconds()) > 1:
-                        raise ValueError("A downloaded FITS timestamp does not match the selected observation.")
+                    if abs((timestamp - datetime.fromisoformat(image["observed_at"])).total_seconds()) > MAX_TIMESTAMP_SKEW:
+                        raise ValueError(f"The FITS timestamp in {url.rsplit('/', 1)[-1]} differs from the selected observation by more than two seconds.")
                     expected_target = image["dark"] or str(header.get("OBJECT", "")).strip() == image["target"]
                     if (not expected_target or image["dark"] != str(header.get("OBJECT", "")).lower().startswith("dark-")
                             or str(header.get("TELESCOP", "")).strip() != image["telescope"]
