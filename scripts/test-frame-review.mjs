@@ -774,3 +774,32 @@ test("MAST finder links encode host names and prefer verified coordinates", () =
   assert.equal(JSON.parse(position.searchParams.get('searchQuery')).inputText,'31.0427614 -46.6878512 r=1m');
   assert.throws(()=>finderCharts.mastFinderUrl('WASP-52',{ra:NaN,dec:0}),/invalid sky coordinates/);
 });
+
+test('starting EXOTIC asks for confirmation when no predicted mid-transit falls in the kept frames', async () => {
+  const { exoticMidpoint } = await import('../src/lib/transit-window.ts');
+  const { planetCatalogKey } = await import('../src/lib/finder-chart.ts');
+  const source = readFileSync(new URL('../src/components/observation-selection.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  // EXOTIC fits a transit near its linear-ephemeris prediction.');
+  const end = source.indexOf('\n', source.indexOf('  const transitWarningUnaccepted ='));
+  assert.ok(start >= 0 && end > start);
+  const code = ts.transpileModule(source.slice(start, end) + '\nglobalThis.result = { transitWarning, transitWarningKey, transitWarningUnaccepted };',
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const timedFrames = Array.from({ length: 90 }, (_, i) => ({ path: `science/${i}.fits`, time: new Date(Date.parse('2025-08-12T03:00:55.737Z') + i * 50000).toISOString() }));
+  const run = changes => {
+    const context = { useMemo: callback => callback(), exoticMidpoint, planetCatalogKey, timedFrames, excluded: [], planetName: 'Kepler-47 b',
+      settings: { planet_name: 'Kepler-47 b' }, acceptedTransitWarning: null, Number, Object, JSON,
+      siblingTiming: { planet: 'Kepler-47 b', match: { ephemerides: { 'Kepler-47 b': { period: 49.4643, tranmid: 2454968.6427 } } } }, ...changes };
+    vm.runInNewContext(code, context);
+    return context.result;
+  };
+  const warned = run({});
+  assert.match(warned.transitWarning, /^No predicted mid-transit of Kepler-47 b falls in these frames; the nearest is about 4\.7 days after them\./);
+  assert.equal(warned.transitWarningUnaccepted, true);
+  assert.equal(run({ acceptedTransitWarning: warned.transitWarningKey }).transitWarningUnaccepted, false);
+  // The planet's own fit parameters replace NASA's, as they do for EXOTIC.
+  const inside = run({ settings: { planet_name: 'Kepler-47 b', planetary_parameters: { 'Orbital Period (days)': 49.4643, 'Published Mid-Transit Time (BJD-UTC)': 2460899.65 } } });
+  assert.equal(inside.transitWarning, ''); assert.equal(inside.transitWarningUnaccepted, false);
+  // No catalogue answer (or another planet's) is no evidence, so nothing blocks the run.
+  assert.equal(run({ siblingTiming: null }).transitWarning, '');
+  assert.equal(run({ siblingTiming: { planet: 'Kepler-47 c', match: { ephemerides: {} } } }).transitWarning, '');
+});

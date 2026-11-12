@@ -13,7 +13,7 @@ import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from
 import type { JobRecord } from "@/lib/jobs";
 import type { FramePreparation, ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
 import type { FramePreview } from "@/lib/frames";
-import { siblingSummary, siblingTransits, siblingWarning, type TransitWindowMatch } from "@/lib/transit-window";
+import { exoticMidpoint, siblingSummary, siblingTransits, siblingWarning, type TransitWindowMatch } from "@/lib/transit-window";
 import { mayPrefillPlanet, recommendPlanet, restoredPlanetChoice, type PlanetChoice, type PlanetRecommendation } from "@/lib/planet-recommendation";
 import type { PlanetIdentity } from "@/lib/planet-identity";
 import { planetCatalogKey } from "@/lib/finder-chart";
@@ -109,6 +109,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [confirmed, setConfirmed] = useState(false);
   const [targetCheck, setTargetCheck] = useState<{ notice: TargetCheckNotice; warning: TargetCheckNotice | null } | null>(null);
   const [acceptedTargetWarning, setAcceptedTargetWarning] = useState<string | null>(null);
+  const [acceptedTransitWarning, setAcceptedTransitWarning] = useState<string | null>(null);
   const receiveTargetCheck = useCallback((notice: TargetCheckNotice) => {
     setTargetCheck(previous => ({ notice, warning: ["warning", "error"].includes(notice.state) ? notice
       : notice.state === "checking" && previous?.notice.identity === notice.identity ? previous.warning : null }));
@@ -229,6 +230,21 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const siblings = useMemo(() => siblingTiming && siblingTiming.revision === reviewRevision && planetCatalogKey(siblingTiming.planet) === planetCatalogKey(planetName)
     ? siblingTransits(siblingTiming.match, siblingTiming.planet, timedFrames) : null, [siblingTiming, reviewRevision, planetName, timedFrames]);
   const transitWarnings = useMemo(() => Object.fromEntries(Object.entries(siblings?.frames ?? {}).map(([path, name]) => [path, siblingWarning(name)])), [siblings]);
+  // EXOTIC fits a transit near its linear-ephemeris prediction. Warn before a
+  // run when no predicted midpoint falls within the frames EXOTIC will use.
+  const ownParameters = settings?.planetary_parameters;
+  const ownPeriod = Number(ownParameters?.["Orbital Period (days)"]), ownTranmid = Number(ownParameters?.["Published Mid-Transit Time (BJD-UTC)"]);
+  const catalogEphemeris = siblingTiming && planetCatalogKey(siblingTiming.planet) === planetCatalogKey(planetName)
+    ? Object.entries(siblingTiming.match.ephemerides ?? {}).find(([name]) => planetCatalogKey(name) === planetCatalogKey(planetName))?.[1] ?? null : null;
+  const transitEphemeris = useMemo(() => ownPeriod > 0 && ownTranmid > 0 ? { period: ownPeriod, tranmid: ownTranmid }
+    : catalogEphemeris ? { period: catalogEphemeris.period, tranmid: catalogEphemeris.tranmid } : null,
+  [ownPeriod, ownTranmid, catalogEphemeris]);
+  const keptTimes = useMemo(() => timedFrames.filter(frame => !excluded.includes(frame.path)).map(frame => frame.time), [timedFrames, excluded]);
+  const transitTiming = useMemo(() => exoticMidpoint(keptTimes, transitEphemeris), [keptTimes, transitEphemeris]);
+  const transitWarning = transitTiming && !transitTiming.inside ? `No predicted mid-transit of ${planetName} falls in these frames; the nearest is about ${
+    transitTiming.distance < 2 ? `${(transitTiming.distance * 24).toFixed(1)} hours` : `${transitTiming.distance.toFixed(1)} days`} ${transitTiming.after ? "after" : "before"} them. EXOTIC fits a transit near its predicted midpoint, so check the planet and its mid-transit time and period, or use an observation taken during a transit.` : "";
+  const transitWarningKey = transitWarning ? JSON.stringify([planetName, transitEphemeris, keptTimes[0], keptTimes.at(-1)]) : null;
+  const transitWarningUnaccepted = Boolean(transitWarningKey && acceptedTransitWarning !== transitWarningKey);
 
   useLayoutEffect(() => { preparationSnapshot.current = framePreparation; }, [framePreparation]);
   useLayoutEffect(() => { displayedSnapshot.current = { preview, view: previewView }; }, [preview, previewView]);
@@ -730,6 +746,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (!target || !reference || !comparisons.length) { setError("Select the target and at least one comparison star."); return; }
     if (checkingTarget) { setError("Wait for the target check to finish."); return; }
     if (targetWarningUnaccepted) { setError("Review the target warning before starting EXOTIC."); return; }
+    if (transitWarningUnaccepted) { setError("Review the transit timing warning before starting EXOTIC."); return; }
     if (comparisons.some((point) => same(point, target))) { setError("The target cannot also be a comparison star."); return; }
     if (retained.some((item) => item.error)) { setError("Exclude frames with image or timing errors before starting EXOTIC."); return; }
     if (!catalogHost(settings.planet_name) || !/^[1-9]\d*x[1-9]\d*$/.test(settings.pixel_binning)) {
@@ -781,6 +798,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
             : !retained.length ? "Keep at least one science frame."
               : checkingTarget ? "Checking target before starting EXOTIC…"
                 : targetWarningUnaccepted ? "Review the target warning before starting EXOTIC."
+                  : transitWarningUnaccepted ? "Review the transit timing warning before starting EXOTIC."
                   : !confirmed ? "Confirm the selected stars and observation settings." : null);
 
   const progressPercent = activity?.total && activity.completed !== undefined
@@ -829,6 +847,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           {planetChoice && planetChoice.source !== "suggested" && planetName !== suggestedPlanet.name && <> Your selection is kept.</>}</p>
       </div>}
       {siblingNote && <p className="review-help" role="status">{siblingNote}</p>}
+      {transitWarning && <p className="field-note field-note--error" role="status">{transitWarning}</p>}
       {(exclusionError || exclusionSaving) && <p className={`field-note${exclusionError ? " field-note--error" : ""}`} role="status">
         {exclusionError ? <>{exclusionError} <button className="secondary-button" onClick={() => exclusionSaver.current?.save(excluded)}>Retry save</button></>
           : "Saving frame exclusions…"}
@@ -958,6 +977,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         {targetWarning && <label><input type="checkbox" checked={!targetWarningUnaccepted} disabled={disabled || checkingTarget}
           onChange={event => setAcceptedTargetWarning(event.target.checked ? targetWarningKey : null)} />
           {targetWarning.state === "error" ? "Run without a completed target check." : "Run despite this target warning."}</label>}
+        {transitWarning && <label><input type="checkbox" checked={!transitWarningUnaccepted} disabled={disabled}
+          onChange={event => setAcceptedTransitWarning(event.target.checked ? transitWarningKey : null)} /> Run without a predicted transit in these frames.</label>}
         <label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> Confirm the selected target, comparison stars, and observation settings{retained.some((frame) => !!frame.bayer_pattern) ? ", including green-channel processing and its filter" : ""}.</label>
         {error && <p role="alert" className="field-note field-note--error">{error}</p>}
         {connected && startBlockedReason && <p className="field-note" role="status">{startBlockedReason}</p>}

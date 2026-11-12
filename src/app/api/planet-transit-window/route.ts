@@ -3,7 +3,7 @@ import { requireUser, assertSameOrigin } from "@/lib/session";
 import { planetIdentities } from "@/lib/planet-identity";
 import { catalogHost } from "@/lib/reference-aids";
 import { transitEphemerides } from "@/lib/transit-ephemerides";
-import { matchTransitWindow } from "@/lib/transit-window";
+import { exoticEphemeris, matchTransitWindow } from "@/lib/transit-window";
 import { recommendPlanet, targetMetadataKeys } from "@/lib/planet-recommendation";
 import { publishedTransitEvents } from "@/lib/published-transit-events";
 import { requireLocalDevice } from "@/lib/local-runner-server";
@@ -34,7 +34,9 @@ export async function POST(request: Request) {
     const rows = await transitEphemerides(names).catch(() => []);
     const match = matchTransitWindow(names, rows, body.times);
     const recommendation = recommendPlanet(planets, metadata, rows, body.times, match, publishedTransitEvents(names, body.times));
-    return NextResponse.json({ ...match, planets, recommendation }, { headers: { "Cache-Control": "private, no-store" } });
+    // What EXOTIC will read for each planet, so the review can warn before a run.
+    const ephemerides = Object.fromEntries(names.map(name => [name, exoticEphemeris(rows, name)]));
+    return NextResponse.json({ ...match, planets, recommendation, ephemerides }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof Response) return error;
     return NextResponse.json({ planet: null, reason: "Published transit predictions could not be checked. Choose the observed planet.", candidates: [] }, { status: 503, headers: { "Cache-Control": "private, no-store" } });

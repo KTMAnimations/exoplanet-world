@@ -15,7 +15,7 @@ export type TransitCandidate = {
   // transit could fall while touching the frames; null when they cannot be bounded.
   windows: [number, number][] | null;
 };
-export type TransitWindowMatch = { planet: string | null; reason: string; candidates: TransitCandidate[] };
+export type TransitWindowMatch = { planet: string | null; reason: string; candidates: TransitCandidate[]; ephemerides?: Record<string, ExoticEphemeris | null> };
 export type SiblingTransits = { frames: Record<string, string>; coincident: string[]; unknown: string[]; separable: boolean };
 const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const positive = (x: unknown): x is number => finite(x) && x > 0;
@@ -196,4 +196,33 @@ export function siblingSummary(siblings: SiblingTransits, planet: string, exclud
 
 export function siblingWarning(name: string) {
   return `${name} may be in transit.`;
+}
+
+export type ExoticEphemeris = { period: number; tranmid: number };
+export type ExoticMidpoint = { inside: boolean; nearest: number; distance: number; after: boolean };
+
+/** The period and mid-transit time EXOTIC 4.3.1 reads from NASA's PS table:
+ * its default row, with each missing value taken from the newest publication. */
+export function exoticEphemeris(rows: TransitRow[], name: string): ExoticEphemeris | null {
+  const records = rows.filter(row => row.pl_name === name && row.tran_flag === 1);
+  const ordered = [...records.filter(row => row.default_flag === 1),
+    ...records.filter(row => row.default_flag !== 1).sort((a, b) => String(b.pl_pubdate ?? "").localeCompare(String(a.pl_pubdate ?? "")))];
+  const period = ordered.map(row => row.pl_orbper).find(positive);
+  const tranmid = ordered.map(row => row.pl_tranmid).find((value): value is number => positive(value) && value > 2400000 && value < 2500000);
+  return period !== undefined && tranmid !== undefined ? { period, tranmid } : null;
+}
+
+/** EXOTIC fits a transit near its linear-ephemeris prediction and reports an
+ * error when no predicted midpoint lies between the first and last frame.
+ * Scheduling aid only: UTC frame times get the same 20-minute allowance. */
+export function exoticMidpoint(times: string[], ephemeris: ExoticEphemeris | null | undefined): ExoticMidpoint | null {
+  const observed = coverage(times);
+  if (!observed || !ephemeris || !positive(ephemeris.period) || !positive(ephemeris.tranmid)) return null;
+  const { period, tranmid } = ephemeris;
+  const start = observed.points[0] - CLOCK_ALLOWANCE_DAYS, end = observed.points.at(-1)! + CLOCK_ALLOWANCE_DAYS;
+  const before = tranmid + Math.floor((start - tranmid) / period) * period;
+  if (before + period <= end) return { inside: true, nearest: before + period, distance: 0, after: false };
+  const next = before + period;
+  const after = next - end < start - before;
+  return { inside: false, nearest: after ? next : before, distance: after ? next - end : start - before, after };
 }

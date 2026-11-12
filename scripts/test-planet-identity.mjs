@@ -158,7 +158,7 @@ test('every confirmed NASA planet resolves from LCO-style names with live verifi
   }
 });
 
-const {matchTransitWindow,observationWindows,siblingTransits,siblingSummary}=await import('../src/lib/transit-window.ts');
+const {matchTransitWindow,observationWindows,siblingTransits,siblingSummary,exoticEphemeris,exoticMidpoint}=await import('../src/lib/transit-window.ts');
 const observingEpoch=Date.parse('2026-09-06T04:00:00Z')/86400000+2440587.5;
 const frameTimes=Array.from({length:121},(_,i)=>new Date(Date.parse('2026-09-06T02:00:00Z')+i*120000).toISOString());
 const timingRow=(name,epoch=observingEpoch)=>({pl_name:name,tran_flag:1,ttv_flag:0,pl_tsystemref:'BJD-TDB',pl_orbper:4,pl_orbpererr1:0.000001,pl_orbpererr2:-0.000001,pl_orbperlim:0,pl_tranmid:epoch,pl_tranmiderr1:0.0001,pl_tranmiderr2:-0.0001,pl_tranmidlim:0,pl_trandur:2,pl_trandurerr1:0.01,pl_trandurerr2:-0.01,pl_trandurlim:0});
@@ -320,7 +320,7 @@ test('timing endpoint checks authentication and validates inputs before catalogu
     '@/lib/planet-identity':{planetIdentities:async name=>{identities.push(name);return name==='System b'?[{name:'System b'}]:[{name:'System b'},{name:'System c'}];}},
     '@/lib/reference-aids':{catalogHost},
     '@/lib/transit-ephemerides':{transitEphemerides:async names=>{reads++;planets=names;if(failCatalog)throw Error('Offline');return [timingRow('System b'),timingRow('System c',observingEpoch+1)];}},
-    '@/lib/transit-window':{matchTransitWindow},
+    '@/lib/transit-window':{matchTransitWindow,exoticEphemeris},
     '@/lib/planet-recommendation':{recommendPlanet,targetMetadataKeys},
     '@/lib/published-transit-events':{publishedTransitEvents:()=>[]},
     '@/lib/local-runner-server':{requireLocalDevice:async()=>{if(!allowed)throw new Response('Unauthorized',{status:401});}},
@@ -330,7 +330,8 @@ test('timing endpoint checks authentication and validates inputs before catalogu
   allowed=true;
   assert.equal((await route.POST(req({name:'System',times:[4]}))).status,422);assert.equal(reads,0);
   const response=await route.POST(req({name:'System',times:frameTimes}));
-  assert.equal((await response.json()).planet,'System b');assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+  const payload=await response.json();assert.equal(payload.planet,'System b');assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+  assert.deepEqual(payload.ephemerides['System b'],{period:4,tranmid:observingEpoch},'The review receives the ephemeris EXOTIC will use');
   // A named planet is checked against the rest of its system.
   const named=await (await route.POST(req({name:'System b',times:frameTimes}))).json();
   assert.deepEqual(identities.slice(-2),['System b','System']);assert.deepEqual([...planets],['System b','System c']);
@@ -343,4 +344,34 @@ test('timing endpoint checks authentication and validates inputs before catalogu
   const outage=await route.POST(req({name:'System',times:frameTimes,metadata:[{key:'GROUPID',value:'System c'}]}));
   assert.equal(outage.status,200);assert.equal((await outage.json()).recommendation.name,'System c');
 
+});
+
+
+test('the review warns when no EXOTIC-predicted mid-transit falls in the frames', () => {
+  // A Liverpool Kepler-47 night: 70 minutes of frames, NASA's linear ephemeris for b.
+  const times = Array.from({ length: 90 }, (_, i) => new Date(Date.parse('2025-08-12T03:00:55.737Z') + i * 50000).toISOString());
+  const rows = [
+    { pl_name: 'Kepler-47 b', tran_flag: 1, default_flag: 1, pl_pubdate: '2019-05', pl_orbper: 49.4643, pl_tranmid: 2454968.6427 },
+    { pl_name: 'Kepler-47 b', tran_flag: 1, default_flag: 0, pl_pubdate: '2012-08', pl_orbper: 49.514, pl_tranmid: 2455000 },
+  ];
+  const ephemeris = exoticEphemeris(rows, 'Kepler-47 b');
+  assert.deepEqual(ephemeris, { period: 49.4643, tranmid: 2454968.6427 }, 'EXOTIC reads the default row');
+  const outside = exoticMidpoint(times, ephemeris);
+  assert.equal(outside.inside, false);
+  assert.equal(outside.after, true);
+  assert.ok(Math.abs(outside.distance - 4.66) < 0.05, `nearest predicted transit about 4.7 days later, got ${outside.distance}`);
+  // A missing default value is taken from the newest other publication.
+  assert.deepEqual(exoticEphemeris([{ ...rows[0], pl_tranmid: null }, rows[1]], 'Kepler-47 b'), { period: 49.4643, tranmid: 2455000 });
+  assert.equal(exoticEphemeris(rows, 'Kepler-47 c'), null);
+  // A midpoint inside the frames, or within the 20-minute clock allowance, raises no warning.
+  const start = Date.parse(times[0]) / 86400000 + 2440587.5, end = Date.parse(times.at(-1)) / 86400000 + 2440587.5;
+  assert.equal(exoticMidpoint(times, { period: 3, tranmid: (start + end) / 2 }).inside, true);
+  assert.equal(exoticMidpoint(times, { period: 3, tranmid: end + 15 / 1440 }).inside, true);
+  const justAfter = exoticMidpoint(times, { period: 3, tranmid: end + 0.1 });
+  assert.equal(justAfter.inside, false); assert.equal(justAfter.after, true);
+  assert.ok(Math.abs(justAfter.distance - (0.1 - 20 / 1440)) < 1e-6);
+  const justBefore = exoticMidpoint(times, { period: 3, tranmid: start - 0.2 });
+  assert.equal(justBefore.after, false); assert.ok(Math.abs(justBefore.distance - (0.2 - 20 / 1440)) < 1e-6);
+  assert.equal(exoticMidpoint(times, null), null);
+  assert.equal(exoticMidpoint(times.slice(0, 2), ephemeris), null, 'Too few timed frames is no evidence');
 });
