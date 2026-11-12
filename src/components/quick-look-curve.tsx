@@ -25,7 +25,8 @@ export function QuickLookPlot({ preview }: { preview: QuickLook }) {
   </svg>;
 }
 
-export function QuickLookCurve({ jobId }: { jobId: string }) {
+// `stopped`: the run ended without EXOTIC's final fit; read the saved preview once.
+export function QuickLookCurve({ jobId, stopped = false }: { jobId: string; stopped?: boolean }) {
   const fetch = useObservationFetch();
   const [preview, setPreview] = useState<QuickLook | null>(null);
   useEffect(() => {
@@ -38,17 +39,18 @@ export function QuickLookCurve({ jobId }: { jobId: string }) {
           const data = parseQuickLook((await response.json()).preview);
           if (controller.signal.aborted) return;
           if (data) { setPreview(data); return; }
-        } else if ([401, 404].includes(response.status)) return;
+          if (stopped) return;
+        } else if (stopped || [401, 404].includes(response.status)) return;
       } catch { /* Keep the reduction running if the preview is unavailable. */ }
       if (!controller.signal.aborted) timer = setTimeout(poll, 5000);
     }
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [fetch, jobId]);
+  }, [fetch, jobId, stopped]);
   if (!preview) return null;
   return <figure className={styles.card}>
-    <figcaption><strong>Quick-look light curve</strong></figcaption>
+    <figcaption><strong>{stopped ? "Preliminary light curve" : "Quick-look light curve"}</strong></figcaption>
     <QuickLookPlot preview={preview} />
-    <p>{preview.points.length} measurements · Final values may change.</p>
+    <p>{preview.points.length} measurements · {stopped ? "EXOTIC’s preliminary fit. Its final fit did not finish, so there is no AAVSO report to submit." : "Final values may change."}</p>
   </figure>;
 }

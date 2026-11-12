@@ -173,7 +173,7 @@ class LocalRunnerTests(unittest.TestCase):
         self.assertEqual(record["frameCount"], 2)
         self.assertEqual(record["quality"], {
             "radiusRatio": .12, "radiusRatioUncertainty": .02, "residualScatterPercent": 1.09,
-            "transitDepthPercent": 1.44, "transitDepthUncertaintyPercent": .48, "comparisonStar": "#2"})
+            "transitDepthPercent": 1.44, "transitDepthUncertaintyPercent": .48, "comparisonStar": "#2", "transitOutsideFrames": False})
         audit = json.loads((self.root / "work" / job_id / "reduction-selection.json").read_text())
         self.assertEqual(audit["target"], [63, 48])
         self.assertEqual(audit["comparisons"], [[20, 35]])

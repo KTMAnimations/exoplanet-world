@@ -163,8 +163,17 @@ def _create_submission_package(output: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def transit_outside_frames(log: Path) -> bool:
+    try:
+        with log.open(encoding="utf-8", errors="replace") as stream:
+            return any(TRANSIT_OUTSIDE_FRAMES in line for line in stream)
+    except OSError:
+        return False
+
+
 def quality_from_output(output: Path) -> QualityMetrics:
-    metrics = QualityMetrics()
+    outside = transit_outside_frames(output.parent / "exotic.log")
+    metrics = QualityMetrics(transit_outside_frames=outside)
     parameters = _native_output(output, "FinalParams_*.json", prefer_temp=True)
     if parameters is None:
         return metrics
@@ -190,6 +199,7 @@ def quality_from_output(output: Path) -> QualityMetrics:
     comparison = str(values.get("Best Comparison Star", "")).strip() or None
     scatter = float(scatter_match.group(1)) if scatter_match else None
     return QualityMetrics(
+        transit_outside_frames=outside,
         residual_scatter_percent=scatter if scatter is not None and math.isfinite(scatter) else None,
         comparison_star=comparison,
         transit_depth_percent=depth,

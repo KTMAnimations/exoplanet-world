@@ -21,12 +21,12 @@ function load(path, mocks, extra = {}) {
   return exports;
 }
 
-function route({ signedIn = true, owned = true, state = "running", content = JSON.stringify(preview), size = 1000, missing = false } = {}) {
+function route({ signedIn = true, owned = true, state = "running", error = null, content = JSON.stringify(preview), size = 1000, missing = false } = {}) {
   const reads = [], queries = [];
   const { GET } = load("../src/app/api/jobs/[id]/quick-look/route.ts", {
     "next/server": { NextResponse: { json: (body, init) => ({ body, ...init }) } },
     "@/lib/session": { requireUser: async () => { if (!signedIn) throw new Response("Sign in", { status: 401 }); return { id: "owner" }; } },
-    "@/lib/db": { query: async (sql, values) => { queries.push({ sql, values }); return { rows: owned ? [{ state }] : [] }; } },
+    "@/lib/db": { query: async (sql, values) => { queries.push({ sql, values }); return { rows: owned ? [{ state, error }] : [] }; } },
     "@/lib/quick-look": { parseQuickLook },
     "node:fs/promises": { stat: async file => { reads.push(file); if (missing) throw Error("ENOENT"); return { size }; }, readFile: async file => { reads.push(file); return content; } },
   }, { Response, process: { env: { EXORELAY_WORK_ROOT: "/work" } } });
@@ -57,6 +57,17 @@ test("old previews are not served while queued, in review, or after termination"
   const f = route();
   assert.equal((await f.call("../../somewhere")).status, 404);
   assert.equal(f.reads.length, 0);
+});
+
+test("a run stopped because no predicted transit fell in the frames keeps its preliminary curve", async () => {
+  const stopped = "EXOTIC reduction failed: EXOTIC's predicted mid-transit is outside these frames, so it could not fit a transit.";
+  const f = route({ state: "failed", error: stopped });
+  assert.deepEqual(JSON.parse(JSON.stringify((await f.call()).body.preview)), preview);
+  for (const error of [null, "EXOTIC reduction failed: FITS image has no finite pixels."]) {
+    const other = route({ state: "failed", error });
+    assert.equal((await other.call()).body.preview, null);
+    assert.equal(other.reads.length, 0);
+  }
 });
 
 test("missing, partial, oversized, and invalid snapshots stay optional", async () => {
@@ -97,4 +108,21 @@ test("quick-look chart labels preliminary data with accessible axes and no final
   assert.doesNotMatch(chart, /SNR|±|Submit/);
   const waiting = renderToStaticMarkup(React.createElement(QuickLookCurve, { jobId: id }));
   assert.equal(waiting, "", "Keep the whole quick-look section hidden until photometry produces a preview");
+});
+
+test("a stopped run reads its saved preliminary curve once instead of polling", async () => {
+  for (const stopped of [false, true]) {
+    const timers = [], requests = []; let state = null;
+    const { QuickLookCurve } = load("../src/components/quick-look-curve.tsx", {
+      react: { useEffect: callback => { callback(); }, useState: value => [state ?? value, next => { state = next; }], useMemo: callback => callback(), useId: () => "id" },
+      "react/jsx-runtime": { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
+      "@/lib/quick-look": { parseQuickLook, quickLookPlot },
+      "./quick-look-curve.module.css": { default: {} },
+    }, { fetch: async url => { requests.push(url); return { ok: true, json: async () => ({ preview: null }) }; },
+      setTimeout: callback => { timers.push(callback); return timers.length; }, clearTimeout() {}, AbortController });
+    QuickLookCurve({ jobId: id, stopped });
+    await new Promise(setImmediate);
+    assert.equal(requests.length, 1);
+    assert.equal(timers.length, stopped ? 0 : 1, stopped ? "A stopped run has no newer preview to wait for" : "A running reduction keeps polling");
+  }
 });

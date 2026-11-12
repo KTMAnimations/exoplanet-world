@@ -214,7 +214,7 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     assert.equal(complete.body.job.error, null); assert.equal(complete.body.job.execution.syncError, undefined);
     assert.deepEqual(complete.body.job.quality, {
       radiusRatio: .12, radiusRatioUncertainty: .02, residualScatterPercent: 1.09,
-      transitDepthPercent: 1.44, transitDepthUncertaintyPercent: .48, comparisonStar: "#2" });
+      transitDepthPercent: 1.44, transitDepthUncertaintyPercent: .48, comparisonStar: "#2", transitOutsideFrames: false });
     assert.equal(imports[0].observer, "TEST"); assert.equal(imports[0].checksum, checksum);
     assert.equal((await call(`jobs/${id}/results`, transfer)).status, 200); assert.equal(imports.length, 1, "Publication retry is idempotent");
     assert.equal((await call(`jobs/${id}/status`, { token: device.token, body: { ...progress, sequence: 20, state: "running" } })).body.accepted, false);

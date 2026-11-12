@@ -18,7 +18,9 @@ type LocalPlateSolve = { jobId: string; controller: AbortController; status: Jso
 export type BrowserJob = JobRecord & { attempt: string; recoveryKey: string; metadata?: Json;
   synced: boolean; syncError: string; registered: boolean; sequence: number; previousAttempt?: string; pixelScale?: number | null; pixelScaleSource?: "header" | "solved" | "manual";
   pendingInspection?: boolean; adoptReceipt?: string; serverMode?: boolean; handoff?: Json | null; sourceUnavailable?: boolean; storageKey?: string;
-  originalsReleased?: string };
+  originalsReleased?: string;
+  // EXOTIC's preliminary light curve from a run whose final fit did not finish.
+  quickLook?: unknown };
 export type BrowserUser = { id: string; observerCode: string | null };
 type Saved = { id: string; userId: string; job: BrowserJob; file?: File; source?: LocalSource; directory?: LocalDirectory; snapshot?: Blob };
 type SavedState = Omit<Saved, "file">;
@@ -1051,7 +1053,8 @@ export class BrowserWorkspace {
     }
     const operation = ++this.operation;
     this.active = job.id;
-    this.changed(job, { state: "running", progress: 19, message: "Starting EXOTIC", error: null });
+    this.quickLooks.delete(job.id);
+    this.changed(job, { state: "running", progress: 19, message: "Starting EXOTIC", error: null, quickLook: undefined });
     try { await this.save(job); }
     catch (error) {
       this.active = null;
@@ -1084,7 +1087,7 @@ export class BrowserWorkspace {
           await this.loadArtifacts(job).catch(() => {});
           await this.save(job).catch(() => {});
         } else {
-          this.changed(job, { state: "failed", message: "EXOTIC could not finish this observation", error: detail(error) });
+          this.changed(job, { state: "failed", message: "EXOTIC could not finish this observation", error: detail(error), quickLook: this.quickLooks.get(job.id) });
           if (this.worker && this.mounted === job.id) await this.checkpoint(job).catch(() => {});
           await this.save(job).catch(() => {});
         }
@@ -1294,7 +1297,7 @@ export class BrowserWorkspace {
       const action = parts.join("/");
       const body: Json = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       const parameters = Object.fromEntries(address.searchParams);
-      if (["failed", "cancelled"].includes(job.state) && action && !["retry", "cancel", "stop-and-edit"].includes(action)) {
+      if (["failed", "cancelled"].includes(job.state) && action && !["retry", "cancel", "stop-and-edit", "quick-look"].includes(action)) {
         throw new Error("Restore this observation before opening its review or reconnect the original file.");
       }
       if (parts[0] === "artifacts" && method === "GET") {
@@ -1383,6 +1386,7 @@ export class BrowserWorkspace {
         return json(await this.rpc("transit-model", job, parameters));
       }
       if (action === "quick-look" && this.active === id) return json({ preview: this.quickLooks.get(id) ?? null });
+      if (action === "quick-look" && job.state === "failed") return json({ preview: job.quickLook ?? null });
       if (["selection/suggestions", "diagnostics"].includes(action)) {
         const request: Json = action === "diagnostics" ? body : method === "POST" ? body : { ...parameters,
           target: [Number(parameters.target_x), Number(parameters.target_y)], calibrated: parameters.calibrated === "true" };

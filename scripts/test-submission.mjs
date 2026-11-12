@@ -1345,3 +1345,17 @@ test('reconnecting never resumes an upload whose status or owning account change
   assert.deepEqual(opened, []);
   assert.deepEqual(cancelled, ['archive']);
 });
+
+test('a completed fit with no predicted transit in the frames shows a warning and can still be submitted', () => {
+  const d = dashboard({}, async () => Response.json({}));
+  const job = { id: 'qatar', state: 'succeeded', target: 'Qatar-1 b', sourceName: 'qatar.zip', updatedAt: '2026-11-12T05:00:00Z',
+    artifacts: [{ kind: 'report', path: 'output/AAVSO_Qatar-1 b.txt' }, { kind: 'plot', path: 'output/FinalLightCurve_Qatar-1 b.png' }],
+    quality: { radiusRatio: 0.14, radiusRatioUncertainty: 0.01, transitOutsideFrames: true } };
+  const nodes = d.nodes(d.exports.result({ job, connected: true, checkingSubmission: false }));
+  const warning = nodes.find(node => node.props?.className === 'submission-state submission-state--warning');
+  assert.match(warning.props.children, /EXOTIC predicted no transit midpoint in these frames/);
+  assert.ok(nodes.some(node => node.type === 'ResultPlot'), 'The light curve is shown');
+  assert.equal(nodes.find(node => node.props?.className === 'primary-button result-submit').props.disabled, false);
+  const ordinary = d.nodes(d.exports.result({ job: { ...job, quality: { ...job.quality, transitOutsideFrames: false } }, connected: true, checkingSubmission: false }));
+  assert.equal(ordinary.some(node => /EXOTIC predicted no transit midpoint/.test(String(node.props?.children ?? ''))), false);
+});

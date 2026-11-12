@@ -15,6 +15,8 @@ export type QualityMetrics = {
   transitDepthUncertaintyPercent: number | null;
   radiusRatio: number | null;
   radiusRatioUncertainty: number | null;
+  // EXOTIC predicted no mid-transit within the frames, yet completed its fit.
+  transitOutsideFrames: boolean;
 };
 
 type StoredQualityMetrics = {
@@ -24,6 +26,7 @@ type StoredQualityMetrics = {
   transit_depth_uncertainty_percent?: number | null;
   radius_ratio?: number | null;
   radius_ratio_uncertainty?: number | null;
+  transit_outside_frames?: boolean | null;
 };
 
 export function serializeQuality(quality: Partial<QualityMetrics & StoredQualityMetrics> | null | undefined): QualityMetrics | null {
@@ -35,6 +38,7 @@ export function serializeQuality(quality: Partial<QualityMetrics & StoredQuality
     transitDepthUncertaintyPercent: quality.transitDepthUncertaintyPercent ?? quality.transit_depth_uncertainty_percent ?? null,
     radiusRatio: quality.radiusRatio ?? quality.radius_ratio ?? null,
     radiusRatioUncertainty: quality.radiusRatioUncertainty ?? quality.radius_ratio_uncertainty ?? null,
+    transitOutsideFrames: Boolean(quality.transitOutsideFrames ?? quality.transit_outside_frames),
   };
 }
 

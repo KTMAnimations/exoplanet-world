@@ -640,3 +640,16 @@ function resultSourceMock(mocks) {
     return {size:info.size,read:()=>fs.readFile(absolute)};
   }};
 }
+
+
+test('a run stopped because no predicted transit fell in the frames shows its preliminary light curve', () => {
+  const error = "EXOTIC reduction failed: EXOTIC's predicted mid-transit is outside these frames, so it could not fit a transit. Check the planet, or correct its mid-transit time and period.";
+  const page = views.failure({ job: { id: 'qatar', state: 'failed', progress: 84, message: 'Reduction failed', error }, onRetry() {}, onReset() {} });
+  const [curve, details] = page.props.children;
+  assert.equal(curve.props.jobId, 'qatar');
+  assert.equal(curve.props.stopped, true);
+  assert.equal(details.type, 'section');
+  assert.match(renderToStaticMarkup(details), /Transit outside these frames/);
+  const other = views.failure({ job: { id: 'other', state: 'failed', progress: 84, message: 'Reduction failed', error: 'FITS image has no finite pixels.' }, onRetry() {}, onReset() {} });
+  assert.equal(other.type, 'section', 'Other failures show no preliminary curve');
+});

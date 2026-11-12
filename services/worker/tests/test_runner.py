@@ -342,3 +342,17 @@ class TransitOutsideFramesTests(unittest.TestCase):
         catalog = "NASA catalog lookup failed: NASA timed out."
         self.assertEqual(exotic_failure_message(outside + catalog + "\n"), catalog)
         self.assertIsNone(exotic_failure_message(outside))
+
+
+class TransitOutsideQualityTests(unittest.TestCase):
+    def test_a_completed_fit_records_that_exotic_found_no_transit_midpoint_in_the_frames(self):
+        from pathlib import Path
+        from app.runner import quality_from_output
+        with tempfile.TemporaryDirectory() as root:
+            output = Path(root) / "output"
+            output.mkdir()
+            self.assertFalse(quality_from_output(output).transit_outside_frames)
+            (Path(root) / "exotic.log").write_text("Error: Estimated mid-transit not in observation range (check priors or observation time)\nEXOTIC has successfully run!!!\n")
+            self.assertTrue(quality_from_output(output).transit_outside_frames)
+            (Path(root) / "exotic.log").write_text("EXOTIC has successfully run!!!\n")
+            self.assertFalse(quality_from_output(output).transit_outside_frames)
