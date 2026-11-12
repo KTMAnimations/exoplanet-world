@@ -247,6 +247,34 @@ export async function requestBrowserStop(userId: string, id: string): Promise<bo
   } finally { clearTimeout(timeout); channel.close(); }
 }
 
+/** Ask the owning tab to stop writing and release this observation's locks. */
+async function requestBrowserControl(userId: string, id: string, requester: string, signal: AbortSignal): Promise<void> {
+  if (!globalThis.BroadcastChannel) throw new Error("This browser cannot transfer control between tabs. Close the other observation tab.");
+  const channel = new BroadcastChannel(`exoplanet-browser-control:${userId}`);
+  const request = crypto.randomUUID();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let abort: (() => void) | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const expired = () => reject(new Error("The other tab did not respond. Refresh that tab and retry, or close it."));
+      timeout = setTimeout(expired, 5000);
+      abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, {once:true});
+      channel.onmessage = ({data}) => {
+        if (data?.request !== request || data.id !== id) return;
+        if (data.type === "control-pending") { clearTimeout(timeout); timeout = setTimeout(expired, 60_000); }
+        if (data.type === "control-result") {
+          if (data.error) reject(new Error(data.error)); else resolve();
+        }
+      };
+      channel.postMessage({type:"take-control", id, request, requester});
+    });
+  } finally {
+    clearTimeout(timeout); channel.close();
+    if (abort) signal.removeEventListener("abort", abort);
+  }
+}
+
 export class BrowserWorkspace {
   private assistedSolves = new Set<string>();
   // A server-assisted plate solve does not move the browser reduction. Keep
@@ -276,6 +304,7 @@ export class BrowserWorkspace {
   private registering = new Map<string, Promise<void>>();
   private artifactLoads = new Map<string, Promise<void>>();
   private importing = new Map<string, AbortController>();
+  private importSettled = new Map<string, Promise<void>>();
   private localPlates = new Map<string, LocalPlateSolve>();
   private plateOperations = new Map<string, Promise<Json>>();
   private plateCancellations = new Map<string, Set<AbortController>>();
@@ -288,6 +317,13 @@ export class BrowserWorkspace {
   private statusTimer: ReturnType<typeof setInterval> | null = null;
   private workerURL = workerUrl;
   private disposed = false;
+  private readonly instanceId = crypto.randomUUID();
+  private ownsWorkspaceLock = false;
+  private grantControl!: () => void;
+  private readonly controlGranted = new Promise<void>(resolve => { this.grantControl = resolve; });
+  private handingOff: Promise<void> | null = null;
+  private takingControl: Promise<void> | null = null;
+  controlTransferred = false;
   waitingForLock = false;
   message = "Opening browser storage…";
   onChange = () => {};
@@ -307,7 +343,7 @@ export class BrowserWorkspace {
         if (!lock) {
           if (!waitForLock) { reject(new Error(unavailable)); return; }
           this.waitingForLock = true;
-          this.message = "Waiting for the other tab to close. This observation will open automatically.";
+          this.message = "This observation is open in another tab.";
           this.onChange();
           // Closing a tab releases its Web Locks asynchronously. Queue this
           // opening instead of leaving a permanent error after the owner exits.
@@ -331,6 +367,7 @@ export class BrowserWorkspace {
       this.workerURL = bootstrap.worker;
     }
     if (this.disposed) throw new Error("Browser workspace closed");
+    this.listenForStop();
     // New workspaces share the account gate and own only their observation.
     // Older/standalone runtimes still take the exclusive account gate: respect
     // their active runs rather than silently writing the same storage beside them.
@@ -341,6 +378,7 @@ export class BrowserWorkspace {
         "This observation is already open in another tab.", waitForLock);
     } catch (error) { this.dispose(); throw error; }
     if (this.disposed) throw new Error("Browser workspace closed");
+    this.ownsWorkspaceLock = true; this.grantControl();
     const records = await stored<Saved[]>("readonly", store => store.index("userId").getAll(this.user.id), "observations", () => {
       if (!this.disposed) { this.message = "Close older workspace tabs to update browser storage."; this.onChange(); }
     });
@@ -397,10 +435,27 @@ export class BrowserWorkspace {
   }
 
   private listenForStop() {
-    if (!globalThis.BroadcastChannel) return;
+    if (!globalThis.BroadcastChannel || this.controlChannel) return;
     const channel = new BroadcastChannel(`exoplanet-browser-control:${this.user.id}`);
     this.controlChannel = channel;
     channel.onmessage = ({ data }) => {
+      if (data?.type === "take-control" && typeof data.id === "string" && typeof data.request === "string"
+        && typeof data.requester === "string" && data.requester !== this.instanceId && !this.disposed
+        && (!this.observationId || this.observationId === data.id)) {
+        const reply = (result: Json) => {
+          // Disposing releases the lock and closes the listener. A separate
+          // short-lived channel acknowledges only after saving has finished.
+          const response = new BroadcastChannel(`exoplanet-browser-control:${this.user.id}`);
+          response.postMessage({id:data.id, request:data.request, ...result}); response.close();
+        };
+        if (this.takingControl && !this.ownsWorkspaceLock) return;
+        const owner = this.ownsWorkspaceLock;
+        if (owner) reply({type:"control-pending"});
+        void this.relinquishControl(data.id).then(
+          () => { if (owner) reply({type:"control-result"}); },
+          error => { if (owner) reply({type:"control-result", error:detail(error)}); });
+        return;
+      }
       if (this.disposed || data?.type !== "stop" || typeof data.request !== "string" || typeof data.id !== "string"
         || !this.jobs.has(data.id) || this.jobs.get(data.id)?.serverMode) return;
       const reply = (result: Json) => {
@@ -411,6 +466,56 @@ export class BrowserWorkspace {
         () => reply({ type: "stop-result" }),
         error => reply({ type: "stop-result", error: detail(error) }));
     };
+  }
+
+  takeControl(): Promise<void> {
+    if (this.takingControl) return this.takingControl;
+    this.takingControl = this.acquireControl().finally(() => { this.takingControl = null; });
+    return this.takingControl;
+  }
+
+  private async acquireControl() {
+    if (this.disposed || !this.observationId) throw new Error("Reopen this observation to take control.");
+    if (this.ownsWorkspaceLock) return;
+    const controller = new AbortController();
+    const closed = () => controller.abort(new Error("Browser workspace closed"));
+    this.lockAbort.signal.addEventListener("abort", closed, {once:true});
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.controlGranted,
+        requestBrowserControl(this.user.id, this.observationId, this.instanceId, controller.signal)
+          .then(() => Promise.race([this.controlGranted, new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => reject(new Error("The other tab has not released this observation. Retry taking control.")), 10_000);
+          })])),
+      ]);
+    } finally { clearTimeout(timeout); controller.abort(); this.lockAbort.signal.removeEventListener("abort", closed); }
+  }
+
+  private relinquishControl(id: string): Promise<void> {
+    if (this.handingOff) return this.handingOff;
+    this.handingOff = (async () => {
+      if (this.active && this.active !== id) throw new Error("Another observation is computing in that tab. Stop it before transferring control.");
+      if (this.ownsWorkspaceLock) {
+        const opening = this.importSettled.get(id);
+        if (opening) { this.importing.get(id)?.abort(); await opening; }
+        const job = this.jobs.get(id);
+        if (this.backgroundAnalysis?.jobId === id) await this.stopAnalysis(id);
+        if (job && !job.serverMode) {
+          if (job.state !== "succeeded" && (this.isBusy(id) || this.pending.size || ["running", "queued"].includes(job.state))) {
+            await this.cancel(id, {preserveReview:job.state === "ready"});
+          } else {
+            if (this.worker && this.mounted === id) await this.checkpoint(job);
+            await this.save(job);
+          }
+        }
+        await this.checkpointing;
+      }
+      this.controlTransferred = true;
+      this.message = "Control moved to another tab.";
+      this.dispose(); this.onChange();
+    })().catch(error => { this.handingOff = null; throw error; });
+    return this.handingOff;
   }
 
   dispose() {
@@ -427,12 +532,13 @@ export class BrowserWorkspace {
   }
 
   private save(job: BrowserJob) {
+    if (this.disposed) return Promise.resolve();
     // Keep the original File's record stable. In particular, reporting a
     // missing backing Blob must not attempt to serialize that Blob again.
     // Legacy records stay readable without a destructive data migration.
     const record: SavedState = { id: job.id, userId: this.user.id, job: structuredClone(job), snapshot: this.snapshots.get(job.id) };
     this.checkpointing = this.checkpointing.catch(() => {}).then(async () => {
-      if (this.jobs.has(job.id)) {
+      if (!this.disposed && this.jobs.has(job.id)) {
         await stored("readwrite", store => store.put(record), "observation-state");
         this.controlChannel?.postMessage({ type: "changed", id: job.id });
       }
@@ -636,9 +742,16 @@ export class BrowserWorkspace {
     if (this.disposed) throw new Error("Browser workspace closed");
     if (this.observationId && id !== this.observationId) throw new Error("Open this observation in its own workspace.");
     const controller = new AbortController(); this.importing.set(id, controller); this.onChange();
+    let settled!: () => void;
+    const finished = new Promise<void>(resolve => { settled = resolve; });
+    this.importSettled.set(id, finished);
     try { return await this.importOriginal(id, controller.signal); }
     catch (error) { if (controller.signal.aborted) throw new Error("Opening stopped. Your original observation is preserved."); throw error; }
-    finally { if (this.importing.get(id) === controller) this.importing.delete(id); this.onChange(); }
+    finally {
+      if (this.importing.get(id) === controller) this.importing.delete(id);
+      if (this.importSettled.get(id) === finished) this.importSettled.delete(id);
+      settled(); this.onChange();
+    }
   }
 
   private async importOriginal(id: string, signal: AbortSignal) {
@@ -889,7 +1002,8 @@ export class BrowserWorkspace {
     finally { this.transferring = null; this.onChange(); }
   }
 
-  async cancel(id: string) {
+  async cancel(id: string, {preserveReview = false}: {preserveReview?:boolean} = {}) {
+    const reviewing = preserveReview && this.jobs.get(id)?.state === "ready";
     if (this.active && this.active !== id) throw new Error("Another observation is computing. Stop it from its observation page.");
     this.importing.get(id)?.abort();
     this.assistedSolves.delete(id);
@@ -909,7 +1023,8 @@ export class BrowserWorkspace {
       if (key.startsWith(`${id}/`)) this.cache.delete(key);
     }
     const job = this.jobs.get(id);
-    if (job) { this.changed(job, { state: "cancelled", pendingInspection: false, message: "Reduction stopped", error: null }); await this.save(job); }
+    if (job) { this.changed(job, { state: reviewing ? "ready" : "cancelled", pendingInspection: false,
+      message: reviewing ? "Ready for frame and star review" : "Reduction stopped", error: null }); await this.save(job); }
     this.onChange();
     await Promise.allSettled(stops);
     if (job?.registered) {
@@ -1290,6 +1405,7 @@ export class BrowserWorkspace {
     if (address.origin !== location.origin || !address.pathname.startsWith("/api/jobs")) return this.network(input, init);
     // Fail closed: observation data can never fall through to a server worker.
     try {
+      if (this.disposed || this.handingOff) return json({error:"Control moved to another tab. Use this tab to take it back."}, 409);
       const method = init?.method ?? (input instanceof Request ? input.method : "GET");
       const [, , , id, ...parts] = address.pathname.split("/");
       if (!id) return json({ jobs: [...this.jobs.values()] });

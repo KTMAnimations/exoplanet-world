@@ -281,8 +281,9 @@ function browserAdapter({ diagnosticsStatus = { state: "idle" }, timers = { setT
   const file = new File(['original input'], 'observation.zip');
   const job = { id: 'job', state: 'ready', registered: true, sourceName: file.name, sourceSize: file.size, checksumSha256: 'a'.repeat(64), sequence: 0, attempt: 'attempt' };
   workspace.jobs.set(job.id, job); workspace.files.set(job.id, file);
+  const originalSave = workspace.save.bind(workspace);
   workspace.save = async () => {}; // Persistence itself is covered with real IndexedDB in test-browser-runtime.py.
-  return { workspace, workers, commands, networkCalls, job, file, releaseSolve, useSavedRecords: exports.useSavedRecords, requestBrowserStop: exports.requestBrowserStop, restoredBrowserJob: exports.restoredBrowserJob,
+  return { workspace, workers, commands, networkCalls, job, file, releaseSolve, originalSave, useSavedRecords: exports.useSavedRecords, requestBrowserStop: exports.requestBrowserStop, restoredBrowserJob: exports.restoredBrowserJob,
     waitForSolve: async () => { for (let i = 0; i < 30 && !solveStarted; i++) await new Promise(resolve => setImmediate(resolve)); assert.ok(solveStarted); } };
 }
 
@@ -2182,4 +2183,163 @@ test('Stop during the reference mount terminates it and permits a clean retry', 
   assert.equal((await post).status, 422); assert.equal(worker.terminated, true);
   assert.equal(h.workspace.mounting, null); assert.equal(h.workspace.mounted, null);
   assert.equal(h.job.state, 'ready'); h.workspace.dispose();
+});
+
+
+function controlBus() {
+  const channels = new Set();
+  return class Channel {
+    constructor(name) { this.name = name; channels.add(this); }
+    postMessage(data) {
+      for (const peer of channels) if (peer !== this && peer.name === this.name)
+        queueMicrotask(() => { if (channels.has(peer)) peer.onmessage?.({data:structuredClone(data)}); });
+    }
+    close() { channels.delete(this); }
+  };
+}
+
+test('Use this tab saves idle review state before releasing the owner and retires competing waiters', async () => {
+  const channel = controlBus(), owner = browserAdapter({channel}), waiting = browserAdapter({channel}), other = browserAdapter({channel}), queued = browserAdapter({channel});
+  for (const h of [owner, waiting, queued]) h.workspace.observationId = 'job';
+  other.workspace.observationId = 'another-job';
+  owner.workspace.ownsWorkspaceLock = true;
+  for (const h of [owner, waiting, other, queued]) h.workspace.listenForStop();
+  await owner.workspace.fetch('/api/jobs/job/frames/0');
+  const events = [];
+  owner.workspace.save = async () => { await new Promise(setImmediate); events.push('saved'); };
+  owner.workspace.releaseLocks.push(() => { events.push('released'); waiting.workspace.grantControl(); });
+  await waiting.workspace.takeControl();
+  assert.deepEqual(events, ['saved','saved','released']);
+  assert.equal(owner.workspace.controlTransferred, true); assert.equal(owner.workers[0].terminated, true);
+  assert.equal(queued.workspace.controlTransferred, true);
+  assert.equal(other.workspace.disposed, false); assert.equal(waiting.workspace.disposed, false);
+  assert.equal(owner.workspace.files.get('job'), owner.file);
+  assert.deepEqual([...new Uint8Array(await owner.workspace.snapshots.get('job').arrayBuffer())], [1,2,3]);
+  assert.equal((await owner.workspace.fetch('/api/jobs/job/run', {method:'POST',body:'{}'})).status, 409);
+  for (const h of [owner, waiting, other, queued]) h.workspace.dispose();
+});
+
+test('taking control stops an active Local calculation and preserves its saved input and checkpoint', async () => {
+  const channel = controlBus(), owner = browserAdapter({channel}), waiting = browserAdapter({channel});
+  for (const h of [owner,waiting]) { h.workspace.observationId = 'job'; h.workspace.listenForStop(); }
+  owner.workspace.ownsWorkspaceLock = true; owner.workspace.active = 'job'; owner.job.state = 'running';
+  const snapshot = new Blob(['saved review']); owner.workspace.snapshots.set('job', snapshot);
+  const calculation = owner.workspace.rpc('reduce', owner.job); void calculation.catch(() => {});
+  owner.workspace.releaseLocks.push(() => waiting.workspace.grantControl());
+  await waiting.workspace.takeControl();
+  await assert.rejects(calculation, /stopped/);
+  assert.equal(owner.job.state, 'cancelled'); assert.equal(owner.workspace.active, null);
+  assert.equal(owner.workspace.snapshots.get('job'), snapshot); assert.equal(owner.workspace.files.get('job'), owner.file);
+  assert.equal(owner.workers[0].terminated, true);
+  owner.workspace.dispose(); waiting.workspace.dispose();
+});
+
+test('unresponsive owners time out with a retryable error and closing a waiter cancels the request', async () => {
+  const callbacks = [], channel = controlBus();
+  const timers = {setTimeout: callback => {callbacks.push(callback);return callback;}, clearTimeout() {}};
+  const h = browserAdapter({channel,timers}); h.workspace.observationId = 'job'; h.workspace.waitingForLock = true;
+  h.workspace.listenForStop();
+  const request = h.workspace.takeControl(); callbacks[0]();
+  await assert.rejects(request, /did not respond/);
+  assert.equal(h.workspace.disposed, false); assert.equal(h.workspace.waitingForLock, true);
+  const retry = h.workspace.takeControl(); h.workspace.dispose();
+  await assert.rejects(retry, /closed/);
+});
+
+test('relinquished controllers cannot persist queued stale state after the next tab takes over', async () => {
+  const h = browserAdapter();
+  let release;
+  h.workspace.checkpointing = new Promise(resolve => { release = resolve; });
+  const queued = h.originalSave(h.job);
+  h.workspace.dispose(); release();
+  await queued;
+  await h.originalSave(h.job);
+});
+
+
+test('the workspace hook replaces a relinquished controller before taking control back', async () => {
+  const exports = {}, states = [], clients = [];
+  class Workspace {
+    jobs = new Map(); waitingForLock = false; controlTransferred = false; message = 'Ready';
+    constructor(user, id) { this.user = user; this.observationId = id; clients.push(this); }
+    async initialize() {}
+    async importObservation(id) { const job = {id,state:'ready'}; this.jobs.set(id,job);return job; }
+    startStaged() {} dispose() {this.disposed=true;} async takeControl() {this.requested=true;}
+  }
+  const react = {useState(initial) {const i=states.length;states.push(initial);return [initial,v=>{states[i]=typeof v==='function'?v(states[i]):v;}];},
+    useRef:current=>({current}),useCallback:callback=>callback,useEffect(){}};
+  const source = ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx',import.meta.url),'utf8'),
+    {compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
+  vm.runInNewContext(source,{exports,require:name=>name==='react'?react:name==='./keep-running'?{useKeepRunningTasks(){}}:
+    name.includes('services/browser_runner/client')?{BrowserWorkspace:Workspace}:name==='@/lib/api-response'?{ApiResponseError,apiErrorMessage:e=>e.message}:{}});
+  const hook=exports.useBrowserWorkspace({id:'owner',observerCode:'TEST'});
+  await hook.open('job');const old=clients[0];old.controlTransferred=true;old.message='Control moved to another tab.';old.onChange();
+  assert.equal(states[2],null);assert.equal(states[6],true);
+  await hook.takeControl('job');assert.equal(clients.length,2);assert.equal(clients[1].requested,true);
+  assert.equal(states[2],clients[1]);assert.equal(states[6],false);
+});
+
+test('the waiting screen exposes Use this tab and keeps transfer errors retryable', async () => {
+  const exports={},slots=[];let cursor=0,calls=0;
+  const jsx=(type,props)=>({type,props});
+  const react={useState(initial){const i=cursor++;slots[i]??={value:initial};return [slots[i].value,value=>{slots[i].value=value;}];},useEffect(){}};
+  const source=ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx',import.meta.url),'utf8'),
+    {compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
+  vm.runInNewContext(source,{exports,require:name=>name==='react'?react:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='@/lib/api-response'?{apiErrorMessage:e=>e.message}:{}});
+  const props={workspace:null,waitingForLock:true,openingMessage:'This observation is open in another tab.',onTakeControl:async()=>{calls++;throw Error('The other tab did not respond. Retry.');}};
+  const render=()=>{cursor=0;return exports.BrowserObservationWorkspace(props);};
+  const nodes=value=>Array.isArray(value)?value.flatMap(nodes):value&&typeof value==='object'?[value,...nodes(value.props?.children)]:[];
+  const button=nodes(render()).find(n=>n.type==='button');assert.equal(button.props.children,'Use this tab');button.props.onClick();
+  assert.equal(nodes(render()).find(n=>n.type==='button').props.disabled,true);
+  await new Promise(setImmediate);
+  const tree=nodes(render());assert.equal(calls,1);assert.equal(tree.find(n=>n.type==='button').props.disabled,false);
+  assert.match(tree.find(n=>n.props?.role==='alert').props.children,/did not respond/);
+});
+
+test('control handoff drains an aborted import before releasing its observation lock', async () => {
+  const channel=controlBus(),owner=browserAdapter({channel}),waiting=browserAdapter({channel});
+  for(const h of [owner,waiting]){h.workspace.observationId='job';h.workspace.listenForStop();}
+  owner.workspace.ownsWorkspaceLock=true;
+  let cleaned,aborted=false,released=false;
+  const cleanup=new Promise(resolve=>{cleaned=resolve;});
+  owner.workspace.importOriginal=async(_id,signal)=>{
+    await new Promise(resolve=>signal.addEventListener('abort',()=>{aborted=true;resolve();},{once:true}));
+    await cleanup;return owner.job;
+  };
+  const opening=owner.workspace.importObservation('job');void opening.catch(()=>{});
+  owner.workspace.releaseLocks.push(()=>{released=true;waiting.workspace.grantControl();});
+  const transfer=waiting.workspace.takeControl();
+  for(let i=0;i<20&&!aborted;i++)await new Promise(setImmediate);
+  assert.equal(aborted,true);assert.equal(released,false);
+  cleaned();await transfer;assert.equal(await opening,owner.job);
+  assert.equal(released,true);assert.equal(owner.workspace.files.get('job'),owner.file);
+  owner.workspace.dispose();waiting.workspace.dispose();
+});
+
+
+test('taking control during completed-result finalization preserves the finished result', async () => {
+  const channel=controlBus(),owner=browserAdapter({channel}),waiting=browserAdapter({channel});
+  for(const h of [owner,waiting]){h.workspace.observationId='job';h.workspace.listenForStop();}
+  owner.workspace.ownsWorkspaceLock=true;
+  await owner.workspace.fetch('/api/jobs/job/frames/0');
+  owner.job.state='succeeded';owner.job.artifacts=[{kind:'plot',path:'output/finished.png'}];owner.workspace.active='job';
+  owner.workspace.cancel=async()=>{throw Error('A completed result must not be cancelled');};
+  owner.workspace.releaseLocks.push(()=>waiting.workspace.grantControl());
+  await waiting.workspace.takeControl();
+  assert.equal(owner.job.state,'succeeded');assert.equal(owner.job.artifacts[0].path,'output/finished.png');
+  assert.ok(owner.workspace.snapshots.get('job'));owner.workspace.dispose();waiting.workspace.dispose();
+});
+
+
+test('taking control during optional preview work keeps the observation ready for review', async () => {
+  const channel=controlBus(),owner=browserAdapter({channel}),waiting=browserAdapter({channel});
+  for(const h of [owner,waiting]){h.workspace.observationId='job';h.workspace.listenForStop();}
+  owner.workspace.ownsWorkspaceLock=true;owner.workspace.active='job';owner.job.registered=true;
+  owner.workspace.snapshots.set('job',new Blob(['review checkpoint']));
+  owner.workspace.releaseLocks.push(()=>waiting.workspace.grantControl());
+  await waiting.workspace.takeControl();
+  assert.equal(owner.job.state,'ready');assert.equal(owner.workspace.active,null);
+  assert.deepEqual(owner.networkCalls.filter(call=>call.url.endsWith('/status')).map(call=>JSON.parse(call.init.body).state),['ready']);
+  assert.equal(await owner.workspace.snapshots.get('job').text(),'review checkpoint');
+  owner.workspace.dispose();waiting.workspace.dispose();
 });

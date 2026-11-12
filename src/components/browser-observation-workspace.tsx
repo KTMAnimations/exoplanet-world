@@ -19,6 +19,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   const [error, setError] = useState("");
   const [requiresServer, setRequiresServer] = useState(false);
   const [openingMessage, setOpeningMessage] = useState("Opening browser storage…");
+  const [waitingForLock, setWaitingForLock] = useState(false);
   const controllers = useRef(new Map<string, { client: BrowserWorkspace; ready: Promise<BrowserWorkspace> }>());
   const opening = useRef(new Map<string, Promise<void>>());
   const cancelledOpenings = useRef(new WeakMap<Promise<void>, { cancelled: boolean }>());
@@ -53,6 +54,17 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
       const client = new BrowserWorkspace({ id: userId, observerCode: observerCode ?? null }, id);
       client.onChange = () => {
         if (controllers.current.get(id)?.client === client) {
+          if (client.controlTransferred) {
+            const pending = opening.current.get(id);
+            const cancellation = pending && cancelledOpenings.current.get(pending);
+            if (cancellation) cancellation.cancelled = true;
+            controllers.current.delete(id); opening.current.delete(id);
+            if (selected.current === id) {
+              setWorkspace(null); setWaitingForLock(true); setOpeningMessage(client.message); setError("");
+            }
+            return;
+          }
+          if (selected.current === id) setWaitingForLock(client.waitingForLock);
           if (!client.waitingForLock) setJobs(current => [...current.filter(job => job.id !== id), ...[...client.jobs.values()].map(job => ({ ...job }))]);
           if (selected.current === id) setOpeningMessage(client.message);
           setOwner(userId);
@@ -108,6 +120,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     selected.current = id;
     setError("");
     setRequiresServer(false);
+    setWaitingForLock(controllers.current.get(id)?.client.waitingForLock ?? false);
     setOpeningMessage(controllers.current.get(id)?.client.message ?? "Opening browser storage…");
     setWorkspace(current => current?.observationId === id ? current : null);
     const pending = opening.current.get(id);
@@ -141,6 +154,16 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     opening.current.set(id, promise);
     return promise;
   }, [userId, ensureClient]);
+
+  const takeControl = useCallback(async (id: string) => {
+    const pending = open(id);
+    // Opening stays queued while the owning tab saves and yields its lock.
+    void pending.catch(() => {});
+    const current = controllers.current.get(id);
+    if (!current) throw new Error("Reopen this observation to take control.");
+    await current.client.takeControl();
+    await pending;
+  }, [open]);
 
   /** Stop an opening transfer before switching; never start its inspection afterwards. */
   const cancelOpening = useCallback(async (id: string) => {
@@ -178,12 +201,13 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   useKeepRunningTasks((owner === userId ? jobs : []).filter(job => !job.serverMode && ["queued", "running"].includes(job.state)).map(job => ({
     id: `observation:${job.id}`, title: job.target || job.sourceName, message: job.message, percent: reductionProgress(job.message)?.percent ?? null,
   })));
-  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, open, cancelOpening, stop, discard };
+  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, waitingForLock, takeControl, open, cancelOpening, stop, discard };
 }
 
-export function BrowserObservationWorkspace({ workspace, job, error, requiresServer = false, openingMessage, awaitingChoice = false, onOpenLocal, onRetry, onServer, onSynced, renderStage }: {
+export function BrowserObservationWorkspace({ workspace, job, error, requiresServer = false, openingMessage, waitingForLock = false, onTakeControl, awaitingChoice = false, onOpenLocal, onRetry, onServer, onSynced, renderStage }: {
   workspace: BrowserWorkspace | null; jobId?: string; job: BrowserJob | undefined; error: string; openingMessage?: string; onRetry: () => void; onSynced: () => void;
   requiresServer?: boolean; onServer?: () => void;
+  waitingForLock?: boolean; onTakeControl?: () => Promise<void>;
   awaitingChoice?: boolean; onOpenLocal?: () => void;
   renderStage: (job: JobRecord, controls: { busy: boolean; start: (selection: ReductionSelection | RefitSelection) => Promise<void>; retry: () => void }) => React.ReactNode;
 }) {
@@ -216,6 +240,12 @@ export function BrowserObservationWorkspace({ workspace, job, error, requiresSer
     catch (reason) { setActionError(apiErrorMessage(reason, "Could not complete this action")); throw reason; }
     finally { setBusy(false); }
   };
+  const takeControl = async () => {
+    setBusy(true); setActionError("");
+    try { await onTakeControl?.(); }
+    catch (reason) { setActionError(apiErrorMessage(reason, "Could not transfer control")); }
+    finally { setBusy(false); }
+  };
   const start = async (selection: ReductionSelection | RefitSelection) => {
     if (!job) return;
     const report = job.sourceName.toLowerCase().endsWith(".txt");
@@ -230,10 +260,14 @@ export function BrowserObservationWorkspace({ workspace, job, error, requiresSer
     </div>
     <p className="execution-note">Use Server for large datasets or overnight runs.</p>
   </section>;
-  if (!workspace || !job || !workspace.jobs.has(job.id)) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : "Opening observation"}</h2>{error ? <><p role="alert">{requiresServer ? "Dataset too large for Local. Use Server." : error}</p>{requiresServer && onServer
+  if (!workspace || !job || !workspace.jobs.has(job.id)) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : waitingForLock ? "Open this observation" : "Opening observation"}</h2>{error ? <><p role="alert">{requiresServer ? "Dataset too large for Local. Use Server." : error}</p>{requiresServer && onServer
     ? <button className="secondary-button" onClick={onServer}>Use Server</button>
     : scienceRuntimeNeedsReload(error) ? <button className="secondary-button" onClick={() => window.location.reload()}>Reload page</button>
-    : <button className="secondary-button" onClick={onRetry}>Try again</button>}</> : <><LoaderCircle className="spin" /><p>{openingMessage ?? "Opening browser storage…"}</p><KeepRunningAction activity={{ title: "Opening observation", message: openingMessage ?? "Opening browser storage…", percent: null }} /></>}</section>;
+    : <button className="secondary-button" onClick={onRetry}>Try again</button>}</> : <>{(!waitingForLock || busy) && <LoaderCircle className="spin" />}<p>{openingMessage ?? "Opening browser storage…"}</p>{waitingForLock && onTakeControl && <>
+      <button className="primary-button" disabled={busy} onClick={() => void takeControl()}>{busy ? "Taking control…" : "Use this tab"}</button>
+      <p className="field-note">Stops Local work for this observation in the other tab. Saved inputs and results are kept.</p>
+      {actionError && <p role="alert">{actionError}</p>}
+    </>}<KeepRunningAction activity={{ title: "Opening observation", message: openingMessage ?? "Opening browser storage…", percent: null }} /></>}</section>;
   // Use the controller's mutable record for actions; render snapshots come from its onChange event.
   const record = workspace.jobs.get(job.id)!;
   return <ExecutionContext value="browser"><ObservationFetchContext value={workspace.fetch}><ObservationArtifactContext value={(id, path) => workspace.urls.get(`${id}/${path}`)}>
