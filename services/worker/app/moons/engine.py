@@ -69,7 +69,7 @@ def run(specification,paths,context,*,checkpoint=None,emit=lambda value:None):
     """
     started=time.monotonic();science=science_identity();task_id=fingerprint(specification)
     if specification['science']!=science:
-        raise ValueError('The Moons science version changed. Update the local runner before continuing.')
+        raise ValueError('The Moons science version changed. Reload to update before continuing.')
     if set(paths)!=set(specification['inputs']):
         raise ValueError('The assigned light-curve batches are incomplete.')
     if any(parent not in context for parent in specification['dependencies']):

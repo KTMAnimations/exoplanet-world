@@ -20,7 +20,7 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
     if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Response("Observation not found.", { status: 404 });
     const result = await query<{ state: string; execution?: { kind: string } }>("SELECT state, execution FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!result.rows[0]) throw new Response("Observation not found.", { status: 404 });
-    if (result.rows[0].execution?.kind === "local") throw new Response("Analyze this observation in its browser or local workspace.", { status: 409 });
+    if (result.rows[0].execution?.kind === "local") throw new Response("Analyze this observation in the browser where it runs.", { status: 409 });
     if (result.rows[0].state !== "ready") throw new Response("Identify stars before starting EXOTIC.", { status: 409 });
     let body: { reference_file: string; revision: string; calibrated?: boolean; api_key?: string; planet_name?: string;
       solver?: PlateSolverName; force?: boolean; target?: [number, number]; filter_name?: string; method?: string };

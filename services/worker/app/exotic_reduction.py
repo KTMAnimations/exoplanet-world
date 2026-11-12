@@ -48,7 +48,7 @@ def reference_target_check(dataset, reference_file, target, revision):
     application = worker_digest()
     runtime = (runtime_directory() / "runtime.json").read_bytes()
     if json.loads(runtime).get("workerSha256") != application:
-        raise RuntimeError("The scientific engine does not match this application. Rebuild or update the local helper.")
+        raise RuntimeError("The scientific engine does not match this application. Try again shortly.")
     key = hashlib.sha256(json.dumps([application, hashlib.sha256(runtime).hexdigest(), checksum, selection], sort_keys=True).encode()).hexdigest()
     cache = dataset.parent / "preview-calibration" / f"target-measurement-{key}.json"
     if cache.is_file() and not cache.is_symlink() and cache.stat().st_size <= 16384:
@@ -109,14 +109,14 @@ def command(request, directory):
         from exotic_portable import runtime_directory
     node = os.environ.get("EXOPLANET_WORLD_NODE_EXECUTABLE", os.environ.get("EXORELAY_NODE_EXECUTABLE")) or shutil.which("node")
     if not node:
-        raise RuntimeError("The shared scientific engine requires Node.js. Update the local helper.")
+        raise RuntimeError("The shared scientific engine requires Node.js.")
     runtime = runtime_directory()
     try:
         from .local_results import worker_digest
     except ImportError:
         from local_results import worker_digest
     if json.loads((runtime / "runtime.json").read_text()).get("workerSha256") != worker_digest():
-        raise RuntimeError("The scientific engine does not match this application version. Rebuild the application or update the local helper.")
+        raise RuntimeError("The scientific engine does not match this application version. Try again shortly.")
     cache = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", Path.home() / ".cache/exoplanet-world"))) / "science-runtime"
     cache.mkdir(parents=True, exist_ok=True)
     source, result = Path(directory) / "request.json", Path(directory) / "result.json"

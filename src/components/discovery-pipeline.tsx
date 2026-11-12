@@ -14,7 +14,6 @@ import { SurveyReview, type SurveyRow } from "./survey-review";
 import { InvestigationLibrary } from "./investigations-workspace";
 import { ToiFollowup } from "./toi-followup";
 import { RubinWorkspace } from "./rubin-workspace";
-import { DiscoveryComputers } from "./discovery-computers";
 import { CandidateInvestigationStart } from "./candidate-investigation-start";
 import { showResults } from "./second-look-review";
 import { Terms } from "./terms";
@@ -166,7 +165,6 @@ export function DiscoveryPipeline({ history, initialTool }: { history: ReactNode
       <DiscoveryDisclosure title="All dips" initialOpen={initialTool === "dips"}><Hunt /></DiscoveryDisclosure>
       <DiscoveryDisclosure title="Rubin experiments" initialOpen={initialTool === "rubin"}><RubinWorkspace /></DiscoveryDisclosure>
       <DiscoveryDisclosure title="Check a specific target"><CandidateInvestigationStart /></DiscoveryDisclosure>
-      <DiscoveryDisclosure title="Connected computers"><DiscoveryComputers /></DiscoveryDisclosure>
       <Terms terms={["TIC", "TOI", "BTJD", "Sector", "ppm", "SNR · MES · σ", "ExoFOP"]} />
     </DiscoveryDisclosure>
   </>;

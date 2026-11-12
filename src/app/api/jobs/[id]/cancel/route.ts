@@ -18,7 +18,7 @@ export async function POST(request: Request, context: Context) {
     const existing = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     const job = existing.rows[0];
     if (!job) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
-    if (job.execution?.kind === "local") return NextResponse.json({ error: "Stop this observation in its local workspace." }, { status: 409 });
+    if (job.execution?.kind === "local") return NextResponse.json({ error: "Stop this observation in the browser where it runs." }, { status: 409 });
     if (!["queued", "running", "ready", "cancelled"].includes(job.state) || job.submission) {
       return NextResponse.json({ error: "This reduction has already finished." }, { status: 409 });
     }

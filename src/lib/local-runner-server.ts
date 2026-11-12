@@ -255,7 +255,7 @@ async function results(request: Request, device: Device, id: string) {
         return NextResponse.json({ job: serializeJob(saved.rows[0]) }, { headers: noStore });
       } catch (error) {
         const message = error instanceof Response ? (await error.clone().text()).slice(0, 2000)
-          : "Could not save the completed results. Retry saving from the local workspace.";
+          : "Could not save the completed results. Retry saving from the browser where it finished.";
         const execution = { ...current.execution, phase: "syncing", syncError: message };
         await client.query(`UPDATE jobs SET state = 'failed', message = 'Local reduction complete; account save failed',
           error = $3, execution = $4::jsonb, updated_at = now() WHERE id = $1 AND user_id = $2`,

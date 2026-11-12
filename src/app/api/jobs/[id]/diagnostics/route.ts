@@ -15,7 +15,7 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
     if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Response("Observation not found.", { status: 404 });
     const result = await query<{ state: string; execution?: { kind: string } }>("SELECT state, execution FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!result.rows[0]) throw new Response("Observation not found.", { status: 404 });
-    if (result.rows[0].execution?.kind === "local") throw new Response("Analyze comparisons in this observation's browser or local workspace.", { status: 409 });
+    if (result.rows[0].execution?.kind === "local") throw new Response("Analyze comparisons in the browser where this observation runs.", { status: 409 });
     if (result.rows[0].state !== "ready") throw new Response("Check comparisons before starting EXOTIC.", { status: 409 });
     if (Number(request.headers.get("content-length") ?? 0) > 160_000) throw new Response("Request too large.", { status: 413 });
     const raw = method === "GET" ? new URL(request.url).searchParams.get("selection") ?? "" : await request.text();

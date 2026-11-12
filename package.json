@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "npm run build:local && npm run build:browser && next build",
+    "build": "npm run build:browser && next build",
     "start": "next start",
     "lint": "eslint",
     "check": "npm run lint && npm test && npm run build",

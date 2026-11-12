@@ -173,14 +173,6 @@
   .checkList > div { grid-template-columns: 90px 1fr; }
   .checkList > div > span:last-child { grid-column: 2; }
 }
-.computers { margin: 1.5rem 0; padding: 1.25rem; border: 1px solid var(--border, #ddd); border-radius: 12px; }
-.computers > p, .computer p { font-size: .875rem; line-height: 1.5; margin: .5rem 0; }
-.computerHeading, .computer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-.computerHeading h2 { margin: 0; font-size: 1rem; }
-.computer { padding: 1rem 0; border-bottom: 1px solid var(--border, #ddd); }
-.computer > div { min-width: 0; overflow-wrap: anywhere; }
-.computer > button { flex-shrink: 0; }
-@media (max-width: 640px) { .computer, .computerHeading { align-items: flex-start; flex-direction: column; } }
 /* Contribution stays available independently of private result access. */
 .pageActions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 12px; min-width: 0; max-width: 100%; }
 .pageActions > :global(button) { flex-shrink: 0; }

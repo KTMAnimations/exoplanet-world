@@ -354,10 +354,6 @@ def native_build_archive(sha, source_archive):
         (source/'.browser-build').symlink_to(downloads, target_is_directory=True)
         def execute(command):
             run(command, cwd=source, env=env, stdout=sys.stderr)
-        helper_key = inputs_digest(source, ['src', 'services/local_runner', 'services/worker', 'scripts/build-local-runner.mjs',
-            'scripts/package-local-runner.py', 'docs/local-execution.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md'], dependency_key)
-        cached_stage(source, cache/'helper', helper_key, ['public/downloads/exoplanet-world-local.zip'],
-                     lambda: execute(['node','scripts/build-local-runner.mjs']))
         science_key = inputs_digest(source, ['services/browser_runner', 'services/worker/app',
             'scripts/build-browser-runner.mjs', 'scripts/package-browser-python.py',
             'scripts/browser_discovery_sources.py', 'scripts/browser_moons_sources.py',

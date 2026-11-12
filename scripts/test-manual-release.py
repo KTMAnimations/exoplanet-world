@@ -260,8 +260,6 @@ class ManualReleaseTests(unittest.TestCase):
             if command[:2] == ['npm','ci']:
                 installs.append(cwd)
                 modules=cwd/'node_modules';modules.mkdir();(modules/'fixture.js').write_text('fixture')
-            elif command == ['node','scripts/build-local-runner.mjs']:
-                target=cwd/'public/downloads/exoplanet-world-local.zip';target.parent.mkdir(parents=True);target.write_bytes(b'helper')
             elif command == ['node','scripts/build-browser-runner.mjs','--science-only']:
                 target=cwd/'public/browser/runtime.json';target.parent.mkdir(parents=True);target.write_text('{}')
             elif command == ['node','node_modules/next/dist/bin/next','build']:
@@ -298,7 +296,8 @@ class ManualReleaseTests(unittest.TestCase):
                     self.assertEqual(bundle.extractfile('./.native/web/public/browser/python.zip').read(), b'compiled science bundle')
         self.assertEqual(len(installs),1)
         self.assertEqual(commands.count(['node','scripts/build-browser-runner.mjs','--science-only']),1)
-        self.assertEqual(commands.count(['node','scripts/build-local-runner.mjs']),1)
+        # The outdated local helper is no longer built or offered for download.
+        self.assertNotIn(['node','scripts/build-local-runner.mjs'],commands)
         self.assertEqual(commands.count(['node','node_modules/next/dist/bin/next','build']),2)
         audit = next(i for i, command in enumerate(commands) if command[1:] == ['scripts/audit-lco-instruments.py', '--offline'])
         install = next(i for i, command in enumerate(commands) if command[:2] == ['npm', 'ci'])

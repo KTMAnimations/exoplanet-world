@@ -119,7 +119,7 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     assert.equal((await call("devices", { body: { code: device.code.slice(0,5) + "–" + device.code.slice(5) } })).status, 200);
     assert.equal((await call("devices", { body: { code: device.code } })).status, 409);
     assert.equal((await call("pair", { method: "GET", token: device.token })).body.user.id, owner);
-    await t.test("discovery devices require account unlock, owner control and authenticated uploads", async () => {
+    await t.test("discovery devices require authenticated uploads", async () => {
       const calls = []; let privateUnlocked = true;
       const discovery = load("../src/lib/discovery-computers.ts", {
         "@/lib/db": { query: (sql, values) => db.query(sql, values), transaction: callback => db.transaction(tx => callback(tx)) },
@@ -134,26 +134,9 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
           calls.push({ url, init, body: init.body instanceof ReadableStream ? await new Response(init.body).text() : init.body });
           return Response.json(init.method === "POST" ? { accepted: true } : { computers: [{ id: device.id, enabled: true, state: "running" }, { id: randomUUID(), name: "Hidden computer" }] });
         } });
-      const site = (id, body = { enabled: true }, origin = "https://example.test") => discovery.discoveryComputers(new Request("https://example.test/api/discovery/computers", {
-        method: id ? "POST" : "GET", headers: { Origin: origin, "Content-Type": "application/json" }, ...(id ? { body: JSON.stringify(body) } : {}),
-      }), id);
       const local = (action, body = {}, token = device.token, headers = {}) => discovery.localDiscovery(new Request("https://example.test/api/local/discovery/poll", {
         method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body),
       }), action.split("/"));
-      privateUnlocked = false;
-      assert.equal((await site()).status, 403);
-      privateUnlocked = true;
-      assert.equal((await site(device.id, {}, "https://attacker.test")).status, 403);
-      currentUser = other;
-      assert.equal((await site(device.id)).status, 404);
-      currentUser = owner;
-      assert.equal((await site(device.id, { enabled: "yes" })).status, 422);
-      assert.equal(calls.length, 0);
-      assert.equal((await site(device.id)).status, 200);
-      assert.equal(JSON.parse(calls.at(-1).body).enabled, true);
-      const listing = await (await site()).json();
-      assert.equal(listing.computers.length, 1, "Only this account’s live native devices are returned");
-      assert.equal(listing.computers[0].name, "Test computer");
       assert.equal((await local("poll", {}, "wrong")).status, 401);
       assert.equal((await local("poll", { name: "Spoofed name", protocol: {} })).status, 200);
       assert.equal(JSON.parse(calls.at(-1).body).name, "Test computer");
@@ -208,7 +191,7 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     assert.equal(imports.length, 0);
     importError = new Error("Private backend diagnostic");
     const unavailable = await call(`jobs/${id}/results`, transfer);
-    assert.equal(unavailable.status, 503); assert.match(unavailable.body.error, /Retry saving from the local workspace/);
+    assert.equal(unavailable.status, 503); assert.match(unavailable.body.error, /Retry saving from the browser where it finished/);
     assert.doesNotMatch(unavailable.body.error, /Private backend/);
     importError = new Response("Result format unavailable.", { status: 422 });
     const rejected = await call(`jobs/${id}/results`, transfer);

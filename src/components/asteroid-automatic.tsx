@@ -65,6 +65,5 @@ export function AsteroidAutomatic({ onReview, onReviewable }: { onReview: () => 
     {!!summary?.recent.length && <details><summary>Recent fields</summary><ul className={styles.yours}>{summary.recent.slice(0, 10).map(entry => <li key={`${entry.contributor}:${entry.recorded_at}`}>
       {entry.search ? fieldName(entry.search) : "Field"} · {entry.state === "searched" ? `${entry.tracks?.unmatched ?? 0} unmatched, ${entry.tracks?.catalog_match ?? 0} known` : entry.reason ?? "Unusable"}{entry.timing?.seconds ? ` · ${minutes(entry.timing.seconds)}` : ""}
     </li>)}</ul></details>}
-    <p>Helper computers start this under Asteroids in the helper.</p>
   </section>;
 }

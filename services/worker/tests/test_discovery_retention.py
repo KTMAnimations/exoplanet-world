@@ -156,16 +156,13 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(self.manager.status(self.viewer,job['id'])['evidence']['message'],'Checking locally computed details')
         self.assertEqual(ledger.claim('native-verifier')['id'],child['id'])
 
-    def test_waiting_details_explain_a_pause_or_outdated_helper(self):
+    def test_waiting_details_explain_a_pause(self):
         job=self.expire(self.complete())
         self.manager.request_details(self.viewer,job['id'])
         archive.atomic_json(archive.root()/'shared/survey.json',{'enabled':False,'state':'paused'})
         self.assertEqual(self.manager.status(self.viewer,job['id'])['evidence']['message'],'Discovery is paused.')
         archive.atomic_json(archive.root()/'shared/survey.json',{'enabled':True,'state':'running'})
-        with patch('app.discovery.remote.capacity',return_value=0), patch('app.discovery.remote.status',
-                return_value=[{'enabled':True,'online':True,'update_required':True}]):
-            self.assertEqual(self.manager.status(self.viewer,job['id'])['evidence']['message'],
-                             'Update the local helper to prepare details.')
+        self.assertEqual(self.manager.status(self.viewer,job['id'])['evidence']['message'],'Details queued')
 
     def test_regenerated_details_keep_original_summary_and_reviews_separate(self):
         job=self.expire(self.complete())

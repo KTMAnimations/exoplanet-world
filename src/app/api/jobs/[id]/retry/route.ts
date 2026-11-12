@@ -20,7 +20,7 @@ export async function POST(request: Request, context: Context) {
     );
     const job = existing.rows[0];
     if (!job) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
-    if (job.execution?.kind === "local") return NextResponse.json({ error: "Retry this observation in its local workspace." }, { status: 409 });
+    if (job.execution?.kind === "local") return NextResponse.json({ error: "Retry this observation in the browser where it runs." }, { status: 409 });
     if (job.state !== "failed") {
       return NextResponse.json({ error: "Only a stopped observation can be retried." }, { status: 409 });
     }

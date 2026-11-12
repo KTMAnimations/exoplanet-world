@@ -78,9 +78,8 @@ export function MoonsActivity() {
   return state.wanted ? <span className={styles.navActivity} aria-label="Contribution running"> · running</span> : null;
 }
 
-function Contribution({ userId, onSignIn }: { userId?: string; onSignIn: () => void }) {
+function Contribution() {
   const state = useSyncExternalStore(subscribeContribution, contributionSnapshot, serverContributionSnapshot);
-  const [mode, setMode] = useState<"browser" | "helper">("browser");
   const [ready, setReady] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -90,24 +89,14 @@ function Contribution({ userId, onSignIn }: { userId?: string; onSignIn: () => v
     refresh(); const timer = setInterval(refresh, 15000);
     return () => { mounted = false; clearInterval(timer); };
   }, []);
-  const devices = useData<{ enabled: boolean; devices: { id: string; name: string; port: number; last_seen_at: string; moons: { submitted: number; current_submitted: number | null; active: boolean; tasks: number; recent: MoonsCompleted[]; previous?: MoonsCompleted[] } | null }[] }>(mode === "helper" && userId ? "/api/moons/computers" : null);
-  const helperKnown = devices.data?.devices.every(device => device.moons?.current_submitted != null);
-  const currentTotal = mode === "browser" ? state.currentSubmitted : helperKnown ? devices.data!.devices.reduce((total, device) => total + device.moons!.current_submitted!, 0) : null;
-  const lifetimeTotal = mode === "browser" ? state.submitted : devices.data?.devices.reduce((total, device) => total + (device.moons?.submitted ?? 0), 0) ?? 0;
-  const earlierTotal = currentTotal === null ? 0 : Math.max(0, lifetimeTotal - currentTotal);
-  const helperActive = devices.data?.devices.filter(device => device.moons?.active).length ?? 0;
-  const recent = mode === "browser" ? showHistory ? state.previous : state.recent : (devices.data?.devices.flatMap(device => (showHistory ? device.moons?.previous : device.moons?.recent) ?? []) ?? []).sort((a, b) => b.completed_at - a.completed_at).slice(0, 10);
+  const currentTotal = state.currentSubmitted;
+  const earlierTotal = currentTotal === null ? 0 : Math.max(0, state.submitted - currentTotal);
+  const recent = showHistory ? state.previous : state.recent;
   const active = state.wanted || state.phase === "pausing";
-  const now = useProgressClock(active && mode === "browser");
-  async function choose(value: "browser" | "helper") { if (value === "helper" && state.wanted) await moonsContributor().pause(); setMode(value); }
+  const now = useProgressClock(active);
   return <><section className={styles.contribute} aria-labelledby="moons-contribute-heading">
     <div className={styles.contributeMain}>
       <h2 id="moons-contribute-heading">Contribute</h2>
-      <div className={styles.mode} role="group" aria-label="Where to contribute">
-        <button aria-pressed={mode === "browser"} onClick={() => void choose("browser")}>This browser</button>
-        <button aria-pressed={mode === "helper"} onClick={() => void choose("helper")}>Local helper</button>
-      </div>
-      {mode === "browser" ? <>
         <div className={styles.actions}>
           {active ? <button className="primary-button" disabled={state.phase === "pausing"} onClick={() => void moonsContributor().pause()}><Pause size={15} />{state.phase === "pausing" ? "Pausing…" : "Pause contribution"}</button>
             : state.phase === "update-required" ? <button className="primary-button" onClick={() => window.location.reload()}>Reload tools <ArrowRight size={15} /></button>
@@ -117,43 +106,34 @@ function Contribution({ userId, onSignIn }: { userId?: string; onSignIn: () => v
         <details className={styles.resources}><summary>Resources</summary><div>
           <p>Orbital fits and recovery tests included.</p>
           <p>Up to {state.capacity.slots} {state.capacity.slots === 1 ? "task" : "parallel tasks"} · {moonBytes(state.capacity.memory_bytes)} total memory budget.</p>
-          <p className={styles.small}>Use the local helper for more parallel tasks and larger datasets.</p>
         </div></details>
-      </> : <div className={styles.helper}>
-        <p>Open <strong>Exomoons</strong> in the helper to run with this tab closed.</p>
-        <div className={styles.actions}><a className="primary-button" href="/api/local/download" download><Download size={15} />Download local helper</a>
-          {userId ? <Link className="text-button" href="/settings#local-computers">Connect a computer <ArrowUpRight size={14} /></Link> : <button className="text-button" onClick={onSignIn}>Sign in to connect a computer</button>}</div>
-        <p className={styles.small}>macOS or Linux · Python 3.11. Extract and run the launcher.</p>
-        {devices.data?.devices.map(device => <div className={styles.device} key={device.id}><span>{device.name}<small>{device.moons ? `${device.moons.current_submitted ?? "—"} current tasks completed · ${device.moons.active ? `${device.moons.tasks} active tasks` : "Not contributing now"}` : "Status unavailable"}</small></span>{device.port >= 1024 && device.port <= 65535 && <a href={`http://127.0.0.1:${device.port}/#moons`} target="_blank" rel="noreferrer">Open on this computer <ArrowUpRight size={13} /></a>}</div>)}
-        {devices.error && <p role="alert">{devices.error}</p>}
-      </div>}
     </div>
     <div className={styles.contributionStatus}>
-      <span className={styles.eyebrow}>{mode === "helper" ? "CONNECTED COMPUTERS" : "THIS BROWSER"}</span><button className={styles.total} aria-label="View completed tasks" aria-expanded={showCompleted && !showHistory} aria-controls="moons-completed" onClick={() => { setShowCompleted(value => showHistory || !value); setShowHistory(false); }}>{currentTotal?.toLocaleString() ?? "—"}</button><span>current tasks completed</span>
+      <span className={styles.eyebrow}>THIS BROWSER</span><button className={styles.total} aria-label="View completed tasks" aria-expanded={showCompleted && !showHistory} aria-controls="moons-completed" onClick={() => { setShowCompleted(value => showHistory || !value); setShowHistory(false); }}>{currentTotal?.toLocaleString() ?? "—"}</button><span>current tasks completed</span>
       {earlierTotal > 0 && <button className={`text-button ${styles.completedToggle}`} aria-expanded={showCompleted && showHistory} aria-controls="moons-completed" onClick={() => { setShowCompleted(value => !showHistory || !value); setShowHistory(true); }}>{earlierTotal.toLocaleString()} earlier tasks</button>}
       <div className={styles.liveStatus} role={state.phase === "error" ? "alert" : "status"}>
-        {active && mode === "browser" && <LoaderCircle size={15} className={state.phase === "working" || state.phase === "loading" ? "spin" : undefined} />}
-        <span>{mode === "helper" ? !userId ? "Sign in to see your computers." : devices.error ? "Computer status unavailable." : !devices.data ? "Checking your computers…" : helperActive ? `${helperActive} ${helperActive === 1 ? "computer is" : "computers are"} contributing.` : "Start Exomoons in the helper." : state.message}</span>
+        {active && <LoaderCircle size={15} className={state.phase === "working" || state.phase === "loading" ? "spin" : undefined} />}
+        <span>{state.message}</span>
       </div>
-      {state.tasks.length > 1 && mode === "browser" && <div className={styles.parallelTasks}>{state.tasks.map(task => <div key={task.id}>
+      {state.tasks.length > 1 && <div className={styles.parallelTasks}>{state.tasks.map(task => <div key={task.id}>
         <Link href={`/moons/${task.targetId}`} className={styles.currentTarget}>{task.target}</Link>
         <span>{task.message}</span><progress aria-label={`${task.target}: ${task.message}`} max={100} value={task.progress ?? undefined} />
         {moonWorkText(task) && <small>{moonWorkText(task)}</small>}
         {moonTimingText(task, now) && <small className={styles.progressTiming}>{moonTimingText(task, now)}</small>}
       </div>)}</div>}
-      {state.tasks.length <= 1 && state.target && mode === "browser" && <Link href={`/moons/${state.targetId}`} className={styles.currentTarget}>{state.target}</Link>}
-      {state.tasks.length <= 1 && active && mode === "browser" && ["loading", "downloading", "working", "publishing", "pausing"].includes(state.phase) && <>
+      {state.tasks.length <= 1 && state.target && <Link href={`/moons/${state.targetId}`} className={styles.currentTarget}>{state.target}</Link>}
+      {state.tasks.length <= 1 && active && ["loading", "downloading", "working", "publishing", "pausing"].includes(state.phase) && <>
         <progress aria-label={state.message} max={100} value={state.progress ?? undefined} />
         {moonWorkText(state) && <small>{moonWorkText(state)}</small>}
       </>}
-      {state.tasks.length <= 1 && active && mode === "browser" && moonTimingText(state, now) && <small className={styles.progressTiming}>{moonTimingText(state, now)}</small>}
+      {state.tasks.length <= 1 && active && moonTimingText(state, now) && <small className={styles.progressTiming}>{moonTimingText(state, now)}</small>}
       <button className={`text-button ${styles.completedToggle}`} aria-expanded={showCompleted && !showHistory} aria-controls="moons-completed" onClick={() => { setShowCompleted(value => showHistory || !value); setShowHistory(false); }}>{showCompleted && !showHistory ? "Hide completed tasks" : "View completed tasks"}</button>
     </div>
   </section>
     {showCompleted && <section id="moons-completed" className={styles.completed} aria-label="Completed tasks">
       <h3>{showHistory ? "Earlier contributions" : "Recent completed tasks"}</h3>
       {showHistory && <p>Previous analyses.</p>}
-      {recent.length ? <ul>{recent.map(item => <li key={item.id}><Link href={item.stage.includes("control") && !showHistory ? `/moons/${item.target}#sensitivity` : `/moons/${item.target}/runs/${item.id}${item.stage.includes("control") ? "#sensitivity" : "#light-curves"}`}><strong>{item.name}</strong><span>{completionLabel(item)} · View results <ArrowUpRight size={13} /></span></Link><time dateTime={new Date(item.completed_at * 1000).toISOString()}>{new Date(item.completed_at * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time></li>)}</ul> : <p>{mode === "helper" && !userId ? "Sign in to see completed tasks." : "No completed tasks yet."}</p>}
+      {recent.length ? <ul>{recent.map(item => <li key={item.id}><Link href={item.stage.includes("control") && !showHistory ? `/moons/${item.target}#sensitivity` : `/moons/${item.target}/runs/${item.id}${item.stage.includes("control") ? "#sensitivity" : "#light-curves"}`}><strong>{item.name}</strong><span>{completionLabel(item)} · View results <ArrowUpRight size={13} /></span></Link><time dateTime={new Date(item.completed_at * 1000).toISOString()}>{new Date(item.completed_at * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time></li>)}</ul> : <p>No completed tasks yet.</p>}
     </section>}
   </>;
 }
@@ -313,12 +293,12 @@ function TargetDetail({ id, run }: { id: string; run?: string }) {
   </section>;
 }
 
-export function MoonsWorkspace({ userId, onSignIn }: { userId?: string; onSignIn: () => void }) {
+export function MoonsWorkspace() {
   const { target, run } = useParams<{ target?: string; run?: string }>();
   const survey = useData<MoonsSummary>("/api/moons/summary");
   return <div className={`product-page page-enter ${styles.page}`}>
     <header className={styles.pageHead}><div><h1>Exomoons</h1></div><PrivateWorkspaceLock /></header>
-    <Contribution userId={userId} onSignIn={onSignIn} />
+    <Contribution />
     <ErrorNote error={survey.error} retry={survey.refresh} />
     <details className={styles.provenance}><summary>Survey totals</summary><div className={styles.surveyStats} aria-label="Live survey totals"><div><strong>{survey.data ? survey.data.targets.toLocaleString() : "—"}</strong><span>planets with usable data</span></div><div><strong>{survey.data?.current_completed_contributions?.toLocaleString() ?? "—"}</strong><span>current tasks completed · everyone</span></div><div><strong>{survey.data ? survey.data.contributors_online.toLocaleString() : "—"}</strong><span>contributors active now</span></div><div><strong>{survey.data ? moonBytes(survey.data.storage.stored_bytes + survey.data.storage.reserved_bytes) : "—"}</strong><span>shared cache · {survey.data ? moonBytes(survey.data.storage.limit_bytes) : "bounded"} limit</span></div></div></details>
     {target ? <TargetDetail key={`${target}:${run ?? "latest"}`} id={target} run={run} /> : <Catalogue />}

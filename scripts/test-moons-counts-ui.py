@@ -34,9 +34,7 @@ async def main():
         page.on('request',lambda request:writes.append(request.url) if request.method=='POST' else None)
         for path,value in [('auth/session',{'user':{'id':'local-test','name':'Local test'}}),
                 ('discovery/access',{'unlocked':True,'signed_in':True}),('jobs',{'jobs':[]}),
-                ('moons/targets?*',{'total':0,'targets':[]}),('moons/computers',{'enabled':True,'devices':[
-                    {'id':'device','name':'Local computer','port':8765,'last_seen_at':'2026-10-28T00:00:00Z',
-                     'moons':{'submitted':9,'current_submitted':5,'active':False,'tasks':0,'recent':rows[:5],'previous':rows[5:]}}]})]:
+                ('moons/targets?*',{'total':0,'targets':[]})]:
             await page.route('**/api/'+path,lambda route,request,*,value=value:route.fulfill(json=value))
         await page.route('**/api/moons/contribute/status',status)
         await page.route('**/api/moons/summary',summary)
@@ -66,11 +64,8 @@ async def main():
         await page.set_viewport_size({'width':390,'height':844})
         assert await page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
         await page.screenshot(path=str(output/'mobile-current.png'),full_page=True)
-        await page.get_by_role('button',name='Local helper',exact=True).click()
-        await page.wait_for_function("[...document.querySelectorAll('button')].some(b=>b.getAttribute('aria-label')==='View completed tasks'&&b.textContent==='5')")
-        await page.get_by_role('button',name='4 earlier tasks',exact=True).click()
-        assert await section.get_by_role('link').count()==4
-        await page.get_by_role('button',name='This browser',exact=True).click()
+        # Contribution runs only in this browser; the outdated helper option is gone.
+        assert not await page.get_by_role('button',name='Local helper',exact=True).count()
         await page.goto(BASE+'/moons/'+('a'*64)+'/runs/'+('b'*64))
         await page.get_by_role('heading',name='Old result planet',exact=True).wait_for()
         fresh=True
@@ -88,7 +83,7 @@ async def main():
         assert not errors,errors
         assert not writes,writes
         report={'reset_counter':[9,0],'current_survey_tasks':21,'earlier_browser_tasks':9,
-                'helper_current_tasks':5,'helper_earlier_tasks':4,'idle_refresh':True,'mobile_overflow':False,
+                'helper_option_removed':True,'idle_refresh':True,'mobile_overflow':False,
                 'full_reset_clears_history':True,'deleted_run_clears_cached_page':True,'browser_errors':errors}
         (output/'validation.json').write_text(json.dumps(report,indent=2));print(json.dumps(report))
         await browser.close()

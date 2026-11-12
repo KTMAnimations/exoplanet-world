@@ -38,7 +38,7 @@ def runtime_directory():
     for path in candidates:
         if (path / "runtime.json").is_file() and (path / "python.zip").is_file():
             return path
-    raise RuntimeError("The shared scientific fitting runtime is unavailable. Rebuild the application or update the local helper.")
+    raise RuntimeError("The shared scientific fitting runtime is unavailable. Try again shortly.")
 
 
 def fit_in_portable_runtime(fit):
@@ -47,7 +47,7 @@ def fit_in_portable_runtime(fit):
     import tempfile
     node = os.environ.get("EXOPLANET_WORLD_NODE_EXECUTABLE", os.environ.get("EXORELAY_NODE_EXECUTABLE")) or shutil.which("node")
     if not node:
-        raise RuntimeError("The shared scientific fitting runtime requires Node.js. Update the local helper to install its private runtime.")
+        raise RuntimeError("The shared scientific fitting runtime requires Node.js.")
     runtime = runtime_directory()
     cache = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", Path.home() / ".cache/exoplanet-world"))) / "science-runtime"
     cache.mkdir(parents=True, exist_ok=True)

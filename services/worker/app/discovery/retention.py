@@ -69,17 +69,12 @@ def status(manager, job, viewer=None):
             if child['state'] in ACTIVE:
                 message = child.get('message', 'Details queued')
                 if child['state'] == 'queued':
-                    from .remote import capacity, status as computers
                     from .survey import shared_state
                     # Without a computer to take it, the server runs it after the local grace period.
                     message = ('Checking locally computed details' if child.get('browser_proposal') or child.get('browser_submitted_count')
                                else 'Details queued')
                     if shared_state().get('enabled') is False:
                         message = 'Discovery is paused.'
-                    elif not capacity() and viewer and any(
-                            device.get('enabled') and device.get('online') and device.get('update_required')
-                            for device in computers(viewer)):
-                        message = 'Update the local helper to prepare details.'
                 return {'state': child['state'], 'job_id': child_id, 'message': message,
                         'progress': child.get('progress', 0)}
             if child['state'] in {'failed', 'cancelled'}:
