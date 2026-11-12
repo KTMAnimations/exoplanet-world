@@ -4,7 +4,6 @@ import { ReductionRun } from "@/components/reduction-run";
 import { KeepRunningNote } from "@/components/keep-running";
 import { ResultPlot } from "@/components/result-plot";
 import { LcoFilterRefit } from "@/components/lco-filter-refit";
-import { LocalComputers, LocalRunPanel } from "@/components/local-computers";
 import { ExecutionContext, ObservationActivityContext, ObservationArtifactContext } from "@/lib/execution-context";
 import { ExecutionChoice } from "@/components/execution-choice";
 import { ObservationInputRecovery, useObservationInputs } from "@/components/observation-inputs";
@@ -13,7 +12,6 @@ import { archiveImportNeedsServer, defaultAccountExecution, DEFAULT_REDUCTION_EX
 import { BrowserObservationWorkspace, useBrowserWorkspace } from "@/components/browser-observation-workspace";
 import { releaseSubmittedOriginals, stageBrowserUpload } from "../../services/browser_runner/client";
 import { checkBrowserArchive } from "@/lib/browser-archive-limit";
-import { localWorkspaceUrl } from "@/lib/local-execution";
 import { SupportLink } from "@/components/support-link";
 import { DiscoveryWorkspace } from "@/components/discovery-workspace";
 import { PrivateWorkspace } from "@/components/private-workspace-access";
@@ -1083,12 +1081,14 @@ function Workbench({ inputRecovery, displayedExecution, browserView, operationBu
     ? <ExecutionChoice value={displayedExecution ?? execution} onChange={onExecution} disabled={jobActionBusy || operationBusy || ["queued", "running", "uploading", "deleting"].includes(job.state) || job.submission?.state === "submitting"} />
     : null;
   if (inputRecovery) return <div className="product-page task-page page-enter"><header className="task-head"><h1>{job?.target ?? "Observation"}</h1></header>{inputRecovery}<div className="task-controls"><button className="text-button run-delete" disabled={jobActionBusy} onClick={() => job && onDelete(job)}><Trash2 />Remove observation</button></div></div>;
-  if (job?.execution?.kind === "local" && job.execution.runtime !== "browser" && job.state !== "succeeded") return <div className="product-page task-page page-enter">{executionControl}<LocalRunPanel job={job} /></div>;
+  // Older observations started outside this site: show their status only.
+  if (job?.execution?.kind === "local" && job.execution.runtime !== "browser" && job.state !== "succeeded") return <div className="product-page task-page page-enter">{executionControl}
+    <section className="single-task"><h2>{job.target || job.sourceName}</h2><p>{job.message} · {job.progress}%</p>
+      {job.error && <p className="star-error" role="alert">{apiErrorMessage(new Error(job.error), "This run did not finish")}</p>}</section></div>;
   return (
     <div className="product-page task-page page-enter">
       <header className="task-head"><h1>{job?.state === "succeeded" ? "Submit to AAVSO" : archiveView && !job ? "Public archive" : "New reduction"}</h1>{reductionStep > 0 && <span>{job?.state === "cancelled" ? "Cancelled" : `Step ${reductionStep} of 4`}</span>}</header>
       {executionControl}
-      {job?.execution?.kind === "local" && job.execution.runtime !== "browser" && <p className="local-provenance">{job.execution.runtime === "browser" ? "Reduced in your browser" : `Reduced on ${job.execution.deviceName}`} · <a href={localWorkspaceUrl(job.execution, job.id) ?? "#"} target="_blank" rel="noreferrer">Open local workspace</a></p>}
       {reductionStep > 0 && job?.state !== "cancelled" && <div className="task-progress" aria-label={`Step ${reductionStep} of 4`}><i style={{ width: `${(reductionStep / 4) * 100}%` }} /></div>}
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your AAVSO account</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
       {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data</Link><PublicArchiveBrowser key={user?.id} onImported={onImported} /></> : <RequestStep key={user?.id} execution={execution} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
@@ -1170,7 +1170,7 @@ function FailureStep({ job, onRetry, onReset }: { job: JobRecord; onRetry: () =>
   if (job.execution?.kind === "local" && job.execution.phase === "syncing" && job.execution.syncError) {
     return <section className="single-task single-task--failure"><span className="micro-label">ACCOUNT SAVE FAILED</span>
       <h2>Results need saving</h2><p>{job.execution.syncError}</p>
-      <p>EXOTIC completed on your computer. Open the browser where it finished and choose “Save results to account”.</p>
+      <p>EXOTIC finished in your browser. Open the browser where it finished and choose “Save results to account”.</p>
       <SupportLink jobId={job.id} stage="reduction" /></section>;
   }
   const failure = reductionFailure(job);
@@ -1287,7 +1287,6 @@ function Settings({ user, onConnect, onSignIn, onSignOut, onNameSaved }: { user:
           </div>
         </section>
         {user && <AstrometryAccountSettings key={user.id} accountId={user.id} />}
-        {user && <LocalComputers key={`local-${user.id}`} accountId={user.id} />}
       </div>
       <aside className="settings-support" aria-labelledby="support-heading">
         <h2 id="support-heading"><Mail size={16} /> Support</h2>

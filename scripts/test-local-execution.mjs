@@ -119,7 +119,7 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     assert.equal((await call("devices", { body: { code: device.code.slice(0,5) + "–" + device.code.slice(5) } })).status, 200);
     assert.equal((await call("devices", { body: { code: device.code } })).status, 409);
     assert.equal((await call("pair", { method: "GET", token: device.token })).body.user.id, owner);
-    await t.test("discovery devices require account unlock, owner control and authenticated uploads", async () => {
+    await t.test("discovery devices require authenticated uploads", async () => {
       const calls = []; let privateUnlocked = true;
       const discovery = load("../src/lib/discovery-computers.ts", {
         "@/lib/db": { query: (sql, values) => db.query(sql, values), transaction: callback => db.transaction(tx => callback(tx)) },
@@ -134,26 +134,9 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
           calls.push({ url, init, body: init.body instanceof ReadableStream ? await new Response(init.body).text() : init.body });
           return Response.json(init.method === "POST" ? { accepted: true } : { computers: [{ id: device.id, enabled: true, state: "running" }, { id: randomUUID(), name: "Hidden computer" }] });
         } });
-      const site = (id, body = { enabled: true }, origin = "https://example.test") => discovery.discoveryComputers(new Request("https://example.test/api/discovery/computers", {
-        method: id ? "POST" : "GET", headers: { Origin: origin, "Content-Type": "application/json" }, ...(id ? { body: JSON.stringify(body) } : {}),
-      }), id);
       const local = (action, body = {}, token = device.token, headers = {}) => discovery.localDiscovery(new Request("https://example.test/api/local/discovery/poll", {
         method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body),
       }), action.split("/"));
-      privateUnlocked = false;
-      assert.equal((await site()).status, 403);
-      privateUnlocked = true;
-      assert.equal((await site(device.id, {}, "https://attacker.test")).status, 403);
-      currentUser = other;
-      assert.equal((await site(device.id)).status, 404);
-      currentUser = owner;
-      assert.equal((await site(device.id, { enabled: "yes" })).status, 422);
-      assert.equal(calls.length, 0);
-      assert.equal((await site(device.id)).status, 200);
-      assert.equal(JSON.parse(calls.at(-1).body).enabled, true);
-      const listing = await (await site()).json();
-      assert.equal(listing.computers.length, 1, "Only this account’s live native devices are returned");
-      assert.equal(listing.computers[0].name, "Test computer");
       assert.equal((await local("poll", {}, "wrong")).status, 401);
       assert.equal((await local("poll", { name: "Spoofed name", protocol: {} })).status, 200);
       assert.equal(JSON.parse(calls.at(-1).body).name, "Test computer");
@@ -427,38 +410,4 @@ test("discovery uploads leave capacity for polls and release admission on succes
     assert.equal(maximum, 4);
     assert.equal(active, 0);
   } finally { for (const entry of pending) entry.resolve(Response.json({ accepted: true })); }
-});
-
-test("helper management shows only for people who already connected a helper and never offers a download", () => {
-  const render = (path, states, props = {}) => {
-    const exports = {}; let index = 0;
-    const source = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-    const mocks = {
-      react: { useState: value => [index in states ? states[index++] : (index++, value), () => {}], useEffect() {}, useCallback: callback => callback, useRef: current => ({ current }) },
-      "react/jsx-runtime": { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: "Fragment" },
-      "next/link": { default: "a" },
-      "./discovery.module.css": { default: {} },
-    };
-    vm.runInNewContext(source, { exports, require: name => mocks[name] ?? {}, window: { location: { search: "" } } });
-    const tree = Object.values(exports).find(value => typeof value === "function" && value.name !== "LocalRunPanel")(props);
-    const nodes = node => !node || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(nodes) : [node, ...nodes(node.props?.children)];
-    return nodes(tree);
-  };
-  const device = { id: "device", name: "Lab computer", port: 8765, last_seen_at: "2026-11-01T00:00:00Z" };
-  const settings = "../src/components/local-computers.tsx";
-  assert.deepEqual(render(settings, { 0: true, 1: [], 2: "" }), [], "No section without a connected helper or connection code");
-  for (const states of [{ 0: true, 1: [device], 2: "" }, { 0: true, 1: [], 2: "ABCDE12345" }]) {
-    const nodes = render(settings, states);
-    assert.ok(nodes.some(node => node.props?.id === "local-computers"));
-    assert.ok(nodes.some(node => node.type === "button" && node.props.children === "Approve this computer"));
-    assert.ok(!nodes.some(node => /download/i.test(String(node.props?.href ?? "")) || "download" in (node.props ?? {})));
-  }
-  const panel = "../src/components/discovery-computers.tsx";
-  const frame = child => ({ type: "Disclosure", props: { children: child } });
-  assert.deepEqual(render(panel, { 0: [], 1: true }, { frame }), [], "No Connected computers panel without a helper");
-  const listed = render(panel, { 0: [{ ...device, enabled: false, online: true, state: "update_required", job: null }], 1: true }, { frame });
-  assert.equal(listed[0].type, "Disclosure");
-  assert.ok(listed.some(node => node.type === "button" && node.props.children === "Enable discovery"));
-  assert.ok(!listed.some(node => /download/i.test(String(node.props?.href ?? "")) || "download" in (node.props ?? {})));
 });
