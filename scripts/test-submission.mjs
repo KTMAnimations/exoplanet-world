@@ -507,6 +507,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/jobs': {},
     '@/lib/observation-inputs': { inputExpiryLabel },
     '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },
+    '@/components/account-name': { AccountNameForm: 'AccountNameForm' },
     '@/components/result-plot': { ResultPlot: 'ResultPlot' },
     '@/components/observation-inputs': { useObservationInputs: () => windowMocks.inputs ?? ({ checking: false }), ObservationInputRecovery: 'ObservationInputRecovery' },
     '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: windowMocks.browserJobs ?? [], workspace: windowMocks.workspace ?? null, error: '', cancelOpening: windowMocks.cancelOpening ?? (async () => windowMocks.workspace ?? null), open: windowMocks.openBrowser ?? (async () => {}) }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
@@ -783,6 +784,54 @@ test('confirmed rejection preserves the reason and sign-in opens the existing di
   index.find(node => node.type === 'button' && node.props.children === 'Sign in').props.onClick();
   assert.equal(signedIn, true);
   assert.equal(started, false);
+});
+
+test('settings lets a signed-in person save a name that only they see', () => {
+  const d = dashboard({}, async () => {});
+  const saved = [];
+  const settings = d.nodes(d.exports.settings({ user: { id: 'owner', displayName: 'Jane', observerCode: 'REAL' }, onSignOut() {}, onNameSaved: name => saved.push(name) }));
+  const form = settings.find(node => node.type === 'AccountNameForm');
+  assert.equal(form.props.name, 'Jane');
+  form.props.onSaved('Jane Doe');
+  assert.deepEqual(saved, ['Jane Doe']);
+  assert.match(JSON.stringify(settings), /Public pages show your observer code/);
+  assert.equal(d.nodes(d.exports.settings({ user: null, onSignOut() {} })).some(node => node.type === 'AccountNameForm'), false);
+});
+
+test('signing in with AAVSO asks for a name only when the account has none', async () => {
+  for (const [displayName, prompted] of [[null, true], ['Jane', false]]) {
+    const fetcher = async url => String(url).startsWith('/api/auth/session')
+      ? Response.json({ user: { id: 'owner', email: 'owner@example.test', displayName, observerCode: 'REAL' } }) : Response.json({ jobs: [] });
+    const d = dashboard({ authOpen: true }, fetcher);
+    await d.render().find(node => node.props?.signIn === true).props.onConnected();
+    assert.equal(d.states.authOpen, false);
+    assert.equal(d.states.namePrompt, prompted);
+    const form = d.render().find(node => node.type === 'AccountNameForm');
+    assert.equal(Boolean(form), prompted);
+    if (!prompted) continue;
+    assert.equal(form.props.name, null);
+    form.props.onSaved('Jane Doe');
+    assert.equal(d.states.user.displayName, 'Jane Doe');
+    assert.equal(d.states.namePrompt, false);
+  }
+});
+
+test('a saved name is tidied, bounded and stored only for the signed-in account', async () => {
+  const writes = [];
+  const route = compile('../src/app/api/account/name/route.ts', {
+    'next/server': { NextResponse: { json: (body, init) => Response.json(body, init) } },
+    '@/lib/account-name': compile('../src/lib/account-name.ts', {}),
+    '@/lib/db': { query: async (_sql, values) => { writes.push(values); return { rows: [] }; } },
+    '@/lib/session': { assertSameOrigin() {}, requireUser: async () => ({ id: 'owner' }) },
+  });
+  const put = body => route.PUT(new Request('https://exoplanet.world/api/account/name', { method: 'PUT', body: typeof body === 'string' ? body : JSON.stringify(body) }));
+  const response = await put({ name: '  Jane \n  Vaid ' });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { name: 'Jane Doe' });
+  assert.equal(JSON.stringify(writes), JSON.stringify([['owner', 'Jane Doe']]));
+  for (const name of ['', '   ', 'x'.repeat(81), 'Jane\u202eVaid', 42, null]) assert.equal((await put({ name })).status, 422, String(name));
+  assert.equal((await put('{broken')).status, 400);
+  assert.equal(writes.length, 1);
 });
 
 test('settings shows the observer code and direct contact links without service or equipment clutter', () => {

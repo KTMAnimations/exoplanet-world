@@ -27,6 +27,7 @@ import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { apiErrorMessage, readApiPayload, readApiResponse } from "@/lib/api-response";
 import { AstrometryAccountSettings } from "@/components/astrometry-account-settings";
+import { AccountNameForm } from "@/components/account-name";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -86,6 +87,7 @@ const observationPath = (id: string) => `/observations/${encodeURIComponent(id)}
 type User = {
   id: string;
   email: string;
+  displayName: string | null;
   observerCode: string | null;
   aavsoProfile: unknown;
 };
@@ -143,6 +145,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const [deleteCandidate, setDeleteCandidate] = useState<JobRecord | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [authOpen, setAuthOpen] = useState(false);
+  const [namePrompt, setNamePrompt] = useState(false);
 
   const [connectOpen, setConnectOpen] = useState(false);
   const [submissionOpen, setSubmissionOpen] = useState<string | null>(null);
@@ -484,10 +487,13 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   };
 
   const signedInAavso = useCallback(async () => {
-    await loadAccount();
+    const account = await loadAccount();
     setAuthOpen(false);
-    setToast("Signed in with AAVSO.");
-  }, [loadAccount, setAuthOpen, setToast]);
+    // New and existing accounts without a name are asked once per sign-in.
+    if (account.user && !account.user.displayName) setNamePrompt(true);
+    else setToast("Signed in with AAVSO.");
+  }, [loadAccount, setAuthOpen, setNamePrompt, setToast]);
+  const savedName = useCallback((name: string) => setUser(current => current ? { ...current, displayName: name } : current), []);
 
   const signOut = async () => {
     try {
@@ -945,7 +951,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     discover: <PrivateWorkspace key={user?.id ?? "signed-out"} title="Discover" userId={user?.id} onSignIn={openSignIn}><DiscoveryWorkspace userId={user?.id} accountLoading={loading} onSignIn={openSignIn} /></PrivateWorkspace>,
     asteroids: <AsteroidsPage userId={user?.id} accountLoading={loading} onSignIn={openSignIn} />,
     moons: <PrivateWorkspace key={user?.id ?? "signed-out"} title="Exomoons" userId={user?.id} onSignIn={openSignIn}><MoonsWorkspace userId={user?.id} onSignIn={openSignIn} /></PrivateWorkspace>,
-    settings: <Settings user={user} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} />,
+    settings: <Settings user={user} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onNameSaved={savedName} />,
   };
 
   return (
@@ -992,6 +998,16 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           <h2>Sign in with AAVSO</h2>
           <p><a className="text-button" href="https://auth.aavso.org/u/signup" target="_blank" rel="noreferrer">Create an AAVSO account <ArrowUpRight /></a></p>
           <AavsoConnection signIn onConnected={signedInAavso} />
+        </Modal>
+      )}
+
+      {namePrompt && user && (
+        <Modal onClose={() => setNamePrompt(false)}>
+          <h2>Your name</h2>
+          <p className="settings-note">Only you see it, in Settings. Public pages show your observer code.</p>
+          <AccountNameForm name={null} autoFocus onSaved={name => { savedName(name); setNamePrompt(false); setToast("Signed in with AAVSO."); }}>
+            <button type="button" className="text-button" onClick={() => setNamePrompt(false)}>Later</button>
+          </AccountNameForm>
         </Modal>
       )}
 
@@ -1250,11 +1266,16 @@ function AavsoSubmissionsLink({ observerCode }: { observerCode: string }) {
   return <a className="text-button aavso-submissions-link" href={aavsoSubmissionsUrl(observerCode)} target="_blank" rel="noreferrer">Your AAVSO submissions <ArrowUpRight size={14} /></a>;
 }
 
-function Settings({ user, onConnect, onSignIn, onSignOut }: { user: User | null; onConnect: () => void; onSignIn: () => void; onSignOut: () => void }) {
+function Settings({ user, onConnect, onSignIn, onSignOut, onNameSaved }: { user: User | null; onConnect: () => void; onSignIn: () => void; onSignOut: () => void; onNameSaved: (name: string) => void }) {
   return <div className="product-page settings-page page-enter">
     <header className="page-head"><h1>Settings</h1></header>
     <div className="settings-layout">
       <div className="settings-main">
+        {user && <section className="settings-section" aria-labelledby="name-settings-heading">
+          <header className="settings-section-heading"><h2 id="name-settings-heading">Name</h2></header>
+          <p className="settings-note">Only you see your name. Public pages show your observer code.</p>
+          <AccountNameForm key={`name-${user.id}`} name={user.displayName} onSaved={onNameSaved} />
+        </section>}
         <section className="settings-section" aria-labelledby="account-settings-heading">
           <header className="settings-section-heading"><UserRound /><h2 id="account-settings-heading">AAVSO account</h2></header>
           {user?.observerCode ? <dl className="settings-identity"><dt>Observer code</dt><dd>{user.observerCode}</dd></dl>

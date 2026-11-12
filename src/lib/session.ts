@@ -10,6 +10,7 @@ const SESSION_SECONDS = 60 * 60 * 24 * 30;
 export type SessionUser = {
   id: string;
   email: string;
+  displayName: string | null;
   observerCode: string | null;
   aavsoProfile: unknown;
 };
@@ -17,6 +18,7 @@ export type SessionUser = {
 type SessionRow = {
   id: string;
   email: string;
+  display_name: string | null;
   observer_code: string | null;
   aavso_profile: unknown;
 };
@@ -30,7 +32,7 @@ export async function currentUser(): Promise<SessionUser | null> {
   const token = jar.get(COOKIE_NAME)?.value ?? jar.get(LEGACY_COOKIE_NAME)?.value;
   if (!token) return null;
   const result = await query<SessionRow>(
-    `SELECT u.id, u.email, a.observer_code, u.aavso_profile
+    `SELECT u.id, u.email, u.display_name, a.observer_code, u.aavso_profile
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        JOIN aavso_accounts a ON a.user_id = u.id
@@ -42,6 +44,7 @@ export async function currentUser(): Promise<SessionUser | null> {
   return {
     id: row.id,
     email: row.email,
+    displayName: row.display_name,
     observerCode: row.observer_code,
     aavsoProfile: row.aavso_profile,
   };
