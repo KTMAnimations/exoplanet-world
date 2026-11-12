@@ -825,11 +825,11 @@ test('a saved name is tidied, bounded and stored only for the signed-in account'
     '@/lib/session': { assertSameOrigin() {}, requireUser: async () => ({ id: 'owner' }) },
   });
   const put = body => route.PUT(new Request('https://exoplanet.world/api/account/name', { method: 'PUT', body: typeof body === 'string' ? body : JSON.stringify(body) }));
-  const response = await put({ name: '  Jane \n  Vaid ' });
+  const response = await put({ name: '  Jane \n  Doe ' });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { name: 'Jane Doe' });
   assert.equal(JSON.stringify(writes), JSON.stringify([['owner', 'Jane Doe']]));
-  for (const name of ['', '   ', 'x'.repeat(81), 'Jane\u202eVaid', 42, null]) assert.equal((await put({ name })).status, 422, String(name));
+  for (const name of ['', '   ', 'x'.repeat(81), 'Jane\u202eDoe', 42, null]) assert.equal((await put({ name })).status, 422, String(name));
   assert.equal((await put('{broken')).status, 400);
   assert.equal(writes.length, 1);
 });

@@ -46,7 +46,7 @@ def test_readiness_walks_to_a_batch_and_an_ades_file(tmp_path,monkeypatch):
     assert status(m,owner,key)['status']=='needs_names'
     with pytest.raises(ArchiveError):reports.save_measurer(m,owner,'K',True,'FIRST')
     with pytest.raises(ArchiveError):reports.save_measurer(m,owner,'J. Doe',False,'FIRST')
-    reports.save_measurer(m,owner,'  K.   Vaid ',True,'FIRST')
+    reports.save_measurer(m,owner,'  J.   Doe ',True,'FIRST')
     assert reports.listing(m,owner)['measurer']['name']=='J. Doe' and status(m,owner,key)['status']=='needs_approval'
     with pytest.raises(ArchiveError):reports.approve(m,other,key,True)
     with pytest.raises(ArchiveError):reports.create_batch(m,owner)
