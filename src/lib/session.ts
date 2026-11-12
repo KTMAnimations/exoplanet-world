@@ -5,7 +5,11 @@ import { query } from "@/lib/db";
 
 const COOKIE_NAME = "exoplanet_world_session";
 const LEGACY_COOKIE_NAME = "exorelay_session";
-const SESSION_SECONDS = 60 * 60 * 24 * 30;
+// Logins do not expire: a session stays valid on the server until the person
+// signs out. Browsers cap a cookie's own lifetime (~400 days), so the cookie is
+// set to that ceiling and refreshed on each visit to keep active users signed in
+// indefinitely. deleteCurrentSession (sign-out) is the only thing that ends one.
+const COOKIE_SECONDS = 60 * 60 * 24 * 400;
 
 export type SessionUser = {
   id: string;
@@ -36,7 +40,7 @@ export async function currentUser(): Promise<SessionUser | null> {
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        JOIN aavso_accounts a ON a.user_id = u.id
-      WHERE s.token_hash = $1 AND s.expires_at > now()`,
+      WHERE s.token_hash = $1`,
     [hashSessionToken(token)],
   );
   const row = result.rows[0];
@@ -58,9 +62,11 @@ export async function requireUser() {
 
 export async function createSession(userId: string) {
   const token = randomBytes(32).toString("base64url");
+  // expires_at is retained for schema compatibility but no longer gates sign-in;
+  // a far-future value keeps the column meaningful without expiring the login.
   await query(
     `INSERT INTO sessions (token_hash, user_id, expires_at)
-     VALUES ($1, $2, now() + interval '30 days')`,
+     VALUES ($1, $2, now() + interval '1000 years')`,
     [hashSessionToken(token), userId],
   );
   return token;
@@ -78,10 +84,17 @@ export function attachSession(response: NextResponse, token: string) {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://"),
-    maxAge: SESSION_SECONDS,
+    maxAge: COOKIE_SECONDS,
     path: "/",
     priority: "high",
   });
+}
+
+/** Slide the login cookie forward on each visit so an active session never lapses. */
+export async function refreshSession(response: NextResponse) {
+  const jar = await cookies();
+  const token = jar.get(COOKIE_NAME)?.value ?? jar.get(LEGACY_COOKIE_NAME)?.value;
+  if (token) attachSession(response, token);
 }
 
 export function clearSession(response: NextResponse) {

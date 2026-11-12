@@ -85,6 +85,25 @@ test("sign-in uses the current cookie and logout clears both spellings", () => {
   assert.deepEqual(values, {});
 });
 
+test("logins do not expire: no expiry filter, far-future rows, and a long refreshed cookie", async () => {
+  const queries = [];
+  const db = { query: async (sql) => { queries.push(sql); return { rows: [{ id: "u", email: "e", display_name: null, observer_code: "RVBA", aavso_profile: null }] }; } };
+  const api = load("session", { NODE_ENV: "production", NEXT_PUBLIC_APP_URL: "https://exoplanet.world" },
+    { "@/lib/db": db, "next/headers": { cookies: async () => jar({ exoplanet_world_session: "live" }) } });
+  await api.createSession("u");
+  assert.match(queries.at(-1), /INSERT INTO sessions/);
+  assert.doesNotMatch(queries.at(-1), /30 days/, "sessions are no longer created with a 30-day limit");
+  assert.match(queries.at(-1), /1000 years/);
+  await api.currentUser();
+  assert.doesNotMatch(queries.at(-1), /expires_at > now\(\)/, "sign-in must not be gated on expiry");
+  const maxAges = [];
+  const response = { cookies: { set: (_name, _value, options) => maxAges.push(options.maxAge) } };
+  api.attachSession(response, "live");
+  assert.ok(maxAges.some(age => age > 60 * 60 * 24 * 365), "the login cookie outlives a year");
+  await api.refreshSession(response);
+  assert.ok(maxAges.filter(age => age > 60 * 60 * 24 * 365).length >= 2, "an active visit slides the cookie forward");
+});
+
 test("workspace unlock survives cookie naming changes and stays bound to the same account and session", async () => {
   const hash = await security.hashDiscoveryPassword("test-only-password");
   const token = security.discoveryToken("owner", "same-session", hash, secret);

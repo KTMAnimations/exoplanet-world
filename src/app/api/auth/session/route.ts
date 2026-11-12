@@ -5,13 +5,18 @@ import {
   clearSession,
   currentUser,
   deleteCurrentSession,
+  refreshSession,
 } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    return NextResponse.json({ user: await currentUser() });
+    const user = await currentUser();
+    const response = NextResponse.json({ user });
+    // Renew the login cookie on each visit so an active session never expires.
+    if (user) await refreshSession(response);
+    return response;
   } catch {
     return NextResponse.json({ user: null });
   }
