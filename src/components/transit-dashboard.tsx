@@ -1184,17 +1184,11 @@ function FailureStep({ job, onRetry, onReset }: { job: JobRecord; onRetry: () =>
 }
 
 function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClearSubmission, onCheckSubmission, checkingSubmission, submissionJobId, onReset }: { job: JobRecord; observerCode: string | null; connected: boolean; onConnect: () => void; onSubmit: () => void; onClearSubmission: () => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null; onReset: () => void }) {
-  const [selectedGraph, setSelectedGraph] = useState("lightcurve");
   const resolveArtifact = useContext(ObservationArtifactContext);
   const resultUrl = (artifact: Artifact) => resolveArtifact?.(job.id, artifact.path) ?? artifactUrl(job, artifact);
   const plot = job.artifacts.find((artifact) => artifact.kind === "plot");
   const corner = publicGraphs(job.artifacts.map((artifact) => ({ ...artifact, url: resultUrl(artifact) }))).find((item) => item.key === "corner")?.url;
   const graphUrl = plot ? resultUrl(plot) : null;
-  const graphs = [
-    ...(graphUrl ? [{ key: "lightcurve", label: "Light curve", url: graphUrl }] : []),
-    ...(corner ? [{ key: "corner", label: "Corner plot", url: corner }] : []),
-  ];
-  const activeGraph = graphs.find(graph => graph.key === selectedGraph) ?? graphs[0];
   const submission = job.artifacts.find((artifact) => artifact.kind === "package");
   const quality = job.quality;
   const aavso = job.submission;
@@ -1205,10 +1199,10 @@ function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClear
   const submitLabel = submitted ? "Submitted to AAVSO" : inProgress ? aavso?.checking ? "View AAVSO check" : "View submission progress" : connected ? "Submit with AAVSO" : "Connect AAVSO";
   const searchUrl = aavsoSearchUrl(job, observerCode);
   return <section className="result-workspace">
-    <div className="result-plot"><div className="result-graph">
-      {graphs.length > 1 && <div className="record-tabs" role="group" aria-label="Result plots">{graphs.map(graph => <button type="button" key={graph.key} className={activeGraph?.key === graph.key ? "active" : ""} aria-pressed={activeGraph?.key === graph.key} onClick={() => setSelectedGraph(graph.key)}>{graph.label}</button>)}</div>}
-      {activeGraph ? <ResultPlot key={activeGraph.url} url={activeGraph.url} label={activeGraph.label} target={job.target ?? "observation"} /> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}
-    </div></div>
+    <div className="result-plot">
+      <div className="result-graph">{graphUrl ? <ResultPlot key={graphUrl} url={graphUrl} label="Light curve" target={job.target ?? "observation"} /> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}</div>
+      {corner && <div className="result-graph"><ResultPlot key={corner} url={corner} label="Corner plot" target={job.target ?? "observation"} /></div>}
+    </div>
     <div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><dl><div><dt>SNR</dt><dd>{fitSnr(quality)?.toFixed(1) ?? "—"}</dd></div>{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar.match(/^#\d+/)?.[0] ?? quality.comparisonStar}</dd></div>}<div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{quality?.transitOutsideFrames && <p className="submission-state submission-state--warning" role="status">EXOTIC predicted no transit midpoint in these frames, so this light curve may not show a transit. Check it before submitting.</p>}{submission && <a className="secondary-button result-download" href={resultUrl(submission)}><Download /> Download package</a>}{connected && !submitted && !inProgress && !needsReview && <p className="result-sharing-note">Submitting shares this observation under the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</p>}{aavso && <p className={submissionFailed ? "submission-state submission-state--error" : needsReview ? "submission-state submission-state--warning" : "submission-state"} role={submissionFailed ? "alert" : undefined}>{aavso.message}</p>}{job.execution?.kind !== "local" && job.sourceName.startsWith("LCO-") && !submitted && !inProgress && !needsReview && <LcoFilterRefit jobId={job.id} previousError={job.error} />}{needsReview ? <><button className="primary-button result-submit" disabled={checkingSubmission} onClick={onCheckSubmission}>{checkingSubmission ? <LoaderCircle className="spin" /> : <RefreshCw />} Check AAVSO</button><a className="text-button submission-record" href={searchUrl} target="_blank" rel="noreferrer">Open AAVSO search <ArrowUpRight /></a><button className="text-button submission-record" onClick={onClearSubmission}>No record found. Retry</button></> : <button className="primary-button result-submit" disabled={submitted || checkingSubmission && !inProgress} onClick={inProgress || connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}{(submissionFailed || needsReview) && <SupportLink jobId={job.id} stage="submission" />}<button className="text-button" onClick={onReset}>Start another reduction</button></div>
     <div className="result-geometry"><TransitVisualizer jobId={job.id} planetName={job.target} resultReady /></div>
     <ArtifactList job={job} />

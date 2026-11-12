@@ -511,7 +511,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/components/result-plot': { ResultPlot: 'ResultPlot' },
     '@/components/observation-inputs': { useObservationInputs: () => windowMocks.inputs ?? ({ checking: false }), ObservationInputRecovery: 'ObservationInputRecovery' },
     '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: windowMocks.browserJobs ?? [], workspace: windowMocks.workspace ?? null, error: '', cancelOpening: windowMocks.cancelOpening ?? (async () => windowMocks.workspace ?? null), open: windowMocks.openBrowser ?? (async () => {}) }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
-    '@/lib/gallery': { publicGraphs: () => [] },
+    '@/lib/gallery': windowMocks.gallery ?? { publicGraphs: () => [] },
     '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),
     '@/lib/aavso-observations': compile('../src/lib/aavso-observations.ts', {}, { URLSearchParams }),
     '@/lib/reduction-execution': reductionExecution,
@@ -1358,4 +1358,21 @@ test('a completed fit with no predicted transit in the frames shows a warning an
   assert.equal(nodes.find(node => node.props?.className === 'primary-button result-submit').props.disabled, false);
   const ordinary = d.nodes(d.exports.result({ job: { ...job, quality: { ...job.quality, transitOutsideFrames: false } }, connected: true, checkingSubmission: false }));
   assert.equal(ordinary.some(node => /EXOTIC predicted no transit midpoint/.test(String(node.props?.children ?? ''))), false);
+});
+
+
+test('a completed reduction shows the EXOTIC corner plot underneath the light curve', () => {
+  const gallery = compile('../src/lib/gallery.ts', {});
+  const d = dashboard({}, async () => Response.json({}), { gallery });
+  const job = { id: 'qatar', state: 'succeeded', target: 'Qatar-1 b', sourceName: 'qatar.zip', updatedAt: '2026-11-12T06:00:00Z',
+    artifacts: [{ kind: 'plot', path: 'output/FinalLightCurve_Qatar-1 b_2026-10-24.png', name: 'FinalLightCurve_Qatar-1 b_2026-10-24.png' },
+      { kind: 'other', path: 'output/temp/Triangle_Qatar-1 b_2026-10-24.png', name: 'Triangle_Qatar-1 b_2026-10-24.png' },
+      { kind: 'report', path: 'output/AAVSO_Qatar-1 b.txt', name: 'AAVSO_Qatar-1 b.txt' }] };
+  const nodes = d.nodes(d.exports.result({ job, connected: true, checkingSubmission: false }));
+  const plots = nodes.filter(node => node.type === 'ResultPlot');
+  assert.deepEqual(plots.map(plot => plot.props.label), ['Light curve', 'Corner plot']);
+  assert.match(decodeURIComponent(plots[1].props.url), /output\/temp\/Triangle_Qatar-1 b_2026-10-24\.png/);
+  assert.equal(nodes.some(node => node.props?.className === 'record-tabs'), false, 'Both plots show without switching tabs');
+  const lightOnly = d.nodes(d.exports.result({ job: { ...job, artifacts: job.artifacts.filter(item => !item.path.includes('Triangle')) }, connected: true, checkingSubmission: false }));
+  assert.deepEqual(lightOnly.filter(node => node.type === 'ResultPlot').map(plot => plot.props.label), ['Light curve']);
 });
