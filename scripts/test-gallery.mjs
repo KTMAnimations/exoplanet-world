@@ -51,7 +51,7 @@ test('an account-save failure explains the completed reduction without offering 
     execution: { kind: 'local', phase: 'syncing', syncError: 'Result format unavailable.' } };
   const html = renderToStaticMarkup(React.createElement(views.failure, { job, onRetry() {}, onReset() {} }));
   assert.match(html, /ACCOUNT SAVE FAILED/); assert.match(html, /Results need saving/);
-  assert.match(html, /Result format unavailable/); assert.match(html, /EXOTIC finished in your browser/);
+  assert.match(html, /Result format unavailable/); assert.match(html, /EXOTIC completed/);
   assert.match(html, /Save results to account/);
   assert.doesNotMatch(html, /REDUCTION STOPPED|Try again|Use another upload|<button/);
 });
