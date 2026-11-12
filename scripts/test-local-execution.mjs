@@ -257,6 +257,32 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
       assert.equal(registered.status, 202, JSON.stringify(registered.body));
       assert.equal(registered.body.job.execution.runtime, "browser");
       assert.equal(registered.body.job.execution.recoveryHash, undefined);
+      await browserTest.test("unresponsive browser recovery fences stale attempts and preserves a concurrently completed result", async () => {
+        const jobId = randomUUID(), oldAttempt = randomUUID(), newAttempt = randomUUID();
+        const original = { ...source, jobId, attempt: oldAttempt };
+        assert.equal((await browserCall("jobs", original)).status, 202);
+        const recovery = { ...original, attempt: newAttempt, previousAttempt: randomUUID(), takeControl: true };
+        assert.equal((await browserCall("jobs", { ...recovery, recoveryKey: "z".repeat(43) })).status, 409);
+        assert.equal((await browserCall("jobs", { ...recovery, takeControl: false })).status, 409);
+        await db.query("UPDATE jobs SET submission=$2::jsonb WHERE id=$1", [jobId, JSON.stringify({state:"submitting"})]);
+        assert.equal((await browserCall("jobs", recovery)).status, 409);
+        await db.query("UPDATE jobs SET submission=NULL WHERE id=$1", [jobId]);
+        const recovered = await browserCall("jobs", recovery);
+        assert.equal(recovered.status, 202, JSON.stringify(recovered.body));
+        assert.equal(recovered.body.job.execution.attempt, newAttempt);
+        assert.equal((await browserCall(`jobs/${jobId}/status`, {...progress, attempt:oldAttempt})).status, 409);
+        assert.equal((await browserCall(`jobs/${jobId}/results`, {}, {"x-local-attempt":oldAttempt})).status, 409);
+        const artifacts = [{kind:"plot",path:"output/saved.png"}];
+        await db.query("UPDATE jobs SET state='succeeded',artifacts=$2::jsonb,execution=jsonb_set(execution,'{phase}','\"complete\"') WHERE id=$1", [jobId,JSON.stringify(artifacts)]);
+        const completed = await browserCall("jobs", {...recovery,attempt:randomUUID()});
+        assert.equal(completed.status, 202); assert.equal(completed.body.completed,true);
+        assert.equal(completed.body.attempt,newAttempt); assert.equal(completed.body.job.state,"succeeded");
+        assert.deepEqual(completed.body.job.artifacts,artifacts);
+        const saved = (await db.query("SELECT * FROM jobs WHERE id=$1",[jobId])).rows[0];
+        assert.equal(saved.execution.attempt,newAttempt); assert.deepEqual(saved.artifacts,artifacts);
+        const offline = await browserCall("jobs", {...recovery,jobId:randomUUID()});
+        assert.equal(offline.status,202,"Recovery can fence an attempt whose initial registration never reached the server");
+      });
       assert.ok(!(await call("devices", { method: "GET" })).body.devices.some(item => item.id === browserId), "Browser sessions are never shown as loopback helpers");
       await browserTest.test("reference solving requires owner, browser device, current attempt, ready state and explicit CSRF-protected POST", async () => {
         const context = { attempt: browserAttempt, reference_file: "science/frame.fits", revision: "a".repeat(64), planet_name: "WASP-12 b", calibrated: false, solver: "auto" };

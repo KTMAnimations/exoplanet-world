@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
-import { BrowserWorkspace, requestBrowserStop, savedBrowserJobs, type BrowserJob, type BrowserUser } from "../../services/browser_runner/client";
+import { BrowserWorkspace, BrowserControlUnavailable, requestBrowserStop, savedBrowserJobs, type BrowserJob, type BrowserUser } from "../../services/browser_runner/client";
 import { ExecutionContext, ObservationFetchContext, ObservationArtifactContext, ObservationLoadingContext } from "@/lib/execution-context";
 import { ApiResponseError, apiErrorMessage, readApiResponse, scienceRuntimeNeedsReload } from "@/lib/api-response";
 import { browserSourceNeedsReconnect } from "@/lib/browser-source-recovery";
@@ -48,7 +48,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     };
   }, [userId]);
 
-  const ensureClient = useCallback(async (id: string, waitForLock = true) => {
+  const ensureClient = useCallback(async (id: string, waitForLock = true, forceControl = false) => {
     if (!userId) throw new Error("Sign in to open this observation.");
     if (!controllers.current.has(id)) {
       const client = new BrowserWorkspace({ id: userId, observerCode: observerCode ?? null }, id);
@@ -70,7 +70,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
           setOwner(userId);
         }
       };
-      const ready = client.initialize({ waitForLock }).then(() => client).catch(reason => {
+      const ready = client.initialize({ waitForLock, forceControl }).then(() => client).catch(reason => {
         client.dispose();
         if (controllers.current.get(id)?.client === client) controllers.current.delete(id);
         throw reason;
@@ -115,7 +115,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     return true;
   }, [userId, ensureClient]);
 
-  const open = useCallback(async (id: string) => {
+  const open = useCallback(async (id: string, forceControl = false) => {
     if (!userId) return;
     selected.current = id;
     setError("");
@@ -134,7 +134,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     }
     const cancellation = { cancelled: false };
     const promise = (async () => {
-      const client = await ensureClient(id);
+      const client = await ensureClient(id, true, forceControl);
       if (cancellation.cancelled) return;
       const current = controllers.current.get(id);
       if (selected.current === id) setWorkspace(client);
@@ -161,8 +161,18 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     void pending.catch(() => {});
     const current = controllers.current.get(id);
     if (!current) throw new Error("Reopen this observation to take control.");
-    await current.client.takeControl();
-    await pending;
+    try {
+      await current.client.takeControl();
+      await pending;
+    } catch (reason) {
+      if (!(reason instanceof BrowserControlUnavailable)) throw reason;
+      const cancellation = cancelledOpenings.current.get(opening.current.get(id)!);
+      if (cancellation) cancellation.cancelled = true;
+      current.client.dispose();
+      if (controllers.current.get(id) === current) controllers.current.delete(id);
+      opening.current.delete(id);
+      await open(id, true);
+    }
   }, [open]);
 
   /** Stop an opening transfer before switching; never start its inspection afterwards. */
@@ -265,7 +275,7 @@ export function BrowserObservationWorkspace({ workspace, job, error, requiresSer
     : scienceRuntimeNeedsReload(error) ? <button className="secondary-button" onClick={() => window.location.reload()}>Reload page</button>
     : <button className="secondary-button" onClick={onRetry}>Try again</button>}</> : <>{(!waitingForLock || busy) && <LoaderCircle className="spin" />}<p>{openingMessage ?? "Opening browser storage…"}</p>{waitingForLock && onTakeControl && <>
       <button className="primary-button" disabled={busy} onClick={() => void takeControl()}>{busy ? "Taking control…" : "Use this tab"}</button>
-      <p className="field-note">Stops Local work for this observation in the other tab. Saved inputs and results are kept.</p>
+      <p className="field-note">Moves this observation here. If the other tab cannot respond, restores the last saved checkpoint. Saved inputs and results are kept.</p>
       {actionError && <p role="alert">{actionError}</p>}
     </>}<KeepRunningAction activity={{ title: "Opening observation", message: openingMessage ?? "Opening browser storage…", percent: null }} /></>}</section>;
   // Use the controller's mutable record for actions; render snapshots come from its onChange event.

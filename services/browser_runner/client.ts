@@ -18,13 +18,41 @@ type LocalPlateSolve = { jobId: string; controller: AbortController; status: Jso
 export type BrowserJob = JobRecord & { attempt: string; recoveryKey: string; metadata?: Json;
   synced: boolean; syncError: string; registered: boolean; sequence: number; previousAttempt?: string; pixelScale?: number | null; pixelScaleSource?: "header" | "solved" | "manual";
   pendingInspection?: boolean; adoptReceipt?: string; serverMode?: boolean; handoff?: Json | null; sourceUnavailable?: boolean; storageKey?: string;
-  originalsReleased?: string;
+  originalsReleased?: string; localGeneration?: string; takeControl?: boolean; accountResults?: boolean;
   // EXOTIC's preliminary light curve from a run whose final fit did not finish.
   quickLook?: unknown };
 export type BrowserUser = { id: string; observerCode: string | null };
 type Saved = { id: string; userId: string; job: BrowserJob; file?: File; source?: LocalSource; directory?: LocalDirectory; snapshot?: Blob };
 type SavedState = Omit<Saved, "file">;
 type DirectoryTransfer = { id: string; userId: string; key: string; checksum: string; updatedAt: number; files: (LocalSource | null)[] };
+const generationKey = (id: string) => `exoplanet-browser-generation:${id}`;
+function currentGeneration(id: string): string {
+  try {
+    const value = localStorage.getItem(generationKey(id));
+    return value?.startsWith(`recovered:${id}:`) ? value : id;
+  } catch { return id; }
+}
+function encodedRecord<T>(record: T): T {
+  const saved = record as Saved;
+  return saved?.job?.localGeneration ? { ...record, id: saved.job.localGeneration } : record;
+}
+function currentRecord<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(item => currentRecord(item)).filter(Boolean) as T;
+  const record = value as Saved;
+  if (!record?.job) return value;
+  return (record.id === currentGeneration(record.job.id) ? { ...record, id: record.job.id } : undefined) as T;
+}
+
+// A legacy tab can keep writing its old IDB record after losing a Web Lock.
+// Recovery uses a different record and OPFS namespace, leaving that copy intact.
+function observationStore(store: IDBObjectStore): IDBObjectStore {
+  return new Proxy(store, { get(target, property) {
+    if (property === "get" || property === "delete") return (key: IDBValidKey) => target[property](typeof key === "string" ? currentGeneration(key) : key);
+    if (property === "put" || property === "add") return (record: unknown) => target[property](encodedRecord(record));
+    const value = Reflect.get(target, property, target);
+    return typeof value === "function" ? value.bind(target) : value;
+  } });
+}
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, item) => item && typeof item === "object" && !Array.isArray(item)
   ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
 type Reply = { id?: number; event?: string; error?: string; fatal?: boolean; sourceUnavailable?: boolean; result?: unknown; message?: string; log?: string;
@@ -86,8 +114,8 @@ async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectS
   const db = await database(onBlocked);
   try {
     const transaction = db.transaction(name, mode);
-    const request = operation(transaction.objectStore(name));
-    return await transactionResult(transaction, () => request.result,
+    const request = operation(observationStore(transaction.objectStore(name)));
+    return await transactionResult(transaction, () => currentRecord(request.result),
       mode === "readonly" ? "Could not read browser data. Try again." : "Could not save browser data. Try again.");
   } finally { db.close(); }
 }
@@ -96,6 +124,8 @@ async function deleteStored(id: string) {
   const db = await database();
   try {
     const transaction = db.transaction(["observations", "observation-state"], "readwrite");
+    // The caller captures its physical record before awaiting cleanup. Never
+    // redirect a superseded tab's delayed deletion into the new generation.
     for (const name of transaction.objectStoreNames) transaction.objectStore(name).delete(id);
     await transactionResult(transaction, () => undefined, "Could not delete browser data. Try again.");
   } finally { db.close(); }
@@ -106,8 +136,8 @@ async function replaceOriginal(record: Saved) {
   try {
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(["observations", "observation-state"], "readwrite");
-      transaction.objectStore("observations").put(record);
-      transaction.objectStore("observation-state").put({ id: record.id, userId: record.userId, job: record.job, snapshot: record.snapshot } satisfies SavedState);
+      observationStore(transaction.objectStore("observations")).put(record);
+      observationStore(transaction.objectStore("observation-state")).put({ id: record.id, userId: record.userId, job: record.job, snapshot: record.snapshot } satisfies SavedState);
       transaction.oncomplete = () => resolve();
       transaction.onerror = transaction.onabort = () => reject(new Error("Could not save the original input reference. Your previous copy is preserved.", { cause: transaction.error }));
     });
@@ -120,9 +150,9 @@ async function releaseOriginalRecord(record: Saved, state: SavedState | undefine
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(["observations", "observation-state"], "readwrite");
       const snapshot = state?.snapshot ?? record.snapshot;
-      transaction.objectStore("observations").put({ id: record.id, userId: record.userId, job, ...(snapshot ? { snapshot } : {}) } satisfies Saved);
-      transaction.objectStore("observation-state").put({ id: record.id, userId: record.userId, job, snapshot } satisfies SavedState);
-      transaction.objectStore("observation-state").delete(`download:${record.userId}:${record.id}`);
+      observationStore(transaction.objectStore("observations")).put({ id: record.id, userId: record.userId, job, ...(snapshot ? { snapshot } : {}) } satisfies Saved);
+      observationStore(transaction.objectStore("observation-state")).put({ id: record.id, userId: record.userId, job, snapshot } satisfies SavedState);
+      transaction.objectStore("observation-state").delete(`download:${record.userId}:${job.localGeneration ?? record.id}`);
       transaction.oncomplete = () => resolve();
       transaction.onerror = transaction.onabort = () => reject(new Error("Could not update browser data. Try again.", { cause: transaction.error }));
     });
@@ -140,7 +170,7 @@ async function releaseOriginals(userId: string, id: string): Promise<boolean> {
       const state = await stored<SavedState | undefined>("readonly", store => store.get(id), "observation-state");
       const job = state?.userId === userId ? state.job : record.job;
       // Reports are the input for refits. Only a completed or server-owned result is released.
-      if (!job.storageKey || job.storageKey !== await localStorageKey(userId, id) || job.sourceName.toLowerCase().endsWith(".txt")
+      if (!job.storageKey || job.storageKey !== await localStorageKey(userId, job.localGeneration ?? id) || job.sourceName.toLowerCase().endsWith(".txt")
         || !job.serverMode && job.state !== "succeeded") return true;
       if (!job.originalsReleased || record.source || record.directory || record.file) {
         await releaseOriginalRecord(record, state, { ...job, originalsReleased: job.originalsReleased ?? new Date().toISOString() });
@@ -248,15 +278,16 @@ export async function requestBrowserStop(userId: string, id: string): Promise<bo
 }
 
 /** Ask the owning tab to stop writing and release this observation's locks. */
+export class BrowserControlUnavailable extends Error {}
 async function requestBrowserControl(userId: string, id: string, requester: string, signal: AbortSignal): Promise<void> {
-  if (!globalThis.BroadcastChannel) throw new Error("This browser cannot transfer control between tabs. Close the other observation tab.");
+  if (!globalThis.BroadcastChannel) throw new BrowserControlUnavailable("Recover the saved observation in this tab.");
   const channel = new BroadcastChannel(`exoplanet-browser-control:${userId}`);
   const request = crypto.randomUUID();
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let abort: (() => void) | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
-      const expired = () => reject(new Error("The other tab did not respond. Refresh that tab and retry, or close it."));
+      const expired = () => reject(new BrowserControlUnavailable("The other tab did not respond."));
       timeout = setTimeout(expired, 5000);
       abort = () => reject(signal.reason);
       signal.addEventListener("abort", abort, {once:true});
@@ -323,6 +354,10 @@ export class BrowserWorkspace {
   private readonly controlGranted = new Promise<void>(resolve => { this.grantControl = resolve; });
   private handingOff: Promise<void> | null = null;
   private takingControl: Promise<void> | null = null;
+  private generation: string | null = null;
+  private readonly generationChanged = (event: StorageEvent) => {
+    if (event.key === generationKey(this.observationId ?? "")) this.hasControl();
+  };
   controlTransferred = false;
   waitingForLock = false;
   message = "Opening browser storage…";
@@ -335,9 +370,67 @@ export class BrowserWorkspace {
 
   constructor(readonly user: BrowserUser, readonly observationId?: string) {}
 
-  private async lock(name: string, mode: LockMode, unavailable: string, waitForLock: boolean) {
+  private hasControl() {
+    if (!this.disposed && this.observationId && this.generation !== null && currentGeneration(this.observationId) !== this.generation) {
+      this.controlTransferred = true; this.message = "Control moved to another tab.";
+      this.dispose(); this.onChange();
+    }
+    return !this.disposed;
+  }
+
+  private async recoverSavedObservation() {
+    const id = this.observationId!;
+    this.message = "Recovering saved observation…"; this.onChange();
+    const generation = `recovered:${id}:${crypto.randomUUID()}`;
+    const recoveryTicket = `exoplanet-browser-recovery:${id}`;
+    localStorage.setItem(recoveryTicket, generation);
+    const record = await stored<Saved | undefined>("readonly", store => store.get(id));
+    if (record?.userId !== this.user.id) throw new Error("No saved copy is available in this browser. Open this observation on the device where it was saved.");
+    const state = await stored<SavedState | undefined>("readonly", store => store.get(id), "observation-state");
+    const saved = state?.userId === this.user.id ? state : record;
+    const storageKey = browserDiskAvailable() ? await localStorageKey(this.user.id, generation) : undefined;
+    const job: BrowserJob = { ...restoredBrowserJob(saved.job), localGeneration: generation, storageKey };
+    if (!job.serverMode) Object.assign(job, {
+      previousAttempt: job.attempt, attempt: crypto.randomUUID(), registered: false, takeControl: true, sequence: 0, synced: false,
+    });
+    if (!job.serverMode && job.state !== "succeeded" && !job.pendingInspection && job.metadata) {
+      Object.assign(job, { state: "ready", progress: 18, error: null, message: "Ready for review" });
+    }
+    const recovered: Saved = { id, userId: this.user.id, job, snapshot: saved.snapshot, ...(record.file ? { file: record.file } : {}) };
+    try {
+      const copy = async (source: LocalSource) => {
+        const file = await readLocalSource(source);
+        return writeLocalSource(storageKey!, source.name, file.stream(), source.size, this.lockAbort.signal, source.sha256);
+      };
+      if (record.source) recovered.source = await copy(record.source);
+      if (record.directory) {
+        const files: LocalSource[] = [];
+        for (const source of record.directory.files) files.push(await copy(source));
+        recovered.directory = { ...record.directory, key: storageKey!, files };
+      }
+      this.lockAbort.signal.throwIfAborted();
+      // Commit the complete saved copy before publishing the generation pointer.
+      await replaceOriginal(recovered);
+      this.lockAbort.signal.throwIfAborted();
+      if (localStorage.getItem(recoveryTicket) !== generation) throw new Error("Control moved to another tab.");
+      localStorage.setItem(generationKey(id), generation);
+    } catch (error) {
+      if (storageKey) await removeLocalObservation(storageKey).catch(() => {});
+      throw error;
+    }
+  }
+
+  private async lock(name: string, mode: LockMode, unavailable: string, waitForLock: boolean, steal = false) {
     if (!navigator.locks) return;
     await new Promise<void>((resolve, reject) => {
+      let granted = false;
+      const failed = (error: unknown) => {
+        if (granted && !this.disposed) {
+          this.controlTransferred = true; this.message = "Control moved to another tab.";
+          this.dispose(); this.onChange();
+        }
+        reject(error);
+      };
       const hold = async (lock: Lock | null): Promise<void> => {
         if (this.disposed) { reject(new Error("Browser workspace closed")); return; }
         if (!lock) {
@@ -347,37 +440,47 @@ export class BrowserWorkspace {
           this.onChange();
           // Closing a tab releases its Web Locks asynchronously. Queue this
           // opening instead of leaving a permanent error after the owner exits.
-          // The browser grants ownership; an active run is never displaced.
-          void navigator.locks.request(name, { mode, signal: this.lockAbort.signal }, hold).catch(reject);
+          // Ordinary openings wait; explicit recovery uses an isolated copy.
+          void navigator.locks.request(name, { mode, signal: this.lockAbort.signal }, hold).catch(failed);
           return;
         }
         this.waitingForLock = false;
+        granted = true;
         await new Promise<void>(release => { this.releaseLocks.push(release); resolve(); });
       };
-      void navigator.locks.request(name, { mode, ifAvailable: true }, hold).catch(reject);
+      void navigator.locks.request(name, steal ? { mode, steal: true } : { mode, ifAvailable: true }, hold).catch(failed);
     });
   }
 
-  async initialize({ waitForLock = true }: { waitForLock?: boolean } = {}) {
+  async initialize({ waitForLock = true, forceControl = false, recoveryPrepared = false }: { waitForLock?: boolean; forceControl?: boolean; recoveryPrepared?: boolean } = {}): Promise<void> {
     if (!this.user.observerCode) throw new Error("Connect your AAVSO observer code in account settings first.");
     if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("Local execution unavailable in this browser. Choose Server.");
+    if (forceControl && !recoveryPrepared) {
+      if (!this.observationId || !navigator.locks) throw new Error("This browser cannot recover observation control.");
+      // Do not wait on another recovery lock: its owner could be frozen too.
+      // Independent copies plus the ticket above make the latest request win.
+      await this.recoverSavedObservation();
+      return this.initialize({ waitForLock, forceControl, recoveryPrepared: true });
+    }
     if (typeof __BROWSER_WORKER_URL__ === "undefined") {
       const bootstrap = await readApiResponse<{ worker: string }>(await this.network("/browser/bootstrap.json", { cache: "no-store", signal: AbortSignal.timeout(45_000) }), "Could not load the browser science runtime");
       if (!/^\/browser\/worker-[a-f0-9]{16}\.js$/.test(bootstrap.worker)) throw new Error("The browser science runtime needs an update. Reload this observation.");
       this.workerURL = bootstrap.worker;
     }
     if (this.disposed) throw new Error("Browser workspace closed");
+    this.generation = this.observationId ? currentGeneration(this.observationId) : null;
+    globalThis.addEventListener?.("storage", this.generationChanged);
     this.listenForStop();
     // New workspaces share the account gate and own only their observation.
     // Older/standalone runtimes still take the exclusive account gate: respect
     // their active runs rather than silently writing the same storage beside them.
     try {
-      await this.lock(`exoplanet-browser:${this.user.id}`, this.observationId ? "shared" : "exclusive",
+      if (!this.generation?.startsWith("recovered:")) await this.lock(`exoplanet-browser:${this.user.id}`, this.observationId ? "shared" : "exclusive",
         "An older browser workspace is open. Close it after its run finishes.", waitForLock);
       if (this.observationId) await this.lock(`exoplanet-browser:${this.user.id}:${this.observationId}`, "exclusive",
-        "This observation is already open in another tab.", waitForLock);
+        "This observation is already open in another tab.", waitForLock, forceControl);
     } catch (error) { this.dispose(); throw error; }
-    if (this.disposed) throw new Error("Browser workspace closed");
+    if (!this.hasControl()) throw new Error("Browser workspace closed");
     this.ownsWorkspaceLock = true; this.grantControl();
     const records = await stored<Saved[]>("readonly", store => store.index("userId").getAll(this.user.id), "observations", () => {
       if (!this.disposed) { this.message = "Close older workspace tabs to update browser storage."; this.onChange(); }
@@ -411,10 +514,13 @@ export class BrowserWorkspace {
     };
     // Two different observations can be the browser's first runs simultaneously.
     if (navigator.locks) await navigator.locks.request(key, identify); else identify();
-    if (this.disposed) throw new Error("Browser workspace closed");
+    if (!this.hasControl()) throw new Error("Browser workspace closed");
+    // Fence the old attempt before allowing this recovered copy to compute.
+    for (const job of this.jobs.values()) if (job.takeControl && job.checksumSha256) await this.register(job);
     this.listenForStop();
     this.message = "Ready";
     this.statusTimer = setInterval(() => {
+      if (!this.hasControl()) return;
       for (const job of this.jobs.values()) {
         if (job.serverMode) continue;
         // A new run gets a new attempt and clears registered. Retry its initial
@@ -486,7 +592,7 @@ export class BrowserWorkspace {
         this.controlGranted,
         requestBrowserControl(this.user.id, this.observationId, this.instanceId, controller.signal)
           .then(() => Promise.race([this.controlGranted, new Promise<never>((_, reject) => {
-            timeout = setTimeout(() => reject(new Error("The other tab has not released this observation. Retry taking control.")), 10_000);
+            timeout = setTimeout(() => reject(new BrowserControlUnavailable("The other tab has not released this observation.")), 10_000);
           })])),
       ]);
     } finally { clearTimeout(timeout); controller.abort(); this.lockAbort.signal.removeEventListener("abort", closed); }
@@ -520,6 +626,7 @@ export class BrowserWorkspace {
 
   dispose() {
     this.disposed = true;
+    globalThis.removeEventListener?.("storage", this.generationChanged);
     this.lockAbort.abort(new Error("Browser workspace closed"));
     this.operation++;
     for (const controller of this.importing.values()) controller.abort();
@@ -532,13 +639,13 @@ export class BrowserWorkspace {
   }
 
   private save(job: BrowserJob) {
-    if (this.disposed) return Promise.resolve();
+    if (!this.hasControl()) return Promise.resolve();
     // Keep the original File's record stable. In particular, reporting a
     // missing backing Blob must not attempt to serialize that Blob again.
     // Legacy records stay readable without a destructive data migration.
     const record: SavedState = { id: job.id, userId: this.user.id, job: structuredClone(job), snapshot: this.snapshots.get(job.id) };
     this.checkpointing = this.checkpointing.catch(() => {}).then(async () => {
-      if (!this.disposed && this.jobs.has(job.id)) {
+      if (this.hasControl() && this.jobs.has(job.id)) {
         await stored("readwrite", store => store.put(record), "observation-state");
         this.controlChannel?.postMessage({ type: "changed", id: job.id });
       }
@@ -582,7 +689,7 @@ export class BrowserWorkspace {
   }
 
   private rpc<T>(command: string, job: BrowserJob, body: Json = {}, transfer: Transferable[] = []): Promise<T> {
-    if (this.disposed) return Promise.reject(new Error("Browser workspace closed"));
+    if (!this.hasControl()) return Promise.reject(new Error("Browser workspace closed"));
     if (this.active && this.preparation) { this.preparation.runner.cancel(); this.preparation = null; }
     if (!this.worker) {
       const worker = new Worker(this.workerURL);
@@ -877,8 +984,8 @@ export class BrowserWorkspace {
         const old = previousDirectory.descriptor.files[index];
         return frame.index !== old.index || frame.path !== old.path || frame.bytes !== old.bytes || frame.sha256 !== old.sha256;
       }))) throw new Error('The restored sequence has different original frames. Your local copy and review were preserved.');
-      const key = await localStorageKey(this.user.id, id);
-      const transferId = `download:${this.user.id}:${id}`;
+      const key = await localStorageKey(this.user.id, saved?.localGeneration ?? id);
+      const transferId = `download:${this.user.id}:${saved?.localGeneration ?? id}`;
       let pending = await stored<DirectoryTransfer | undefined>("readonly", store => store.get(transferId), "observation-state");
       if (pending && (pending.key !== key || pending.checksum !== descriptor.source_sha256)) {
         const preserved = new Set(previousDirectory?.files.map(file => file.file));
@@ -918,7 +1025,7 @@ export class BrowserWorkspace {
           ...(saved ? { attempt: saved.attempt, recoveryKey: saved.recoveryKey, pixelScale: saved.pixelScale,
             pixelScaleSource: saved.pixelScaleSource, target: saved.target, metadata: saved.metadata, sequence: saved.sequence,
             createdAt: saved.createdAt, artifacts: saved.artifacts, quality: saved.quality, submission: saved.submission,
-            previousAttempt: saved.previousAttempt, synced: saved.synced } : {}), serverMode: false };
+            previousAttempt: saved.previousAttempt, synced: saved.synced, localGeneration: saved.localGeneration } : {}), serverMode: false };
         if (saved) await replaceOriginal({ id, userId: this.user.id, job, directory, snapshot: this.snapshots.get(id) });
         else await stored("readwrite", store => store.add({ id, userId: this.user.id, job, directory } satisfies Saved));
         this.directories.set(id, directory); this.jobs.set(id, job);
@@ -930,7 +1037,7 @@ export class BrowserWorkspace {
     let source: LocalSource | undefined;
     let file: File;
     if (browserDiskAvailable()) {
-      source = await writeLocalSource(await localStorageKey(this.user.id, id), name, response.body!,
+      source = await writeLocalSource(await localStorageKey(this.user.id, saved?.localGeneration ?? id), name, response.body!,
         Number(response.headers.get("content-length")) || undefined, signal);
       file = await readLocalSource(source);
     } else {
@@ -1074,6 +1181,7 @@ export class BrowserWorkspace {
   }
 
   private async server(path: string, body?: Json, extra?: RequestInit) {
+    if (!this.hasControl()) throw new Error("Control moved to another tab.");
     return this.network(`/api/browser/${path}`, { method: "POST", credentials: "same-origin",
       signal: AbortSignal.timeout(path.endsWith("/results") ? 300_000 : 45_000),
       headers: { "Content-Type": "application/json", "x-browser-device": this.deviceId },
@@ -1086,10 +1194,13 @@ export class BrowserWorkspace {
     const promise = (async () => {
       try {
         await readApiResponse(await this.server("session"), "Could not connect this browser to your account");
-        await readApiResponse(await this.server("jobs", { jobId: job.id, attempt: job.attempt, recoveryKey: job.recoveryKey,
+        const result = await readApiResponse<{completed?: boolean; job?: JobRecord; attempt?: string}>(await this.server("jobs", { jobId: job.id, attempt: job.attempt, recoveryKey: job.recoveryKey,
           sourceName: job.sourceName, sourceSize: job.sourceSize, checksumSha256: job.checksumSha256,
           ...(job.previousAttempt ? { previousAttempt: job.previousAttempt } : {}),
+          ...(job.takeControl ? { takeControl: true } : {}),
           ...(job.adoptReceipt ? { adoptReceipt: job.adoptReceipt } : {}) }), "Could not sync this browser observation");
+        if (result.completed && result.job) this.changed(job, { ...result.job, attempt: result.attempt!, accountResults: true, synced: true, syncError: "" });
+        delete job.takeControl;
         this.changed(job, { registered: true, ...(job.state !== "succeeded" ? { syncError: "" } : {}) }); await this.save(job);
       } catch (error) {
         if (!job.synced && (job.state !== "succeeded" || !job.syncError)) this.changed(job, { syncError: detail(error) });
@@ -1125,7 +1236,9 @@ export class BrowserWorkspace {
 
   async syncResults(job: BrowserJob) {
     try {
-      await this.register(job); await this.mount(job);
+      await this.register(job);
+      if (job.accountResults) return;
+      await this.mount(job);
       const data = await this.rpc<Uint8Array<ArrayBuffer>>("bundle", job, { attempt: job.attempt,
         sourceSha256: job.checksumSha256, metadata: job.metadata });
       const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)), n => n.toString(16).padStart(2, "0")).join("");
@@ -1140,6 +1253,11 @@ export class BrowserWorkspace {
   }
 
   async run(job: BrowserJob, body: Json) {
+    const ensureUnfinished = () => {
+      if (job.state === "succeeded") throw new Error("Choose the source as a new observation for another reduction.");
+    };
+    if (job.takeControl) await this.register(job);
+    ensureUnfinished();
     await this.stopAnalysis(job.id);
     if (this.active) throw new Error("Wait for comparison analysis to finish, or stop it before starting EXOTIC.");
     await this.mount(job);
@@ -1160,8 +1278,9 @@ export class BrowserWorkspace {
     await this.checkpoint(job);
     // A completed result is immutable in the website workflow. A new attempt
     // gets a new local observation instead of replacing a submitted result.
-    if (job.state === "succeeded") throw new Error("Choose the source as a new observation for another reduction.");
+    ensureUnfinished();
     if (this.registering.has(job.id)) await this.registering.get(job.id)?.catch(() => {});
+    ensureUnfinished();
     if (job.registered) {
       this.changed(job, { previousAttempt: job.attempt, attempt: crypto.randomUUID(), registered: false, sequence: 0 });
       await this.save(job);
@@ -1214,6 +1333,15 @@ export class BrowserWorkspace {
   loadArtifacts(job: BrowserJob): Promise<void> {
     const existing = this.artifactLoads.get(job.id); if (existing) return existing;
     const promise = (async () => {
+      if (job.accountResults) {
+        for (const artifact of job.artifacts) {
+          const key = `${job.id}/${artifact.path}`; if (this.urls.has(key)) continue;
+          const response = await this.network(`/api/jobs/${job.id}/artifacts/${artifact.path.split("/").map(encodeURIComponent).join("/")}`);
+          if (!response.ok) throw new Error("Could not load saved results.");
+          this.urls.set(key, URL.createObjectURL(await response.blob()));
+        }
+        this.onChange(); return;
+      }
       await this.mount(job, false);
       for (const artifact of job.artifacts) {
         const key = `${job.id}/${artifact.path}`; if (this.urls.has(key)) continue;
@@ -1405,12 +1533,13 @@ export class BrowserWorkspace {
     if (address.origin !== location.origin || !address.pathname.startsWith("/api/jobs")) return this.network(input, init);
     // Fail closed: observation data can never fall through to a server worker.
     try {
-      if (this.disposed || this.handingOff) return json({error:"Control moved to another tab. Use this tab to take it back."}, 409);
+      if (!this.hasControl() || this.handingOff) return json({error:"Control moved to another tab. Use this tab to take it back."}, 409);
       const method = init?.method ?? (input instanceof Request ? input.method : "GET");
       const [, , , id, ...parts] = address.pathname.split("/");
       if (!id) return json({ jobs: [...this.jobs.values()] });
       const job = this.jobs.get(id); if (!job) return json({ error: "Browser observation not found" }, 404);
       const action = parts.join("/");
+      if (job.accountResults && method === "GET" && action) return this.network(input, init);
       const body: Json = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       const parameters = Object.fromEntries(address.searchParams);
       if (["failed", "cancelled"].includes(job.state) && action && !["retry", "cancel", "stop-and-edit", "quick-look"].includes(action)) {
@@ -1447,7 +1576,7 @@ export class BrowserWorkspace {
         await this.checkpointing.catch(() => {});
         if (this.mounted === id) this.stopWorker();
         if (job.storageKey) await removeLocalObservation(job.storageKey);
-        await deleteStored(id);
+        await deleteStored(job.localGeneration ?? id);
         this.sources.delete(id);
         this.directories.delete(id);
         this.jobs.delete(id); this.files.delete(id); this.snapshots.delete(id);

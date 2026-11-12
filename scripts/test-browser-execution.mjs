@@ -209,7 +209,7 @@ test('a pinned science manifest stays available after its deployment files are r
   assert.equal(requests.length, 2, 'Missing retired assets need a reload, not repeated download attempts');
 });
 
-function browserAdapter({ diagnosticsStatus = { state: "idle" }, timers = { setTimeout, clearTimeout }, channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdLocalSolve = false, holdMount = false, holdPreparation = false, requireReview = false, networkOverride, targetCheckResult = { state: 'clear' }, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
+function browserAdapter({ storage, diagnosticsStatus = { state: "idle" }, timers = { setTimeout, clearTimeout }, channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdLocalSolve = false, holdMount = false, holdPreparation = false, requireReview = false, networkOverride, targetCheckResult = { state: 'clear' }, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
   const exports = {}, workers = [], commands = [], networkCalls = [];
   let releaseSolve, solveStarted = false;
   const solveGate = new Promise(resolve => { releaseSolve = resolve; });
@@ -266,7 +266,7 @@ function browserAdapter({ diagnosticsStatus = { state: "idle" }, timers = { setT
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../services/browser_runner/frame-preparation.ts', import.meta.url), 'utf8'),
     {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
     {exports:preparation,Worker,Blob,navigator:{hardwareConcurrency:8},location:{origin:'https://example.test'},...timers});
-  vm.runInNewContext(source + '\nexports.restoredBrowserJob = restoredBrowserJob; exports.useSavedRecords = records => { stored = async (_mode, _operation, name = "observations") => name === "observations" ? records : undefined; };', { exports, require: name => ({
+  vm.runInNewContext(source + '\nexports.currentRecord = currentRecord; exports.encodedRecord = encodedRecord; exports.observationStore = observationStore; exports.restoredBrowserJob = restoredBrowserJob; exports.useSavedRecords = records => { stored = async (_mode, _operation, name = "observations") => name === "observations" ? records : undefined; };', { exports, require: name => ({
     '@/lib/jobs': { serializeQuality },
     './frame-preparation': preparation,
     '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async response => {
@@ -276,14 +276,14 @@ function browserAdapter({ diagnosticsStatus = { state: "idle" }, timers = { setT
     '@/lib/browser-disk-storage': { browserDiskAvailable: () => false },
   })[name], fetch: network, Worker, Response, URL, Request, URLSearchParams, location: { origin: 'https://example.test' },
     BroadcastChannel: channel, ...timers, Uint8Array, ArrayBuffer, Blob, File, AbortController, AbortSignal, crypto: globalThis.crypto, structuredClone, queueMicrotask,
-    navigator: {}, indexedDB: {}, __BROWSER_WORKER_URL__: '/browser/worker-0000000000000000.js', localStorage: { getItem: () => 'device', setItem() {} } });
+    navigator: {}, indexedDB: {}, __BROWSER_WORKER_URL__: '/browser/worker-0000000000000000.js', localStorage: storage ?? { getItem: () => 'device', setItem() {} } });
   const workspace = new exports.BrowserWorkspace({ id: 'owner', observerCode: 'TEST' });
   const file = new File(['original input'], 'observation.zip');
   const job = { id: 'job', state: 'ready', registered: true, sourceName: file.name, sourceSize: file.size, checksumSha256: 'a'.repeat(64), sequence: 0, attempt: 'attempt' };
   workspace.jobs.set(job.id, job); workspace.files.set(job.id, file);
   const originalSave = workspace.save.bind(workspace);
   workspace.save = async () => {}; // Persistence itself is covered with real IndexedDB in test-browser-runtime.py.
-  return { workspace, workers, commands, networkCalls, job, file, releaseSolve, originalSave, useSavedRecords: exports.useSavedRecords, requestBrowserStop: exports.requestBrowserStop, restoredBrowserJob: exports.restoredBrowserJob,
+  return { workspace, workers, commands, networkCalls, job, file, releaseSolve, originalSave, persistence: exports, useSavedRecords: exports.useSavedRecords, requestBrowserStop: exports.requestBrowserStop, restoredBrowserJob: exports.restoredBrowserJob,
     waitForSolve: async () => { for (let i = 0; i < 30 && !solveStarted; i++) await new Promise(resolve => setImmediate(resolve)); assert.ok(solveStarted); } };
 }
 
@@ -2256,6 +2256,30 @@ test('relinquished controllers cannot persist queued stale state after the next 
   await h.originalSave(h.job);
 });
 
+test('isolated recovery ignores legacy record writes and fences queued writes from a superseded generation', async () => {
+  const values=new Map(),storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};
+  const h=browserAdapter({storage});h.workspace.observationId='job';h.workspace.generation='job';
+  const first='recovered:job:first',second='recovered:job:second';
+  values.set('exoplanet-browser-generation:job',first);
+  const {currentRecord,encodedRecord,observationStore}=h.persistence;
+  const raw={id:'job',job:{id:'job',state:'running'}};
+  const recovered={id:first,job:{id:'job',state:'ready',localGeneration:first}};
+  assert.equal(currentRecord(raw),undefined);
+  assert.equal(currentRecord(recovered).id,'job');
+  assert.equal(currentRecord([raw,recovered]).length,1);
+  assert.equal(encodedRecord({...recovered,id:'job'}).id,first);
+  const writes=[],store=observationStore({get:key=>key,put:record=>{writes.push(record);return record.id;},delete:key=>key});
+  assert.equal(store.get('job'),first);assert.equal(store.delete('job'),first);
+  assert.equal(store.get('download:owner:job'),'download:owner:job');
+  assert.equal(store.put({...recovered,id:'job'}),first);
+  values.set('exoplanet-browser-generation:job',second);
+  assert.equal(currentRecord(recovered),undefined);
+  assert.equal(store.put({...recovered,id:'job'}),first,'A late old-generation write cannot redirect into the new record');
+  await h.originalSave(h.job);
+  assert.equal(h.workspace.disposed,true);assert.equal(h.workspace.controlTransferred,true);
+  assert.equal(writes.length,2);h.workspace.dispose();
+});
+
 
 test('the workspace hook replaces a relinquished controller before taking control back', async () => {
   const exports = {}, states = [], clients = [];
@@ -2277,6 +2301,50 @@ test('the workspace hook replaces a relinquished controller before taking contro
   assert.equal(states[2],null);assert.equal(states[6],true);
   await hook.takeControl('job');assert.equal(clients.length,2);assert.equal(clients[1].requested,true);
   assert.equal(states[2],clients[1]);assert.equal(states[6],false);
+});
+
+test('Use this tab replaces an unresponsive waiting controller with isolated recovery', async () => {
+  const exports = {}, states = [], clients = [];
+  class Unavailable extends Error {}
+  class Workspace {
+    jobs = new Map(); waitingForLock = true; message = 'Waiting';
+    constructor(user,id) {this.observationId=id;clients.push(this);}
+    async initialize(options) {
+      this.options=options;
+      if (!options.forceControl) await new Promise((_,reject)=>{this.close=()=>reject(Error('closed'));});
+      this.waitingForLock=false;
+    }
+    async takeControl() {throw new Unavailable('The other tab did not respond.');}
+    dispose() {this.disposed=true;this.close?.();}
+    async importObservation(id) {const job={id,state:'ready'};this.jobs.set(id,job);return job;}
+    startStaged() {}
+  }
+  const react={useState(initial){const i=states.length;states.push(initial);return [initial,v=>{states[i]=typeof v==='function'?v(states[i]):v;}];},
+    useRef:current=>({current}),useCallback:callback=>callback,useEffect(){}};
+  const source=ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx',import.meta.url),'utf8'),
+    {compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
+  vm.runInNewContext(source,{exports,require:name=>name==='react'?react:name==='./keep-running'?{useKeepRunningTasks(){}}:
+    name.includes('services/browser_runner/client')?{BrowserWorkspace:Workspace,BrowserControlUnavailable:Unavailable}:name==='@/lib/api-response'?{ApiResponseError,apiErrorMessage:e=>e.message}:{}});
+  const hook=exports.useBrowserWorkspace({id:'owner',observerCode:'TEST'});
+  await hook.takeControl('job');
+  assert.equal(clients.length,2);assert.equal(clients[0].disposed,true);
+  assert.equal(clients[1].options.forceControl,true);assert.equal(states[2],clients[1]);assert.equal(states[3],'');
+});
+
+test('recovery opens a result completed in the old tab without starting a worker or uploading over it', async () => {
+  const result={id:'job',state:'succeeded',artifacts:[{kind:'plot',path:'output/saved.png'}],progress:100};
+  const h=browserAdapter({networkOverride:(url)=>url==='/api/browser/jobs'
+    ? Response.json({completed:true,attempt:'finished-attempt',job:result})
+    : url.includes('/artifacts/') ? new Response(new Blob(['saved plot'],{type:'image/png'})) : undefined});
+  h.job.registered=false;h.job.takeControl=true;h.job.attempt='recovery-attempt';
+  await assert.rejects(h.workspace.run(h.job,{}),/new observation/);
+  assert.equal(h.job.state,'succeeded');assert.equal(h.job.accountResults,true);assert.equal(h.job.synced,true);
+  assert.equal(h.job.attempt,'finished-attempt');assert.equal(h.job.takeControl,undefined);
+  await h.workspace.loadArtifacts(h.job);
+  assert.equal(h.workspace.urls.size,1);assert.equal(h.workers.length,0);
+  assert.equal(await (await h.workspace.fetch('/api/jobs/job/artifacts/output/saved.png')).text(),'saved plot');
+  await h.workspace.syncResults(h.job);
+  assert.equal(h.networkCalls.filter(call=>call.url.endsWith('/results')).length,0);h.workspace.dispose();
 });
 
 test('the waiting screen exposes Use this tab and keeps transfer errors retryable', async () => {

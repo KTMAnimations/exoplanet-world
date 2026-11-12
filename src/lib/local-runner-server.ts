@@ -134,6 +134,7 @@ async function register(request: Request, device: Device) {
   const body = await localJson(request);
   const id = uuid(body.jobId), attempt = uuid(body.attempt);
   const previous = body.previousAttempt == null ? null : uuid(body.previousAttempt);
+  const takeControl = body.takeControl === true && device.runtime === "browser";
   const recovery = text(body.recoveryKey, 43);
   if (!/^[A-Za-z0-9_-]{43}$/.test(recovery)) fail("Invalid local observation recovery key.");
   const name = text(body.sourceName, 180).trim(); const checksum = text(body.checksumSha256, 64);
@@ -145,7 +146,7 @@ async function register(request: Request, device: Device) {
     if ((await client.query("SELECT job_id FROM local_job_tombstones WHERE job_id = $1", [id])).rows.length) fail("This synced observation was deleted. Choose the data as a new local observation.", 409);
     const inserted = await client.query<JobRow>(`INSERT INTO jobs (id, user_id, source_name, source_size, checksum_sha256, state, progress, message, execution)
       SELECT $1, $2, $3, $4, $5, 'queued', 0, 'Inspecting on your computer', $6::jsonb WHERE $7::uuid IS NULL AND NOT $8::boolean ON CONFLICT (id) DO NOTHING RETURNING *`,
-      [id, device.user_id, name, body.sourceSize, checksum, JSON.stringify(execution), previous, Boolean(body.adoptReceipt)]);
+      [id, device.user_id, name, body.sourceSize, checksum, JSON.stringify(execution), takeControl ? null : previous, Boolean(body.adoptReceipt)]);
     let job = inserted.rows[0];
     if (!job) {
       const existing = await client.query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2 FOR UPDATE", [id, device.user_id]);
@@ -166,7 +167,12 @@ async function register(request: Request, device: Device) {
         job = (await client.query<JobRow>("UPDATE jobs SET execution = $2::jsonb WHERE id = $1 RETURNING *", [id, JSON.stringify(rebound)])).rows[0];
       }
       if (job.execution!.attempt !== attempt) {
-        if (job.execution!.attempt !== previous || job.state === "deleting" || job.submission && !["failed", "removed"].includes(job.submission.state)) fail("The observation changed or has a protected AAVSO submission. Create a new local observation.", 409);
+        // Recovery must never reset a result that finished while its tab was
+        // unresponsive. Keep the completed attempt and serve its saved artifacts.
+        if (takeControl && (job.state === "succeeded" || job.execution!.phase === "complete")) {
+          return NextResponse.json({ job: serializeJob(job), attempt: job.execution!.attempt, completed: true }, { status: 202, headers: noStore });
+        }
+        if ((!takeControl && job.execution!.attempt !== previous) || job.state === "deleting" || job.submission && !["failed", "removed"].includes(job.submission.state)) fail("The observation changed or has a protected AAVSO submission. Create a new local observation.", 409);
         const updated = await client.query<JobRow>(`UPDATE jobs SET execution = $2::jsonb, state = 'queued', progress = 0,
           message = 'Preparing a new local attempt', artifacts = '[]'::jsonb, quality = NULL, error = NULL,
           submission = NULL, updated_at = now() WHERE id = $1 RETURNING *`, [id, JSON.stringify(execution)]);
