@@ -19,6 +19,13 @@ from .executions import check_cancelled, ReductionCancelled
 from .star_reference import inside_image
 
 VERSION = 5
+_YY, _XX = np.mgrid[-21:22, -21:22]
+_RADIUS = np.hypot(_XX, _YY)
+_SKY = (_RADIUS >= 14) & (_RADIUS <= 21)
+_CORE = _RADIUS <= 5
+for _geometry in (_YY, _XX, _RADIUS, _SKY, _CORE):
+    _geometry.flags.writeable = False
+
 SINGLE_COMPARISON_WARNING = "Select at least two comparison stars to measure relative scatter."
 
 
@@ -67,15 +74,14 @@ def aperture_measurement(data, position, radius, saturation=None):
     if not (22 <= ix < data.shape[1] - 22 and 22 <= iy < data.shape[0] - 22):
         raise ValueError("Outside the measurable image area")
     patch = np.asarray(data[iy-21:iy+22, ix-21:ix+22], dtype=float)
-    yy, xx = np.mgrid[-21:22, -21:22]
-    r = np.hypot(xx, yy)
-    sky = patch[(r >= 14) & (r <= 21) & np.isfinite(patch)]
+    yy, xx = _YY, _XX
+    sky = patch[_SKY & np.isfinite(patch)]
     if len(sky) < 50:
         raise ValueError("Insufficient finite sky pixels")
     background = float(np.median(sky))
     noise = max(float(1.4826 * np.median(np.abs(sky-background))), .01)
     signal = patch - background
-    weights = np.where((r <= 5) & np.isfinite(signal) & (signal > 3*noise), signal, 0.)
+    weights = np.where(_CORE & np.isfinite(signal) & (signal > 3*noise), signal, 0.)
     if weights.sum() <= 0:
         raise ValueError("No detectable star near the tracked position")
     dx, dy = float((xx*weights).sum()/weights.sum()), float((yy*weights).sum()/weights.sum())
@@ -90,7 +96,7 @@ def aperture_measurement(data, position, radius, saturation=None):
     sx = float((weights*(xx-dx)**2).sum()/weights.sum())
     sy = float((weights*(yy-dy)**2).sum()/weights.sum())
     fwhm = 2.355 * (math.sqrt(max(sx, 0)) + math.sqrt(max(sy, 0))) / 2
-    peak = float(np.nanmax(patch[r <= 5]))
+    peak = float(np.nanmax(patch[_CORE]))
     return {"flux": flux, "fwhm": fwhm, "x": ix+dx, "y": iy+dy,
             "snr": flux/math.sqrt(flux+int(aperture.sum())*noise**2),
             "saturated": bool(peak >= saturation) if saturation is not None else None}
@@ -109,11 +115,12 @@ def summarize(points, count):
         others = [other for other in range(count) if other != index]
         # At least one independently measured comparison is needed on a frame.
         if others:
-            for frame in range(len(points)):
-                available = normalized[frame, others]
-                available = available[np.isfinite(available)]
-                if available.size and np.isfinite(normalized[frame, index]):
-                    ratios[frame] = normalized[frame, index] / np.median(available)
+            available = normalized[:, others]
+            valid = np.isfinite(normalized[:, index]) & np.isfinite(available).any(axis=1)
+            if valid.any():
+                # Empty rows stay unavailable. Batched medians use the same
+                # finite comparison values without a Python loop per frame.
+                ratios[valid] = normalized[valid, index] / np.nanmedian(available[valid], axis=1)
             finite = np.isfinite(ratios)
             if finite.any():
                 ratios[finite] /= np.median(ratios[finite])
@@ -133,7 +140,7 @@ def summarize(points, count):
 
 def diagnose(dataset, request, frames, event, progress):
     from .alignment_reference import ReferenceAlignment
-    reference, header = read_identification_image(dataset / request.reference_file)
+    reference, reference_header = read_identification_image(dataset / request.reference_file)
     if reference.size > 16_777_216:
         raise ValueError("Comparison diagnostics support images up to 16.8 million pixels")
     radii = []
@@ -149,7 +156,10 @@ def diagnose(dataset, request, frames, event, progress):
         check_cancelled(event)
         measurements = []
         try:
-            data, header = read_identification_image(dataset / frame["path"])
+            if frame["path"] == request.reference_file:
+                data, header = reference, reference_header
+            else:
+                data, header = read_identification_image(dataset / frame["path"])
             if data.size > 16_777_216 or data.shape != reference.shape:
                 raise ValueError("Frame geometry differs from the reference")
             if frame["path"] == request.reference_file:

@@ -215,3 +215,37 @@ class DiagnosticReuseTests(unittest.TestCase):
         self.manager.write(self.path.with_name("plate-solve-diagnostics-old-version.json"), self.saved)
         self.path.unlink()
         self.assertEqual(self.manager.status(self.dataset, reduced)["state"], "idle")
+
+
+class DiagnosticPerformanceParityTests(unittest.TestCase):
+    def test_batched_ratios_match_scalar_finite_ensemble_with_missing_and_saturated_samples(self):
+        rng = np.random.default_rng(82)
+        for count in (1, 2, 3, 10):
+            points = [{"stars": [({"error": "unmeasurable"} if rng.random() < .2 else
+                {"flux": float(rng.uniform(1, 10000)), "fwhm": 3., "snr": 50., "saturated": bool(rng.random() < .1)})
+                for _ in range(count)]} for _ in range(31)]
+            normalized = np.full((len(points), count), np.nan)
+            for index in range(count):
+                flux = np.array([point["stars"][index].get("flux", np.nan)
+                    if not point["stars"][index].get("saturated") else np.nan for point in points])
+                valid = np.isfinite(flux) & (flux > 0)
+                if valid.any(): normalized[valid, index] = flux[valid] / np.median(flux[valid])
+            actual = summarize(points, count)
+            for index in range(count):
+                expected = np.full(len(points), np.nan)
+                for frame in range(len(points)):
+                    others = normalized[frame, [i for i in range(count) if i != index]]
+                    others = others[np.isfinite(others)]
+                    if others.size and np.isfinite(normalized[frame, index]):
+                        expected[frame] = normalized[frame, index] / np.median(others)
+                valid = np.isfinite(expected)
+                if valid.any(): expected[valid] /= np.median(expected[valid])
+                self.assertEqual(actual[index]["relative_flux"], [float(v) if np.isfinite(v) else None for v in expected])
+
+    def test_reference_pixels_are_decoded_only_once(self):
+        request = ComparisonDiagnosticsRequest(reference_file="ref.fits", revision="a"*64,
+            target=(30,30), comparisons=[(50,50)])
+        image = np.zeros((100,100))
+        with patch("app.comparison_diagnostics.read_identification_image", return_value=(image, fits.Header())) as read:
+            diagnose(Path("/unused"), request, [{"path": "ref.fits"}], Event(), lambda *_: None)
+        self.assertEqual(read.call_count, 1)

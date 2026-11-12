@@ -70,6 +70,33 @@ class ReferenceAlignmentTests(unittest.TestCase):
         self.assertEqual(self.signature(lambda: reference.find(self.image), 17),
                          self.signature(lambda: astroalign.find_transform(empty, self.image), 17))
 
+    def test_reference_patterns_are_generated_once_with_exact_tracking_results(self):
+        targets = [shift(self.image, (.3,.7), order=1), shift(self.image, (-1,2), order=1), np.zeros_like(self.image)]
+        expected = [self.signature(lambda target=target: astroalign.find_transform(self.image, target), 70+i)
+                    for i, target in enumerate(targets)]
+        generate = astroalign._generate_invariants
+        with patch.object(astroalign, '_generate_invariants', wraps=generate) as patterns:
+            reference = ReferenceAlignment(self.image)
+            for i, target in enumerate(targets):
+                actual = self.signature(lambda: reference.find(target), 70+i)
+                self.assertEqual(actual, expected[i])
+            self.assertEqual(patterns.call_count, 3, 'One reference plus two readable target patterns')
+            self.assertIs(astroalign._generate_invariants, patterns, 'Do not patch global Astroalign functions')
+
+    def test_changed_pattern_settings_bypass_cached_patterns(self):
+        reference = ReferenceAlignment(self.image)
+        self.signature(lambda: reference.find(self.image), 17)
+        with patch.object(astroalign, 'NUM_NEAREST_NEIGHBORS', 4):
+            self.assertEqual(self.signature(lambda: reference.find(self.image), 17),
+                             self.signature(lambda: astroalign.find_transform(self.image, self.image), 17))
+
+    def test_changed_target_detection_uses_the_live_library_without_a_stale_snapshot(self):
+        reference = ReferenceAlignment(self.image)
+        self.signature(lambda: reference.find(self.image), 17)
+        with patch.object(astroalign, '_find_sources', side_effect=ValueError('detection fixture')):
+            self.assertEqual(self.signature(lambda: reference.find(self.image), 17),
+                             self.signature(lambda: astroalign.find_transform(reference.source, self.image), 17))
+
 
 if __name__ == '__main__':
     unittest.main()
