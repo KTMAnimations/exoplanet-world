@@ -1366,3 +1366,48 @@ test('browser plate solving shows live output and Stop before POST finishes, and
   assert.equal(methods.filter(method => method === 'POST').length, 1);
   h.cleanup();
 });
+
+test('reopening star selection reuses the restored calibrated image without another blocking restore', async () => {
+  const reference = { ...aidReference, calibration: { ...aidReference.calibration, available: true } };
+  const activities = [], previews = [];
+  let calibrations = 0;
+  const props = { ...aidProps, reference, autoStart: false,
+    onActivity: value => activities.push(value), onPreview: value => previews.push(value) };
+  const harness = hookHarness('../src/components/reference-aids.tsx', props, async (_url, options) => {
+    if (options.method === 'POST') {
+      calibrations++;
+      return Response.json({ ...reference, file: reference.reference_file });
+    }
+    return Response.json({ ...solution('succeeded'), calibrated: true, catalog_state: 'ready', chart_projection_version: 3 });
+  }, {}, { localStorage: { getItem: () => 'calibrated' } });
+  await harness.settle();
+  assert.equal(calibrations, 1);
+  assert.equal(previews.length, 1);
+  await harness.settle({ ...props, disabled: true });
+  activities.length = 0;
+  await harness.settle(props);
+  assert.equal(calibrations, 1);
+  assert.equal(previews.length, 1);
+  assert.ok(activities.every(value => !value?.blocking));
+  harness.cleanup();
+});
+
+test('a displayed solved reference stays interactive while its raw image or calibration restores', () => {
+  const source = readFileSync(new URL('../src/components/observation-selection.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  const solvedReferenceReady =');
+  const end = source.indexOf('  const frameActivity:', start);
+  const code = ts.transpileModule(source.slice(start, end) + '\nglobalThis.result = preparation;',
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const context = { displayedPreview: {}, isReference: true, solution: { state: 'succeeded', reference_file: 'ref', frame_review_revision: 'rev', planet_name: 'K2-31 b' },
+    referencePath: 'ref', review: { revision: 'rev' }, settings: { planet_name: 'K2-31 b' }, step: 'stars', exclusionSaving: false,
+    frameError: '', frame: { error: null }, referenceActivity: { message: 'Restoring calibrated reference frame…', blocking: true } };
+  vm.runInNewContext(code, context);
+  assert.equal(context.result, null);
+  vm.runInNewContext(code, { ...context, displayedPreview: null, solution: null, result: undefined });
+  const missing = { ...context, displayedPreview: null };
+  vm.runInNewContext(code, missing);
+  assert.match(missing.result.message, /Loading reference frame/);
+  const saving = { ...context, exclusionSaving: true };
+  vm.runInNewContext(code, saving);
+  assert.match(saving.result.message, /Saving frame exclusions/);
+});

@@ -50,6 +50,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const currentPlanet = useRef(planetName);
   const solveGeneration = useRef(0);
   const restoredPreview = useRef(false);
+  const restoredCalibrationKey = useRef<string | null>(null);
   const calibrationSettled = useRef(false);
   const calibrationAvailable = reference.calibration.available || !!reference.calibration.existing_calibration
     || !!preparedPreview?.calibration.existing_calibration;
@@ -87,6 +88,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     if (!choice && !automatic) { calibrationSettled.current = true; return; }
     restoredPreview.current = true;
     if (choice === "raw") { calibrationSettled.current = true; return; }
+    if (restoredCalibrationKey.current === previewKey) { calibrationSettled.current = true; return; }
     calibrationSettled.current = false;
     const abort = new AbortController();
     void (async () => {
@@ -98,6 +100,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
         if (preparedPreview) {
           validateAidReference(preparedPreview, reference);
           pixelsForFrame(preparedPreview);
+          restoredCalibrationKey.current = previewKey;
           setCalibrated(preparedPreview); setShowCalibrated(true); onPreview(preparedPreview);
           setError(current => current?.action === "calibrate" ? null : current);
           try { localStorage.setItem(previewKey, "calibrated"); } catch { /* Storage may be unavailable. */ }
@@ -107,7 +110,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
           body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision, calibrated: true }), signal: AbortSignal.any([abort.signal, AbortSignal.timeout(70_000)]) });
         const preview = await readApiResponse<CalibratedPreview>(response, "Could not restore the calibrated preview");
         validateAidReference(preview, reference); pixelsForFrame(preview);
-        if (!abort.signal.aborted) { setCalibrated(preview); setShowCalibrated(true); onPreview(preview);
+        if (!abort.signal.aborted) { restoredCalibrationKey.current = previewKey; setCalibrated(preview); setShowCalibrated(true); onPreview(preview);
           setError(current => current?.action === "calibrate" ? null : current);
           try { localStorage.setItem(previewKey, "calibrated"); } catch { /* Storage may be unavailable. */ }
         }

@@ -762,10 +762,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     }) : [];
   const labelForComparison = (point: Pixel, index: number) => comparisonLabels[comparisonKey(point)] ?? `C${index + 1}`;
   const selectedLabels = comparisons.map(labelForComparison);
+  const solvedReferenceReady = Boolean(displayedPreview && isReference && solution?.state === "succeeded"
+    && solution.reference_file === referencePath && solution.frame_review_revision === review.revision
+    && solution.planet_name === settings.planet_name.trim());
   const savingActivity: ReferenceActivity | null = step === "stars" && exclusionSaving ? { message: "Saving frame exclusions…" } : null;
   const preparation: ReferenceActivity | null = savingActivity ?? (step === "stars"
-    ? !rawPreview && !frameError && !frame.error ? { message: isReference ? "Loading reference frame…" : "Loading frame…" }
-      : referenceActivity?.blocking === false ? null : referenceActivity : null);
+    ? !displayedPreview && !frameError && !frame.error ? { message: isReference ? "Loading reference frame…" : "Loading frame…" }
+      : solvedReferenceReady || referenceActivity?.blocking === false ? null : referenceActivity : null);
   const frameActivity: ReferenceActivity | null = step === "frames" && preparingFrames && framePreparation
     ? { message: framePreparation.message ?? "Preparing calibrated frames…", completed: framePreparation.completed, total: framePreparation.total, blocking: false } : null;
   const activity = preparation ?? (step === "stars" ? referenceActivity ?? diagnosticActivity : frameActivity);
