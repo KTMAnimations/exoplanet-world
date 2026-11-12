@@ -23,6 +23,10 @@ export function reductionFailure(job: { target?: string | null; message: string;
     return { needsUpload: false, needsReload: false, needsArchive: false, needsParameters: false,
       title: "Unusable target data", message: conciseErrorMessage(job.error!), action: "Review target" };
   }
+  if (job.error?.includes("predicted mid-transit is outside these frames")) {
+    return { needsUpload: false, needsReload: false, needsArchive: false, needsParameters: true, title: "Transit outside these frames",
+      message: conciseErrorMessage(job.error), action: "Review fit parameters" };
+  }
   const missingRow = job.error?.includes("NASA recognizes the selected identity but has no transiting-planet parameter row");
   const explicitCandidate = job.error?.includes(candidateInformationPrefix);
   if (missingRow || explicitCandidate) {

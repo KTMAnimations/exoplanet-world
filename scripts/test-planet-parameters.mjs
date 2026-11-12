@@ -134,3 +134,14 @@ test('lookup failures are retryable and late catalog responses cannot overwrite 
   retry.render();await tick();assert.match(JSON.stringify(retry.render()),/Catalog offline/);
   retry.retry();await tick();assert.equal(retry.changes.at(-1)['Planet Name'],planet);retry.cleanup();
 });
+
+test('a predicted transit outside the frames explains the cause and offers to review fit parameters', () => {
+  const job = { target: 'Kepler-47 b', message: 'Reduction failed', progress: 84,
+    error: "EXOTIC reduction failed: EXOTIC's predicted mid-transit is outside these frames, so it could not fit a transit. Check the planet, or correct its mid-transit time and period." };
+  const failure = reductionFailure(job);
+  assert.equal(failure.title, 'Transit outside these frames');
+  assert.equal(failure.needsParameters, true);
+  assert.equal(failure.action, 'Review fit parameters');
+  assert.match(failure.message, /^EXOTIC's predicted mid-transit is outside these frames/);
+  assert.doesNotMatch(failure.message, /EXOTIC reduction failed|Buffer/);
+});

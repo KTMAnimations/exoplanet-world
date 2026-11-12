@@ -25,9 +25,18 @@ CATALOG_ERROR_PREFIX = "NASA catalog lookup failed: "
 EXOTIC_ERROR_PREFIX = "EXOTIC reduction failed: "
 
 
+# EXOTIC 4.3.1 logs this when no predicted mid-transit falls inside the frames,
+# then still runs its fit. Whatever stops that fit, this is the reason to show.
+TRANSIT_OUTSIDE_FRAMES = "Error: Estimated mid-transit not in observation range"
+TRANSIT_OUTSIDE_MESSAGE = ("EXOTIC's predicted mid-transit is outside these frames, so it could not fit a transit. "
+                           "Check the planet, or correct its mid-transit time and period.")
+
+
 def exotic_failure_message(output: str) -> str | None:
     failures = [line for line in output.splitlines()
                 if line.startswith((CATALOG_ERROR_PREFIX, EXOTIC_ERROR_PREFIX))]
+    if failures and failures[-1].startswith(EXOTIC_ERROR_PREFIX) and TRANSIT_OUTSIDE_FRAMES in output:
+        return EXOTIC_ERROR_PREFIX + TRANSIT_OUTSIDE_MESSAGE
     return failures[-1] if failures else None
 
 

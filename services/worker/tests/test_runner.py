@@ -326,3 +326,19 @@ class ValidateExoticOutputTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TransitOutsideFramesTests(unittest.TestCase):
+    def test_a_fit_that_fails_after_exotic_finds_no_transit_in_the_frames_explains_why(self):
+        from app.runner import exotic_failure_message
+        sampler = "EXOTIC reduction failed: ValueError: Buffer has wrong number of dimensions (expected 2, got 0)"
+        outside = ("Error: Estimated mid-transit not in observation range (check priors or observation time)\n"
+                   "start:2460899.6288\n  end:2460899.678\nprior:2460854.8944\n")
+        message = exotic_failure_message(outside + "Fitting a Light Curve Model to Your Data\n" + sampler + "\n")
+        self.assertTrue(message.startswith("EXOTIC reduction failed: EXOTIC's predicted mid-transit is outside these frames"))
+        self.assertLessEqual(len(message.removeprefix("EXOTIC reduction failed: ")), 200)
+        # Without EXOTIC's report, and for catalog failures, the original cause stays.
+        self.assertEqual(exotic_failure_message(sampler + "\n"), sampler)
+        catalog = "NASA catalog lookup failed: NASA timed out."
+        self.assertEqual(exotic_failure_message(outside + catalog + "\n"), catalog)
+        self.assertIsNone(exotic_failure_message(outside))
