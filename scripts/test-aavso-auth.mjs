@@ -23,6 +23,32 @@ function loadRoute(overrides = {}) {
   return { ...exports, calls };
 }
 
+function loadSessionRoute(overrides = {}) {
+  const calls = [];
+  const mocks = {
+    "next/server": { NextResponse: { json: (body, options) => ({ body, ...options }) } },
+    "@/lib/aavso-session": { clearAavsoSession: (response) => { response.aavsoCleared = true; }, disconnectAavso: async () => { calls.push({ disconnect: true }); } },
+    "@/lib/session": { assertSameOrigin: () => {}, currentUser: async () => ({ id: "owner" }),
+      deleteCurrentSession: async () => { calls.push({ deletedSession: true }); },
+      clearSession: (response) => { response.cleared = true; }, refreshSession: async () => {} },
+    ...overrides,
+  };
+  const exports = {};
+  const source = ts.transpileModule(readFileSync(new URL("../src/app/api/auth/session/route.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  vm.runInNewContext(source, { exports, require: (name) => mocks[name] ?? realRequire(name), Buffer, Response, URL });
+  return { ...exports, calls };
+}
+
+test("signing out clears this browser's cookies and session but keeps the stored AAVSO credentials", async () => {
+  const route = loadSessionRoute();
+  const response = await route.DELETE(new Request("https://exoplanet.world/api/auth/session", { method: "DELETE" }));
+  assert.equal(response.body.ok, true);
+  assert.equal(response.cleared, true, "the app session cookie is cleared");
+  assert.equal(response.aavsoCleared, true, "the AAVSO session cookie is cleared");
+  assert.ok(route.calls.some((call) => call.deletedSession), "this device's session row is removed");
+  assert.equal(route.calls.some((call) => call.disconnect), false, "sign-out must not forget the saved AAVSO credentials");
+});
+
 test("only a verified AAVSO observer code creates an application session", async () => {
   for (const status of [{ state: "connecting" }, { state: "failed" }, { state: "connected", profile: { observerCode: "private@example.test" } }]) {
     const route = loadRoute({ "@/lib/submission": { aavsoConnectionRequest: async () => ({ json: async () => status }) } });

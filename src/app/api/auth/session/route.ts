@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { clearAavsoSession, disconnectAavso } from "@/lib/aavso-session";
+import { clearAavsoSession } from "@/lib/aavso-session";
 import {
   assertSameOrigin,
   clearSession,
@@ -25,8 +25,10 @@ export async function GET() {
 export async function DELETE(request: Request) {
   try {
     assertSameOrigin(request);
-    const user = await currentUser();
-    if (user) await disconnectAavso(user.id);
+    // Sign-out clears this browser's cookies and its session row only. The stored
+    // AAVSO credentials stay on the server so the next person can sign in with a
+    // different AAVSO account without wiping this one's saved login. Forgetting
+    // credentials is the separate, explicit "disconnect" action.
     await deleteCurrentSession();
     const response = NextResponse.json({ ok: true });
     clearSession(response);
