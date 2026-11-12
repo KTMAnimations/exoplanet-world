@@ -66,7 +66,7 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
   }, [ready, disabled, frames, indices, position, anchor, index, preloadable, loadFrame, buffer, preloadAttempt]);
 
   useEffect(() => {
-    if (!playing || !ready || !allReady || nextIndex === undefined || indices.length < 2) return;
+    if (!playing || !ready || nextIndex === undefined || indices.length < 2) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       if (frames[nextIndex].error) {
@@ -83,7 +83,7 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
       });
     }, index === lastIndex ? 0 : frameDelay);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [playing, ready, allReady, index, nextIndex, lastIndex, indices, frameDelay, frames, loadFrame, onAdvance]);
+  }, [playing, ready, index, nextIndex, lastIndex, indices, frameDelay, frames, loadFrame, onAdvance]);
 
   useEffect(() => {
     const pauseWhenHidden = () => {
@@ -124,7 +124,9 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
         {(["normal", "fast"] as const).map(value => <button type="button" key={value} className="text-button" disabled={disabled}
           aria-pressed={speed === value} onClick={() => setSpeed(value)}>{value === "normal" ? "Normal" : "Fast"}</button>)}
       </div>
-      {!allReady && <span role="status"><LoaderCircle className="spin" aria-hidden="true" /> Preloading frames {loadedCount} / {loadableIndices.length}</span>}
+      {playing && nextIndex !== undefined && !frames[nextIndex].error && !buffer.frames.has(nextIndex)
+        ? <span role="status"><LoaderCircle className="spin" aria-hidden="true" /> Buffering frame {nextIndex + 1}</span>
+        : !allReady && <span role="status"><LoaderCircle className="spin" aria-hidden="true" /> Preloading frames {loadedCount} / {loadableIndices.length}</span>}
     </div>
     {error && <p className="field-note field-note--error" role="alert">{error}</p>}
   </div>;

@@ -154,7 +154,7 @@ test('a slow preload keeps the current frame visible and pausing prevents a late
   await harness.settle(); harness.speed('Fast').props.onClick();
   harness.button().props.onClick(); await harness.settle();
   await harness.tick(0);
-  assert.equal(harness.advances.length, 0); assert.match(harness.text(), /Preloading frames/);
+  assert.equal(harness.advances.length, 0); assert.match(harness.text(), /Buffering frame/);
   assert.equal(harness.fetched.filter(i => i === 1).length, 1, 'Only one request serves preloading and playback');
   harness.button().props.onClick(); await harness.settle();
   finish(preview(1)); await harness.settle(); assert.equal(harness.advances.length, 0);
@@ -244,7 +244,7 @@ test('playback reports playing, stopping and unmounting so detail downloads can 
   harness.cleanup(); assert.equal(changes.at(-1), false);
 });
 
-test('Play waits for the entire sequence, then plays without further frame requests', async () => {
+test('Play advances through available frames, buffers at a pending frame and resumes automatically', async () => {
   const manyFrames = Array.from({length:20}, (_, index) => ({path:`frame-${index}`, error:null}));
   let finish;
   const last = new Promise(resolve => { finish = resolve; });
@@ -253,10 +253,30 @@ test('Play waits for the entire sequence, then plays without further frame reque
   await harness.settle();
   assert.equal(new Set(harness.fetched).size, 20, 'Preloading reaches beyond the old nearby buffer');
   harness.button().props.onClick(); await harness.settle(); await harness.tick(10_000);
-  assert.equal(harness.advances.length, 0, 'A distant uncached frame holds playback before it starts');
+  assert.equal(harness.advances.length, 18, 'A distant uncached frame does not block available frames');
+  assert.equal(harness.button().props['aria-pressed'], true);
+  assert.match(harness.text(), /Buffering frame/);
   finish(image(19)); await harness.settle(); await harness.tick(19 * 500);
   assert.deepEqual(harness.advances.map(value => value.index), Array.from({length:19}, (_, index) => index + 1));
   assert.equal(harness.fetched.length, 20, 'Playback uses the fully preloaded sequence');
+  assert.equal(harness.button().props['aria-pressed'], false);
+  harness.cleanup();
+});
+
+ test('playback waits for an unprepared next frame and resumes when preparation completes', async () => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const harness = playbackHarness(index => index === 2 ? pending : Promise.resolve(preview(index)),
+    { preloadable: { 'frame-0': {}, 'frame-1': {} } });
+  await harness.settle();
+  assert.equal(harness.fetched.includes(2), false);
+  harness.button().props.onClick(); await harness.settle();
+  await harness.tick(1000);
+  assert.deepEqual(harness.advances.map(item => item.index), [1]);
+  assert.equal(harness.button().props['aria-pressed'], true);
+  assert.match(harness.text(), /Buffering frame/);
+  finish(preview(2)); await harness.settle();
+  assert.deepEqual(harness.advances.map(item => item.index), [1, 2]);
   assert.equal(harness.button().props['aria-pressed'], false);
   harness.cleanup();
 });
