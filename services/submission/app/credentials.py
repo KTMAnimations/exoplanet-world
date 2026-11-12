@@ -3,10 +3,15 @@ import base64
 import hashlib
 import json
 import os
+import time
 from uuid import UUID, uuid4
 
 from cryptography.fernet import Fernet, InvalidToken
 from .session_storage import root
+
+# A remembered login also keeps AAVSO's cookies, so renewing it signs in from a
+# browser AAVSO already knows instead of a new device that needs a fresh code.
+DEVICE_SECONDS = 30 * 24 * 60 * 60
 
 
 def cipher() -> Fernet:
@@ -20,11 +25,12 @@ def path(owner):
     return root() / f"account-{UUID(str(owner))}.credentials"
 
 
-def save(owner, username: str, password: str, observer_code: str):
-    if not os.environ.get("EXOPLANET_WORLD_SUBMISSION_TOKEN", os.environ.get("EXORELAY_SUBMISSION_TOKEN")):
-        return
-    destination = path(owner)
-    encrypted = cipher().encrypt(json.dumps({"owner": str(owner), "username": username, "password": password, "observer_code": observer_code}).encode())
+def device_path(owner):
+    return root() / f"account-{UUID(str(owner))}.device"
+
+
+def _write(destination, value: dict) -> None:
+    encrypted = cipher().encrypt(json.dumps(value).encode())
     destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     temporary = destination.with_suffix(f".{uuid4().hex}.tmp")
     try:
@@ -35,6 +41,12 @@ def save(owner, username: str, password: str, observer_code: str):
         temporary.unlink(missing_ok=True)
 
 
+def save(owner, username: str, password: str, observer_code: str):
+    if not os.environ.get("EXOPLANET_WORLD_SUBMISSION_TOKEN", os.environ.get("EXORELAY_SUBMISSION_TOKEN")):
+        return
+    _write(path(owner), {"owner": str(owner), "username": username, "password": password, "observer_code": observer_code})
+
+
 def load(owner):
     try:
         saved = json.loads(cipher().decrypt(path(owner).read_bytes()))
@@ -43,13 +55,37 @@ def load(owner):
         return None
 
 
+def save_device(owner, storage_state: dict) -> None:
+    """Keep AAVSO's cookies only for a login the user chose to remember."""
+    saved = load(owner)
+    if not saved:
+        return
+    _write(device_path(owner), {"owner": str(owner), "username": saved["username"].strip().lower(),
+                                "saved_at": time.time(), "storage_state": storage_state})
+
+
+def load_device(owner, username: str):
+    try:
+        saved = json.loads(cipher().decrypt(device_path(owner).read_bytes()))
+        if (saved["owner"] != str(owner) or saved["username"] != username.strip().lower()
+                or not 0 <= time.time() - saved["saved_at"] <= DEVICE_SECONDS or not isinstance(saved["storage_state"], dict)):
+            return None
+        return saved["storage_state"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, InvalidToken):
+        return None
+
+
 def delete(owner):
     path(owner).unlink(missing_ok=True)
+    device_path(owner).unlink(missing_ok=True)
 
 
 def claim(owner, user):
     saved = load(owner)
     if saved:
+        device = load_device(owner, saved["username"])
         save(user, saved["username"], saved["password"], saved["observer_code"])
+        if device is not None:
+            save_device(user, device)
         if owner != user:
             delete(owner)

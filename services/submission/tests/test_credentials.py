@@ -36,3 +36,36 @@ class SavedCredentialsTests(unittest.TestCase):
             self.assertEqual(credentials.load(canonical)["observer_code"], "TEST")
             credentials.delete(canonical)
             self.assertIsNone(credentials.load(canonical))
+
+
+class RememberedDeviceTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        environment = patch.dict(os.environ, {"EXORELAY_AAVSO_SESSION_ROOT": self.root.name, "EXORELAY_SUBMISSION_TOKEN": "test-private-encryption-token-123"})
+        environment.start(); self.addCleanup(environment.stop)
+        self.state = {"cookies": [{"name": "auth0", "value": "private-cookie", "domain": "auth.aavso.org"}], "origins": []}
+
+    def test_cookies_are_kept_only_for_a_remembered_login_of_the_same_account(self):
+        owner = uuid4()
+        credentials.save_device(owner, self.state)
+        self.assertFalse(credentials.device_path(owner).exists())
+        credentials.save(owner, "User@Example.com", "private-password", "TEST")
+        credentials.save_device(owner, self.state)
+        self.assertNotIn(b"private-cookie", credentials.device_path(owner).read_bytes())
+        self.assertEqual(credentials.device_path(owner).stat().st_mode & 0o777, 0o600)
+        self.assertEqual(credentials.load_device(owner, " user@example.com "), self.state)
+        self.assertIsNone(credentials.load_device(owner, "other@example.com"))
+        self.assertIsNone(credentials.load_device(uuid4(), "user@example.com"))
+        with patch("app.credentials.time.time", return_value=__import__("time").time() + credentials.DEVICE_SECONDS + 60):
+            self.assertIsNone(credentials.load_device(owner, "user@example.com"))
+
+    def test_claiming_moves_the_device_and_forgetting_the_login_removes_it(self):
+        pending, canonical = uuid4(), uuid4()
+        credentials.save(pending, "user@example.com", "private-password", "TEST")
+        credentials.save_device(pending, self.state)
+        credentials.claim(pending, canonical)
+        self.assertIsNone(credentials.load_device(pending, "user@example.com"))
+        self.assertEqual(credentials.load_device(canonical, "user@example.com"), self.state)
+        credentials.delete(canonical)
+        self.assertFalse(credentials.device_path(canonical).exists())

@@ -43,13 +43,31 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
                 await self.connections.resume(self.owner, "OTHER")
         self.assertEqual(self.connections.start.await_count, 1)
 
+    async def test_renewing_a_remembered_login_starts_from_its_saved_aavso_cookies(self):
+        saved = {"username": "observer@example.com", "password": "saved-private-password", "observer_code": "RVBA"}
+        device = {"cookies": [{"name": "auth0", "value": "x", "domain": "auth.aavso.org"}], "origins": []}
+        with patch("app.credentials.load", return_value=saved), patch("app.credentials.load_device", return_value=device) as remembered, \
+                patch("app.credentials.save"), patch("app.connections.authenticate", new_callable=AsyncMock):
+            attempt = await self.connections.resume(self.owner, "RVBA")
+            await attempt.task
+        remembered.assert_called_once_with(self.owner, "observer@example.com")
+        self.assertEqual(self.browsers.create.call_args.kwargs["storage_state"], device)
+        self.assertEqual(attempt.state, "connected")
+
+    async def test_a_typed_password_never_signs_in_from_saved_cookies(self):
+        with patch("app.credentials.load_device") as remembered, patch("app.connections.authenticate", new_callable=AsyncMock):
+            attempt = await self.connections.start(self.owner, "observer@example.com", SecretStr("typed-password"), "RVBA", None, remember_login=True)
+            await attempt.task
+        remembered.assert_not_called()
+        self.assertIsNone(self.browsers.create.call_args.kwargs["storage_state"])
+
     async def test_authenticates_on_the_backend_without_exposing_credentials_or_browser_controls(self):
         with patch("app.connections.authenticate", new_callable=AsyncMock) as login:
             attempt = await self.connections.start(self.owner, "observer", SecretStr("private-password"), "RVBA", None)
             await attempt.task
         login.assert_awaited_once()
         self.assertEqual(login.call_args.args[1:3], ("observer", "private-password"))
-        self.browsers.create.assert_awaited_once_with(self.owner, "RVBA", token=attempt.token, navigate=False)
+        self.browsers.create.assert_awaited_once_with(self.owner, "RVBA", token=attempt.token, navigate=False, storage_state=None)
         self.assertEqual(attempt.state, "connected")
         self.assertEqual(attempt.profile["observerCode"], "RVBA")
         status = attempt.public_status()

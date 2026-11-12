@@ -192,6 +192,33 @@ class PortalSessionTests(unittest.IsolatedAsyncioTestCase):
         login.assert_awaited_once()
         self.sessions.persist.assert_awaited_once_with(self.session, profile)
 
+    async def test_a_restored_session_keeps_its_observer_code_but_still_checks_the_live_token(self):
+        import tempfile, os
+        self.sessions.api_request = AsyncMock(side_effect=self.observer_api())
+        await self.sessions.profile(self.session, include_equipment=False)
+        self.session.context.storage_state = AsyncMock(return_value={"cookies": [], "origins": []})
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXORELAY_AAVSO_SESSION_ROOT": root}), \
+                patch("app.credentials.save_device") as device:
+            self.session.token = "t" * 48
+            await self.sessions.persist(self.session, {"observerCode": "RVBA"})
+            saved = (__import__("pathlib").Path(root) / f"{self.session.token}.json").read_text()
+            self.assertNotIn("private-api-token", saved)
+            device.assert_called_once_with(self.session.owner_id, {"cookies": [], "origins": []})
+            restored_page = MagicMock()
+            restored_page.goto, restored_page.wait_for_url = AsyncMock(), AsyncMock()
+            restored_page.url = self.page.url
+            self.sessions.create = AsyncMock(return_value=ConnectedBrowser(self.session.token, self.session.owner_id, MagicMock(), restored_page, "RVBA"))
+            restored, _ = await self.sessions.restore(self.session.token, self.session.owner_id)
+        self.assertEqual(restored.observer_identity.code, "RVBA")
+        self.sessions.api_request.reset_mock()
+        await self.sessions.profile(restored, include_equipment=False)
+        self.assertEqual(self.code_reads(), 0)
+        self.assertEqual([call.args[1].endswith("/token/") for call in self.sessions.api_request.await_args_list], [True])
+        # A different live token is a different login: the code is read again.
+        self.sessions.api_request.side_effect = self.observer_api("another-private-token")
+        await self.sessions.profile(restored, include_equipment=False)
+        self.assertEqual(self.code_reads(), 1)
+
 
 class ApiProgressTests(unittest.IsolatedAsyncioTestCase):
     async def test_wait_countdown_preserves_ten_second_spacing_between_requests(self):

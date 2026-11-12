@@ -19,7 +19,9 @@ from .verification import VerificationGate
 VIEWPORT = {"width": 1280, "height": 800}
 IDLE_SECONDS = 4 * 60 * 60
 MAX_SECONDS = 12 * 60 * 60
-OBSERVER_CACHE_SECONDS = 15 * 60
+# The live token check runs before every action; the observer-code lookup it
+# gates is reused for the session's life, also after the service restarts.
+OBSERVER_CACHE_SECONDS = MAX_SECONDS
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,17 @@ def read_observer_code(payload) -> str | None:
                 if code:
                     return code
     return None
+
+
+def saved_identity(saved: dict) -> VerifiedObserver | None:
+    identity = saved.get("observer_identity")
+    try:
+        age = time.time() - identity["checked_at"]
+        if identity["code"] != saved["observer_code"] or not 0 <= age < OBSERVER_CACHE_SECONDS:
+            return None
+        return VerifiedObserver(bytes.fromhex(identity["token_sha256"]), time.monotonic() - age, identity["code"], identity["payload"])
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 class BrowserSessions:
@@ -136,12 +149,23 @@ class BrowserSessions:
         if not session.observer_code or session_storage.session_path(session.token) is None:
             return
         age = time.monotonic() - session.created_at
+        state = await session.context.storage_state()
+        identity = session.observer_identity
         session_storage.save(session.token, {
             "owner_id": str(session.owner_id), "observer_code": session.observer_code,
             "expires_at": time.time() + min(MAX_SECONDS - age, IDLE_SECONDS),
             "created_at": time.time() - age, "profile": profile,
-            "storage_state": await session.context.storage_state(),
+            "storage_state": state,
+            # A digest of the live token, never the token itself.
+            **({"observer_identity": {"token_sha256": identity.token_digest.hex(), "code": identity.code, "payload": identity.payload,
+                                      "checked_at": time.time() - (time.monotonic() - identity.checked_at)}}
+               if identity and identity.code == session.observer_code else {}),
         })
+        from . import credentials
+        try:
+            credentials.save_device(session.owner_id, state)
+        except (OSError, ValueError):
+            pass  # A remembered device is a convenience; the session itself is saved.
 
     async def restore(self, token: str, owner_id: UUID) -> tuple[ConnectedBrowser, dict | None]:
         async with self.restore_lock:
@@ -155,6 +179,7 @@ class BrowserSessions:
                                         storage_state=saved["storage_state"])
             session.observer_code = saved["observer_code"]
             session.created_at = time.monotonic() - max(0, time.time() - saved["created_at"])
+            session.observer_identity = saved_identity(saved)
             return session, saved["profile"]
 
     def get(self, token: str, owner_id: UUID) -> ConnectedBrowser:

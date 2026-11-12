@@ -83,10 +83,12 @@ class AavsoConnections:
         saved = credentials.load(owner_id)
         if not saved or saved["observer_code"] != expected_code:
             raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Sign in to AAVSO to save your login for automatic reconnection.")
-        return await self.start(owner_id, saved["username"], SecretStr(saved["password"]), expected_code, None, remember_login=True)
+        return await self.start(owner_id, saved["username"], SecretStr(saved["password"]), expected_code, None,
+                                remember_login=True, saved_device=True)
 
     async def start(self, owner_id: UUID, username: str, password: SecretStr,
-                    expected_code: str | None, job_id: UUID | None, *, remember_login: bool = False) -> ConnectionAttempt:
+                    expected_code: str | None, job_id: UUID | None, *, remember_login: bool = False,
+                    saved_device: bool = False) -> ConnectionAttempt:
         async with self.lock:
             now = time.monotonic()
             recent = self.login_times[owner_id]
@@ -104,7 +106,7 @@ class AavsoConnections:
             recent.append(now)
             attempt = ConnectionAttempt(secrets.token_urlsafe(48), owner_id, remember_login=remember_login)
             self.attempts[attempt.token] = attempt
-            attempt.task = asyncio.create_task(self._connect(attempt, username, password, expected_code, job_id, remember_login))
+            attempt.task = asyncio.create_task(self._connect(attempt, username, password, expected_code, job_id, remember_login, saved_device))
             return attempt
 
     async def claim(self, token: str, owner_id: UUID, user_id: UUID, observer_code: str) -> None:
@@ -155,10 +157,16 @@ class AavsoConnections:
         session.verification = VerificationGate(session.page, change)
 
     async def _connect(self, attempt: ConnectionAttempt, username: str, password: SecretStr,
-                       expected_code: str | None, job_id: UUID | None, remember_login: bool = False) -> None:
+                       expected_code: str | None, job_id: UUID | None, remember_login: bool = False,
+                       saved_device: bool = False) -> None:
         try:
             async with asyncio.timeout(1200):
-                session = await self.browsers.create(attempt.owner_id, expected_code, token=attempt.token, navigate=False)
+                # Renewing a remembered login starts from AAVSO's saved cookies,
+                # so AAVSO sees a known browser instead of asking for a new
+                # code. A typed password always signs in from a clean browser.
+                device = credentials.load_device(attempt.owner_id, username) if saved_device else None
+                session = await self.browsers.create(attempt.owner_id, expected_code, token=attempt.token, navigate=False,
+                                                     storage_state=device)
                 self._verification(attempt, session)
                 async with session.lock:
                     await authenticate(session.page, username, password.get_secret_value(),
