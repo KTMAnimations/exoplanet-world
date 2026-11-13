@@ -16,7 +16,7 @@ from astropy.io import fits
 from PIL import Image
 
 from .inspector import prepare_observation
-from .models import Artifact, ObservationMetadata, QualityMetrics, ReductionRequest, ReductionResult
+from .models import Artifact, ObservationMetadata, PriorLimit, QualityMetrics, ReductionRequest, ReductionResult
 from .executions import check_cancelled
 from .storage import require_space
 from .process_control import process_options, stop_process
@@ -32,27 +32,47 @@ TRANSIT_OUTSIDE_MESSAGE = ("EXOTIC's predicted mid-transit is outside these fram
                            "Check the planet, or correct its mid-transit time and period.")
 
 
-def _transit_duration(root: Path) -> float | None:
-    """EXOTIC's planet's full transit duration (days), from the values it fits with:
-    the observer's parameters when supplied, otherwise its saved NASA selection."""
-    values = None
+def _number(value: object) -> float | None:
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _fit_priors(root: Path) -> dict[str, float | None]:
+    """The planet values EXOTIC fits with: the observer's parameters when
+    supplied, otherwise its saved NASA selection (uncertainties as EXOTIC
+    combines the archive's upper and lower errors)."""
     try:
         initialization = json.loads((root / "inits.json").read_text())
         if initialization.get("exoplanet_world_parameter_source") == "observer":
             planet = initialization.get("planetary_parameters", {})
-            values = [planet.get(name) for name in ("Orbital Period (days)", "Ratio of Distance to Stellar Radius (a/Rs)",
-                                                    "Orbital Inclination (deg)", "Ratio of Planet to Stellar Radius (Rp/Rs)")]
-        else:
-            row = json.loads((root / "eaConf.json").read_text())[0]
-            values = [row.get(name) for name in ("pl_orbper", "pl_ratdor", "pl_orbincl", "pl_ratror")]
+            return {key: _number(planet.get(name)) for key, name in (
+                ("per", "Orbital Period (days)"), ("per_unc", "Orbital Period Uncertainty"),
+                ("tmid", "Published Mid-Transit Time (BJD-UTC)"), ("tmid_unc", "Mid-Transit Time Uncertainty"),
+                ("ars", "Ratio of Distance to Stellar Radius (a/Rs)"), ("inc", "Orbital Inclination (deg)"),
+                ("rprs", "Ratio of Planet to Stellar Radius (Rp/Rs)"))}
+        row = json.loads((root / "eaConf.json").read_text())[0]
+
+        def spread(name: str) -> float | None:
+            upper, lower = _number(row.get(name + "err1")), _number(row.get(name + "err2"))
+            return math.sqrt(abs(upper * lower)) if upper is not None and lower is not None else None
+        return {"per": _number(row.get("pl_orbper")), "per_unc": spread("pl_orbper"),
+                "tmid": _number(row.get("pl_tranmid")), "tmid_unc": spread("pl_tranmid"),
+                "ars": _number(row.get("pl_ratdor")), "inc": _number(row.get("pl_orbincl")),
+                "rprs": _number(row.get("pl_ratror"))}
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return {}
+
+
+def _transit_duration(root: Path) -> float | None:
+    """EXOTIC's planet's full transit duration (days), from the values it fits with."""
+    priors = _fit_priors(root)
+    values = [priors.get(name) for name in ("per", "ars", "inc", "rprs")]
+    if not all(value is not None and value > 0 for value in values):
         return None
-    try:
-        period, distance, inclination, ratio = (float(value) for value in values)
-    except (TypeError, ValueError):
-        return None
-    if not all(math.isfinite(value) and value > 0 for value in (period, distance, inclination, ratio)):
-        return None
+    period, distance, inclination, ratio = values  # type: ignore[misc]
     impact = distance * math.cos(math.radians(inclination))
     chord = (1 + ratio) ** 2 - impact ** 2
     sine = distance * math.sin(math.radians(inclination))
@@ -222,9 +242,74 @@ def transit_outside_frames(log: Path) -> bool:
     return transit_missed_frames(output, log.parent)
 
 
+def _report_values(report: Path | None, key: str) -> dict:
+    """EXOTIC's #PRIORS-XC or #RESULTS-XC record from its AAVSO report."""
+    try:
+        with report.open(encoding="utf-8", errors="replace") as stream:  # type: ignore[union-attr]
+            for line in stream:
+                if line.startswith(f"#{key}-XC="):
+                    values = json.loads(line.split("=", 1)[1])
+                    return values if isinstance(values, dict) else {}
+                if not line.startswith("#"):
+                    break
+    except (AttributeError, OSError, ValueError):
+        pass
+    return {}
+
+
+def _reported(values: dict, name: str) -> tuple[float | None, float | None]:
+    entry = values.get(name)
+    if not isinstance(entry, dict):
+        return None, None
+    uncertainty = _number(entry.get("uncertainty"))
+    return _number(entry.get("value")), uncertainty if uncertainty is not None and uncertainty > 0 else None
+
+
+def prior_limits(output: Path) -> list[PriorLimit]:
+    """Fitted values within one posterior standard deviation of a bound of
+    EXOTIC 4.3.1's final fit: Rp/Rs in [0, 1.25 x prior]; inclination within
+    5 degrees of the prior (90 degrees is geometry, not a prior); mid-transit
+    time within 35 sigma of the propagated ephemeris, clipped to a quarter
+    period. The posterior there is cut off by the bound, not by the data."""
+    report = _native_output(output, "AAVSO_*.txt")
+    results, priors = _report_values(report, "RESULTS"), _report_values(report, "PRIORS")
+    source = _fit_priors(output.parent)
+    limits: list[PriorLimit] = []
+
+    def prior(name: str, key: str) -> float | None:
+        # The report holds EXOTIC's own prior, rounded to its uncertainty.
+        value, uncertainty = _reported(priors, name)
+        return value if value is not None and uncertainty is not None else source.get(key)
+
+    def check(parameter: str, fitted: tuple[float | None, float | None], *bounds: float | None) -> None:
+        value, sigma = fitted
+        if value is None or sigma is None:
+            return
+        near = [bound for bound in bounds if bound is not None and abs(value - bound) <= sigma]
+        if near:
+            limits.append(PriorLimit(parameter=parameter, limit=min(near, key=lambda bound: abs(value - bound))))
+
+    rprs = prior("Rp/R*", "rprs")
+    if rprs is not None and rprs > 0:
+        check("rprs", _reported(results, "Rp/R*"), 0.0, 1.25 * rprs)
+    tmid = _reported(results, "Tc")
+    period, period_unc, epoch_mid, mid_unc = (source.get(key) for key in ("per", "per_unc", "tmid", "tmid_unc"))
+    if tmid[0] is not None and period and period > 0 and None not in (period_unc, epoch_mid, mid_unc):
+        epoch = round((tmid[0] - epoch_mid) / period)
+        predicted = epoch_mid + epoch * period
+        lower = max(epoch_mid - 35 * mid_unc + epoch * (period - 35 * period_unc), predicted - period / 4)
+        upper = min(epoch_mid + 35 * mid_unc + epoch * (period + 35 * period_unc), predicted + period / 4)
+        check("tmid", tmid, lower, upper)
+    inc = prior("inc", "inc")
+    if inc is not None:
+        check("inc", _reported(results, "inc"), inc - 5, inc + 5 if inc + 5 < 90 else None)
+    return limits
+
+
 def quality_from_output(output: Path) -> QualityMetrics:
     outside = transit_outside_frames(output.parent / "exotic.log")
-    metrics = QualityMetrics(transit_outside_frames=outside)
+    limits = prior_limits(output)
+    metrics = QualityMetrics(transit_outside_frames=outside, prior_limits=limits)
     parameters = _native_output(output, "FinalParams_*.json", prefer_temp=True)
     if parameters is None:
         return metrics
@@ -251,6 +336,7 @@ def quality_from_output(output: Path) -> QualityMetrics:
     scatter = float(scatter_match.group(1)) if scatter_match else None
     return QualityMetrics(
         transit_outside_frames=outside,
+        prior_limits=limits,
         residual_scatter_percent=scatter if scatter is not None and math.isfinite(scatter) else None,
         comparison_star=comparison,
         transit_depth_percent=depth,

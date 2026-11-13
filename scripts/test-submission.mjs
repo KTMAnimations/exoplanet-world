@@ -1363,6 +1363,21 @@ test('a completed fit with no predicted transit in the frames shows a warning an
   assert.equal(ordinary.some(node => /EXOTIC predicted no transit midpoint/.test(String(node.props?.children ?? ''))), false);
 });
 
+test('a fit cut off by an EXOTIC bound says which limit it reached and can still be submitted', () => {
+  const d = dashboard({}, async () => Response.json({}));
+  const job = { id: 'toi-4600', state: 'succeeded', target: 'TOI-4600 b', sourceName: 'LCO-toi.zip', updatedAt: '2026-11-12T05:00:00Z',
+    artifacts: [{ kind: 'report', path: 'output/AAVSO_TOI-4600 b.txt' }, { kind: 'plot', path: 'output/FinalLightCurve_TOI-4600 b.png' }],
+    quality: { radiusRatio: 0.0984, radiusRatioUncertainty: 0.0076, transitOutsideFrames: false, priorLimits: [{ parameter: 'rprs', limit: 0.101 }] } };
+  const note = job => d.nodes(d.exports.result({ job, connected: true, checkingSubmission: false }))
+    .filter(node => node.props?.className === 'submission-state submission-state--warning').map(node => node.props.children).join(' ');
+  assert.equal(note(job), "The fit reached EXOTIC's limit for Rp/Rs (0.101), so that value and its uncertainty come partly from the limit, not the data. Check the corner plot before submitting.");
+  const both = { ...job, quality: { ...job.quality, priorLimits: [{ parameter: 'rprs', limit: 0.101 }, { parameter: 'tmid', limit: 2461156.0682 }] } };
+  assert.match(note(both), /limits for Rp\/Rs \(0\.101\) and mid-transit time \(BJD 2461156\.068\), so those values/);
+  const nodes = d.nodes(d.exports.result({ job: both, connected: true, checkingSubmission: false }));
+  assert.equal(nodes.find(node => node.props?.className === 'primary-button result-submit').props.disabled, false);
+  assert.equal(note({ ...job, quality: { ...job.quality, priorLimits: [] } }), '');
+});
+
 
 test('a completed reduction shows the EXOTIC corner plot underneath the light curve', () => {
   const gallery = compile('../src/lib/gallery.ts', {});
