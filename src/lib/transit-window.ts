@@ -236,3 +236,65 @@ export function exoticMidpoint(times: string[], ephemeris: ExoticEphemeris | nul
   const after = next < before;
   return { inside: false, nearest: after ? upcoming : previous, distance: after ? next : before, after, before, next, partial };
 }
+
+// Archive listings give only each observation's first and last frame time.
+// `late-start`/`early-end`/`middle`: a predicted midpoint lies in the frames but
+// the transit begins before them, ends after them, or both, leaving no baseline.
+export type ArchiveTransitCoverage =
+  | { kind: "full" }
+  | { kind: "late-start" | "early-end"; missed: number }
+  | { kind: "middle" }
+  | { kind: "egress"; before: number }
+  | { kind: "ingress"; after: number }
+  | { kind: "none"; distance: number; after: boolean };
+export type ArchiveTransitNote = { level: "note" | "warning"; text: string };
+
+/** Where EXOTIC's predicted transit falls relative to an archive observation,
+ * before its frames are downloaded. Same allowance and midpoint test as
+ * `exoticMidpoint`; the published duration bounds the transit. */
+export function archiveTransitCoverage(start: string, end: string, ephemeris: ExoticEphemeris | null | undefined): ArchiveTransitCoverage | null {
+  // Only times that state their offset; never the server's local time zone.
+  const zoned = (value: string) => /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(value);
+  const first = zoned(start) ? julian(Date.parse(start)) : NaN, last = zoned(end) ? julian(Date.parse(end)) : NaN;
+  if (!Number.isFinite(first) || !Number.isFinite(last) || last < first || last - first > 2
+    || !ephemeris || !positive(ephemeris.period) || !positive(ephemeris.tranmid)) return null;
+  const { period, tranmid } = ephemeris;
+  const half = positive(ephemeris.duration) && ephemeris.duration / 24 < period / 2 ? ephemeris.duration / 48 : null;
+  const previous = tranmid + Math.floor((first - CLOCK_ALLOWANCE_DAYS - tranmid) / period) * period, upcoming = previous + period;
+  if (upcoming <= last + CLOCK_ALLOWANCE_DAYS) {
+    if (half === null) return { kind: "full" };
+    const late = first - (upcoming - half), early = upcoming + half - last;
+    if (late > CLOCK_ALLOWANCE_DAYS && early > CLOCK_ALLOWANCE_DAYS) return { kind: "middle" };
+    if (late > CLOCK_ALLOWANCE_DAYS) return { kind: "late-start", missed: late };
+    if (early > CLOCK_ALLOWANCE_DAYS) return { kind: "early-end", missed: early };
+    return { kind: "full" };
+  }
+  const before = first - previous, next = upcoming - last;
+  if (half !== null && previous + half >= first - CLOCK_ALLOWANCE_DAYS) return { kind: "egress", before };
+  if (half !== null && upcoming - half <= last + CLOCK_ALLOWANCE_DAYS) return { kind: "ingress", after: next };
+  return { kind: "none", distance: Math.min(before, next), after: next < before };
+}
+
+const span = (days: number) => days < 2 ? `${(days * 24).toFixed(1)} hours` : `${days.toFixed(1)} days`;
+
+export function archiveTransitNote(planet: string, coverage: ArchiveTransitCoverage | null): ArchiveTransitNote | null {
+  switch (coverage?.kind) {
+    case "late-start": return { level: "note", text: `Starts ${span(coverage.missed)} after ${planet}'s predicted transit begins, so there is no baseline before it.` };
+    case "early-end": return { level: "note", text: `Ends ${span(coverage.missed)} before ${planet}'s predicted transit ends, so there is no baseline after it.` };
+    case "middle": return { level: "note", text: `Starts after ${planet}'s predicted transit begins and ends before it ends, so there is no baseline on either side.` };
+    case "egress": return { level: "warning", text: `Covers only the end of ${planet}'s transit: the predicted mid-transit is ${span(coverage.before)} before the first frame.` };
+    case "ingress": return { level: "warning", text: `Covers only the start of ${planet}'s transit, which EXOTIC cannot fit: the predicted mid-transit is ${span(coverage.after)} after the last frame.` };
+    case "none": return { level: "warning", text: `No predicted transit of ${planet} in these frames: the nearest mid-transit is ${span(coverage.distance)} ${coverage.after ? "after" : "before"} them.` };
+    default: return null;
+  }
+}
+
+/** Notes for one observation of a target that may name a planet or a whole
+ * system. In a system, only planets whose transit reaches the frames are named. */
+export function archiveTransitNotes(target: string, planets: { name: string; coverage: ArchiveTransitCoverage | null }[]): ArchiveTransitNote[] {
+  const known = planets.filter(planet => planet.coverage);
+  if (known.length === 1) return [archiveTransitNote(known[0].name, known[0].coverage)].filter(note => note !== null);
+  const reaching = known.filter(planet => planet.coverage!.kind !== "none");
+  if (known.length > 1 && !reaching.length) return [{ level: "warning", text: `No predicted transit of a known planet of ${target} in these frames.` }];
+  return reaching.map(planet => archiveTransitNote(planet.name, planet.coverage)).filter(note => note !== null);
+}

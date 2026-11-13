@@ -481,7 +481,7 @@ test('editing the LCO target preserves dates and sends them with the next search
     useEffect() {}, useMemo: fn => fn(), useRef: value => ({ current: value }),
   }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': {},
     '@/lib/api-response': { readApiResponse: async response => response.json() },
-    '@/components/archive-import-confirmation': {}, '@/components/lco-recent-targets': {}, '@/components/candidate-investigation-link': {} };
+    '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': {}, '@/components/lco-recent-targets': {}, '@/components/candidate-investigation-link': {} };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports, require: name => mocks[name], AbortController, URLSearchParams,

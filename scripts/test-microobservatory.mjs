@@ -417,7 +417,7 @@ test('MicroObservatory outages offer another source and recover with Check again
     useState(initial){const i=cursor++;if(!(i in states))states[i]=i===0?outage:i===1?false:initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
     useEffect(){},useMemo:fn=>fn(),useRef:initial=>({current:initial}),
   },'react/jsx-runtime':{jsx,jsxs:jsx},'next/link':{default:'Link'},'lucide-react':{},
-    '@/components/archive-import-confirmation':{},'@/components/lco-recent-targets':{},
+    '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation':{},'@/components/lco-recent-targets':{},
     '@/lib/api-response':{readApiResponse:async response=>response.payload,apiErrorMessage:error=>error.message}};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,
     {exports,require:name=>mocks[name],AbortController,URLSearchParams,fetch:async(url,options)=>{calls.push({url,options});return{payload:{runs:[run],fetched_at:'2026-10-21T00:00:00Z'}};}});
@@ -453,7 +453,7 @@ test('LCO full-sequence loading preserves search dates, other nights and paginat
     }, useEffect() {}, useMemo: fn => fn(), useRef: initial => initial === false ? busy : listingRequest },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
     '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
-    '@/components/archive-import-confirmation': {},
+    '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': {},
     '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
   };
   const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
@@ -508,7 +508,7 @@ test('LCO opens a selectable recent-host list and choosing a host browses its ob
     }, useEffect() {}, useMemo: fn => fn(), useRef: initial => initial === false ? busy : listingRequest },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
     '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
-    '@/components/archive-import-confirmation': {},
+    '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': {},
     '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
   };
   const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
@@ -562,7 +562,7 @@ test('LCO clear and back abandon pending host, search, and full-sequence request
       }, useEffect() {}, useMemo: fn => fn(), useRef: initial => refs[refCursor++] ??= { current: initial } },
       'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
       '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
-      '@/components/archive-import-confirmation': {},
+      '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': {},
       '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
     };
     vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
@@ -624,7 +624,7 @@ test('LCO results stay usable during history checks and late history cannot over
     }, useEffect: callback => effects.push(callback), useMemo: callback => callback(), useRef: () => ({ current: false }) },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
     '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
-    '@/components/archive-import-confirmation': {},
+    '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': {},
     '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
   };
   const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
@@ -670,7 +670,7 @@ test('both archive browsers show the duplicate confirmation and only an explicit
       }, useEffect() {}, useMemo: callback => callback(), useRef: () => busy },
       'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
       '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
-    '@/components/archive-import-confirmation': { ArchiveImportConfirmation: 'ImportConfirmation' },
+    '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': { ArchiveImportConfirmation: 'ImportConfirmation' },
       '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
     };
     const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
@@ -735,7 +735,7 @@ test('direct LCO dataset import and flag keep the per-run query when no host is 
     useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
     useEffect(){},useMemo:fn=>fn(),useRef:initial=>refs[refCursor++]??={current:initial},
   },'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{default:'Link'},
-    '@/components/lco-recent-targets':{LcoRecentTargets:'LcoRecentTargets'},'@/components/archive-import-confirmation':{},
+    '@/components/lco-recent-targets':{LcoRecentTargets:'LcoRecentTargets'},'@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation':{},
     '@/lib/api-response':{readApiResponse:async response=>response.payload,apiErrorMessage:error=>error.message}};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx',import.meta.url),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,

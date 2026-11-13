@@ -191,6 +191,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .archive-run__identity span, .archive-run__frames span { font-size: 11px; color: var(--muted); }
 .archive-run__identity small, .archive-run__frames small { font-size: 10px; color: var(--muted); }
 .archive-run__frames .archive-no-darks { color: #90601a; }
+.archive-run__identity .archive-run__timing { font-size: 11px; line-height: 1.4; color: #90601a; }
+.archive-run__identity .archive-run__timing--warning { color: var(--red); }
 .archive-runs .secondary-button { min-height: 36px; padding: 8px 13px; font-size: 11px; }
 .archive-runs .secondary-button svg { width: 14px; height: 14px; }
 .archive-run__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--action-gap); }

@@ -158,7 +158,7 @@ test('every confirmed NASA planet resolves from LCO-style names with live verifi
   }
 });
 
-const {matchTransitWindow,observationWindows,siblingTransits,siblingSummary,exoticEphemeris,exoticMidpoint}=await import('../src/lib/transit-window.ts');
+const {matchTransitWindow,observationWindows,siblingTransits,siblingSummary,exoticEphemeris,exoticMidpoint,archiveTransitCoverage,archiveTransitNotes}=await import('../src/lib/transit-window.ts');
 const observingEpoch=Date.parse('2026-09-06T04:00:00Z')/86400000+2440587.5;
 const frameTimes=Array.from({length:121},(_,i)=>new Date(Date.parse('2026-09-06T02:00:00Z')+i*120000).toISOString());
 const timingRow=(name,epoch=observingEpoch)=>({pl_name:name,tran_flag:1,ttv_flag:0,pl_tsystemref:'BJD-TDB',pl_orbper:4,pl_orbpererr1:0.000001,pl_orbpererr2:-0.000001,pl_orbperlim:0,pl_tranmid:epoch,pl_tranmiderr1:0.0001,pl_tranmiderr2:-0.0001,pl_tranmidlim:0,pl_trandur:2,pl_trandurerr1:0.01,pl_trandurerr2:-0.01,pl_trandurlim:0});
@@ -391,3 +391,73 @@ test('frames holding only part of a transit are told apart from frames with none
   assert.equal(exoticMidpoint(times, { period: 82.6869, tranmid: first - 5 / 24, duration: 7.54 }).partial, null);
   assert.equal(exoticMidpoint(times, { period: 82.6869, tranmid: first - 1.2 / 24, duration: null }).partial, null, 'Unknown durations stay a warning');
 });
+
+test('archive listings flag the real TOI-4600 b LCO night from its first and last frame times',()=>{
+  const fixture=JSON.parse(readFileSync(new URL('./fixtures/toi-4600-transit-window.json',import.meta.url),'utf8'));
+  const first=`${fixture.times[0]}Z`,last=`${fixture.times.at(-1)}Z`;
+  const coverage=row=>archiveTransitCoverage(first,last,exoticEphemeris([row],row.pl_name));
+  const [newer,older]=fixture.rows.filter(row=>row.pl_name==='TOI-4600 b');
+  // One published ephemeris puts the midpoint 1.5 hours before the first frame;
+  // the other puts it at the first frame, with 3.9 hours of transit before it.
+  assert.deepEqual(archiveTransitNotes('TOI-4600 b',[{name:'TOI-4600 b',coverage:coverage(older)}]),
+    [{level:'warning',text:"Covers only the end of TOI-4600 b's transit: the predicted mid-transit is 1.5 hours before the first frame."}]);
+  assert.deepEqual(archiveTransitNotes('TOI-4600 b',[{name:'TOI-4600 b',coverage:coverage(newer)}]),
+    [{level:'note',text:"Starts 3.9 hours after TOI-4600 b's predicted transit begins, so there is no baseline before it."}]);
+  // Listed by host: c's transit is 44 days away, so only b is named.
+  const c=fixture.rows.find(row=>row.pl_name==='TOI-4600 c');
+  assert.deepEqual(archiveTransitNotes('TOI-4600',[{name:'TOI-4600 b',coverage:coverage(older)},{name:'TOI-4600 c',coverage:coverage(c)}]).map(note=>note.level),['warning']);
+});
+
+test('archive transit coverage separates full, partial and missed transits',()=>{
+  const at=hours=>new Date(Date.parse('2026-09-06T04:00:00Z')+hours*3600_000).toISOString();
+  const ephemeris={period:4,tranmid:observingEpoch,duration:2};
+  const check=(start,end,value=ephemeris)=>archiveTransitCoverage(at(start),at(end),value);
+  const note=(start,end,value)=>archiveTransitNotes('System b',[{name:'System b',coverage:check(start,end,value)}])[0];
+  assert.deepEqual(check(-2,2),{kind:'full'});
+  assert.deepEqual(check(-0.9,2),{kind:'full'},'Within the 20-minute clock allowance');
+  assert.equal(check(-0.5,2).kind,'late-start');assert.match(note(-0.5,2).text,/^Starts 0\.5 hours after System b's predicted transit begins/);
+  assert.equal(check(-2,0.5).kind,'early-end');assert.match(note(-2,0.5).text,/^Ends 0\.5 hours before System b's predicted transit ends/);
+  assert.deepEqual(check(-0.5,0.5),{kind:'middle'});
+  assert.equal(note(0.5,3).level,'warning');assert.match(note(0.5,3).text,/only the end .* 0\.5 hours before the first frame/);
+  assert.equal(check(-3,-0.5).kind,'ingress');assert.match(note(-3,-0.5).text,/only the start .* EXOTIC cannot fit: the predicted mid-transit is 0\.5 hours after the last frame/);
+  assert.deepEqual(check(5,8),{kind:'none',distance:check(5,8).distance,after:false});
+  assert.match(note(5,8).text,/^No predicted transit of System b in these frames: the nearest mid-transit is 5\.0 hours before them\.$/);
+  assert.equal(check(80,82).after,true);assert.match(note(80,82).text,/14.0 hours after them/);
+  // Without a duration only the midpoint can be checked.
+  assert.deepEqual(check(-0.1,0.1,{period:4,tranmid:observingEpoch}),{kind:'full'});
+  assert.equal(check(0.5,3,{period:4,tranmid:observingEpoch}).kind,'none');
+  // Times must state their offset; spans over two days are not one observation.
+  assert.equal(archiveTransitCoverage('2026-09-06T02:00:00','2026-09-06T06:00:00',ephemeris),null);
+  assert.equal(archiveTransitCoverage(at(-2),at(60),ephemeris),null);
+  assert.equal(archiveTransitCoverage(at(2),at(-2),ephemeris),null);
+  assert.deepEqual(archiveTransitNotes('System',[{name:'System b',coverage:check(5,8)},{name:'System c',coverage:check(5,8)}]),
+    [{level:'warning',text:'No predicted transit of a known planet of System in these frames.'}]);
+  assert.deepEqual(archiveTransitNotes('System',[{name:'System b',coverage:check(-2,2)},{name:'System c',coverage:check(5,8)}]),[]);
+});
+
+test('archive timing endpoint checks sign-in, validates runs and keeps lookups failures quiet',async()=>{
+  let allowed=false,reads=0;const looked=[];
+  const route=load('../src/app/api/archive-transit-timing/route.ts',{
+    'next/server':{NextResponse:{json:(body,options)=>Response.json(body,options)}},
+    '@/lib/session':{requireUser:async()=>{if(!allowed)throw new Response('Sign in',{status:401});return {id:'owner'};},assertSameOrigin(){}},
+    '@/lib/planet-identity':{planetIdentities:async name=>{looked.push(name);if(name==='Unknown')throw Error('NASA did not verify');return name==='Host'?[]:[{name:'System b'},{name:'System c'}];}},
+    '@/lib/transit-ephemerides':{transitEphemerides:async names=>{reads++;return names.map(name=>timingRow(name,name==='System b'?observingEpoch:observingEpoch+1));}},
+    '@/lib/transit-window':{archiveTransitCoverage,archiveTransitNotes,exoticEphemeris},
+  },{Response});
+  const req=body=>new Request('https://example.test/api/archive-transit-timing',{method:'POST',headers:{'Content-Type':'application/json'},body:typeof body==='string'?body:JSON.stringify(body)});
+  const run=(id,target,start,end,extra={})=>({id,target,start:new Date(Date.parse('2026-09-06T04:00:00Z')+start*3600_000).toISOString(),end:new Date(Date.parse('2026-09-06T04:00:00Z')+end*3600_000).toISOString(),...extra});
+  assert.equal((await route.POST(req({runs:[run('a','System',-2,2)]}))).status,401);assert.equal(reads,0);
+  allowed=true;
+  assert.equal((await route.POST(req('{'))).status,422);
+  assert.equal((await route.POST(req({runs:[{id:'a',target:'System',start:4,end:5}]}))).status,422);
+  assert.equal((await route.POST(req({runs:Array.from({length:61},(_,i)=>run(String(i),'System',-2,2))}))).status,422);assert.equal(reads,0);
+  const response=await route.POST(req({runs:[run('full','System',-2,2),run('egress','System',0.5,3),run('unknown','Unknown',0.5,3),run('host','Host',0.5,3,{host:'System'})]}));
+  assert.equal(response.status,200);assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+  const {notes}=await response.json();
+  assert.deepEqual(notes.full,[]);
+  assert.deepEqual(notes.egress.map(note=>note.level),['warning']);assert.match(notes.egress[0].text,/System b's transit/);
+  assert.equal(notes.unknown,undefined,'A target NASA cannot identify gets no note');
+  assert.deepEqual(notes.host,notes.egress,'An unknown target falls back to its listed host');
+  assert.deepEqual([...new Set(looked)].sort(),['Host','System','Unknown']);
+});
+
