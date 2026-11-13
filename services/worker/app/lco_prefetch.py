@@ -38,7 +38,8 @@ def prefetch_images(files, raw_by_id, cache, root, cancelled, progress):
     def update(_percentage, message):
         with progress_lock:
             check_cancelled(stopped)
-            progress(3 + int(12 * completed / len(files)), message)
+            label = "Retrying" if message.startswith("Retrying") else "Checking saved" if message.startswith("Checking saved") else "Downloading"
+            progress(3 + int(12 * completed / len(files)), f"{label} LCO FITS {completed} of {len(files)}")
 
     def fetch(index, session):
         check_cancelled(stopped)
@@ -66,11 +67,13 @@ def prefetch_images(files, raw_by_id, cache, root, cancelled, progress):
             # recoverable first file before starting concurrent downloads.
             yield fetch(0, first_session)
             completed = 1
+            update(0, "Downloading")
             slots = min(download_workers(), len(files) - 1)
             if slots <= 1:
                 for index in range(1, len(files)):
                     yield fetch(index, first_session)
                     completed = index + 1
+                    update(0, "Downloading")
                 return
             sessions = [first_session, *(stack.enter_context(requests.Session()) for _ in range(slots - 1))]
             pool = ThreadPoolExecutor(max_workers=slots, thread_name_prefix='lco-download')
@@ -97,6 +100,7 @@ def prefetch_images(files, raw_by_id, cache, root, cancelled, progress):
                 yield result
                 del result
                 completed += 1
+                update(0, "Downloading")
                 if not overlap:
                     submit_next()
 

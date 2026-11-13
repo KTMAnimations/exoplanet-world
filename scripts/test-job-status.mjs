@@ -147,7 +147,7 @@ test("inspection bars use download, extraction, verification and header counts",
     ? [tree, ...nodes(tree.props?.children)] : [];
   const meter = message => nodes(exports.InspectStep({ job: { message, progress: 11, sourceName: "archive.zip" } }))
     .find(node => node.props?.role === "progressbar");
-  for (const prefix of ["Downloading FITS", "Downloading LCO FITS", "Extracting files", "Verifying imported FITS", "Reading FITS headers"]) {
+  for (const prefix of ["Downloading FITS", "Downloading LCO FITS", "Downloading Liverpool FITS", "Checking saved LCO FITS", "Retrying LCO FITS", "Extracting files", "Verifying imported FITS", "Reading FITS headers"]) {
     for (const [count, percent] of [[0, 0], [22, 25], [66, 75], [88, 100]]) {
       const bar = meter(`${prefix} ${count} of 88`);
       assert.equal(bar.props["aria-valuenow"], percent);
@@ -284,4 +284,13 @@ test("initial snapshot returns owned saved jobs without waiting for the worker",
  assert.equal(f.checked.length,0);
  await f.route.GET();
  assert.equal(f.checked.length,3,"The regular refresh still checks live state");
+});
+
+test('Local opening progress uses transferred frames and bytes instead of an unbounded animation',()=>{
+  assert.deepEqual(JSON.parse(JSON.stringify(reductionProgress('Downloaded 3 of 12 original frames…'))),{label:'Original frame transfer',percent:25});
+  assert.equal(reductionProgress('Copying original input · 0%').percent,0);
+  assert.equal(reductionProgress('Copying original input · 64%').percent,64);
+  assert.equal(reductionProgress('Copying original input · 100%').percent,100);
+  for(const message of ['Copying original input · 101%','Copying original input · -5%','Downloaded 13 of 12 original frames…','Downloaded 0 of 0 original frames…'])
+    assert.equal(reductionProgress(message),null);
 });

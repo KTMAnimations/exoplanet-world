@@ -7,12 +7,21 @@ export type MoonProgress = {
   startedAt?: number | null; updatedAt?: number | null;
 };
 
+export function moonProgressPercent(value: MoonProgress): number | null {
+  const count = value.download ? {completed:value.download.received,total:value.download.total} : value.count;
+  if (count) return Number.isFinite(count.completed) && Number.isFinite(count.total)
+    && count.total > 0 && count.completed >= 0 && count.completed <= count.total ? 100 * count.completed / count.total : null;
+  return typeof value.progress === "number" && Number.isFinite(value.progress) && value.progress >= 0 && value.progress <= 100
+    ? value.progress : null;
+}
+
 export function moonWorkText(value: MoonProgress): string {
   const count = value.download ? { completed: value.download.received, total: value.download.total, unit: "bytes" } : value.count;
   if (count) {
     const format = (n: number) => count.unit === "bytes" ? `${(n / 1024 ** 2).toFixed(1)} MiB` : n.toLocaleString();
     const total = count.total > 0 ? ` / ${format(count.total)}` : "";
-    const percent = count.total > 0 && value.progress != null ? ` · ${Math.floor(value.progress)}%` : "";
+    const measured = moonProgressPercent(value);
+    const percent = count.total > 0 && measured !== null ? ` · ${Math.floor(measured)}%` : "";
     return `${format(count.completed)}${total}${count.unit === "bytes" ? "" : ` ${count.unit}`}${percent}`;
   }
   return value.evaluations != null ? `${value.evaluations.toLocaleString()} model evaluations` : "";

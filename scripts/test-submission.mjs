@@ -1336,6 +1336,8 @@ test('reconnecting never resumes an upload whose status or owning account change
   const workbench = () => d.render().find(node => node.props.value?.workbench).props.value.workbench;
   const first = workbench();
   assert.equal(first.props.browserContent.props.awaitingChoice, true);
+  assert.equal(first.props.awaitingExecutionChoice, true);
+  assert.equal(d.nodes(d.exports.workbench(first.props)).filter(node => node.type === 'ExecutionChoice').length, 0, 'The opening card already offers Local and Server');
   d.flushEffects();
   await new Promise(setImmediate);
   assert.deepEqual(opened, []);
@@ -1344,6 +1346,7 @@ test('reconnecting never resumes an upload whose status or owning account change
   assert.equal(workbench().props.execution, 'server');
   assert.deepEqual(opened, []);
   assert.deepEqual(cancelled, ['archive']);
+  assert.equal(d.nodes(d.exports.workbench(workbench().props)).filter(node => node.type === 'ExecutionChoice').length, 1, 'The execution selector remains available after choosing Server');
 });
 
 test('a completed fit with no predicted transit in the frames shows a warning and can still be submitted', () => {

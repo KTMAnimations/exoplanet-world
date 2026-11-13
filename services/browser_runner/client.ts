@@ -224,7 +224,7 @@ export async function savedBrowserJobs(userId: string): Promise<BrowserJob[]> {
 }
 
 /** Save the selected File before navigating away from the website. No upload or science request. */
-export async function stageBrowserUpload(user: BrowserUser, file: File, imported?: { id: string; receipt: string; source?: LocalSource; preparedOnly?: boolean }) {
+export async function stageBrowserUpload(user: BrowserUser, file: File, imported?: { id: string; receipt: string; source?: LocalSource; preparedOnly?: boolean }, onProgress?: (percent: number) => void) {
   if (!user.observerCode) throw new Error("Connect your AAVSO observer code first.");
   if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("Local execution unavailable in this browser. Choose Server.");
   if (!/\.(zip|txt)$/i.test(file.name) || !file.size) throw new Error("Choose a ZIP or EXOTIC report.");
@@ -250,7 +250,11 @@ export async function stageBrowserUpload(user: BrowserUser, file: File, imported
     const generation = currentGeneration(job.id);
     if (generation !== job.id) job.localGeneration = generation;
     job.storageKey = await localStorageKey(user.id, generation);
-    source ??= await writeLocalSource(job.storageKey, file.name, file.stream(), file.size);
+    let reported = -1;
+    source ??= await writeLocalSource(job.storageKey, file.name, file.stream(), file.size, undefined, undefined, false, onProgress ? received => {
+      const percent = Math.min(100, Math.floor(100 * received / file.size));
+      if (reported !== percent) { reported = percent; onProgress(percent); }
+    } : undefined);
   }
   try {
     await stored("readwrite", store => store.add({ id: job.id, userId: user.id, job,
@@ -1189,8 +1193,13 @@ export class BrowserWorkspace {
     if (prefetchedZip) {
       await response.body?.cancel(); source = prefetchedZip; file = new File([await readLocalSource(source)],name);
     } else if (browserDiskAvailable()) {
+      const bytes = Number(response.headers.get("content-length")) || undefined;
+      let reported = -1;
       source = await writeLocalSource(await localStorageKey(this.user.id, saved?.localGeneration ?? currentGeneration(id)), name, response.body!,
-        Number(response.headers.get("content-length")) || undefined, signal);
+        bytes, signal, undefined, false, bytes ? received => {
+          const percent = Math.min(100, Math.floor(100 * received / bytes));
+          if (reported !== percent) { reported = percent; this.message = `Copying original input · ${percent}%`; this.onChange(); }
+        } : undefined);
       file = await readLocalSource(source);
     } else {
       // Legacy small-input mode. Large observations require disk-backed storage.

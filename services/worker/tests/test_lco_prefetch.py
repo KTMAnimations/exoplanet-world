@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 from pathlib import Path
 import tempfile
 from threading import Barrier, Event, Lock
@@ -47,15 +48,20 @@ class PrefetchTests(unittest.TestCase):
             with self.lock:
                 self.active -= 1; sessions.remove(id(session)); self.downloaded.append(index)
             return self.data[url]
-        progress = []
+        progress, messages = [], []
         with patch('app.lco_resources.download_workers', return_value=4), \
              patch('app.lco_resources.overlap_downloads', return_value=True), \
              patch('app.lco.api_json', return_value={'results': self.raw}), \
              patch('app.lco.download_image', side_effect=download):
-            import_archive(self.root, lambda percent, message: progress.append(percent), Event())
+            import_archive(self.root, lambda percent, message: (progress.append(percent), messages.append(message)), Event())
         self.assertEqual(self.peak, 4)
         self.assertNotEqual(self.downloaded, sorted(self.downloaded))
         self.assertEqual(progress, sorted(progress))
+        counts = [int(match[1]) for message in messages if (match := re.fullmatch(r"Downloading LCO FITS (\d+) of 9", message))]
+        self.assertGreater(len(counts), 1)
+        self.assertEqual(counts, sorted(counts), "Only completed files count, even when downloads finish out of order")
+        self.assertEqual(counts[0], 0)
+        self.assertEqual(counts[-1], 9)
         published = json.loads((self.root / 'dataset/lco-provenance.json').read_text())
         self.assertEqual([frame['id'] for frame in published['files']], [frame['id'] for frame in self.frames])
         for frame, row in zip(published['files'], self.raw):

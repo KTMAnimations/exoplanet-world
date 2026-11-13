@@ -13,7 +13,7 @@ import { CoveragePlots, MethodPlots, MethodControls } from "./moons-methods";
 import { moonTimeline } from "@/lib/moons-plot-data";
 import { ProgressWindowButton, useKeepRunningTasks } from "./keep-running";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
-import { moonActivityText, moonTimingText, moonWorkText } from "@/lib/moons-progress";
+import { moonActivityText, moonTimingText, moonWorkText, moonProgressPercent } from "@/lib/moons-progress";
 import { useProgressClock } from "./use-progress-clock";
 
 function useData<T>(path: string | null, interval = 15000) {
@@ -73,8 +73,8 @@ export function MoonsActivity() {
   const state = useSyncExternalStore(subscribeContribution, contributionSnapshot, serverContributionSnapshot);
   const now = useProgressClock(state.wanted || state.phase === "pausing");
   useKeepRunningTasks(state.wanted || state.phase === "pausing" ? state.tasks.length ? state.tasks.map(task => ({
-    id: `exomoon:${task.id}`, title: task.target ? `Exomoons · ${task.target}` : "Exomoons", message: moonActivityText(task, now), percent: task.progress, showPercent: false,
-  })) : [{ id: "exomoons-starting", title: "Exomoons", message: moonActivityText(state, now), percent: state.progress, showPercent: false }] : []);
+    id: `exomoon:${task.id}`, title: task.target ? `Exomoons · ${task.target}` : "Exomoons", message: moonActivityText(task, now), percent: moonProgressPercent(task), showPercent: false,
+  })) : [{ id: "exomoons-starting", title: "Exomoons", message: moonActivityText(state, now), percent: moonProgressPercent(state), showPercent: false }] : []);
   return state.wanted ? <span className={styles.navActivity} aria-label="Contribution running"> · running</span> : null;
 }
 
@@ -117,13 +117,13 @@ function Contribution() {
       </div>
       {state.tasks.length > 1 && <div className={styles.parallelTasks}>{state.tasks.map(task => <div key={task.id}>
         <Link href={`/moons/${task.targetId}`} className={styles.currentTarget}>{task.target}</Link>
-        <span>{task.message}</span><progress aria-label={`${task.target}: ${task.message}`} max={100} value={task.progress ?? undefined} />
+        <span>{task.message}</span><progress aria-label={`${task.target}: ${task.message}`} max={100} value={moonProgressPercent(task) ?? undefined} />
         {moonWorkText(task) && <small>{moonWorkText(task)}</small>}
         {moonTimingText(task, now) && <small className={styles.progressTiming}>{moonTimingText(task, now)}</small>}
       </div>)}</div>}
       {state.tasks.length <= 1 && state.target && <Link href={`/moons/${state.targetId}`} className={styles.currentTarget}>{state.target}</Link>}
       {state.tasks.length <= 1 && active && ["loading", "downloading", "working", "publishing", "pausing"].includes(state.phase) && <>
-        <progress aria-label={state.message} max={100} value={state.progress ?? undefined} />
+        <progress aria-label={state.message} max={100} value={moonProgressPercent(state) ?? undefined} />
         {moonWorkText(state) && <small>{moonWorkText(state)}</small>}
       </>}
       {state.tasks.length <= 1 && active && moonTimingText(state, now) && <small className={styles.progressTiming}>{moonTimingText(state, now)}</small>}

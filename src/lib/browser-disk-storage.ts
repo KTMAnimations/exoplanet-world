@@ -30,7 +30,7 @@ async function sourceDirectory(key: string, create = false) {
   return observation.getDirectoryHandle("sources", { create });
 }
 
-export async function writeLocalSource(key: string, name: string, stream: ReadableStream<Uint8Array>, expectedSize?: number, signal?: AbortSignal, expectedSha256?: string, recordHash = false): Promise<LocalSource> {
+export async function writeLocalSource(key: string, name: string, stream: ReadableStream<Uint8Array>, expectedSize?: number, signal?: AbortSignal, expectedSha256?: string, recordHash = false, onProgress?: (received: number) => void): Promise<LocalSource> {
   const directory = await sourceDirectory(key, true);
   const file = crypto.randomUUID();
   const handle = await directory.getFileHandle(file, { create: true });
@@ -38,8 +38,9 @@ export async function writeLocalSource(key: string, name: string, stream: Readab
     const writable = await handle.createWritable();
     const hash = expectedSha256 || recordHash ? await createSHA256() : null;
     hash?.init();
-    const verified = hash ? stream.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) { hash.update(chunk); controller.enqueue(chunk); },
+    let received = 0;
+    const verified = hash || onProgress ? stream.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) { hash?.update(chunk); received += chunk.byteLength; onProgress?.(received); controller.enqueue(chunk); },
     })) : stream;
     await verified.pipeTo(writable, { signal });
     const digest = hash?.digest("hex");

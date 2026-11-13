@@ -255,6 +255,7 @@ export function BrowserObservationWorkspace({ workspace, job, error, requiresSer
   const [actionError, setActionError] = useState("");
   const [, refresh] = useState(0);
   const active = Boolean(job && ["running", "queued"].includes(job.state));
+  const openingProgress = reductionProgress(openingMessage ?? "");
   const jobId = job?.id, jobState = job?.state;
   useEffect(() => {
     if (!workspace || !jobId || jobState !== "succeeded") return;
@@ -304,11 +305,11 @@ export function BrowserObservationWorkspace({ workspace, job, error, requiresSer
   if (!workspace || !job || !workspace.jobs.has(job.id)) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : waitingForLock ? "Open this observation" : "Opening observation"}</h2>{error ? <><p role="alert">{requiresServer ? "Dataset too large for Local. Use Server." : error}</p>{requiresServer && onServer
     ? <button className="secondary-button" onClick={onServer}>Use Server</button>
     : scienceRuntimeNeedsReload(error) ? <button className="secondary-button" onClick={() => window.location.reload()}>Reload page</button>
-    : <button className="secondary-button" onClick={onRetry}>Try again</button>}</> : <>{(!waitingForLock || busy) && <LoaderCircle className="spin" />}<p>{openingMessage ?? "Opening browser storage…"}</p>{waitingForLock && onTakeControl && <>
+    : <button className="secondary-button" onClick={onRetry}>Try again</button>}</> : <>{(!waitingForLock || busy) && <LoaderCircle className="spin" />}{openingProgress?.label !== "Original input copy" && <p>{openingMessage ?? "Opening browser storage…"}</p>}{!waitingForLock && openingProgress && <div className="run-progress"><div className="run-progress__label"><span>{openingProgress.label}</span><span>{openingProgress.percent}%</span></div><div className="run-meter" role="progressbar" aria-label={openingProgress.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={openingProgress.percent}><i style={{width:`${openingProgress.percent}%`}} /></div></div>}{waitingForLock && onTakeControl && <>
       <button className="primary-button" disabled={busy} onClick={() => void takeControl()}>{busy ? "Taking control…" : "Use this tab"}</button>
       <p className="field-note">Moves this observation here. If the other tab cannot respond, restores the last saved checkpoint. Saved inputs and results are kept.</p>
       {actionError && <p role="alert">{actionError}</p>}
-    </>}<KeepRunningAction activity={{ title: "Opening observation", message: openingMessage ?? "Opening browser storage…", percent: null }} /></>}</section>;
+    </>}<KeepRunningAction activity={{ title: "Opening observation", message: openingMessage ?? "Opening browser storage…", percent: openingProgress?.percent ?? null }} /></>}</section>;
   // Use the controller's mutable record for actions; render snapshots come from its onChange event.
   const record = workspace.jobs.get(job.id)!;
   return <ExecutionContext value="browser"><ObservationFetchContext value={workspace.fetch}><ObservationArtifactContext value={(id, path) => workspace.urls.get(`${id}/${path}`)}>

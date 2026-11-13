@@ -15,9 +15,10 @@ import { serializeQuality } from "../src/lib/jobs.ts";
 import { fitSnr } from "../src/lib/fit-snr.ts";
 import { BROWSER_EXPANDED_LIMIT, checkBrowserArchive } from "../src/lib/browser-archive-limit.ts";
 import { ApiResponseError, scienceRuntimeNeedsReload } from "../src/lib/api-response.ts";
-import { browserStorageBudget } from "../src/lib/browser-disk-storage.ts";
+import { browserStorageBudget, writeLocalSource } from "../src/lib/browser-disk-storage.ts";
 import { receiptUrl } from "../src/lib/aavso-receipt.ts";
 import { createHash } from "node:crypto";
+import { reductionProgress } from "../src/lib/reduction-progress.ts";
 import { backgroundTimeout, resetBackgroundTimerForTests, TICKER_SOURCE } from "../src/lib/background-timer.ts";
 
 test('artificial Chromium estimates do not impose a false 10 GiB cap, while actual budgets remain checked', () => {
@@ -2368,7 +2369,7 @@ test('the waiting screen exposes Use this tab and keeps transfer errors retryabl
   const react={useState(initial){const i=cursor++;slots[i]??={value:initial};return [slots[i].value,value=>{slots[i].value=value;}];},useEffect(){}};
   const source=ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx',import.meta.url),'utf8'),
     {compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
-  vm.runInNewContext(source,{exports,require:name=>name==='react'?react:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='@/lib/api-response'?{apiErrorMessage:e=>e.message}:{}});
+  vm.runInNewContext(source,{exports,require:name=>name==='react'?react:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='@/lib/reduction-progress'?{reductionProgress}:name==='@/lib/api-response'?{apiErrorMessage:e=>e.message}:{}});
   const props={workspace:null,waitingForLock:true,openingMessage:'This observation is open in another tab.',onTakeControl:async()=>{calls++;throw Error('The other tab did not respond. Retry.');}};
   const render=()=>{cursor=0;return exports.BrowserObservationWorkspace(props);};
   const nodes=value=>Array.isArray(value)?value.flatMap(nodes):value&&typeof value==='object'?[value,...nodes(value.props?.children)]:[];
@@ -2519,4 +2520,22 @@ test('private prepared jobs stay out of the visible account workspace until Loca
   await hook.open('job');
   assert.equal(states[0].length,1);assert.equal(states[0][0].preparedOnly,false);
   assert.equal(states[2],clients.get('job'));
+});
+
+test('Local source copies report actual streamed bytes while preserving checksum verification and failed-copy cleanup',async t=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  const received=[],removed=[],chunks=[];
+  const directory={async getDirectoryHandle(){return directory;},async getFileHandle(){return {
+    async createWritable(){return new WritableStream({write(chunk){chunks.push(chunk);}});},
+    async getFile(){return new File(chunks,'original.zip');},
+  };},async removeEntry(name){removed.push(name);}};
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{storage:{getDirectory:async()=>directory}}});
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,'navigator',previous);else delete globalThis.navigator;});
+  const bytes=new Uint8Array([1,2,3,4,5,6]),digest=createHash('sha256').update(bytes).digest('hex');
+  const stream=()=>new ReadableStream({start(controller){controller.enqueue(bytes.slice(0,2));controller.enqueue(bytes.slice(2,5));controller.enqueue(bytes.slice(5));controller.close();}});
+  const source=await writeLocalSource('a'.repeat(64),'original.zip',stream(),6,undefined,digest,true,value=>received.push(value));
+  assert.deepEqual(received,[2,5,6]);assert.equal(source.size,6);assert.equal(source.sha256,digest);
+  assert.deepEqual(removed,[]);
+  await assert.rejects(writeLocalSource('a'.repeat(64),'original.zip',stream(),6,undefined,'b'.repeat(64)),/integrity check/);
+  assert.equal(removed.length,1);
 });

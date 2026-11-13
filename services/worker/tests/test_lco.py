@@ -430,7 +430,7 @@ class LcoTests(unittest.TestCase):
         session = self.import_run()
         cancel = Event()
         def stop(progress, message):
-            if message == 'Downloading LCO FITS 2 of 6':
+            if message == 'Downloading LCO FITS 1 of 6':  # One completed, validated original.
                 cancel.set()
         with patch('app.lco.api_json', return_value={'results': self.raw}), \
              patch('app.lco.requests.Session', return_value=session):

@@ -1,7 +1,8 @@
 /** Counts describe the current phase; the job percentage is an overall estimate. */
 export function reductionProgress(message: string): { label: string; percent: number } | null {
   const phases: [RegExp, string][] = [
-    [/^Downloading (?:LCO )?FITS (\d+) of (\d+)$/, "FITS download"],
+    [/^(?:Downloading|Checking saved|Retrying) (?:(?:LCO|Liverpool) )?FITS (\d+) of (\d+)$/, "FITS download"],
+    [/^Downloaded (\d+) of (\d+) original frames…$/, "Original frame transfer"],
     [/^Extracting files (\d+) of (\d+)$/, "Archive extraction"],
     [/^Verifying imported FITS (\d+) of (\d+)$/, "FITS verification"],
     [/^Reading FITS headers (\d+) of (\d+)$/, "FITS headers"],
@@ -19,6 +20,8 @@ export function reductionProgress(message: string): { label: string; percent: nu
       || total <= 0 || completed < 0 || completed > total) return null;
     return { label, percent: Math.round(completed / total * 1000) / 10 };
   }
+  const copy = /^Copying original input · (\d+)%$/.exec(message);
+  if (copy && Number(copy[1]) <= 100) return {label:"Original input copy",percent:Number(copy[1])};
   const fit = /^EXOTIC posterior fit · current pass (\d+(?:\.\d+)?)%$/.exec(message);
   if (fit) {
     const percent = Number(fit[1]);

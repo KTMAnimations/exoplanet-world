@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { MoonsContributor, automaticMoonsCapacity } from '../src/lib/moons-contributor.ts';
-import { moonWorkText, moonTimingText, moonActivityText } from '../src/lib/moons-progress.ts';
+import { moonWorkText, moonTimingText, moonActivityText, moonProgressPercent } from '../src/lib/moons-progress.ts';
 
 test('elapsed time and quiet periods never imply completed work or an invented percentage', () => {
   const task={message:'Fitting planet orbit',progress:null,evaluations:320,startedAt:1000,updatedAt:61000};
@@ -28,7 +28,7 @@ test('the Exomoons pop-out receives each parallel task and its own measured prog
   }).outputText;
   vm.runInNewContext(source,{exports,require:name=>name==='react'?{useSyncExternalStore:()=>state}
     :name==='./use-progress-clock'?{useProgressClock:()=>81000}
-    :name==='@/lib/moons-progress'?{moonWorkText,moonTimingText,moonActivityText}
+    :name==='@/lib/moons-progress'?{moonWorkText,moonTimingText,moonActivityText,moonProgressPercent}
     :name==='./keep-running'?{useKeepRunningTasks:tasks=>{shown=JSON.parse(JSON.stringify(tasks));}}
     :name.endsWith('.css')?{default:{}}
     :name==='react/jsx-runtime'?{jsxs:()=>null,jsx:()=>null}: {}});
@@ -206,4 +206,16 @@ test('parallel browser slots share ordered leases and preserve the other fit whe
   assert.ok(workers.every(worker=>worker.stopped)); assert.deepEqual(client.snapshot().tasks,[]);
   workers[1].emit({event:'result',result:{state:'complete'}});
   assert.equal(client.snapshot().phase,'idle','late results cannot revive a paused contribution');
+});
+
+test('Exomoons bars derive measured percentages from counts without reusing a stale phase estimate',()=>{
+  const count={completed:2048,total:8192,unit:'configurations'};
+  assert.equal(moonProgressPercent({count,progress:null}),25);
+  assert.equal(moonProgressPercent({count,progress:70}),25);
+  assert.equal(moonWorkText({count}),'2,048 / 8,192 configurations · 25%');
+  assert.equal(moonProgressPercent({download:{received:1048576,total:4194304}}),25);
+  for(const count of [{completed:0,total:0},{completed:9,total:8},{completed:-1,total:8},{completed:NaN,total:8}])
+    assert.equal(moonProgressPercent({count:{...count,unit:'orbits'},progress:70}),null);
+  for(const progress of [undefined,null,-1,101,NaN,Infinity])assert.equal(moonProgressPercent({progress}),null);
+  assert.equal(moonProgressPercent({progress:0}),0);
 });
