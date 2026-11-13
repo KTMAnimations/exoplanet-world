@@ -1315,20 +1315,47 @@ test('closing a workspace cancels its transfers and cannot resurrect a scientifi
 function browserLoader({ fetch, cache, packages = [] } = {}) {
   const bytes = new Uint8Array([1, 9, 3]);
   return crypto.subtle.digest('SHA-256', bytes).then(hash => {
-    const manifest = { indexURL: '/runtime/', packages, pythonSha256: Buffer.from(hash).toString('hex') };
+    const manifest = { indexURL: '/runtime/', packages, pythonSha256: Buffer.from(hash).toString('hex'), pythonBytes:bytes.length };
     let downloads = 0, unpacked, loadedPackages;
+    const events = [], scripts = [], installed = {}, globals = new Map();
     const context = { Uint8Array, TextDecoder, URL, Response, AbortSignal, crypto, setTimeout: fn => { fn(); },
-      postMessage() {}, importScripts() {},
+      postMessage: event => events.push(event), importScripts() {},
       caches: { open: async () => cache },
       fetch: fetch ?? (async url => { if (url.includes('runtime.json')) return Response.json(manifest); downloads++; return new Response(bytes); }),
       loadPyodide: async () => ({ FS: { mkdirTree() {}, filesystems: { WORKERFS: { stream_ops: { read() {} } } } },
-        loadPackage: async names => { loadedPackages = names; }, unpackArchive: data => { unpacked = data; }, globals: { set() {} }, runPython() {} }),
+        loadedPackages:installed, loadPackage: async (names, options) => { loadedPackages = names; for (const name of names) { installed[name]='test'; options.messageCallback(); } },
+        unpackArchive: data => { unpacked = data; }, globals: { set: (key,value) => globals.set(key,value) }, runPython: code => {
+          scripts.push(code);
+          if (!globals.get('_preparation_only')) for (const [count,detail] of [[1,'Loading spectral library'],[2,'Loading timing tables'],[3,'Starting frame registration']]) globals.get('_startup_progress')(count,detail);
+        } }),
     };
     vm.createContext(context);
     vm.runInContext(readFileSync(new URL('../services/browser_runner/worker.js', import.meta.url), 'utf8') + '\nglobalThis.loader = {initialize, download};', context);
-    return { ...context.loader, bytes, downloaded: () => downloads, unpacked: () => unpacked, packages: () => loadedPackages };
+    return { ...context.loader, bytes, events, scripts, downloaded: () => downloads, unpacked: () => unpacked, packages: () => loadedPackages };
   });
 }
+
+test('Local startup reports completed steps, real loaded packages and decoded archive bytes', async () => {
+  const h = await browserLoader({packages:['numpy','astropy']});
+  await h.initialize('https://example.test');
+  const messages=h.events.filter(event=>event.event==='progress').map(event=>event.message);
+  assert.deepEqual(messages.filter(message=>message.startsWith('Preparing Local')).map(message=>Number(message.match(/· (\d+)/)[1])),[0,1,2,3,4,5,6,7,8,9]);
+  assert.deepEqual(messages.filter(message=>message.startsWith('Loading scientific libraries')), [
+    'Loading scientific libraries · 0 of 2 packages','Loading scientific libraries · 1 of 2 packages','Loading scientific libraries · 2 of 2 packages']);
+  assert.ok(messages.includes('Downloading analysis files · 0 of 3 bytes'));
+  assert.ok(messages.includes('Downloading analysis files · 3 of 3 bytes'));
+  assert.match(h.scripts[0],/progress=_startup_progress/);
+  assert.equal(h.events.some(event=>'completed' in event || 'total' in event),false,'Startup must not overwrite comparison-frame counters');
+});
+
+test('download progress counts received chunks rather than compressed Content-Length', async () => {
+  const counts=[];
+  const h=await browserLoader({fetch:async()=>new Response(new ReadableStream({start(controller){
+    controller.enqueue(new Uint8Array([1,2]));controller.enqueue(new Uint8Array([3,4,5]));controller.close();
+  }}),{headers:{'Content-Length':'2','Content-Encoding':'br'}})});
+  assert.deepEqual(Array.from(await h.download('/asset',1000,loaded=>counts.push(loaded))),[1,2,3,4,5]);
+  assert.deepEqual(counts,[0,2,5]);
+});
 
 test('corrupt cached science bytes are replaced before interpreter initialization', async () => {
   let deleted = 0, saved = 0;
@@ -2453,6 +2480,37 @@ test('Local preparation reuses its warmed interpreter and inspection without ado
   assert.ok(h.networkCalls.some(call => call.url === '/api/browser/jobs'));
   assert.equal(h.commands.filter(item => item.command === 'inspect').length,1,'Selecting Local must reuse the inspected review');
   h.workspace.dispose();
+});
+
+test('selecting Local exposes staged originals before warmup and optional preparation finish', async () => {
+  const h=browserAdapter();
+  Object.assign(h.job,{preparedOnly:true,registered:false,pendingInspection:true});
+  h.workspace.importOriginal=async()=>h.job;
+  const rpc=h.workspace.rpc.bind(h.workspace);
+  let releaseWarmup;
+  h.workspace.rpc=(command,job,...args)=>command==='warmup' ? new Promise(resolve=>{releaseWarmup=resolve;}) : rpc(command,job,...args);
+  const preparing=h.workspace.prepareObservation(h.job.id,true);
+  const job=await h.workspace.importObservation(h.job.id);
+  assert.equal(job,h.job);
+  assert.equal(job.pendingInspection,true,'Opening must resolve while warmup is still held');
+  h.workspace.startStaged(job);
+  releaseWarmup(); await preparing;
+  for(let i=0;i<30&&job.state!=='ready';i++)await new Promise(setImmediate);
+  assert.equal(job.preparedOnly,false);assert.equal(job.state,'ready');
+  assert.equal(h.commands.filter(item=>item.command==='inspect').length,1);
+  h.workspace.dispose();
+});
+
+test('opening a staged observation retains startup progress already emitted before selection',async()=>{
+  const h=browserAdapter({holdMount:true});
+  Object.assign(h.job,{preparedOnly:true,pendingInspection:true});
+  const mounting=h.workspace.mount(h.job,false);
+  const message='Preparing Local · 1 of 9 steps · Loading Python';
+  h.workers[0].onmessage({data:{event:'progress',message}});
+  h.workspace.startStaged(h.job);
+  assert.equal(h.job.message,message);
+  assert.equal(h.job.progress,1,'Startup phases must not advance the overall reduction estimate');
+  h.workspace.dispose();await assert.rejects(mounting);
 });
 
 test('choosing Server stops private preparation without registering or transferring account ownership', async () => {

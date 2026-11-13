@@ -1,6 +1,9 @@
 /** Counts describe the current phase; the job percentage is an overall estimate. */
 export function reductionProgress(message: string): { label: string; percent: number } | null {
   const phases: [RegExp, string][] = [
+    [/^Preparing Local · (\d+) of (\d+) steps · .+$/, "Local startup steps"],
+    [/^Loading scientific libraries · (\d+) of (\d+) packages$/, "Scientific libraries"],
+    [/^Downloading analysis files · (\d+) of (\d+) bytes$/, "Analysis file download"],
     [/^(?:Downloading|Checking saved|Retrying) (?:(?:LCO|Liverpool) )?FITS (\d+) of (\d+)$/, "FITS download"],
     [/^Downloaded (\d+) of (\d+) original frames…$/, "Original frame transfer"],
     [/^Extracting files (\d+) of (\d+)$/, "Archive extraction"],

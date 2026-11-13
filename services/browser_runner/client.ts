@@ -334,8 +334,9 @@ export class BrowserWorkspace {
   private worker: Worker | null = null;
   private warmedFor: string | null = null;
   private warming: Promise<void> | null = null;
-  private archivePreparation: { id: string; controller: AbortController; promise: Promise<void>; release: (() => void) | null } | null = null;
+  private archivePreparation: { id: string; controller: AbortController; promise: Promise<void>; staged: Promise<void>; release: (() => void) | null } | null = null;
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
+  private startupMessage: string | null = null;
   private mounted: string | null = null;
   private inspected: string | null = null;
   private mounting: { id: string; promise: Promise<void> } | null = null;
@@ -688,6 +689,7 @@ export class BrowserWorkspace {
 
   private stopWorker(error = new Error("Browser computation stopped")) {
     this.warmedFor = null; this.warming = null;
+    this.startupMessage = null;
     this.preparation?.runner.cancel(); this.preparation = null;
     if (this.startupTimer) clearTimeout(this.startupTimer);
     this.startupTimer = null;
@@ -739,8 +741,10 @@ export class BrowserWorkspace {
         if (data.event === "ready" || data.id !== undefined) {
           if (this.startupTimer) clearTimeout(this.startupTimer);
           this.startupTimer = null;
+          this.startupMessage = null;
         }
         if (data.event) {
+          if (this.startupTimer && data.message) this.startupMessage = data.message;
           const current = this.active ? this.jobs.get(this.active) : null;
           if (data.message) this.message = data.message;
           const analysis = this.backgroundAnalysis;
@@ -863,17 +867,24 @@ export class BrowserWorkspace {
     }
     if (this.archivePreparation?.id === id) return this.archivePreparation.promise;
     const controller = new AbortController(), signal = controller.signal;
-    const task = {id, controller, promise: Promise.resolve(), release:null as (() => void) | null};
+    let staged!: () => void;
+    const task = {id, controller, promise: Promise.resolve(), staged: new Promise<void>(resolve => { staged = resolve; }), release:null as (() => void) | null};
     task.promise = (async () => {
       if (!sourceReady) await this.prefetchObservation(id);
+      signal.throwIfAborted();
+      // Save originals while the interpreter loads. Selecting Local waits for
+      // these inputs, never for optional inspection or frame preparation.
+      const job = await this.importObservation(id, true);
+      staged();
       await this.warming;
       signal.throwIfAborted();
+      if (!job.preparedOnly || this.active) return;
       const release = await claimBackgroundComputation();
       if (!release) return;
       task.release = release;
       try {
-        const job = await this.importObservation(id, true);
         signal.throwIfAborted();
+        if (!job.preparedOnly || this.active) return;
         if (job.pendingInspection) await this.inspect(job);
         signal.throwIfAborted();
         if (job.state !== "ready") return;
@@ -883,7 +894,7 @@ export class BrowserWorkspace {
         if (review.revision) await this.fetch(`/api/jobs/${id}/review/preparation?${new URLSearchParams({revision:review.revision})}`);
       } finally { task.release?.(); task.release = null; }
     })().catch(() => { /* Preserve inputs and retry normally on explicit Local open. */ })
-      .finally(() => { if (this.archivePreparation === task) this.archivePreparation = null; this.onChange(); });
+      .finally(() => { staged(); if (this.archivePreparation === task) this.archivePreparation = null; this.onChange(); });
     this.archivePreparation = task;
     return task.promise;
   }
@@ -976,7 +987,7 @@ export class BrowserWorkspace {
   async importObservation(id: string, preparedOnly = false) {
     if (this.disposed) throw new Error("Browser workspace closed");
     if (this.observationId && id !== this.observationId) throw new Error("Open this observation in its own workspace.");
-    if (!preparedOnly && this.archivePreparation) await this.archivePreparation.promise;
+    if (!preparedOnly && this.archivePreparation) await this.archivePreparation.staged;
     await this.archivePrefetch?.promise;
     if (!this.hasControl() || this.handingOff) throw new Error("Browser workspace closed");
     const controller = new AbortController(); this.importing.set(id, controller); this.onChange();
@@ -1315,7 +1326,8 @@ export class BrowserWorkspace {
   private async inspect(job: BrowserJob) {
     const operation = ++this.operation;
     this.active = job.id;
-    this.changed(job, { state: "running", progress: 1, error: null, sourceUnavailable: false, pendingInspection: false });
+    this.changed(job, { state: "running", progress: 1, error: null, sourceUnavailable: false, pendingInspection: false,
+      ...(this.startupMessage ? {message:this.startupMessage} : {}) });
     try {
       await this.save(job);
       if (operation !== this.operation) return;

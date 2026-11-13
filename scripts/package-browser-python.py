@@ -176,6 +176,7 @@ write_bundle(moons_destination, moons_files)
     "version": 1, "pyodide": "0.26.4", "exotic": "4.3.1", "sampler": "ultranest 3.6.5",
     "workerSha256": worker_digest.hexdigest(),
     "pythonSha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
+    "pythonBytes": destination.stat().st_size,
     "discoveryPythonSha256": hashlib.sha256(discovery_destination.read_bytes()).hexdigest(),
     "dependencies": json.loads((SOURCE / "dependencies.lock.json").read_text()),
     "compiledDependencies": wheel_lock,

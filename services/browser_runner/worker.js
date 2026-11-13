@@ -13,7 +13,7 @@ let preparationOnly = false;
 const send = value => globalThis.postMessage(value);
 const sourceError = error => `The browser could not read the saved observation file (${error.name}: ${error.message}). Restore the observation to retry, or reconnect the original file below. Your saved review choices are preserved.`;
 
-async function download(url, timeout = 60_000) {
+async function download(url, timeout = 60_000, progress) {
   for (let attempt = 0; ; attempt++) {
     try {
       const response = await fetch(url, { cache: "no-cache", signal: AbortSignal.timeout(timeout) });
@@ -24,7 +24,21 @@ async function download(url, timeout = 60_000) {
         error.retryable = response.status === 429 || response.status >= 500;
         throw error;
       }
-      return new Uint8Array(await response.arrayBuffer());
+      if (!progress || !response.body?.getReader) return new Uint8Array(await response.arrayBuffer());
+      const reader = response.body.getReader(), chunks = [];
+      let loaded = 0;
+      progress(0);
+      try {
+        for (;;) {
+          const {done, value} = await reader.read();
+          if (done) break;
+          chunks.push(value); loaded += value.byteLength; progress(loaded);
+        }
+      } finally { reader.releaseLock(); }
+      const data = new Uint8Array(loaded);
+      let offset = 0;
+      for (const chunk of chunks) { data.set(chunk, offset); offset += chunk.byteLength; }
+      return data;
     } catch (error) {
       if (attempt >= 1 || error.retryable === false) throw error;
       await new Promise(resolve => setTimeout(resolve, 500));
@@ -50,7 +64,9 @@ function protectSourceReads() {
 }
 
 async function initialize(origin, framePreparationOnly = false, colorFrames = false) {
-  send({ event: "progress", message: "Loading scientific libraries…" });
+  const totalSteps = framePreparationOnly ? 6 : 9;
+  const step = (completed, detail) => send({event:"progress",message:`Preparing Local · ${completed} of ${totalSteps} steps · ${detail}`});
+  step(0, "Reading runtime settings");
   const manifestURL = globalThis.browserRuntimeManifestURL ?? "/browser/runtime.json";
   // Older workers prune every other v1 entry. Keep the pinned manifest/source
   // pairs separate so an older open tab cannot erase a newer runtime's files.
@@ -62,6 +78,7 @@ async function initialize(origin, framePreparationOnly = false, colorFrames = fa
     if (pinnedManifest) await cache?.put(manifestURL, new Response(manifestBytes)).catch(() => {});
   }
   const manifest = JSON.parse(new TextDecoder().decode(manifestBytes));
+  step(1, "Loading Python");
   const base = new URL(manifest.indexURL, origin).href;
   globalThis.importScripts(`${base}pyodide.js`);
   python = await globalThis.loadPyodide({ indexURL: base,
@@ -69,16 +86,19 @@ async function initialize(origin, framePreparationOnly = false, colorFrames = fa
     stderr: text => send({ event: "progress", log: text }),
   });
   protectSourceReads();
+  step(2, "Loading scientific libraries");
   // Monochrome calibration uses NumPy/SciPy/Astropy, not plotting, catalogue
   // tables or registration libraries. Bayer images retain the complete set
   // used by colour-demosaicing and its optional imports.
   const packages = framePreparationOnly && !colorFrames
     ? [...manifest.packages.filter(name => !['pandas', 'matplotlib', 'pillow', 'scikit-image', 'bokeh'].includes(name)), 'python-dateutil']
     : manifest.packages;
+  const packageProgress = () => send({event:"progress",message:`Loading scientific libraries · ${packages.filter(name => Object.hasOwn(python.loadedPackages ?? {}, name)).length} of ${packages.length} packages`});
+  packageProgress();
   await python.loadPackage(packages, {
-    messageCallback: () => send({ event: "progress", message: "Loading scientific libraries…" }), checkIntegrity: true,
+    messageCallback: packageProgress, checkIntegrity: true,
   });
-  send({ event: "progress", message: "Loading EXOTIC and comparison analysis…" });
+  step(3, "Opening analysis files");
   let data;
   const key = `/browser/python.zip?sha256=${manifest.pythonSha256}`;
   const saved = await cache?.match(key).catch(() => null);
@@ -86,10 +106,16 @@ async function initialize(origin, framePreparationOnly = false, colorFrames = fa
   data = saved ? await saved.arrayBuffer().then(bytes => new Uint8Array(bytes)).catch(() => null) : null;
   if (!data || await checksum(data) !== manifest.pythonSha256) {
     await cache?.delete(key).catch(() => {});
-    data = await download(key);
+    // The manifest size describes decoded ZIP bytes. Content-Length may count
+    // compressed transport bytes and cannot safely be used for this progress.
+    const total = manifest.pythonBytes;
+    data = await download(key, 60_000, Number.isSafeInteger(total) && total > 0 ? loaded => {
+      send({event:"progress",message:`Downloading analysis files · ${loaded} of ${total} bytes`});
+    } : undefined);
     if (await checksum(data) !== manifest.pythonSha256) throw new Error("The browser science download failed its integrity check. Reload and try again.");
     await cache?.put(key, new Response(data)).catch(() => {});
   }
+  step(4, "Unpacking analysis files");
   if (cache) {
     // Other open observations may still need their pinned runtime after a
     // deployment. Keep four manifest/source pairs instead of erasing them.
@@ -99,15 +125,17 @@ async function initialize(origin, framePreparationOnly = false, colorFrames = fa
   }
   python.FS.mkdirTree("/science");
   python.unpackArchive(data, "zip", { extractDir: "/science" });
+  step(5, "Loading frame analysis");
   python.globals.set("_origin", origin);
   python.globals.set("_runtime_digest", manifest.pythonSha256);
   python.globals.set("_preparation_only", framePreparationOnly);
+  python.globals.set("_startup_progress", (completed, detail) => step(5 + completed, detail));
   python.globals.set("_emit", message => send({ event: "progress", ...JSON.parse(message) }));
   python.runPython(`
 import sys, json
 sys.path.insert(0, '/science')
 from browser_support import initialize
-initialize(_origin, frame_preparation_only=bool(_preparation_only))
+initialize(_origin, frame_preparation_only=bool(_preparation_only), progress=_startup_progress)
 import engine
 engine.emit_callback = _emit
 engine.runtime_sha256 = _runtime_digest
@@ -115,6 +143,7 @@ engine.runtime_sha256 = _runtime_digest
   // Bundled into the pinned worker; unsupported SIMD keeps the SciPy selector.
   if (!framePreparationOnly) await globalThis.AlignmentMedianKernel?.installAlignmentMedian(python);
   initialized = true;
+  step(totalSteps, "Ready");
   send({ event: "ready", manifest });
 }
 

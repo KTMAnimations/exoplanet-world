@@ -160,6 +160,13 @@ test("inspection bars use download, extraction, verification and header counts",
     assert.match(bar.props.className, /indeterminate/);
     assert.equal(bar.props["aria-valuetext"], message);
   }
+  for (const message of ['Preparing Local · 3 of 9 steps · Opening analysis files',
+    'Loading scientific libraries · 1 of 3 packages','Downloading analysis files · 100 of 300 bytes']) {
+    const bar=meter(message);
+    assert.equal(bar.props['aria-valuenow'],33.3);
+    assert.equal(bar.props.children.props.style.width,'33.3%');
+    assert.equal(bar.props['aria-valuetext'],message);
+  }
 });
 
 test("reduction bars show phase progress separately from the weighted overall estimate", async () => {
@@ -243,6 +250,16 @@ test("invalid phase counts never produce a fabricated percentage", () => {
     "EXOTIC posterior fit · current pass 101%", "Loading planet parameters"]) {
     assert.equal(reductionProgress(message), null, message);
   }
+});
+
+test('Local startup percentages measure steps, packages or bytes within their labelled phase',()=>{
+  for(const [message,label,percent] of [
+    ['Preparing Local · 2 of 6 steps · Loading scientific libraries','Local startup steps',33.3],
+    ['Loading scientific libraries · 3 of 12 packages','Scientific libraries',25],
+    ['Downloading analysis files · 123 of 492 bytes','Analysis file download',25],
+  ]) assert.deepEqual(JSON.parse(JSON.stringify(reductionProgress(message))),{label,percent});
+  for(const message of ['Preparing Local · 7 of 6 steps · Ready','Loading scientific libraries · 0 of 0 packages',
+    'Downloading analysis files · 11 of 10 bytes'])assert.equal(reductionProgress(message),null);
 });
 
 test("storage admission preserves headroom and rejects before accepting more bytes", async () => {
