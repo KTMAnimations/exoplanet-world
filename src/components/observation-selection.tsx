@@ -97,7 +97,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [excluded, setExcluded] = useState<string[]>([]);
   const [frameFilter, setFrameFilter] = useState<FrameReviewFilter>("selected");
   const [retainedFlagged, setRetainedFlagged] = useState<number[] | null>(null);
-  const [reviewedWarningKey, setReviewedWarningKey] = useState<string | null>(null);
   const [targetInputs, setTargetInputs] = useState<[string, string]>(["", ""]);
   const [comparisonInputs, setComparisonInputs] = useState<[string, string]>(["", ""]);
   const [comparisons, setComparisons] = useState<Pixel[]>([]);
@@ -625,8 +624,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const warnings = excluded.includes(item.path) ? [] : frameWarnings(item, reference, transitWarnings[item.path]);
     return warnings.length ? [{ index: frameIndex, path: item.path, warnings }] : [];
   });
-  const warningKey = JSON.stringify(retainedWarnings.map(({ path, warnings }) => ({ path, warnings })));
-  const unreviewedWarnings = retainedWarnings.length > 0 && warningKey !== reviewedWarningKey;
   const navigationFrames = navigationIndices.map(i => ({ frame: review.frames[i], index: i }));
   const previousFrame = navigationIndices.findLast(i => i < index);
   const nextFrame = navigationIndices.find(i => i > index);
@@ -685,7 +682,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       ? preferredMicroObservatoryReference(reviewedFrames, excluded) : null;
     const nextReference = retained.find(item => item.path === automaticReference) ?? reference;
     setRetainedFlagged(null);
-    setReviewedWarningKey(warningKey);
     if (automaticReference) setSelectedReference(nextReference.path);
     setIndex(review.frames.findIndex(item => item.path === nextReference.path));
     setFrameError("");
@@ -747,7 +743,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       }
     }
     if (frameReviewError) { setError(frameReviewError); return; }
-    if (unreviewedWarnings) { setRetainedFlagged(retainedWarnings.map(item => item.index)); return; }
     if (exclusionSaving || exclusionError) { setError("Wait for frame exclusions to save, or retry saving them."); return; }
     if (step !== "stars" || !framesReviewed) { setError("Review the frames before starting EXOTIC."); return; }
     if (!target || !reference || !comparisons.length) { setError("Select the target and at least one comparison star."); return; }
@@ -797,7 +792,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     ? { message: framePreparation.message ?? "Preparing calibrated frames…", completed: framePreparation.completed, total: framePreparation.total, blocking: false } : null;
   const activity = preparation ?? (step === "stars" ? referenceActivity ?? diagnosticActivity : frameActivity);
   const activityLabel = preparation ? "Star-selection preparation" : frameActivity ? "Frame preparation" : "Comparison-star check";
-  const startBlockedReason = disabled ? "Starting EXOTIC…" : (frameReviewError || (unreviewedWarnings ? "Review the frame warnings before starting EXOTIC." : null) || preparation?.message)
+  const startBlockedReason = disabled ? "Starting EXOTIC…" : (frameReviewError || preparation?.message)
     ?? (planetCheckPending ? "Checking the observed planet…" : exclusionError ? "Retry saving frame exclusions before starting EXOTIC."
       : !framesReviewed ? "Return to Exclude frames and continue to star selection to confirm the frame selection."
         : !target ? "Select a target star with valid X and Y coordinates."
@@ -990,7 +985,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> Confirm the selected target, comparison stars, and observation settings{retained.some((frame) => !!frame.bayer_pattern) ? ", including green-channel processing and its filter" : ""}.</label>
         {error && <p role="alert" className="field-note field-note--error">{error}</p>}
         {connected && startBlockedReason && <p className="field-note" role="status">{startBlockedReason}</p>}
-        {!frameReviewError && unreviewedWarnings && <button className="secondary-button" disabled={disabled} onClick={() => setRetainedFlagged(retainedWarnings.map(item => item.index))}>Review frame warnings</button>}
         {connected ? <button className="primary-button" disabled={Boolean(startBlockedReason)} onClick={() => void start()}>{disabled ? <LoaderCircle className="spin" /> : <FlaskConical />}{disabled ? "Starting EXOTIC" : "Start EXOTIC"}<ArrowRight /></button> : <button className="primary-button" onClick={onConnect}><Radio /> Connect AAVSO <ArrowRight /></button>}
       </>}
     </div>

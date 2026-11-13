@@ -783,7 +783,7 @@ test('calibrated frame review keeps uploaded and reduction views separate, prese
   harness.cleanup();
 });
 
-test('foreground activity replaces background preparation at frame 112 of 720 and late warnings remain reviewable', async () => {
+test('late frame warnings stay in frame review without repeating its prompt or blocking confirmed star selection', async () => {
   const frames = Array.from({ length: 720 }, (_, index) => selectionReview.frames[index]
     ?? { ...selectionReview.frames[0], path: `frame-${index}`, name: `${index}.fits` });
   const calibration = { available: true, applied: ['bias'], cache_key: 'prepared', warnings: [] };
@@ -822,25 +822,20 @@ test('foreground activity replaces background preparation at frame 112 of 720 an
   preparation.frames = Object.fromEntries(frames.map(frame => [frame.path, { view: 'calibrated', calibration, warning: null }]));
   preparation.frames.b.warning = 'Unusually bright background';
   await harness.tick(1000);
-  assert.equal(harness.button('Start EXOTIC').props.disabled, true);
-  assert.ok(harness.button('Review frame warnings'));
-  harness.button('Review frame warnings').props.onClick(); await harness.settle();
-  assert.equal(harness.node('FrameReviewConfirmation').props.count, 1);
-  harness.node('FrameReviewConfirmation').props.onReview(); await harness.settle();
+  assert.equal(harness.button('Start EXOTIC').props.disabled, false, 'Late advisory warnings must not repeat completed frame review');
+  assert.equal(harness.button('Review frame warnings'), undefined);
+  assert.equal(harness.node('FrameReviewConfirmation'), undefined);
+  assert.equal(harness.draft().step, 'stars');
+  harness.button('Start EXOTIC').props.onClick(); await harness.settle();
+  assert.equal(harness.starts.length, 1);
+  assert.equal(harness.node('FrameReviewConfirmation'), undefined);
+  harness.button('1. Exclude frames').props.onClick(); await harness.settle();
   assert.equal(harness.draft().step, 'frames');
-  assert.equal(harness.node('FrameReviewList').props.filter, 'flagged');
+  assert.equal(harness.node('FrameReviewList').props.frames.find(frame => frame.path === 'b').warning, 'Unusually bright background');
   assert.equal(harness.draft().targetInputs.join(','), selectionDraft.targetInputs.join(','));
   assert.deepEqual(harness.draft().comparisons, selectionDraft.comparisons);
   harness.button('Continue to star selection').props.onClick(); await harness.settle();
-  harness.node('FrameReviewConfirmation').props.onContinue(); await harness.settle();
-  assert.equal(harness.draft().step, 'stars');
-  assert.equal(harness.button('Review frame warnings'), undefined);
-  assert.equal(harness.starts.length, 0);
-  harness.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } });
-  await harness.settle();
-  assert.equal(harness.button('Start EXOTIC').props.disabled, false);
-  harness.button('Start EXOTIC').props.onClick(); await harness.settle();
-  assert.equal(harness.starts.length, 1);
+  assert.equal(harness.node('FrameReviewConfirmation').props.count, 1, 'Advisory warnings remain available in frame review');
   harness.cleanup();
 });
 
