@@ -5,10 +5,10 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as receipt from '../src/lib/browser-source.ts';
 const id='11111111-1111-4111-8111-111111111111',secret='browser-transfer-test-key-'.repeat(3);
-function route({owned=true,signedIn=true,state='ready',execution=null,size=3,inputSize,type='application/zip'}={}) {
+function route({owned=true,signedIn=true,state='ready',progress=3,execution=null,size=3,inputSize,type='application/zip'}={}) {
   const exports={},calls=[];
   const mocks={
-    '@/lib/db':{query:async(sql,values)=>{calls.push({sql,values});return {rows:owned?[{id,state,execution,source_name:'LCO-night.zip',checksum_sha256:'a'.repeat(64),source_size:size}]:[]};}},
+    '@/lib/db':{query:async(sql,values)=>{calls.push({sql,values});return {rows:owned?[{id,state,progress,execution,source_name:'LCO-night.zip',checksum_sha256:'a'.repeat(64),source_size:size}]:[]};}},
     '@/lib/session':{requireUser:async()=>{if(!signedIn)throw new Response('Sign in',{status:401});return {id:'owner'};}},
     '@/lib/browser-source':receipt,
     '@/lib/worker':{getWorkerBrowserSource:async(jobId,options)=>{calls.push({worker:jobId,options});return new Response('zip',{headers:{'Content-Length':String(size),'Content-Type':type,'X-Browser-Source-Sha256':'a'.repeat(64),...(inputSize?{'X-Browser-Source-Size':String(inputSize)}:{})}});}},
@@ -177,5 +177,16 @@ test('source transfer rejects wrong ownership, active work, stale attempts, subm
       assert.deepEqual(await readdir(join(h.root,id)).catch(()=>[]),[]);
       if(status!==422&&status!==413)assert.equal(h.calls.some(call=>call.sql.startsWith('UPDATE')),false);
     }finally {await rm(h.root,{recursive:true,force:true});}
+  }
+});
+
+test('private preparation can read a published archive during server inspection without weakening ordinary transfer guards',async()=>{
+  const preparing=route({state:'running'}),response=await preparing.get('?disk=true&prepare=true');
+  assert.equal(response.status,200);
+  assert.equal(preparing.calls.find(call=>call.worker).options.prepare,true);
+  for(const options of [{state:'running',progress:20},{state:'running',execution:{runtime:'native'}},{owned:false}]) {
+    const guarded=route(options);
+    assert.notEqual((await guarded.get('?prepare=true')).status,200);
+    assert.equal(guarded.calls.some(call=>call.worker),false);
   }
 });

@@ -239,26 +239,37 @@ def import_archive(root: Path, progress, cancelled: Event) -> None:
     from .browser_import import start_zip, zip_progress
     transfer_token = start_zip(root)
     try:
-        with requests.Session() as session, zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED) as bundle:
-            for index, image in enumerate(files):
+        from .archive_downloads import ordered_downloads
+
+        def fetch(index, session, stopped):
+            check_cancelled(stopped)
+            if shutil.disk_usage(root).free < 1024**3:
+                raise ValueError("The server needs more free storage to import this observation.")
+            if time.monotonic() - started > 1200:
+                raise ValueError("The import took too long. Retry this observation.")
+            url = files[index]["url"]
+            if not safe_file(url):
+                raise ValueError("The observation contains an unsupported image link.")
+            for attempt in range(2):
+                check_cancelled(stopped)
+                try:
+                    with session.get(url, stream=True, timeout=(5, 25), allow_redirects=False) as response:
+                        return read_response(response, min(MAX_FILE, max_bytes), stopped)
+                except requests.RequestException as exc:
+                    if attempt:
+                        raise ValueError(f"Could not download {url.rsplit('/', 1)[-1]}. Retry the import; no frames were skipped.") from exc
+
+        with ordered_downloads(len(files), fetch, requests.Session, cancelled) as downloads, \
+                zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED) as bundle:
+            for index, data in enumerate(downloads):
                 check_cancelled(cancelled)
-                if time.monotonic() - started > 1200:
-                    raise ValueError("The import took too long. Retry this observation.")
+                image = files[index]
+                url = image["url"]
                 if shutil.disk_usage(root).free < 1024**3 + 2 * total:
                     raise ValueError("The server needs more free storage to import this observation.")
-                url = image["url"]
-                if not safe_file(url):
-                    raise ValueError("The observation contains an unsupported image link.")
                 progress(3 + int(12 * index / len(files)), f"Downloading FITS {index + 1} of {len(files)}")
-                data = None
-                for attempt in range(2):
-                    try:
-                        with session.get(url, stream=True, timeout=(5, 25), allow_redirects=False) as response:
-                            data = read_response(response, min(MAX_FILE, max_bytes - total), cancelled)
-                        break
-                    except requests.RequestException as exc:
-                        if attempt:
-                            raise ValueError(f"Could not download {url.rsplit('/', 1)[-1]}. Retry the import; no frames were skipped.") from exc
+                if total + len(data) > max_bytes:
+                    raise ValueError("The selected observation exceeds the import size limit.")
                 if not data or not data.startswith(b"SIMPLE  ="):
                     raise ValueError("MicroObservatory returned an empty or invalid FITS file. Retry the import.")
                 with fits.open(io.BytesIO(data)) as hdus:

@@ -510,7 +510,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/components/account-name': { AccountNameForm: 'AccountNameForm' },
     '@/components/result-plot': { ResultPlot: 'ResultPlot' },
     '@/components/observation-inputs': { useObservationInputs: () => windowMocks.inputs ?? ({ checking: false }), ObservationInputRecovery: 'ObservationInputRecovery' },
-    '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: windowMocks.browserJobs ?? [], workspace: windowMocks.workspace ?? null, error: '', cancelOpening: windowMocks.cancelOpening ?? (async () => windowMocks.workspace ?? null), open: windowMocks.openBrowser ?? (async () => {}) }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
+    '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ preparation: {}, prepare: windowMocks.prepareBrowser ?? (async () => {}), jobs: windowMocks.browserJobs ?? [], workspace: windowMocks.workspace ?? null, error: '', cancelOpening: windowMocks.cancelOpening ?? (async () => windowMocks.workspace ?? null), open: windowMocks.openBrowser ?? (async () => {}) }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
     '@/lib/gallery': windowMocks.gallery ?? { publicGraphs: () => [] },
     '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),
     '@/lib/aavso-observations': compile('../src/lib/aavso-observations.ts', {}, { URLSearchParams }),

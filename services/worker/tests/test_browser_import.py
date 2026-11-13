@@ -93,6 +93,37 @@ class DirectoryPrefetchTests(unittest.TestCase):
                 job.progress = 20
                 self.assertEqual(client.get(url, headers=headers).status_code, 409)
 
+    def test_private_source_export_requires_complete_publication_during_inspection(self):
+        from fastapi.testclient import TestClient
+        from app.models import JobState, ReductionStatus
+        from uuid import uuid4
+        with patch.dict("os.environ", {"EXORELAY_WORK_ROOT": _application_root.name}):
+            from app import main
+        with tempfile.TemporaryDirectory() as directory, patch.dict("os.environ", {"EXORELAY_WORKER_TOKEN":"prefetch-test-token"}):
+            job = ReductionStatus(job_id=str(uuid4()), state=JobState.RUNNING, progress=16, message="Inspecting")
+            root = Path(directory) / job.job_id
+            root.mkdir()
+            selected, cache = fixture(root)
+            files = []
+            for index, frame in enumerate(selected["files"]):
+                data = b"original" + bytes([index])
+                digest = hashlib.sha256(data).hexdigest()
+                cache.write(frame, data, digest)
+                files.append({**frame,"path":"science/"+frame["filename"],"bytes":len(data),"sha256":digest})
+            store = SimpleNamespace(path=Path(directory)/"jobs.sqlite3", get=lambda _:job)
+            with patch.object(main,"store",store), patch.object(main.executions,"active",return_value=True):
+                client = TestClient(main.app)
+                headers = {"Authorization":"Bearer prefetch-test-token"}
+                url = f"/jobs/{job.job_id}/browser-source?disk=true"
+                self.assertEqual(client.get(url+"&prepare_only=true",headers=headers).status_code,409)
+                cache.publish({**selected,"files":files})
+                self.assertEqual(client.get(url,headers=headers).status_code,409)
+                response = client.get(url+"&prepare_only=true",headers=headers)
+                self.assertEqual(response.status_code,200,response.text)
+                self.assertEqual(len(response.json()["files"]),2)
+                job.progress = 20
+                self.assertEqual(client.get(url+"&prepare_only=true",headers=headers).status_code,409)
+
 
 class ZipPrefetchTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_import_streams_first_frame_before_last_download_and_keeps_identical_zip_bytes(self):

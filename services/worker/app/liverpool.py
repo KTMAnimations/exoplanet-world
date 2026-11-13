@@ -279,21 +279,28 @@ def import_archive(root: Path, progress, cancelled):
         from .lco_resources import check_memory, check_import_space
         cache = DownloadCache(root, manifest, provider="liverpool")
         provenance, total, shape, setup = [], 0, None, None
-        with requests.Session() as session:
-            for index, frame in enumerate(fresh["files"]):
+        from .archive_downloads import ordered_downloads
+
+        def fetch(index, session, stopped):
+            check_cancelled(stopped)
+            frame = fresh["files"][index]
+            saved = cache.read_verified(frame, MAX_FILE)
+            if saved:
+                return saved
+            url, _, _ = public_url(frame["url"])
+            try:
+                with session.get(url, stream=True, timeout=(10, 30), allow_redirects=False) as response:
+                    data = read_response(response, MAX_FILE, stopped)
+            except requests.RequestException as error:
+                raise ValueError("Liverpool download failed. Retry; completed frames are saved.") from error
+            return data, None
+
+        with ordered_downloads(len(fresh["files"]), fetch, requests.Session, cancelled) as downloads:
+            for index, (data, saved_digest) in enumerate(downloads):
                 check_cancelled(cancelled)
+                frame = fresh["files"][index]
                 progress(3 + int(12 * index / len(fresh["files"])), f"Downloading Liverpool FITS {index + 1} of {len(fresh['files'])}")
-                saved = cache.read_verified(frame, MAX_FILE)
-                if saved:
-                    data, digest = saved
-                else:
-                    url, _, _ = public_url(frame["url"])
-                    try:
-                        with session.get(url, stream=True, timeout=(10, 30), allow_redirects=False) as response:
-                            data = read_response(response, MAX_FILE, cancelled)
-                    except requests.RequestException as error:
-                        raise ValueError("Liverpool download failed. Retry; completed frames are saved.") from error
-                    digest = hashlib.sha256(data).hexdigest()
+                digest = saved_digest or hashlib.sha256(data).hexdigest()
                 header = validate_image(data, frame)
                 dimensions = (header["NAXIS1"], header["NAXIS2"])
                 signature = tuple(header.get(k) for k in ("INSTRUME", "DETECTOR", "FILTER1", "FILTER2", "FILTER3", "CCDXBIN", "CCDYBIN"))
@@ -307,7 +314,7 @@ def import_archive(root: Path, progress, cancelled):
                 resources = check_import_space(root, len(fresh["files"]), *shape, downloaded=index + 1,
                                                total_bytes=total, written_bytes=cache.written_bytes)
                 require_space(root, len(fresh["files"]) * shape[0] * shape[1] * 8 + resources["additional_disk_bytes"])
-                if not saved:
+                if saved_digest is None:
                     cache.write(frame, data, digest)
                 provenance.append({**{k: v for k, v in frame.items() if k != "url"},
                                    "path": "science/" + frame["filename"], "bytes": len(data), "sha256": digest})

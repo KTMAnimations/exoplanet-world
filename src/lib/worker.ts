@@ -114,10 +114,11 @@ export async function observationInputStatuses(jobIds: string[]): Promise<Record
   return (await workerPayload<{ items: Record<string, ObservationInputs> }>(response, "Could not check observation expiry")).items;
 }
 
-export async function getWorkerBrowserSource(jobId: string, options?: { disk?: boolean; frame?: number; source?: string; metadata?: boolean; signal?: AbortSignal }) {
+export async function getWorkerBrowserSource(jobId: string, options?: { disk?: boolean; frame?: number; source?: string; metadata?: boolean; prepare?: boolean; signal?: AbortSignal }) {
   const params = new URLSearchParams();
   if (options?.disk) params.set("disk", "true");
   if (options?.metadata) params.set("metadata_only", "true");
+  if (options?.prepare) params.set("prepare_only", "true");
   if (options?.frame !== undefined) { params.set("frame", String(options.frame)); params.set("source_sha256", options.source ?? ""); }
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/browser-source${params.size ? `?${params}` : ""}`,
     { headers: headers(), cache: "no-store", signal: options?.signal }, 1, 120_000);

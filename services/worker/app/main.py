@@ -365,14 +365,21 @@ async def prefetch_browser_source(job_id: UUID, request: Request, _auth: Auth, f
 
 
 @app.get("/jobs/{job_id}/browser-source")
-def export_browser_source(job_id: UUID, _auth: Auth, disk: bool = False, frame: int | None = None, source_sha256: str | None = None, metadata_only: bool = False):
+def export_browser_source(job_id: UUID, _auth: Auth, disk: bool = False, frame: int | None = None, source_sha256: str | None = None, metadata_only: bool = False, prepare_only: bool = False):
     job = store.get(str(job_id))
     if job is None:
         raise HTTPException(status_code=404, detail="Observation not found")
-    if job.state not in (JobState.READY, JobState.FAILED, JobState.CANCELLED) or executions.active(str(job_id)):
-        raise HTTPException(status_code=409, detail="Wait for inspection to finish before opening browser execution.")
     from .browser_source import browser_source, SourceUnavailableError
     root = _safe_child(store.path.parent, str(job_id))
+    importing = False
+    if prepare_only and job.state in (JobState.QUEUED, JobState.RUNNING) and job.progress < 19:
+        from .browser_import import status as import_status
+        try:
+            importing = import_status(root, job.state.value)["complete"]
+        except (OSError, ValueError, KeyError):
+            pass
+    if not importing and (job.state not in (JobState.READY, JobState.FAILED, JobState.CANCELLED) or executions.active(str(job_id))):
+        raise HTTPException(status_code=409, detail="Wait for inspection to finish before opening browser execution.")
     if input_retention.status(root)["expired"]:
         raise HTTPException(status_code=410, detail="Restore this observation's inputs before opening browser execution.")
     # Preparation reads immutable originals and writes only disposable caches;

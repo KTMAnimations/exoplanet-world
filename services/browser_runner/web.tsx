@@ -34,11 +34,13 @@ function Workspace() {
       client = new BrowserWorkspace(user);
       client.onChange = () => {
         if (disposed) return;
-        setJobs([...client!.jobs.values()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)));
+        setJobs([...client!.jobs.values()].filter(item => !item.preparedOnly).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)));
         setMessage(client!.message); refresh(value => value + 1);
       };
       await client.initialize();
       if (disposed) { client.dispose(); return; }
+      const chosen = client.jobs.get(new URLSearchParams(location.hash.slice(1)).get("job") ?? "");
+      if (chosen?.preparedOnly) client.startStaged(chosen);
       // This standalone document routes shared review API calls into its worker.
       // BrowserWorkspace rejects every unknown observation action; no FITS data
       // or science request can accidentally reach the server's job endpoints.
@@ -49,6 +51,7 @@ function Workspace() {
         setBusy(true);
         try {
           const record = await client.importObservation(imported);
+          client.startStaged(record); client.onChange();
           location.hash = `job=${record.id}`; setSelected(record.id);
         } finally { setBusy(false); }
       }
@@ -57,10 +60,12 @@ function Workspace() {
       const parameters = new URLSearchParams(location.hash.slice(1));
       const id = parameters.get("job");
       if (parameters.has("import") || id && client && !client.jobs.has(id)) { location.reload(); return; }
+      const chosen = id ? client?.jobs.get(id) : undefined;
+      if (chosen?.preparedOnly && client) { client.startStaged(chosen); client.onChange(); }
       setSelected(id);
     };
     const leaving = (event: BeforeUnloadEvent) => {
-      if (client && [...client.jobs.values()].some(item => ["queued", "running"].includes(item.state))) event.preventDefault();
+      if (client && [...client.jobs.values()].some(item => !item.preparedOnly && ["queued", "running"].includes(item.state))) event.preventDefault();
     };
     window.addEventListener("hashchange", hash); window.addEventListener("beforeunload", leaving);
     return () => { disposed = true; if (client && globalThis.fetch === client.fetch) globalThis.fetch = client.network; client?.dispose(); window.removeEventListener("hashchange", hash); window.removeEventListener("beforeunload", leaving); };

@@ -8,6 +8,7 @@ import { browserDiskAvailable, browserStorageBudget, localStorageKey, readLocalS
 import { downloadDirectoryFrames } from "@/lib/browser-directory-transfer";
 import { prefetchArchive, type ArchivePrefetch, type ArchivePrefetchStatus } from "@/lib/browser-import-prefetch";
 import { backgroundTimeout } from "@/lib/background-timer";
+import { claimBackgroundComputation, watchForegroundComputation } from "@/lib/local-compute-budget";
 import { receiptUrl } from "@/lib/aavso-receipt";
 import type { FramePreparation, ObservationReview } from "@/lib/reduction-selection";
 import { BrowserFramePreparation } from "./frame-preparation";
@@ -21,6 +22,7 @@ export type BrowserJob = JobRecord & { attempt: string; recoveryKey: string; met
   synced: boolean; syncError: string; registered: boolean; sequence: number; previousAttempt?: string; pixelScale?: number | null; pixelScaleSource?: "header" | "solved" | "manual";
   pendingInspection?: boolean; adoptReceipt?: string; serverMode?: boolean; handoff?: Json | null; sourceUnavailable?: boolean; storageKey?: string;
   originalsReleased?: string; localGeneration?: string; takeControl?: boolean; accountResults?: boolean;
+  preparedOnly?: boolean; preparedAt?: number;
   // EXOTIC's preliminary light curve from a run whose final fit did not finish.
   quickLook?: unknown };
 export type BrowserUser = { id: string; observerCode: string | null };
@@ -222,7 +224,7 @@ export async function savedBrowserJobs(userId: string): Promise<BrowserJob[]> {
 }
 
 /** Save the selected File before navigating away from the website. No upload or science request. */
-export async function stageBrowserUpload(user: BrowserUser, file: File, imported?: { id: string; receipt: string; source?: LocalSource }) {
+export async function stageBrowserUpload(user: BrowserUser, file: File, imported?: { id: string; receipt: string; source?: LocalSource; preparedOnly?: boolean }) {
   if (!user.observerCode) throw new Error("Connect your AAVSO observer code first.");
   if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("Local execution unavailable in this browser. Choose Server.");
   if (!/\.(zip|txt)$/i.test(file.name) || !file.size) throw new Error("Choose a ZIP or EXOTIC report.");
@@ -239,7 +241,8 @@ export async function stageBrowserUpload(user: BrowserUser, file: File, imported
     message: "Inspecting observation", target: null, telescope: null, observedAt: null, frameCount: null,
     artifacts: [], quality: null, submission: null, error: null, createdAt: now, updatedAt: now,
     synced: false, registered: false, syncError: "", sequence: 0, pendingInspection: true,
-    ...(imported ? { adoptReceipt: imported.receipt } : {}) };
+    ...(imported ? { adoptReceipt: imported.receipt, preparedOnly: imported.preparedOnly,
+      ...(imported.preparedOnly ? {preparedAt:Date.now()} : {}) } : {}) };
   const existing = await stored<Saved | undefined>("readonly", store => store.get(job.id));
   if (existing) throw new Error("Observation already saved. Open its existing workspace.");
   let source = imported?.source;
@@ -325,6 +328,9 @@ export class BrowserWorkspace {
   private cache = new Map<string, unknown>();
   private quickLooks = new Map<string, unknown>();
   private worker: Worker | null = null;
+  private warmedFor: string | null = null;
+  private warming: Promise<void> | null = null;
+  private archivePreparation: { id: string; controller: AbortController; promise: Promise<void>; release: (() => void) | null } | null = null;
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
   private mounted: string | null = null;
   private inspected: string | null = null;
@@ -403,7 +409,7 @@ export class BrowserWorkspace {
     const saved = state?.userId === this.user.id ? state : record;
     const storageKey = browserDiskAvailable() ? await localStorageKey(this.user.id, generation) : undefined;
     const job: BrowserJob = { ...restoredBrowserJob(saved.job), localGeneration: generation, storageKey };
-    if (!job.serverMode) Object.assign(job, {
+    if (!job.serverMode && !job.preparedOnly) Object.assign(job, {
       previousAttempt: job.attempt, attempt: crypto.randomUUID(), registered: false, takeControl: true, sequence: 0, synced: false,
     });
     if (!job.serverMode && job.state !== "succeeded" && !job.pendingInspection && job.metadata) {
@@ -509,7 +515,9 @@ export class BrowserWorkspace {
         && (record.file || record.source || record.directory)) {
         Object.assign(job, { state: "queued", pendingInspection: true, error: null, progress: 0, message: "Loading scientific libraries…" });
       }
-      if (!job.serverMode && ["running", "queued"].includes(job.state) && !job.pendingInspection) {
+      if (job.preparedOnly && ["running", "queued"].includes(job.state)) {
+        job.state = "queued"; job.pendingInspection = true;
+      } else if (!job.serverMode && ["running", "queued"].includes(job.state) && !job.pendingInspection) {
         job.state = "failed"; job.message = "Browser run interrupted";
         job.error = "The tab closed during computation. Retry to restore the observation.";
       }
@@ -535,7 +543,7 @@ export class BrowserWorkspace {
     this.statusTimer = setInterval(() => {
       if (!this.hasControl()) return;
       for (const job of this.jobs.values()) {
-        if (job.serverMode) continue;
+        if (job.serverMode || job.preparedOnly) continue;
         // A new run gets a new attempt and clears registered. Retry its initial
         // registration as well as later heartbeats, including after an outage.
         if (!job.synced && (job.registered || job.checksumSha256)) void this.syncStatus(job);
@@ -645,6 +653,7 @@ export class BrowserWorkspace {
     this.operation++;
     for (const controller of this.importing.values()) controller.abort();
     this.archivePrefetch?.controller.abort();
+    this.archivePreparation?.controller.abort();
     for (const controllers of this.plateCancellations.values()) for (const controller of controllers) controller.abort();
     this.controlChannel?.close(); this.controlChannel = null;
     this.stopWorker();
@@ -674,6 +683,7 @@ export class BrowserWorkspace {
   }
 
   private stopWorker(error = new Error("Browser computation stopped")) {
+    this.warmedFor = null; this.warming = null;
     this.preparation?.runner.cancel(); this.preparation = null;
     if (this.startupTimer) clearTimeout(this.startupTimer);
     this.startupTimer = null;
@@ -703,7 +713,7 @@ export class BrowserWorkspace {
     this.onChange();
   }
 
-  private rpc<T>(command: string, job: BrowserJob, body: Json = {}, transfer: Transferable[] = []): Promise<T> {
+  private rpc<T>(command: string, job: Pick<BrowserJob, "id">, body: Json = {}, transfer: Transferable[] = []): Promise<T> {
     if (!this.hasControl()) return Promise.reject(new Error("Browser workspace closed"));
     if (this.active && this.preparation) { this.preparation.runner.cancel(); this.preparation = null; }
     if (!this.worker) {
@@ -778,7 +788,8 @@ export class BrowserWorkspace {
     if (this.active && this.active !== job.id) throw new Error("Wait for the active browser calculation to finish or stop it.");
     const promise = (async () => {
       if (this.mounted !== job.id) {
-        if (this.worker) this.stopWorker();
+        if (this.worker && this.warmedFor !== job.id) this.stopWorker();
+        this.warmedFor = null;
         if (job.originalsReleased) {
           await this.rpc("mount", job, { storageKey: job.storageKey, resultsOnly: true, snapshot: this.snapshots.get(job.id) });
         } else {
@@ -822,7 +833,55 @@ export class BrowserWorkspace {
   }
 
   startStaged(job: BrowserJob) {
+    if (job.preparedOnly) {
+      job.preparedOnly = false;
+      if (["failed", "cancelled"].includes(job.state)) Object.assign(job, {state:"queued",pendingInspection:true,error:null});
+      void this.save(job);
+      if (!job.pendingInspection && job.checksumSha256) void this.register(job).catch(() => {});
+    }
     if (job.pendingInspection && !this.active) void this.inspect(job);
+  }
+
+  /** Warm during transfer; inspect privately when the server publishes its source. */
+  preparationStatus(id: string): "preparing" | "ready" | undefined {
+    if (this.jobs.get(id)?.preparedOnly && this.jobs.get(id)?.state === "ready") return "ready";
+    return this.archivePreparation?.id === id ? "preparing" : undefined;
+  }
+
+  async prepareObservation(id: string, sourceReady: boolean) {
+    if (!this.hasControl() || this.jobs.get(id) && !this.jobs.get(id)!.preparedOnly) return;
+    if (!this.worker) {
+      this.warmedFor = id;
+      const warming = this.rpc("warmup", {id}).then(() => {});
+      this.warming = warming;
+      // This work is optional. Opening Local retains its normal retry path.
+      void warming.catch(() => {});
+    }
+    if (this.archivePreparation?.id === id) return this.archivePreparation.promise;
+    const controller = new AbortController(), signal = controller.signal;
+    const task = {id, controller, promise: Promise.resolve(), release:null as (() => void) | null};
+    task.promise = (async () => {
+      if (!sourceReady) await this.prefetchObservation(id);
+      await this.warming;
+      signal.throwIfAborted();
+      const release = await claimBackgroundComputation();
+      if (!release) return;
+      task.release = release;
+      try {
+        const job = await this.importObservation(id, true);
+        signal.throwIfAborted();
+        if (job.pendingInspection) await this.inspect(job);
+        signal.throwIfAborted();
+        if (job.state !== "ready") return;
+        const review = await this.fetch(`/api/jobs/${id}/review`).then(response => readApiResponse<ObservationReview>(response, "Could not prepare Local"));
+        signal.throwIfAborted();
+        // Pass the lease to the frame runner, avoiding a release/reacquire race.
+        if (review.revision) await this.fetch(`/api/jobs/${id}/review/preparation?${new URLSearchParams({revision:review.revision})}`);
+      } finally { task.release?.(); task.release = null; }
+    })().catch(() => { /* Preserve inputs and retry normally on explicit Local open. */ })
+      .finally(() => { if (this.archivePreparation === task) this.archivePreparation = null; this.onChange(); });
+    this.archivePreparation = task;
+    return task.promise;
   }
 
   async reconnectSource(job: BrowserJob, file: File) {
@@ -910,16 +969,17 @@ export class BrowserWorkspace {
     if (this.archivePrefetch === task) this.archivePrefetch = null;
   }
 
-  async importObservation(id: string) {
+  async importObservation(id: string, preparedOnly = false) {
     if (this.disposed) throw new Error("Browser workspace closed");
     if (this.observationId && id !== this.observationId) throw new Error("Open this observation in its own workspace.");
+    if (!preparedOnly && this.archivePreparation) await this.archivePreparation.promise;
     await this.archivePrefetch?.promise;
     if (!this.hasControl() || this.handingOff) throw new Error("Browser workspace closed");
     const controller = new AbortController(); this.importing.set(id, controller); this.onChange();
     let settled!: () => void;
     const finished = new Promise<void>(resolve => { settled = resolve; });
     this.importSettled.set(id, finished);
-    try { return await this.importOriginal(id, controller.signal); }
+    try { return await this.importOriginal(id, controller.signal, preparedOnly); }
     catch (error) { if (controller.signal.aborted) throw new Error("Opening stopped. Your original observation is preserved."); throw error; }
     finally {
       if (this.importing.get(id) === controller) this.importing.delete(id);
@@ -928,7 +988,7 @@ export class BrowserWorkspace {
     }
   }
 
-  private async importOriginal(id: string, signal: AbortSignal) {
+  private async importOriginal(id: string, signal: AbortSignal, preparedOnly = false) {
     if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid observation.");
     if (!this.jobs.has(id)) {
       const record = await stored<Saved | undefined>("readonly", store => store.get(id));
@@ -958,8 +1018,9 @@ export class BrowserWorkspace {
         cachedAvailable = true;
       } catch { cachedAvailable = false; }
     }
-    const sourceUrl = `/api/jobs/${id}/browser-source${browserDiskAvailable() ? "?disk=true" : ""}`;
-    const cachedQuery = cachedAvailable && saved?.checksumSha256 ? `${browserDiskAvailable() ? '&' : '?'}cached=${saved.checksumSha256}&size=${saved.sourceSize}` : '';
+    const sourceParams = new URLSearchParams({...(browserDiskAvailable() ? {disk:"true"} : {}), ...(preparedOnly ? {prepare:"true"} : {})});
+    const sourceUrl = `/api/jobs/${id}/browser-source${sourceParams.size ? `?${sourceParams}` : ""}`;
+    const cachedQuery = cachedAvailable && saved?.checksumSha256 ? `${sourceUrl.includes("?") ? '&' : '?'}cached=${saved.checksumSha256}&size=${saved.sourceSize}` : '';
     let response = await this.network(sourceUrl + cachedQuery + (!cachedQuery && prefetch?.zip ? `${sourceUrl.includes("?") ? "&" : "?"}metadata=true` : ""), { cache: "no-store", signal });
     if (cachedQuery && response.status === 409 && (await response.clone().json().catch(() => null))?.cacheMiss) {
       await response.body?.cancel(); response = await this.network(sourceUrl, { cache: 'no-store', signal });
@@ -1093,7 +1154,7 @@ export class BrowserWorkspace {
             this.message = `Downloaded ${completed} of ${total} original frames…`; this.onChange();
           },
           download: async (frame, transferSignal) => {
-            const original = await this.network(`/api/jobs/${id}/browser-source?disk=true&frame=${frame.index}&source=${descriptor.source_sha256}`, { cache: "no-store", signal: transferSignal });
+            const original = await this.network(`/api/jobs/${id}/browser-source?disk=true&frame=${frame.index}&source=${descriptor.source_sha256}${preparedOnly ? "&prepare=true" : ""}`, { cache: "no-store", signal: transferSignal });
             if (!original.ok) { await readApiResponse(original, "Could not download this original frame"); throw new Error("Original frame unavailable"); }
             return writeLocalSource(key, frame.path.slice(8), original.body!, frame.bytes, transferSignal, frame.sha256);
           },
@@ -1108,7 +1169,7 @@ export class BrowserWorkspace {
           target: response.headers.get("x-observation-target") ? decodeURIComponent(response.headers.get("x-observation-target")!) : null,
           telescope: null, observedAt: null, frameCount: null, artifacts: [], quality: null, submission: null, error: null,
           createdAt: now, updatedAt: now, synced: false, registered: false, syncError: "", sequence: 0,
-          pendingInspection: true, adoptReceipt: receipt, handoff,
+          pendingInspection: true, adoptReceipt: receipt, handoff, preparedOnly, ...(preparedOnly ? {preparedAt:Date.now()} : {}),
           ...(currentGeneration(id) !== id ? {localGeneration:currentGeneration(id)} : {}),
           ...(saved ? { attempt: saved.attempt, recoveryKey: saved.recoveryKey, pixelScale: saved.pixelScale,
             pixelScaleSource: saved.pixelScaleSource, target: saved.target, metadata: saved.metadata, sequence: saved.sequence,
@@ -1137,7 +1198,7 @@ export class BrowserWorkspace {
     }
     signal.throwIfAborted();
     let job: BrowserJob;
-    try { job = await stageBrowserUpload(this.user, file, { id, receipt, source }); }
+    try { job = await stageBrowserUpload(this.user, file, { id, receipt, source, preparedOnly }); }
     catch (error) { if (source) await removeLocalSource(source).catch(() => {}); throw error; }
     if (source) this.sources.set(id, source);
     if (signal.aborted) Object.assign(job, { state: "cancelled", pendingInspection: false, message: "Opening stopped" });
@@ -1149,6 +1210,10 @@ export class BrowserWorkspace {
   }
 
   async returnToServer(job: BrowserJob): Promise<JobRecord> {
+    if (job.preparedOnly) {
+      await this.cancel(job.id, {preserveReview:true});
+      return (await readApiResponse<{job:JobRecord}>(await this.network(`/api/jobs/${job.id}`), "Could not open this observation on the server")).job;
+    }
     if (!["ready", "failed", "cancelled"].includes(job.state) || this.active || this.isBusy(job.id) || this.plateOperations.size) throw new Error("Wait for the active operation to finish before switching execution.");
     this.transferring = job.id; this.onChange();
     try {
@@ -1202,6 +1267,8 @@ export class BrowserWorkspace {
   }
 
   async cancel(id: string, {preserveReview = false}: {preserveReview?:boolean} = {}) {
+    const background = this.archivePreparation?.id === id ? this.archivePreparation : null;
+    background?.controller.abort();
     const reviewing = preserveReview && this.jobs.get(id)?.state === "ready";
     if (this.active && this.active !== id) throw new Error("Another observation is computing. Stop it from its observation page.");
     if (this.archivePrefetch?.id === id) await this.cancelPrefetch();
@@ -1223,9 +1290,10 @@ export class BrowserWorkspace {
       if (key.startsWith(`${id}/`)) this.cache.delete(key);
     }
     const job = this.jobs.get(id);
-    if (job) { this.changed(job, { state: reviewing ? "ready" : "cancelled", pendingInspection: false,
+    if (job) { this.changed(job, { state: reviewing ? "ready" : job.preparedOnly ? "queued" : "cancelled", pendingInspection: Boolean(job.preparedOnly && !reviewing),
       message: reviewing ? "Ready for frame and star review" : "Reduction stopped", error: null }); await this.save(job); }
     this.onChange();
+    await background?.promise;
     await Promise.allSettled(stops);
     if (job?.registered) {
       // Publish a later sequence even if an older progress request is in flight.
@@ -1282,10 +1350,22 @@ export class BrowserWorkspace {
   }
 
   private register(job: BrowserJob): Promise<void> {
+    if (job.preparedOnly) return Promise.resolve();
     if (job.registered) return Promise.resolve();
     const existing = this.registering.get(job.id); if (existing) return existing;
     const promise = (async () => {
       try {
+        // A prepared copy may be selected days later. Renew its receipt without
+        // transferring the originals again, and verify it still binds our bytes.
+        if (job.preparedAt && Date.now() - job.preparedAt >= 20 * 60 * 60_000) {
+          const source = await this.network(`/api/jobs/${job.id}/browser-source?disk=true&metadata=true`);
+          if (!source.ok) await readApiResponse(source, "Could not verify the prepared observation");
+          const receipt = source.headers.get("x-browser-source-receipt");
+          if (!receipt || source.headers.get("x-browser-source-sha256") !== job.checksumSha256
+            || Number(source.headers.get("x-observation-size")) !== job.sourceSize) throw new Error("The account input changed. Reopen this observation.");
+          await source.body?.cancel();
+          job.adoptReceipt = receipt; job.preparedAt = Date.now();
+        }
         await readApiResponse(await this.server("session"), "Could not connect this browser to your account");
         const result = await readApiResponse<{completed?: boolean; job?: JobRecord; attempt?: string}>(await this.server("jobs", { jobId: job.id, attempt: job.attempt, recoveryKey: job.recoveryKey,
           sourceName: job.sourceName, sourceSize: job.sourceSize, checksumSha256: job.checksumSha256,
@@ -1305,7 +1385,7 @@ export class BrowserWorkspace {
   }
 
   private async syncStatus(job: BrowserJob) {
-    if (job.serverMode || this.transferring === job.id || this.syncing.has(job.id)) return;
+    if (job.preparedOnly || job.serverMode || this.transferring === job.id || this.syncing.has(job.id)) return;
     const attempt = job.attempt;
     this.syncing.add(job.id);
     try {
@@ -1328,6 +1408,7 @@ export class BrowserWorkspace {
   }
 
   async syncResults(job: BrowserJob) {
+    if (job.preparedOnly) return;
     try {
       await this.register(job);
       if (job.accountResults) return;
@@ -1346,6 +1427,7 @@ export class BrowserWorkspace {
   }
 
   async run(job: BrowserJob, body: Json) {
+    if (job.preparedOnly) throw new Error("Open this observation locally first.");
     const ensureUnfinished = () => {
       if (job.state === "succeeded") throw new Error("Choose the source as a new observation for another reduction.");
     };
@@ -1701,6 +1783,10 @@ export class BrowserWorkspace {
         const revision = String(parameters.revision ?? "");
         await this.mount(job);
         if (method === "POST" || this.preparation?.jobId !== id || this.preparation.revision !== revision) {
+          const background = this.archivePreparation?.id === id ? this.archivePreparation : null;
+          const release = job.preparedOnly ? background?.release ?? await claimBackgroundComputation() : null;
+          if (job.preparedOnly && !release) return json(cached ?? {revision, state:"queued", completed:0, total:job.frameCount ?? 0, frames:{}});
+          if (background?.release === release && release) background.release = null;
           this.preparation?.runner.cancel();
           const runner: BrowserFramePreparation = new BrowserFramePreparation({jobId:id, workerURL:this.workerURL,
             rpc: (command, body, transfer) => this.rpc(command, job, body, transfer),
@@ -1708,12 +1794,13 @@ export class BrowserWorkspace {
             progress: status => { this.cache.set(key, status); },
           });
           this.preparation = {jobId:id, revision, runner};
+          const unwatch = job.preparedOnly ? watchForegroundComputation(busy => { if (busy && job.preparedOnly) runner.cancel(); }) : () => {};
           this.cache.set(key, {revision, state:"preparing", completed:cached?.completed ?? 0,
             total:job.frameCount ?? 0, frames:cached?.frames ?? {}, message:"Preparing frames…"});
           void runner.run(revision).catch(error => {
             if (this.preparation?.runner === runner) this.cache.set(key, {...this.cache.get(key) as FramePreparation,
               state:"failed", message:detail(error)});
-          }).finally(() => { if (this.preparation?.runner === runner) this.preparation = null; });
+          }).finally(() => { unwatch(); release?.(); if (this.preparation?.runner === runner) this.preparation = null; });
         }
         return json(this.cache.get(key));
       }

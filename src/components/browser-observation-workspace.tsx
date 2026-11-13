@@ -20,6 +20,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   const [requiresServer, setRequiresServer] = useState(false);
   const [openingMessage, setOpeningMessage] = useState("Opening browser storage…");
   const [waitingForLock, setWaitingForLock] = useState(false);
+  const [preparation, setPreparation] = useState<Record<string, "preparing" | "ready">>({});
   const controllers = useRef(new Map<string, { client: BrowserWorkspace; ready: Promise<BrowserWorkspace> }>());
   const opening = useRef(new Map<string, Promise<void>>());
   const cancelledOpenings = useRef(new WeakMap<Promise<void>, { cancelled: boolean }>());
@@ -32,7 +33,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     const refreshSaved = () => void (userId ? savedBrowserJobs(userId).catch(() => []) : Promise.resolve([])).then(records => {
       if (!disposed) {
         const owned = new Set([...clients].filter(([, { client }]) => !client.waitingForLock).map(([id]) => id));
-        setJobs(current => [...records.filter(job => !owned.has(job.id)), ...current.filter(job => owned.has(job.id))]);
+        setJobs(current => [...records.filter(job => !job.preparedOnly && !owned.has(job.id)), ...current.filter(job => owned.has(job.id))]);
         setOwner(userId ?? null);
       }
     });
@@ -65,7 +66,15 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
             return;
           }
           if (selected.current === id) setWaitingForLock(client.waitingForLock);
-          if (!client.waitingForLock) setJobs(current => [...current.filter(job => job.id !== id), ...[...client.jobs.values()].map(job => ({ ...job }))]);
+          if (!client.waitingForLock) {
+            setJobs(current => [...current.filter(job => job.id !== id), ...[...client.jobs.values()].filter(job => !job.preparedOnly).map(job => ({ ...job }))]);
+            const status = client.preparationStatus(id);
+            setPreparation(current => {
+              if (status) return current[id] === status ? current : {...current,[id]:status};
+              if (!(id in current)) return current;
+              const next = {...current}; delete next[id]; return next;
+            });
+          }
           if (selected.current === id) setOpeningMessage(client.message);
           setOwner(userId);
         }
@@ -179,14 +188,26 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     try { await (await ensureClient(id, false)).prefetchObservation(id); }
     catch { /* Another tab or unavailable storage keeps the normal import path. */ }
   }, [ensureClient]);
+  const prepare = useCallback(async (id: string, sourceReady: boolean) => {
+    try {
+      setPreparation(current => ({...current,[id]:current[id] ?? "preparing"}));
+      await (await ensureClient(id, false)).prepareObservation(id, sourceReady);
+    } catch { /* Keep the explicit Local/Server choice available. */ }
+  }, [ensureClient]);
   const cancelPrefetch = useCallback(async (id: string) => {
-    await controllers.current.get(id)?.client.cancelPrefetch();
+    const client = controllers.current.get(id)?.client;
+    if (client && (!client.jobs.has(id) || client.jobs.get(id)?.preparedOnly)) await client.cancel(id, {preserveReview:true});
+    else await client?.cancelPrefetch();
   }, []);
 
   /** Stop an opening transfer before switching; never start its inspection afterwards. */
   const cancelOpening = useCallback(async (id: string) => {
     const pending = opening.current.get(id);
     const current = controllers.current.get(id);
+    if (!pending && current && (!current.client.jobs.has(id) || current.client.jobs.get(id)?.preparedOnly)) {
+      await current.client.cancel(id, {preserveReview:true});
+      if (!current.client.jobs.has(id)) { controllers.current.delete(id); current.client.dispose(); return null; }
+    }
     if (!pending || !current) return current?.client ?? null;
     const cancellation = cancelledOpenings.current.get(pending);
     if (cancellation) cancellation.cancelled = true;
@@ -211,7 +232,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
 
   useEffect(() => {
     const leaving = (event: BeforeUnloadEvent) => {
-      if ([...controllers.current.values()].some(({ client }) => [...client.jobs.values()].some(job => !job.serverMode && ["queued", "running"].includes(job.state)))) event.preventDefault();
+      if ([...controllers.current.values()].some(({ client }) => [...client.jobs.values()].some(job => !job.preparedOnly && !job.serverMode && ["queued", "running"].includes(job.state)))) event.preventDefault();
     };
     window.addEventListener("beforeunload", leaving);
     return () => window.removeEventListener("beforeunload", leaving);
@@ -219,14 +240,15 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   useKeepRunningTasks((owner === userId ? jobs : []).filter(job => !job.serverMode && ["queued", "running"].includes(job.state)).map(job => ({
     id: `observation:${job.id}`, title: job.target || job.sourceName, message: job.message, percent: reductionProgress(job.message)?.percent ?? null,
   })));
-  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, waitingForLock, takeControl, open, prefetch, cancelPrefetch, cancelOpening, stop, discard };
+  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, waitingForLock, preparation, takeControl, open, prepare, prefetch, cancelPrefetch, cancelOpening, stop, discard };
 }
 
-export function BrowserObservationWorkspace({ workspace, job, error, requiresServer = false, openingMessage, waitingForLock = false, onTakeControl, awaitingChoice = false, onOpenLocal, onRetry, onServer, onSynced, renderStage }: {
+export function BrowserObservationWorkspace({ workspace, job, error, requiresServer = false, openingMessage, waitingForLock = false, onTakeControl, awaitingChoice = false, preparation, onOpenLocal, onRetry, onServer, onSynced, renderStage }: {
   workspace: BrowserWorkspace | null; jobId?: string; job: BrowserJob | undefined; error: string; openingMessage?: string; onRetry: () => void; onSynced: () => void;
   requiresServer?: boolean; onServer?: () => void;
   waitingForLock?: boolean; onTakeControl?: () => Promise<void>;
   awaitingChoice?: boolean; onOpenLocal?: () => void;
+  preparation?: "preparing" | "ready";
   renderStage: (job: JobRecord, controls: { busy: boolean; start: (selection: ReductionSelection | RefitSelection) => Promise<void>; retry: () => void }) => React.ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
@@ -272,6 +294,7 @@ export function BrowserObservationWorkspace({ workspace, job, error, requiresSer
   if (awaitingChoice) return <section className="single-task single-task--execution">
     <h2>Open this observation</h2>
     <p>Local runs in this browser. Keep this tab open while it runs.</p>
+    {preparation && <p role="status">{preparation === "ready" ? "Local is ready." : "Preparing Local…"}</p>}
     <div className="execution-actions">
       <button className="primary-button" onClick={onOpenLocal}>Open locally</button>
       <button className="secondary-button" onClick={onServer}>Use Server</button>

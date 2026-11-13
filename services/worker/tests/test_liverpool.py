@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
-from threading import Event
+from threading import Event, Lock
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -227,7 +227,7 @@ class LiverpoolTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 directory_members(root / "dataset/liverpool-provenance.json", root / "dataset")
 
-    def test_interrupted_import_never_publishes_a_partial_sequence_and_retry_reuses_originals(self):
+    def test_serial_interrupted_import_never_publishes_a_partial_sequence_and_retry_reuses_originals(self):
         frames, _ = liverpool.parse_listing(listing(), SEARCH)
         run = liverpool.group_runs(frames, SEARCH)[0]
         fetched = []
@@ -246,13 +246,52 @@ class LiverpoolTests(unittest.TestCase):
                     patch.object(liverpool, "read_response", return_value=b"verified original"), \
                     patch.object(liverpool, "validate_image", return_value=HEADER), \
                     patch("app.lco_resources.check_memory"), patch("app.lco_resources.check_import_space", return_value={"additional_disk_bytes": 0}), \
-                    patch("app.storage.require_space"):
+                    patch("app.storage.require_space"), patch("app.archive_downloads.download_workers", return_value=1):
                 with self.assertRaisesRegex(ValueError, "completed frames are saved"):
                     liverpool.import_archive(root, lambda *_: None, Event())
                 self.assertFalse((root / "dataset").exists())
                 self.assertEqual(len(list(root.glob(".liverpool-downloading-*/science/*"))), 3)
                 liverpool.import_archive(root, lambda *_: None, Event())
                 self.assertEqual(len(fetched), 13)  # 12 originals plus one failed request, no repeated successes.
+                self.assertTrue(directory_members(root / "dataset/liverpool-provenance.json", root / "dataset"))
+
+    def test_parallel_retry_reuses_validated_originals_and_publishes_only_the_complete_sequence(self):
+        from collections import Counter
+        frames, _ = liverpool.parse_listing(listing(), SEARCH)
+        run = liverpool.group_runs(frames, SEARCH)[0]
+        fetched, lock, failed = Counter(), Lock(), Event()
+        broken = run["files"][5]["filename"]
+
+        class Session:
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def get(self, url, **_):
+                name = url.rsplit("/", 1)[-1]
+                with lock:
+                    fetched[name] += 1
+                    if name == broken and not failed.is_set():
+                        failed.set()
+                        raise liverpool.requests.ConnectionError("interrupted")
+                return self
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / liverpool.MANIFEST).write_text(json.dumps(run))
+            with patch.object(liverpool.archive, "select", return_value=run), patch.object(liverpool.requests, "Session", Session), \
+                    patch.object(liverpool, "read_response", return_value=b"verified original"), \
+                    patch.object(liverpool, "validate_image", return_value=HEADER), \
+                    patch("app.lco_resources.check_memory"), patch("app.lco_resources.check_import_space", return_value={"additional_disk_bytes":0}), \
+                    patch("app.storage.require_space"), patch("app.archive_downloads.download_workers", return_value=4):
+                with self.assertRaisesRegex(ValueError, "completed frames are saved"):
+                    liverpool.import_archive(root, lambda *_: None, Event())
+                self.assertFalse((root / "dataset").exists())
+                verified = {path.name for path in root.glob(".liverpool-downloading-*/science/*")}
+                self.assertGreater(len(verified), 0)
+                before = fetched.copy()
+                liverpool.import_archive(root, lambda *_: None, Event())
+                self.assertTrue(all(fetched[name] == before[name] for name in verified))
+                published = json.loads((root / "dataset/liverpool-provenance.json").read_text())
+                self.assertEqual([frame["filename"] for frame in published["files"]], [frame["filename"] for frame in run["files"]])
                 self.assertTrue(directory_members(root / "dataset/liverpool-provenance.json", root / "dataset"))
 
     def test_pipeline_calibration_preserves_every_float64_pixel(self):

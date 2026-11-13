@@ -15,8 +15,10 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     if ((process.env.EXOPLANET_WORLD_LOCAL_EXECUTION_ENABLED ?? process.env.EXORELAY_LOCAL_EXECUTION_ENABLED) !== "true") throw new Response("Browser account synchronization is unavailable. Choose On the server.", { status: 503 });
     const secret = (process.env.EXOPLANET_WORLD_SESSION_SECRET ?? process.env.EXORELAY_SESSION_SECRET) ?? "";
     if (secret.length < 32) throw new Response("Browser transfer is unavailable. Choose On the server.", { status: 503 });
-    if (!["ready", "failed", "cancelled"].includes(job.state) || job.execution || job.submission && !["failed", "removed"].includes(job.submission.state)) throw new Response("Only an observation waiting for review can move to this browser.", { status: 409 });
     const params = new URL(request.url).searchParams;
+    const prepare = params.get("prepare") === "true";
+    const importing = prepare && ["queued","running"].includes(job.state) && job.progress < 19 && /^(LCO|Liverpool|MicroObservatory)-/.test(job.source_name);
+    if ((!importing && !["ready", "failed", "cancelled"].includes(job.state)) || job.execution || job.submission && !["failed", "removed"].includes(job.submission.state)) throw new Response("Only an observation waiting for review can move to this browser.", { status: 409 });
     const disk = params.get("disk") === "true";
     const frame = params.has("frame") ? Number(params.get("frame")) : undefined;
     if (frame !== undefined && (!disk || !Number.isInteger(frame) || frame < 0 || frame >= 10_000 || !/^[a-f0-9]{64}$/.test(params.get("source") ?? ""))) {
@@ -32,7 +34,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         'Cache-Control': 'private, no-store' } });
     }
     const metadata = params.get("metadata") === "true" && frame === undefined;
-    const source = await getWorkerBrowserSource(id, { disk, frame, metadata, source: params.get("source") ?? undefined, signal: request.signal });
+    const source = await getWorkerBrowserSource(id, { disk, frame, metadata, prepare, source: params.get("source") ?? undefined, signal: request.signal });
     if (frame !== undefined && (!Number.isSafeInteger(Number(source.headers.get("content-length")))
       || Number(source.headers.get("content-length")) <= 0 || !/^[a-f0-9]{64}$/.test(source.headers.get("x-browser-source-sha256") ?? ""))) {
       await source.body?.cancel(); throw new Response("The original frame transfer could not be verified.", { status: 502 });

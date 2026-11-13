@@ -153,6 +153,8 @@ async function execute(message) {
   const { id, command, jobId } = message;
   if (preparationOnly && !['preparation-setup', 'preparation-measure'].includes(command)) throw new Error('This interpreter only prepares frames.');
   if (!/^[a-f0-9-]{36}$/.test(jobId)) throw new Error("Invalid browser observation");
+  // Load the interpreter while immutable originals are still downloading.
+  if (command === 'warmup') return send({id, result:true});
   const root = `/observations/${jobId}`;
   python.FS.mkdirTree(root);
   if (command === 'preparation-setup') {

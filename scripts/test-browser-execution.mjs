@@ -269,6 +269,7 @@ function browserAdapter({ storage, diagnosticsStatus = { state: "idle" }, timers
   vm.runInNewContext(source + '\nexports.currentRecord = currentRecord; exports.encodedRecord = encodedRecord; exports.observationStore = observationStore; exports.restoredBrowserJob = restoredBrowserJob; exports.useSavedRecords = records => { stored = async (_mode, _operation, name = "observations") => name === "observations" ? records : undefined; };', { exports, require: name => ({
     '@/lib/jobs': { serializeQuality },
     './frame-preparation': preparation,
+    '@/lib/local-compute-budget': {claimBackgroundComputation: async () => () => {}, watchForegroundComputation: () => () => {}},
     '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async response => {
       const data = await response.json(); if (!response.ok) throw new ApiResponseError(response.status,data.error); return data;
     }, ApiResponseError, scienceRuntimeNeedsReload }, '@/lib/browser-reference-image': { browserReferenceImage }, '@/lib/observation-review-draft': { seedReviewSession() {} },
@@ -904,6 +905,7 @@ test('a completed lazy mount unlocks the execution choice without waiting for an
 test('returning to an observation while its source is opening reattaches its existing controller', async () => {
   const exports = {}, states = [], gates = new Map(), clients = new Map();
   class Workspace {
+    preparationStatus() {}
     jobs = new Map();
     constructor(user, id) { this.user = user; this.observationId = id; clients.set(id, this); }
     async initialize() {}
@@ -1885,6 +1887,7 @@ test('switching during a local download suppresses late inspection and cancellat
   const exports = {}, states = [], clients = new Map();
   let finish, started = 0, cancellations = 0;
   class Workspace {
+    preparationStatus() {}
     jobs = new Map();
     constructor(user, id) { this.user = user; this.observationId = id; clients.set(id, this); }
     async initialize() {}
@@ -2294,6 +2297,7 @@ test('taking over a frozen archive prefetch isolates the new copy before any loc
 test('the workspace hook replaces a relinquished controller before taking control back', async () => {
   const exports = {}, states = [], clients = [];
   class Workspace {
+    preparationStatus() {}
     jobs = new Map(); waitingForLock = false; controlTransferred = false; message = 'Ready';
     constructor(user, id) { this.user = user; this.observationId = id; clients.push(this); }
     async initialize() {}
@@ -2317,6 +2321,7 @@ test('Use this tab replaces an unresponsive waiting controller with isolated rec
   const exports = {}, states = [], clients = [];
   class Unavailable extends Error {}
   class Workspace {
+    preparationStatus() {}
     jobs = new Map(); waitingForLock = true; message = 'Waiting';
     constructor(user,id) {this.observationId=id;clients.push(this);}
     async initialize(options) {
@@ -2420,4 +2425,98 @@ test('taking control during optional preview work keeps the observation ready fo
   assert.deepEqual(owner.networkCalls.filter(call=>call.url.endsWith('/status')).map(call=>JSON.parse(call.init.body).state),['ready']);
   assert.equal(await owner.workspace.snapshots.get('job').text(),'review checkpoint');
   owner.workspace.dispose();waiting.workspace.dispose();
+});
+
+test('Local preparation reuses its warmed interpreter and inspection without adopting the account before selection', async () => {
+  const h = browserAdapter({holdPreparation:true});
+  Object.assign(h.job, {preparedOnly:true,registered:false,pendingInspection:true});
+  h.workspace.importOriginal = async () => h.job;
+  const rpc = h.workspace.rpc.bind(h.workspace);
+  h.workspace.rpc = (command, job, ...args) => command === 'review' ? Promise.resolve({revision:'rev'}) : rpc(command,job,...args);
+  const warmPreparation = h.workspace.prepareObservation(h.job.id, false);
+  assert.deepEqual(h.commands.map(item => item.command), ['warmup']);
+  await warmPreparation;
+  await h.workspace.prepareObservation(h.job.id, true);
+  assert.equal(h.workers.length,1,'Mount must retain the warmed interpreter');
+  assert.equal(h.job.state,'ready');
+  assert.equal(h.job.preparedOnly,true);
+  assert.equal(h.networkCalls.length,0,'Private preparation cannot adopt, register, or publish status');
+  assert.equal(h.commands.filter(item => item.command === 'inspect').length,1);
+  assert.ok(h.workers[0].preparationPending,'Optional frames may still be preparing when Local opens');
+  await h.workspace.syncStatus(h.job); await h.workspace.syncResults(h.job);
+  assert.equal(h.networkCalls.length,0);
+  await assert.rejects(h.workspace.run(h.job, {}), /Open this observation locally/);
+  h.workspace.startStaged(h.job);
+  await new Promise(setImmediate);
+  assert.equal(h.job.preparedOnly,false);
+  assert.ok(h.networkCalls.some(call => call.url === '/api/browser/jobs'));
+  assert.equal(h.commands.filter(item => item.command === 'inspect').length,1,'Selecting Local must reuse the inspected review');
+  h.workspace.dispose();
+});
+
+test('choosing Server stops private preparation without registering or transferring account ownership', async () => {
+  const native = {id:'job',state:'ready',sourceName:'MicroObservatory-test.zip'};
+  const h=browserAdapter({holdPreparation:true,networkOverride:async url => url === '/api/jobs/job' ? Response.json({job:native}) : undefined});
+  Object.assign(h.job,{preparedOnly:true,registered:false,pendingInspection:true});
+  h.workspace.importOriginal=async()=>h.job;
+  await h.workspace.prepareObservation(h.job.id,true);
+  const result=await h.workspace.returnToServer(h.job);
+  assert.deepEqual(result,native);
+  assert.equal(h.job.state,'ready');
+  assert.equal(h.job.preparedOnly,true);
+  assert.equal(h.workers[0].terminated,true);
+  assert.deepEqual(h.networkCalls.map(call=>call.url),['/api/jobs/job']);
+  h.workspace.dispose();
+});
+
+test('the science worker acknowledges warmup without mounting or dispatching Python work',async()=>{
+  const replies=[],context=vm.createContext({postMessage:reply=>replies.push(reply)});
+  const source=readFileSync(new URL('../services/browser_runner/worker.js',import.meta.url),'utf8');
+  vm.runInContext(source+'\nboot=Promise.resolve();initialized=true;',context);
+  context.onmessage({data:{id:7,command:'warmup',jobId:'11111111-1111-4111-8111-111111111111'}});
+  await new Promise(setImmediate);
+  assert.equal(replies.length,1); assert.equal(replies[0].id,7);assert.equal(replies[0].result,true);
+});
+
+test('prepared originals renew an expired adoption receipt with metadata and reject a changed account input',async()=>{
+  for(const changed of [false,true]) {
+    const h=browserAdapter({networkOverride:async url=>url.includes('/browser-source?') ? Response.json({cached:true},{headers:{
+      'x-browser-source-receipt':'renewed-receipt','x-browser-source-sha256':(changed?'b':'a').repeat(64),'x-observation-size':'14',
+    }}):undefined});
+    Object.assign(h.job,{registered:false,preparedAt:Date.now()-25*60*60_000,sourceSize:14,adoptReceipt:'expired-receipt'});
+    if(changed)await assert.rejects(h.workspace.register(h.job),/account input changed/);
+    else {
+      await h.workspace.register(h.job);
+      const adoption=h.networkCalls.find(call=>call.url==='/api/browser/jobs');
+      assert.equal(JSON.parse(adoption.init.body).adoptReceipt,'renewed-receipt');
+    }
+    assert.equal(h.networkCalls[0].url,'/api/jobs/job/browser-source?disk=true&metadata=true');
+    assert.equal(h.commands.length,0);
+    h.workspace.dispose();
+  }
+});
+
+test('private prepared jobs stay out of the visible account workspace until Local is selected',async()=>{
+  const states=[],exports={},clients=new Map();
+  class Workspace {
+    jobs=new Map();
+    constructor(user,id){this.user=user;this.observationId=id;clients.set(id,this);}
+    async initialize(){}
+    preparationStatus(id){return this.jobs.get(id)?.preparedOnly?'ready':undefined;}
+    async prepareObservation(id){this.jobs.set(id,{id,preparedOnly:true,state:'ready'});this.onChange();}
+    async importObservation(id){return this.jobs.get(id);}
+    startStaged(job){job.preparedOnly=false;}
+  }
+  const react={useState(initial){const index=states.length;states.push(initial);return[initial,value=>{states[index]=typeof value==='function'?value(states[index]):value;}];},
+    useRef:current=>({current}),useCallback:callback=>callback,useEffect(){}};
+  const source=ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx',import.meta.url),'utf8'),
+    {compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
+  vm.runInNewContext(source,{exports,require:name=>name==='react'?react:name==='./keep-running'?{useKeepRunningTasks(){}}:
+    name.includes('services/browser_runner/client')?{BrowserWorkspace:Workspace}:name==='@/lib/api-response'?{ApiResponseError,apiErrorMessage:error=>error.message}:{}});
+  const hook=exports.useBrowserWorkspace({id:'owner',observerCode:'TEST'});
+  await hook.prepare('job',true);
+  assert.equal(states[0].length,0);assert.equal(states[7].job,'ready');
+  await hook.open('job');
+  assert.equal(states[0].length,1);assert.equal(states[0][0].preparedOnly,false);
+  assert.equal(states[2],clients.get('job'));
 });
