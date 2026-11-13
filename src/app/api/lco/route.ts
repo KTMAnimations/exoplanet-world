@@ -19,18 +19,19 @@ export async function GET(request: Request) {
   try {
     const user = await requireUser();
     const search = lcoQuery(Object.fromEntries(new URL(request.url).searchParams));
+    const cached = new URL(request.url).searchParams.get("live") !== "1";
     if (new URL(request.url).searchParams.get("checks") !== "1") {
-      const [listing, bad] = await Promise.all([browseLco(search), badArchiveDatasets(user.id)]);
-      return NextResponse.json({ ...listing, historyPending: true, runs: listing.runs.map(run => {
+      const [listing, bad] = await Promise.all([browseLco(search, cached, !cached), badArchiveDatasets(user.id)]);
+      return NextResponse.json({ ...listing, cached, historyPending: true, runs: listing.runs.map(run => {
         const { science_files: _files, ...visible } = run;
         void _files;
         return { ...visible, badData: isBadArchiveDataset(run, bad) };
       }) }, { headers });
     }
-    const [listing, history, bad, submissions] = await Promise.all([browseLco(search), observationHistory(user.id), badArchiveDatasets(user.id),
+    const [listing, history, bad, submissions] = await Promise.all([browseLco(search, cached, !cached), observationHistory(user.id), badArchiveDatasets(user.id),
       aavsoObservations(user.observerCode).then(records => ({ records, error: null })).catch(() => ({ records: [], error: "Could not check your AAVSO submissions. Import will check again." }))]);
     const imports = await archiveImportHistory(user.id, history);
-    return NextResponse.json({ ...listing, runs: await Promise.all(listing.runs.map(async run => {
+    return NextResponse.json({ ...listing, cached, runs: await Promise.all(listing.runs.map(async run => {
       const { science_files: _files, ...visible } = run;
       void _files;
       return { ...visible, badData: isBadArchiveDataset(run, bad), history: archiveHistory(run, history).map(match => ({ ...match, submitted: false })),

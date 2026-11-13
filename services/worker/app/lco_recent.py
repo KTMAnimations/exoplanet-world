@@ -583,7 +583,7 @@ class RecentTargets:
                 self.thread = None
                 self.next_refresh = time.monotonic() + (FAILURE_COOLDOWN if self.error else REFRESH_SECONDS)
 
-    def listing(self, refresh=False, *, limit=None, view="datasets", status="all", search="", sort="newest", minimum_frames=5, ids=None):
+    def listing(self, refresh=False, *, limit=None, view="datasets", status="all", search="", sort="newest", minimum_frames=5, ids=None, cached_only=False):
         if (limit is not None and not 1 <= limit <= 50000 or view not in ("datasets", "hosts")
                 or status not in ("all", "confirmed", "candidate") or sort not in ("newest", "name")
                 or len(search) > 100 or minimum_frames < 5
@@ -596,7 +596,7 @@ class RecentTargets:
             data, hosts, _ = catalog()
             remaining = self._budget()
             pending = any(not item["checked"] and time.time() >= item.get("retry_after", 0) for item in self.sequences.values())
-            if self.thread is None and remaining and (refresh or pending or time.monotonic() >= self.next_refresh):
+            if not cached_only and self.thread is None and remaining and (refresh or pending or time.monotonic() >= self.next_refresh):
                 self.error = None
                 self.thread = Thread(target=self._update, name="lco-host-index", daemon=True)
                 self.thread.start()
@@ -653,6 +653,27 @@ class RecentTargets:
                     "catalog_updated_at": data["retrieved"], "request_budget_remaining": remaining,
                     "credential_configured": credentials_configured(), "request_budget_daily": daily_requests(),
                     "notice": self.error}
+
+    def search(self, **search):
+        """Search every saved dataset, including after a worker restart."""
+        clean = query(**search)
+        snapshot = self.listing(cached_only=True)
+        key = host_key(archive_host(clean["target"]) or clean["target"])
+        def names(run):
+            return {host_key(run[field]) for field in ("host", "target") if run.get(field)}
+        exact = [run for run in snapshot["runs"] if key in names(run)]
+        runs = exact or [run for run in snapshot["runs"] if any(key in name for name in names(run))]
+        runs = [run for run in runs if (not clean["start"] or run["night"] >= clean["start"])
+                and (not clean["end"] or run["night"] <= clean["end"])
+                and all(not clean.get(field) or run["query"].get(field) == clean[field]
+                        for field in ("request_id", "camera", "filter", "site", "telescope_id"))]
+        page = int(clean.get("page") or "0")
+        offset, size = page * 50, 50
+        more = len(runs) > offset + size
+        return {"runs": runs[offset:offset + size], "query": clean, "source_url": SOURCE,
+                "fetched_at": snapshot["fetched_at"], "cached": True, "truncated": more,
+                **({"next_query": {**clean, "page": str(page + 1)}} if more and page < 999 else {}),
+                **({"previous_query": {**clean, "page": str(page - 1)}} if page else {})}
 
     def close(self):
         self.stop.set()

@@ -30,7 +30,7 @@ export type ArchiveRun = {
 
 export type ArchiveListing = { runs: ArchiveRun[]; fetched_at: string | null; source_url: string; submissionCheckError?: string | null;
   available?: boolean; unavailable_reason?: string;
-  query?: import("./lco").LcoQuery; truncated?: boolean; historyPending?: boolean;
+  query?: import("./lco").LcoQuery; truncated?: boolean; historyPending?: boolean; cached?: boolean;
   next_query?: import("./lco").LcoQuery; previous_query?: import("./lco").LcoQuery };
 
 export type ObservationHistory = {

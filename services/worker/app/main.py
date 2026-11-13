@@ -1056,19 +1056,23 @@ def saved_nasa_catalog(_: Auth):
 
 @app.get("/lco")
 def browse_lco(_: Auth, target: str, start: str = "", end: str = "", request_id: str = "", camera: str = "",
-               filter: str = "", site: str = "", telescope_id: str = "", page: str = "", grouping: str = ""):
+               filter: str = "", site: str = "", telescope_id: str = "", page: str = "", grouping: str = "", cached: bool = False, refresh: bool = False):
     try:
-        return lco.listing(target, start, end, request_id, camera=camera, filter=filter, site=site, telescope_id=telescope_id, page=page, grouping=grouping)
+        if cached:
+            search = dict(target=target, start=start, end=end, request_id=request_id, camera=camera,
+                          filter=filter, site=site, telescope_id=telescope_id, page=page, grouping=grouping)
+            return lco.cached_listing(**search) or recent_targets.search(**search)
+        return lco.listing(target, start, end, request_id, camera=camera, filter=filter, site=site, telescope_id=telescope_id, page=page, grouping=grouping, refresh=refresh)
     except ValueError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.get("/lco/recent")
 def browse_recent_lco(_: Auth, refresh: bool = False, limit: int | None = None, view: str = "datasets",
-                      status: str = "all", search: str = "", sort: str = "newest", minimum_frames: int = 5, ids: str | None = None):
+                      status: str = "all", search: str = "", sort: str = "newest", minimum_frames: int = 5, ids: str | None = None, cached_only: bool = False):
     try:
         return recent_targets.listing(refresh=refresh, limit=limit, view=view, status=status, search=search,
-                                      sort=sort, minimum_frames=minimum_frames, ids=ids.split(",") if ids is not None else None)
+                                      sort=sort, minimum_frames=minimum_frames, ids=ids.split(",") if ids is not None else None, cached_only=cached_only)
     except ValueError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

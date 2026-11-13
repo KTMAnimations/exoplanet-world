@@ -450,7 +450,7 @@ test('LCO full-sequence loading preserves search dates, other nights and paginat
       const i = cursor++;
       if (!(i in states)) states[i] = i === 0 ? { runs: [partial, other], query, next_query: nextQuery } : initial;
       return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }];
-    }, useEffect() {}, useMemo: fn => fn(), useRef: initial => initial === false ? busy : listingRequest },
+    }, useEffect() {}, useMemo: fn => fn(), useRef: initial => initial === false ? busy : initial === null ? listingRequest : {current:initial} },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
     '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
     '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': {},
@@ -505,7 +505,7 @@ test('LCO opens a selectable recent-host list and choosing a host browses its ob
       const i = cursor++;
       if (!(i in states)) states[i] = initial;
       return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }];
-    }, useEffect() {}, useMemo: fn => fn(), useRef: initial => initial === false ? busy : listingRequest },
+    }, useEffect() {}, useMemo: fn => fn(), useRef: initial => initial === false ? busy : initial === null ? listingRequest : {current:initial} },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
     '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
     '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': {},

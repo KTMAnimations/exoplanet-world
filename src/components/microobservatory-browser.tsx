@@ -18,8 +18,8 @@ function timeRange(run: ArchiveRun) {
   return `${format(run.start)}–${format(run.end)} UT`;
 }
 
-async function fetchListing(signal?: AbortSignal, search?: LcoQuery, checks = false) {
-  const response = await fetch(search ? `/api/lco?${new URLSearchParams({ ...search, ...(!search.request_id ? { grouping: "night" } : {}), ...(checks ? { checks: "1" } : {}) })}` : "/api/microobservatory", { signal, cache: "no-store" });
+async function fetchListing(signal?: AbortSignal, search?: LcoQuery, checks = false, live = false) {
+  const response = await fetch(search ? `/api/lco?${new URLSearchParams({ ...search, ...(!search.request_id ? { grouping: "night" } : {}), ...(checks ? { checks: "1" } : {}), ...(live ? {live:"1"} : {}) })}` : "/api/microobservatory", { signal, cache: "no-store" });
   return readApiResponse<ArchiveListing>(response, "Could not load the archive");
 }
 
@@ -45,23 +45,29 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
   const [confirmation, setConfirmation] = useState<{run:ArchiveRun;matches:AavsoObservation[];checkError?:string|null}|null>(null);
   const busy = useRef(false);
   const listingRequest = useRef<AbortController | null>(null);
+  const listingLoadedAt = useRef(0);
   useEffect(() => () => listingRequest.current?.abort(), []);
-  const reload = () => {
+  const reload = (live = false) => {
     if (loading || busy.current || isLco && !search.trim()) return;
+    const previous = listing?.query;
+    if (isLco && !live && listing?.cached && previous && Date.now() - listingLoadedAt.current < 300_000
+      && previous.target.toLowerCase() === search.trim().toLowerCase() && previous.start === start && previous.end === end
+      && !["request_id","camera","filter","site","telescope_id"].some(key => previous[key as keyof LcoQuery])
+      && (!previous.page || previous.page === "0")) { setError(""); setNight(""); setCount(6); return; }
     setLoading(true);
     setError("");
     if (isLco) { setNight(""); setCount(6); }
     const controller = new AbortController();
     listingRequest.current = controller;
-    void fetchListing(controller.signal, isLco ? { target: search.trim(), start, end, page: "0" } : undefined)
-      .then(payload => { if (!controller.signal.aborted) setListing(payload); })
+    void fetchListing(controller.signal, isLco ? { target: search.trim(), start, end, page: "0" } : undefined, false, live)
+      .then(payload => { if (!controller.signal.aborted) { listingLoadedAt.current = Date.now(); setListing(payload); } })
       .catch(error => { if (!controller.signal.aborted) setError(apiErrorMessage(error, "Could not load the archive")); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
   };
   useEffect(() => {
     if (isLco) return;
     const controller = new AbortController();
-    void fetchListing(controller.signal).then(payload => { if (!controller.signal.aborted) setListing(payload); })
+    void fetchListing(controller.signal).then(payload => { if (!controller.signal.aborted) { listingLoadedAt.current = Date.now(); setListing(payload); } })
       .catch(error => { if (!controller.signal.aborted) setError(apiErrorMessage(error, "Could not load the archive")); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -88,15 +94,15 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
   const transitNotes = useArchiveTransitTiming(matches.slice(0, count));
   const updateFlag = (runId: string, bad: boolean) => setListing(current => current && ({ ...current,
     runs: current.runs.map(run => run.id === runId ? { ...run, badData: bad } : run) }));
-  const changePage = async (query: LcoQuery) => {
+  const changePage = async (query: LcoQuery, live = false) => {
     if (busy.current || loading) return;
     busy.current = true; setLoading(true); setError("");
     const controller = new AbortController();
     listingRequest.current = controller;
     try {
-      const next = await fetchListing(controller.signal, query);
+      const next = await fetchListing(controller.signal, query, false, live);
       if (controller.signal.aborted) return;
-      setListing(next); setNight(""); setCount(6);
+      listingLoadedAt.current = Date.now(); setListing(next); setNight(""); setCount(6);
     }
     catch (error) { if (!controller.signal.aborted) setError(apiErrorMessage(error, "Could not load the archive page")); }
     finally { if (!controller.signal.aborted) { busy.current = false; setLoading(false); } }
@@ -124,7 +130,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     const controller = new AbortController();
     listingRequest.current = controller;
     try {
-      const next = await fetchListing(controller.signal, run.refine_query, true);
+      const next = await fetchListing(controller.signal, run.refine_query, true, true);
       if (controller.signal.aborted) return;
       const replacements = next.runs.filter(item => item.night === run.night && item.target === run.target
         && item.telescope === run.telescope && item.camera === run.camera && item.filter === run.filter
@@ -172,7 +178,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     <div className="archive-unavailable-actions">
       {onChooseLco && <button type="button" className="secondary-button" onClick={onChooseLco}>Browse LCO data</button>}
       <Link className="secondary-button" href="/observations/new">Use a ZIP or report</Link>
-      <button type="button" className="text-button" disabled={loading} onClick={reload}>{loading ? "Checking…" : "Check again"}</button>
+      <button type="button" className="text-button" disabled={loading} onClick={() => reload()}>{loading ? "Checking…" : "Check again"}</button>
     </div>
     {error && <p className="archive-browser__error" role="alert">{error}</p>}
     <footer className="archive-browser__foot"><a href="https://waps.cfa.harvard.edu/microobservatory/" target="_blank" rel="noreferrer">Check MicroObservatory status <ArrowUpRight size={12} /></a></footer>
@@ -182,10 +188,11 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     <form className="archive-browser__filters" onSubmit={event => { event.preventDefault(); if (isLco) reload(); }}>
       <label className="archive-search"><Search size={16} /><span className="sr-only">{isLco ? "Planet or host star" : "Search target or telescope"}</span><input type="search" required={isLco} maxLength={isLco ? 80 : undefined} value={search} placeholder={isLco ? "Planet or host star, e.g. HAT-P-32" : "Search target or telescope"} onChange={event => { setSearch(event.target.value); setCount(6); if (isLco && !event.target.value.trim()) showRecentTargets(false); }} /></label>
       {(!isLco || nights.length > 1) && <label><span className="sr-only">Observing night</span><select aria-label="Observing night" value={night} onChange={event => { setNight(event.target.value); setCount(6); }}><option value="">{isLco ? "All observing nights" : "All recent nights"}</option>{nights.map(night => <option key={night} value={night}>{night}</option>)}</select></label>}
-      {isLco ? <button type="submit" className="secondary-button archive-find" disabled={loading || importing !== null || flagging !== null || !search.trim()}>{loading ? <LoaderCircle className="spin" /> : <Search />}Find data</button> : <button type="button" className="archive-refresh" title="Reload archive listing" aria-label="Reload archive listing" disabled={loading || importing !== null || flagging !== null} onClick={reload}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button>}
+      {isLco ? <button type="submit" className="secondary-button archive-find" disabled={loading || importing !== null || flagging !== null || !search.trim()}>{loading ? <LoaderCircle className="spin" /> : <Search />}Find data</button> : <button type="button" className="archive-refresh" title="Reload archive listing" aria-label="Reload archive listing" disabled={loading || importing !== null || flagging !== null} onClick={() => reload()}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button>}
       {isLco && <div className="archive-lco-dates"><label>From night<input type="date" aria-label="LCO first observing night" value={start} min="2000-01-01" max={end || "2100-12-31"} onChange={event => setStart(event.target.value)} /></label><label>To night<input type="date" aria-label="LCO last observing night" value={end} min={start || "2000-01-01"} max="2100-12-31" onChange={event => setEnd(event.target.value)} /></label></div>}
     </form>
-    {error && <div className="archive-browser__error" role="alert"><p>{error}</p><button className="text-button" disabled={loading || importing !== null || flagging !== null} onClick={reload}>Reload archive</button></div>}
+    {error && <div className="archive-browser__error" role="alert"><p>{error}</p><button className="text-button" disabled={loading || importing !== null || flagging !== null} onClick={() => reload()}>Reload archive</button></div>}
+    {isLco && listing?.cached && <div className="archive-browser__caption"><span>Cached results</span><button type="button" className="text-button" disabled={loading || importing !== null || flagging !== null} onClick={() => reload(true)}>Search LCO archive</button></div>}
     {listing?.submissionCheckError && <p className="archive-browser__error" role="status">{listing.submissionCheckError}</p>}
     {listing?.truncated && <p className="archive-browser__error" role="status">More observations match this search.</p>}
     {loading && !listing ? <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading recent observations…</p></div> : listing && <>
@@ -200,10 +207,10 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
           <button className="archive-run__flag" aria-label={`${run.badData ? "Undo bad-data flag for" : "Mark as bad data:"} ${run.target}, night ${run.night}`} aria-pressed={Boolean(run.badData)} title={run.badData ? "Undo your flag for this dataset" : "Flag only this observing dataset for your account"} disabled={loading || importing !== null || flagging !== null} onClick={() => void flagRun(run)}>{flagging === run.id ? <LoaderCircle className="spin" /> : <Flag fill={run.badData ? "currentColor" : "none"} />}</button>
         </div>
       </li>)}</ul>
-      {!matches.length && <p className="archive-browser__empty">{listing.runs.length ? "No observations match these filters." : isLco ? "No public sequences found. Try another planet name or date range." : "No recent observations are available. Try again later or request data from NASA."}</p>}
+      {!matches.length && <p className="archive-browser__empty">{listing.runs.length ? "No observations match these filters." : isLco ? listing.cached ? "No cached observations match. Search the LCO archive for more data." : "No public sequences found. Try another planet name or date range." : "No recent observations are available. Try again later or request data from NASA."}</p>}
       {matches.length > count && <button className="text-button archive-more" onClick={() => setCount(count + 12)}>Show more observations</button>}
-      {listing.previous_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.previous_query!)}>Newer observations</button>}
-      {listing.next_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.next_query!)}>{loading ? "Loading…" : "Older observations"}</button>}
+      {listing.previous_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.previous_query!, listing.cached === false)}>Newer observations</button>}
+      {listing.next_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.next_query!, listing.cached === false)}>{loading ? "Loading…" : "Older observations"}</button>}
     </>}
     {isLco && !listing && <LcoRecentTargets active={active} onChoose={chooseRecentTarget} onImport={run => void importRun(run)}
       onFlag={flagRun} importing={importing} flagging={flagging}

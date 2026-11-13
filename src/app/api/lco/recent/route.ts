@@ -20,8 +20,9 @@ export async function GET(request: Request) {
       throw new Response("Choose up to 48 LCO datasets to check.", { status: 422 });
     }
     const [listing, bad] = await Promise.all([
-      browseRecentLco(params.get("refresh") === "true", checks ? { ids: ids.join(",") } :
-        Object.fromEntries(["limit", "view", "status", "search", "sort", "minimum_frames"].flatMap(key => params.has(key) ? [[key, params.get(key)!]] : []))), badArchiveDatasets(user.id),
+      browseRecentLco(params.get("refresh") === "true", {...(checks ? { ids: ids.join(",") } :
+        Object.fromEntries(["limit", "view", "status", "search", "sort", "minimum_frames"].flatMap(key => params.has(key) ? [[key, params.get(key)!]] : []))),
+        ...(params.get("refresh") !== "true" && (checks || params.get("cached") === "true") ? {cached_only:"true"} : {})}), badArchiveDatasets(user.id),
     ]);
     if (checks) {
       // Datasets the index dropped since the page loaded are left out, not a failed batch:

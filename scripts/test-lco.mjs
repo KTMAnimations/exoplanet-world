@@ -24,7 +24,7 @@ function routes({ signedIn = true, origin = true, active = false, bad = false, r
     "@/lib/planet-identity": { planetIdentities: async () => [] },
     "@/lib/jobs": { serializeJob: job => job },
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "active" }] : [] : [{ id: "new-job" }] }; } },
-    "@/lib/worker": { browseRecentLco: async (refresh, filters) => { calls.push({ recent: true, refresh, filters }); return { targets: [], runs, fetched_at: "2026-10-21" }; }, browseLco: async query => { calls.push({ search: query }); return { runs, query, truncated, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
+    "@/lib/worker": { browseRecentLco: async (refresh, filters) => { calls.push({ recent: true, refresh, filters }); return { targets: [], runs, fetched_at: "2026-10-21" }; }, browseLco: async (query, cached = false, refresh = false) => { calls.push({ search: query, cached, refresh }); return { runs, query, truncated, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerError) throw new Response("LCO unavailable", { status: 502 }); } },
     "@/lib/observation-history": { observationHistory: async owner => { calls.push({ historyOwner: owner }); return history; },
       archiveImportHistory: async owner => { calls.push({ historyOwner: owner }); const result=new Map(); for(const item of history.filter(item=>item.dataset)) { const datasetKey=archiveDatasetKey(item.dataset); for(const key of archiveDatasetFlagKeys(item.dataset)) result.set(key,[...result.get(key)??[],{id:item.id,submitted:false,overlap:0,sameFrames:false,datasetKey,receiptId:item.submitted?item.receiptId:undefined}]); } return result; } },
@@ -46,7 +46,7 @@ function routes({ signedIn = true, origin = true, active = false, bad = false, r
   mocks["@/lib/archive-submission-matches"] = load("../src/lib/archive-submission-matches.ts");
   const route = load("../src/app/api/lco/route.ts"), flags = load("../src/app/api/lco/flags/route.ts"), recent = load("../src/app/api/lco/recent/route.ts");
   return { calls, recent: (refresh = false, ids, filters = {}) => recent.GET(new Request("https://example.test/api/lco/recent?" + new URLSearchParams({ ...filters, ...(refresh ? { refresh: "true" } : {}), ...(ids ? { checks: "1", ids: ids.join(",") } : {}) }))),
-    get: (query = search, checks = true) => route.GET(new Request(`https://example.test/api/lco?${new URLSearchParams({ ...query, ...(checks ? { checks: "1" } : {}) })}`)),
+    get: (query = search, checks = true, live = false) => route.GET(new Request(`https://example.test/api/lco?${new URLSearchParams({ ...query, ...(checks ? { checks: "1" } : {}), ...(live ? {live:"1"} : {}) })}`)),
     post: (body = { runId: run.id, query: search }) => route.POST(new Request("https://example.test/api/lco", { method: "POST", body: JSON.stringify(body) })),
     flag: body => flags.PUT(new Request("https://example.test/api/lco/flags", { method: "PUT", body: JSON.stringify(body) })) };
 }
@@ -509,5 +509,50 @@ test('editing the LCO target preserves dates and sends them with the next search
  await r.recent(false, undefined, {limit:'12',status:'confirmed',search:'WASP',sort:'name',minimum_frames:'100',view:'datasets',owner:'other'});
  assert.deepEqual({...r.calls.find(c=>c.recent).filters},{limit:'12',view:'datasets',status:'confirmed',search:'WASP',sort:'name',minimum_frames:'100'});
  const checks=routes();await checks.recent(false,[run.id]);
- assert.deepEqual({...checks.calls.find(c=>c.recent).filters},{ids:run.id});
+ assert.deepEqual({...checks.calls.find(c=>c.recent).filters},{ids:run.id,cached_only:'true'});
  });
+
+test('LCO searches and history checks read cached results unless live search is explicitly requested',async()=>{
+  for(const checks of [false,true]){
+    const cached=routes();const result=await cached.get(search,checks);
+    assert.equal(result.status,200);assert.equal(result.body.cached,true);
+    assert.equal(cached.calls.find(call=>call.search).cached,true);
+    const live=routes();const fresh=await live.get(search,checks,true);
+    assert.equal(fresh.status,200);assert.equal(fresh.body.cached,false);
+    assert.equal(live.calls.find(call=>call.search).cached,false);
+    assert.equal(live.calls.find(call=>call.search).refresh,true);
+  }
+  const importRequest=routes();await importRequest.post();
+  assert.equal(importRequest.calls.find(call=>call.search).cached,false,'Import must still validate the selected sequence');
+  const filter=routes();await filter.recent(false,undefined,{search:'WASP',cached:'true'});
+  assert.equal(filter.calls.find(call=>call.recent).filters.cached_only,'true');
+});
+
+test('repeating a cached LCO search reuses the screen and only its explicit archive action requests live data',async()=>{
+  const states=[],refs=[],requests=[],exports={};let cursor=0,refCursor=0;
+  const jsx=(type,props)=>({type,props});
+  const mocks={react:{
+    useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
+    useRef(initial){return refs[refCursor++]??(refs[refCursor-1]={current:initial});},useEffect(){},useMemo:fn=>fn(),
+  },'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{},
+    '@/lib/api-response':{readApiResponse:async response=>response.json(),apiErrorMessage:error=>error.message},
+    '@/components/archive-transit-timing':{useArchiveTransitTiming:()=>({})},'@/components/archive-import-confirmation':{},'@/components/lco-recent-targets':{},'@/components/candidate-investigation-link':{}};
+  const source=ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx',import.meta.url),'utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022},
+  }).outputText;
+  vm.runInNewContext(source,{exports,require:name=>mocks[name],AbortController,URLSearchParams,fetch:async url=>{
+    const params=new URL(url,'https://example.test').searchParams;requests.push(params);
+    return Response.json({runs:[],query:{target:params.get('target'),start:params.get('start')??'',end:params.get('end')??'',page:'0'},cached:params.get('live')!=='1'});
+  }});
+  const nodes=tree=>Array.isArray(tree)?tree.flatMap(nodes):tree&&typeof tree==='object'?[tree,...nodes(tree.props?.children)]:[];
+  const render=()=>{cursor=refCursor=0;return nodes(exports.MicroObservatoryBrowser({provider:'lco',onImported(){}}));};
+  render().find(node=>node.props.type==='search').props.onChange({target:{value:'HAT-P-32'}});
+  const submit=async()=>{render().find(node=>node.type==='form').props.onSubmit({preventDefault(){}});await new Promise(setImmediate);};
+  await submit();assert.equal(requests.length,1);assert.equal(requests[0].has('live'),false);
+  await submit();assert.equal(requests.length,1,'The displayed cached query needs no duplicate request');
+  render().find(node=>node.props['aria-label']==='LCO first observing night').props.onChange({target:{value:'2020-11-13'}});
+  await submit();assert.equal(requests.length,2);assert.equal(requests[1].has('live'),false);
+  render().find(node=>node.type==='button'&&node.props.children==='Search LCO archive').props.onClick();await new Promise(setImmediate);
+  assert.equal(requests.length,3);assert.equal(requests[2].get('live'),'1');
+  assert.equal(render().some(node=>node.type==='button'&&node.props.children==='Search LCO archive'),false);
+});

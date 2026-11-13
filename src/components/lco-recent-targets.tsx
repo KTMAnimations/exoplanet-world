@@ -31,6 +31,7 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
   const checking = useRef(new Set<string>());
   const generation = useRef(0);
   const refreshedAttempt = useRef(0);
+  const loaded = useRef(false);
   const frameThreshold = Math.max(5, Math.ceil(Number(minimumFrames) || 5));
   const requestQuery = new URLSearchParams({ limit: String(count), view, status, search: filter,
     sort, minimum_frames: String(frameThreshold) }).toString();
@@ -38,19 +39,21 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
     if (!active) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    async function load(force = false) {
+    async function load(force = false, maintenance = false) {
       try {
-        const response = await fetch(`/api/lco/recent?${requestQuery}${force ? "&refresh=true" : ""}`, { signal: controller.signal, cache: "no-store" });
+        const cached = !force && !maintenance && (loaded.current || !!filter.trim());
+        loaded.current = true;
+        const response = await fetch(`/api/lco/recent?${requestQuery}${force ? "&refresh=true" : cached ? "&cached=true" : ""}`, { signal: controller.signal, cache: "no-store" });
         const payload = await readApiResponse<LcoRecentListing>(response, "Could not load LCO hosts");
         if (controller.signal.aborted) return;
         setListing(payload);
         setHistoryFailure(null);  // a failed history check is tried again with each new index
         setError("");
-        timer = setTimeout(() => void load(), payload.refreshing ? 5000 : 300000);
+        timer = setTimeout(() => void load(false, true), payload.refreshing ? 5000 : 300000);
       } catch (error) {
         if (!controller.signal.aborted) {
           setError(apiErrorMessage(error, "Could not load LCO hosts"));
-          timer = setTimeout(() => void load(), 300000);
+          timer = setTimeout(() => void load(false, true), 300000);
         }
       } finally {
         if (!controller.signal.aborted) setLoading(false);

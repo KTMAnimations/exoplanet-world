@@ -187,14 +187,24 @@ class Archive:
         self.lock = Lock()
         self.cache = OrderedDict()
 
+    def cached_listing(self, **search):
+        """Read the last search result without refreshing it or its aliases."""
+        key = json.dumps(query(**search), sort_keys=True)
+        with self.lock:
+            cached = self.cache.get(key)
+            if cached:
+                self.cache.move_to_end(key)
+                return self.visible(cached[1])
+        return None
+
     def listing(self, target: str, start: str = "", end: str = "", request_id: str = "", *, camera: str = "",
-                filter: str = "", site: str = "", telescope_id: str = "", page: str = "", grouping: str = "", resolve_aliases: bool = True) -> dict:
+                filter: str = "", site: str = "", telescope_id: str = "", page: str = "", grouping: str = "", resolve_aliases: bool = True, refresh: bool = False) -> dict:
         scope = {"camera": camera, "filter": filter, "site": site, "telescope_id": telescope_id}
         search = query(target, start, end, request_id, **scope, page=page, grouping=grouping)
         key = json.dumps(search, sort_keys=True)
         with self.lock:
             cached = self.cache.get(key)
-            if cached and time.monotonic() - cached[0] < 300:
+            if not refresh and cached and time.monotonic() - cached[0] < 300:
                 self.cache.move_to_end(key)
                 return self.visible(cached[1])
         # Browser page offsets stay fixed; full-sequence checks can use the
@@ -261,7 +271,7 @@ class Archive:
                     alternate = query(alternative, start, end, request_id, **scope, page=page, grouping=grouping)
                 except ValueError:
                     continue
-                self.listing(**alternate, resolve_aliases=False)
+                self.listing(**alternate, resolve_aliases=False, refresh=refresh)
                 with self.lock:
                     cached = self.cache.get(json.dumps(alternate, sort_keys=True))
                     raw_runs = cached[1]["runs"] if cached else []
