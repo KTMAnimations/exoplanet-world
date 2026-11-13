@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Iterator
 from .models import Artifact, JobState, QualityMetrics, ReductionStatus
-from .runner import prior_limits, quality_from_output
+from .runner import quality_from_output
 from .exotic_fit_progress import read_progress
 
 
@@ -247,16 +247,9 @@ class JobStore:
                         """,
                         (progress, message, job_id, JobState.RUNNING.value),
                     )
-        stored = json.loads(row["quality"]) if row["quality"] else None
-        quality = QualityMetrics(**stored) if stored else None
-        if row["state"] == JobState.SUCCEEDED.value and (quality is None or "prior_limits" not in stored):
-            # Results saved before prior limits were recorded gain them once, from their output.
-            output = self.path.parent / row["job_id"] / "output"
-            quality = (quality.model_copy(update={"prior_limits": prior_limits(output)}) if quality
-                       else quality_from_output(output))
-            with self.lock, self._connect() as connection:
-                connection.execute("UPDATE jobs SET quality = ? WHERE job_id = ? AND state = ? AND quality IS ?",
-                                   (quality.model_dump_json(), job_id, JobState.SUCCEEDED.value, row["quality"]))
+        quality = QualityMetrics(**json.loads(row["quality"])) if row["quality"] else None
+        if quality is None and row["state"] == JobState.SUCCEEDED.value:
+            quality = quality_from_output(self.path.parent / row["job_id"] / "output")
         return ReductionStatus(
             job_id=row["job_id"],
             state=JobState(row["state"]),

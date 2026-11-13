@@ -223,27 +223,3 @@ class JobStoreProgressTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class JobStoreQualityBackfillTests(unittest.TestCase):
-    def test_a_saved_result_gains_prior_limits_once_and_keeps_its_other_quality(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
-            store = JobStore()
-            saved = {"radius_ratio": 0.0984, "radius_ratio_uncertainty": 0.0076, "comparison_star": "#3"}
-            with store._connect() as connection:
-                connection.execute("INSERT INTO jobs(job_id,state,progress,message,quality) VALUES ('fit','succeeded',100,'EXOTIC completed',?)",
-                                   (json.dumps(saved),))
-            output = Path(directory) / "fit" / "output"
-            output.mkdir(parents=True)
-            results = {"Tc": {"value": "2461155.984", "uncertainty": "0.038"}, "Rp/R*": {"value": "0.0984", "uncertainty": "0.0076"}}
-            priors = {"Rp/R*": {"value": "0.0808", "uncertainty": "0.0011"}}
-            (output / "AAVSO_fit.txt").write_text(f"#PRIORS-XC={json.dumps(priors)}\n#RESULTS-XC={json.dumps(results)}\n")
-            quality = store.get("fit").quality
-            self.assertEqual(quality.comparison_star, "#3")
-            self.assertEqual([item.parameter for item in quality.prior_limits], ["rprs"])
-            with store._connect() as connection:
-                stored = json.loads(connection.execute("SELECT quality FROM jobs WHERE job_id = 'fit'").fetchone()[0])
-            [limit] = stored["prior_limits"]
-            self.assertEqual(limit["parameter"], "rprs")
-            self.assertAlmostEqual(limit["limit"], 0.101)
-            self.assertEqual(stored["radius_ratio"], 0.0984)

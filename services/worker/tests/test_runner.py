@@ -358,51 +358,6 @@ class TransitOutsideQualityTests(unittest.TestCase):
             self.assertFalse(quality_from_output(output).transit_outside_frames)
 
 
-class PriorLimitTests(unittest.TestCase):
-    @staticmethod
-    def report(output: Path, priors: dict, results: dict) -> None:
-        # EXOTIC writes these records as JSON with string values, rounded to their uncertainties.
-        def record(values):
-            return json.dumps({name: {"value": str(value), "uncertainty": None if spread is None else str(spread)}
-                               for name, (value, spread) in values.items()})
-        (output / "AAVSO_target.txt").write_text("#TYPE=EXOPLANET\n"
-                                                 f"#PRIORS-XC={record(priors)}\n#RESULTS-XC={record(results)}\n"
-                                                 "# EXOTIC is developed by Exoplanet Watch\n2461155.89,0.998,0.005,1.2\n")
-
-    def test_values_cut_off_by_exotic_bounds_are_recorded_with_the_bound(self):
-        from app.runner import prior_limits
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            output = root / "output"
-            output.mkdir()
-            (root / "inits.json").write_text(json.dumps({"planetary_parameters": {}}))
-            (root / "eaConf.json").write_text(json.dumps([{
-                "pl_orbper": 50.0, "pl_orbpererr1": 0.0001, "pl_orbpererr2": -0.0001,
-                "pl_tranmid": 2461000.0, "pl_tranmiderr1": 0.001, "pl_tranmiderr2": -0.001,
-                "pl_ratdor": 60.0, "pl_orbincl": 84.0, "pl_ratror": 0.0812}]))
-            self.assertEqual(quality_from_output(output).prior_limits, [])
-            # Shaped like TOI-4600 b's egress-only fit: Rp/Rs within 1 sigma of 1.25 x the prior.
-            priors = {"Rp/R*": (0.0808, 0.0011), "inc": (89.2, 0.3)}
-            self.report(output, priors, {"Tc": (2461150.0, 0.038), "Rp/R*": (0.0984, 0.0076), "inc": (89.55, 0.14)})
-            [limit] = quality_from_output(output).prior_limits
-            self.assertEqual(limit.parameter, "rprs")
-            self.assertAlmostEqual(limit.limit, 0.101)
-            # 90 degrees is geometry, not a prior bound; a well-measured Rp/Rs stays clear of its cap.
-            self.report(output, priors, {"Tc": (2461150.0, 0.0012), "Rp/R*": (0.081, 0.002), "inc": (89.99, 0.05)})
-            self.assertEqual(prior_limits(output), [])
-            # Mid-transit time: 35 sigma around the propagated ephemeris (epoch 3: 2461150 +- 0.0455).
-            self.report(output, priors, {"Tc": (2461150.04, 0.01), "Rp/R*": (0.081, 0.002), "inc": (89.5, 0.1)})
-            [limit] = prior_limits(output)
-            self.assertEqual(limit.parameter, "tmid")
-            self.assertAlmostEqual(limit.limit, 2461150.0455, places=6)
-            # Below 90 degrees, prior + 5 is a bound; without a reported uncertainty the
-            # rounded report prior is not used, and the saved selection is.
-            self.report(output, {"Rp/R*": (0.1, None), "inc": (84.0, None)},
-                        {"Tc": (2461150.0, 0.0012), "Rp/R*": (0.0, 0.0105), "inc": (88.95, 0.1)})
-            limits = [(item.parameter, round(item.limit, 4)) for item in prior_limits(output)]
-            self.assertEqual(limits, [("rprs", 0.0), ("inc", 89.0)])
-
-
 class PartialTransitTests(unittest.TestCase):
     def test_frames_holding_part_of_the_predicted_transit_are_not_called_a_miss(self):
         import json

@@ -54,7 +54,7 @@ import {
 import { ChangeEvent, DragEvent, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { fitSnr } from "@/lib/fit-snr";
 import { matchesGallerySearch, observerAttribution, publicGraphs, type PublicContribution } from "@/lib/gallery";
-import { jobStatusLabel, type Artifact, type JobRecord, type PriorLimit } from "@/lib/jobs";
+import { jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { reductionFailure } from "@/lib/reduction-failure";
 import { BrandLogo } from "@/components/brand-logo";
@@ -70,24 +70,6 @@ import { ReportRefit } from "@/components/report-refit";
 import { GalleryPlots } from "@/components/gallery-plots";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
-
-const priorLimitNames: Record<PriorLimit["parameter"], string> = { rprs: "Rp/Rs", tmid: "mid-transit time", inc: "inclination" };
-
-function priorLimitText({ parameter, limit }: PriorLimit) {
-  const value = parameter === "tmid" ? `BJD ${limit.toFixed(3)}` : parameter === "inc" ? `${limit.toFixed(1)}°` : limit === 0 ? "0" : limit.toFixed(3);
-  return `${priorLimitNames[parameter]} (${value})`;
-}
-
-// EXOTIC's final fit bounds Rp/Rs, mid-transit time and inclination. A value
-// within its uncertainty of a bound is cut off there rather than by the data.
-function priorLimitNote(limits: PriorLimit[] | null | undefined) {
-  if (!limits?.length) return null;
-  const items = limits.map(priorLimitText);
-  const list = items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items[0];
-  return items.length > 1
-    ? `The fit reached EXOTIC's limits for ${list}, so those values and their uncertainties come partly from the limits, not the data. Check the corner plot before submitting.`
-    : `The fit reached EXOTIC's limit for ${list}, so that value and its uncertainty come partly from the limit, not the data. Check the corner plot before submitting.`;
-}
 
 type View = "observations" | "workbench" | "gallery" | "settings" | "discover" | "asteroids" | "moons";
 // Route pages consume their screen from the persistent layout so account,
@@ -1237,7 +1219,7 @@ function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClear
       <div className="result-graph">{graphUrl ? <ResultPlot key={graphUrl} url={graphUrl} label="Light curve" target={job.target ?? "observation"} /> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}</div>
       {corner && <div className="result-graph"><ResultPlot key={corner} url={corner} label="Corner plot" target={job.target ?? "observation"} /></div>}
     </div>
-    <div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><dl><div><dt>SNR</dt><dd>{fitSnr(quality)?.toFixed(1) ?? "—"}</dd></div>{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar.match(/^#\d+/)?.[0] ?? quality.comparisonStar}</dd></div>}<div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{quality?.transitOutsideFrames && <p className="submission-state submission-state--warning" role="status">EXOTIC predicted no transit midpoint in these frames, so this light curve may not show a transit. Check it before submitting.</p>}{priorLimitNote(quality?.priorLimits) && <p className="submission-state submission-state--warning" role="status">{priorLimitNote(quality?.priorLimits)}</p>}{submission && <a className="secondary-button result-download" href={resultUrl(submission)}><Download /> Download package</a>}{connected && !submitted && !inProgress && !needsReview && <p className="result-sharing-note">Submitting shares this observation under the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</p>}{aavso && <p className={submissionFailed ? "submission-state submission-state--error" : needsReview ? "submission-state submission-state--warning" : "submission-state"} role={submissionFailed ? "alert" : undefined}>{aavso.message}</p>}{job.execution?.kind !== "local" && job.sourceName.startsWith("LCO-") && !submitted && !inProgress && !needsReview && <LcoFilterRefit jobId={job.id} previousError={job.error} />}{needsReview ? <><button className="primary-button result-submit" disabled={checkingSubmission} onClick={onCheckSubmission}>{checkingSubmission ? <LoaderCircle className="spin" /> : <RefreshCw />} Check AAVSO</button><a className="text-button submission-record" href={searchUrl} target="_blank" rel="noreferrer">Open AAVSO search <ArrowUpRight /></a><button className="text-button submission-record" onClick={onClearSubmission}>No record found. Retry</button></> : <button className="primary-button result-submit" disabled={submitted || checkingSubmission && !inProgress} onClick={inProgress || connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}{(submissionFailed || needsReview) && <SupportLink jobId={job.id} stage="submission" />}<button className="text-button" onClick={onReset}>Start another reduction</button></div>
+    <div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><dl><div><dt>SNR</dt><dd>{fitSnr(quality)?.toFixed(1) ?? "—"}</dd></div>{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar.match(/^#\d+/)?.[0] ?? quality.comparisonStar}</dd></div>}<div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{quality?.transitOutsideFrames && <p className="submission-state submission-state--warning" role="status">EXOTIC predicted no transit midpoint in these frames, so this light curve may not show a transit. Check it before submitting.</p>}{submission && <a className="secondary-button result-download" href={resultUrl(submission)}><Download /> Download package</a>}{connected && !submitted && !inProgress && !needsReview && <p className="result-sharing-note">Submitting shares this observation under the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</p>}{aavso && <p className={submissionFailed ? "submission-state submission-state--error" : needsReview ? "submission-state submission-state--warning" : "submission-state"} role={submissionFailed ? "alert" : undefined}>{aavso.message}</p>}{job.execution?.kind !== "local" && job.sourceName.startsWith("LCO-") && !submitted && !inProgress && !needsReview && <LcoFilterRefit jobId={job.id} previousError={job.error} />}{needsReview ? <><button className="primary-button result-submit" disabled={checkingSubmission} onClick={onCheckSubmission}>{checkingSubmission ? <LoaderCircle className="spin" /> : <RefreshCw />} Check AAVSO</button><a className="text-button submission-record" href={searchUrl} target="_blank" rel="noreferrer">Open AAVSO search <ArrowUpRight /></a><button className="text-button submission-record" onClick={onClearSubmission}>No record found. Retry</button></> : <button className="primary-button result-submit" disabled={submitted || checkingSubmission && !inProgress} onClick={inProgress || connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}{(submissionFailed || needsReview) && <SupportLink jobId={job.id} stage="submission" />}<button className="text-button" onClick={onReset}>Start another reduction</button></div>
     <div className="result-geometry"><TransitVisualizer jobId={job.id} planetName={job.target} resultReady /></div>
     <ArtifactList job={job} />
   </section>;

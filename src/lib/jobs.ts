@@ -17,11 +17,7 @@ export type QualityMetrics = {
   radiusRatioUncertainty: number | null;
   // EXOTIC predicted no mid-transit within the frames, yet completed its fit.
   transitOutsideFrames: boolean;
-  // Fitted values within one posterior standard deviation of a bound of EXOTIC's final fit.
-  priorLimits: PriorLimit[];
 };
-
-export type PriorLimit = { parameter: "rprs" | "tmid" | "inc"; limit: number };
 
 type StoredQualityMetrics = {
   residual_scatter_percent?: number | null;
@@ -31,7 +27,6 @@ type StoredQualityMetrics = {
   radius_ratio?: number | null;
   radius_ratio_uncertainty?: number | null;
   transit_outside_frames?: boolean | null;
-  prior_limits?: PriorLimit[] | null;
 };
 
 export function serializeQuality(quality: Partial<QualityMetrics & StoredQualityMetrics> | null | undefined): QualityMetrics | null {
@@ -44,8 +39,6 @@ export function serializeQuality(quality: Partial<QualityMetrics & StoredQuality
     radiusRatio: quality.radiusRatio ?? quality.radius_ratio ?? null,
     radiusRatioUncertainty: quality.radiusRatioUncertainty ?? quality.radius_ratio_uncertainty ?? null,
     transitOutsideFrames: Boolean(quality.transitOutsideFrames ?? quality.transit_outside_frames),
-    priorLimits: (quality.priorLimits ?? quality.prior_limits ?? []).filter(item =>
-      ["rprs", "tmid", "inc"].includes(item?.parameter) && Number.isFinite(item?.limit)),
   };
 }
 

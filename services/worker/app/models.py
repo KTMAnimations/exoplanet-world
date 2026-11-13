@@ -252,16 +252,6 @@ class QualityMetrics(BaseModel):
     radius_ratio_uncertainty: float | None = None
     # EXOTIC logged that no predicted mid-transit lies within the frames.
     transit_outside_frames: bool = False
-    # Fitted values within one posterior standard deviation of a bound of EXOTIC's final fit.
-    prior_limits: list["PriorLimit"] = Field(default_factory=list)
-
-
-class PriorLimit(BaseModel):
-    parameter: Literal["rprs", "tmid", "inc"]
-    limit: float
-
-
-QualityMetrics.model_rebuild()
 
 
 class ReductionStatus(BaseModel):

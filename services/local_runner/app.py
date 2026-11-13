@@ -112,7 +112,7 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
         keys = {"residual_scatter_percent": "residualScatterPercent", "comparison_star": "comparisonStar",
                 "transit_depth_percent": "transitDepthPercent", "transit_depth_uncertainty_percent": "transitDepthUncertaintyPercent",
                 "radius_ratio": "radiusRatio", "radius_ratio_uncertainty": "radiusRatioUncertainty",
-                "transit_outside_frames": "transitOutsideFrames", "prior_limits": "priorLimits"}
+                "transit_outside_frames": "transitOutsideFrames"}
         return {"id": job_id, "sourceName": manifest["source_name"], "sourceSize": manifest["source_size"],
                 "checksumSha256": manifest["checksum_sha256"], "state": status.state.value, "progress": status.progress,
                 "message": status.message, "target": status.target, "telescope": status.telescope,
