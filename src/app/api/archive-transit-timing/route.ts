@@ -39,9 +39,9 @@ export async function POST(request: Request) {
     const notes: Record<string, ArchiveTransitNote[]> = {};
     for (const run of listed) {
       const target = run.target.trim(), host = run.host?.trim();
-      const [name, found] = planets.get(target)?.length || !host ? [target, planets.get(target) ?? []] : [host, planets.get(host) ?? []];
+      const found = planets.get(target)?.length || !host ? planets.get(target) ?? [] : planets.get(host) ?? [];
       if (!found.length) continue;
-      notes[run.id] = archiveTransitNotes(name, found.map(planet => ({ name: planet.name, coverage: archiveTransitCoverage(run.start, run.end, planet.ephemeris) })));
+      notes[run.id] = archiveTransitNotes(found.map(planet => ({ name: planet.name, coverage: archiveTransitCoverage(run.start, run.end, planet.ephemeris) })));
     }
     return NextResponse.json({ notes }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {

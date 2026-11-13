@@ -275,26 +275,25 @@ export function archiveTransitCoverage(start: string, end: string, ephemeris: Ex
   return { kind: "none", distance: Math.min(before, next), after: next < before };
 }
 
-const span = (days: number) => days < 2 ? `${(days * 24).toFixed(1)} hours` : `${days.toFixed(1)} days`;
+const archiveLabels: Record<Exclude<ArchiveTransitCoverage["kind"], "full">, ArchiveTransitNote> = {
+  "late-start": { level: "note", text: "No baseline before transit" },
+  "early-end": { level: "note", text: "No baseline after transit" },
+  middle: { level: "note", text: "No baseline before or after transit" },
+  egress: { level: "warning", text: "Transit end only" },
+  ingress: { level: "warning", text: "Transit start only" },
+  none: { level: "warning", text: "No predicted transit" },
+};
 
-export function archiveTransitNote(planet: string, coverage: ArchiveTransitCoverage | null): ArchiveTransitNote | null {
-  switch (coverage?.kind) {
-    case "late-start": return { level: "note", text: `Starts ${span(coverage.missed)} after ${planet}'s predicted transit begins, so there is no baseline before it.` };
-    case "early-end": return { level: "note", text: `Ends ${span(coverage.missed)} before ${planet}'s predicted transit ends, so there is no baseline after it.` };
-    case "middle": return { level: "note", text: `Starts after ${planet}'s predicted transit begins and ends before it ends, so there is no baseline on either side.` };
-    case "egress": return { level: "warning", text: `Covers only the end of ${planet}'s transit: the predicted mid-transit is ${span(coverage.before)} before the first frame.` };
-    case "ingress": return { level: "warning", text: `Covers only the start of ${planet}'s transit, which EXOTIC cannot fit: the predicted mid-transit is ${span(coverage.after)} after the last frame.` };
-    case "none": return { level: "warning", text: `No predicted transit of ${planet} in these frames: the nearest mid-transit is ${span(coverage.distance)} ${coverage.after ? "after" : "before"} them.` };
-    default: return null;
-  }
-}
-
-/** Notes for one observation of a target that may name a planet or a whole
- * system. In a system, only planets whose transit reaches the frames are named. */
-export function archiveTransitNotes(target: string, planets: { name: string; coverage: ArchiveTransitCoverage | null }[]): ArchiveTransitNote[] {
+/** Row labels for one listed observation. A target naming a system prefixes
+ * each label with the planet whose transit reaches the frames. */
+export function archiveTransitNotes(planets: { name: string; coverage: ArchiveTransitCoverage | null }[]): ArchiveTransitNote[] {
   const known = planets.filter(planet => planet.coverage);
-  if (known.length === 1) return [archiveTransitNote(known[0].name, known[0].coverage)].filter(note => note !== null);
+  const label = (coverage: ArchiveTransitCoverage | null) => !coverage || coverage.kind === "full" ? null : archiveLabels[coverage.kind];
+  if (known.length === 1) return [label(known[0].coverage)].filter(note => note !== null);
   const reaching = known.filter(planet => planet.coverage!.kind !== "none");
-  if (known.length > 1 && !reaching.length) return [{ level: "warning", text: `No predicted transit of a known planet of ${target} in these frames.` }];
-  return reaching.map(planet => archiveTransitNote(planet.name, planet.coverage)).filter(note => note !== null);
+  if (known.length > 1 && !reaching.length) return [archiveLabels.none];
+  return reaching.flatMap(planet => {
+    const note = label(planet.coverage);
+    return note ? [{ ...note, text: `${planet.name}: ${note.text[0].toLowerCase()}${note.text.slice(1)}` }] : [];
+  });
 }
