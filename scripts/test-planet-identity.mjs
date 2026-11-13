@@ -331,7 +331,7 @@ test('timing endpoint checks authentication and validates inputs before catalogu
   assert.equal((await route.POST(req({name:'System',times:[4]}))).status,422);assert.equal(reads,0);
   const response=await route.POST(req({name:'System',times:frameTimes}));
   const payload=await response.json();assert.equal(payload.planet,'System b');assert.equal(response.headers.get('Cache-Control'),'private, no-store');
-  assert.deepEqual(payload.ephemerides['System b'],{period:4,tranmid:observingEpoch},'The review receives the ephemeris EXOTIC will use');
+  assert.deepEqual(payload.ephemerides['System b'],{period:4,tranmid:observingEpoch,duration:2},'The review receives the ephemeris EXOTIC will use');
   // A named planet is checked against the rest of its system.
   const named=await (await route.POST(req({name:'System b',times:frameTimes}))).json();
   assert.deepEqual(identities.slice(-2),['System b','System']);assert.deepEqual([...planets],['System b','System c']);
@@ -355,13 +355,13 @@ test('the review warns when no EXOTIC-predicted mid-transit falls in the frames'
     { pl_name: 'Kepler-47 b', tran_flag: 1, default_flag: 0, pl_pubdate: '2012-08', pl_orbper: 49.514, pl_tranmid: 2455000 },
   ];
   const ephemeris = exoticEphemeris(rows, 'Kepler-47 b');
-  assert.deepEqual(ephemeris, { period: 49.4643, tranmid: 2454968.6427 }, 'EXOTIC reads the default row');
+  assert.deepEqual(ephemeris, { period: 49.4643, tranmid: 2454968.6427, duration: null }, 'EXOTIC reads the default row');
   const outside = exoticMidpoint(times, ephemeris);
   assert.equal(outside.inside, false);
   assert.equal(outside.after, true);
   assert.ok(Math.abs(outside.distance - 4.66) < 0.05, `nearest predicted transit about 4.7 days later, got ${outside.distance}`);
   // A missing default value is taken from the newest other publication.
-  assert.deepEqual(exoticEphemeris([{ ...rows[0], pl_tranmid: null }, rows[1]], 'Kepler-47 b'), { period: 49.4643, tranmid: 2455000 });
+  assert.deepEqual(exoticEphemeris([{ ...rows[0], pl_tranmid: null }, rows[1]], 'Kepler-47 b'), { period: 49.4643, tranmid: 2455000, duration: null });
   assert.equal(exoticEphemeris(rows, 'Kepler-47 c'), null);
   // A midpoint inside the frames, or within the 20-minute clock allowance, raises no warning.
   const start = Date.parse(times[0]) / 86400000 + 2440587.5, end = Date.parse(times.at(-1)) / 86400000 + 2440587.5;
@@ -369,9 +369,25 @@ test('the review warns when no EXOTIC-predicted mid-transit falls in the frames'
   assert.equal(exoticMidpoint(times, { period: 3, tranmid: end + 15 / 1440 }).inside, true);
   const justAfter = exoticMidpoint(times, { period: 3, tranmid: end + 0.1 });
   assert.equal(justAfter.inside, false); assert.equal(justAfter.after, true);
-  assert.ok(Math.abs(justAfter.distance - (0.1 - 20 / 1440)) < 1e-6);
+  assert.ok(Math.abs(justAfter.distance - 0.1) < 1e-6);
   const justBefore = exoticMidpoint(times, { period: 3, tranmid: start - 0.2 });
-  assert.equal(justBefore.after, false); assert.ok(Math.abs(justBefore.distance - (0.2 - 20 / 1440)) < 1e-6);
+  assert.equal(justBefore.after, false); assert.ok(Math.abs(justBefore.distance - 0.2) < 1e-6);
   assert.equal(exoticMidpoint(times, null), null);
   assert.equal(exoticMidpoint(times.slice(0, 2), ephemeris), null, 'Too few timed frames is no evidence');
+});
+
+
+test('frames holding only part of a transit are told apart from frames with none', () => {
+  const times = Array.from({ length: 60 }, (_, i) => new Date(Date.parse('2026-10-01T03:00:00Z') + i * 60000).toISOString());
+  const first = Date.parse(times[0]) / 86400000 + 2440587.5, last = Date.parse(times.at(-1)) / 86400000 + 2440587.5;
+  // TOI-4600 b: a 7.5-hour transit whose midpoint is 1.2 hours before the frames.
+  const egress = exoticMidpoint(times, { period: 82.6869, tranmid: first - 1.2 / 24, duration: 7.54 });
+  assert.equal(egress.inside, false); assert.equal(egress.partial, 'egress');
+  assert.ok(Math.abs(egress.before * 24 - 1.2) < 1e-6);
+  // The start of the next transit: EXOTIC fits around the previous one, an orbit earlier.
+  const ingress = exoticMidpoint(times, { period: 82.6869, tranmid: last + 2 / 24, duration: 7.54 });
+  assert.equal(ingress.partial, 'ingress'); assert.ok(Math.abs(ingress.next * 24 - 2) < 1e-6);
+  // Beyond half a duration (plus the clock allowance) nothing of the transit is in the frames.
+  assert.equal(exoticMidpoint(times, { period: 82.6869, tranmid: first - 5 / 24, duration: 7.54 }).partial, null);
+  assert.equal(exoticMidpoint(times, { period: 82.6869, tranmid: first - 1.2 / 24, duration: null }).partial, null, 'Unknown durations stay a warning');
 });

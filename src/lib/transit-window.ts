@@ -198,31 +198,41 @@ export function siblingWarning(name: string) {
   return `${name} may be in transit.`;
 }
 
-export type ExoticEphemeris = { period: number; tranmid: number };
-export type ExoticMidpoint = { inside: boolean; nearest: number; distance: number; after: boolean };
+export type ExoticEphemeris = { period: number; tranmid: number; duration?: number | null };
+// `partial`: the frames miss every predicted midpoint but overlap the end of the
+// transit EXOTIC fits around ("egress") or the start of the next one ("ingress").
+export type ExoticMidpoint = { inside: boolean; nearest: number; distance: number; after: boolean;
+  before: number; next: number; partial: "egress" | "ingress" | null };
 
 /** The period and mid-transit time EXOTIC 4.3.1 reads from NASA's PS table:
- * its default row, with each missing value taken from the newest publication. */
+ * its default row, with each missing value taken from the newest publication.
+ * The published duration (hours) only describes where the transit extends. */
 export function exoticEphemeris(rows: TransitRow[], name: string): ExoticEphemeris | null {
   const records = rows.filter(row => row.pl_name === name && row.tran_flag === 1);
   const ordered = [...records.filter(row => row.default_flag === 1),
     ...records.filter(row => row.default_flag !== 1).sort((a, b) => String(b.pl_pubdate ?? "").localeCompare(String(a.pl_pubdate ?? "")))];
   const period = ordered.map(row => row.pl_orbper).find(positive);
   const tranmid = ordered.map(row => row.pl_tranmid).find((value): value is number => positive(value) && value > 2400000 && value < 2500000);
-  return period !== undefined && tranmid !== undefined ? { period, tranmid } : null;
+  const duration = ordered.map(row => row.pl_trandur).find(positive) ?? null;
+  return period !== undefined && tranmid !== undefined ? { period, tranmid, duration } : null;
 }
 
 /** EXOTIC fits a transit near its linear-ephemeris prediction and reports an
- * error when no predicted midpoint lies between the first and last frame.
- * Scheduling aid only: UTC frame times get the same 20-minute allowance. */
+ * error when no predicted midpoint lies between the first and last frame; it
+ * then fits around the last predicted midpoint before the frames. Scheduling
+ * aid only: UTC frame times get the same 20-minute allowance. Distances are
+ * from the first or last frame, in days. */
 export function exoticMidpoint(times: string[], ephemeris: ExoticEphemeris | null | undefined): ExoticMidpoint | null {
   const observed = coverage(times);
   if (!observed || !ephemeris || !positive(ephemeris.period) || !positive(ephemeris.tranmid)) return null;
   const { period, tranmid } = ephemeris;
-  const start = observed.points[0] - CLOCK_ALLOWANCE_DAYS, end = observed.points.at(-1)! + CLOCK_ALLOWANCE_DAYS;
-  const before = tranmid + Math.floor((start - tranmid) / period) * period;
-  if (before + period <= end) return { inside: true, nearest: before + period, distance: 0, after: false };
-  const next = before + period;
-  const after = next - end < start - before;
-  return { inside: false, nearest: after ? next : before, distance: after ? next - end : start - before, after };
+  const first = observed.points[0], last = observed.points.at(-1)!;
+  const start = first - CLOCK_ALLOWANCE_DAYS, end = last + CLOCK_ALLOWANCE_DAYS;
+  const previous = tranmid + Math.floor((start - tranmid) / period) * period, upcoming = previous + period;
+  const before = Math.max(0, first - previous), next = Math.max(0, upcoming - last);
+  if (upcoming <= end) return { inside: true, nearest: upcoming, distance: 0, after: false, before, next, partial: null };
+  const half = positive(ephemeris.duration) ? ephemeris.duration / 48 : null;
+  const partial = half === null ? null : previous + half >= start ? "egress" : upcoming - half <= end ? "ingress" : null;
+  const after = next < before;
+  return { inside: false, nearest: after ? upcoming : previous, distance: after ? next : before, after, before, next, partial };
 }

@@ -782,7 +782,7 @@ test('starting EXOTIC asks for confirmation when no predicted mid-transit falls 
   const start = source.indexOf('  // EXOTIC fits a transit near its linear-ephemeris prediction.');
   const end = source.indexOf('\n', source.indexOf('  const transitWarningUnaccepted ='));
   assert.ok(start >= 0 && end > start);
-  const code = ts.transpileModule(source.slice(start, end) + '\nglobalThis.result = { transitWarning, transitWarningKey, transitWarningUnaccepted };',
+  const code = ts.transpileModule(source.slice(start, end) + '\nglobalThis.result = { transitWarning, transitNote, transitWarningKey, transitWarningUnaccepted };',
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const timedFrames = Array.from({ length: 90 }, (_, i) => ({ path: `science/${i}.fits`, time: new Date(Date.parse('2025-08-12T03:00:55.737Z') + i * 50000).toISOString() }));
   const run = changes => {
@@ -799,6 +799,17 @@ test('starting EXOTIC asks for confirmation when no predicted mid-transit falls 
   // The planet's own fit parameters replace NASA's, as they do for EXOTIC.
   const inside = run({ settings: { planet_name: 'Kepler-47 b', planetary_parameters: { 'Orbital Period (days)': 49.4643, 'Published Mid-Transit Time (BJD-UTC)': 2460899.65 } } });
   assert.equal(inside.transitWarning, ''); assert.equal(inside.transitWarningUnaccepted, false);
+  // Frames holding the end of a transit get a note, not a confirmation.
+  const firstJd = Date.parse(timedFrames[0].time) / 86400000 + 2440587.5;
+  const egress = run({ planetName: 'TOI-4600 b', settings: { planet_name: 'TOI-4600 b' },
+    siblingTiming: { planet: 'TOI-4600 b', match: { ephemerides: { 'TOI-4600 b': { period: 82.6869, tranmid: firstJd - 1.2 / 24, duration: 7.54 } } } } });
+  assert.equal(egress.transitWarning, ''); assert.equal(egress.transitWarningUnaccepted, false);
+  assert.match(egress.transitNote, /^The predicted mid-transit of TOI-4600 b is about 1\.2 hours before these frames, so they cover only the end of the transit\.$/);
+  const lastJd = Date.parse(timedFrames.at(-1).time) / 86400000 + 2440587.5;
+  const ingress = run({ planetName: 'TOI-4600 b', settings: { planet_name: 'TOI-4600 b' },
+    siblingTiming: { planet: 'TOI-4600 b', match: { ephemerides: { 'TOI-4600 b': { period: 82.6869, tranmid: lastJd + 2 / 24, duration: 7.54 } } } } });
+  assert.match(ingress.transitWarning, /cover only the start of the transit\. EXOTIC fits around the previous predicted transit/);
+  assert.equal(ingress.transitWarningUnaccepted, true);
   // No catalogue answer (or another planet's) is no evidence, so nothing blocks the run.
   assert.equal(run({ siblingTiming: null }).transitWarning, '');
   assert.equal(run({ siblingTiming: { planet: 'Kepler-47 c', match: { ephemerides: {} } } }).transitWarning, '');

@@ -236,13 +236,20 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const ownPeriod = Number(ownParameters?.["Orbital Period (days)"]), ownTranmid = Number(ownParameters?.["Published Mid-Transit Time (BJD-UTC)"]);
   const catalogEphemeris = siblingTiming && planetCatalogKey(siblingTiming.planet) === planetCatalogKey(planetName)
     ? Object.entries(siblingTiming.match.ephemerides ?? {}).find(([name]) => planetCatalogKey(name) === planetCatalogKey(planetName))?.[1] ?? null : null;
-  const transitEphemeris = useMemo(() => ownPeriod > 0 && ownTranmid > 0 ? { period: ownPeriod, tranmid: ownTranmid }
-    : catalogEphemeris ? { period: catalogEphemeris.period, tranmid: catalogEphemeris.tranmid } : null,
+  const transitEphemeris = useMemo(() => ownPeriod > 0 && ownTranmid > 0 ? { period: ownPeriod, tranmid: ownTranmid, duration: catalogEphemeris?.duration ?? null }
+    : catalogEphemeris ? { period: catalogEphemeris.period, tranmid: catalogEphemeris.tranmid, duration: catalogEphemeris.duration ?? null } : null,
   [ownPeriod, ownTranmid, catalogEphemeris]);
   const keptTimes = useMemo(() => timedFrames.filter(frame => !excluded.includes(frame.path)).map(frame => frame.time), [timedFrames, excluded]);
   const transitTiming = useMemo(() => exoticMidpoint(keptTimes, transitEphemeris), [keptTimes, transitEphemeris]);
-  const transitWarning = transitTiming && !transitTiming.inside ? `No predicted mid-transit of ${planetName} falls in these frames; the nearest is about ${
-    transitTiming.distance < 2 ? `${(transitTiming.distance * 24).toFixed(1)} hours` : `${transitTiming.distance.toFixed(1)} days`} ${transitTiming.after ? "after" : "before"} them. EXOTIC fits a transit near its predicted midpoint, so check the planet and its mid-transit time and period, or use an observation taken during a transit.` : "";
+  const gap = (days: number) => days < 2 ? `${(days * 24).toFixed(1)} hours` : `${days.toFixed(1)} days`;
+  // Frames after the predicted midpoint still hold the transit's end, which
+  // EXOTIC fits; the start of a later transit is a full orbit from its fit.
+  const transitNote = transitTiming?.partial === "egress"
+    ? `The predicted mid-transit of ${planetName} is about ${gap(transitTiming.before)} before these frames, so they cover only the end of the transit.` : "";
+  const transitWarning = !transitTiming || transitTiming.inside || transitTiming.partial === "egress" ? ""
+    : transitTiming.partial === "ingress"
+      ? `These frames end about ${gap(transitTiming.next)} before the predicted mid-transit of ${planetName}, so they cover only the start of the transit. EXOTIC fits around the previous predicted transit, a full orbit earlier, so it cannot fit this one; use an observation that includes the mid-transit.`
+      : `No predicted mid-transit of ${planetName} falls in these frames; the nearest is about ${gap(transitTiming.distance)} ${transitTiming.after ? "after" : "before"} them. EXOTIC fits a transit near its predicted midpoint, so check the planet and its mid-transit time and period, or use an observation taken during a transit.`;
   const transitWarningKey = transitWarning ? JSON.stringify([planetName, transitEphemeris, keptTimes[0], keptTimes.at(-1)]) : null;
   const transitWarningUnaccepted = Boolean(transitWarningKey && acceptedTransitWarning !== transitWarningKey);
 
@@ -847,6 +854,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           {planetChoice && planetChoice.source !== "suggested" && planetName !== suggestedPlanet.name && <> Your selection is kept.</>}</p>
       </div>}
       {siblingNote && <p className="review-help" role="status">{siblingNote}</p>}
+      {transitNote && <p className="review-help" role="status">{transitNote}</p>}
       {transitWarning && <p className="field-note field-note--error" role="status">{transitWarning}</p>}
       {(exclusionError || exclusionSaving) && <p className={`field-note${exclusionError ? " field-note--error" : ""}`} role="status">
         {exclusionError ? <>{exclusionError} <button className="secondary-button" onClick={() => exclusionSaver.current?.save(excluded)}>Retry save</button></>
@@ -978,7 +986,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           onChange={event => setAcceptedTargetWarning(event.target.checked ? targetWarningKey : null)} />
           {targetWarning.state === "error" ? "Run without a completed target check." : "Run despite this target warning."}</label>}
         {transitWarning && <label><input type="checkbox" checked={!transitWarningUnaccepted} disabled={disabled}
-          onChange={event => setAcceptedTransitWarning(event.target.checked ? transitWarningKey : null)} /> Run without a predicted transit in these frames.</label>}
+          onChange={event => setAcceptedTransitWarning(event.target.checked ? transitWarningKey : null)} /> Run despite this timing warning.</label>}
         <label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> Confirm the selected target, comparison stars, and observation settings{retained.some((frame) => !!frame.bayer_pattern) ? ", including green-channel processing and its filter" : ""}.</label>
         {error && <p role="alert" className="field-note field-note--error">{error}</p>}
         {connected && startBlockedReason && <p className="field-note" role="status">{startBlockedReason}</p>}

@@ -32,10 +32,61 @@ TRANSIT_OUTSIDE_MESSAGE = ("EXOTIC's predicted mid-transit is outside these fram
                            "Check the planet, or correct its mid-transit time and period.")
 
 
-def exotic_failure_message(output: str) -> str | None:
+def _transit_duration(root: Path) -> float | None:
+    """EXOTIC's planet's full transit duration (days), from the values it fits with:
+    the observer's parameters when supplied, otherwise its saved NASA selection."""
+    values = None
+    try:
+        initialization = json.loads((root / "inits.json").read_text())
+        if initialization.get("exoplanet_world_parameter_source") == "observer":
+            planet = initialization.get("planetary_parameters", {})
+            values = [planet.get(name) for name in ("Orbital Period (days)", "Ratio of Distance to Stellar Radius (a/Rs)",
+                                                    "Orbital Inclination (deg)", "Ratio of Planet to Stellar Radius (Rp/Rs)")]
+        else:
+            row = json.loads((root / "eaConf.json").read_text())[0]
+            values = [row.get(name) for name in ("pl_orbper", "pl_ratdor", "pl_orbincl", "pl_ratror")]
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return None
+    try:
+        period, distance, inclination, ratio = (float(value) for value in values)
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(value) and value > 0 for value in (period, distance, inclination, ratio)):
+        return None
+    impact = distance * math.cos(math.radians(inclination))
+    chord = (1 + ratio) ** 2 - impact ** 2
+    sine = distance * math.sin(math.radians(inclination))
+    if chord <= 0 or sine <= 0:
+        return None
+    return period / math.pi * math.asin(min(1.0, math.sqrt(chord) / sine))
+
+
+def _logged_value(output: str, key: str) -> float | None:
+    found = re.findall(rf"^\s*{key}:([-+0-9.eE]+)\s*$", output, re.M)
+    try:
+        value = float(found[-1]) if found else None
+    except ValueError:
+        return None
+    return value if value is not None and math.isfinite(value) else None
+
+
+def transit_missed_frames(output: str, root: Path | None = None) -> bool:
+    """EXOTIC found no predicted midpoint in the frames, and no part of the
+    predicted transit it fits around overlaps them. A partial transit whose
+    midpoint lies just outside the frames is not a miss."""
+    if TRANSIT_OUTSIDE_FRAMES not in output:
+        return False
+    start, end, prior = (_logged_value(output, key) for key in ("start", "end", "prior"))
+    duration = _transit_duration(root) if root is not None else None
+    if None in (start, end, prior) or duration is None:
+        return True
+    return prior + duration / 2 < start or prior - duration / 2 > end
+
+
+def exotic_failure_message(output: str, root: Path | None = None) -> str | None:
     failures = [line for line in output.splitlines()
                 if line.startswith((CATALOG_ERROR_PREFIX, EXOTIC_ERROR_PREFIX))]
-    if failures and failures[-1].startswith(EXOTIC_ERROR_PREFIX) and TRANSIT_OUTSIDE_FRAMES in output:
+    if failures and failures[-1].startswith(EXOTIC_ERROR_PREFIX) and transit_missed_frames(output, root):
         return EXOTIC_ERROR_PREFIX + TRANSIT_OUTSIDE_MESSAGE
     return failures[-1] if failures else None
 
@@ -165,10 +216,10 @@ def _create_submission_package(output: Path) -> None:
 
 def transit_outside_frames(log: Path) -> bool:
     try:
-        with log.open(encoding="utf-8", errors="replace") as stream:
-            return any(TRANSIT_OUTSIDE_FRAMES in line for line in stream)
+        output = log.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
+    return transit_missed_frames(output, log.parent)
 
 
 def quality_from_output(output: Path) -> QualityMetrics:
@@ -407,7 +458,7 @@ def run_initialized(job_path: Path, metadata: ObservationMetadata, is_refit: boo
             if removed:
                 progress(20, f"Retrying EXOTIC after refreshing {removed} reference files", None)
                 continue
-        failure = exotic_failure_message(output_text)
+        failure = exotic_failure_message(output_text, job_path)
         if failure:
             raise ExoticRunError(failure)
         tail = "\n".join(output_text.splitlines()[-8:])

@@ -531,7 +531,7 @@ def reduce(root, request):
             result = reduction_main()
         if result:
             log.flush()
-            failure = exotic_failure_message((root / "exotic.log").read_text())
+            failure = exotic_failure_message((root / "exotic.log").read_text(), root)
             raise ValueError(failure or "EXOTIC could not complete this reduction. Review the browser EXOTIC log.")
         _validate_exotic_output(output)
         _create_submission_package(output)

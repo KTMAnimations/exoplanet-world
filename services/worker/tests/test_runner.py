@@ -356,3 +356,35 @@ class TransitOutsideQualityTests(unittest.TestCase):
             self.assertTrue(quality_from_output(output).transit_outside_frames)
             (Path(root) / "exotic.log").write_text("EXOTIC has successfully run!!!\n")
             self.assertFalse(quality_from_output(output).transit_outside_frames)
+
+
+class PartialTransitTests(unittest.TestCase):
+    def test_frames_holding_part_of_the_predicted_transit_are_not_called_a_miss(self):
+        import json
+        from pathlib import Path
+        from app.runner import exotic_failure_message, quality_from_output, transit_missed_frames
+        # Qatar-1 b: EXOTIC's prior midpoint 6 minutes before the first frame; a 1.65-hour transit.
+        log = ("Error: Estimated mid-transit not in observation range (check priors or observation time)\n"
+               "start:2461326.315500769\n  end:2461326.3513590773\nprior:2461326.310778416\n")
+        sampler = "EXOTIC reduction failed: ValueError: Buffer has wrong number of dimensions (expected 2, got 0)"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "inits.json").write_text(json.dumps({"planetary_parameters": {}}))
+            (root / "eaConf.json").write_text(json.dumps([{"pl_orbper": 1.42002504, "pl_ratdor": 6.25, "pl_orbincl": 84.03, "pl_ratror": 0.1463}]))
+            self.assertFalse(transit_missed_frames(log, root))
+            self.assertEqual(exotic_failure_message(log + sampler + "\n", root), sampler)
+            (root / "output").mkdir()
+            (root / "exotic.log").write_text(log + "EXOTIC has successfully run!!!\n")
+            self.assertFalse(quality_from_output(root / "output").transit_outside_frames)
+            # The same frames a day later hold no part of that transit.
+            missed = log.replace("start:2461326.3155", "start:2461327.3155").replace("end:2461326.3513", "end:2461327.3513")
+            self.assertTrue(transit_missed_frames(missed, root))
+            # The observer's own parameters are what EXOTIC fits with when supplied.
+            (root / "inits.json").write_text(json.dumps({"exoplanet_world_parameter_source": "observer", "planetary_parameters": {
+                "Orbital Period (days)": 1.42002504, "Ratio of Distance to Stellar Radius (a/Rs)": 6.25,
+                "Orbital Inclination (deg)": 84.03, "Ratio of Planet to Stellar Radius (Rp/Rs)": 0.1463}}))
+            (root / "eaConf.json").unlink()
+            self.assertFalse(transit_missed_frames(log, root))
+            # Without parameters to bound the transit, EXOTIC's report stands.
+            (root / "inits.json").write_text("{}")
+            self.assertTrue(transit_missed_frames(log, root))
