@@ -56,18 +56,22 @@ test('an account-save failure explains the completed reduction without offering 
   assert.doesNotMatch(html, /REDUCTION STOPPED|Try again|Use another upload|<button/);
 });
 
-test('failed archive imports preserve the cause and reopen the archive instead of retrying a missing ZIP', () => {
+test('failed archive imports retry the same observation and keep the archive as a secondary action', () => {
   const error = 'This complete sequence needs about 29.3 GB free for import, review and reduction; 29.1 GB is available.';
-  const job = { id: 'archive', sourceName: 'LCO-wasp-95-2025-10-10.zip', sourceSize: 0, state: 'failed', progress: 3,
-    message: 'Inspection failed', error };
-  const html = renderToStaticMarkup(React.createElement(views.failure, { job, onRetry() {}, onReset() {} }));
-  assert.match(html, /Archive import stopped/);
-  assert.match(html, /29\.3 GB/);
-  assert.match(html, /IMPORT STOPPED/);
-  assert.match(html, /href="\/observations\/new\/archive"/);
-  assert.match(html, /Open archive/);
-  assert.doesNotMatch(html, /Retry archive import/);
-  assert.doesNotMatch(html, /Retry this upload|Choose the original file again/);
+  for (const sourceName of ['LCO-wasp-95-2025-10-10.zip', 'MicroObservatory-WASP-10-2026-11-11.zip']) {
+    let retries = 0;
+    const job = { id: 'archive', sourceName, sourceSize: 0, state: 'failed', progress: 9, message: 'Inspection failed', error };
+    const props = {job, onRetry() { retries++; }, onReset() { assert.fail('Retry must keep the current observation'); }};
+    const html = renderToStaticMarkup(React.createElement(views.failure, props));
+    assert.match(html, /Archive import stopped/); assert.match(html, /29\.3 GB/); assert.match(html, /IMPORT STOPPED/);
+    assert.match(html, /<button class="primary-button single-task__action"[^>]*>.*?Retry import<\/button>/s);
+    assert.match(html, /<a class="text-button" href="\/observations\/new\/archive">Open archive<\/a>/);
+    assert.doesNotMatch(html, /Retry this upload|Choose the original file again/);
+    const button = views.failure(props).props.children.find(child => child?.type === 'button');
+    button.props.onClick(); assert.equal(retries, 1);
+    const busy = renderToStaticMarkup(React.createElement(views.failure, {...props, disabled:true}));
+    assert.match(busy, /<button class="primary-button single-task__action" disabled=""/);
+  }
 });
 
 test('an import or inspection failure stays at the input step rather than claiming step four', () => {

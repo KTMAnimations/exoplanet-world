@@ -10,8 +10,67 @@ import ts from "typescript";
 import * as crypto from "node:crypto";
 import { matchingAavsoObservations } from "../src/lib/aavso-observations.ts";
 import { archiveHistory, originalFrameName } from "../src/lib/microobservatory.ts";
+import { archiveImportNeedsServer } from "../src/lib/reduction-execution.ts";
+import { apiErrorMessage, readApiResponse } from "../src/lib/api-response.ts";
 
 const run = { id: "a".repeat(64), target: "WASP-52", night: "2026-10-17", telescope: "Cecilia", site: "Whipple", camera: "Cecilia", exposure: 60, filter: "Clear", frames: 78, darks: 2 };
+
+test("Retry import keeps the observation ID, uses the server and prevents duplicate pending requests", async () => {
+  const source = readFileSync(new URL('../src/components/transit-dashboard.tsx',import.meta.url),'utf8');
+  const start = source.indexOf('  const retryObservation = async');
+  const code = ts.transpileModule(source.slice(start,source.indexOf('\n  const prepareDataUpload',start)),{}).outputText;
+  const job={id:'saved-observation',sourceName:'MicroObservatory-WASP-10-2026-11-11.zip',sourceSize:0,state:'failed',progress:9};
+  let jobs=[job],release;
+  const pending=new Promise(resolve=>{release=resolve;}),calls=[],actions=[],errors=[];
+  const context={jobActionBusy:false,mutatingJob:{current:null},setJobAction:value=>actions.push(value),archiveImportNeedsServer,
+    browserView:true,browser:{workspace:{fetch(){assert.fail('An incomplete archive cannot retry in the browser');}}},
+    fetch:async(url,init)=>{calls.push({url,init});return pending;},readApiResponse,apiErrorMessage,
+    setJobs:update=>{jobs=update(jobs);},setToast:message=>errors.push(message)};
+  vm.runInNewContext(code+'\nthis.retry=retryObservation;',context);
+  const first=context.retry(job);
+  await context.retry(job);
+  assert.equal(calls.length,1);assert.equal(context.mutatingJob.current,job.id);
+  assert.equal(calls[0].url,'/api/jobs/saved-observation/retry');assert.equal(calls[0].init.method,'POST');
+  release(Response.json({job:{...job,state:'queued',progress:0}}));await first;
+  assert.equal(jobs[0].id,job.id);assert.equal(jobs[0].state,'queued');
+  assert.deepEqual(actions,['retrying',null]);assert.equal(context.mutatingJob.current,null);assert.deepEqual(errors,[]);
+  context.fetch=async()=>Response.json({error:'The worker queue is full. Retry in a moment.'},{status:409});
+  await context.retry({...job,state:'failed'});
+  assert.match(errors[0],/queue is full/);assert.equal(context.mutatingJob.current,null);assert.equal(actions.at(-1),null);
+});
+
+test("archive retry authorizes the owner and resumes inspection under the existing observation ID", async () => {
+  const source=ts.transpileModule(readFileSync(new URL('../src/app/api/jobs/[id]/retry/route.ts',import.meta.url),'utf8'),
+    {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+  for (const options of [{},{signedIn:false},{sameOrigin:false},{owned:false},{state:'running'},{local:true},{workerFailure:true}]) {
+    const exports={},calls=[],job={id:'saved-observation',user_id:'owner',source_name:'MicroObservatory-WASP-10-2026-11-11.zip',
+      state:options.state??'failed',progress:9,...(options.local?{execution:{kind:'local'}}:{})};
+    const mocks={
+      'next/server':{NextResponse:{json:(body,init)=>Response.json(body,init)}},
+      '@/lib/session':{assertSameOrigin(){if(options.sameOrigin===false)throw new Response('Wrong origin',{status:403});},
+        async requireUser(){if(options.signedIn===false)throw new Response('Sign in',{status:401});return {id:'owner',observerCode:'TEST'};}},
+      '@/lib/jobs':{serializeJob:row=>row},
+      '@/lib/db':{async query(sql,values){calls.push({sql,values});
+        if(sql.startsWith('SELECT'))return {rows:options.owned===false?[]:[{...job}]};
+        Object.assign(job,{state:values[1],progress:values[2],message:values[3],error:null});return {rows:[]};}},
+      '@/lib/worker':{async createWorkerJob(body){calls.push({worker:body});
+        if(options.workerFailure)throw new Response('Worker queue is full',{status:409});return {state:'queued',progress:0,message:'Queued for inspection'};}},
+    };
+    vm.runInNewContext(source,{exports,require:name=>mocks[name],Response,console:{error(){}}});
+    const response=await exports.POST(new Request('https://example.test/api/jobs/saved-observation/retry',{method:'POST'}),
+      {params:Promise.resolve({id:job.id})});
+    const expected=options.signedIn===false?401:options.sameOrigin===false?403:options.owned===false?404:options.state||options.local||options.workerFailure?409:202;
+    assert.equal(response.status,expected);
+    if(expected===202){
+      assert.equal((await response.json()).job.id,job.id);
+      const worker=calls.find(call=>call.worker).worker;
+      assert.deepEqual(JSON.parse(JSON.stringify(worker)),{jobId:job.id,archivePath:`${job.id}/input.zip`,observerCode:'TEST',inspectOnly:true});
+      assert.ok(calls.filter(call=>call.sql?.startsWith('SELECT')).every(call=>call.values[0]===job.id&&call.values[1]==='owner'));
+      assert.equal(calls.some(call=>call.sql?.startsWith('INSERT')),false);
+    }else if(!options.workerFailure)assert.equal(calls.some(call=>call.worker),false);
+    if(options.workerFailure)assert.equal(calls.some(call=>call.sql?.startsWith('UPDATE')),false);
+  }
+});
 function flagModule(dataRoot, workRoot) {
   const exports = {};
   const source = ts.transpileModule(readFileSync(new URL("../src/lib/archive-flags.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;

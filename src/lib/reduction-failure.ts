@@ -12,8 +12,8 @@ export function reductionFailure(job: { target?: string | null; message: string;
   if (scienceRuntimeNeedsReload(job.error ?? "")) return { needsUpload: false, needsReload: true, needsArchive: false, needsParameters: false,
     title: "Scientific files unavailable", message: conciseErrorMessage(job.error!), action: "Reload page" };
   if (job.state && archiveImportNeedsServer({ ...job, state: job.state })) {
-    return { needsUpload: false, needsReload: false, needsArchive: true, needsParameters: false, title: "Archive import stopped", message: conciseErrorMessage(job.error ?? "The import did not finish. Choose the dataset again.", "Could not import this observation"),
-      action: "Open archive" };
+    return { needsUpload: false, needsReload: false, needsArchive: true, needsParameters: false, title: "Archive import stopped", message: conciseErrorMessage(job.error ?? "The import did not finish. Retry the import.", "Could not import this observation"),
+      action: "Retry import" };
   }
   if (/Report lacks refit metadata|This importer requires comma-separated BJD_TDB normalized-flux EXOTIC reports/.test(job.error ?? "")) {
     return { needsUpload: true, needsReload: false, needsArchive: false, needsParameters: false,

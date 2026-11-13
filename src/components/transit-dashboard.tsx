@@ -138,7 +138,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     setForegroundComputation(reviewActivity || browser.jobs.some(job => browser.workspace?.isBusy(job.id)));
   }, [reviewActivity, browser.jobs, browser.workspace]);
   useEffect(() => () => setForegroundComputation(false), []);
-  const [jobAction, setJobAction] = useState<"starting" | "removing" | "cancelling" | null>(null);
+  const [jobAction, setJobAction] = useState<"starting" | "retrying" | "removing" | "cancelling" | null>(null);
   const jobActionBusy = jobAction !== null;
   const mutatingJob = useRef<string | null>(null);
   const [deleteCandidate, setDeleteCandidate] = useState<JobRecord | null>(null);
@@ -675,14 +675,20 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   };
 
   const retryObservation = async (job: JobRecord) => {
+    if (jobActionBusy || mutatingJob.current) return;
+    mutatingJob.current = job.id;
+    setJobAction("retrying");
     try {
-      const transport = browserView && browser.workspace ? browser.workspace.fetch : fetch;
+      const transport = !archiveImportNeedsServer(job) && browserView && browser.workspace ? browser.workspace.fetch : fetch;
       const response = await transport(`/api/jobs/${encodeURIComponent(job.id)}/retry`, { method: "POST" });
       const payload = await readApiResponse<{ job?: JobRecord }>(response, "Could not retry this observation");
       if (!payload.job) throw new Error("Could not retry this observation.");
       setJobs((current) => current.map((item) => item.id === payload.job!.id ? payload.job! : item));
     } catch (error) {
       setToast(apiErrorMessage(error, "Could not retry this observation"));
+    } finally {
+      mutatingJob.current = null;
+      setJobAction(null);
     }
   };
 
@@ -1063,7 +1069,7 @@ function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onNew, onS
   </div>;
 }
 
-function Workbench({ inputRecovery, displayedExecution, browserView, operationBusy, onActivity, browserContent, execution, onExecution, archiveView = false, onImported, user, job, uploadProgress, checkoutOpened, jobAction, onDelete, onStop, onCheckout, onHaveData, onBrowse, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission, onCheckSubmission, checkingSubmission, submissionJobId }: { inputRecovery?: React.ReactNode; displayedExecution?: ReductionExecution; browserView: boolean; operationBusy: boolean; onActivity: (active: boolean) => void; browserContent: React.ReactNode; execution: ReductionExecution; onExecution: (value: ReductionExecution) => void; archiveView?: boolean; onImported: (job: JobRecord) => void; user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "removing" | "cancelling" | null; onDelete: (job: JobRecord) => void; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection | RefitSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null }) {
+function Workbench({ inputRecovery, displayedExecution, browserView, operationBusy, onActivity, browserContent, execution, onExecution, archiveView = false, onImported, user, job, uploadProgress, checkoutOpened, jobAction, onDelete, onStop, onCheckout, onHaveData, onBrowse, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission, onCheckSubmission, checkingSubmission, submissionJobId }: { inputRecovery?: React.ReactNode; displayedExecution?: ReductionExecution; browserView: boolean; operationBusy: boolean; onActivity: (active: boolean) => void; browserContent: React.ReactNode; execution: ReductionExecution; onExecution: (value: ReductionExecution) => void; archiveView?: boolean; onImported: (job: JobRecord) => void; user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "retrying" | "removing" | "cancelling" | null; onDelete: (job: JobRecord) => void; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection | RefitSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null }) {
   const jobActionBusy = jobAction !== null;
   const step = !user
     ? 1
@@ -1141,7 +1147,7 @@ function ObservationStage({ job, observerCode, disabled, onConnect, onStart, onR
   if (job.state === "ready") return job.sourceName.toLowerCase().endsWith(".txt")
     ? <ReportRefit key={job.id} job={job} observerCode={observerCode} disabled={disabled} onStart={onStart} />
     : <ObservationSelection key={job.id} job={job} connected={Boolean(observerCode)} disabled={disabled} onConnect={onConnect} onStart={onStart} />;
-  if (job.state === "failed") return <FailureStep job={job} onRetry={onRetry} onReset={onReset} />;
+  if (job.state === "failed") return <FailureStep job={job} disabled={disabled} onRetry={onRetry} onReset={onReset} />;
   if (job.state === "cancelled") return <section className="single-task"><span className="single-task__icon"><Square /></span><h2>Reduction stopped</h2><p>{job.sourceName}</p><button className="primary-button single-task__action" disabled={disabled} onClick={onEdit}>Edit observation</button></section>;
   if (job.state === "succeeded") return <ResultStep job={job} observerCode={observerCode} connected={Boolean(observerCode)} onConnect={onConnect} onSubmit={onSubmit} onClearSubmission={onClearSubmission} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} submissionJobId={submissionJobId} onReset={onReset} />;
   return job.progress >= 19 ? <RunStep job={job} /> : <InspectStep job={job} />;
@@ -1167,7 +1173,7 @@ function RunStep({ job }: { job: JobRecord }) {
 }
 
 
-function FailureStep({ job, onRetry, onReset }: { job: JobRecord; onRetry: () => void; onReset: () => void }) {
+function FailureStep({ job, disabled = false, onRetry, onReset }: { job: JobRecord; disabled?: boolean; onRetry: () => void; onReset: () => void }) {
   if (job.execution?.kind === "local" && job.execution.phase === "syncing" && job.execution.syncError) {
     return <section className="single-task single-task--failure"><span className="micro-label">ACCOUNT SAVE FAILED</span>
       <h2>Results need saving</h2><p>{job.execution.syncError}</p>
@@ -1177,9 +1183,10 @@ function FailureStep({ job, onRetry, onReset }: { job: JobRecord; onRetry: () =>
   const failure = reductionFailure(job);
   // EXOTIC's preliminary fit finished before its final fit stopped: show it.
   const preliminary = Boolean(job.error?.includes("predicted mid-transit is outside these frames"));
-  const details = <section className="single-task single-task--failure"><span className="single-task__icon"><X /></span><span className="micro-label">{failure.needsArchive ? "IMPORT STOPPED" : failure.needsParameters ? "FIT PARAMETERS NEEDED" : job.progress < 19 ? "INSPECTION STOPPED" : "REDUCTION STOPPED"}</span><h2>{failure.title}</h2><p>{failure.message}</p>{failure.needsArchive
-    ? <Link className="primary-button single-task__action" href={PUBLIC_ARCHIVE_PATH}><FileArchive /> {failure.action}</Link>
-    : <button className="primary-button single-task__action" onClick={failure.needsUpload ? onReset : failure.needsReload ? () => window.location.reload() : onRetry}>{failure.needsUpload ? <CloudUpload /> : <RefreshCw />} {failure.action}</button>}<SupportLink jobId={job.id} stage="reduction" />{!failure.needsUpload && <button className="text-button" onClick={onReset}>Use another upload</button>}</section>;
+  const details = <section className="single-task single-task--failure"><span className="single-task__icon"><X /></span><span className="micro-label">{failure.needsArchive ? "IMPORT STOPPED" : failure.needsParameters ? "FIT PARAMETERS NEEDED" : job.progress < 19 ? "INSPECTION STOPPED" : "REDUCTION STOPPED"}</span><h2>{failure.title}</h2><p>{failure.message}</p>
+    <button className="primary-button single-task__action" disabled={disabled} onClick={failure.needsUpload ? onReset : failure.needsReload ? () => window.location.reload() : onRetry}>{failure.needsUpload ? <CloudUpload /> : <RefreshCw />} {failure.action}</button>
+    {failure.needsArchive && <Link className="text-button" href={PUBLIC_ARCHIVE_PATH}>Open archive</Link>}
+    <SupportLink jobId={job.id} stage="reduction" />{!failure.needsUpload && <button className="text-button" disabled={disabled} onClick={onReset}>Use another upload</button>}</section>;
   return preliminary ? <><QuickLookCurve key={job.id} jobId={job.id} stopped />{details}</> : details;
 }
 
