@@ -175,6 +175,14 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     }
   }, [open]);
 
+  const prefetch = useCallback(async (id: string) => {
+    try { await (await ensureClient(id, false)).prefetchObservation(id); }
+    catch { /* Another tab or unavailable storage keeps the normal import path. */ }
+  }, [ensureClient]);
+  const cancelPrefetch = useCallback(async (id: string) => {
+    await controllers.current.get(id)?.client.cancelPrefetch();
+  }, []);
+
   /** Stop an opening transfer before switching; never start its inspection afterwards. */
   const cancelOpening = useCallback(async (id: string) => {
     const pending = opening.current.get(id);
@@ -211,7 +219,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   useKeepRunningTasks((owner === userId ? jobs : []).filter(job => !job.serverMode && ["queued", "running"].includes(job.state)).map(job => ({
     id: `observation:${job.id}`, title: job.target || job.sourceName, message: job.message, percent: reductionProgress(job.message)?.percent ?? null,
   })));
-  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, waitingForLock, takeControl, open, cancelOpening, stop, discard };
+  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, waitingForLock, takeControl, open, prefetch, cancelPrefetch, cancelOpening, stop, discard };
 }
 
 export function BrowserObservationWorkspace({ workspace, job, error, requiresServer = false, openingMessage, waitingForLock = false, onTakeControl, awaitingChoice = false, onOpenLocal, onRetry, onServer, onSynced, renderStage }: {

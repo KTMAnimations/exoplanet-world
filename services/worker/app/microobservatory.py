@@ -236,6 +236,8 @@ def import_archive(root: Path, progress, cancelled: Event) -> None:
     total = 0
     provenance = []
     started = time.monotonic()
+    from .browser_import import start_zip, zip_progress
+    transfer_token = start_zip(root)
     try:
         with requests.Session() as session, zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED) as bundle:
             for index, image in enumerate(files):
@@ -279,10 +281,13 @@ def import_archive(root: Path, progress, cancelled: Event) -> None:
                 total += len(data)
                 name = ("darks/" if image["dark"] else "science/") + url.rsplit("/", 1)[-1]
                 bundle.writestr(name, data)
+                bundle.fp.flush()
+                zip_progress(root, transfer_token, bundle.fp.tell())
                 provenance.append({**image, "path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
             bundle.writestr("microobservatory-provenance.json", json.dumps({**manifest, "files": provenance,
                             "imported_at": datetime.now(timezone.utc).isoformat()}, indent=2))
         check_cancelled(cancelled)
         temporary.replace(destination)
+        zip_progress(root, transfer_token, destination.stat().st_size, complete=True)
     finally:
         temporary.unlink(missing_ok=True)

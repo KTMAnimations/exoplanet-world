@@ -31,7 +31,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         'X-Observation-Size': String(size), 'X-Browser-Source-Receipt': browserSourceReceipt({ owner: user.id, jobId: id, checksum, size, name }, secret),
         'Cache-Control': 'private, no-store' } });
     }
-    const source = await getWorkerBrowserSource(id, { disk, frame, source: params.get("source") ?? undefined, signal: request.signal });
+    const metadata = params.get("metadata") === "true" && frame === undefined;
+    const source = await getWorkerBrowserSource(id, { disk, frame, metadata, source: params.get("source") ?? undefined, signal: request.signal });
     if (frame !== undefined && (!Number.isSafeInteger(Number(source.headers.get("content-length")))
       || Number(source.headers.get("content-length")) <= 0 || !/^[a-f0-9]{64}$/.test(source.headers.get("x-browser-source-sha256") ?? ""))) {
       await source.body?.cancel(); throw new Response("The original frame transfer could not be verified.", { status: 502 });
@@ -46,6 +47,11 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     }
     const name = job.source_name.trim();
     const receipt = browserSourceReceipt({ owner: user.id, jobId: id, checksum, size, name }, secret);
+    if (metadata) {
+      await source.body?.cancel();
+      return Response.json({cached:true}, {headers:{"X-Observation-Size":String(size), "X-Observation-Name":encodeURIComponent(name),
+        "X-Browser-Source-Sha256":checksum, "X-Browser-Source-Receipt":receipt, "X-Browser-Source-Cached":"true", "Cache-Control":"private, no-store"}});
+    }
     return new Response(source.body, { headers: { "Content-Type": source.headers.get("content-type") ?? "application/zip", "Content-Length": source.headers.get("content-length")!, "X-Observation-Size": String(size),
       "X-Observation-Name": encodeURIComponent(name), ...(job.target ? { "X-Observation-Target": encodeURIComponent(job.target) } : {}), "X-Browser-Source-Receipt": receipt, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
   } catch (error) {

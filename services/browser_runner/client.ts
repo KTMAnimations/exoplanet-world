@@ -6,6 +6,8 @@ import { checkBrowserArchive, browserArchiveSize } from "@/lib/browser-archive-l
 import { browserDiskAvailable, browserStorageBudget, localStorageKey, readLocalSource, writeLocalSource, removeLocalSource, removeLocalObservation,
   removeLocalSources, type LocalSource, type LocalDirectory, type LocalDirectoryDescriptor } from "@/lib/browser-disk-storage";
 import { downloadDirectoryFrames } from "@/lib/browser-directory-transfer";
+import { prefetchArchive, type ArchivePrefetch, type ArchivePrefetchStatus } from "@/lib/browser-import-prefetch";
+import { backgroundTimeout } from "@/lib/background-timer";
 import { receiptUrl } from "@/lib/aavso-receipt";
 import type { FramePreparation, ObservationReview } from "@/lib/reduction-selection";
 import { BrowserFramePreparation } from "./frame-preparation";
@@ -242,7 +244,9 @@ export async function stageBrowserUpload(user: BrowserUser, file: File, imported
   if (existing) throw new Error("Observation already saved. Open its existing workspace.");
   let source = imported?.source;
   if (browserDiskAvailable()) {
-    job.storageKey = await localStorageKey(user.id, job.id);
+    const generation = currentGeneration(job.id);
+    if (generation !== job.id) job.localGeneration = generation;
+    job.storageKey = await localStorageKey(user.id, generation);
     source ??= await writeLocalSource(job.storageKey, file.name, file.stream(), file.size);
   }
   try {
@@ -336,6 +340,7 @@ export class BrowserWorkspace {
   private artifactLoads = new Map<string, Promise<void>>();
   private importing = new Map<string, AbortController>();
   private importSettled = new Map<string, Promise<void>>();
+  private archivePrefetch: {id: string; controller: AbortController; promise: Promise<void>} | null = null;
   private localPlates = new Map<string, LocalPlateSolve>();
   private plateOperations = new Map<string, Promise<Json>>();
   private plateCancellations = new Map<string, Set<AbortController>>();
@@ -385,7 +390,15 @@ export class BrowserWorkspace {
     const recoveryTicket = `exoplanet-browser-recovery:${id}`;
     localStorage.setItem(recoveryTicket, generation);
     const record = await stored<Saved | undefined>("readonly", store => store.get(id));
-    if (record?.userId !== this.user.id) throw new Error("No saved copy is available in this browser. Open this observation on the device where it was saved.");
+    if (record?.userId !== this.user.id) {
+      // A frozen tab may own only an early archive transfer. There is no
+      // scientific workspace yet; reopen the authenticated server source in
+      // a fresh namespace instead of waiting for that tab's pending copy.
+      this.lockAbort.signal.throwIfAborted();
+      if (localStorage.getItem(recoveryTicket) !== generation) throw new Error("Control moved to another tab.");
+      localStorage.setItem(generationKey(id),generation);
+      return;
+    }
     const state = await stored<SavedState | undefined>("readonly", store => store.get(id), "observation-state");
     const saved = state?.userId === this.user.id ? state : record;
     const storageKey = browserDiskAvailable() ? await localStorageKey(this.user.id, generation) : undefined;
@@ -603,6 +616,7 @@ export class BrowserWorkspace {
     this.handingOff = (async () => {
       if (this.active && this.active !== id) throw new Error("Another observation is computing in that tab. Stop it before transferring control.");
       if (this.ownsWorkspaceLock) {
+        await this.cancelPrefetch();
         const opening = this.importSettled.get(id);
         if (opening) { this.importing.get(id)?.abort(); await opening; }
         const job = this.jobs.get(id);
@@ -630,6 +644,7 @@ export class BrowserWorkspace {
     this.lockAbort.abort(new Error("Browser workspace closed"));
     this.operation++;
     for (const controller of this.importing.values()) controller.abort();
+    this.archivePrefetch?.controller.abort();
     for (const controllers of this.plateCancellations.values()) for (const controller of controllers) controller.abort();
     this.controlChannel?.close(); this.controlChannel = null;
     this.stopWorker();
@@ -845,9 +860,61 @@ export class BrowserWorkspace {
     } finally { if (operation === this.operation) this.active = null; }
   }
 
+  prefetchObservation(id: string): Promise<void> {
+    if (!browserDiskAvailable() || !this.hasControl() || this.jobs.has(id)) return Promise.resolve();
+    if (this.archivePrefetch?.id === id) return this.archivePrefetch.promise;
+    const controller = new AbortController();
+    this.message = "Copying downloaded inputs…"; this.onChange();
+    const signal = controller.signal;
+    const task = {id, controller, promise: Promise.resolve()};
+    task.promise = (async () => {
+      const generation = currentGeneration(id), key = await localStorageKey(this.user.id, generation);
+      const cacheId = `prefetch:${generation}`;
+      const existing = await stored<ArchivePrefetch | undefined>("readonly", store => store.get(cacheId), "observation-state");
+      const saved: ArchivePrefetch = existing?.userId === this.user.id && existing.key === key ? existing
+        : {id:cacheId,userId:this.user.id,key,files:{}};
+      await checkBrowserStorage(0,0);
+      const url = `/api/jobs/${id}/browser-prefetch`;
+      await prefetchArchive({saved,signal,
+        status: async () => readApiResponse<ArchivePrefetchStatus>(await this.network(url, {cache:"no-store",signal}), "Could not copy downloaded inputs"),
+        download: async (query, name, transferSignal, bytes, checksum) => {
+          if (!this.hasControl()) throw new Error("Control moved to another tab.");
+          if (bytes) await checkBrowserStorage(bytes,0);
+          const response = await this.network(`${url}?${query}`, {cache:"no-store",signal:transferSignal});
+          if (!response.ok) { await readApiResponse(response,"Could not copy downloaded inputs"); throw new Error("Archive input unavailable"); }
+          return writeLocalSource(key,name,response.body!,bytes,transferSignal,checksum,true);
+        },
+        read:readLocalSource,remove:removeLocalSource,
+        checkpoint: async () => {
+          signal.throwIfAborted();
+          if (!this.hasControl()) throw new Error("Control moved to another tab.");
+          await stored("readwrite",store=>store.put(saved),"observation-state");
+        },
+        pause: () => new Promise<void>((resolve,reject) => {
+          const abort = () => {cancel();reject(signal.reason);};
+          const cancel = backgroundTimeout(() => {signal.removeEventListener("abort",abort);resolve();},1000);
+          signal.addEventListener("abort",abort,{once:true});
+          if (signal.aborted) abort();
+        }),
+      });
+    })().catch(() => { /* Optional overlap: the normal verified transfer remains available. */ })
+      .finally(() => { if (this.archivePrefetch === task) this.archivePrefetch = null; });
+    this.archivePrefetch = task;
+    return task.promise;
+  }
+
+  async cancelPrefetch() {
+    const task = this.archivePrefetch;
+    task?.controller.abort();
+    await task?.promise;
+    if (this.archivePrefetch === task) this.archivePrefetch = null;
+  }
+
   async importObservation(id: string) {
     if (this.disposed) throw new Error("Browser workspace closed");
     if (this.observationId && id !== this.observationId) throw new Error("Open this observation in its own workspace.");
+    await this.archivePrefetch?.promise;
+    if (!this.hasControl() || this.handingOff) throw new Error("Browser workspace closed");
     const controller = new AbortController(); this.importing.set(id, controller); this.onChange();
     let settled!: () => void;
     const finished = new Promise<void>(resolve => { settled = resolve; });
@@ -881,6 +948,8 @@ export class BrowserWorkspace {
     if (this.active) throw new Error("Stop the active calculation before opening another observation.");
     this.message = "Downloading observation…"; this.onChange();
     const previousDirectory = this.directories.get(id);
+    const prefetched = await stored<ArchivePrefetch | undefined>("readonly",store=>store.get(`prefetch:${currentGeneration(id)}`),"observation-state").catch(() => undefined);
+    const prefetch = prefetched?.userId === this.user.id && prefetched.key === await localStorageKey(this.user.id,currentGeneration(id)) ? prefetched : undefined;
     let cachedAvailable = Boolean(saved && this.files.has(id));
     if (saved && (previousDirectory || this.sources.has(id))) {
       try {
@@ -891,11 +960,23 @@ export class BrowserWorkspace {
     }
     const sourceUrl = `/api/jobs/${id}/browser-source${browserDiskAvailable() ? "?disk=true" : ""}`;
     const cachedQuery = cachedAvailable && saved?.checksumSha256 ? `${browserDiskAvailable() ? '&' : '?'}cached=${saved.checksumSha256}&size=${saved.sourceSize}` : '';
-    let response = await this.network(sourceUrl + cachedQuery, { cache: "no-store", signal });
+    let response = await this.network(sourceUrl + cachedQuery + (!cachedQuery && prefetch?.zip ? `${sourceUrl.includes("?") ? "&" : "?"}metadata=true` : ""), { cache: "no-store", signal });
     if (cachedQuery && response.status === 409 && (await response.clone().json().catch(() => null))?.cacheMiss) {
       await response.body?.cancel(); response = await this.network(sourceUrl, { cache: 'no-store', signal });
     }
     if (!response.ok) { await readApiResponse(response, "Could not open this observation in the browser"); throw new Error("Observation unavailable"); }
+    let prefetchedZip = prefetch?.zip;
+    if (prefetchedZip && !saved) {
+      try {
+        if (prefetchedZip.key !== prefetch?.key || prefetchedZip.size !== Number(response.headers.get("x-observation-size")) || prefetchedZip.sha256 !== response.headers.get("x-browser-source-sha256")) throw new Error("Archive bytes changed");
+        await readLocalSource(prefetchedZip);
+      } catch {
+        prefetchedZip = undefined;
+        await response.body?.cancel();
+        response = await this.network(sourceUrl,{cache:"no-store",signal});
+        if (!response.ok) { await readApiResponse(response,"Could not download this observation"); throw new Error("Observation unavailable"); }
+      }
+    }
     const receipt = response.headers.get("x-browser-source-receipt");
     const name = decodeURIComponent(response.headers.get("x-observation-name") ?? "observation.zip");
     const usingCachedOriginal = response.headers.get('x-browser-source-cached') === 'true';
@@ -970,10 +1051,10 @@ export class BrowserWorkspace {
       finally { this.active = null; this.onChange(); }
       return saved;
     }
-    const directoryTransfer = response.headers.get("content-type")?.includes("application/json");
+    const directoryTransfer = !prefetchedZip && response.headers.get("content-type")?.includes("application/json");
     const size = Number(response.headers.get("x-observation-size") ?? response.headers.get("content-length")) || 0;
     if (browserDiskAvailable()) await navigator.storage?.persist?.().catch(() => false);
-    try { if (!directoryTransfer) await checkBrowserStorage(size); }
+    try { if (!directoryTransfer) await checkBrowserStorage(prefetchedZip ? 0 : size, size); }
     catch (error) { await response.body?.cancel(); throw error; }
     if (directoryTransfer) {
       const descriptor = await readApiResponse<LocalDirectoryDescriptor>(response, "Could not transfer the original frame manifest");
@@ -984,7 +1065,11 @@ export class BrowserWorkspace {
         const old = previousDirectory.descriptor.files[index];
         return frame.index !== old.index || frame.path !== old.path || frame.bytes !== old.bytes || frame.sha256 !== old.sha256;
       }))) throw new Error('The restored sequence has different original frames. Your local copy and review were preserved.');
-      const key = await localStorageKey(this.user.id, saved?.localGeneration ?? id);
+      const key = await localStorageKey(this.user.id, saved?.localGeneration ?? currentGeneration(id));
+      const cachedFrame = (frame: LocalDirectoryDescriptor["files"][number]) => {
+        const cached = prefetch?.files[frame.path];
+        return cached?.key === key && cached.sha256 === frame.sha256 && cached.size === frame.bytes && cached.name === frame.path.slice(8) ? cached : null;
+      };
       const transferId = `download:${this.user.id}:${saved?.localGeneration ?? id}`;
       let pending = await stored<DirectoryTransfer | undefined>("readonly", store => store.get(transferId), "observation-state");
       if (pending && (pending.key !== key || pending.checksum !== descriptor.source_sha256)) {
@@ -993,7 +1078,9 @@ export class BrowserWorkspace {
         pending = undefined;
       }
       const transfer: DirectoryTransfer = pending ?? { id: transferId, userId: this.user.id, key,
-        checksum: descriptor.source_sha256, updatedAt: Date.now(), files: [...(previousDirectory?.files ?? [])] };
+        checksum: descriptor.source_sha256, updatedAt: Date.now(), files: previousDirectory?.files ? [...previousDirectory.files]
+          : descriptor.files.map(cachedFrame) };
+      for (const frame of descriptor.files) transfer.files[frame.index] ??= cachedFrame(frame);
       await checkBrowserStorage(Math.max(0, size - transfer.files.reduce((sum, file) => sum + (file?.size ?? 0), 0)), 0);
       // Commit each verified original reference. Interrupted transfers resume
       // without holding a whole sequence in memory or orphaning completed files.
@@ -1022,6 +1109,7 @@ export class BrowserWorkspace {
           telescope: null, observedAt: null, frameCount: null, artifacts: [], quality: null, submission: null, error: null,
           createdAt: now, updatedAt: now, synced: false, registered: false, syncError: "", sequence: 0,
           pendingInspection: true, adoptReceipt: receipt, handoff,
+          ...(currentGeneration(id) !== id ? {localGeneration:currentGeneration(id)} : {}),
           ...(saved ? { attempt: saved.attempt, recoveryKey: saved.recoveryKey, pixelScale: saved.pixelScale,
             pixelScaleSource: saved.pixelScaleSource, target: saved.target, metadata: saved.metadata, sequence: saved.sequence,
             createdAt: saved.createdAt, artifacts: saved.artifacts, quality: saved.quality, submission: saved.submission,
@@ -1030,14 +1118,17 @@ export class BrowserWorkspace {
         else await stored("readwrite", store => store.add({ id, userId: this.user.id, job, directory } satisfies Saved));
         this.directories.set(id, directory); this.jobs.set(id, job);
         await stored("readwrite", store => store.delete(transferId), "observation-state").catch(() => {});
+        await stored("readwrite", store => store.delete(`prefetch:${currentGeneration(id)}`), "observation-state").catch(() => {});
         this.onChange();
         return job;
       }
     }
     let source: LocalSource | undefined;
     let file: File;
-    if (browserDiskAvailable()) {
-      source = await writeLocalSource(await localStorageKey(this.user.id, saved?.localGeneration ?? id), name, response.body!,
+    if (prefetchedZip) {
+      await response.body?.cancel(); source = prefetchedZip; file = new File([await readLocalSource(source)],name);
+    } else if (browserDiskAvailable()) {
+      source = await writeLocalSource(await localStorageKey(this.user.id, saved?.localGeneration ?? currentGeneration(id)), name, response.body!,
         Number(response.headers.get("content-length")) || undefined, signal);
       file = await readLocalSource(source);
     } else {
@@ -1053,6 +1144,7 @@ export class BrowserWorkspace {
     job.handoff = handoff;
     job.target = response.headers.get("x-observation-target") ? decodeURIComponent(response.headers.get("x-observation-target")!) : null;
     this.files.set(id, file); this.jobs.set(id, job); await this.save(job); this.onChange();
+    await stored("readwrite", store => store.delete(`prefetch:${currentGeneration(id)}`), "observation-state").catch(() => {});
     return job;
   }
 
@@ -1112,6 +1204,7 @@ export class BrowserWorkspace {
   async cancel(id: string, {preserveReview = false}: {preserveReview?:boolean} = {}) {
     const reviewing = preserveReview && this.jobs.get(id)?.state === "ready";
     if (this.active && this.active !== id) throw new Error("Another observation is computing. Stop it from its observation page.");
+    if (this.archivePrefetch?.id === id) await this.cancelPrefetch();
     this.importing.get(id)?.abort();
     this.assistedSolves.delete(id);
     this.operation++; this.active = null; this.backgroundAnalysis = null;

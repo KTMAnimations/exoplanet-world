@@ -30,22 +30,23 @@ async function sourceDirectory(key: string, create = false) {
   return observation.getDirectoryHandle("sources", { create });
 }
 
-export async function writeLocalSource(key: string, name: string, stream: ReadableStream<Uint8Array>, expectedSize?: number, signal?: AbortSignal, expectedSha256?: string): Promise<LocalSource> {
+export async function writeLocalSource(key: string, name: string, stream: ReadableStream<Uint8Array>, expectedSize?: number, signal?: AbortSignal, expectedSha256?: string, recordHash = false): Promise<LocalSource> {
   const directory = await sourceDirectory(key, true);
   const file = crypto.randomUUID();
   const handle = await directory.getFileHandle(file, { create: true });
   try {
     const writable = await handle.createWritable();
-    const hash = expectedSha256 ? await createSHA256() : null;
+    const hash = expectedSha256 || recordHash ? await createSHA256() : null;
     hash?.init();
     const verified = hash ? stream.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) { hash.update(chunk); controller.enqueue(chunk); },
     })) : stream;
     await verified.pipeTo(writable, { signal });
-    if (hash && hash.digest("hex") !== expectedSha256) throw new Error("An original frame failed its integrity check. Retry downloading the observation.");
+    const digest = hash?.digest("hex");
+    if (expectedSha256 && digest !== expectedSha256) throw new Error("An original frame failed its integrity check. Retry downloading the observation.");
     const saved = await handle.getFile();
     if (!saved.size || expectedSize !== undefined && saved.size !== expectedSize) throw new Error("The original file transfer was incomplete. Retry downloading it.");
-    return { key, file, name, size: saved.size, ...(expectedSha256 ? { sha256: expectedSha256 } : {}) };
+    return { key, file, name, size: saved.size, ...(digest ? { sha256: digest } : {}) };
   } catch (error) { await directory.removeEntry(file).catch(() => {}); throw error; }
 }
 

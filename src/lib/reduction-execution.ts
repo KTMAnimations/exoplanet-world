@@ -6,10 +6,17 @@ export function requestedExecution(search: string): ReductionExecution {
 
 type ExecutionJob = { state: string; progress?: number; sourceName?: string; sourceSize?: number; execution?: { runtime?: string } | null };
 
+/** Copy immutable originals during import only when Local is intended. */
+export function canPrefetchArchive(job: ExecutionJob | null | undefined, preferred: ReductionExecution): boolean {
+  return Boolean(preferred === "browser" && job && !job.execution && job.sourceSize === 0
+    && ["queued","running"].includes(job.state) && (job.progress ?? 0) < 19
+    && /^(LCO|Liverpool|MicroObservatory)-/.test(job.sourceName ?? ""));
+}
+
 /** Importing on the server does not select the host for the later reduction. */
 export function defaultAccountExecution(job: ExecutionJob): ReductionExecution {
   if (job.execution?.runtime === "browser") return "browser";
-  if (!job.execution && job.state === "ready" && /^(LCO|MicroObservatory)-/.test(job.sourceName ?? "")) return DEFAULT_REDUCTION_EXECUTION;
+  if (!job.execution && job.state === "ready" && /^(LCO|Liverpool|MicroObservatory)-/.test(job.sourceName ?? "")) return DEFAULT_REDUCTION_EXECUTION;
   return "server";
 }
 
@@ -28,7 +35,7 @@ export function saveExecutionChoice(userId: string, jobId: string, value: Reduct
 
 /** A failed archive import must be retried before its inputs can transfer. */
 export function archiveImportNeedsServer(job: ExecutionJob | null, browserOwnsJob = false): boolean {
-  return Boolean(job && !browserOwnsJob && !job.execution && job.sourceSize === 0 && /^(LCO|MicroObservatory)-/.test(job.sourceName ?? "")
+  return Boolean(job && !browserOwnsJob && !job.execution && job.sourceSize === 0 && /^(LCO|Liverpool|MicroObservatory)-/.test(job.sourceName ?? "")
     && job.state === "failed" && (job.progress ?? 0) < 19);
 }
 

@@ -154,6 +154,11 @@ class BrowserSourceTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.content, b"original")
                 self.assertEqual(response.headers["x-browser-source-sha256"], hashlib.sha256(b"original").hexdigest())
+                metadata = client.get(path + "?metadata_only=true", headers=headers)
+                self.assertEqual(metadata.status_code, 200)
+                self.assertEqual(metadata.json(), {"cached": True})
+                self.assertEqual(metadata.headers["x-browser-source-size"], "8")
+                self.assertEqual(metadata.headers["x-browser-source-sha256"], response.headers["x-browser-source-sha256"])
                 preparation = {store.path.parent / job_id / "frame-preparation.json": object()}
                 with patch.object(main.frame_preparation, "tasks", preparation):
                     response = client.get(path, headers=headers)

@@ -114,15 +114,26 @@ export async function observationInputStatuses(jobIds: string[]): Promise<Record
   return (await workerPayload<{ items: Record<string, ObservationInputs> }>(response, "Could not check observation expiry")).items;
 }
 
-export async function getWorkerBrowserSource(jobId: string, options?: { disk?: boolean; frame?: number; source?: string; signal?: AbortSignal }) {
+export async function getWorkerBrowserSource(jobId: string, options?: { disk?: boolean; frame?: number; source?: string; metadata?: boolean; signal?: AbortSignal }) {
   const params = new URLSearchParams();
   if (options?.disk) params.set("disk", "true");
+  if (options?.metadata) params.set("metadata_only", "true");
   if (options?.frame !== undefined) { params.set("frame", String(options.frame)); params.set("source_sha256", options.source ?? ""); }
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/browser-source${params.size ? `?${params}` : ""}`,
     { headers: headers(), cache: "no-store", signal: options?.signal }, 1, 120_000);
   if (!response.ok) {
     const body = await workerPayload(response, "Original observation unavailable");
     throw new Response(typeof body.detail === "string" ? body.detail : "Original observation is unavailable.", { status: response.status < 500 ? response.status : 502 });
+  }
+  return response;
+}
+
+export async function getWorkerBrowserPrefetch(jobId: string, params: URLSearchParams, signal: AbortSignal) {
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/browser-prefetch?${params}`,
+    { headers: headers(), cache: "no-store", signal }, 1, params.has("token") ? 1_260_000 : 120_000);
+  if (!response.ok) {
+    const body = await workerPayload(response, "Could not copy archive inputs");
+    throw new Response(typeof body.detail === "string" ? body.detail : "Archive inputs unavailable.", {status:response.status < 500 ? response.status : 502});
   }
   return response;
 }

@@ -9,7 +9,7 @@ import { ExecutionContext, ObservationActivityContext, ObservationArtifactContex
 import { ExecutionChoice } from "@/components/execution-choice";
 import { ObservationInputRecovery, useObservationInputs } from "@/components/observation-inputs";
 import { inputExpiryLabel } from "@/lib/observation-inputs";
-import { archiveImportNeedsServer, defaultAccountExecution, DEFAULT_REDUCTION_EXECUTION, requestedExecution, runningExecution, saveExecutionChoice, storedExecutionChoice, type ReductionExecution } from "@/lib/reduction-execution";
+import { archiveImportNeedsServer, canPrefetchArchive, defaultAccountExecution, DEFAULT_REDUCTION_EXECUTION, requestedExecution, runningExecution, saveExecutionChoice, storedExecutionChoice, type ReductionExecution } from "@/lib/reduction-execution";
 import { BrowserObservationWorkspace, useBrowserWorkspace } from "@/components/browser-observation-workspace";
 import { releaseSubmittedOriginals, stageBrowserUpload } from "../../services/browser_runner/client";
 import { checkBrowserArchive } from "@/lib/browser-archive-limit";
@@ -131,6 +131,11 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const preferredExecution = activeJob ? executionChoices[activeJob.id]
     ?? (browserJob || activeJob.execution?.runtime === "browser" ? "browser" : accountJob ? defaultAccountExecution(activeJob) : DEFAULT_REDUCTION_EXECUTION) : execution;
   const currentExecution = runningExecution(activeJob, preferredExecution, Boolean(browserJob && !serverActive));
+  const prefetchImportId = canPrefetchArchive(accountJob,preferredExecution) ? accountJob!.id : null;
+  const prefetchBrowserImport = browser.prefetch;
+  useEffect(() => {
+    if (prefetchImportId) void prefetchBrowserImport(prefetchImportId);
+  }, [prefetchImportId,prefetchBrowserImport]);
   const inputs = useObservationInputs(accountJob, Boolean(browserJob && currentExecution === "browser"));
   const recoverInputs = Boolean(inputs.checking || inputs.error || inputs.inputs?.expired);
   const [reviewActivity, setReviewActivity] = useState(false);
@@ -605,6 +610,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     if (remove) setDeleteError("");
     mutatingJob.current = job.id;
     try {
+      await browser.cancelPrefetch(job.id);
       let workspace = browser.workspace;
       const local = browser.jobs.find(item => item.id === job.id && !item.serverMode);
       const serverJob = jobs.find(item => item.id === job.id);

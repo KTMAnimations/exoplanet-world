@@ -17,7 +17,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse, FileResponse, Response
+from fastapi.responses import JSONResponse, FileResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from pydantic import Field
 
@@ -333,8 +333,39 @@ def restore_observation_inputs(job_id: UUID, _: Auth, observer_code: Annotated[s
     return queue_input_restore(str(job_id), observer_code)
 
 
+@app.get("/jobs/{job_id}/browser-prefetch")
+async def prefetch_browser_source(job_id: UUID, request: Request, _auth: Auth, frame: int | None = None,
+                                  selection: str | None = None, token: str | None = None):
+    from .browser_import import status, original, zip_chunks
+    job = store.get(str(job_id))
+    if job is None:
+        raise HTTPException(status_code=404, detail="Observation not found")
+    if job.progress >= 19 or job.state not in {JobState.QUEUED, JobState.RUNNING, JobState.READY, JobState.FAILED, JobState.CANCELLED}:
+        raise HTTPException(status_code=409, detail="Only archive imports can be copied while downloading.")
+    root = _safe_child(store.path.parent, str(job_id))
+    if input_retention.status(root)["expired"]:
+        raise HTTPException(status_code=410, detail="Restore this observation's inputs first.")
+    try:
+        if token is not None:
+            current = await asyncio.to_thread(status, root, job.state.value)
+            if current["provider"] != "microobservatory" or current.get("zip", {}).get("token") != token or frame is not None:
+                raise ValueError("This archive download was restarted.")
+            def state():
+                current = store.get(str(job_id))
+                return current.state.value if current else "deleting"
+            return StreamingResponse(zip_chunks(root, token, request, state),
+                                     media_type="application/zip", headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"})
+        if frame is not None:
+            path, record = await asyncio.to_thread(original, root, frame, selection)
+            return FileResponse(path, media_type="application/fits", stat_result=path.stat(), headers={
+                "X-Browser-Source-Sha256": record["sha256"], "Cache-Control": "private, no-store"})
+        return JSONResponse(await asyncio.to_thread(status, root, job.state.value), headers={"Cache-Control": "private, no-store"})
+    except (ValueError, OSError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
 @app.get("/jobs/{job_id}/browser-source")
-def export_browser_source(job_id: UUID, _auth: Auth, disk: bool = False, frame: int | None = None, source_sha256: str | None = None):
+def export_browser_source(job_id: UUID, _auth: Auth, disk: bool = False, frame: int | None = None, source_sha256: str | None = None, metadata_only: bool = False):
     job = store.get(str(job_id))
     if job is None:
         raise HTTPException(status_code=404, detail="Observation not found")
@@ -376,6 +407,12 @@ def export_browser_source(job_id: UUID, _auth: Auth, disk: bool = False, frame: 
         raise HTTPException(status_code=413, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    if metadata_only:
+        size = source.stat().st_size
+        if temporary is not None:
+            temporary.cleanup()
+        return JSONResponse({"cached": True}, headers={"X-Browser-Source-Sha256": checksum,
+                            "X-Browser-Source-Size": str(size), "Cache-Control": "private, no-store"})
     return FileResponse(source, media_type="text/plain" if source.suffix == ".txt" else "application/zip",
         stat_result=source.stat(), headers={"X-Browser-Source-Sha256": checksum, "Cache-Control": "private, no-store"},
         background=BackgroundTask(temporary.cleanup) if temporary is not None else None)

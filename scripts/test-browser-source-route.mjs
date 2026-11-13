@@ -42,6 +42,15 @@ test('disk directory transfers bind receipts to the complete input sequence inst
   assert.equal(source.calls.find(item=>item.worker).options.disk,true);
 });
 
+test('prefetched ZIPs claim their final receipt and checksum without transferring the body again',async()=>{
+  const source=route();const response=await source.get('?metadata=true');
+  assert.equal(response.status,200);assert.deepEqual(await response.json(),{cached:true});
+  assert.equal(response.headers.get('x-browser-source-sha256'),'a'.repeat(64));
+  assert.equal(response.headers.get('x-observation-size'),'3');
+  assert.equal(receipt.verifyBrowserSourceReceipt(response.headers.get('x-browser-source-receipt'),'owner',id,secret).checksum,'a'.repeat(64));
+  assert.equal(source.calls.find(item=>item.worker).options.metadata,true);
+});
+
 test('individual original frame streaming is owner scoped and rejects invalid sequence offsets and bindings',async()=>{
   for(const search of ['?disk=true&frame=-1&source='+ 'a'.repeat(64), '?disk=true&frame=10000&source='+ 'a'.repeat(64), '?disk=true&frame=1&source=bad','?frame=1']) {
     const source=route();assert.equal((await source.get(search)).status,400);

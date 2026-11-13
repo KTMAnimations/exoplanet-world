@@ -1045,7 +1045,7 @@ test('reopening a server-backed local copy labels its pending import Local', () 
 test('a failed archive import keeps its server recovery despite a browser preference', async () => {
   const { runningExecution } = await import('../src/lib/reduction-execution.ts');
   const failed = { state: 'failed', progress: 3, sourceName: 'LCO-wasp-95-2025-10-10.zip', sourceSize: 0, execution: null };
-  for (const sourceName of [failed.sourceName, 'MicroObservatory-WASP-50-2026-10-22.zip']) {
+  for (const sourceName of [failed.sourceName, 'MicroObservatory-WASP-50-2026-10-22.zip', 'Liverpool-WASP-10-2026-11-11.zip']) {
     const job = { ...failed, sourceName };
     assert.equal(archiveImportNeedsServer(job), true);
     assert.equal(runningExecution(job, 'browser'), 'server');
@@ -1065,7 +1065,7 @@ test('Stop routes a browser-owned run to its workspace even when the view prefer
     const job = { id: 'job', state: 'running', execution: { kind: 'local', runtime: 'browser' } };
     const stopped = [], notices = [];
     const context = { jobActionBusy: false, browserView:false, mutatingJob: { current: null }, jobs: [job],
-      browser: { jobs: localPresent ? [job] : [], workspace: null, stop: async id => { stopped.push(id); return null; } },
+      browser: { cancelPrefetch: async () => {}, jobs: localPresent ? [job] : [], workspace: null, stop: async id => { stopped.push(id); return null; } },
       setJobAction() {}, setToast: value => notices.push(value), apiErrorMessage: error => error.message,
       fetch() { throw Error('Browser Stop must never call the server cancellation endpoint'); },
     };
@@ -1084,7 +1084,7 @@ test('Deleting a finished browser run stops only an outstanding server sync befo
     const calls = [], notices = [];
     let remaining = [job];
     const context = { jobActionBusy: false, browserView: false, mutatingJob: { current: null }, jobs: serverRecord ? [{ ...job, state: serverState }] : [],
-      browser: { jobs: localPresent ? [job] : [], workspace: null,
+      browser: { cancelPrefetch: async () => {}, jobs: localPresent ? [job] : [], workspace: null,
         stop: async id => {
           calls.push(['stop', id]);
           if (serverState === 'succeeded' || stopError) throw Error('Could not confirm the stopped run.');
@@ -1186,7 +1186,7 @@ test('Stop keeps server-owned running jobs on the existing server cancellation e
   const body = ts.transpileModule(source.slice(start, source.indexOf('\n  const retryObservation', start)), {}).outputText;
   const job = {id:'job',state:'running',progress:30}; const calls=[];
   const context = {jobActionBusy:false,browserView:false,mutatingJob:{current:null},jobs:[job],
-    browser:{jobs:[],workspace:null,stop(){throw Error('A server run cannot be stopped in the browser');}},
+    browser:{cancelPrefetch:async()=>{},jobs:[],workspace:null,stop(){throw Error('A server run cannot be stopped in the browser');}},
     setJobAction(){},setToast(){},setJobs(){},setDeleteError(){},AbortSignal,apiErrorMessage:error=>error.message,
     fetch:async(url,init)=>{calls.push([url,init.method]);return Response.json({job:{...job,state:'cancelled'}});},
     readApiResponse:response=>response.json(),encodeURIComponent};
@@ -1649,7 +1649,7 @@ test('deletion finishes local cleanup when its account copy is already gone',asy
   const calls=[],errors=[];
   const workspace={jobs:new Map([['job',job]]),fetch:async(url,init)=>{calls.push(['local',init.method]);return Response.json({deleted:true});}};
   const context={jobActionBusy:false,browserView:true,mutatingJob:{current:null},jobs:[job],
-    browser:{jobs:[job],workspace,stop:async()=>workspace},AbortSignal,
+    browser:{cancelPrefetch:async()=>{},jobs:[job],workspace,stop:async()=>workspace},AbortSignal,
     fetch:async(url,init)=>{calls.push(['server',init.method]);assert.ok(init.signal);return new Response(null,{status:404});},
     readApiResponse:response=>response.json(),setJobAction(){},setDeleteError:value=>errors.push(value),setToast(){},setJobs(){},
     clearObservationDrafts(){},setDeleteCandidate(){},setCheckoutOpened(){},router:{replace:path=>calls.push(['route',path])},
@@ -2278,6 +2278,16 @@ test('isolated recovery ignores legacy record writes and fences queued writes fr
   await h.originalSave(h.job);
   assert.equal(h.workspace.disposed,true);assert.equal(h.workspace.controlTransferred,true);
   assert.equal(writes.length,2);h.workspace.dispose();
+});
+
+test('taking over a frozen archive prefetch isolates the new copy before any local observation was saved', async () => {
+  const values=new Map(),storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};
+  const h=browserAdapter({storage});h.workspace.observationId='33333333-3333-4333-8333-333333333333';
+  h.useSavedRecords(undefined);
+  await h.workspace.recoverSavedObservation();
+  assert.ok(values.get('exoplanet-browser-generation:'+h.workspace.observationId).startsWith('recovered:'+h.workspace.observationId+':'));
+  assert.equal(h.workspace.files.get('job'),h.file,'Recovery preserves unrelated original inputs');
+  h.workspace.dispose();
 });
 
 
