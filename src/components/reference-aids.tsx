@@ -271,7 +271,8 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const activityBlocking = Boolean(calibrating || starting || active);
   const completed = activityMessage === suggestionActivity?.message ? suggestionActivity.completed : undefined;
   const total = activityMessage === suggestionActivity?.message ? suggestionActivity.total : undefined;
-  useEffect(() => { onActivity?.(activityMessage ? { message: activityMessage, blocking: activityBlocking, completed, total } : null); }, [onActivity, activityMessage, activityBlocking, completed, total]);
+  const startedAt = activityMessage === suggestionActivity?.message ? suggestionActivity.startedAt : undefined;
+  useEffect(() => { onActivity?.(activityMessage ? { message: activityMessage, blocking: activityBlocking, completed, total, startedAt } : null); }, [onActivity, activityMessage, activityBlocking, completed, total, startedAt]);
   useEffect(() => () => onActivity?.(null), [onActivity]);
   const report = calibrated?.calibration ?? reference.calibration;
   const applied = report.applied?.map((step) => `${step[0].toUpperCase()}${step.slice(1)} corrected`).join(" · ");

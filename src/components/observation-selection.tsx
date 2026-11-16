@@ -803,20 +803,22 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
                   : transitWarningUnaccepted ? "Review the transit timing warning before starting EXOTIC."
                   : !confirmed ? "Confirm the selected stars and observation settings." : null);
 
-  const progressPercent = activity?.total && activity.completed !== undefined
+  const progressPercent = activity?.total && Number.isFinite(activity.total) && activity.total > 0
+    && activity.completed !== undefined && Number.isFinite(activity.completed) && activity.completed >= 0
     ? Math.min(100, Math.max(0, activity.completed / activity.total * 100)) : null;
   const progressSummary = progressPercent === null ? "" :
-    `${activityLabel === "Comparison-star check" ? `${activity!.completed} of ${activity!.total} frames · ` : ""}${Math.round(progressPercent)}%`;
+    `${activityLabel === "Comparison-star check" ? `${activity!.completed} of ${activity!.total} frames · ` : ""}${Math.floor(progressPercent)}%`;
   const playback = step === "frames" ? <FramePlayback frames={review.frames} frameIndices={navigationIndices} index={index} ready={Boolean(rawPreview)} disabled={disabled}
     preloadable={review.frame_preparation ? framePreparation?.frames ?? {} : undefined} pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} onPlayingChange={setPlaybackActive} /> : null;
 
   return <section className="observation-review">
     {activity && createPortal(<div className="star-preparation" role="status" aria-live="polite">
       <LoaderCircle className="spin" aria-hidden="true" /><span>{activity.message}{progressSummary && <> {progressSummary}</>}</span>
+      <ActivityElapsed key={`${job.id}:${activity.startedAt ?? activityLabel}`} startedAt={activity.startedAt} label="Elapsed" className="star-preparation__elapsed" />
       {(execution === "browser" || localHelper) && <KeepRunningAction
-        activity={{ title: job.target || job.sourceName, message: activity.message, percent: progressPercent, runtime: localHelper ? "helper" : "browser" }} />}
-      <div className="star-preparation__track" role="progressbar" aria-label={activityLabel} aria-valuetext={activity.message}
-        {...(progressPercent !== null ? { "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(progressPercent) } : {})}>
+        activity={{ title: job.target || job.sourceName, message: `${activity.message}${progressSummary ? ` ${progressSummary}` : ""}`, percent: progressPercent, showPercent: false, runtime: localHelper ? "helper" : "browser" }} />}
+      <div className="star-preparation__track" role="progressbar" aria-label={activityLabel} aria-valuetext={`${activity.message}${progressSummary ? ` ${progressSummary}` : ""}`}
+        {...(progressPercent !== null ? { "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.floor(progressPercent) } : {})}>
         <i className={progressPercent === null ? "star-preparation__indeterminate" : undefined} style={progressPercent !== null ? { width: `${progressPercent}%` } : undefined} />
       </div>
     </div>, document.body)}

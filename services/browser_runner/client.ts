@@ -749,11 +749,12 @@ export class BrowserWorkspace {
           if (data.message) this.message = data.message;
           const analysis = this.backgroundAnalysis;
           const analysisStatus = analysis ? this.cache.get(analysis.key) as Json | undefined : undefined;
-          if (current && analysis?.jobId === current.id && (analysisStatus?.state === "queued" || analysisStatus?.state === "solving")) {
+          if (current && analysis?.jobId === current.id && analysisStatus?.phase !== "saving"
+            && (analysisStatus?.state === "queued" || analysisStatus?.state === "solving")) {
             this.cache.set(analysis.key, { ...analysisStatus, state: "solving",
               ...(data.message ? { message: data.message } : {}),
-              ...(data.completed !== undefined ? { completed_frames: data.completed } : {}),
-              ...(data.total !== undefined ? { total_frames: data.total } : {}) });
+              ...(analysisStatus.phase === "checking" && data.completed !== undefined ? { completed_frames: data.completed } : {}),
+              ...(analysisStatus.phase === "checking" && data.total !== undefined ? { total_frames: data.total } : {}) });
           }
           for (const plate of this.localPlates.values()) {
             if (current?.id === plate.jobId && plate.generation === this.operation && !plate.controller.signal.aborted) {
@@ -1855,17 +1856,25 @@ export class BrowserWorkspace {
         const operation = ++this.operation;
         let prepared!: () => void;
         this.backgroundAnalysis = { jobId: id, key: analysisKey, ready: new Promise(resolve => { prepared = resolve; }) };
+        const queued: Json = { ...request, frame_review_revision: request.revision, state: "queued", phase: "preparing",
+          started_at: Date.now() / 1000, stars: [], message: "Preparing comparison-star check…", request };
+        this.cache.set(analysisKey, queued);
         try { await this.mount(job); await this.checkpoint(job); }
-        catch (error) { if (operation === this.operation) { this.active = null; this.backgroundAnalysis = null; } throw error; }
+        catch (error) { if (operation === this.operation) { this.cache.set(analysisKey, { ...queued, state: "failed", message: detail(error) }); this.active = null; this.backgroundAnalysis = null; } throw error; }
         finally { prepared(); }
         if (operation !== this.operation) return json({ ...request, state: "cancelled" });
-        const queued = { ...request, frame_review_revision: request.revision, state: "queued", stars: [], message: "Analyzing comparison stars", request };
-        this.cache.set(analysisKey, queued);
-        void this.rpc<Json>(action === "diagnostics" ? "diagnostics" : "suggestions", job, request).then(async result => { if (operation === this.operation) { await this.checkpoint(job); this.cache.set(analysisKey, result); } })
+        const checking = { ...queued, phase: "checking", message: "Checking comparison stars…" };
+        this.cache.set(analysisKey, checking);
+        void this.rpc<Json>(action === "diagnostics" ? "diagnostics" : "suggestions", job, request).then(async result => {
+          if (operation !== this.operation) return;
+          this.cache.set(analysisKey, { ...queued, state: "solving", phase: "saving", message: "Saving comparison-star results…" });
+          await this.checkpoint(job);
+          if (operation === this.operation) this.cache.set(analysisKey, { ...result, started_at: queued.started_at });
+        })
           .catch(error => { if (operation === this.operation) this.cache.set(analysisKey, { ...queued, state: "failed", message: detail(error) }); })
           .finally(() => { if (operation === this.operation) { this.active = null; this.backgroundAnalysis = null;
             if (job.state === "ready") this.changed(job, { message: "Ready for review and reduction" }); } this.onChange(); });
-        return json(queued);
+        return json(checking);
       }
       const command = action === "selection/target-check" ? "target-check" : action === "selection/calibrate" ? "calibrate" : ["selection/solve", "selection/catalog"].includes(action) ? "solve" : /^frames\/\d+$/.test(action) ? "frame" : action;
       if (!["target-check", "calibrate", "solve", "frame", "review", "review/preparation", "report", "chart", "quick-look"].includes(command)) return json({ error: "This action is unavailable in the browser workspace" }, 404);

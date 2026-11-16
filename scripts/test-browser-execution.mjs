@@ -565,7 +565,10 @@ test('browser comparison progress reaches the polled analysis status', async () 
   for (let i = 0; i < 30 && !h.workers[0]?.snapshotPending; i++) await new Promise(resolve => setImmediate(resolve));
   h.workers[0].onmessage({ data: { event: true, completed: 20, total: 45, message: 'Preparing observation' } });
   const preparing = await (await h.workspace.fetch('/api/jobs/job/diagnostics?status=true', options)).json();
-  assert.equal(preparing.state, 'idle');
+  assert.equal(preparing.state, 'solving');
+  assert.equal(preparing.phase, 'preparing');
+  assert.equal(preparing.message, 'Preparing observation');
+  assert.equal(typeof preparing.started_at, 'number');
   assert.equal(preparing.completed_frames, undefined, 'Setup frame counts are not comparison measurements');
   h.workers[0].onmessage({ data: { id: h.workers[0].snapshotPending.id, result: new Uint8Array([1, 2, 3]) } });
   await analysis;
@@ -575,7 +578,22 @@ test('browser comparison progress reaches the polled analysis status', async () 
     assert.equal(status.state, 'solving');
     assert.equal(status.completed_frames, completed);
     assert.equal(status.total_frames, 45);
+    assert.equal(status.started_at, preparing.started_at, 'Frame progress must not restart the elapsed timer');
   }
+  const worker = h.workers[0], checkpoint = worker.snapshotPending;
+  worker.onmessage({ data: { id: worker.pending.id, result: { state: 'succeeded', completed_frames: 45, total_frames: 45, stars: [] } } });
+  for (let i = 0; i < 30 && worker.snapshotPending === checkpoint; i++) await new Promise(resolve => setImmediate(resolve));
+  const saving = await (await h.workspace.fetch('/api/jobs/job/diagnostics?status=true', options)).json();
+  assert.equal(saving.state, 'solving');
+  assert.equal(saving.message, 'Saving comparison-star results…');
+  assert.equal(saving.completed_frames, undefined, 'Finished frame counts must not masquerade as save progress');
+  assert.equal(saving.total_frames, undefined);
+  assert.equal(saving.started_at, preparing.started_at);
+  worker.onmessage({ data: { event: true, completed: 1, total: 1, message: 'Internal snapshot progress' } });
+  assert.equal((await (await h.workspace.fetch('/api/jobs/job/diagnostics?status=true', options)).json()).message, saving.message);
+  worker.onmessage({ data: { id: worker.snapshotPending.id, result: new Uint8Array([1, 2, 3]) } });
+  for (let i = 0; i < 30 && h.workspace.active; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await (await h.workspace.fetch('/api/jobs/job/diagnostics?status=true', options)).json()).state, 'succeeded');
   h.workspace.dispose();
 });
 

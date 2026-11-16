@@ -449,10 +449,11 @@ def diagnostics(root, request):
     frames = [item for item in review["frames"] if item["path"] not in parsed.excluded_frames and not item["error"]]
     if not frames:
         raise ValueError("Keep readable science frames")
+    emit(completed=0, total=len(frames), message=f"Measuring comparison stars: 0 of {len(frames)}")
     result = diagnose(root / "dataset", parsed, frames, Event(),
         lambda completed, total: emit(completed=completed, total=total, message=f"Measuring comparison stars: {completed} of {total}"))
     return {**result, "state": "succeeded", "request": parsed.model_dump(mode="json"),
-            "completed": len(frames), "total": len(frames), "message": "Comparison diagnostics completed"}
+            "completed_frames": len(frames), "total_frames": len(frames), "message": "Comparison diagnostics completed"}
 
 
 class Log(io.TextIOBase):

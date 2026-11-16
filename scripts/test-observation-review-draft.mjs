@@ -432,7 +432,7 @@ test('browsing via arrows, dropdown and viewer keeps stars, labels, calibrated r
     for (const name of ['reference', 'target', 'comparisons', 'comparisonLabels', 'excluded']) assert.deepEqual(plain(diagnostics[name]), plain(originalDiagnostics[name]));
     assert.deepEqual(harness.draft(), { ...selectionDraft, index: harness.draft().index, frameFilter: "selected", frameView: "calibrated", framesReviewed: true });
     assert.equal(harness.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.checked, true);
-    assert.equal(harness.nodes().find(node => node.props.role === 'progressbar').props['aria-valuenow'], 67);
+    assert.equal(harness.nodes().find(node => node.props.role === 'progressbar').props['aria-valuenow'], 66);
   };
   harness.button('Next frame').props.onClick();
   await harness.settle(); assertPreserved();
@@ -461,14 +461,24 @@ test('comparison checks fill the green banner from frame counts and keep unknown
   const harness = selectionHarness();
   await harness.settle();
   const report = harness.node('ReferenceAids').props.onActivity;
-  for (const completed of [0, 459, 918]) {
-    report({ message: 'Checking comparison stars…', completed, total: 918, blocking: false });
+  for (const completed of [0, 459, 917, 918]) {
+    report({ message: 'Checking comparison stars…', completed, total: 918, blocking: false, startedAt: 1794800000000 });
     await harness.settle();
     const progress = harness.nodes().find(node => node.props.role === 'progressbar');
-    assert.equal(progress.props['aria-valuenow'], completed / 918 * 100);
+    assert.equal(progress.props['aria-valuenow'], Math.floor(completed / 918 * 100));
     assert.equal(progress.props.children.props.style.width, `${completed / 918 * 100}%`);
     assert.equal(progress.props.children.props.className, undefined);
     assert.match(JSON.stringify(harness.nodes().find(node => node.props.className === 'star-preparation')), new RegExp(`${completed}.*of.*918.*frames`));
+    assert.equal(harness.node('ActivityElapsed').props.startedAt, 1794800000000);
+    assert.equal(harness.node('ActivityElapsed').props.label, 'Elapsed');
+  }
+  report({ message: 'Saving comparison-star results…', blocking: false, startedAt: 1794800000000 });
+  await harness.settle();
+  assert.equal(harness.node('ActivityElapsed').props.startedAt, 1794800000000);
+  assert.equal(harness.nodes().find(node => node.props.role === 'progressbar').props['aria-valuenow'], undefined);
+  for (const counts of [{ completed: NaN, total: 918 }, { completed: 1, total: Infinity }, { completed: -1, total: 918 }]) {
+    report({ message: 'Checking comparison stars…', ...counts, blocking: false }); await harness.settle();
+    assert.equal(harness.nodes().find(node => node.props.role === 'progressbar').props['aria-valuenow'], undefined);
   }
   report({ message: 'Plate solving reference frame…', blocking: true });
   await harness.settle();
@@ -556,7 +566,7 @@ test('background comparison checks leave image selection, removal and form contr
   assert.equal(harness.nodes().find(node => node.props.onClickCapture).props['aria-busy'], false);
   const progress = harness.nodes().find(node => node.props.role === 'progressbar');
   assert.equal(progress.props['aria-label'], 'Comparison-star check');
-  assert.equal(progress.props['aria-valuenow'], 67);
+  assert.equal(progress.props['aria-valuenow'], 66);
   for (const [name, key] of [['onClickCapture'], ['onChangeCapture'], ['onKeyDownCapture', 'Enter']]) {
     assert.deepEqual(harness.capture(name, key), { prevented: false, stopped: false });
   }

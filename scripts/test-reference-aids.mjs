@@ -756,22 +756,58 @@ test('comparison suggestion polling reports measured frame progress and clears i
   const activities = [];
   let poll;
   let result = { ...aidReference, planet_name: aidProps.planetName, target: [20, 30], filter_name: 'V',
-    calibrated: false, method: 'hybrid', state: 'solving', stars: [], completed_frames: 0, total_frames: 918 };
+    calibrated: false, method: 'hybrid', state: 'solving', stars: [], message: 'Querying Gaia DR3…', started_at: 1794800000 };
   const harness = hookHarness('../src/components/comparison-suggestions.tsx', {
     jobId: 'job', reference: aidReference, planetName: aidProps.planetName, target: [20, 30],
     filterName: 'V', calibrated: false, ready: true, disabled: false, onApply() {},
     onActivity: activity => activities.push(activity),
   }, async () => Response.json(result), {}, { setTimeout: callback => { poll = callback; return 1; }, clearTimeout() {} });
   await harness.settle();
+  assert.equal(activities.at(-1).message, 'Querying Gaia DR3…');
+  assert.equal(activities.at(-1).total, undefined);
+  assert.equal(activities.at(-1).startedAt, 1794800000000);
+  result = { ...result, completed_frames: 0, total_frames: 918 };
+  await poll(); await harness.settle();
   assert.equal(activities.at(-1).completed, 0);
   assert.equal(activities.at(-1).total, 918);
   result = { ...result, completed_frames: 459 };
   await poll(); await harness.settle();
   assert.equal(activities.at(-1).completed, 459);
+  assert.equal(activities.at(-1).message, 'Checking comparison stars…');
+  assert.equal(activities.at(-1).startedAt, 1794800000000);
+  result = { ...result, completed_frames: undefined, total_frames: undefined, message: 'Saving comparison-star results…' };
+  await poll(); await harness.settle();
+  assert.equal(activities.at(-1).message, result.message);
+  assert.equal(activities.at(-1).total, undefined);
+  assert.equal(activities.at(-1).startedAt, 1794800000000);
   result = { ...result, state: 'succeeded', completed_frames: 918 };
   await poll(); await harness.settle();
   assert.equal(activities.at(-1), null);
   harness.cleanup();
+});
+
+test('elapsed time uses the operation start, survives progress rerenders and catches up after a delayed tick', () => {
+  const states = [], effects = [];
+  let cursor = 0, now = 10_000, tick, cleared;
+  const jsx = (type, props) => ({ type, props });
+  const Component = moduleAt('../src/components/activity-elapsed.tsx', {
+    react: {
+      useState(initial) { const index = cursor++; if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+        return [states[index], value => { states[index] = value; }]; },
+      useEffect(callback) { effects.push(callback); },
+    }, 'react/jsx-runtime': { jsx, jsxs: jsx },
+  }, { Date: class extends Date { static now() { return now; } },
+    setInterval(callback) { tick = callback; return 7; }, clearInterval(id) { cleared = id; } }).ActivityElapsed;
+  const render = props => { cursor = 0; return Component(props); };
+  const text = node => node.props.children.join('');
+  const props = { label: 'Elapsed', startedAt: 1000 };
+  assert.equal(text(render(props)), 'Elapsed · 0:09');
+  const cleanup = effects[0]();
+  now = 70_000; tick();
+  assert.equal(text(render(props)), 'Elapsed · 1:09');
+  assert.equal(text(render({ ...props, className: 'star-preparation__elapsed' })), 'Elapsed · 1:09');
+  assert.equal(text(render({ ...props, startedAt: now })), 'Elapsed · 0:00');
+  cleanup(); assert.equal(cleared, 7);
 });
 
 test('suggestions start once after the solved target is accepted and passing stars are added once', async () => {

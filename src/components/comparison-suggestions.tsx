@@ -13,7 +13,7 @@ type SuggestedStar = { pixel: Pixel; label: string; source: string; fwhm: number
 type Suggestions = { state: "idle" | "queued" | "solving" | "succeeded" | "failed" | "cancelled";
   reference_file: string; frame_review_revision: string; planet_name: string; width: number; height: number;
   target: Pixel; filter_name: string; calibrated: boolean; method: string; message: string;
-  completed_frames?: number; total_frames?: number;
+  completed_frames?: number; total_frames?: number; started_at?: number;
   stars: SuggestedStar[]; warnings?: string[]; rejected?: { label: string; reason: string; pixel?: Pixel }[] };
 type Reference = { reference_file: string; frame_review_revision: string; width: number; height: number };
 export type SuggestedMarker = { pixel: Pixel; label: string; kind: "suggested-comparison" };
@@ -125,10 +125,14 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     });
     return () => { cancelled = true; };
   }, [autoRequest, disabled, active, canSuggest, reference, planetName, calibrated, wcsDigest, targetX, targetY, suggest]);
-  const completed = current?.completed_frames, total = current?.total_frames;
+  const running = current?.state === "queued" || current?.state === "solving" ? current : null;
+  const completed = running?.completed_frames, total = running?.total_frames;
+  const startedAt = running?.started_at === undefined ? undefined : running.started_at * 1000;
+  const activityMessage = total && total > 0 && completed !== undefined ? "Checking comparison stars…"
+    : running?.message || "Checking comparison stars…";
   useEffect(() => {
-    onActivity?.(active ? { message: "Checking comparison stars…", completed, total, blocking: false } : null);
-  }, [onActivity, active, completed, total]);
+    onActivity?.(active ? { message: activityMessage, completed, total, blocking: false, startedAt } : null);
+  }, [onActivity, active, activityMessage, completed, total, startedAt]);
   useEffect(() => () => onActivity?.(null), [onActivity]);
 
   return <div className="comparison-suggestions">

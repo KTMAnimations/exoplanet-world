@@ -7,7 +7,7 @@ import type { Pixel } from "@/lib/reduction-selection";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { ReferenceActivity } from "@/lib/reference-aids";
 
-type Result = { state: string; source?: "suggestions"; message?: string; completed_frames?: number; total_frames?: number;
+type Result = { state: string; source?: "suggestions"; message?: string; completed_frames?: number; total_frames?: number; started_at?: number;
   screening?: { retained: Pixel[]; removed: { label: string; pixel: Pixel; reason: string }[]; warnings: string[] };
   warnings?: string[]; alignment_failures?: number;
   stars?: { label: string; measured_frames: number; total_frames: number; relative_frames: number; relative_scatter_percent: number | null;
@@ -85,10 +85,14 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
       if (identity.current === selection) setError(apiErrorMessage(reason, "Could not stop comparison check"));
     } finally { setStarting(false); }
   };
-  const completed = current?.completed_frames, total = current?.total_frames;
+  const running = current?.state === "queued" || current?.state === "solving" ? current : null;
+  const completed = running?.completed_frames, total = running?.total_frames;
+  const startedAt = running?.started_at === undefined ? undefined : running.started_at * 1000;
+  const activityMessage = total && total > 0 && completed !== undefined ? "Checking comparison stars across frames…"
+    : running?.message || "Checking comparison stars across frames…";
   useEffect(() => {
-    onActivity?.(active ? { message: "Checking comparison stars across frames…", completed, total } : null);
-  }, [onActivity, active, completed, total]);
+    onActivity?.(active ? { message: activityMessage, completed, total, startedAt } : null);
+  }, [onActivity, active, activityMessage, completed, total, startedAt]);
   useEffect(() => () => onActivity?.(null), [onActivity]);
   const issues = current?.points?.flatMap((point) => point.stars.flatMap((star, index) => star.error
     ? [{ file: point.file, label: comparisonLabels[index] ?? `C${index + 1}`, error: star.error }]
