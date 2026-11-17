@@ -134,11 +134,14 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const scrubCache = useRef(new FramePreviewCache(96 * 1024 * 1024, new FramePreviewDiskStorage()));
   const frameResolution = step === "frames" ? "preview" : "full";
   const inspectDetail = display.zoom > 1;
+  const inspectingDetail = useRef(false);
   const previewPanel = useRef<HTMLDivElement>(null);
   const currentFrame = review?.frames[index];
   const preparedCurrent = currentFrame ? framePreparation?.frames[currentFrame.path] : undefined;
   const reductionImagesAvailable = canShowReductionImages(review, preparedCurrent);
   const effectiveFrameView = step === "frames" && review?.frame_preparation && reductionImagesAvailable ? frameView : "uploaded";
+  const needsPreparedFrame = effectiveFrameView === "calibrated" && !review?.on_demand_calibration;
+  const waitingForCurrentFrame = needsPreparedFrame && !preparedCurrent;
   const preparationRevision = review?.frame_preparation ? review.revision : null;
   const planetName = settings?.planet_name.trim() ?? "";
   const timedFrames = useMemo(() => (review?.frames ?? []).filter(frame => !frame.error && frame.observed_at).map(frame => {
@@ -324,6 +327,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   useEffect(() => {
     if (!review || !currentFrame) return;
+    const zoomedIn = inspectDetail && !inspectingDetail.current;
+    inspectingDetail.current = inspectDetail;
     const abort = new AbortController();
     const fullKey = framePreviewKey(job.id, review.revision, loadAttempt, index, effectiveFrameView, "full");
     cache.current.retainRequests(step === "frames" && (playbackActive || !inspectDetail) ? [] : [fullKey]);
@@ -331,7 +336,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     // Seeking cancels only requests for another view/revision or excluded inputs.
     scrubCache.current.retainRequests((step === "frames" ? [index, ...navigationIndices] : [])
       .map(i => framePreviewKey(job.id, review.revision, loadAttempt, i, effectiveFrameView, "preview")));
-    if (currentFrame.error || effectiveFrameView === "calibrated" && !preparedCurrent && !review.on_demand_calibration) return;
+    if (currentFrame.error || waitingForCurrentFrame) return;
     const apply = (next: FramePreview) => {
       if (abort.signal.aborted) return;
       setPreview(next); setPreviewView(effectiveFrameView); setFrameError("");
@@ -349,11 +354,15 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       void loadFrame(index).then(next => {
         if (abort.signal.aborted) return;
         apply(next);
-        if (step === "frames" && inspectDetail && !playbackActive) timer = setTimeout(() => {
-          void loadFrame(index, "full").then(apply).catch(() => {
-            // The usable preview stays visible; star selection retries full pixels.
-          });
-        }, 750);
+        if (step === "frames" && inspectDetail && !playbackActive) {
+          const loadDetail = () => {
+            void loadFrame(index, "full").then(apply).catch(() => {
+              // The usable preview stays visible; star selection retries full pixels.
+            });
+          };
+          if (zoomedIn) loadDetail();
+          else timer = setTimeout(loadDetail, 750);
+        }
       }).catch((reason) => {
         if (!abort.signal.aborted) setFrameError(apiErrorMessage(reason, "Could not preview this frame"));
       });
@@ -365,7 +374,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     else if (step === "frames" && displayedSnapshot.current.preview && displayedSnapshot.current.view === effectiveFrameView && !buffered) seekTimer = setTimeout(fetchPreview, 60);
     else fetchPreview();
     return () => { abort.abort(); clearTimeout(timer); clearTimeout(seekTimer); };
-  }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step, effectiveFrameView, preparedCurrent, navigationIndices, playbackActive, inspectDetail]);
+  }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step, effectiveFrameView, waitingForCurrentFrame, navigationIndices, playbackActive, inspectDetail]);
 
   useEffect(() => {
     if (!preparationRevision) return;
@@ -809,7 +818,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const progressSummary = progressPercent === null ? "" :
     `${activityLabel === "Comparison-star check" ? `${activity!.completed} of ${activity!.total} frames · ` : ""}${Math.floor(progressPercent)}%`;
   const playback = step === "frames" ? <FramePlayback frames={review.frames} frameIndices={navigationIndices} index={index} ready={Boolean(rawPreview)} disabled={disabled}
-    preloadable={review.frame_preparation ? framePreparation?.frames ?? {} : undefined} pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} onPlayingChange={setPlaybackActive} /> : null;
+    preloadable={effectiveFrameView === "calibrated" ? framePreparation?.frames ?? {} : undefined} pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} onPlayingChange={setPlaybackActive} /> : null;
 
   return <section className="observation-review">
     {activity && createPortal(<div className="star-preparation" role="status" aria-live="polite">

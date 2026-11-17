@@ -566,6 +566,8 @@ test('browser comparison progress reaches the polled analysis status', async () 
   h.workers[0].onmessage({ data: { event: true, completed: 20, total: 45, message: 'Preparing observation' } });
   const preparing = await (await h.workspace.fetch('/api/jobs/job/diagnostics?status=true', options)).json();
   assert.equal(preparing.state, 'solving');
+  assert.deepEqual(await (await h.workspace.fetch('/api/jobs/job/diagnostics', options)).json(), preparing,
+    'An identical start request rejoins the running check during preparation');
   assert.equal(preparing.phase, 'preparing');
   assert.equal(preparing.message, 'Preparing observation');
   assert.equal(typeof preparing.started_at, 'number');
@@ -1266,6 +1268,28 @@ test('browser EXOTIC starts with a reference warning or without any completed ta
   assert.equal(h.commands.filter(request => request.command === 'target-check').length, completed ? 1 : 0);
   h.workspace.dispose();
  }
+});
+
+test('reopening a checked target or calibrated reference reuses its exact result during other work', async () => {
+  const h = browserAdapter();
+  const post = (action, body) => h.workspace.fetch('/api/jobs/job/selection/' + action, { method: 'POST', body: JSON.stringify(body) });
+  const base = { reference_file: 'frame.fits', revision: 'rev' };
+  const target = { ...base, target: [11, 15] }, calibration = { ...base, calibrated: true };
+  for (const [action, body] of [['target-check', target], ['calibrate', calibration]]) {
+    const first = await post(action, body);
+    assert.equal(first.status, 200);
+    h.workspace.active = 'job';
+    const saved = await post(action, body);
+    assert.equal(saved.status, 200);
+    assert.deepEqual(await saved.json(), await first.json());
+    h.workspace.active = null;
+    assert.equal(h.commands.filter(request => request.command === action).length, 1);
+  }
+  h.workspace.active = 'job';
+  for (const body of [{ ...target, revision: 'new' }, { ...target, target: [11, 16] }, { ...target, reference_file: 'other.fits' }]) {
+    assert.equal((await post('target-check', body)).status, 409);
+  }
+  h.workspace.dispose();
 });
 
 test('automatic browser target checks wait quietly for ongoing calculations without cancelling them', async () => {

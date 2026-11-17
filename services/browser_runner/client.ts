@@ -1826,7 +1826,11 @@ export class BrowserWorkspace {
         }
         return json(this.cache.get(key));
       }
-      if (this.cache.has(key) && method === "GET" && action !== "review/preparation") return json(this.cache.get(key));
+      // These POSTs read immutable reference pixels. Reuse an exact, revision-scoped
+      // result before checking worker availability or interrupting comparison work.
+      const referenceRead = method === "POST" && body.reference_file && body.revision
+        && (action === "selection/target-check" || action === "selection/calibrate");
+      if ((method === "GET" || referenceRead) && this.cache.has(key)) return json(this.cache.get(key));
       if (action === "transit-model") {
         if (this.active) throw new Error("Wait for the current calculation to finish before loading transit parameters.");
         await this.mount(job);
@@ -1850,7 +1854,7 @@ export class BrowserWorkspace {
           }
           return json(current ?? { ...request, frame_review_revision: request.revision, state: "idle", stars: [], message: "Ready to analyze" });
         }
-        if (current?.state === "succeeded") return json(current);
+        if (current && (current.state === "succeeded" || this.backgroundAnalysis?.key === analysisKey)) return json(current);
         if (this.active) throw new Error("Another browser operation is running. Wait for it or stop it first.");
         this.active = id;
         const operation = ++this.operation;

@@ -222,6 +222,24 @@ test('fast playback advances without an added wait and pauses on unreadable fram
   harness.cleanup();
 });
 
+test('a distant preload failure lets earlier frames play and retries when that frame is reached', async () => {
+  let failLast;
+  const harness = playbackHarness(index => index === 2
+    ? new Promise((_, reject) => { failLast = reject; }) : Promise.resolve(preview(index)));
+  await harness.settle();
+  harness.button().props.onClick(); await harness.settle();
+  failLast(new Error('Preview unavailable')); await harness.settle();
+  assert.equal(harness.button().props['aria-pressed'], true);
+  await harness.tick(500);
+  assert.deepEqual(harness.advances.map(item => item.index), [1]);
+  await harness.tick(500);
+  assert.equal(harness.fetched.filter(i => i === 2).length, 2);
+  failLast(new Error('Preview unavailable')); await harness.settle();
+  assert.equal(harness.button().props['aria-pressed'], false);
+  assert.match(harness.text(), /Playback paused.*Preview unavailable/);
+  harness.cleanup();
+});
+
 test('a preload failure pauses on the current frame and can be retried', async () => {
   let fail = true;
   const harness = playbackHarness(async index => { if (fail) throw new Error('Preview server unavailable'); return preview(index); });
