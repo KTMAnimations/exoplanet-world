@@ -24,7 +24,7 @@ export default async function GuidePage({ params }: Props) {
   const url = `${SITE_URL}/guides/${guide.slug}`;
   const schema = { "@context": "https://schema.org", "@graph": [
     { "@type": "Article", "@id": `${url}#article`, headline: guide.title, description: guide.description,
-      mainEntityOfPage: url, datePublished: guide.updated, dateModified: guide.updated, inLanguage: "en",
+      mainEntityOfPage: url, datePublished: guide.published ?? guide.updated, dateModified: guide.updated, inLanguage: "en",
       author: { "@type": "Organization", name: "Exoplanet World", url: SITE_URL },
       publisher: { "@id": `${SITE_URL}/#organization` }, citation: guide.sources.map(source => source.url) },
     { "@type": "BreadcrumbList", itemListElement: [
@@ -48,7 +48,7 @@ export default async function GuidePage({ params }: Props) {
           {guide.sections.map(section => <section id={section.id} key={section.id}><h2>{section.title}</h2>{section.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}</section>)}
           <section className={styles.references} aria-labelledby="sources-heading"><details><summary id="sources-heading">Sources</summary><ul>{guide.sources.map(source => <li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title} <ArrowUpRight size={14} aria-hidden="true" /></a></li>)}</ul></details></section>
           <div className={styles.next}><span className={styles.eyebrow}>Continue learning</span><Link href={`/guides/${next.slug}`}>{next.title}<ArrowRight size={18} aria-hidden="true" /></Link></div>
-          <Link className={styles.workspace} href="/observations/new">Open the research workspace <ArrowRight size={17} aria-hidden="true" /></Link>
+          <Link className={styles.workspace} href={guide.action?.href ?? "/observations/new"}>{guide.action?.label ?? "Analyze an observation"} <ArrowRight size={17} aria-hidden="true" /></Link>
         </article>
       </div>
     </main>

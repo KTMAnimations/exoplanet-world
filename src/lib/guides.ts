@@ -3,10 +3,12 @@ export type ResearchGuide = {
   title: string;
   description: string;
   category: string;
+  published?: string;
   updated: string;
   sections: { id: string; title: string; paragraphs: string[] }[];
   sources: { title: string; url: string }[];
   examplePlot?: boolean;
+  action?: { href: string; label: string };
   next: string;
 };
 
@@ -14,9 +16,10 @@ export const researchGuides: ResearchGuide[] = [
   {
     slug: "exoplanet-research-without-a-telescope",
     title: "Exoplanet research without a telescope",
-    description: "A starting point for students and astronomy clubs: use public telescope observations, measure a transit light curve, and document what the data show.",
-    category: "Start here",
-    updated: "2026-10-24",
+    description: "Start an independent astronomy project from home. Choose one night of public telescope images and measure how much the star dims during a transit.",
+    category: "Independent students",
+    published: "2026-10-24",
+    updated: "2026-11-17",
     sections: [
       { id: "what-you-measure", title: "What you can measure", paragraphs: [
         "During a transit, a planet passes in front of its host star and blocks a small fraction of its light. A series of images lets you measure the star’s brightness over time. Plotting those measurements produces a light curve.",
@@ -24,7 +27,7 @@ export const researchGuides: ResearchGuide[] = [
       ] },
       { id: "choose-data", title: "Choose your first observing sequence", paragraphs: [
         "Open the research workspace and sign in with your AAVSO account. From New reduction, open the public archive or choose a ZIP of original observations you already have. MicroObservatory provides recent observing nights; LCO data can also be used where that archive is available in your workspace.",
-        "Choose one sequence for a known target. When possible, use a night that includes measurements before, during, and after the predicted transit. Those surrounding measurements help distinguish the transit from changes in observing conditions. A short or incomplete sequence can still be informative, but it needs a more cautious interpretation.",
+        "Choose one sequence for a known target. When possible, use a night that includes measurements before, during, and after the predicted transit. Those surrounding measurements help distinguish the transit from changes in observing conditions.",
       ] },
       { id: "make-a-measurement", title: "Turn the images into a measurement", paragraphs: [
         "Review the frames, confirm the planet and observing settings, and locate the target star. Select suitable comparison stars so the analysis can account for changes shared across the field. The EXOTIC guide explains this workflow in more detail.",
@@ -32,19 +35,45 @@ export const researchGuides: ResearchGuide[] = [
       ] },
       { id: "document-your-work", title: "Make the project reproducible", paragraphs: [
         "Record the data source, observing date, telescope, filter, target, and choices you made while reviewing frames and stars. Keep the downloaded result package with your project notes. Explain why you excluded a frame or changed a comparison star.",
-        "For a class or club, compare the choices made by different students on the same observing sequence. Differences between reductions are an opportunity to examine uncertainty and method; they are not independent observations of additional transits.",
-        "When the reduction is ready, review the AAVSO submission guide. A submitted observation can support follow-up research, but a submission alone is not a new-planet discovery or a peer-reviewed publication.",
+        "For a class or club, compare the choices made by different students on the same observing sequence. Compare how the choice of stars changes the measured depth.",
+        "Submit your reviewed light curve to the AAVSO Exoplanet Database so other astronomers can use it.",
       ] },
     ],
     sources: [{ title: "NASA Exoplanet Watch", url: "https://science.nasa.gov/citizen-science/exoplanet-watch/" }],
     next: "exotic-in-your-browser",
   },
   {
+    slug: "exoplanet-research-paper",
+    title: "How to contribute to an exoplanet research paper",
+    description: "High school students can contribute transit measurements to NASA Exoplanet Watch or use public observations to write their own astronomy paper.",
+    category: "Student researchers",
+    updated: "2026-11-17",
+    sections: [
+      { id: "contribute", title: "Contribute a light curve other astronomers can use", paragraphs: [
+        "Astronomers planning a telescope visit need to know when a planet will cross its star. A transit measured tonight helps them check a prediction based on older observations.",
+        "Choose a night from a telescope archive, fit the transit and review the uncertainties. Submit the light curve to AAVSO with your observer code. Keep the link to your public record. NASA Exoplanet Watch asks authors who use its data in a paper to include the observers and the people who processed those data as coauthors.",
+      ] },
+      { id: "own-paper", title: "Write a paper around your own question", paragraphs: [
+        "For a timing project, choose one known planet and ask how closely its transits follow a published prediction. Use nights with measurements on both sides of the transit. Record the predicted midpoint, your fitted midpoint and its uncertainty for each night. Use the same time standard for every comparison.",
+        "Plot the difference between the measured and predicted times against the date. Does the difference stay within the measurement uncertainties? Describe which nights give the clearest answer. Cite the source of the prediction and credit the original observers.",
+      ] },
+      { id: "example", title: "Read a published example", paragraphs: [
+        "For WASP-77 A b, researchers combined observations from citizen scientists and professional astronomers to refine the planet’s orbit. Read NASA’s account of the study, then look at which data the authors combined. Use that comparison to decide what one more observing night could add to your project.",
+      ] },
+    ],
+    sources: [
+      { title: "WASP-77 A b research using citizen science data", url: "https://science.nasa.gov/get-involved/citizen-science/when-will-that-star-dim-amateur-planet-chasers-got-you/" },
+      { title: "NASA Exoplanet Watch publications and authorship", url: "https://science.nasa.gov/citizen-science/exoplanet-watch/publications/" },
+    ],
+    next: "submit-an-exoplanet-light-curve-to-aavso",
+  },
+  {
     slug: "exotic-in-your-browser",
     title: "Run EXOTIC in your browser",
     description: "Work through your first exoplanet transit reduction in Exoplanet World: review frames, choose the target and comparison stars, run EXOTIC, and inspect the fit.",
     category: "Data analysis",
-    updated: "2026-10-24",
+    published: "2026-10-24",
+    updated: "2026-11-17",
     sections: [
       { id: "prepare-observations", title: "1. Open the original observations", paragraphs: [
         "Choose an observing sequence from the public archive, or select a ZIP containing your original observations. The workspace inspects the FITS files and identifies the observing settings and available calibration frames. Keep the original file so you can reconnect it if you need it again.",
@@ -52,7 +81,7 @@ export const researchGuides: ResearchGuide[] = [
       ] },
       { id: "review-frames", title: "2. Review the frames and calibration", paragraphs: [
         "Look through the sequence for frames affected by clouds, poor tracking, trails, or a target that leaves the image. Review automatic warnings in context and record the reason for any exclusions. Keep enough useful data to describe the observing baseline and the transit.",
-        "Use the calibrated preview when compatible calibration is available. A sequence without compatible bias, dark, or flat frames can still have a usable raw preview; that does not mean calibration was applied. LCO BANZAI images already include their archive calibration, which the reduction preserves rather than repeating those corrections.",
+        "Use the calibrated preview when compatible calibration is available. Check the preview label to see whether you’re looking at raw or calibrated frames. LCO BANZAI images already include their archive calibration, which the reduction preserves rather than repeating those corrections.",
       ] },
       { id: "select-stars", title: "3. Confirm the target and comparison stars", paragraphs: [
         "Check that the selected reference frame, planet name, filter, and observing location match the original data. Plate solving relates image pixels to sky coordinates, helping the workspace locate the target. Verify the marked star against the reference image rather than relying on a plausible-looking light curve later.",
@@ -60,7 +89,7 @@ export const researchGuides: ResearchGuide[] = [
       ] },
       { id: "run-and-review", title: "4. Run EXOTIC and inspect the result", paragraphs: [
         "Start the reduction after reviewing the settings and star positions. EXOTIC measures the stars and fits the transit model. The workspace reports progress through preparation, registration, photometry, and fitting; these stages can take different amounts of time.",
-        "Compare the model with the measurements and uncertainties. Look at the residuals for structure and at the corner plot for parameter uncertainty. A fitted transit-shaped line is not sufficient evidence that every input choice was correct. Review unexpected scatter, implausible parameters, or missing baseline before submitting.",
+        "Compare the model with the measurements and uncertainties. Look at the residuals for structure and at the corner plot for parameter uncertainty. Review unexpected scatter, implausible parameters, or missing baseline before submitting.",
         "Download the result package and keep it with your review notes. Results calculated locally must be saved to your account before the online submission service can use them. Continue with the AAVSO guide when you are ready to share the report.",
       ] },
     ],
@@ -73,11 +102,12 @@ export const researchGuides: ResearchGuide[] = [
     title: "Submit an exoplanet light curve to AAVSO",
     description: "Review an EXOTIC reduction, check the observing information, submit through Exoplanet World, and confirm the matching AAVSO record.",
     category: "Share a result",
-    updated: "2026-10-24",
+    published: "2026-10-24",
+    updated: "2026-11-17",
     sections: [
       { id: "review-the-result", title: "1. Review the completed reduction", paragraphs: [
         "Before submitting, inspect the light curve, its uncertainties, and the fit residuals. Check the observing coverage and any frame exclusions. Investigate an unexpected fit or a questionable target selection before treating the output as a finished observation.",
-        "Confirm the target, observing date, original telescope and location, and filter. Public archive images should retain the original instrument information. Your AAVSO observer code identifies your submission; it does not replace the telescope or archive provenance.",
+        "Confirm the target, observing date, original telescope and location, and filter. Public archive images should retain the original instrument information. Include your AAVSO observer code so researchers can credit your contribution.",
       ] },
       { id: "connect-and-submit", title: "2. Connect AAVSO and submit the report", paragraphs: [
         "Connect your AAVSO account in the workspace. From the completed reduction, choose Submit with AAVSO. Review the linked data-sharing terms before choosing to submit. Exoplanet World uses its online submission service for results from both Local and Server reductions.",
@@ -85,12 +115,12 @@ export const researchGuides: ResearchGuide[] = [
       ] },
       { id: "follow-progress", title: "3. Follow the same submission attempt", paragraphs: [
         "Closing the progress popup leaves an active submission running. Use View submission progress on the result page to reopen the same attempt. If the workspace is checking a previous outcome, the button is labeled View AAVSO check.",
-        "An unconfirmed outcome means the workspace does not yet have a matching receipt. Use Check AAVSO and inspect the existing record before authorizing another upload. A lost browser response is not, by itself, evidence that the report was rejected.",
+        "An unconfirmed outcome means the workspace does not yet have a matching receipt. Use Check AAVSO and inspect the existing record before authorizing another upload.",
       ] },
       { id: "confirm-the-record", title: "4. Confirm the record and keep your files", paragraphs: [
         "When the submission is confirmed, open View AAVSO record and check the planet, observer code, and observation date. Exoplanet World confirms the receipt by matching the downloaded AAVSO report to the report from the reduction.",
         "Search AAVSO by the observation date as well as your observer code. An archive sequence observed years ago is still listed under that observing date, even when you submit its reduction today.",
-        "Keep the downloaded package and your analysis notes. The public gallery links submitted results to their AAVSO records. Submission makes the observation available through AAVSO; it is distinct from having the result reviewed or included in a research paper.",
+        "Keep the downloaded package and your analysis notes. The public gallery links submitted results to their AAVSO records. Use the public record as a reference in your project.",
       ] },
     ],
     sources: [{ title: "AAVSO Exoplanet Section", url: "https://www.aavso.org/exoplanet-section" },
@@ -101,9 +131,10 @@ export const researchGuides: ResearchGuide[] = [
     slug: "exoplanet-light-curve-classroom-activity",
     title: "Exoplanet light curve activity for high school astronomy",
     description: "Read a transit of WASP-39 b with your class or astronomy club. Use 558 measurements from one night to estimate how much starlight the planet blocked.",
-    category: "Classroom activity",
+    category: "Teachers and club leaders",
     updated: "2026-11-17",
     examplePlot: true,
+    action: { href: "/contact#educators", label: "Ask about a school or club project" },
     sections: [
       { id: "read-the-curve", title: "Estimate the transit depth", paragraphs: [
         "Start with the upper panel of the plot. Each point is a brightness measurement. Find a stretch before or after the dip and estimate the usual brightness there. Then estimate the brightness near the bottom of the dip. Use several points for each estimate.",
@@ -131,13 +162,13 @@ export const researchGuides: ResearchGuide[] = [
     category: "Student opportunities",
     updated: "2026-11-17",
     sections: [
-      { id: "summer-programs", title: "Summer research with a cohort", paragraphs: [
-        "At the Yale Summer Program in Astrophysics, rising high school seniors work in teams, write a research report and present it to Yale astronomy faculty. Check Yale’s application page for the current dates and eligibility rules.",
-        "In the Summer Science Program’s astrophysics track, students observe near-Earth asteroids and use mathematics and programming to study their orbits. Check SSP’s physics and math prerequisites when planning your junior-year courses.",
-      ] },
       { id: "from-home", title: "Research you can start from home", paragraphs: [
         "NASA Exoplanet Watch accepts participants who want to analyze existing observations, including people without a telescope. Its participation guide explains how to get data and contribute a light curve.",
         "In Exoplanet World, you can choose public telescope images, select comparison stars and fit a transit in your browser. Start with one night for a known planet. Keep the plot, the source of the images and a short account of how you checked the fit.",
+      ] },
+      { id: "summer-programs", title: "Summer research with a cohort", paragraphs: [
+        "At the Yale Summer Program in Astrophysics, rising high school seniors work in teams, write a research report and present it to Yale astronomy faculty. Check Yale’s application page for the current dates and eligibility rules.",
+        "In the Summer Science Program’s astrophysics track, students observe near-Earth asteroids and use mathematics and programming to study their orbits. Check SSP’s physics and math prerequisites when planning your junior-year courses.",
       ] },
       { id: "choosing", title: "Before you apply", paragraphs: [
         "For a summer program, check the required grade at the time of application, the dates you must attend, travel costs and financial aid. If you need a project for a school deadline, ask your teacher what you need to submit. A plot with your methods and uncertainties can be a manageable first assignment.",

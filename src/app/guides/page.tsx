@@ -10,9 +10,9 @@ export const metadata = publicMetadata("Exoplanet research guides", "Practical g
 export default function GuidesPage() {
   return <PublicSiteShell activePage="guides">
     <main id="main" className={styles.index} tabIndex={-1}>
-      <header className={styles.intro}><h1>Exoplanet research guides</h1><p>Start without owning a telescope. These guides take you from choosing an observing night to reviewing a light curve and sharing a result.</p></header>
-      <ol className={styles.guideList}>{researchGuides.map((guide, index) => <li key={guide.slug}>
-        <Link href={`/guides/${guide.slug}`}><span className={styles.number}>0{index + 1}</span><div><span className={styles.eyebrow}>{guide.category}</span><h2>{guide.title}</h2><p>{guide.description}</p><span className={styles.read}>Read the guide <ArrowRight size={16} aria-hidden="true" /></span></div><ArrowUpRight className={styles.rowArrow} aria-hidden="true" /></Link>
+      <header className={styles.intro}><h1>Exoplanet research guides</h1><p>Working on your own? Start with one night of telescope data. If you’re organizing a group, <Link href="/contact#educators">ask about research at your school or club</Link>.</p></header>
+      <ol className={styles.guideList}>{researchGuides.map((guide) => <li key={guide.slug}>
+        <Link href={`/guides/${guide.slug}`}><div><span className={styles.eyebrow}>{guide.category}</span><h2>{guide.title}</h2><p>{guide.description}</p></div><ArrowUpRight className={styles.rowArrow} aria-hidden="true" /></Link>
       </li>)}</ol>
       <section className={styles.start}><div><h2>See what an observation produces</h2><p>Explore submitted light curves and their AAVSO records in the gallery, or open the workspace to start your own reduction.</p></div><div><Link href="/gallery">Explore the gallery <ArrowRight size={16} aria-hidden="true" /></Link><Link href="/observations/new">Start a reduction <ArrowRight size={16} aria-hidden="true" /></Link></div></section>
     </main>

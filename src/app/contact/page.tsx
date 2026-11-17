@@ -7,8 +7,8 @@ import { HCB_DONATION_URL } from "@/lib/nonprofit";
 import styles from "../home.module.css";
 
 export const metadata: Metadata = {
-  title: "Contact | Exoplanet World",
-  description: "Contact Exoplanet World for help with a reduction, to set up the workspace for your school or club, or to support the project.",
+  title: "School and astronomy club projects | Contact Exoplanet World",
+  description: "Start an exoplanet research project at your school or astronomy club. Students, teachers and club advisers can contact Exoplanet World to plan a first activity.",
   alternates: { canonical: "/contact" },
 };
 
@@ -23,9 +23,9 @@ export default function ContactPage() {
           <a className={styles.contactEmail} href={`mailto:${SUPPORT_EMAIL}?subject=Exoplanet%20World`}>{SUPPORT_EMAIL}</a>
         </section>
         <section className={styles.contactMeeting} id="educators" aria-labelledby="educators-heading">
-          <h2 id="educators-heading">For schools and clubs</h2>
-          <p>Try the <Link href="/guides/exoplanet-light-curve-classroom-activity">exoplanet light curve activity</Link> with your class or astronomy club. Email us if you need help setting up the workspace.</p>
-          <a className={styles.textLink} href={`mailto:${SUPPORT_EMAIL}?subject=Schedule%20an%20Exoplanet%20World%20meeting`}>Schedule a meeting <ArrowUpRight size={16} aria-hidden="true" /></a>
+          <h2 id="educators-heading">Start a school or club project</h2>
+          <p>Tell us how many students are interested, when you meet, and what you’d like to study. For a first meeting, try the <Link href="/guides/exoplanet-light-curve-classroom-activity">exoplanet light curve activity</Link>.</p>
+          <a className={styles.textLink} href={`mailto:${SUPPORT_EMAIL}?subject=Starting%20a%20school%20or%20club%20research%20project`}>Ask about a group project <ArrowUpRight size={16} aria-hidden="true" /></a>
         </section>
         <section className={styles.contactTopic} id="students" aria-labelledby="students-heading"><h2 id="students-heading">Help with a reduction</h2><p>Include the planet name and a link to your observation when you email us.</p></section>
         <section className={styles.contactTopic} id="support" aria-labelledby="contact-support-heading">
