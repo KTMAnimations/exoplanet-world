@@ -8,12 +8,12 @@ import { HCB_DONATION_URL } from "@/lib/nonprofit";
 import styles from "./home.module.css";
 
 export const metadata: Metadata = {
-  title: "Exoplanet World | Exoplanet Research for Students",
+  title: "High School Astronomy Research with Exoplanet Data | Exoplanet World",
   description:
-    "We are working to increase accessibility of astronomy and exoplanet research for interested high-school students without access to equipment and resources.",
+    "Measure an exoplanet transit using public telescope images. You can start with a browser and an AAVSO account.",
   alternates: { canonical: "/" },
   openGraph: {
-    title: "Exoplanet World | Exoplanet Research for Students",
+    title: "High School Astronomy Research with Exoplanet Data | Exoplanet World",
     description: "Helping high-school students analyze telescope data, produce light curves, and contribute to exoplanet research.",
     url: "/",
     type: "website",
@@ -27,9 +27,9 @@ export default function Home() {
       <main id="main" tabIndex={-1}>
         <section className={styles.hero} aria-labelledby="hero-heading">
           <div className={styles.heroCopy}>
-            <h1 id="hero-heading">Exoplanet research for high-school students</h1>
-            <p className={styles.heroIntro}>We are working to increase accessibility of astronomy and exoplanet research for interested high-school students without access to equipment and resources.</p>
-            <Link className={styles.primaryLink} href="/observations">Get involved <ArrowRight size={18} aria-hidden="true" /></Link>
+            <h1 id="hero-heading">Exoplanet research for high school students</h1>
+            <p className={styles.heroIntro}>Measure an exoplanet transit using public telescope images. You can start with a browser and an AAVSO account.</p>
+            <Link className={styles.primaryLink} href="/guides/exoplanet-research-without-a-telescope">Start your first project <ArrowRight size={18} aria-hidden="true" /></Link>
             <HomeSectionLink className={styles.heroMore} section="mission">Our mission</HomeSectionLink>
           </div>
           <figure className={styles.heroFigure}>
@@ -69,11 +69,11 @@ export default function Home() {
                 <h4>Access to telescope data</h4><p>Use public telescope data or upload observations of your own. You can start without owning a telescope.</p>
                 <h4>Data analysis and submission</h4><p>Review frames and use <a href="https://github.com/rzellem/EXOTIC" target="_blank" rel="noreferrer">EXOTIC</a> to produce light curves in our browser workspace. After reviewing your results, submit them to AAVSO for astronomers to use in their research.</p>
               </div>
-              <Link className={styles.textLink} href="/gallery">Open the research workspace <ArrowUpRight size={17} aria-hidden="true" /></Link>
+              <Link className={styles.textLink} href="/observations/new">Analyze an observation <ArrowUpRight size={17} aria-hidden="true" /></Link>
             </div>
             <figure className={styles.curveFigure}>
               <div className={styles.curveImage}><Image src="/contributions/exotic-wasp-39b-2024-06-07-submitted.png" alt="Light curve of WASP-39 b showing the star’s brightness decreasing during a planetary transit, with measurement uncertainties and fit residuals." width={611} height={429} sizes="(max-width: 760px) 100vw, 50vw" /></div>
-              <Link className={styles.curveLink} href="/gallery">Explore the observation gallery <ArrowRight size={17} aria-hidden="true" /></Link>
+              <Link className={styles.curveLink} href="https://apps.aavso.org/exosite/g/18957/">View the WASP-39 b observation at AAVSO <ArrowRight size={17} aria-hidden="true" /></Link>
             </figure>
           </div>
         </section>
@@ -84,7 +84,7 @@ export default function Home() {
           </div>
           <div className={styles.involvementRows}>
             <Link href="/observations"><span className={styles.audience}>For students</span><div><h3>Try your first observation</h3><p>Choose public telescope data and work through a reduction. Sign in with an AAVSO account to get started.</p></div><ArrowUpRight aria-hidden="true" /></Link>
-            <Link href="/contact"><span className={styles.audience}>For schools &amp; clubs</span><div><h3>Set up Exoplanet World for your school or club</h3><p>Schedule a meeting to get your students started with exoplanet research.</p></div><ArrowRight aria-hidden="true" /></Link>
+            <Link href="/guides/exoplanet-light-curve-classroom-activity"><span className={styles.audience}>For schools &amp; clubs</span><div><h3>Teach a transit light curve activity</h3><p>Use a WASP-39 b observation with your physics class or astronomy club.</p></div><ArrowRight aria-hidden="true" /></Link>
           </div>
         </section>
 

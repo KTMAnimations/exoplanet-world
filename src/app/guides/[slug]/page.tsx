@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight, ArrowUpRight } from "lucide-react";
@@ -39,8 +40,13 @@ export default async function GuidePage({ params }: Props) {
       <header className={styles.articleHeader}><p className={styles.eyebrow}>{guide.category}</p><h1>{guide.title}</h1><p>{guide.description}</p><div className={styles.byline}>Exoplanet World <span aria-hidden="true">·</span> Updated <time dateTime={guide.updated}>{new Date(`${guide.updated}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}</time></div></header>
       <div className={styles.articleLayout}>
         <nav className={styles.contents} aria-label="On this page"><p className={styles.eyebrow}>On this page</p>{guide.sections.map(section => <a key={section.id} href={`#${section.id}`}>{section.title}</a>)}</nav>
-        <article className={styles.prose} aria-label={guide.title}>{guide.sections.map(section => <section id={section.id} key={section.id}><h2>{section.title}</h2>{section.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}</section>)}
-          <section className={styles.references} aria-labelledby="sources-heading"><h2 id="sources-heading">Source documentation</h2><p>These guides describe the Exoplanet World workflow. Consult the original project documentation for the underlying software and observing program.</p><ul>{guide.sources.map(source => <li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title} <ArrowUpRight size={14} aria-hidden="true" /></a></li>)}</ul></section>
+        <article className={styles.prose} aria-label={guide.title}>
+          {guide.examplePlot && <figure className={styles.example}>
+            <Image src="/contributions/exotic-wasp-39b-2024-06-07-submitted.png" width={611} height={429} sizes="(max-width: 700px) 92vw, 611px" alt="Brightness measurements dip during the transit of WASP-39 b. The lower panel shows the residuals from the fit." />
+            <figcaption>WASP-39 b, 7 June 2024. LCO OGG 2m0a telescope. <a href="https://apps.aavso.org/exosite/g/18957/">Observation 18957 at AAVSO</a>.</figcaption>
+          </figure>}
+          {guide.sections.map(section => <section id={section.id} key={section.id}><h2>{section.title}</h2>{section.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}</section>)}
+          <section className={styles.references} aria-labelledby="sources-heading"><details><summary id="sources-heading">Sources</summary><ul>{guide.sources.map(source => <li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title} <ArrowUpRight size={14} aria-hidden="true" /></a></li>)}</ul></details></section>
           <div className={styles.next}><span className={styles.eyebrow}>Continue learning</span><Link href={`/guides/${next.slug}`}>{next.title}<ArrowRight size={18} aria-hidden="true" /></Link></div>
           <Link className={styles.workspace} href="/observations/new">Open the research workspace <ArrowRight size={17} aria-hidden="true" /></Link>
         </article>

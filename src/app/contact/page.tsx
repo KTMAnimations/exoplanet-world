@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import { ArrowUpRight } from "lucide-react";
 import { PublicSiteShell } from "@/components/public-site-shell";
@@ -23,7 +24,7 @@ export default function ContactPage() {
         </section>
         <section className={styles.contactMeeting} id="educators" aria-labelledby="educators-heading">
           <h2 id="educators-heading">For schools and clubs</h2>
-          <p>We can help you set up Exoplanet World for your class or astronomy club.</p>
+          <p>Try the <Link href="/guides/exoplanet-light-curve-classroom-activity">exoplanet light curve activity</Link> with your class or astronomy club. Email us if you need help setting up the workspace.</p>
           <a className={styles.textLink} href={`mailto:${SUPPORT_EMAIL}?subject=Schedule%20an%20Exoplanet%20World%20meeting`}>Schedule a meeting <ArrowUpRight size={16} aria-hidden="true" /></a>
         </section>
         <section className={styles.contactTopic} id="students" aria-labelledby="students-heading"><h2 id="students-heading">Help with a reduction</h2><p>Include the planet name and a link to your observation when you email us.</p></section>

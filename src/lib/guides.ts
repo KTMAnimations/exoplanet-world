@@ -6,6 +6,7 @@ export type ResearchGuide = {
   updated: string;
   sections: { id: string; title: string; paragraphs: string[] }[];
   sources: { title: string; url: string }[];
+  examplePlot?: boolean;
   next: string;
 };
 
@@ -94,6 +95,60 @@ export const researchGuides: ResearchGuide[] = [
     ],
     sources: [{ title: "AAVSO Exoplanet Section", url: "https://www.aavso.org/exoplanet-section" },
       { title: "NASA Exoplanet Watch", url: "https://science.nasa.gov/citizen-science/exoplanet-watch/" }],
+    next: "exoplanet-research-without-a-telescope",
+  },
+  {
+    slug: "exoplanet-light-curve-classroom-activity",
+    title: "Exoplanet light curve activity for high school astronomy",
+    description: "Read a transit of WASP-39 b with your class or astronomy club. Use 558 measurements from one night to estimate how much starlight the planet blocked.",
+    category: "Classroom activity",
+    updated: "2026-11-17",
+    examplePlot: true,
+    sections: [
+      { id: "read-the-curve", title: "Estimate the transit depth", paragraphs: [
+        "Start with the upper panel of the plot. Each point is a brightness measurement. Find a stretch before or after the dip and estimate the usual brightness there. Then estimate the brightness near the bottom of the dip. Use several points for each estimate.",
+        "Subtract the in-transit brightness from the out-of-transit brightness. Divide the difference by the out-of-transit brightness and multiply by 100. Report the percentage of starlight blocked during this observation.",
+      ] },
+      { id: "check-your-estimate", title: "Check your reading of the graph", paragraphs: [
+        "Near phase zero, the red curve reaches about 0.97. Outside the transit it sits at 1.00. By eye, the dip is about 3%. The legend gives a different quantity: the fitted planet-to-star area ratio, 0.0249. The stellar disk varies in brightness from center to edge, so the deepest point need not equal that area ratio.",
+      ] },
+      { id: "check-the-fit", title: "Compare your estimate with a classmate’s", paragraphs: [
+        "Mark the intervals you each used. How much does your answer change if you move one interval? Explain which points you would keep and why.",
+        "The lower panel shows the residuals, the differences between the measurements and the fitted model. Find a stretch where several points fall on the same side of zero. Describe how that pattern affects your confidence in the depth estimate.",
+      ] },
+      { id: "research-question", title: "Extend the activity into a research project", paragraphs: [
+        "How much does the choice of comparison star affect your result? Choose one observing sequence from the public archive. Reduce it twice with the same frames and settings, changing one comparison star. Record the depth and uncertainty for each fit.",
+        "Turn in the two curves, your comparison-star choices and a paragraph explaining the difference. Both reductions use the same night of data. Identify one other observing night you could use to check your conclusion.",
+      ] },
+    ],
+    sources: [{ title: "WASP-39 b observation 18957 at AAVSO", url: "https://apps.aavso.org/exosite/g/18957/" }],
+    next: "exoplanet-research-without-a-telescope",
+  },
+  {
+    slug: "high-school-astronomy-research-programs",
+    title: "Astronomy research programs for high school students",
+    description: "Compare two summer astrophysics programs with year-round options for students who want to analyze telescope observations from home.",
+    category: "Student opportunities",
+    updated: "2026-11-17",
+    sections: [
+      { id: "summer-programs", title: "Summer research with a cohort", paragraphs: [
+        "At the Yale Summer Program in Astrophysics, rising high school seniors work in teams, write a research report and present it to Yale astronomy faculty. Check Yale’s application page for the current dates and eligibility rules.",
+        "In the Summer Science Program’s astrophysics track, students observe near-Earth asteroids and use mathematics and programming to study their orbits. Check SSP’s physics and math prerequisites when planning your junior-year courses.",
+      ] },
+      { id: "from-home", title: "Research you can start from home", paragraphs: [
+        "NASA Exoplanet Watch accepts participants who want to analyze existing observations, including people without a telescope. Its participation guide explains how to get data and contribute a light curve.",
+        "In Exoplanet World, you can choose public telescope images, select comparison stars and fit a transit in your browser. Start with one night for a known planet. Keep the plot, the source of the images and a short account of how you checked the fit.",
+      ] },
+      { id: "choosing", title: "Before you apply", paragraphs: [
+        "For a summer program, check the required grade at the time of application, the dates you must attend, travel costs and financial aid. If you need a project for a school deadline, ask your teacher what you need to submit. A plot with your methods and uncertainties can be a manageable first assignment.",
+      ] },
+    ],
+    sources: [
+      { title: "Yale Summer Program in Astrophysics application process", url: "https://yspa.yale.edu/application-process" },
+      { title: "Yale student research projects", url: "https://yspa.yale.edu/post/research-projects" },
+      { title: "Summer Science Program in Astrophysics", url: "https://ssp.org/astrophysics/" },
+      { title: "NASA Exoplanet Watch participation guide", url: "https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/" },
+    ],
     next: "exoplanet-research-without-a-telescope",
   },
 ];

@@ -50,3 +50,8 @@
   .prose p { font-size: 16px; } .prose h2 { font-size: 24px; } .prose section { margin-bottom: 34px; }
   .next > a { font-size: 21px; } .workspace { width: 100%; justify-content: space-between; }
 }
+
+.example { margin: 0 0 36px; }
+.example img { display: block; max-width: 100%; height: auto; }
+.example figcaption { margin-top: 10px; font-size: 14px; }
+.references summary { cursor: pointer; font-weight: 700; }

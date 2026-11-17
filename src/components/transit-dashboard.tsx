@@ -1248,7 +1248,7 @@ function Gallery({ contributions, loading, error, onRetry }: { contributions: Pu
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [search]);
   const filtered=contributions.filter(item=>matchesGallerySearch(item,search,resolvedSearch?.search === search ? resolvedSearch.aliases : []));
-  return <div className="product-page page-enter"><header className="page-head"><h1>Light curve gallery</h1></header>
+  return <div className="product-page page-enter"><header className="page-head"><h1>Light curve gallery</h1><p><Link href="/guides/exoplanet-light-curve-classroom-activity">Read the WASP-39 b light curve</Link></p></header>
     <label className="archive-search gallery-search"><Search size={16} /><span className="sr-only">Search by observer or planet</span><input type="search" placeholder="Search by observer or planet" value={search} onChange={event=>setSearch(event.target.value)} /></label>
     {error && <p className="field-note field-note--error" role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
     {loading && contributions.length === 0 ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading light curves</strong></section>
