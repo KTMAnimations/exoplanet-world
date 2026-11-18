@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
-import { ACCOUNT_NAME_LIMIT, normalizeAccountName } from "@/lib/account-name";
+import { ACCOUNT_NAME_LIMIT, accountDisplayName, normalizeAccountName } from "@/lib/account-name";
 
 export function AccountNameForm({ name, onSaved, autoFocus = false, children }: {
   name: string | null; onSaved: (name: string) => void; autoFocus?: boolean; children?: React.ReactNode;
@@ -10,6 +10,7 @@ export function AccountNameForm({ name, onSaved, autoFocus = false, children }: 
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const typed = normalizeAccountName(value);
+  const preview = accountDisplayName(value);
   const save = async () => {
     setSaving(true); setMessage("");
     try {
@@ -23,6 +24,7 @@ export function AccountNameForm({ name, onSaved, autoFocus = false, children }: 
   return <>
     <form className="settings-key-form" onSubmit={event => { event.preventDefault(); void save(); }}>
       <label>Name<input type="text" autoComplete="name" maxLength={ACCOUNT_NAME_LIMIT} autoFocus={autoFocus} value={value} onChange={event => setValue(event.target.value)} disabled={saving} /></label>
+      <p className="field-note">{preview ? `Shown as ${preview}` : "First and middle names become initials, e.g. J A Doe"}</p>
       <div className="settings-account-actions">
         <button className="secondary-button" disabled={saving || !typed || typed === name}>Save name</button>
         {children}

@@ -837,6 +837,27 @@ test('a saved name is tidied, bounded and stored only for the signed-in account'
   assert.equal(writes.length, 3, 'only the three valid names write; rejected inputs never do');
 });
 
+test('the name field previews the AAVSO initial form so the format is clear', () => {
+  const accountName = compile('../src/lib/account-name.ts', {});
+  const source = ts.transpileModule(readFileSync(new URL('../src/components/account-name.tsx', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+  const jsx = (type, props) => ({ type, props });
+  const flatten = tree => Array.isArray(tree) ? tree.flatMap(flatten) : tree && typeof tree === 'object' ? [tree, ...flatten(tree.props?.children)] : [];
+  const render = name => {
+    const exports = {};
+    vm.runInNewContext(source, { exports, Response, require: moduleName => ({
+      react: { useState: init => [init, () => {}] },
+      'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+      '@/lib/api-response': { apiErrorMessage: () => '', readApiResponse: async () => ({}) },
+      '@/lib/account-name': accountName,
+    })[moduleName] });
+    return flatten(exports.AccountNameForm({ name, onSaved() {} }));
+  };
+  const note = tree => tree.find(node => node.props?.className === 'field-note');
+  assert.equal(note(render('Jane Ann Doe')).props.children, 'Shown as J A Doe');
+  assert.equal(note(render(null)).props.children, 'First and middle names become initials, e.g. J A Doe');
+});
+
 test('settings shows the observer code and direct contact links without service or equipment clutter', () => {
   const d = dashboard({}, async () => {});
   const settings = d.nodes(d.exports.settings({ user: { observerCode: 'REAL' }, onSignOut: () => {} }));
