@@ -17,6 +17,13 @@ declare const __BROWSER_WORKER_URL__: string;
 const workerUrl = typeof __BROWSER_WORKER_URL__ === "undefined" ? "/browser/worker.js" : __BROWSER_WORKER_URL__;
 
 type Json = Record<string, unknown>;
+function withSolverAvailability(result: Json, status?: Json) {
+  for (const flag of ["configured", "astap_configured", "local_astrometry_configured", "nova_configured"]) {
+    if (typeof status?.[flag] === "boolean") result[flag] = status[flag];
+  }
+  return result;
+}
+
 type LocalPlateSolve = { jobId: string; controller: AbortController; status: Json; requestId: string; generation?: number; assisted: boolean };
 export type BrowserJob = JobRecord & { attempt: string; recoveryKey: string; metadata?: Json;
   synced: boolean; syncError: string; registered: boolean; sequence: number; previousAttempt?: string; pixelScale?: number | null; pixelScaleSource?: "header" | "solved" | "manual";
@@ -1575,6 +1582,27 @@ export class BrowserWorkspace {
     this.onChange();
   }
 
+  private async matchInWorker(jobId: string, input: { image: Uint8Array<ArrayBuffer>; header: string }, context: Json, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const worker = new Worker(this.workerURL);
+    let cancel: (() => void) | undefined;
+    try {
+      return await new Promise<Json>((resolve, reject) => {
+        cancel = () => reject(signal.reason);
+        signal.addEventListener("abort", cancel, { once: true });
+        worker.onerror = worker.onmessageerror = () => reject(new Error("Background plate solving is unavailable."));
+        worker.onmessage = ({ data }) => {
+          if (data.id !== 1) return;
+          if (data.error) reject(new Error(data.error)); else resolve(data.result);
+        };
+        worker.postMessage({ ...context, ...input, origin: location.origin, jobId, id: 1, command: "solve-copy-match" }, [input.image.buffer]);
+      });
+    } finally {
+      if (cancel) signal.removeEventListener("abort", cancel);
+      worker.terminate();
+    }
+  }
+
   private plateSolve(job: BrowserJob, method: string, request: Json, signal?: AbortSignal | null): Promise<Json> {
     const context = { reference_file: request.reference_file, revision: request.revision,
       planet_name: request.planet_name, calibrated: request.calibrated === true, attempt: job.attempt,
@@ -1610,7 +1638,12 @@ export class BrowserWorkspace {
       this.localPlates.set(key, plate);
       controller.signal.addEventListener("abort", () => this.interruptPlate(key, plate), { once: true });
     }
-    const abort = () => controller.abort();
+    const abort = () => {
+      controller.abort();
+      // An abandoned preload can be resumed when this reference is selected
+      // again. A deliberate Stop still keeps its cancelled status.
+      if (plate && request.background === true && this.localPlates.get(key) === plate) this.cache.delete(key);
+    };
     if (externalSignal?.aborted) controller.abort(); else externalSignal?.addEventListener("abort", abort, { once: true });
     signal = controller.signal;
     const controllers = this.plateCancellations.get(key) ?? new Set<AbortController>();
@@ -1618,8 +1651,33 @@ export class BrowserWorkspace {
     const operation = previous.catch(() => ({})).then(async () => {
       signal?.throwIfAborted();
       const cached = this.cache.get(key) as Json | undefined;
-      if (method === "GET" && cached && !["queued", "uploading", "solving"].includes(String(cached.state))) return cached;
+      const quickStatus = method === "GET" && request.background === "true";
+      if (method === "GET" && cached && (quickStatus || !cached.reference_status_only) && !["queued", "uploading", "solving"].includes(String(cached.state))) return cached;
+      const matchScale = request.pixel_scale ?? job.pixelScale ?? null;
       if (method === "POST") {
+        if (request.background === true && context.solver === "auto") {
+          const idle = cached ?? { ...context, frame_review_revision: context.revision, state: "idle", configured: true };
+          const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+          if (this.active || this.mounting || job.state !== "ready" || this.mounted !== job.id
+            || navigator.hardwareConcurrency < 2 || (memory !== undefined && memory < 4)) return idle;
+          const generation = this.operation;
+          this.plateProgress(plate!, "Matching reference stars on this device…");
+          const input = await this.rpc<{ image: Uint8Array<ArrayBuffer>; header: string }>("solve-copy", job, context);
+          signal.throwIfAborted();
+          const solved = await this.matchInWorker(job.id, input, { ...context, pixel_scale: request.pixel_scale ?? job.pixelScale }, signal);
+          signal.throwIfAborted();
+          if (this.active || this.mounted !== job.id || this.operation !== generation) return idle;
+          if (solved.state !== "succeeded") {
+            if (solved.state === "idle") this.cache.set(key, { ...idle, exhausted_match_scale: matchScale });
+            return idle;
+          }
+          const result = await this.rpc<Json>("solve-adopt", job, { ...context, solution: solved, status_only: true });
+          signal.throwIfAborted();
+          withSolverAvailability(result, cached);
+          this.cache.set(key, result);
+          await this.checkpoint(job);
+          return result;
+        }
         await this.stopAnalysis(job.id, undefined, signal);
         signal?.throwIfAborted();
         if (this.active) throw new Error("Wait for the current calculation to finish before plate solving.");
@@ -1641,7 +1699,8 @@ export class BrowserWorkspace {
           // A header-only preview still needs an independent match. Prefer an
           // available installed solver over repeating a costly browser search.
           const nativeHeaderSolve = cached?.solver === "header" && (cached.astap_configured || cached.local_astrometry_configured);
-          if (context.solver === "auto" && !nativeHeaderSolve) {
+          const alreadyMatched = cached?.exhausted_match_scale === matchScale && request.force !== true;
+          if (context.solver === "auto" && !nativeHeaderSolve && !alreadyMatched) {
             try {
               plate!.status = { ...plate!.status, state: "solving" };
               const solved = await this.rpc<Json>("solve-local", job, { ...context, force: request.force === true,
@@ -1682,38 +1741,42 @@ export class BrowserWorkspace {
         } finally { if (generation === this.operation) this.active = null; this.onChange(); }
       }
       let remote: Json | undefined;
-      try {
-        await this.register(job);
-        const search = new URLSearchParams({ context: JSON.stringify(context) });
-        remote = await readApiResponse<Json>(await this.network(`/api/browser/jobs/${job.id}/solve?${search}`, {
-          method, credentials: "same-origin", headers: { "x-browser-device": this.deviceId }, signal,
-        }), "Could not check plate solving");
-      } catch (error) {
-        if (method === "DELETE" || cached && ["queued", "uploading", "solving"].includes(String(cached.state))) throw error;
-        // Header WCS and saved transforms remain usable if assistance is offline.
+      const savedMatch = method === "GET" && cached?.reference_status_only && cached.state === "succeeded" && cached.solver !== "header";
+      if (!savedMatch) {
+        try {
+          await this.register(job);
+          const search = new URLSearchParams({ context: JSON.stringify(context) });
+          remote = await readApiResponse<Json>(await this.network(`/api/browser/jobs/${job.id}/solve?${search}`, {
+            method, credentials: "same-origin", headers: { "x-browser-device": this.deviceId }, signal,
+          }), "Could not check plate solving");
+        } catch (error) {
+          if (method === "DELETE" || cached && ["queued", "uploading", "solving"].includes(String(cached.state))) throw error;
+          // Header WCS and saved transforms remain usable if assistance is offline.
+        }
       }
       if (remote && ["queued", "uploading", "solving"].includes(String(remote.state))) this.assistedSolves.add(job.id);
       else this.assistedSolves.delete(job.id);
       this.onChange();
       if (remote && remote.state !== "idle" && remote.state !== "succeeded") { this.cache.set(key, remote); return remote; }
-      if (remote?.state === "succeeded") await this.stopAnalysis(job.id);
+      if (remote?.state === "succeeded" && !quickStatus) await this.stopAnalysis(job.id);
       if (this.active) return cached ?? { ...context, frame_review_revision: context.revision,
         state: "idle", configured: false, message: "Wait for the current calculation to finish before loading WCS guides." };
       signal?.throwIfAborted(); await this.mount(job); signal?.throwIfAborted();
       let result: Json;
       if (remote?.state === "succeeded") {
-        result = await this.rpc<Json>("solve-adopt", job, { ...context, solution: remote });
+        result = await this.rpc<Json>("solve-adopt", job, { ...context, solution: remote, status_only: quickStatus });
         // Invalidate image-only candidate results now that catalog scoring is possible.
         for (const analysisKey of this.cache.keys()) if (analysisKey.startsWith(`${job.id}/selection/suggestions`)) this.cache.delete(analysisKey);
         await this.checkpoint(job);
-      } else result = await this.rpc<Json>("solve", job, context);
+      } else result = await this.rpc<Json>("solve", job, { ...context, status_only: quickStatus });
       if (typeof result.pixel_scale === "number" && Number.isFinite(result.pixel_scale) && result.pixel_scale > 0 && result.pixel_scale < 1000 && job.pixelScaleSource !== "manual") {
         this.changed(job, { pixelScale: result.pixel_scale, pixelScaleSource: "solved" }); await this.save(job);
       }
-      if (remote) for (const flag of ["configured", "astap_configured", "local_astrometry_configured", "nova_configured"]) result[flag] = remote[flag];
+      withSolverAvailability(result, savedMatch ? cached : remote);
+      if (cached && "exhausted_match_scale" in cached && (result.state === "idle" || result.solver === "header")) result.exhausted_match_scale = cached.exhausted_match_scale;
       this.cache.set(key, result); return result;
     }).catch(error => {
-      if (plate && !controller.signal.aborted && this.localPlates.get(key) === plate) {
+      if (plate && request.background !== true && !controller.signal.aborted && this.localPlates.get(key) === plate) {
         this.cache.set(key, { ...plate.status, state: "failed", message: detail(error), last_checked_at: Date.now() / 1000 });
       }
       throw error;

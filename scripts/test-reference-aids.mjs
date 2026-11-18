@@ -400,6 +400,28 @@ test('browser and server plate solving share automatic start and neutral action 
   harness.cleanup();
 });
 
+test('star selection reuses a verified review solve and promotes an unsuccessful attempt to foreground solving once', async () => {
+  for (const earlyMatch of [true, false]) {
+    const posts = [], gets = [];
+    let state = 'idle';
+    const props = { ...aidProps, preparingDuringReview:true };
+    const harness = hookHarness('../src/components/reference-aids.tsx', props, async (url, options) => {
+      if (options.method === 'POST') {
+        const body = JSON.parse(options.body); posts.push(body);
+        state = body.background && !earlyMatch ? 'idle' : 'succeeded';
+      } else gets.push(url);
+      return Response.json({ ...solution(state), solver:state === 'succeeded' ? 'gaia-pattern' : 'auto', chart_projection_version:3 });
+    }, { '@/lib/execution-context': { ExecutionContext:{value:'browser'} } });
+    await harness.settle();
+    assert.deepEqual(posts.map(body => body.background), [true]);
+    assert.ok(gets.every(url => url.includes('background=true')));
+    await harness.settle({ ...props, preparingDuringReview:false });
+    assert.deepEqual(posts.map(body => !!body.background), earlyMatch ? [true] : [true, false]);
+    assert.ok(gets.some(url => !url.includes('background=true')));
+    harness.cleanup();
+  }
+});
+
 test('manual browser plate solving forwards the entered image scale', async () => {
   const requests = [];
   const props = { ...aidProps, autoStart: false, pixelScale: 1.23 };
@@ -1087,14 +1109,15 @@ const finderPayload = { host: 'WASP-52', chart_id: 'X1', image_url: '/api/finder
 function finderHarness(fetch) {
   const timers = new Map();
   let nextTimer = 0;
+  const preloads = [];
   const harness = hookHarness('../src/components/finder-chart.tsx', { jobId: 'job', planetName: 'WASP-52 b' }, fetch, {
-    'next/image': { default: 'img' }, './finder-chart.module.css': { default: {} },
+    'react-dom': { preload: url => preloads.push(url) }, 'next/image': { default: 'img' }, './finder-chart.module.css': { default: {} },
     '@/lib/finder-chart': moduleAt('../src/lib/finder-chart.ts', {}, { Error, URL, URLSearchParams, AbortSignal }),
   }, {
     setTimeout(callback, delay) { const id = ++nextTimer; timers.set(id, { callback, delay }); return id; },
     clearTimeout(id) { timers.delete(id); },
   });
-  return { ...harness, timers,
+  return { ...harness, timers, preloads,
     async next() {
       const [id, timer] = timers.entries().next().value ?? [];
       assert.ok(timer, 'Expected a scheduled chart request or retry');
@@ -1117,6 +1140,7 @@ test('finder charts recover from temporary request failures without a Retry char
     assert.equal(calls, 2);
     const image = nodes(tree).find(node => node.type === 'img');
     assert.equal(image.props.src, finderPayload.image_url);
+    assert.equal(harness.preloads[0], image.props.src);
     assert.equal(nodes(tree).find(node => 'aria-busy' in node.props).props['aria-busy'], true);
     image.props.onLoad(); tree = await harness.settle();
     assert.equal(nodes(tree).find(node => 'aria-busy' in node.props).props['aria-busy'], false);

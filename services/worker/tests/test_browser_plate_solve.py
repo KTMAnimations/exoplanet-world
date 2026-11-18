@@ -253,6 +253,34 @@ class BrowserPlateSolveTests(unittest.TestCase):
             self.assertFalse(engine.reference_wcs(unverified, reference, True, fits.Header(), pixels.shape)[0].has_celestial,
                              "Only solutions that record preserved geometry are reused")
 
+    def test_background_copy_matches_known_sky_and_reuses_the_solution_without_a_catalog_lookup(self):
+        from services.browser_runner import engine
+        from test_guided_astrometry import field
+
+        image, metadata, hints, catalog, points, sky = field(mirrored=True)
+        header = fits.Header({**metadata, "RA": hints["center_ra"], "DEC": hints["center_dec"], "DATE-OBS": "2026-10-17"})
+        reference = {key: self.context[key] for key in ("reference_file", "revision")}
+        request = {**self.context, "jobId": str(self.job)}
+        with patch.object(engine, "ROOT", self.root), patch.object(engine, "_reference_image", return_value=(reference, image, header)):
+            root = engine.root_for(request["jobId"])
+            copied = engine.dispatch({**request, "command": "solve-copy"})
+            Path(copied["path"]).rename(root / "reference.fits")
+            self.assertEqual(fits.Header.fromstring(copied["header"])["DATE-OBS"], header["DATE-OBS"])
+            np.testing.assert_array_equal(fits.getdata(root / "reference.fits"), image)
+            with patch("app.comparison_stars.query_gaia", return_value=catalog):
+                solved = engine.dispatch({**request, "command":"solve-copy-match", "header":copied["header"]})
+            self.assertGreaterEqual(solved["matched_stars"], 25)
+            projected = np.column_stack(WCS(fits.Header.fromstring(solved["wcs_header"])).world_to_pixel(sky))
+            self.assertLess(np.max(np.linalg.norm(projected - points, axis=1)), .03)
+            with patch.object(engine, "chart", side_effect=AssertionError("Review must not block on guide projection")):
+                adopted = engine.dispatch({**request, "command":"solve-adopt", "solution":solved, "status_only":True})
+                self.assertEqual(adopted["wcs_sha256"], solved["wcs_sha256"])
+                self.assertTrue(adopted["reference_status_only"])
+            with patch.object(engine, "chart", return_value={}), patch("app.guided_astrometry.solve") as second_match:
+                restored = engine.solve_local(root, request)
+                second_match.assert_not_called()
+                self.assertEqual(restored["wcs_sha256"], solved["wcs_sha256"])
+
     def test_browser_guided_solve_uses_entered_image_scale(self):
         spec = importlib.util.spec_from_file_location("browser_test_engine_scale", Path(__file__).resolve().parents[2] / "browser_runner" / "engine.py")
         engine = importlib.util.module_from_spec(spec)

@@ -1,11 +1,12 @@
 "use client";
 
 import { useContext, useEffect, useState } from "react";
+import { preload } from "react-dom";
 import { ExecutionContext } from "@/lib/execution-context";
 import Image from "next/image";
 import { ArrowUpRight, LoaderCircle, RotateCcw } from "lucide-react";
 import { catalogHost } from "@/lib/reference-aids";
-import { FinderChartServiceError, finderChartBackupUrl, finderChartOpenUrl, finderChartPageUrl, mastFinderUrl, nextFinderOpenUrl, nextFinderUrl, readFinderChartPayload, type FinderChart as Chart } from "@/lib/finder-chart";
+import { FinderChartServiceError, finderChartImageUrl, finderChartBackupUrl, finderChartOpenUrl, finderChartPageUrl, mastFinderUrl, nextFinderOpenUrl, nextFinderUrl, readFinderChartPayload, type FinderChart as Chart } from "@/lib/finder-chart";
 import { apiErrorMessage } from "@/lib/api-response";
 import styles from "./finder-chart.module.css";
 
@@ -35,9 +36,12 @@ function ChartContent({ jobId, host, planetName, active }: { jobId: string; host
     const load = async () => {
       let retryable = true;
       try {
+        preload(finderChartImageUrl(planetName), { as: "image", fetchPriority: "low" });
         const params = new URLSearchParams({ planet_name: planetName });
-        const response = await fetch(`/api/jobs/${jobId}/chart?${params}`, {
-          cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(40_000)]),
+        if (browser) params.set("format", "metadata");
+        const endpoint = browser ? "/api/finder-chart" : `/api/jobs/${jobId}/chart`;
+        const response = await fetch(`${endpoint}?${params}`, {
+          cache: browser ? "default" : "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(40_000)]),
         });
         retryable = response.ok || response.status === 408 || response.status === 429 || response.status >= 500;
         const payload = await readFinderChartPayload(response);
@@ -59,7 +63,7 @@ function ChartContent({ jobId, host, planetName, active }: { jobId: string; host
     };
     timer = setTimeout(load, 400);
     return () => { abort.abort(); clearTimeout(timer); };
-  }, [active, jobId, host, planetName, attempt, chart]);
+  }, [active, jobId, host, planetName, attempt, chart, browser]);
 
   useEffect(() => {
     if (!active || !imageFailures) return;

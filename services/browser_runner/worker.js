@@ -331,6 +331,11 @@ async function execute(message) {
     fitReady = true;
   }
   const request = {...message};
+  if (command === 'solve-copy-match') {
+    if (diskStore || !(message.image instanceof Uint8Array)) throw new Error('Expected an isolated reference image.');
+    python.FS.writeFile(`${root}/reference.fits`, message.image);
+    delete request.image;
+  }
   if (command.startsWith('preparation-')) for (const key of ['source','files','calibrations','review']) delete request[key];
   python.globals.set("_request_json", JSON.stringify(request));
   const result = JSON.parse(python.runPython("json.dumps(engine.dispatch(json.loads(_request_json)), allow_nan=False)"));
@@ -350,11 +355,11 @@ async function execute(message) {
     python.runPython("__import__('shutil').rmtree(__import__('pathlib').Path(_preparation_root) / 'preview-calibration', ignore_errors=True)\n__import__('shutil').rmtree(__import__('pathlib').Path(_preparation_root) / 'previews', ignore_errors=True)");
     return globalThis.postMessage({id, result:{...result,files}}, files.map(file => file.data.buffer));
   }
-  if (command === "solve-export") {
+  if (command === "solve-export" || command === "solve-copy") {
     const image = python.FS.readFile(result.path);
     python.FS.unlink(result.path);
     diskStore?.checkpoint();
-    return globalThis.postMessage({ id, result: { image, hints: result.hints } }, [image.buffer]);
+    return globalThis.postMessage({ id, result: command === "solve-copy" ? { image, header: result.header } : { image, hints: result.hints } }, [image.buffer]);
   }
   if (["snapshot", "bundle"].includes(command)) {
     const data = python.FS.readFile(result);

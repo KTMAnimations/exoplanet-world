@@ -51,11 +51,14 @@ type Props = {
 function preferredMicroObservatoryReference(frames: ObservationReview["frames"], excluded: string[]) {
   const retained = frames.filter(frame => !excluded.includes(frame.path) && !frame.error && frame.width > 0 && frame.height > 0);
   if (!retained.length) return null;
-  const unflagged = retained.filter(frame => !frame.screening?.sequence_warning);
-  const candidates = unflagged.length ? unflagged : retained;
   const middle = (retained.length - 1) / 2;
-  return candidates.reduce((best, frame) =>
-    Math.abs(retained.indexOf(frame) - middle) < Math.abs(retained.indexOf(best) - middle) ? frame : best).path;
+  let best = 0;
+  for (let i = 1; i < retained.length; i++) {
+    const flagged = Boolean(retained[i].screening?.sequence_warning);
+    const bestFlagged = Boolean(retained[best].screening?.sequence_warning);
+    if (flagged !== bestFlagged ? !flagged : Math.abs(i - middle) < Math.abs(best - middle)) best = i;
+  }
+  return retained[best].path;
 }
 
 export function ObservationSelection({ job, connected, disabled, onConnect, onStart, localHelper = false }: Props) {
@@ -86,7 +89,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [finderCollapsed, setFinderCollapsed] = useState(true);
   const finderSolve = useRef<{ identity: string; active: boolean } | null>(null);
   const [framesReviewed, setFramesReviewed] = useState(false);
-  const [starsOpened, setStarsOpened] = useState(false);
   const [index, setIndex] = useState(0);
   const [playbackPauseKey, setPlaybackPauseKey] = useState(0);
   const [playbackActive, setPlaybackActive] = useState(false);
@@ -105,7 +107,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [comparisonLabels, setComparisonLabels] = useState<Record<string, string>>({});
   const [referenceActivity, setReferenceActivity] = useState<ReferenceActivity | null>(null);
   const [diagnosticActivity, setDiagnosticActivity] = useState<ReferenceActivity | null>(null);
-  useObservationActivity(Boolean(exclusionSaving || referenceActivity || diagnosticActivity));
+  useObservationActivity(Boolean(exclusionSaving || step === "stars" && (referenceActivity || diagnosticActivity)));
   const [mode, setMode] = useState<"target" | "comparison">("target");
   const [confirmed, setConfirmed] = useState(false);
   const [targetCheck, setTargetCheck] = useState<{ notice: TargetCheckNotice; warning: TargetCheckNotice | null } | null>(null);
@@ -259,8 +261,18 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   useLayoutEffect(() => { preparationSnapshot.current = framePreparation; }, [framePreparation]);
   useLayoutEffect(() => { displayedSnapshot.current = { preview, view: previewView }; }, [preview, previewView]);
-  const referencePath = review?.frames.find((item) => item.path === selectedReference && !excluded.includes(item.path))?.path
+  const reviewedFrames = useMemo(() => (review?.frames ?? []).map(item => ({ ...item, ...framePreparation?.frames[item.path] })), [review?.frames, framePreparation?.frames]);
+  const automaticReference = useMemo(() => !selectedReference && job.sourceName?.startsWith("MicroObservatory-")
+    ? preferredMicroObservatoryReference(reviewedFrames, excluded) : null, [selectedReference, job.sourceName, reviewedFrames, excluded]);
+  const referencePath = review?.frames.find((item) => item.path === (selectedReference ?? automaticReference) && !excluded.includes(item.path))?.path
     ?? review?.frames.find((item) => !excluded.includes(item.path))?.path;
+  const referenceIndex = review?.frames.findIndex(item => item.path === referencePath) ?? -1;
+  const referenceKey = review && referenceIndex >= 0 ? framePreviewKey(job.id, review.revision, loadAttempt, referenceIndex, "uploaded", "full") : "";
+  const frameChecksPending = review?.frame_preparation && !["succeeded", "failed"].includes(framePreparation?.state ?? "");
+  const enoughMemoryForParallelSolve = typeof navigator !== "undefined" && navigator.hardwareConcurrency >= 8
+    && ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 0) >= 8;
+  const startReferenceWork = step === "stars" || execution !== "browser" || !frameChecksPending || enoughMemoryForParallelSolve;
+  const reviewVisible = Boolean(review && preview?.frame_review_revision === review.revision && !disabled);
   const navigationIndices = useMemo(() => review?.frames.flatMap((item, i) => excluded.includes(item.path) ? [] : [i]) ?? [], [review, excluded]);
 
   useEffect(() => {
@@ -268,13 +280,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     return () => { frameCache.clear(); previews.clear(); };
   }, [job.id]);
 
-  const loadFrame = useCallback((frameIndex: number, resolution: "preview" | "full" = frameResolution) => {
+  const loadFrame = useCallback((frameIndex: number, resolution: "preview" | "full" = frameResolution, view = effectiveFrameView) => {
     if (!review || !review.frames[frameIndex]) return Promise.reject(new Error("This frame is unavailable."));
     const expectedFrame = review.frames[frameIndex];
-    const key = framePreviewKey(job.id, review.revision, loadAttempt, frameIndex, effectiveFrameView, resolution);
+    const key = framePreviewKey(job.id, review.revision, loadAttempt, frameIndex, view, resolution);
     const frameCache = resolution === "preview" ? scrubCache.current : cache.current;
     return frameCache.load(key, async (signal) => {
-      if (effectiveFrameView === "calibrated" && !review.on_demand_calibration) {
+      if (view === "calibrated" && !review.on_demand_calibration) {
         while (!preparationSnapshot.current?.frames[expectedFrame.path]) {
           const state = preparationSnapshot.current?.state;
           if (state === "failed" || state === "succeeded") throw new Error("This frame could not be prepared. Review preparation status.");
@@ -291,7 +303,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       // loading state and retry once instead of requiring a tab round trip.
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          response = await fetch(`/api/jobs/${job.id}/frames/${frameIndex}?view=${effectiveFrameView}&resolution=${resolution}&pixel_encoding=lossless`, { cache: "no-store", signal });
+          response = await fetch(`/api/jobs/${job.id}/frames/${frameIndex}?view=${view}&resolution=${resolution}&pixel_encoding=lossless`, { cache: "no-store", signal });
           if (![408, 500, 502, 503, 504].includes(response.status) || attempt) break;
           await response.body?.cancel();
         } catch (reason) { if (signal.aborted || attempt) throw reason; }
@@ -305,7 +317,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       if (!response) throw new Error("The image service did not respond. Try again.");
       const payload = await readApiResponse<FramePreview>(response, "Could not preview this frame");
       if (payload.file !== expectedFrame.path || payload.frame_review_revision !== review.revision) throw new Error("The observation changed. Reload its review.");
-      if (effectiveFrameView === "calibrated") {
+      if (view === "calibrated") {
         const prepared = preparationSnapshot.current?.frames[expectedFrame.path];
         const readyOnDemand = review.on_demand_calibration && /^[a-f0-9]{64}$/.test(payload.calibration.cache_key ?? "")
           && payload.preview_view === (payload.calibration.applied?.length || payload.calibration.existing_calibration ? "calibrated" : "uploaded");
@@ -334,7 +346,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     inspectingDetail.current = inspectDetail;
     const abort = new AbortController();
     const fullKey = framePreviewKey(job.id, review.revision, loadAttempt, index, effectiveFrameView, "full");
-    cache.current.retainRequests(step === "frames" && (playbackActive || !inspectDetail) ? [] : [fullKey]);
+    cache.current.retainRequests(step === "frames" && (playbackActive || !inspectDetail) ? [referenceKey] : [fullKey, referenceKey]);
     // Every retained preview is useful for playback, including distant frames.
     // Seeking cancels only requests for another view/revision or excluded inputs.
     scrubCache.current.retainRequests((step === "frames" ? [index, ...navigationIndices] : [])
@@ -377,7 +389,16 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     else if (step === "frames" && displayedSnapshot.current.preview && displayedSnapshot.current.view === effectiveFrameView && !buffered) seekTimer = setTimeout(fetchPreview, 60);
     else fetchPreview();
     return () => { abort.abort(); clearTimeout(timer); clearTimeout(seekTimer); };
-  }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step, effectiveFrameView, waitingForCurrentFrame, navigationIndices, playbackActive, inspectDetail]);
+  }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step, effectiveFrameView, waitingForCurrentFrame, navigationIndices, playbackActive, inspectDetail, referenceKey]);
+
+  useEffect(() => {
+    if (step !== "frames" || !reviewVisible || referenceIndex < 0 || review?.frames[referenceIndex]?.error) return;
+    let stale = false;
+    void loadFrame(referenceIndex, "full", "uploaded").then(frame => {
+      if (!stale) setReferencePreview(frame);
+    }).catch(() => { /* Opening Select stars retries through the same frame cache. */ });
+    return () => { stale = true; };
+  }, [step, reviewVisible, referenceIndex, review, loadFrame]);
 
   useEffect(() => {
     if (!preparationRevision) return;
@@ -428,11 +449,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       frame_review_revision: referencePreview.frame_review_revision, calibration: referencePreview.calibration } : null,
   [referencePreview, referencePath, review?.revision]);
   const receivePreview = useCallback((next: FramePreview | null) => setCalibrated(next), []);
-  const recoveryContext = useRef({ sourceName: job.sourceName, step, review, referencePath, targetInputs, comparisons, excluded, framePreparation });
-  useLayoutEffect(() => { recoveryContext.current = { sourceName: job.sourceName, step, review, referencePath,
-    targetInputs, comparisons, excluded, framePreparation }; }, [job.sourceName, step, review, referencePath, targetInputs, comparisons, excluded, framePreparation]);
+  const recoveryContext = useRef({ sourceName: job.sourceName, step, planetName, review, referencePath, targetInputs, comparisons, excluded, framePreparation });
+  useLayoutEffect(() => { recoveryContext.current = { sourceName: job.sourceName, step, planetName, review, referencePath,
+    targetInputs, comparisons, excluded, framePreparation }; }, [job.sourceName, step, planetName, review, referencePath, targetInputs, comparisons, excluded, framePreparation]);
   const receiveSolution = useCallback((next: PlateSolution | null) => {
     const context = recoveryContext.current;
+    if (next && (next.reference_file !== context.referencePath || next.frame_review_revision !== context.review?.revision || next.planet_name !== context.planetName)) return;
     if (context.sourceName?.startsWith("MicroObservatory-") && context.step === "stars" && next?.state === "failed"
       && context.review && next.reference_file === context.referencePath && next.frame_review_revision === context.review.revision
       && !context.targetInputs.some(Boolean) && !context.comparisons.length) {
@@ -450,6 +472,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       }
     }
     setSolution(next);
+    if (next?.state === "succeeded" && next.pixel_scale && Number.isFinite(next.pixel_scale)) {
+      setSettings(current => current && !current.pixel_scale ? { ...current, pixel_scale: next.pixel_scale } : current);
+    }
+    if (context.step !== "stars") return;
     if (!next) {
       finderSolve.current = null;
       setFinderCollapsed(false);
@@ -463,9 +489,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       finderSolve.current = { identity, active };
     } else {
       finderSolve.current = null;
-    }
-    if (next?.state === "succeeded" && next.pixel_scale && Number.isFinite(next.pixel_scale)) {
-      setSettings(current => current && !current.pixel_scale ? { ...current, pixel_scale: next.pixel_scale } : current);
     }
   }, [job.id]);
   const receiveSuggestedMarkers = useCallback((next: SuggestedMarker[]) => setSuggestedMarkers(next), []);
@@ -498,7 +521,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
             && retainedFrames.every(frame => !frame.error && frame.width === retainedFrames[0].width && frame.height === retainedFrames[0].height);
           setStep(canRestoreStars ? "stars" : "frames");
           setFinderCollapsed(!canRestoreStars);
-          setFramesReviewed(Boolean(canRestoreStars || savedReview?.framesReviewed)); setStarsOpened(Boolean(canRestoreStars));
+          setFramesReviewed(Boolean(canRestoreStars || savedReview?.framesReviewed));
           setFrameFilter(savedReview?.frameFilter ?? "selected");
           setFrameView(savedReview?.frameView ?? "calibrated");
           setSelectedReference(savedReview?.reference ?? null);
@@ -641,7 +664,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     return () => clearTimeout(timer);
   }, [siblingTiming, disabled]);
 
-  const reviewedFrames = useMemo(() => (review?.frames ?? []).map(item => ({ ...item, ...framePreparation?.frames[item.path] })), [review?.frames, framePreparation?.frames]);
   const excludedSet = useMemo(() => new Set(excluded), [excluded]);
   const retained = useMemo(() => reviewedFrames.filter(item => !excludedSet.has(item.path)), [reviewedFrames, excludedSet]);
   const siblingNote = siblings ? siblingSummary(siblings, planetName, excluded) : "";
@@ -713,17 +735,18 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   const proceedToStars = () => {
     if (!reference || frameReviewError || disabled) return;
-    const automaticReference = job.sourceName?.startsWith("MicroObservatory-") && !selectedReference
-      ? preferredMicroObservatoryReference(reviewedFrames, excluded) : null;
-    const nextReference = retained.find(item => item.path === automaticReference) ?? reference;
     setRetainedFlagged(null);
-    if (automaticReference) setSelectedReference(nextReference.path);
-    setIndex(review.frames.findIndex(item => item.path === nextReference.path));
+    setSelectedReference(reference.path);
+    setIndex(referenceIndex);
+    const cached = cache.current.get(referenceKey);
+    const warmed = cached ?? (aidReference ? referencePreview : null);
+    if (warmed && !cached) void cache.current.load(referenceKey, async () => warmed).catch(() => {});
+    if (warmed) { setPreview(warmed); setPreviewView("uploaded"); }
     setFrameError("");
     setFramesReviewed(true);
-    setStarsOpened(true);
     setStep("stars");
-    setFinderCollapsed(false);
+    setFinderCollapsed(solution?.state === "succeeded" && solution.solver !== "header" && solution.planet_name === planetName
+      && solution.reference_file === referencePath && solution.frame_review_revision === review.revision);
     requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "instant" }));
     setConfirmed(false);
     setError("");
@@ -948,11 +971,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
             <button className="text-button" disabled={disabled || Boolean(preparation) || Boolean(frame.error) || !rawPreview} onClick={useFrameAsReference}>Use this frame as reference</button>
           </>}
         </div>}
-        {starsOpened && aidReference && <div hidden={step !== "stars" || !isReference}><ReferenceAids key={`${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
-          autoStart={step === "stars"} pixelScale={settings.pixel_scale}
+        {aidReference && <div hidden={step !== "stars" || !isReference}><ReferenceAids key={`${job.id}:${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
+          autoStart={startReferenceWork} preparingDuringReview={step === "frames"} pixelScale={settings.pixel_scale}
           preparedPreview={preparedReference && preparedReference.file === referencePath && preparedReference.frame_review_revision === review.revision ? preparedReference : null}
           onActivity={receiveReferenceActivity}
-          visibleGuideCount={catalogGuides.length} disabled={disabled || step !== "stars"} onPreview={receivePreview} onSolution={receiveSolution}
+          visibleGuideCount={catalogGuides.length} disabled={disabled} onPreview={receivePreview} onSolution={receiveSolution}
           onApplyTarget={canSelect ? (point) => {
             if (comparisons.some((comparison) => same(comparison, point))) {
               setError("Remove this star from the comparison list before selecting it as the target."); return;
@@ -973,7 +996,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
             setError(next.length === comparisons.length ? "No additional suggestions fit. EXOTIC accepts up to ten distinct comparison stars." : "");
           }} /></div>}
       </div>
-      <FinderChart jobId={job.id} planetName={settings.planet_name.trim()} active={!finderCollapsed} />
+      <FinderChart jobId={job.id} planetName={settings.planet_name.trim()} active={reviewVisible || !finderCollapsed} />
       {step === "frames" ? <FrameReviewList frames={reviewedFrames} reference={reference} excluded={excluded} transits={transitWarnings} index={index} filter={frameFilter} disabled={disabled} checksPending={frameChecksIncomplete} checksCompleted={framePreparation?.completed}
         onFrame={moveToFrame} onFilter={(value) => { setPlaybackPauseKey(key => key + 1); setFrameFilter(value); }} onExclusions={changeExclusions} /> : <div className="review-stars">
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields" onFocus={() => setMode("target")}><legend>Target star</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} max={(i === 0 ? reference?.width : reference?.height) ? (i === 0 ? reference?.width ?? 1 : reference?.height ?? 1) - 1 : 0} value={targetInputs[i]} onChange={(event) => { const next: [string, string] = [...targetInputs]; next[i] = event.target.value; setTargetInputs(next); setConfirmed(false); }} /></label>)}</fieldset>

@@ -177,7 +177,7 @@ test("finder chart is rendered in both review steps and resets when the selected
   const selection = readFileSync(new URL("../src/components/observation-selection.tsx", import.meta.url), "utf8");
   const chart = readFileSync(new URL("../src/components/finder-chart.tsx", import.meta.url), "utf8");
   const style = readFileSync(new URL("../src/components/finder-chart.module.css", import.meta.url), "utf8");
-  assert.match(selection, /<FinderChart jobId=\{job.id\} planetName=\{settings.planet_name.trim\(\)\} active=\{!finderCollapsed\} \/>/);
+  assert.match(selection, /<FinderChart jobId=\{job.id\} planetName=\{settings.planet_name.trim\(\)\} active=\{reviewVisible \|\| !finderCollapsed\} \/>/);
   assert.match(chart, /key=\{`\$\{jobId\}:\$\{planetName.trim\(\)\}`\}/);
   assert.match(chart, /abort.abort\(\)/);
   assert.match(chart, /planet_name: planetName/);
@@ -188,9 +188,9 @@ test("finder chart is rendered in both review steps and resets when the selected
 
 test("finder-chart requests require the observation owner before querying AAVSO", () => {
   const route = readFileSync(new URL("../src/app/api/jobs/[id]/chart/route.ts", import.meta.url), "utf8");
-  assert.ok(route.indexOf("await requireUser()") < route.indexOf("fetchFinderChart(host,"));
+  assert.ok(route.indexOf("await requireUser()") < route.indexOf("cachedFinderChart(host,"));
   assert.match(route, /SELECT id FROM jobs WHERE id = \$1 AND user_id = \$2/);
-  assert.ok(route.indexOf("!owned.rows.length") < route.indexOf("fetchFinderChart(host,"));
+  assert.ok(route.indexOf("!owned.rows.length") < route.indexOf("cachedFinderChart(host,"));
   assert.match(route, /Cache-Control": "private, no-store/);
 });
 
@@ -328,7 +328,7 @@ function chartRoute(fetcher, { signedIn = true, owned = true } = {}) {
   }) };
 }
 
-function finderImageRoute(image, { signedIn = true } = {}) {
+function finderImageRoute(image, { signedIn = true, fetcher } = {}) {
   const exports = {}, requested = [];
   const mocks = {
     "next/server": { NextResponse: Response },
@@ -337,14 +337,35 @@ function finderImageRoute(image, { signedIn = true } = {}) {
       return {id:"owner"};
     } },
     "@/lib/reference-aids": { catalogHost },
+    "@/lib/finder-chart": finderCharts,
     "@/lib/worker": { finderChartImage: async planet => { requested.push(planet); return image(planet); } },
   };
   const source = ts.transpileModule(readFileSync(new URL("../src/app/api/finder-chart/route.ts", import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS },
   }).outputText;
-  vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL });
-  return { requested, get: planet => exports.GET(new Request(`https://example.test/api/finder-chart?${new URLSearchParams({planet_name:planet})}`)) };
+  vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL, fetch: fetcher });
+  return { requested, get: (planet, format) => exports.GET(new Request(`https://example.test/api/finder-chart?${new URLSearchParams({planet_name:planet, ...(format && {format})})}`)) };
 }
+
+test("a Local review can preload its public chart without opening an observation or tying up the image worker", async () => {
+  const lookups = [];
+  const fetcher = async url => {
+    lookups.push(url);
+    return Response.json({ chartid:"X123", image_uri:"https://apps.aavso.org/vsp/chart/X123.png" });
+  };
+  const route = finderImageRoute(() => assert.fail("metadata should not render an image"), { fetcher });
+  const responses = await Promise.all([route.get("WASP-12 b", "metadata"), route.get("WASP-12 b", "metadata")]);
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    const chart = await response.json();
+    assert.equal(chart.chart_id, "X123");
+    assert.equal(chart.image_url, finderCharts.finderChartImageUrl("WASP-12 b"));
+  }
+  assert.equal(lookups.length, 1);
+  assert.equal((await finderImageRoute(null, { signedIn:false, fetcher }).get("WASP-12 b", "metadata")).status, 401);
+  assert.equal((await route.get("no planet", "metadata")).status, 422);
+  assert.equal(lookups.length, 1);
+});
 
 test("the drawn finder-chart image requires sign-in and a full planet name", async () => {
   const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);

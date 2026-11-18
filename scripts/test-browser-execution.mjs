@@ -223,7 +223,7 @@ function browserAdapter({ storage, diagnosticsStatus = { state: "idle" }, timers
         queueMicrotask(() => this.onmessage({ data: { id: request.id, error: 'FileNotFoundError: observation-review.json' } }));
         return;
       }
-      if (['diagnostics', 'suggestions', 'reduce'].includes(request.command) || holdLocalSolve && request.command === 'solve-local' || holdMount && request.command === 'mount') { this.pending = request; return; }
+      if (['diagnostics', 'suggestions', 'reduce', 'solve-copy-match'].includes(request.command) || holdLocalSolve && request.command === 'solve-local' || holdMount && request.command === 'mount') { this.pending = request; return; }
       if (request.command === 'mount' && (failFirstMount && workers.indexOf(this) === 0 || rejectReplacement && request.expectedSha256)) {
         const fatal = failFirstMount && workers.indexOf(this) === 0;
         queueMicrotask(() => this.onmessage({ data: { id: request.id, error: fatal ? 'Science bundle not found' : 'This file does not match the original observation', fatal } }));
@@ -278,7 +278,7 @@ function browserAdapter({ storage, diagnosticsStatus = { state: "idle" }, timers
     '@/lib/browser-disk-storage': { browserDiskAvailable: () => false },
   })[name], fetch: network, Worker, Response, URL, Request, URLSearchParams, location: { origin: 'https://example.test' },
     BroadcastChannel: channel, ...timers, Uint8Array, ArrayBuffer, Blob, File, AbortController, AbortSignal, crypto: globalThis.crypto, structuredClone, queueMicrotask,
-    navigator: {}, indexedDB: {}, __BROWSER_WORKER_URL__: '/browser/worker-0000000000000000.js', localStorage: storage ?? { getItem: () => 'device', setItem() {} } });
+    navigator: { hardwareConcurrency:8, deviceMemory:8 }, indexedDB: {}, __BROWSER_WORKER_URL__: '/browser/worker-0000000000000000.js', localStorage: storage ?? { getItem: () => 'device', setItem() {} } });
   const workspace = new exports.BrowserWorkspace({ id: 'owner', observerCode: 'TEST' });
   const file = new File(['original input'], 'observation.zip');
   const job = { id: 'job', state: 'ready', registered: true, sourceName: file.name, sourceSize: file.size, checksumSha256: 'a'.repeat(64), sequence: 0, attempt: 'attempt' };
@@ -1549,6 +1549,55 @@ test('reloading a retired runtime resumes only the selected unfinished inspectio
   }
 });
 
+
+test('Local review matches in an isolated worker, serves frame requests throughout and never uploads a reference', async () => {
+  const context = {reference_file:'a.fits', revision:'rev', planet_name:'WASP-12 b'};
+  const url = '/api/jobs/job/selection/solve';
+  for (const outcome of ['succeeded','idle','abort']) {
+    const h = browserAdapter({networkOverride:async (path, init) => path.includes('/solve?') && init.method === 'GET'
+      ? Response.json({state:'idle',configured:true}) : undefined});
+    const rpc = h.workspace.rpc.bind(h.workspace);
+    let adopted = 0;
+    h.workspace.rpc = (cmd, job, body) => {
+      if (cmd === 'solve-copy') return Promise.resolve({image:new Uint8Array(2880), header:'header'});
+      if (cmd === 'solve-adopt') {
+        adopted++; assert.equal(body.status_only,true); return Promise.resolve({...body.solution, reference_status_only:true});
+      }
+      if (cmd === 'solve') return Promise.resolve({...context, state:adopted ? 'succeeded' : 'idle',configured:true});
+      return rpc(cmd, job, body);
+    };
+    await h.workspace.fetch(url + '?' + new URLSearchParams({...context,background:'true'}));
+    const early = new AbortController();
+    const post = h.workspace.fetch(url,{method:'POST',body:JSON.stringify({...context,background:true}),signal:early.signal});
+    for (let i=0; i<30 && !h.workers.some(w=>w.pending?.command==='solve-copy-match'); i++) await new Promise(setImmediate);
+    const isolated = h.workers.find(w => w.pending?.command==='solve-copy-match');
+    assert.ok(isolated);
+    assert.equal(h.workspace.active,null);
+    assert.equal((await h.workspace.fetch('/api/jobs/job/frames/1?view=uploaded&resolution=preview')).status,200);
+    assert.ok(h.commands.some(c=>c.command==='frame' && c.worker!==h.workers.indexOf(isolated)));
+    if (outcome === 'abort') early.abort();
+    else isolated.onmessage({data:{id:1,result:{...context,state:outcome,solver:'gaia-pattern'}}});
+    const response = await post;
+    assert.equal(response.ok,outcome!=='abort');
+    assert.equal(adopted,outcome==='succeeded'?1:0);
+    assert.equal(isolated.terminated,true);
+    assert.equal(h.networkCalls.filter(c=>c.url.includes('/solve?') && c.init.method==='POST').length,0);
+    if (outcome === 'succeeded') {
+      const checks=h.networkCalls.filter(call=>call.url.includes('/solve?')).length;
+      const full=await (await h.workspace.fetch(url+'?'+new URLSearchParams(context))).json();
+      assert.equal(full.state,'succeeded');
+      assert.equal(full.reference_status_only,undefined);
+      assert.equal(h.networkCalls.filter(call=>call.url.includes('/solve?')).length,checks);
+    }
+    if (outcome === 'idle') {
+      const foreground=h.workspace.fetch(url,{method:'POST',body:JSON.stringify(context)});
+      await h.waitForSolve();
+      assert.equal(h.commands.filter(c=>c.command==='solve-local').length,0);
+      h.releaseSolve(); assert.ok((await foreground).ok);
+    }
+    h.workspace.dispose();
+  }
+});
 
 test('header-only previews use an available installed solver without waiting for browser matching', async () => {
   for (const [solver,native,localMatches] of [['header',true,0],['header',false,1],['gaia-pattern',true,1]]) {

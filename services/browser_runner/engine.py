@@ -264,13 +264,17 @@ def _reference_image(root, request):
     return reference, data, header
 
 
-def export_solve(root, request):
+def export_solve(root, request, *, local_copy=False):
     from astropy.io import fits
     from app.astrometry import solve_hints
     _, data, header = _reference_image(root, request)
     if data.ndim != 2 or data.size > MAX_IMAGE_PIXELS:
         raise ValueError("Choose a reference frame up to 16 megapixels for server plate solving.")
     destination = root / "browser-reference.fits"
+    if local_copy:
+        # This copy and its original identification header stay inside the device.
+        fits.PrimaryHDU(data=data).writeto(destination, overwrite=True)
+        return {"path": str(destination), "header": header.tostring()}
     # Preserve every pixel coordinate. Original headers, filenames and observing
     # site details are not included in the single-frame image sent to the server.
     fits.PrimaryHDU(data=np.asarray(data, dtype=np.float32)).writeto(destination, overwrite=True)
@@ -332,6 +336,13 @@ def solve(root, request):
         "width": data.shape[1], "height": data.shape[0], "calibrated": request.get("calibrated", False), "markers": []}
     if not wcs.has_celestial:
         return {**result, "state": "idle", "message": "This frame has no celestial WCS. Plate solve this reference frame or select the target manually."}
+    if request.get("status_only"):
+        # Review needs the WCS identity to decide whether to solve. A synchronous
+        # catalog lookup on this interpreter would stall browsing other frames.
+        return {**result, "state": "succeeded", "solver": saved["solver"] if saved else "header",
+                "message": "Plate solved." if saved else "FITS header coordinates available.",
+                "reference_status_only": True, "catalog_state": "pending",
+                "wcs_sha256": saved["wcs_sha256"] if saved else hashlib.sha256(wcs.to_header().tostring().encode()).hexdigest()}
     try:
         guides = chart(root, request["planet_name"])
     except (OSError, ValueError, KeyError, TypeError):
@@ -346,13 +357,18 @@ def solve(root, request):
 
 
 def solve_local(root, request):
-    from app.guided_astrometry import solve as guided_solve, NoGuidedSolution
-    from app.astrometry import solve_hints
     reference, data, header = _reference_image(root, request)
     wcs, saved = reference_wcs(root, reference, request.get('calibrated'), header, data.shape)
     # Header coordinates are hints, not a completed independent star match.
     if saved and wcs.has_celestial and not request.get('force'):
         return solve(root, request)
+    solution = match_reference(data, header, {**request, "reference_file": reference["reference_file"], "revision": reference["revision"]})
+    return adopt_solve(root, {**request, 'solution': solution}) if solution['state'] == 'succeeded' else solution
+
+
+def match_reference(data, header, request):
+    from app.guided_astrometry import solve as guided_solve, NoGuidedSolution
+    from app.astrometry import solve_hints
     emit(message='Matching reference stars…')
     hints = solve_hints(header, data.shape[1], data.shape[0])
     scale = request.get('pixel_scale')
@@ -366,12 +382,11 @@ def solve_local(root, request):
         emit(message=str(error))
         return {'state': 'idle', 'message': 'No verified plate solution is available yet.'}
     text = solved.tostring()
-    solution = {**metrics, 'state': 'succeeded', 'solver': 'gaia-pattern', 'geometry_preserved': True,
-        'reference_file': reference['reference_file'], 'frame_review_revision': reference['revision'],
+    return {**metrics, 'state': 'succeeded', 'solver': 'gaia-pattern', 'geometry_preserved': True,
+        'reference_file': request['reference_file'], 'frame_review_revision': request['revision'],
         'planet_name': request['planet_name'], 'calibrated': bool(request.get('calibrated')),
         'width': data.shape[1], 'height': data.shape[0], 'wcs_header': text,
         'wcs_sha256': hashlib.sha256(text.encode()).hexdigest()}
-    return adopt_solve(root, {**request, 'solution': solution})
 
 
 def suggestions(root, request):
@@ -639,8 +654,12 @@ def dispatch(request):
         return chart(root, request["planet_name"], display=True)
     if command == "solve":
         return solve(root, request)
-    if command == "solve-export":
-        return export_solve(root, request)
+    if command in {"solve-export", "solve-copy"}:
+        return export_solve(root, request, local_copy=command == "solve-copy")
+    if command == "solve-copy-match":
+        from astropy.io import fits
+        with fits.open(root / "reference.fits", memmap=False) as hdul:
+            return match_reference(hdul[0].data, fits.Header.fromstring(request["header"]), request)
     if command == "solve-local":
         return solve_local(root, request)
     if command == "solve-adopt":

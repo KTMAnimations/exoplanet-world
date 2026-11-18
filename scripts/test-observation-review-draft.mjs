@@ -753,8 +753,8 @@ test('unreadable frames preserve the viewer and timeline layout during manual se
   const review = { ...selectionReview, frames: selectionReview.frames.map((frame, i) => i === 2 ? { ...frame, error: 'Unreadable FITS frame' } : frame) };
   const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]), { review });
   await harness.settle();
-  const original = harness.node('FitsFrameViewer').props.preview;
   for (const navigate of [() => harness.node('FramePlayback').props.onFrame(2), () => harness.node('FramePlayback').props.onAdvance(2, null)]) {
+    const original = harness.node('FitsFrameViewer').props.preview;
     navigate(); await harness.settle();
     const viewer = harness.node('FitsFrameViewer').props;
     assert.strictEqual(viewer.preview, original);
@@ -914,7 +914,7 @@ test('buffered previews render immediately, cold scrubs coalesce, and zoomed det
   assert.equal(harness.node('FitsFrameViewer').props.preview.file, 'b');
   assert.equal(harness.node('FitsFrameViewer').props.loading, false);
   assert.equal(harness.requests.filter(url => url.includes('/frames/1?')).length, 1);
-  await harness.tick(5000); assert.equal(pendingFull.size, 0, 'Pausing the timeline does not start a full FITS transfer');
+  await harness.tick(5000); assert.deepEqual([...pendingFull.keys()], [0], 'Only the selected reference preloads at full resolution');
   const viewer = harness.node('FitsFrameViewer').props;
   viewer.onDisplayChange({ ...viewer.display, zoom: 2 }); await harness.settle();
   assert.equal(pendingFull.has(1), true, 'Zoom immediately requests detail for the displayed image');
@@ -931,6 +931,27 @@ test('buffered previews render immediately, cold scrubs coalesce, and zoomed det
   assert.equal(harness.node('FitsFrameViewer').props.preview.resolution, undefined);
   assert.equal(harness.node('FitsFrameViewer').props.preview.width, 10);
   harness.cleanup();
+});
+
+test('review preloads the exact reference and finder chart, and reuses the frame when star selection opens', async () => {
+  for (const execution of ['browser', 'server']) {
+    const h = selectionHarness(new Map(), { execution, jobSourceName:'MicroObservatory-Test.zip' });
+    await h.settle();
+    assert.equal(h.node('FinderChart').props.active, true);
+    const early = h.node('ReferenceAids').props;
+    assert.equal(early.preparingDuringReview, true);
+    assert.equal(early.reference.reference_file, 'b');
+    assert.equal(early.autoStart, true);
+    assert.equal(early.onApplyTarget, undefined);
+    early.onActivity({message:'Plate solving reference frame…', blocking:true});
+    await h.settle();
+    assert.equal(h.node('FitsFrameViewer').props.preview.file, 'a');
+    h.button('Continue to star selection').props.onClick(); await h.settle();
+    assert.equal(h.node('ReferenceAids').props.preparingDuringReview, false);
+    assert.equal(h.node('FitsFrameViewer').props.preview.file, 'b');
+    assert.equal(h.requests.filter(url => url.includes('/frames/1?') && url.includes('resolution=full')).length, 1);
+    h.cleanup();
+  }
 });
 
 test('compact pixels cannot enable star picking or become a scientific reference preview', async () => {
@@ -951,6 +972,7 @@ test('compact pixels cannot enable star picking or become a scientific reference
   viewer = harness.node('FitsFrameViewer').props;
   assert.equal(viewer.loading, false); assert.equal(typeof viewer.onSelectPixel, 'function');
   assert.equal(viewer.preview.pixels.data, 'full');
+  assert.equal(harness.requests.filter(url => url.includes('resolution=full')).length, 1);
   harness.cleanup();
 });
 
@@ -1192,7 +1214,9 @@ test('slow playback and pausing stay compact until the user zooms in', async () 
   const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]);
   let finishFull;
   const harness = selectionHarness(values, {
-    frameResponse: (index, view, resolution) => resolution === 'full' ? new Promise(resolve => { finishFull = resolve; })
+    frameResponse: (index, view, resolution) => resolution === 'full' ? (index === 0
+      ? Response.json({index,file:'a',frame_review_revision:'rev',width:10,height:10,calibration:{available:false},pixels:{data:'full'}})
+      : new Promise(resolve => { finishFull = resolve; }))
       : Response.json({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev', resolution: 'preview',
         width: 2, height: 2, sample_stride: 5, source_width: 10, source_height: 10, calibration: { available: false }, pixels: { data: 'compact' } }),
   });
@@ -1200,10 +1224,10 @@ test('slow playback and pausing stay compact until the user zooms in', async () 
   const playback = harness.node('FramePlayback').props;
   playback.onPlayingChange(true); await harness.settle();
   await harness.tick(5000);
-  assert.equal(harness.requests.some(url => url.includes('resolution=full')), false);
+  assert.equal(harness.requests.some(url => url.includes('resolution=full') && !url.includes('/frames/0?')), false);
   const next = await playback.loadFrame(1);
   playback.onAdvance(1, next); await harness.settle(); await harness.tick(5000);
-  assert.equal(harness.requests.some(url => url.includes('resolution=full')), false);
+  assert.equal(harness.requests.some(url => url.includes('resolution=full') && !url.includes('/frames/0?')), false);
   assert.equal(harness.node('FitsFrameViewer').props.preview.file, 'b');
   harness.node('FramePlayback').props.onPlayingChange(false); await harness.settle();
   await harness.tick(5000); assert.equal(finishFull, undefined);

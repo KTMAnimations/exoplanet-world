@@ -205,6 +205,22 @@ export async function resolvePlanetCoordinates(planetName: string, fetcher: type
   return resolved;
 }
 
+// Chart sequences contain only public catalog data. Both display routes reuse
+// concurrent lookups, and an unavailable service can be retried immediately.
+const chartsByFetcher = new WeakMap<typeof fetch, Map<string, { expires: number; result: Promise<FinderChartSequence> }>>();
+export function cachedFinderChart(host: string, fetcher: typeof fetch, planet: string) {
+  const charts = chartsByFetcher.get(fetcher) ?? new Map<string, { expires: number; result: Promise<FinderChartSequence> }>();
+  chartsByFetcher.set(fetcher, charts);
+  const key = planet.toLowerCase();
+  const cached = charts.get(key);
+  if (cached && cached.expires > Date.now()) return cached.result;
+  if (charts.size >= 64) charts.delete(charts.keys().next().value!);
+  const result = fetchFinderChart(host, fetcher, planet);
+  charts.set(key, { expires: Date.now() + 60 * 60 * 1000, result });
+  void result.catch(() => { if (charts.get(key)?.result === result) charts.delete(key); });
+  return result;
+}
+
 export async function fetchFinderChart(host: string, fetcher: typeof fetch = fetch, planetName?: string): Promise<FinderChartSequence> {
   const signal = AbortSignal.timeout(30_000);
   let coordinates: CatalogCoordinates | null = null;

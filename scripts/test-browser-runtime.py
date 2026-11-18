@@ -117,7 +117,7 @@ def server_for(directory, native_aperture, *, port=0):
                 # Reproduce an older worker cached under the former stable URL.
                 # Its generic JSON reply lacks solve-export's binary image.
                 source = (ROOT / "public/browser/worker.js").read_text()
-                source, removed = re.subn(r'  if \(command === "solve-export"\) \{.*?\n  \}\n', "", source, count=1, flags=re.S)
+                source, removed = re.subn(r'  if \(command === "solve-export"(?: \|\| command === "solve-copy")?\) \{.*?\n  \}\n', "", source, count=1, flags=re.S)
                 assert removed == 1
                 return self.reply(source.encode(), content_type="text/javascript", headers={"Cache-Control": "public, max-age=14400"})
             if re.fullmatch(r"/browser/worker-[a-f0-9]{16}\.js", url.path):
@@ -152,6 +152,10 @@ python.FS.filesystems.WORKERFS.reader={readAsArrayBuffer(){throw new DOMExceptio
                 except (BrokenPipeError, ConnectionResetError):
                     pass  # Cancellation deliberately terminates in-flight workers.
                 return
+            if url.path == "/api/finder-chart":
+                if urllib.parse.parse_qs(url.query).get("format") == ["metadata"]:
+                    return self.reply({"host":"WASP-12", "chart_id":"TEST", "image_url":"/api/finder-chart?planet_name=WASP-12+b"})
+                return self.reply(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aOz8AAAAASUVORK5CYII="), content_type="image/png")
             if url.path == "/fixture.zip":
                 return self.reply((directory / "fixture.zip").read_bytes(), content_type="application/zip")
             if url.path == "/stage-browser.js":
