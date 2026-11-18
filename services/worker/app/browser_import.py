@@ -34,6 +34,10 @@ def _selection(path, version):
     return value
 
 
+class SelectionPending(ValueError):
+    pass
+
+
 def manifest(root):
     if root.is_symlink():
         raise ValueError("Invalid observation input path.")
@@ -41,7 +45,7 @@ def manifest(root):
         path = root / f"{provider}-source.json"
         if path.is_file() and not path.is_symlink() and path.stat().st_size <= 16 * 1024**2:
             return provider, _selection(path, metadata_version(path))
-    raise ValueError("This observation has no saved archive selection.")
+    raise SelectionPending("This observation has no saved archive selection.")
 
 
 def _regular(path, parent):

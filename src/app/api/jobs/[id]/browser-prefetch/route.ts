@@ -26,7 +26,7 @@ export async function GET(request: Request, context: {params: Promise<{id: strin
     const headers = new Headers({"Content-Type":source.headers.get("content-type") ?? "application/json",
       "Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff", "X-Accel-Buffering":"no"});
     for (const key of ["content-length","x-browser-source-sha256"]) if (source.headers.has(key)) headers.set(key,source.headers.get(key)!);
-    return new Response(source.body, {headers});
+    return new Response(source.body, {status:source.status,headers});
   } catch (error) {
     return Response.json({error:error instanceof Response ? await error.text() : "Could not copy archive inputs."},
       {status:error instanceof Response ? error.status : 502, headers:{"Cache-Control":"private, no-store"}});

@@ -191,7 +191,7 @@ test("catalogue POST accepts bounded read-only Gaia forms and rejects file uploa
 test('a pinned science manifest stays available after its deployment files are retired', async () => {
   const records = new Map(), requests = [];
   let retired = false;
-  const scope = { Response, TextDecoder, Uint8Array, URL, AbortSignal, setTimeout, clearTimeout,
+  const scope = { Response, TextDecoder, Uint8Array, URL, AbortController, AbortSignal, setTimeout, clearTimeout,
     browserRuntimeManifestURL: '/browser/runtime-0123456789abcdef.json',
     fetch: async url => { requests.push(url); return retired ? new Response('', { status: 404 })
       : Response.json({ indexURL: '/api/browser/runtime/0.26.4/' }); },
@@ -1414,7 +1414,7 @@ function browserLoader({ fetch, cache, packages = [] } = {}) {
     const manifest = { indexURL: '/runtime/', packages, pythonSha256: Buffer.from(hash).toString('hex'), pythonBytes:bytes.length };
     let downloads = 0, unpacked, loadedPackages;
     const events = [], scripts = [], installed = {}, globals = new Map();
-    const context = { Uint8Array, TextDecoder, URL, Response, AbortSignal, crypto, setTimeout: fn => { fn(); },
+    const context = { Uint8Array, TextDecoder, URL, Response, AbortController, AbortSignal, crypto, setTimeout, clearTimeout,
       postMessage: event => events.push(event), importScripts() {},
       caches: { open: async () => cache },
       fetch: fetch ?? (async url => { if (url.includes('runtime.json')) return Response.json(manifest); downloads++; return new Response(bytes); }),
@@ -1451,6 +1451,22 @@ test('download progress counts received chunks rather than compressed Content-Le
   }}),{headers:{'Content-Length':'2','Content-Encoding':'br'}})});
   assert.deepEqual(Array.from(await h.download('/asset',1000,loaded=>counts.push(loaded))),[1,2,3,4,5]);
   assert.deepEqual(counts,[0,2,5]);
+});
+
+test('a slow science download keeps its first transfer while bytes continue arriving', async () => {
+  let requests = 0;
+  const h = await browserLoader({fetch: async (_url, {signal}) => {
+    requests++;
+    let chunks = 0;
+    return new Response(new ReadableStream({async pull(stream) {
+      await new Promise(resolve => setTimeout(resolve, 12));
+      signal.throwIfAborted();
+      stream.enqueue(Uint8Array.of(++chunks));
+      if (chunks === 12) stream.close();
+    }}));
+  }});
+  assert.equal((await h.download('/asset', 80)).length, 12);
+  assert.equal(requests, 1);
 });
 
 test('corrupt cached science bytes are replaced before interpreter initialization', async () => {
@@ -1493,10 +1509,7 @@ test('science downloads retry temporary failures but reject missing assets and s
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     }) };
   } });
-  // Node's AbortSignal timer is unref'ed; retain an ordinary timer for this test.
-  const keepAlive = setTimeout(() => {}, 1000);
-  try { await assert.rejects(stalled.download('/asset', 5), /timeout|timed out/); assert.equal(calls, 2); }
-  finally { clearTimeout(keepAlive); }
+  await assert.rejects(stalled.download('/asset', 5), /timed out waiting for data/); assert.equal(calls, 2);
 });
 
 test('a stalled startup is terminated, while a ready worker has no startup deadline during fitting', async () => {
@@ -1506,6 +1519,12 @@ test('a stalled startup is terminated, while a ready worker has no startup deadl
   const h = browserAdapter({ timers, holdMount: true });
   const opening = h.workspace.mount(h.job, false);
   assert.equal([...scheduled.values()][0].delay, 180_000);
+  const initial = [...scheduled.keys()][0];
+  h.workers[0].onmessage({data:{event:"progress",message:"Loading scientific libraries · 2 of 8 packages"}});
+  const advanced = [...scheduled.keys()][0];
+  assert.notEqual(advanced,initial);
+  h.workers[0].onmessage({data:{event:"progress",message:"Loading scientific libraries · 2 of 8 packages"}});
+  assert.equal([...scheduled.keys()][0],advanced);
   [...scheduled.values()][0].callback();
   await assert.rejects(opening, /runtime timed out.*Retry/);
   assert.equal(h.job.state, 'failed'); assert.equal(h.workers[0].terminated, true);

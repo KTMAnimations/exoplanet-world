@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 import uuid
+from tempfile import TemporaryDirectory
 
 from app.calibration import CalibrationSession
 from app.frame_preparation import FramePreparation, VERSION
@@ -49,8 +50,58 @@ def cached_preview(root, index, revision):
     return None
 
 
+def archive_cache(root, runtime):
+    return root / "previews" / "archive" / runtime
+
+
+def read_archive_preview(file):
+    saved = read_preview(file)
+    if not saved or not isinstance(saved.get("info"), dict) or not isinstance(saved.get("measurement"), dict):
+        return None
+    report = saved["info"].get("calibration")
+    if (not isinstance(report, dict) or not report.get("existing_calibration") or report.get("applied")
+            or not (report.get("on_demand") or report.get("unchanged_pixels"))
+            or not re.fullmatch(r"[a-f0-9]{64}", str(report.get("cache_key")))):
+        return None
+    return saved
+
+
+def warm_archive_frame(root, runtime, path, checksum, source):
+    from app.browser_lco_inputs import NAME, SHA256
+    name = Path(path).name
+    if (path != f"science/{name}" or not SHA256.fullmatch(checksum) or not SHA256.fullmatch(runtime)
+            or not (NAME.fullmatch(name) or re.fullmatch(r"[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?", name))):
+        raise ValueError("Invalid archive frame identity")
+    destination = archive_cache(root, runtime) / f"{name}.gz"
+    if destination.exists():
+        saved = read_archive_preview(destination)
+        if saved and saved["info"]["calibration"].get("source_sha256") == checksum:
+            return True
+    # Imported directory products contain only pipeline-calibrated science images.
+    # Work outside the observation dataset until its full manifest is admitted.
+    with TemporaryDirectory() as staging:
+        dataset = Path(staging) / "dataset"
+        (dataset / "science").mkdir(parents=True)
+        (dataset / path).symlink_to(source)
+        session = CalibrationSession(dataset)
+        overview = {}
+        try:
+            if session.files:
+                return False
+            info, measurement = FramePreparation.measure({"path": path}, session, checksum, overview=overview)
+        finally:
+            session.read.cache_clear()
+        report = info.get("calibration", {})
+        if (not overview or not report.get("existing_calibration") or report.get("source_sha256") != checksum
+                or not (report.get("on_demand") or report.get("unchanged_pixels"))):
+            return False
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        save_preview(destination, {**overview, "info": info, "measurement": measurement})
+        return destination.is_file()
+
+
 class Preparation:
-    def __init__(self, root, revision):
+    def __init__(self, root, revision, runtime=None):
         self.root = root
         self.dataset = root / "dataset"
         self.review = read_json(root / "observation-review.json")
@@ -58,6 +109,12 @@ class Preparation:
             raise ValueError("The observation changed. Reload its review.")
         self.revision = revision
         self.session = CalibrationSession(self.dataset)
+        self.warmed = {}
+        if runtime and re.fullmatch("[0-9a-f]{64}", runtime) and not self.session.files:
+            from app.lco_archive import native_dataset
+            from app.liverpool_inputs import native_dataset as liverpool_dataset
+            if native_dataset(self.dataset) or liverpool_dataset(self.dataset):
+                self.warmed = {"science/" + file.name[:-3]: file for file in archive_cache(root, runtime).glob("*.gz")}
         manager = FramePreparation()
         try:
             identity = manager.identity(self.session, revision)
@@ -91,6 +148,7 @@ class Preparation:
                 "review": self.review, "status": FramePreparation.public(self.payload),
                 "calibrations": [{"path": file.relative_to(self.dataset).as_posix(), "bytes": file.stat().st_size}
                                  for file in self.session.files],
+                "download_prepared": [i for i, frame in enumerate(self.review["frames"]) if frame["path"] in self.warmed],
                 "remaining": [index for index, frame in enumerate(self.review["frames"])
                               if frame["path"] not in self.payload["frames"]]}
 
@@ -105,7 +163,19 @@ class Preparation:
     def measure(self, index):
         frame = self.review["frames"][index]
         overview = {}
-        info, measurement = FramePreparation.measure(frame, self.session, self.revision, overview=overview)
+        saved = read_archive_preview(self.warmed[frame["path"]]) if frame["path"] in self.warmed and not frame.get("error") else None
+        report = saved["info"]["calibration"] if saved else {}
+        # Native science-only inputs, the same runtime and identical original
+        # bytes imply identical calibration and measurement. Bind to this review.
+        if (saved and report.get("reference_file") == frame["path"]
+                and report.get("source_sha256") == self.session.digest(self.dataset / frame["path"])):
+            info = saved.pop("info")
+            info["uploaded_warning"] = frame.get("warning")
+            report["frame_review_revision"] = self.revision
+            measurement = saved.pop("measurement")
+            overview = saved
+        else:
+            info, measurement = FramePreparation.measure(frame, self.session, self.revision, overview=overview)
         result = {"index": index, "token": self.token, "revision": self.revision,
                   "info": info, "measurement": measurement, "artifacts": []}
         if not frame.get("error") and not info.get("calibration_error"):
@@ -178,14 +248,19 @@ class Preparation:
             payload.update(state="succeeded", message="Frame calibration and background checks complete.")
             self.session.read.cache_clear()
         FramePreparation.write(FramePreparation.path(self.dataset), payload)
+        if warmed := self.warmed.pop(frame["path"], None):
+            try:
+                warmed.unlink(missing_ok=True)
+            except OSError:
+                pass
         return FramePreparation.public(payload)
 
 
-def start(root, revision):
+def start(root, revision, runtime=None):
     for context in contexts.values():
         context.session.read.cache_clear()
     contexts.clear()
-    context = Preparation(root, revision)
+    context = Preparation(root, revision, runtime)
     contexts[str(root)] = context
     return context.plan()
 

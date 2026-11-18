@@ -17,10 +17,18 @@ let needsPlotting = false;
 const send = value => globalThis.postMessage(value);
 const sourceError = error => `The browser could not read the saved observation file (${error.name}: ${error.message}). Restore the observation to retry, or reconnect the original file below. Your saved review choices are preserved.`;
 
-async function download(url, timeout = 60_000, progress) {
+async function download(url, timeout = 60_000, progress, cache = "no-cache") {
   for (let attempt = 0; ; attempt++) {
+    const controller = new AbortController();
+    let timer;
+    const received = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(new Error("The scientific file download timed out waiting for data. Retry opening this observation.")), timeout);
+    };
+    received();
     try {
-      const response = await fetch(url, { cache: "no-cache", signal: AbortSignal.timeout(timeout) });
+      const response = await fetch(url, { cache, signal: controller.signal });
+      received();
       if (!response.ok) {
         await response.body?.cancel();
         const error = new Error(response.status === 404 ? "Scientific files unavailable. Reload this page."
@@ -28,15 +36,16 @@ async function download(url, timeout = 60_000, progress) {
         error.retryable = response.status === 429 || response.status >= 500;
         throw error;
       }
-      if (!progress || !response.body?.getReader) return new Uint8Array(await response.arrayBuffer());
+      if (!response.body?.getReader) return new Uint8Array(await response.arrayBuffer());
       const reader = response.body.getReader(), chunks = [];
       let loaded = 0;
-      progress(0);
+      progress?.(0);
       try {
         for (;;) {
           const {done, value} = await reader.read();
           if (done) break;
-          chunks.push(value); loaded += value.byteLength; progress(loaded);
+          if (!value.byteLength) continue;
+          received(); chunks.push(value); loaded += value.byteLength; progress?.(loaded);
         }
       } finally { reader.releaseLock(); }
       const data = new Uint8Array(loaded);
@@ -44,9 +53,9 @@ async function download(url, timeout = 60_000, progress) {
       for (const chunk of chunks) { data.set(chunk, offset); offset += chunk.byteLength; }
       return data;
     } catch (error) {
-      if (attempt >= 1 || error.retryable === false) throw error;
+      if (attempt >= 1 || error.retryable === false) throw controller.signal.reason ?? error;
       await new Promise(resolve => setTimeout(resolve, 500));
-    }
+    } finally { clearTimeout(timer); }
   }
 }
 
@@ -67,6 +76,22 @@ function protectSourceReads() {
   };
 }
 
+async function loadAnalysisBundle(manifest, cache, key, onBytes) {
+  const saved = await cache?.match(key).catch(() => null);
+  const checksum = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), value => value.toString(16).padStart(2, "0")).join("");
+  let data = saved ? await saved.arrayBuffer().then(bytes => new Uint8Array(bytes)).catch(() => null) : null;
+  if (!data || await checksum(data) !== manifest.pythonSha256) {
+    await cache?.delete(key).catch(() => {});
+    // The manifest size describes decoded ZIP bytes. Content-Length may count
+    // compressed transport bytes and cannot safely be used for this progress.
+    const total = manifest.pythonBytes;
+    data = await download(key, 60_000, Number.isSafeInteger(total) && total > 0 ? onBytes : undefined);
+    if (await checksum(data) !== manifest.pythonSha256) throw new Error("The browser science download failed its integrity check. Reload and try again.");
+    await cache?.put(key, new Response(data)).catch(() => {});
+  }
+  return data;
+}
+
 async function initialize(origin, framePreparationOnly = false, colorFrames = false) {
   const totalSteps = framePreparationOnly ? 6 : 8;
   const step = (completed, detail) => send({event:"progress",message:`Preparing Local · ${completed} of ${totalSteps} steps · ${detail}`});
@@ -83,6 +108,18 @@ async function initialize(origin, framePreparationOnly = false, colorFrames = fa
   }
   const manifest = JSON.parse(new TextDecoder().decode(manifestBytes));
   inspectionVersion = manifestURL + ":" + manifest.pythonSha256;
+  const key = `/browser/python.zip?sha256=${manifest.pythonSha256}`;
+  let showBundleProgress = false, lastBytes = null, lastActivity = 0;
+  const reportBytes = loaded => {
+    lastBytes = loaded;
+    if (showBundleProgress) send({event:"progress",message:`Downloading analysis files · ${loaded} of ${manifest.pythonBytes} bytes`});
+    else if (loaded > 0 && Date.now() - lastActivity > 5000) {
+      lastActivity = Date.now();
+      send({event:"startup-activity"});
+    }
+  };
+  const bundle = loadAnalysisBundle(manifest, cache, key, reportBytes);
+  void bundle.catch(() => {}); // Library startup and the verified transfer finish independently.
   step(1, "Loading Python");
   const base = new URL(manifest.indexURL, origin).href;
   globalThis.importScripts(`${base}pyodide.js`);
@@ -105,22 +142,9 @@ async function initialize(origin, framePreparationOnly = false, colorFrames = fa
     messageCallback: packageProgress, checkIntegrity: true,
   });
   step(3, "Opening analysis files");
-  let data;
-  const key = `/browser/python.zip?sha256=${manifest.pythonSha256}`;
-  const saved = await cache?.match(key).catch(() => null);
-  const checksum = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), value => value.toString(16).padStart(2, "0")).join("");
-  data = saved ? await saved.arrayBuffer().then(bytes => new Uint8Array(bytes)).catch(() => null) : null;
-  if (!data || await checksum(data) !== manifest.pythonSha256) {
-    await cache?.delete(key).catch(() => {});
-    // The manifest size describes decoded ZIP bytes. Content-Length may count
-    // compressed transport bytes and cannot safely be used for this progress.
-    const total = manifest.pythonBytes;
-    data = await download(key, 60_000, Number.isSafeInteger(total) && total > 0 ? loaded => {
-      send({event:"progress",message:`Downloading analysis files · ${loaded} of ${total} bytes`});
-    } : undefined);
-    if (await checksum(data) !== manifest.pythonSha256) throw new Error("The browser science download failed its integrity check. Reload and try again.");
-    await cache?.put(key, new Response(data)).catch(() => {});
-  }
+  showBundleProgress = true;
+  if (lastBytes !== null) reportBytes(lastBytes);
+  const data = await bundle;
   step(4, "Unpacking analysis files");
   if (cache) {
     // Other open observations may still need their pinned runtime after a
@@ -180,16 +204,18 @@ _source_checksum
 }
 
 async function loadDiskRuntime() {
-  let timer, storage;
+  let timer;
+  const wasm = globalThis.browserDiskWasmURL;
+  const diskModule = Promise.race([import(globalThis.browserDiskRuntimeURL), new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Local storage download timed out. Retry opening this observation.')), 60_000);
+  })]).finally(() => clearTimeout(timer));
   try {
-    storage = await Promise.race([import(globalThis.browserDiskRuntimeURL), new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Local storage download timed out. Retry opening this observation.')), 60_000);
-    })]);
+    const [storage, bytes] = await Promise.all([diskModule, download(wasm, 60_000, undefined, 'force-cache')]);
+    return { mountDisk: storage.mountDisk, sqlite: await storage.prepareSqlite(wasm, bytes) };
   } catch (error) {
-    if (error instanceof TypeError) throw new Error('Scientific files unavailable. Reload this page.');
+    if (error instanceof TypeError) throw new Error('Could not load local disk storage. Check your connection and retry.');
     throw error;
-  } finally { clearTimeout(timer); }
-  return { mountDisk: storage.mountDisk, sqlite: await storage.prepareSqlite(globalThis.browserDiskWasmURL) };
+  }
 }
 
 async function execute(message) {
@@ -202,7 +228,8 @@ async function execute(message) {
   if (preparationOnly && !['preparation-setup', 'preparation-measure'].includes(command)) throw new Error('This interpreter only prepares frames.');
   // Compile SQLite alongside Python. Acquire the OPFS handles after Python's
   // own startup I/O finishes, so the two runtimes do not compete for disk.
-  const disk = command === 'mount' && message.storageKey && !diskRoot ? loadDiskRuntime() : undefined;
+  const opensDisk = (command === 'mount' || command === 'warm-archive-frame') && message.storageKey;
+  const disk = opensDisk && !diskRoot ? loadDiskRuntime() : undefined;
   const [, storage] = await Promise.all([boot, disk]);
   // Load the interpreter while immutable originals are still downloading.
   if (command === 'warmup') return send({id, result:true});
@@ -253,7 +280,7 @@ async function execute(message) {
       python.FS.rename(`${path}.incoming`, path);
     }
   }
-  if (command === 'mount' && message.storageKey && diskRoot !== root) {
+  if (opensDisk && diskRoot !== root) {
     if (diskRoot) throw new Error('Reopen the worker before opening another local filesystem.');
     send({ event: 'progress', message: 'Opening local disk storage…' });
     diskStore = await storage.mountDisk(python, root, message.storageKey, globalThis.browserDiskWasmURL, error => {
@@ -261,6 +288,23 @@ async function execute(message) {
     }, storage.sqlite);
     diskRoot = root;
     python.runPython('engine.disk_backed = True');
+  }
+  if (command === "warm-archive-frame") {
+    if (!diskStore || !(message.source instanceof Blob)) throw new Error("Original frame unavailable.");
+    const fs = python.FS, input = "/tmp/archive-frame";
+    fs.mkdirTree(input);
+    fs.mount(fs.filesystems.WORKERFS, {blobs:[{name:"original",data:message.source}]}, input);
+    try {
+      python.globals.set("_archive_frame", JSON.stringify([root, message.path, message.sha256]));
+      const prepared = python.runPython(`
+from pathlib import Path
+from app.browser_frame_preparation import warm_archive_frame
+_warm_root, _warm_path, _warm_sha = json.loads(_archive_frame)
+warm_archive_frame(Path(_warm_root), _runtime_digest, _warm_path, _warm_sha, Path('/tmp/archive-frame/original'))
+`);
+      diskStore.checkpoint();
+      return send({id, result:prepared});
+    } finally { fs.unmount(input); }
   }
   if (command === "mount") {
     mountedZip = false;

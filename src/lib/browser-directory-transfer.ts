@@ -9,6 +9,7 @@ export async function downloadDirectoryFrames(options: {
   download: (frame: Frame, signal: AbortSignal) => Promise<LocalSource>;
   remove: (file: LocalSource) => Promise<void>;
   checkpoint: () => Promise<unknown>;
+  frameReady?: (path: string, source: LocalSource) => void;
   onProgress: (completed: number, total: number) => void;
 }) {
   const { descriptor, key, files } = options;
@@ -58,6 +59,7 @@ export async function downloadDirectoryFrames(options: {
           catch (error) { await options.remove(file).catch(() => {}); throw error; }
           if (cached) await options.remove(cached).catch(() => {});
         }
+        options.frameReady?.(frame.path, files[index]!);
         options.onProgress(++completed, descriptor.files.length);
       }
     } catch (error) {

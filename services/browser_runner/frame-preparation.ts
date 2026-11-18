@@ -3,7 +3,7 @@ import type { FramePreparation, ObservationReview } from "@/lib/reduction-select
 type Json = Record<string, unknown>;
 type Plan = {
   token: string; revision: string; identity: string; status: FramePreparation;
-  review: Pick<ObservationReview, "frames">; remaining: number[];
+  review: Pick<ObservationReview, "frames">; remaining: number[]; download_prepared?: number[];
   calibrations: { path: string; bytes: number }[];
 };
 type Prepared = Json & { files: { path: string; data: Uint8Array<ArrayBuffer> }[] };
@@ -67,7 +67,9 @@ export class BrowserFramePreparation {
     const plan = await rpc<Plan>("preparation-plan", {revision});
     if (!this.current()) return;
     this.options.progress(plan.status);
-    const queue = [...plan.remaining];
+    const prepared = new Set(plan.download_prepared);
+    const warmed = plan.remaining.filter(index => prepared.has(index));
+    const queue = plan.remaining.filter(index => !prepared.has(index));
     let secondaryBusy = false;
     const request = (index: number) => ({index, revision, token:plan.token});
     const local = async (index: number) => {
@@ -76,6 +78,7 @@ export class BrowserFramePreparation {
       if (this.current()) this.options.progress(status);
     };
     const primary = async () => {
+      while (this.current() && warmed.length) await local(warmed.shift()!);
       while (this.current() && queue.length) await local(queue.shift()!);
     };
     const secondary = async () => {

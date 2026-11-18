@@ -10,19 +10,22 @@ export type ArchivePrefetchStatus = {version: number; provider: "lco" | "liverpo
 /** Prefetch is disposable until the ordinary, completed source receipt binds it. */
 export async function prefetchArchive(options: {
   saved: ArchivePrefetch; signal: AbortSignal;
-  status: () => Promise<ArchivePrefetchStatus>;
+  status: () => Promise<ArchivePrefetchStatus | {pending: true}>;
   download: (query: URLSearchParams, name: string, signal: AbortSignal, bytes?: number, sha256?: string) => Promise<LocalSource>;
+  frameReady?: (path: string, source: LocalSource) => void;
   read: (source: LocalSource) => Promise<unknown>; remove: (source: LocalSource) => Promise<void>;
   checkpoint: () => Promise<unknown>; pause: () => Promise<void>;
 }) {
   const {saved, signal} = options;
   const verified = new WeakSet<LocalSource>();
+  const offered = new WeakSet<LocalSource>();
   let saving = Promise.resolve();
   let zipFailures = 0;
   while (!signal.aborted) {
     const polledAt = Date.now();
     const current = await options.status();
-    if (current.version !== 1 || !["lco","liverpool","microobservatory"].includes(current.provider)
+    if ("pending" in current && current.pending) { await options.pause(); continue; }
+    if (!("version" in current) || current.version !== 1 || !["lco","liverpool","microobservatory"].includes(current.provider)
       || !/^[a-f0-9]{64}$/.test(current.selection) || !Number.isSafeInteger(current.total) || current.total < 1 || current.total > 10_000
       || !Array.isArray(current.files) || current.files.length > current.total) throw new Error("Invalid archive transfer manifest");
     if (saved.selection && saved.selection !== current.selection) throw new Error("The selected archive sequence changed.");
@@ -85,6 +88,11 @@ export async function prefetchArchive(options: {
             catch (error) { await options.remove(source).catch(() => {}); controller.abort(error); throw error; }
             verified.add(source);
             if (cached?.key === saved.key) await options.remove(cached).catch(() => {});
+          }
+          const source = saved.files[frame.path];
+          if (!offered.has(source)) {
+            offered.add(source);
+            options.frameReady?.(frame.path, source);
           }
         }
         } catch (error) { controller.abort(error); throw error; }

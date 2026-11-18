@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -98,6 +99,55 @@ class BrowserParallelPreparationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.context.commit({**result, **patch})
         self.assertEqual(self.context.payload["completed"], 0)
+
+    def test_download_preparation_binds_bytes_runtime_path_and_final_review(self):
+        from app.browser_frame_preparation import warm_archive_frame
+        from services.worker.tests.test_lco import raw_frame, image_data, frame_record, query
+        from services.worker.tests.test_liverpool import HEADER
+        from astropy.io import fits
+        import numpy as np
+
+        for provider in ("lco", "liverpool"):
+            root = self.root / provider
+            root.mkdir()
+            if provider == "lco":
+                frame = frame_record(raw_frame(), query("HAT-P-32 b"))
+                name = frame["filename"]
+                original = self.root / name
+                original.write_bytes(image_data(frame))
+            else:
+                name = "h_e_20190125_44_286_1_1.fits.gz"
+                original = self.root / name
+                header = fits.Header({k: v for k, v in HEADER.items() if not k.startswith("NAXIS")})
+                fits.writeto(original, np.ones((HEADER["NAXIS2"], HEADER["NAXIS1"]), dtype=np.int16), header)
+            path, runtime = "science/" + name, "a" * 64
+            checksum = hashlib.sha256(original.read_bytes()).hexdigest()
+            self.assertTrue(warm_archive_frame(root, runtime, path, checksum, original))
+            self.assertFalse((root / "dataset").exists())
+            self.assertFalse((root / "frame-preparation.json").exists())
+            dataset = root / "dataset"
+            (dataset / "science").mkdir(parents=True)
+            shutil.copyfile(original, dataset / path)
+            (root / f"{provider}-source.json").write_text("{}")
+            (dataset / f"{provider}-provenance.json").write_text("{}")
+            width, height = (14, 12) if provider == "lco" else (HEADER["NAXIS1"], HEADER["NAXIS2"])
+            review = {"frames": [{"path": path, "width": width, "height": height, "warning": "from completed inspection"}]}
+            (root / "observation-review.json").write_text(json.dumps(review))
+            revision = review_revision(review)
+            cold = Preparation(root, revision, "b" * 64)
+            self.assertEqual(cold.plan()["download_prepared"], [])
+            expected = cold.measure(0)
+            context = Preparation(root, revision, runtime)
+            with patch("app.frame_preparation.FramePreparation.measure", side_effect=AssertionError("Repeated pixel checks")):
+                self.assertEqual(context.plan()["download_prepared"], [0])
+                got = context.measure(0)
+            self.assertEqual({**got, "token": expected["token"]}, expected)
+            # A different source at the same filename must take the ordinary path.
+            (dataset / path).write_bytes(b"changed")
+            fresh = Preparation(root, revision, runtime)
+            with patch("app.frame_preparation.FramePreparation.measure", return_value=({"calibration_error":"changed"}, {})) as measured:
+                self.assertEqual(fresh.measure(0)["info"]["calibration_error"], "changed")
+                measured.assert_called_once()
 
     def test_duplicate_result_does_not_repeat_screening_or_advance_progress(self):
         result = self.remote_frame(1)

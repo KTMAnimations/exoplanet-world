@@ -58,7 +58,8 @@ class DownloadTests(unittest.TestCase):
         def fetch(index, token, stopped):
             if index == 0:
                 return index
-            ready.wait(3)
+            if index <= 4:
+                ready.wait(3)
             if index == 1:
                 return index
             self.assertTrue(stopped.wait(3))
@@ -71,7 +72,25 @@ class DownloadTests(unittest.TestCase):
                     self.assertEqual(next(images), 0)
                     self.assertEqual(next(images), 1)
                     raise ValueError('invalid FITS')
-        self.assertCountEqual(stopped_tasks, [2, 3, 4])
+        self.assertTrue({2, 3, 4}.issubset(stopped_tasks))
+        self.assertTrue(set(stopped_tasks) <= {2, 3, 4, 5})
+
+    def test_refills_during_validation_only_with_spare_memory(self):
+        for overlap in (True, False):
+            started = Event()
+
+            def fetch(index, session, stopped):
+                if index == 3:
+                    started.set()
+                return index
+
+            with patch("app.archive_downloads.download_workers", return_value=2), \
+                    patch("app.archive_downloads.overlap_downloads", return_value=overlap):
+                with ordered_downloads(5, fetch, nullcontext, Event()) as images:
+                    self.assertEqual(next(images), 0)
+                    self.assertEqual(next(images), 1)
+                    self.assertEqual(started.wait(.2), overlap)
+                    self.assertEqual(list(images), [2, 3, 4])
 
     def test_cancelled_first_download_never_calls_network(self):
         cancelled = Event()

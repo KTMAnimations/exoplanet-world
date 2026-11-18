@@ -340,6 +340,8 @@ export class BrowserWorkspace {
   private quickLooks = new Map<string, unknown>();
   private worker: Worker | null = null;
   private warmedFor: string | null = null;
+  private downloadFrameWork: Promise<void> | null = null;
+  private warmedSources = new Set<string>();
   private warming: Promise<void> | null = null;
   private archivePreparation: { id: string; controller: AbortController; promise: Promise<void>; staged: Promise<void>; release: (() => void) | null } | null = null;
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
@@ -696,7 +698,7 @@ export class BrowserWorkspace {
   }
 
   private stopWorker(error = new Error("Browser computation stopped")) {
-    this.warmedFor = null; this.warming = null;
+    this.warmedFor = null; this.warming = null; this.warmedSources.clear();
     this.startupMessage = null;
     this.preparation?.runner.cancel(); this.preparation = null;
     if (this.startupTimer) clearTimeout(this.startupTimer);
@@ -743,16 +745,27 @@ export class BrowserWorkspace {
       worker.onmessageerror = () => stopped("The scientific runtime response could not be read.");
       // Only bound initialization. Long photometry/fitting operations have their
       // own progress and explicit Stop control; they must not be killed by this.
-      this.startupTimer = setTimeout(() => stopped("Loading the scientific runtime timed out."), 180_000);
+      const startupProgress = () => {
+        if (this.startupTimer) clearTimeout(this.startupTimer);
+        this.startupTimer = setTimeout(() => stopped("The scientific runtime timed out waiting for startup progress."), 180_000);
+      };
+      startupProgress();
       worker.onmessage = ({ data }: MessageEvent<Reply>) => {
         if (this.worker !== worker) return;
+        if (data.event === "startup-activity") {
+          if (this.startupTimer) startupProgress();
+          return;
+        }
         if (data.event === "ready" || data.id !== undefined) {
           if (this.startupTimer) clearTimeout(this.startupTimer);
           this.startupTimer = null;
           this.startupMessage = null;
         }
         if (data.event) {
-          if (this.startupTimer && data.message) this.startupMessage = data.message;
+          if (this.startupTimer && data.message && data.message !== this.startupMessage) {
+            this.startupMessage = data.message;
+            startupProgress();
+          }
           const current = this.active ? this.jobs.get(this.active) : null;
           if (data.message) this.message = data.message;
           const analysis = this.backgroundAnalysis;
@@ -868,13 +881,7 @@ export class BrowserWorkspace {
 
   async prepareObservation(id: string, sourceReady: boolean) {
     if (!this.hasControl() || this.jobs.get(id) && !this.jobs.get(id)!.preparedOnly) return;
-    if (!this.worker) {
-      this.warmedFor = id;
-      const warming = this.rpc("warmup", {id}).then(() => {});
-      this.warming = warming;
-      // This work is optional. Opening Local retains its normal retry path.
-      void warming.catch(() => {});
-    }
+    this.warmInterpreter(id);
     if (this.archivePreparation?.id === id) return this.archivePreparation.promise;
     const controller = new AbortController(), signal = controller.signal;
     let staged!: () => void;
@@ -887,6 +894,7 @@ export class BrowserWorkspace {
       const job = await this.importObservation(id, true);
       staged();
       await this.warming;
+      await this.downloadFrameWork;
       signal.throwIfAborted();
       if (!job.preparedOnly || this.active) return;
       const release = await claimBackgroundComputation();
@@ -944,6 +952,57 @@ export class BrowserWorkspace {
     } finally { if (operation === this.operation) this.active = null; }
   }
 
+  private warmInterpreter(id: string) {
+    if (!this.worker && !this.active) {
+      this.warmedFor = id;
+      const warming = this.rpc("warmup", {id}).then(() => {});
+      this.warming = warming;
+      // This work is optional. Opening Local retains its normal retry path.
+      void warming.catch(() => {});
+    }
+  }
+
+  private prepareDuringDownload(id: string, signal: AbortSignal) {
+    const queue: {path: string; source: LocalSource}[] = [];
+    let closed = false, draining = false;
+    const current = () => !closed && !signal.aborted && !this.active && this.hasControl() && this.warmedFor === id;
+    const drain = async () => {
+      let release: (() => void) | null = null;
+      try {
+        await this.warming;
+        if (!current()) return;
+        release = await claimBackgroundComputation();
+        if (!release) { queue.length = 0; return; }
+        while (current() && queue.length) {
+          const {path, source} = queue.shift()!;
+          const identity = source.key + "/" + path + "/" + source.sha256;
+          if (this.warmedSources.has(identity)) continue;
+          const file = await readLocalSource(source);
+          if (!current()) return;
+          if (await this.rpc("warm-archive-frame", {id}, {path, source:file, sha256:source.sha256, storageKey:source.key})) {
+            this.warmedSources.add(identity);
+          }
+        }
+      } catch { /* The completed manifest still follows the ordinary verified preparation path. */ }
+      finally { release?.(); }
+    };
+    return {
+      frameReady: (path: string, source: LocalSource) => {
+        if (!current()) return;
+        queue.push({path, source});
+        if (!draining) {
+          draining = true;
+          const work = (this.downloadFrameWork ?? Promise.resolve()).then(drain).finally(() => {
+            draining = false;
+            if (this.downloadFrameWork === work) this.downloadFrameWork = null;
+          });
+          this.downloadFrameWork = work;
+        }
+      },
+      close: () => { closed = true; queue.length = 0; },
+    };
+  }
+
   prefetchObservation(id: string): Promise<void> {
     if (!browserDiskAvailable() || !this.hasControl() || this.jobs.has(id)) return Promise.resolve();
     if (this.archivePrefetch?.id === id) return this.archivePrefetch.promise;
@@ -959,8 +1018,9 @@ export class BrowserWorkspace {
         : {id:cacheId,userId:this.user.id,key,files:{}};
       await checkBrowserStorage(0,0);
       const url = `/api/jobs/${id}/browser-prefetch`;
-      await prefetchArchive({saved,signal,
-        status: async () => readApiResponse<ArchivePrefetchStatus>(await this.network(url, {cache:"no-store",signal}), "Could not copy downloaded inputs"),
+      const preparation = this.prepareDuringDownload(id, signal);
+      await prefetchArchive({saved,signal,frameReady:preparation.frameReady,
+        status: async () => readApiResponse<ArchivePrefetchStatus | {pending: true}>(await this.network(url, {cache:"no-store",signal}), "Could not copy downloaded inputs"),
         download: async (query, name, transferSignal, bytes, checksum) => {
           if (!this.hasControl()) throw new Error("Control moved to another tab.");
           if (bytes) await checkBrowserStorage(bytes,0);
@@ -980,7 +1040,7 @@ export class BrowserWorkspace {
           signal.addEventListener("abort",abort,{once:true});
           if (signal.aborted) abort();
         }),
-      });
+      }).finally(preparation.close);
     })().catch(() => { /* Optional overlap: the normal verified transfer remains available. */ })
       .finally(() => { if (this.archivePrefetch === task) this.archivePrefetch = null; });
     this.archivePrefetch = task;
@@ -1067,15 +1127,14 @@ export class BrowserWorkspace {
     const name = decodeURIComponent(response.headers.get("x-observation-name") ?? "observation.zip");
     const usingCachedOriginal = response.headers.get('x-browser-source-cached') === 'true';
     if (!receipt) { await response.body?.cancel(); throw new Error("The observation transfer could not be verified. Reopen it from Observations."); }
-    if (!name.toLowerCase().endsWith(".txt")) {
-      try {
-        const review = await readApiResponse<ObservationReview>(await this.network(`/api/jobs/${id}/review?prepare=false`, { cache: "no-store", signal }), "Could not transfer the saved frame review");
-        seedReviewSession(id, review);
-      } catch { signal.throwIfAborted(); /* An inspection can fail before a review exists. Keep the original input available for local inspection. */ }
-    }
     let handoff: Json | null = null;
     let savedReviewFallback = false;
     if (!name.toLowerCase().endsWith(".txt")) {
+      // Transfer the review choices and the authoritative handoff concurrently.
+      const reviewTransfer = this.network(`/api/jobs/${id}/review?prepare=false`, {cache:"no-store",signal})
+        .then(response => readApiResponse<ObservationReview>(response, "Could not transfer the saved frame review"))
+        .then(review => { if (!signal.aborted && this.hasControl()) seedReviewSession(id, review); })
+        .catch(() => {});
       try {
         const state = await readApiResponse<{ busy: boolean; workspace: Json | null }>(await this.network(`/api/jobs/${id}/execution`, { cache: "no-store", signal }), "Could not transfer the saved workspace");
         if (state.busy) throw new Error("Wait for the active operation to finish before switching execution.");
@@ -1089,6 +1148,8 @@ export class BrowserWorkspace {
         }
         savedReviewFallback = true;
       }
+      await reviewTransfer;
+      signal.throwIfAborted();
     }
     if (saved && cachedAvailable) {
       const directory = this.directories.get(id);
@@ -1173,7 +1234,9 @@ export class BrowserWorkspace {
       const saveTransfer = () => { transfer.updatedAt = Date.now(); return stored("readwrite", store => store.put(transfer), "observation-state"); };
       await saveTransfer();
       {
-        await downloadDirectoryFrames({ descriptor, key, files: transfer.files, signal,
+        if (!saved) this.warmInterpreter(id);
+        const preparation = this.prepareDuringDownload(id, signal);
+        await downloadDirectoryFrames({ descriptor, key, files: transfer.files, signal, frameReady:preparation.frameReady,
           readCached: readLocalSource, remove: removeLocalSource, checkpoint: saveTransfer,
           onProgress: (completed, total) => {
             this.message = `Downloaded ${completed} of ${total} original frames…`; this.onChange();
@@ -1183,7 +1246,7 @@ export class BrowserWorkspace {
             if (!original.ok) { await readApiResponse(original, "Could not download this original frame"); throw new Error("Original frame unavailable"); }
             return writeLocalSource(key, frame.path.slice(8), original.body!, frame.bytes, transferSignal, frame.sha256);
           },
-        });
+        }).finally(preparation.close);
         const files = transfer.files.filter((file): file is LocalSource => !!file);
         if (files.length !== descriptor.files.length) throw new Error("The original sequence transfer was incomplete");
         if (files.reduce((sum, file) => sum + file.size, 0) !== descriptor.source_size) throw new Error("The original sequence transfer was incomplete");
@@ -1336,6 +1399,7 @@ export class BrowserWorkspace {
   private async inspect(job: BrowserJob) {
     const operation = ++this.operation;
     this.active = job.id;
+    let failureStage = "Could not open Local processing";
     this.changed(job, { state: "running", progress: 1, error: null, sourceUnavailable: false, pendingInspection: false,
       ...(this.startupMessage ? {message:this.startupMessage} : {}) });
     try {
@@ -1343,23 +1407,26 @@ export class BrowserWorkspace {
       if (operation !== this.operation) return;
       await this.mount(job, false);
       if (operation !== this.operation) return;
+      failureStage = "Could not inspect this observation";
       const result = await this.rpc<{ metadata: Json; sourceSha256: string; pixelScale: number | null }>("inspect", job, {
         observerCode: this.user.observerCode, report: job.sourceName.toLowerCase().endsWith(".txt"), restore: this.snapshots.has(job.id) });
       if (operation !== this.operation) return;
       this.inspected = job.id;
       if (job.handoff) {
+        failureStage = "Could not restore the saved review";
         const restored = await this.rpc<{ pixelScale?: number }>("workspace-import", job, { workspace: job.handoff });
         if (restored.pixelScale && job.pixelScaleSource !== "manual") this.changed(job, { pixelScale: restored.pixelScale, pixelScaleSource: "solved" });
         delete job.handoff;
       }
       this.metadata(job, result.metadata, true);
+      failureStage = "Could not save this observation on the device";
       this.changed(job, { pixelScale: job.pixelScale ?? result.pixelScale, checksumSha256: result.sourceSha256, progress: 18 });
       await this.checkpoint(job);
       if (operation !== this.operation) return;
       this.active = null;
       this.changed(job, { state: "ready", message: "Ready for frame and star review" });
       await this.save(job); void this.register(job).catch(() => {});
-    } catch (error) { if (operation === this.operation) { this.changed(job, { state: "failed", message: "Could not inspect this observation", error: detail(error) }); await this.save(job).catch(() => {}); } }
+    } catch (error) { if (operation === this.operation) { this.changed(job, { state: "failed", message: failureStage, error: detail(error) }); await this.save(job).catch(() => {}); } }
     finally { if (operation === this.operation) this.active = null; this.onChange(); }
   }
 

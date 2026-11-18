@@ -2,10 +2,12 @@ import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
 import { DiskStore } from './disk-store.mjs';
 import { createDiskFilesystem } from './disk-filesystem.mjs';
 
-export async function prepareSqlite(wasmURL) {
-  const response = await fetch(wasmURL, { cache: 'force-cache', signal: AbortSignal.timeout(60_000) });
-  if (!response.ok) throw new Error(response.status === 404 ? 'Scientific files unavailable. Reload this page.' : 'Could not download local disk storage. Retry opening this observation.');
-  const bytes = new Uint8Array(await response.arrayBuffer());
+export async function prepareSqlite(wasmURL, bytes) {
+  if (!bytes) {
+    const response = await fetch(wasmURL, {cache:'force-cache', signal:AbortSignal.timeout(60_000)});
+    if (!response.ok) throw new Error('Could not download local disk storage. Retry opening this observation.');
+    bytes = new Uint8Array(await response.arrayBuffer());
+  }
   const expected = /\/disk-([a-f0-9]{16})\.wasm$/.exec(wasmURL)?.[1];
   const actual = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), value => value.toString(16).padStart(2, '0')).join('');
   if (!expected || actual.slice(0, 16) !== expected) throw new Error('The local storage download failed its integrity check. Reload this page.');

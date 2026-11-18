@@ -5,7 +5,7 @@ from contextlib import ExitStack, contextmanager
 
 from .executions import check_cancelled
 from .lco_prefetch import _Cancellation
-from .lco_resources import download_workers
+from .lco_resources import download_workers, overlap_downloads
 
 
 @contextmanager
@@ -13,7 +13,7 @@ def ordered_downloads(count, fetch, session_factory, cancelled):
     """Fetch(index, session, stop) in parallel; yield in manifest order.
 
     The consumer validates/admitting the first image before more are fetched.
-    At most four image buffers are retained, and a Session has one caller.
+    One Session per slot; overlap validation only with room for an extra buffer.
     On any validation/network error, stop and drain before closing Sessions.
     """
     stopped = _Cancellation(cancelled)
@@ -38,16 +38,25 @@ def ordered_downloads(count, fetch, session_factory, cancelled):
             pending = deque(pool.submit(fetch, index, sessions[(index - 1) % slots], stopped)
                             for index in range(1, slots + 1))
             next_index = slots + 1
+            overlap = overlap_downloads(slots)
+
+            def refill():
+                nonlocal next_index
+                if next_index < count:
+                    pending.append(pool.submit(fetch, next_index, sessions[(next_index - 1) % slots], stopped))
+                    next_index += 1
+
             while pending:
                 future = pending.popleft()
                 result = future.result()
                 del future
                 check_cancelled(stopped)
+                if overlap:
+                    refill()
                 yield result
                 del result
-                if next_index < count:
-                    pending.append(pool.submit(fetch, next_index, sessions[(next_index - 1) % slots], stopped))
-                    next_index += 1
+                if not overlap:
+                    refill()
 
         iterator = items()
         try:

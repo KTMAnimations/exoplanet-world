@@ -25,14 +25,29 @@ test('Local archive imports prefetch during download; Server choices and reducti
 });
 
 test('verified frames reach client storage before the archive finishes and are not downloaded twice',async()=>{
-  const saved=initial(),downloads=[];let finalFrameReady=false,checkpoints=0;
+  const saved=initial(),downloads=[],offered=[];let finalFrameReady=false,checkpoints=0;
   await prefetchArchive({...defaults(saved),
     status:async()=>status(finalFrameReady?frames:[frames[0]],finalFrameReady),
     download:async(query)=>{const index=Number(query.get('frame'));downloads.push(index);return source(frames[index]);},
     checkpoint:async()=>{checkpoints++;},
-    pause:async()=>{assert.equal(saved.files[frames[0].path].sha256,digest);assert.equal(finalFrameReady,false);finalFrameReady=true;},
+    frameReady:(path,file)=>{assert.equal(saved.files[path],file);offered.push(path);},
+    pause:async()=>{assert.deepEqual(offered,[frames[0].path]);assert.equal(saved.files[frames[0].path].sha256,digest);assert.equal(finalFrameReady,false);finalFrameReady=true;},
   });
+  assert.deepEqual(offered,frames.map(frame=>frame.path));
   assert.deepEqual(downloads,[0,1,2,3,4,5]);assert.equal(checkpoints,6);assert.equal(Object.keys(saved.files).length,6);
+});
+
+test('opening during selection publication waits for the first verified file', async () => {
+  const saved = initial();
+  let polls = 0, pauses = 0;
+  await prefetchArchive({...defaults(saved),
+    status: async () => ++polls === 1 ? {pending:true} : {...status([frames[0]], true), total:1},
+    pause: async () => { pauses++; },
+    download: async () => source(frames[0]),
+  });
+  assert.equal(polls, 2);
+  assert.equal(pauses, 1);
+  assert.deepEqual(Object.keys(saved.files), [frames[0].path]);
 });
 
 test('a failed checkpoint rolls back its reference and removes only the uncommitted copy',async()=>{

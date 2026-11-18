@@ -584,7 +584,7 @@ def dispatch(request):
     if command.startswith("preparation-"):
         from app import browser_frame_preparation as preparation
         if command == "preparation-plan":
-            return preparation.start(root, request["revision"])
+            return preparation.start(root, request["revision"], globals().get("runtime_sha256"))
         if command == "preparation-setup":
             plan = preparation.start(root, request["revision"])
             if plan["identity"] != request["identity"]:

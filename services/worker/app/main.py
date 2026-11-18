@@ -337,7 +337,7 @@ def restore_observation_inputs(job_id: UUID, _: Auth, observer_code: Annotated[s
 @app.get("/jobs/{job_id}/browser-prefetch")
 async def prefetch_browser_source(job_id: UUID, request: Request, _auth: Auth, frame: int | None = None,
                                   selection: str | None = None, token: str | None = None):
-    from .browser_import import status, original, zip_chunks
+    from .browser_import import SelectionPending, status, original, zip_chunks
     job = store.get(str(job_id))
     if job is None:
         raise HTTPException(status_code=404, detail="Observation not found")
@@ -361,6 +361,10 @@ async def prefetch_browser_source(job_id: UUID, request: Request, _auth: Auth, f
             return FileResponse(path, media_type="application/fits", stat_result=path.stat(), headers={
                 "X-Browser-Source-Sha256": record["sha256"], "Cache-Control": "private, no-store"})
         return JSONResponse(await asyncio.to_thread(status, root, job.state.value), headers={"Cache-Control": "private, no-store"})
+    except SelectionPending as error:
+        if token is None and frame is None and job.state in {JobState.QUEUED, JobState.RUNNING}:
+            return JSONResponse({"pending": True}, status_code=202, headers={"Cache-Control": "private, no-store"})
+        raise HTTPException(status_code=409, detail=str(error)) from error
     except (ValueError, OSError, KeyError, TypeError) as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
 

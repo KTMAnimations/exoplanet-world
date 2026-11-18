@@ -90,6 +90,13 @@ class DirectoryPrefetchTests(unittest.TestCase):
                 response = client.get(url + f"?frame=0&selection={selected['id']}", headers=headers)
                 self.assertEqual(response.content, b"data")
                 self.assertEqual(response.headers["x-browser-source-sha256"], hashlib.sha256(b"data").hexdigest())
+                (root / "lco-source.json").unlink()
+                waiting = client.get(url, headers=headers)
+                self.assertEqual(waiting.status_code, 202)
+                self.assertEqual(waiting.json(), {"pending": True})
+                self.assertEqual(client.get(url + "?frame=0", headers=headers).status_code, 409)
+                job.state = JobState.FAILED
+                self.assertEqual(client.get(url, headers=headers).status_code, 409)
                 job.progress = 20
                 self.assertEqual(client.get(url, headers=headers).status_code, 409)
 
