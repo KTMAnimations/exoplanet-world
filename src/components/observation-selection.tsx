@@ -90,6 +90,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [index, setIndex] = useState(0);
   const [playbackPauseKey, setPlaybackPauseKey] = useState(0);
   const [playbackActive, setPlaybackActive] = useState(false);
+  const automaticFrame = useRef<number | null>(null);
+  const pendingPlaybackSave = useRef<(() => void) | null>(null);
   const [selectedReference, setSelectedReference] = useState<string | null>(null);
   const exclusionSaver = useRef<ExclusionSaver | null>(null);
   const [exclusionSaving, setExclusionSaving] = useState(false);
@@ -322,6 +324,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const full = review ? cache.current.get(framePreviewKey(job.id, review.revision, loadAttempt, frameIndex, effectiveFrameView, "full")) : undefined;
     const frame = full ?? next;
     if (frame) { setPreview(frame); setPreviewView(effectiveFrameView); }
+    automaticFrame.current = frameIndex;
     setIndex(frameIndex); setFrameError("");
   }, [job.id, review, loadAttempt, effectiveFrameView]);
 
@@ -548,11 +551,25 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   }, [fetch, execution, job.id, loadAttempt, choosePlanet]);
 
   useLayoutEffect(() => {
+    if (!playbackActive) return;
+    const flush = () => {
+      pendingPlaybackSave.current?.();
+      pendingPlaybackSave.current = null;
+    };
+    const timer = setInterval(flush, 2000);
+    window.addEventListener("pagehide", flush);
+    return () => { clearInterval(timer); window.removeEventListener("pagehide", flush); flush(); };
+  }, [job.id, playbackActive]);
+
+  useLayoutEffect(() => {
     if (!review || !settings || !referencePath) return;
-    saveReviewSession(job.id, review, {
+    const save = () => saveReviewSession(job.id, review, {
       step, mode, reference: referencePath, index, targetInputs, comparisonInputs, comparisons, comparisonLabels, settings, planetChoice, frameFilter, frameView, framesReviewed,
     }, excluded, execution);
-  }, [job.id, review, settings, planetChoice, referencePath, step, mode, index, targetInputs, comparisonInputs, comparisons, comparisonLabels, frameFilter, frameView, framesReviewed, excluded, execution]);
+    if (playbackActive && automaticFrame.current === index) pendingPlaybackSave.current = save;
+    else { pendingPlaybackSave.current = null; save(); }
+    automaticFrame.current = null;
+  }, [job.id, review, settings, planetChoice, referencePath, step, mode, index, targetInputs, comparisonInputs, comparisons, comparisonLabels, frameFilter, frameView, framesReviewed, excluded, execution, playbackActive]);
 
   const moveToFrame = useCallback((next: number) => {
     const nextFrame = review?.frames[next];

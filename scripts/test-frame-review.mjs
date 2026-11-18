@@ -677,7 +677,7 @@ function keyboardReview(options = {}) {
   }
   const jsx = (type, props) => ({ type, props });
   const mocks = {
-    react: { useMemo: fn => fn(), useRef: () => activeRow, useLayoutEffect: callback => callback(), useEffect: callback => { const cleanup = callback(); if (cleanup) cleanups.push(cleanup); } },
+    react: { memo: component => component, useMemo: fn => fn(), useRef: initial => initial === null ? activeRow : { current: initial }, useLayoutEffect: callback => callback(), useEffect: callback => { const cleanup = callback(); if (cleanup) cleanups.push(cleanup); } },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
     '@/lib/frame-review': { frameWarnings, frameReviewIndices },
   };

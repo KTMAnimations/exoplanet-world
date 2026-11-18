@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import { RotateCcw, TriangleAlert, X } from "lucide-react";
 import { frameReviewIndices, frameWarnings, type FrameReviewFilter, type ObservationFrame } from "@/lib/frame-review";
 
@@ -15,6 +15,28 @@ export function ignoresFrameKeys(event: KeyboardEvent): boolean {
 }
 
 const noTransits: Record<string, string> = {};
+
+type RowActions = { onFrame: (index: number) => void; toggle: (path: string) => void };
+
+const FrameRow = memo(function FrameRow({ frame, frameIndex, warnings, active, activeRow, excluded, lastRetained, disabled, purpose, actions }: {
+  frame: ObservationFrame; frameIndex: number; warnings: string[]; active: boolean; activeRow: RefObject<HTMLLIElement | null>;
+  excluded: boolean; lastRetained: boolean; disabled: boolean; purpose: string; actions: RefObject<RowActions>;
+}) {
+  return <li ref={active ? activeRow : undefined} className={`frame-review-row${active ? " active" : ""}${warnings.length ? " flagged" : ""}${excluded ? " excluded" : ""}`}>
+    <button className="frame-review-open" disabled={disabled} onClick={() => actions.current.onFrame(frameIndex)} aria-current={active ? "true" : undefined}
+      aria-label={`Preview frame ${frameIndex + 1}: ${frame.name}`}>
+      <span className="frame-review-row-head"><span>{String(frameIndex + 1).padStart(2, "0")}</span><strong title={frame.path}>{frame.name}</strong></span>
+      <time className="frame-review-row-info">{frame.observed_at?.split("T").at(-1) ?? "Time unavailable"}</time>
+      {frame.screening?.background_adu !== undefined && <span className="frame-review-row-info">{frame.screening.pixel_basis === "uploaded" ? "Uploaded background" : "Sky"} {frame.screening.background_adu.toFixed(1)} · noise {frame.screening.background_noise_adu?.toFixed(1)} {frame.screening.unit || "image units"}{frame.screening.background_deviation !== null && frame.screening.background_deviation !== undefined ? ` · ${frame.screening.background_deviation.toFixed(1)} deviations` : " · sequence comparison unavailable"}</span>}
+      {!frame.error && !frame.calibration_error && frame.screening?.unavailable && <span className="frame-review-row-info">Background check unavailable: {frame.screening.unavailable}</span>}
+      {warnings.map((warning) => <span className="frame-review-warning" key={warning}><TriangleAlert aria-hidden="true" />{warning}</span>)}
+    </button>
+    <label className="frame-review-include"><input type="checkbox" checked={!excluded}
+      aria-label={`Include frame ${frameIndex + 1}: ${frame.name}`} title={`Include this frame in ${purpose}`}
+      disabled={disabled || (!excluded && lastRetained)}
+      onChange={() => actions.current.toggle(frame.path)} /></label>
+  </li>;
+});
 
 export function FrameReviewList({ frames, reference, excluded, transits = noTransits, index, filter, disabled, checksPending = false, checksCompleted = 0, minimumRetained = 1, purpose = "EXOTIC", showChecks = true, keyboardShortcuts = true, title = "Observation frames", children, onFrame, onFilter, onExclusions, onSpace, spaceHelp }: {
   frames: ObservationFrame[]; reference?: ObservationFrame; excluded: string[]; transits?: Record<string, string>; index: number; disabled: boolean;
@@ -34,6 +56,11 @@ export function FrameReviewList({ frames, reference, excluded, transits = noTran
   const visibleIndices = useMemo(() => frameReviewIndices(frames, reference, excluded, activeFilter, transits), [frames, reference, excluded, activeFilter, transits]);
   const visible = visibleIndices.map(i => rows[i]);
   const activeRow = useRef<HTMLLIElement>(null);
+  const toggle = (path: string) => onExclusions(excluded.includes(path) ? excluded.filter(item => item !== path) : [...excluded, path]);
+  const actions = useRef<RowActions>({ onFrame, toggle });
+  // A playhead change only changes the previous and next active rows. Keep
+  // their event handlers connected to the latest committed review choices.
+  useLayoutEffect(() => { actions.current = { onFrame, toggle }; });
 
   useLayoutEffect(() => {
     // Scroll only the list. Moving the page would carry the image out of view during playback.
@@ -88,20 +115,10 @@ export function FrameReviewList({ frames, reference, excluded, transits = noTran
     </div>
     {keyboardShortcuts && <p className="review-help">Arrow keys browse this list. {spaceHelp ?? "Space toggles the current frame."}</p>}
     <ul className="frame-review-list" aria-label="Observation frames">
-      {visible.map(({ frame, index: frameIndex, warnings }) => <li key={frame.path} ref={frameIndex === index ? activeRow : undefined} className={`frame-review-row${frameIndex === index ? " active" : ""}${warnings.length ? " flagged" : ""}${excluded.includes(frame.path) ? " excluded" : ""}`}>
-        <button className="frame-review-open" disabled={disabled} onClick={() => onFrame(frameIndex)} aria-current={frameIndex === index ? "true" : undefined}
-          aria-label={`Preview frame ${frameIndex + 1}: ${frame.name}`}>
-          <span className="frame-review-row-head"><span>{String(frameIndex + 1).padStart(2, "0")}</span><strong title={frame.path}>{frame.name}</strong></span>
-          <time className="frame-review-row-info">{frame.observed_at?.split("T").at(-1) ?? "Time unavailable"}</time>
-          {frame.screening?.background_adu !== undefined && <span className="frame-review-row-info">{frame.screening.pixel_basis === "uploaded" ? "Uploaded background" : "Sky"} {frame.screening.background_adu.toFixed(1)} · noise {frame.screening.background_noise_adu?.toFixed(1)} {frame.screening.unit || "image units"}{frame.screening.background_deviation !== null && frame.screening.background_deviation !== undefined ? ` · ${frame.screening.background_deviation.toFixed(1)} deviations` : " · sequence comparison unavailable"}</span>}
-          {!frame.error && !frame.calibration_error && frame.screening?.unavailable && <span className="frame-review-row-info">Background check unavailable: {frame.screening.unavailable}</span>}
-          {warnings.map((warning) => <span className="frame-review-warning" key={warning}><TriangleAlert aria-hidden="true" />{warning}</span>)}
-        </button>
-        <label className="frame-review-include"><input type="checkbox" checked={!excluded.includes(frame.path)}
-          aria-label={`Include frame ${frameIndex + 1}: ${frame.name}`} title={`Include this frame in ${purpose}`}
-          disabled={disabled || (!excluded.includes(frame.path) && retained <= minimumRetained)}
-          onChange={() => onExclusions(excluded.includes(frame.path) ? excluded.filter((path) => path !== frame.path) : [...excluded, frame.path])} /></label>
-      </li>)}
+      {visible.map(({ frame, index: frameIndex, warnings }) => <FrameRow key={frame.path}
+        frame={frame} frameIndex={frameIndex} warnings={warnings} active={frameIndex === index} activeRow={activeRow}
+        excluded={excluded.includes(frame.path)} lastRetained={retained <= minimumRetained} disabled={disabled}
+        purpose={purpose} actions={actions} />)}
       {!visible.length && <li className="frame-review-empty">{activeFilter === "flagged" ? "No frames flagged by the automatic checks." : activeFilter === "selected" ? "No selected frames." : "No excluded frames."}</li>}
     </ul>
     {showChecks && <details className="frame-review-help"><summary>About frame checks</summary>

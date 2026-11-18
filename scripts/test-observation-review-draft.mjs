@@ -201,6 +201,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     document: { body: {} },
     AbortController, AbortSignal, TextEncoder, Element: ReviewControl, URLSearchParams, URL, DOMException,
     setTimeout: (callback, delay) => { const id = ++nextTimer; timers.set(id, { callback, at: now + delay }); return id; }, clearTimeout: id => timers.delete(id),
+    setInterval: (callback, delay) => { const id = ++nextTimer; timers.set(id, { callback, at: now + delay, interval: delay }); return id; }, clearInterval: id => timers.delete(id),
     localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) },
     window: Object.assign(new EventTarget(), { confirm: message => { confirmations.push(message); return acceptReferenceChange; }, scrollTo() {} }),
     requestAnimationFrame: callback => callback(),
@@ -235,6 +236,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
   const props = { job: { id: 'job', target: jobTarget, sourceName: jobSourceName }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
   return {
     values, requests, starts, confirmations,
+    pagehide() { globals.window.dispatchEvent(new Event("pagehide")); },
     acceptReferenceChange(value) { acceptReferenceChange = value; },
     async settle() {
       for (let count = 0; count < 30; count++) {
@@ -259,7 +261,9 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
       for (;;) {
         const next = [...timers].sort((a, b) => a[1].at - b[1].at).find(([, timer]) => timer.at <= end);
         if (!next) break;
-        now = next[1].at; timers.delete(next[0]); next[1].callback(); await this.settle();
+        now = next[1].at;
+        if (next[1].interval) next[1].at += next[1].interval; else timers.delete(next[0]);
+        next[1].callback(); await this.settle();
       }
       now = end; await this.settle();
     },
@@ -1167,6 +1171,22 @@ test('a numeric candidate alias that is confirmed adopts its verified name witho
   harness.cleanup();
 });
 
+
+test('automatic playback coalesces draft writes and keeps the displayed position on pause, page exit and unmount', async () => {
+  const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]));
+  await harness.settle();
+  const advance = async index => {
+    const playback = harness.node('FramePlayback').props;
+    playback.onAdvance(index, await playback.loadFrame(index)); await harness.settle();
+  };
+  const play = async active => { harness.node('FramePlayback').props.onPlayingChange(active); await harness.settle(); };
+  await play(true); await advance(1); await advance(2);
+  assert.equal(harness.draft().index, 0);
+  await harness.tick(2000); assert.equal(harness.draft().index, 2);
+  await advance(1); harness.pagehide(); assert.equal(harness.draft().index, 1);
+  await advance(0); await play(false); assert.equal(harness.draft().index, 0);
+  await play(true); await advance(1); harness.cleanup(); assert.equal(harness.draft().index, 1);
+});
 
 test('slow playback and pausing stay compact until the user zooms in', async () => {
   const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]);
