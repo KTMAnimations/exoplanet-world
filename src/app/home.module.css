@@ -21,9 +21,9 @@
 .menuToggle { display: none; }
 .nav { display: flex; align-items: center; gap: 24px; }
 .nav a, .workspaceLink { font-size: 13px; font-weight: 750; text-decoration: none; white-space: nowrap; }
-.nav a:hover { color: var(--home-green); text-decoration: underline; }
-.nav a[aria-current="page"] { color: var(--home-green); }
-.donateLink { display: inline-flex; align-items: center; gap: 5px; color: var(--home-green); }
+.nav a:hover { text-decoration: underline; }
+.nav a[aria-current="page"] { color: var(--home-green); text-decoration: underline; text-decoration-thickness: 2px; }
+.donateLink { display: inline-flex; align-items: center; gap: 5px; }
 .workspaceLink { display: inline-flex; flex-shrink: 0; align-items: center; gap: 12px; padding: 11px 18px; color: white; background: var(--home-green); }
 .workspaceLink:hover { background: var(--green-dark); }
 .hero { position: relative; display: flex; align-items: center; min-height: 660px; padding: 74px 48px 84px; color: white; background: #101010; }
