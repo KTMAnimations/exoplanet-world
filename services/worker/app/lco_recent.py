@@ -584,7 +584,7 @@ class RecentTargets:
                 self.next_refresh = time.monotonic() + (FAILURE_COOLDOWN if self.error else REFRESH_SECONDS)
 
     def listing(self, refresh=False, *, limit=None, view="datasets", status="all", search="", sort="newest", minimum_frames=5, ids=None, cached_only=False):
-        if (limit is not None and not 1 <= limit <= 50000 or view not in ("datasets", "hosts")
+        if (limit is not None and not 1 <= limit <= 50000 or view not in ("datasets", "hosts", "sessions")
                 or status not in ("all", "confirmed", "candidate") or sort not in ("newest", "name")
                 or len(search) > 100 or minimum_frames < 5
                 or ids is not None and (len(ids) > 48 or any(not re.fullmatch(r"[a-f0-9]{64}", value) for value in ids))):
@@ -641,7 +641,9 @@ class RecentTargets:
             matching_datasets, matching_targets = len(runs), len(records)
             matching_hosts = len({run["host"] for run in runs})
             if limit is not None:
-                runs = runs[:limit] if view == "datasets" else []
+                # The web service ranks sessions with the signed-in observer's history.
+                if view != "sessions":
+                    runs = runs[:limit] if view == "datasets" else []
                 records = records[:limit] if view == "hosts" else []
             return {"targets": records, "runs": deepcopy(runs), "ready_hosts": ready_hosts,
                     "matching_datasets": matching_datasets, "matching_hosts": matching_hosts, "matching_targets": matching_targets,

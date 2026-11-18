@@ -1,3 +1,4 @@
+import { lcoSessions } from "@/lib/lco-sessions";
 import { archivePriority } from "@/lib/microobservatory";
 import { archiveTiming } from "@/lib/archive-candidates";
 import { NextResponse } from "next/server";
@@ -21,13 +22,14 @@ export async function GET(request: Request) {
     if (checks && (!ids.length || ids.length > 48 || ids.some(id => !/^[a-f0-9]{64}$/.test(id)))) {
       throw new Response("Choose up to 48 LCO datasets to check.", { status: 422 });
     }
+    const sessions = !checks && params.get("view") === "sessions";
     const best = !checks && params.get("sort") === "coverage" && params.get("view") !== "hosts";
     const limit = Number(params.get("limit") ?? 12);
-    if (best && (!Number.isInteger(limit) || limit < 1 || limit > 50000)) throw new Response("Invalid dataset limit.", { status: 422 });
+    if ((best || sessions) && (!Number.isInteger(limit) || limit < 1 || limit > 50000)) throw new Response("Invalid dataset limit.", { status: 422 });
     const [listing, bad, imports] = await Promise.all([
       browseRecentLco(params.get("refresh") === "true", {...(checks ? { ids: ids.join(",") } :
         Object.fromEntries(["limit", "view", "status", "search", "sort", "minimum_frames"].flatMap(key => params.has(key) ? [[key, params.get(key)!]] : []))),
-        ...(best ? {limit:"50000",sort:"newest"} : {}),
+        ...(sessions ? { sort: params.get("sort") === "name" ? "name" : "newest" } : best ? {limit:"50000",sort:"newest"} : {}),
         ...(params.get("refresh") !== "true" && (checks || params.get("cached") === "true") ? {cached_only:"true"} : {})}), badArchiveDatasets(user.id),
       !checks && params.get("view") !== "hosts" ? archiveImportHistory(user.id) : null,
     ]);
@@ -60,7 +62,9 @@ export async function GET(request: Request) {
       return { ...visible, submissions, timing: archiveTiming(run), badData: keys.some(key => bad.has(key)),
         history: owned.map(item => ({ ...item, submitted: Boolean(item.receiptId && item.datasetKey === datasetKey) })) };
     });
-    return NextResponse.json({ ...listing, runs: best ? runs.sort((a,b) => archivePriority(a) - archivePriority(b)).slice(0,limit) : runs,
+    const groups = sessions ? lcoSessions(runs, params.get("sort") ?? "coverage") : null;
+    return NextResponse.json({ ...listing, ...(groups && { matching_sessions: groups.length }),
+      runs: groups ? groups.slice(0, limit).flatMap(group => group.runs) : best ? runs.sort((a,b) => archivePriority(a) - archivePriority(b)).slice(0,limit) : runs,
       selectable_datasets: runs.filter(run => !run.badData).length,
       selectable_hosts: new Set(runs.filter(run => !run.badData).map(run => run.host ?? run.target)).size,
     }, { headers });

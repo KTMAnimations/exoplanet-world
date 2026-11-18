@@ -1,5 +1,6 @@
 "use client";
 
+import { allowListingPreload } from "@/lib/listing-preloads";
 import Link from "next/link";
 import { ChevronDown } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
@@ -10,6 +11,12 @@ const pages = [
   { view: "asteroids", href: "/asteroids", label: "Asteroids" },
   { view: "moons", href: "/moons", label: "Exomoons" },
 ];
+
+function warmWorkspace(view: string) {
+  if (!allowListingPreload()) return;
+  if (view === "discover") void import("./discovery-workspace").catch(() => {});
+  if (view === "asteroids") void import("./asteroids-workspace").catch(() => {});
+}
 
 export function ComingSoonNav({ active, mobile = false, onNavigate, activity }: {
   active: string; mobile?: boolean; onNavigate?: () => void; activity?: ReactNode;
@@ -37,7 +44,7 @@ export function ComingSoonNav({ active, mobile = false, onNavigate, activity }: 
     </button>
     {/* Keep the activity observer mounted while the dropdown is closed. */}
     <div id={id} className={styles.panel} hidden={!open}>
-      {pages.map(page => <Link key={page.view} href={page.href} aria-current={active === page.view ? "page" : undefined}
+      {pages.map(page => <Link key={page.view} href={page.href} onPointerEnter={() => warmWorkspace(page.view)} onFocus={() => warmWorkspace(page.view)} aria-current={active === page.view ? "page" : undefined}
         onNavigate={() => { setOpen(false); onNavigate?.(); }}>
         {page.label}{page.view === "moons" && activity}
       </Link>)}

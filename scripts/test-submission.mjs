@@ -471,8 +471,9 @@ function dashboard(initial, fetcher, windowMocks = {}) {
   let index = 0;
   let refIndex = 0;
   let callbackIndex = 0;
+  let memoIndex = 0;
   let effects = [];
-  const refs = [], callbacks = [], previousEffects = [];
+  const refs = [], callbacks = [], memos = [], previousEffects = [];
   const timers=[];
   const jsx = (type, props) => ({ type, props });
   const api = compile('../src/lib/api-response.ts', {}, { Error });
@@ -497,10 +498,20 @@ function dashboard(initial, fetcher, windowMocks = {}) {
         callbacks[index] = { callback, dependencies };
         return callback;
       },
-      useMemo: callback => callback(),
+      useMemo: (callback, dependencies) => {
+        const index = memoIndex++;
+        const previous = memos[index];
+        if (previous && dependencies.every((value, i) => Object.is(value, previous.dependencies[i]))) return previous.value;
+        const value = callback();
+        memos[index] = { value, dependencies };
+        return value;
+      },
     },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     'next/link': { default: 'a' },
+    'next/dynamic': { default: () => 'LazyComponent' },
+    './listing-preloads-context': { ListingPreloadsContext: { Provider: 'ListingPreloads' } },
+    '@/lib/listing-preloads': compile('../src/lib/listing-preloads.ts', {}, { fetch: fetcher }),
     'next/navigation': { useRouter: () => router, usePathname: () => pathname, useParams: () => ({ id: pathname.startsWith('/observations/') && pathname !== '/observations/new' ? pathname.split('/')[2] : undefined }) },
     '@/lib/api-response': api,
     '@/lib/local-compute-budget': { setForegroundComputation: windowMocks.setForegroundComputation ?? (() => {}) },
@@ -523,7 +534,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     window: { location, addEventListener() {}, removeEventListener() {}, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {}, ...windowMocks },
   });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
-  const render = () => { index = refIndex = callbackIndex = 0; effects = []; return nodes(exports.TransitDashboard({ children: null })); };
+  const render = () => { index = refIndex = callbackIndex = memoIndex = 0; effects = []; return nodes(exports.TransitDashboard({ children: null })); };
   const flushEffects = () => effects.forEach((effect, index) => {
     const previous = previousEffects[index];
     if (previous && effect.dependencies?.every((value, i) => Object.is(value, previous.dependencies?.[i]))) return;

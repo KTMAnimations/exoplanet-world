@@ -1,5 +1,9 @@
 "use client";
 
+import { lcoBandLabel, lcoSessions } from "@/lib/lco-sessions";
+import { LcoSessionList } from "./lco-session-list";
+import type { ListingPreloads } from "@/lib/listing-preloads";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Download, Flag, LoaderCircle, RefreshCw, Search } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
@@ -23,11 +27,11 @@ async function fetchListing(signal?: AbortSignal, search?: LcoQuery, checks = fa
   return readApiResponse<ArchiveListing>(response, "Could not load the archive");
 }
 
-export function MicroObservatoryBrowser({ onImported, provider = "microobservatory", onChooseLco, active = true }: {
+export function MicroObservatoryBrowser({ onImported, provider = "microobservatory", onChooseLco, onInitialListing, preloads, active = true }: {
   onImported: (job: JobRecord) => void;
   provider?: "microobservatory" | "lco";
-  onChooseLco?: () => void;
-  active?: boolean;
+  onChooseLco?: () => void; onInitialListing?: () => void;
+  active?: boolean; preloads?: ListingPreloads;
 }) {
   const isLco = provider === "lco";
   const endpoint = isLco ? "/api/lco" : "/api/microobservatory";
@@ -67,11 +71,12 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
   useEffect(() => {
     if (isLco) return;
     const controller = new AbortController();
-    void fetchListing(controller.signal).then(payload => { if (!controller.signal.aborted) { listingLoadedAt.current = Date.now(); setListing(payload); } })
+    const initial = preloads ? preloads.read("/api/microobservatory", controller.signal).then(response => readApiResponse<ArchiveListing>(response, "Could not load the archive")) : fetchListing(controller.signal);
+    void initial.then(payload => { if (!controller.signal.aborted) { listingLoadedAt.current = Date.now(); setListing(payload); onInitialListing?.(); } })
       .catch(error => { if (!controller.signal.aborted) setError(apiErrorMessage(error, "Could not load the archive")); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [isLco]);
+  }, [isLco, preloads, onInitialListing]);
   const historyQuery = listing?.historyPending ? listing.query : undefined;
   const microHistoryPending = !isLco && Boolean(listing?.historyPending);
   useEffect(() => {
@@ -92,7 +97,10 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
   const nights = useMemo(() => [...new Set(listing?.runs.map(run => run.night) ?? [])].sort().reverse(), [listing]);
   const matches = useMemo(() => listing?.runs.filter(run => (!night || run.night === night)
     && (isLco || `${run.target} ${run.telescope}`.toLowerCase().includes(search.toLowerCase().trim()))).sort((a,b) => archivePriority(a) - archivePriority(b)) ?? [], [listing, night, search, isLco]);
-  const transitNotes = useArchiveTransitTiming(matches.slice(0, count).filter(run => !run.timing || run.timing.label === "Transit timing unavailable"));
+  const sessions = useMemo(() => isLco ? lcoSessions(matches) : [], [matches, isLco]);
+  const [expanded, setExpanded] = useState(new Set<string>());
+  const visibleRuns = isLco ? sessions.slice(0, count).flatMap(group => expanded.has(group.key) ? group.runs : [group.runs[0]]) : matches.slice(0, count);
+  const transitNotes = useArchiveTransitTiming(visibleRuns.filter(run => !run.timing || run.timing.label === "Transit timing unavailable"));
   const updateFlag = (runId: string, bad: boolean) => setListing(current => current && ({ ...current,
     runs: current.runs.map(run => run.id === runId ? { ...run, badData: bad } : run) }));
   const changePage = async (query: LcoQuery, live = false) => {
@@ -174,6 +182,16 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     } catch (error) { setError(apiErrorMessage(error, "Could not import this observation")); }
     finally { busy.current = false; setImporting(null); }
   };
+  const renderRun = (run: ArchiveRun, grouped: boolean) => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>
+        <div className="archive-run__identity"><strong>{grouped ? lcoBandLabel(run.filter) : run.target}{isLco && run.status === "candidate" && <span className="lco-host-badge lco-host-badge--candidate">TESS candidate</span>}</strong><span>{run.night} <span aria-hidden="true">·</span> {run.telescope}</span><small>{timeRange(run)}</small>{run.timing && !transitNotes[run.id]?.length && <small>{run.timing.label}</small>}{transitNotes[run.id]?.map(note => <small key={note.text} className={`archive-run__timing${note.level === "warning" ? " archive-run__timing--warning" : ""}`}>{note.text}</small>)}{run.submissions?.map(item=><a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!run.submissions?.length && run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>{item.submitted ? "Submission receipt in your workspace" : "In your workspace"}</Link>)}</div>
+        <div className="archive-run__frames"><strong>{run.frames} frames{isLco && run.incomplete ? " found" : ""}</strong><span className={!run.calibrated && !run.darks ? "archive-no-darks" : undefined}>{run.calibrated ? "LCO calibrated" : run.darks ? `${run.darks} matching darks` : "No matching darks"}</span><small>{run.exposure}s · {run.filter} · {run.camera}</small>{run.import_error && <small className="archive-no-darks">{isLco && run.refine_query ? "Partial sequence" : run.import_error}</small>}</div>
+        <div className="archive-run__actions">
+          {isLco && run.status === "candidate" && <CandidateInvestigationLink name={run.target} />}
+          {isLco && run.refine_query ? <button className="secondary-button" aria-label={`Load full sequence for ${run.target}, night ${run.night}`} disabled={loading || importing !== null || flagging !== null || run.badData} onClick={() => void refineRun(run)}>{refining === run.id ? <LoaderCircle className="spin" /> : <Search />}{refining === run.id ? "Loading…" : "Load full sequence"}</button>
+            : <button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}${isLco ? `, ${run.filter}, ${run.camera}, ${run.exposure}s` : ""}${(run.history?.length || run.submissions?.length) ? " again" : ""}`} disabled={loading || importing !== null || flagging !== null || run.badData || Boolean(run.import_error) || (!isLco && run.frames + run.darks > 599)} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => void importRun(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? "Starting…" : (run.history?.length || run.submissions?.length) ? "Import again" : "Import"}</button>}
+          <button className="archive-run__flag" aria-label={`${run.badData ? "Undo bad-data flag for" : "Mark as bad data:"} ${run.target}, night ${run.night}`} aria-pressed={Boolean(run.badData)} title={run.badData ? "Undo your flag for this dataset" : "Flag only this observing dataset for your account"} disabled={loading || importing !== null || flagging !== null} onClick={() => void flagRun(run)}>{flagging === run.id ? <LoaderCircle className="spin" /> : <Flag fill={run.badData ? "currentColor" : "none"} />}</button>
+        </div>
+      </li>;
   if (!isLco && listing?.available === false) return <section className="archive-browser" aria-label="MicroObservatory data browser" aria-busy={loading}>
     <header className="archive-browser__head"><h2>MicroObservatory is temporarily unavailable</h2><p>{listing.unavailable_reason ?? "The source image directory could not be reached. Check again later, or choose another data source."}</p></header>
     <div className="archive-unavailable-actions">
@@ -198,22 +216,14 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     {listing?.truncated && <p className="archive-browser__error" role="status">More observations match this search.</p>}
     {loading && !listing ? <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading recent observations…</p></div> : listing && <>
       <div className="archive-browser__caption"><span>{matches.length} observation{matches.length === 1 ? "" : "s"}{listing.query ? ` · ${listing.query.target}` : ""}</span>{listing.historyPending && <span role="status">Checking your previous observations…</span>}</div>
-      <ul className="archive-runs" aria-label="Available observations">{matches.slice(0, count).map(run => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>
-        <div className="archive-run__identity"><strong>{run.target}{isLco && run.status === "candidate" && <span className="lco-host-badge lco-host-badge--candidate">TESS candidate</span>}</strong><span>{run.night} <span aria-hidden="true">·</span> {run.telescope}</span><small>{timeRange(run)}</small>{run.timing && !transitNotes[run.id]?.length && <small>{run.timing.label}</small>}{transitNotes[run.id]?.map(note => <small key={note.text} className={`archive-run__timing${note.level === "warning" ? " archive-run__timing--warning" : ""}`}>{note.text}</small>)}{run.submissions?.map(item=><a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!run.submissions?.length && run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>{item.submitted ? "Submission receipt in your workspace" : "In your workspace"}</Link>)}</div>
-        <div className="archive-run__frames"><strong>{run.frames} frames{isLco && run.incomplete ? " found" : ""}</strong><span className={!run.calibrated && !run.darks ? "archive-no-darks" : undefined}>{run.calibrated ? "LCO calibrated" : run.darks ? `${run.darks} matching darks` : "No matching darks"}</span><small>{run.exposure}s · {run.filter} · {run.camera}</small>{run.import_error && <small className="archive-no-darks">{isLco && run.refine_query ? "Partial sequence" : run.import_error}</small>}</div>
-        <div className="archive-run__actions">
-          {isLco && run.status === "candidate" && <CandidateInvestigationLink name={run.target} />}
-          {isLco && run.refine_query ? <button className="secondary-button" aria-label={`Load full sequence for ${run.target}, night ${run.night}`} disabled={loading || importing !== null || flagging !== null || run.badData} onClick={() => void refineRun(run)}>{refining === run.id ? <LoaderCircle className="spin" /> : <Search />}{refining === run.id ? "Loading…" : "Load full sequence"}</button>
-            : <button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}${(run.history?.length || run.submissions?.length) ? " again" : ""}`} disabled={loading || importing !== null || flagging !== null || run.badData || Boolean(run.import_error) || (!isLco && run.frames + run.darks > 599)} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => void importRun(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? "Starting…" : (run.history?.length || run.submissions?.length) ? "Import again" : "Import"}</button>}
-          <button className="archive-run__flag" aria-label={`${run.badData ? "Undo bad-data flag for" : "Mark as bad data:"} ${run.target}, night ${run.night}`} aria-pressed={Boolean(run.badData)} title={run.badData ? "Undo your flag for this dataset" : "Flag only this observing dataset for your account"} disabled={loading || importing !== null || flagging !== null} onClick={() => void flagRun(run)}>{flagging === run.id ? <LoaderCircle className="spin" /> : <Flag fill={run.badData ? "currentColor" : "none"} />}</button>
-        </div>
-      </li>)}</ul>
+      {isLco ? <LcoSessionList sessions={sessions.slice(0, count)} expanded={expanded} setExpanded={setExpanded} renderRun={renderRun} />
+        : <ul className="archive-runs" aria-label="Available observations">{visibleRuns.map(run => renderRun(run, false))}</ul>}
       {!matches.length && <p className="archive-browser__empty">{listing.runs.length ? "No observations match these filters." : isLco ? listing.cached ? "No cached observations match. Search the LCO archive for more data." : "No public sequences found. Try another planet name or date range." : "No recent observations are available. Try again later or request data from NASA."}</p>}
-      {matches.length > count && <button className="text-button archive-more" onClick={() => setCount(count + 12)}>Show more observations</button>}
+      {(isLco ? sessions.length : matches.length) > count && <button className="text-button archive-more" onClick={() => setCount(count + 12)}>{isLco ? "Show more sessions" : "Show more observations"}</button>}
       {listing.previous_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.previous_query!, listing.cached === false)}>Newer observations</button>}
       {listing.next_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.next_query!, listing.cached === false)}>{loading ? "Loading…" : "Older observations"}</button>}
     </>}
-    {isLco && !listing && <LcoRecentTargets active={active} onChoose={chooseRecentTarget} onImport={run => void importRun(run)}
+    {isLco && !listing && <LcoRecentTargets preloads={preloads} active={active} onChoose={chooseRecentTarget} onImport={run => void importRun(run)}
       onFlag={flagRun} importing={importing} flagging={flagging}
       disabled={loading || importing !== null || flagging !== null} />}
     <footer className="archive-browser__foot"><a href={isLco ? "https://archive.lco.global/" : "https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php?SortBy=Date&SortPos=DESC&SearchFor=ExoPlanets&Type=Object&SortRange=30"} target="_blank" rel="noreferrer">Open source directory <ArrowUpRight size={12} /></a>{listing?.fetched_at && <small>Listing checked {new Date(listing.fetched_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>}</footer>

@@ -10,7 +10,7 @@ export type LcoRecentListing = { runs?: import("./microobservatory").ArchiveRun[
   source_url: string; partial: boolean; stale: boolean; refreshing?: boolean;
   checked_hosts?: number; total_hosts?: number; catalog_updated_at?: string;
   request_budget_remaining?: number; notice?: string | null;
-  matching_datasets?: number; matching_hosts?: number; matching_targets?: number };
+  matching_sessions?: number; matching_datasets?: number; matching_hosts?: number; matching_targets?: number };
 
 export function lcoQuery(value: unknown): LcoQuery {
   const input = value as Partial<LcoQuery> | null;

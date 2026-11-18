@@ -1,5 +1,7 @@
 "use client";
 
+import type { ListingPreloads } from "@/lib/listing-preloads";
+
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Download, Flag, LoaderCircle, Search } from "lucide-react";
@@ -9,7 +11,7 @@ import type { LiverpoolQuery, LiverpoolRun, LiverpoolListing } from "@/lib/liver
 import type { JobRecord } from "@/lib/jobs";
 import { useArchiveTransitTiming } from "@/components/archive-transit-timing";
 
-export function LiverpoolBrowser({ onImported, active = true }: { onImported: (job: JobRecord) => void; active?: boolean }) {
+export function LiverpoolBrowser({ onImported, preloads, active = true }: { onImported: (job: JobRecord) => void; active?: boolean; preloads?: ListingPreloads }) {
   const [search, setSearch] = useState<LiverpoolQuery>({ target: "", night: "", instrument: "IO:O" });
   const [listing, setListing] = useState<LiverpoolListing | null>(null);
   const [mode, setMode] = useState<"recent" | "manual">("recent");
@@ -31,7 +33,8 @@ export function LiverpoolBrowser({ onImported, active = true }: { onImported: (j
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
-        const response = await fetch("/api/liverpool", { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]) });
+        const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]);
+        const response = await (preloads ? preloads.read("/api/liverpool", signal) : fetch("/api/liverpool", { cache: "no-store", signal }));
         const result = await readApiResponse<LiverpoolListing>(response, "Could not load Liverpool observations.");
         if (abort.signal.aborted) return;
         setListing(previous => {
@@ -65,7 +68,7 @@ export function LiverpoolBrowser({ onImported, active = true }: { onImported: (j
     if (remaining > 0) timer = setTimeout(() => void refresh(), remaining);
     else void refresh();
     return () => { abort.abort(); clearTimeout(timer); };
-  }, [mode, busy, active]);
+  }, [mode, busy, active, preloads]);
   function changeMode() {
     controller.current?.abort();
     nextRefresh.current = 0;

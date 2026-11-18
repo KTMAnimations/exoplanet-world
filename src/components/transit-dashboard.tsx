@@ -14,9 +14,11 @@ import { BrowserObservationWorkspace, useBrowserWorkspace } from "@/components/b
 import { releaseSubmittedOriginals, stageBrowserUpload } from "../../services/browser_runner/client";
 import { checkBrowserArchive } from "@/lib/browser-archive-limit";
 import { SupportLink } from "@/components/support-link";
-import { DiscoveryWorkspace } from "@/components/discovery-workspace";
+import dynamic from "next/dynamic";
+import { allowListingPreload, ListingPreloads, whenIdle } from "@/lib/listing-preloads";
+import { ListingPreloadsContext } from "./listing-preloads-context";
 import { PrivateWorkspace } from "@/components/private-workspace-access";
-import { AsteroidsPage } from "@/components/asteroids-workspace";
+
 import { MoonsActivity, MoonsWorkspace } from "@/components/moons-workspace";
 import { ComingSoonNav } from "@/components/coming-soon-nav";
 import { setForegroundComputation } from "@/lib/local-compute-budget";
@@ -51,7 +53,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { ChangeEvent, DragEvent, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { ChangeEvent, DragEvent, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { fitSnr } from "@/lib/fit-snr";
 import { matchesGallerySearch, observerAttribution, publicGraphs, type PublicContribution } from "@/lib/gallery";
 import { jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
@@ -60,7 +62,7 @@ import { reductionFailure } from "@/lib/reduction-failure";
 import { BrandLogo } from "@/components/brand-logo";
 import { AavsoVerification } from "@/components/aavso-verification";
 import { AavsoConnection } from "@/components/aavso-connection";
-import { ObservationSelection } from "@/components/observation-selection";
+
 import { AccountSubmittedObservations } from "@/components/account-submitted-observations";
 import { aavsoSearchUrl as aavsoSubmissionsUrl } from "@/lib/aavso-observations";
 import { SubmittedObservationHistory } from "@/components/submitted-observation-history";
@@ -70,6 +72,10 @@ import { ReportRefit } from "@/components/report-refit";
 import { GalleryPlots } from "@/components/gallery-plots";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
+
+const DiscoveryWorkspace = dynamic(() => import("./discovery-workspace").then(module => module.DiscoveryWorkspace), { loading: () => <p role="status">Opening Discover…</p> });
+const AsteroidsPage = dynamic(() => import("./asteroids-workspace").then(module => module.AsteroidsPage), { loading: () => <p role="status">Opening asteroids…</p> });
+const ObservationSelection = dynamic(() => import("./observation-selection").then(module => module.ObservationSelection), { loading: () => <p role="status">Opening frame review…</p> });
 
 type View = "observations" | "workbench" | "gallery" | "settings" | "discover" | "asteroids" | "moons";
 // Route pages consume their screen from the persistent layout so account,
@@ -107,6 +113,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const view: View = pathname.startsWith("/asteroids") ? "asteroids" : pathname.startsWith("/moons") ? "moons" : pathname.startsWith("/discover") ? "discover" : pathname === "/settings" ? "settings" : pathname === "/gallery" ? "gallery" : pathname.startsWith("/observations/") ? "workbench" : "observations";
   const [mobileNav, setMobileNav] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const preloads = useMemo(() => new ListingPreloads(user?.id), [user?.id]);
+  const publicPreloads = useMemo(() => new ListingPreloads(), []);
   const [jobs, setJobs] = useState<JobRecord[]>([]);
   const [contributions, setContributions] = useState<PublicContribution[]>([]);
   const [galleryError, setGalleryError] = useState("");
@@ -246,9 +254,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const loadGallery = useCallback(async () => {
+  const loadGallery = useCallback(async (navigation = false) => {
     try {
-      const response = await fetch("/api/gallery", { cache: "no-store" });
+      const response = await (navigation ? publicPreloads.read("/api/gallery") : fetch("/api/gallery", { cache: "no-store" }));
       if (!response.ok) throw new Error("Gallery unavailable. Try again shortly.");
       const payload = (await response.json()) as { contributions?: PublicContribution[] };
       setContributions(payload.contributions ?? []);
@@ -258,7 +266,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     } finally {
       setGalleryLoading(false);
     }
-  }, []);
+  }, [publicPreloads]);
 
   useEffect(() => {
     let active = true;
@@ -280,7 +288,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (view !== "gallery") return;
-    const timer = window.setTimeout(() => void loadGallery(), 0);
+    const timer = window.setTimeout(() => void loadGallery(true), 0);
     return () => window.clearTimeout(timer);
   }, [view, loadGallery]);
 
@@ -976,7 +984,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         </div>
         <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
         <nav className="site-nav" aria-label="Main navigation">
-          <NavItem active={view === "gallery"} href="/gallery">Gallery</NavItem>
+          <NavItem active={view === "gallery"} href="/gallery" onIntent={() => publicPreloads.warm("/api/gallery")}>Gallery</NavItem>
           <NavItem active={view === "workbench"} href="/observations/new" onNavigate={prepareNew}>New reductions</NavItem>
           <NavItem active={view === "observations"} href="/observations">Observations</NavItem>
           <ComingSoonNav active={view} activity={<MoonsActivity />} />
@@ -994,7 +1002,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         <div className="mobile-drawer">
           <div className="mobile-drawer__head"><Wordmark /><button onClick={() => setMobileNav(false)} aria-label="Close navigation"><X /></button></div>
           <nav aria-label="Mobile navigation">
-            <Link href="/gallery" onNavigate={() => setMobileNav(false)}>Gallery</Link>
+            <Link href="/gallery" onFocus={() => publicPreloads.warm("/api/gallery")} onPointerEnter={() => publicPreloads.warm("/api/gallery")} onNavigate={() => setMobileNav(false)}>Gallery</Link>
             <Link href="/observations/new" onNavigate={prepareNew}>New reductions</Link>
             <Link href="/observations" onNavigate={() => setMobileNav(false)}>Observations</Link>
             <ComingSoonNav active={view} mobile onNavigate={() => setMobileNav(false)} />
@@ -1005,7 +1013,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      <main className="app-main"><DashboardPages.Provider value={pages}>{children}</DashboardPages.Provider></main>
+      <main className="app-main"><ListingPreloadsContext.Provider value={preloads}><DashboardPages.Provider value={pages}>{children}</DashboardPages.Provider></ListingPreloadsContext.Provider></main>
 
       {authOpen && (
         <Modal onClose={() => setAuthOpen(false)}>
@@ -1052,8 +1060,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   );
 }
 
-function NavItem({ children, active, href, onNavigate }: { children: React.ReactNode; active: boolean; href: string; onNavigate?: () => void }) {
-  return <Link className={active ? "nav-item nav-item--active" : "nav-item"} href={href} aria-current={active ? "page" : undefined} onNavigate={onNavigate}>{children}</Link>;
+function NavItem({ children, active, href, onNavigate, onIntent }: { children: React.ReactNode; active: boolean; href: string; onNavigate?: () => void; onIntent?: () => void }) {
+  return <Link className={active ? "nav-item nav-item--active" : "nav-item"} href={href} onFocus={onIntent} onPointerEnter={onIntent} aria-current={active ? "page" : undefined} onNavigate={onNavigate}>{children}</Link>;
 }
 
 function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onNew, onSignIn }: { loading: boolean; user: User | null; jobs: JobRecord[]; browserJobIds?: string[]; onNew: () => void; onSignIn: () => void }) {
@@ -1074,7 +1082,8 @@ function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onNew, onS
       : !visible.length ? <section className="records-empty records-empty--message"><strong>No active reductions</strong><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section>
       : <section className="observation-list">{visible.map((job) => {
         const expiry = inputExpiryLabel(job, expiryNow, browserJobIds.includes(job.id));
-        return <Link key={job.id} className="observation-row" href={observationPath(job.id)}><span className={`job-state job-state--${job.state}`}>{jobStatusLabel(job)}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></Link>; })}</section>}
+        const warmReview = () => { if (job.state === "ready" && allowListingPreload()) void import("./observation-selection").catch(() => {}); };
+        return <Link key={job.id} onFocus={warmReview} onPointerEnter={warmReview} className="observation-row" href={observationPath(job.id)}><span className={`job-state job-state--${job.state}`}>{jobStatusLabel(job)}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></Link>; })}</section>}
   </div>;
 }
 
@@ -1119,7 +1128,10 @@ function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedEx
 
 
 function RequestStep({ onCheckout, onHaveData, onBrowse }: { execution: ReductionExecution; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void }) {
-  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><h2>Request a dataset</h2><a className="primary-button single-task__action" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></a><Link className="secondary-button request-archive" href={PUBLIC_ARCHIVE_PATH} onClick={onBrowse}><FileArchive /> Browse public archive</Link><button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button><SubmittedObservationHistory /></section>;
+  const preloads = useContext(ListingPreloadsContext);
+  const warm = useCallback(() => preloads?.warm("/api/microobservatory"), [preloads]);
+  useEffect(() => whenIdle(warm), [warm]);
+  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><h2>Request a dataset</h2><a className="primary-button single-task__action" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></a><Link className="secondary-button request-archive" href={PUBLIC_ARCHIVE_PATH} onPointerEnter={warm} onFocus={warm} onClick={onBrowse}><FileArchive /> Browse public archive</Link><button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button><SubmittedObservationHistory /></section>;
 }
 
 function UploadStep({ execution, progress, onUpload, onCheckout, onBrowse }: { execution: ReductionExecution; progress: number | null; onUpload: (file: File) => void; onCheckout: () => void; onBrowse: () => void }) {

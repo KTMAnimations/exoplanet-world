@@ -767,3 +767,10 @@ details.browser-image-scale small{display:block;color:var(--muted);line-height:1
 @media (pointer: coarse) {
   :is(.action-row, .modal-actions, .archive-run__actions, .settings-account-actions, .frame-bulk-actions) > :is(.primary-button, .secondary-button, .text-button, button, a) { min-height: 44px; }
 }
+
+.archive-runs > .lco-session { display: block; padding: 0; }
+.lco-session > details > summary { cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) 1em; align-items: center; gap: 16px; padding: 18px clamp(16px, 4vw, 32px); }
+.lco-session > details > summary::-webkit-details-marker { display: none; }
+.lco-session > details > summary::after { content: "›"; font-size: 1.25rem; text-align: center; }
+.lco-session > details[open] > summary::after { transform: rotate(90deg); }
+.lco-session > details > ul { margin-inline-start: clamp(12px, 3vw, 24px); border-inline-start: 2px solid var(--line); }

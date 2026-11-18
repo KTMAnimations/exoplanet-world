@@ -1,3 +1,5 @@
+import { archiveJsx, lcoSessionMocks } from "./fixtures/lco-session-ui.mjs";
+import { lcoSessions } from "../src/lib/lco-sessions.ts";
 import { archiveTiming } from "../src/lib/archive-candidates.ts";
 import { archivePriority } from "../src/lib/microobservatory.ts";
 import test from "node:test";
@@ -43,7 +45,7 @@ function routes({ signedIn = true, origin = true, active = false, bad = false, r
   const load = file => {
     const exports = {};
     vm.runInNewContext(ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-      { exports, require: name => mocks[name], Response, URL, URLSearchParams, process: { env: {} } });
+      { exports, require: name => mocks[name] ?? lcoSessionMocks[name], Response, URL, URLSearchParams, process: { env: {} } });
     return exports;
   };
   mocks["@/lib/archive-submission-matches"] = load("../src/lib/archive-submission-matches.ts");
@@ -298,22 +300,24 @@ test("the minimum-frame filter uses complete dataset counts, includes its bounda
   listing.runs.push({ ...listing.runs[4], id: 'partial', frames: 200, incomplete: true },
     { ...listing.runs[4], id: 'bad', frames: 200, badData: true });
   const states = []; let cursor = 0;
-  const jsx = (type, props) => ({ type, props }), exports = {};
+  const jsx = archiveJsx, exports = {};
   const mocks = { react: {
-    useState(initial) { const i = cursor++; if (!(i in states)) states[i] = i === 0 ? listing : initial;
+    useState(initial) { const i = cursor++; if (!(i in states)) states[i] = i === 0 ? listing : typeof initial === 'function' ? initial() : initial;
       return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
     useRef(initial) { const i = cursor++; if (!(i in states)) states[i] = { current: initial }; return states[i]; },
     useEffect() {}, useMemo: fn => fn(),
   }, '@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, '@/lib/api-response': {}, '@/components/candidate-investigation-link': { CandidateInvestigationLink: 'a' } };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/lco-recent-targets.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
-  }).outputText, { exports, require: name => mocks[name], URLSearchParams });
+  }).outputText, { exports, require: name => mocks[name] ?? lcoSessionMocks[name], URLSearchParams });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
   const text = tree => Array.isArray(tree) ? tree.map(text).join('') : tree && typeof tree === 'object' ? text(tree.props?.children) : typeof tree === 'string' || typeof tree === 'number' ? String(tree) : '';
   const render = () => { cursor = 0; return exports.LcoRecentTargets({ onChoose() {}, onImport() {}, onFlag() {}, disabled: false }); };
-  const rows = () => nodes(render()).filter(node => node.type === 'li').map(node => text(node));
+  const rows = () => nodes(render()).filter(node => node.type === 'li' && node.props.className !== 'lco-session').map(node => text(node));
   const change = value => nodes(render()).find(node => node.type === 'input' && node.props.type === 'number').props.onChange({ target: { value } });
   const systems=()=>nodes(render()).find(node=>node.props['aria-label']==='Filter LCO host status');
+  assert.equal(rows().length, 0, 'Configurations are rendered on expansion');
+  nodes(render()).find(node => node.type === 'details').props.onToggle({ currentTarget: { open: true } });
   assert.equal(systems().props.value,'confirmed');
   listing.runs.push({...run,id:'candidate',frames:999,query:search,start:'2026-10-21',status:'candidate',target:'TOI-9999'});
   assert.equal(rows().length,5,'Candidates stay hidden by default');
@@ -378,19 +382,19 @@ test('recent LCO status checks preserve night request membership and isolate oth
 
 test('recent LCO rows stay importable while loading personal labels, then link to workspace and AAVSO', async () => {
   const rows=[{...run,id:'a'.repeat(64),query:search,start:'2020-11-13',end:'2020-11-14'},
-    {...run,id:'b'.repeat(64),query:search,start:'2020-11-13',end:'2020-11-14'}];
+    {...run,id:'b'.repeat(64),query:search,night:'2020-11-14',start:'2020-11-14',end:'2020-11-14'}];
   const states=[],effects=[],dependencies=[],cleanups=[],requests=[];
   let cursor=0,effectCursor=0,dirty=true,finish;
   const pending=new Promise(resolve=>{finish=resolve;});
-  const jsx=(type,props)=>({type,props}),exports={};
-  const react={useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;dirty=true;}];},
+  const jsx = archiveJsx,exports={};
+  const react={useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;dirty=true;}];},
     useRef(initial){const i=cursor++;if(!(i in states))states[i]={current:initial};return states[i];},
     useMemo:fn=>fn(),useEffect(fn,deps){const i=effectCursor++;if(!dependencies[i]||deps.some((value,j)=>value!==dependencies[i][j])){dependencies[i]=deps;effects.push(()=>{cleanups[i]?.();cleanups[i]=fn();});}}};
   const mocks={react,'@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{default:'a'},
     '@/lib/api-response':{apiErrorMessage:e=>e.message,readApiResponse:async response=>{const data=await response.json();if(!response.ok)throw Error(data.error);return data;}}};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/lco-recent-targets.tsx',import.meta.url),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX},
-  }).outputText,{exports,require:name=>mocks[name],AbortController,URLSearchParams,window:{dispatchEvent(){}},
+  }).outputText,{exports,require:name=>mocks[name] ?? lcoSessionMocks[name],AbortController,URLSearchParams,window:{dispatchEvent(){}},
     setTimeout:()=>0,clearTimeout(){},fetch:async url=>{requests.push(url);return url.includes('checks=1')?pending:Response.json({targets:[],runs:rows});}});
   const props={onChoose(){},onImport(){},onFlag(){},disabled:false};
   const nodes=tree=>Array.isArray(tree)?tree.flatMap(nodes):tree&&typeof tree==='object'?[tree,...nodes(tree.props?.children)]:[];
@@ -414,18 +418,18 @@ test('recent LCO rows stay importable while loading personal labels, then link t
 
 
 test('Show more while a history check runs keeps that check and asks only about the new rows', async () => {
-  const rows=Array.from({length:14},(_,i)=>({...run,id:String(i).padStart(64,'0'),query:search,start:`2020-11-${String(28-i).padStart(2,'0')}`,end:'2020-11-29'}));
+  const rows=Array.from({length:14},(_,i)=>({...run,id:String(i).padStart(64,'0'),query:search,night:`2020-11-${String(28-i).padStart(2,'0')}`,start:`2020-11-${String(28-i).padStart(2,'0')}`,end:'2020-11-29'}));
   const states=[],effects=[],dependencies=[],cleanups=[],checks=[];
   let cursor=0,effectCursor=0,dirty=true;
-  const jsx=(type,props)=>({type,props}),exports={};
-  const react={useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;dirty=true;}];},
+  const jsx = archiveJsx,exports={};
+  const react={useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;dirty=true;}];},
     useRef(initial){const i=cursor++;if(!(i in states))states[i]={current:initial};return states[i];},
     useMemo:fn=>fn(),useEffect(fn,deps){const i=effectCursor++;if(!dependencies[i]||deps.some((value,j)=>value!==dependencies[i][j])){dependencies[i]=deps;effects.push(()=>{cleanups[i]?.();cleanups[i]=fn();});}}};
   const mocks={react,'@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{default:'a'},'@/components/candidate-investigation-link':{CandidateInvestigationLink:'a'},
     '@/lib/api-response':{apiErrorMessage:e=>e.message,readApiResponse:async response=>{const data=await response.json();if(!response.ok)throw Error(data.error);return data;}}};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/lco-recent-targets.tsx',import.meta.url),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX},
-  }).outputText,{exports,require:name=>mocks[name],AbortController,URLSearchParams,window:{dispatchEvent(){}},
+  }).outputText,{exports,require:name=>mocks[name] ?? lcoSessionMocks[name],AbortController,URLSearchParams,window:{dispatchEvent(){}},
     setTimeout:()=>0,clearTimeout(){},fetch:async (url,options)=>{if(!url.includes('checks=1'))return Response.json({targets:[],runs:rows});
       let answer;const reply=new Promise(resolve=>{answer=resolve;});checks.push({ids:new URL(url,'https://x').searchParams.get('ids').split(','),answer,signal:options?.signal});return reply;}});
   const props={onChoose(){},onImport(){},onFlag(){},disabled:false};
@@ -433,7 +437,7 @@ test('Show more while a history check runs keeps that check and asks only about 
   async function settle(){let tree;for(let i=0;i<20;i++){dirty=false;cursor=effectCursor=0;tree=exports.LcoRecentTargets(props);while(effects.length)effects.shift()();await new Promise(setImmediate);if(!dirty&&!effects.length)return tree;}throw Error('UI did not settle');}
   const first=await settle();
   assert.equal(checks.length,1);assert.equal(checks[0].ids.length,12);
-  nodes(first).find(n=>n.type==='button'&&JSON.stringify(n.props.children).includes('Show more datasets')).props.onClick();
+  nodes(first).find(n=>n.type==='button'&&JSON.stringify(n.props.children).includes('Show more sessions')).props.onClick();
   await settle();
   assert.equal(checks.length,2,'Show more asks only about the rows it added');
   assert.deepEqual(checks[1].ids,rows.slice(12).map(row=>row.id));
@@ -478,7 +482,7 @@ test('compact archive history checks only owned import metadata and never scans 
 
 test('editing the LCO target preserves dates and sends them with the next search', async () => {
   const states = [], requests = []; let cursor = 0;
-  const jsx = (type, props) => ({ type, props }), exports = {};
+  const jsx = archiveJsx, exports = {};
   const mocks = { react: {
     useState(initial) { const i = cursor++; if (!(i in states)) states[i] = initial;
       return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
@@ -488,7 +492,7 @@ test('editing the LCO target preserves dates and sends them with the next search
     '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': {}, '@/components/lco-recent-targets': {}, '@/components/candidate-investigation-link': {} };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
-  }).outputText, { exports, require: name => mocks[name], AbortController, URLSearchParams,
+  }).outputText, { exports, require: name => mocks[name] ?? lcoSessionMocks[name], AbortController, URLSearchParams,
     fetch: async url => { requests.push(url); return Response.json({ runs: [] }); } });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
   const render = () => { cursor = 0; return nodes(exports.MicroObservatoryBrowser({ provider: 'lco', onImported() {} })); };
@@ -534,9 +538,9 @@ test('LCO searches and history checks read cached results unless live search is 
 
 test('repeating a cached LCO search reuses the screen and only its explicit archive action requests live data',async()=>{
   const states=[],refs=[],requests=[],exports={};let cursor=0,refCursor=0;
-  const jsx=(type,props)=>({type,props});
+  const jsx = archiveJsx;
   const mocks={react:{
-    useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
+    useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
     useRef(initial){return refs[refCursor++]??(refs[refCursor-1]={current:initial});},useEffect(){},useMemo:fn=>fn(),
   },'@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{},
     '@/lib/api-response':{readApiResponse:async response=>response.json(),apiErrorMessage:error=>error.message},
@@ -544,7 +548,7 @@ test('repeating a cached LCO search reuses the screen and only its explicit arch
   const source=ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx',import.meta.url),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022},
   }).outputText;
-  vm.runInNewContext(source,{exports,require:name=>mocks[name],AbortController,URLSearchParams,fetch:async url=>{
+  vm.runInNewContext(source,{exports,require:name=>mocks[name] ?? lcoSessionMocks[name],AbortController,URLSearchParams,fetch:async url=>{
     const params=new URL(url,'https://example.test').searchParams;requests.push(params);
     return Response.json({runs:[],query:{target:params.get('target'),start:params.get('start')??'',end:params.get('end')??'',page:'0'},cached:params.get('live')!=='1'});
   }});
@@ -579,4 +583,64 @@ test('best coverage ranks the whole index before slicing and distinguishes uncer
   assert.match(result.body.runs[0].timing.label,/midpoint.*UTC/);
   const variable = snapshot.planets.find(row => row[7] && row[2] && row[3]);
   assert.equal(archiveTiming({...good,target:variable[0]}).rank,3);
+});
+
+test("LCO sessions preserve separate imports and rank each configuration on its own timing and passband", () => {
+  const choice = (id, filter, changes = {}) => ({ ...run, id, filter, start: '2020-11-13T04:00:00Z',
+    end: '2020-11-13T06:00:00Z', timing: {rank: 0}, ...changes });
+  const red = choice('red','rp'), longer = choice('longer','ip',{frames:180});
+  const runs = [choice('custom','Na_D'), choice('manual','v'), choice('visual','V'), red, longer,
+    choice('missed','R',{timing:{rank:4}}), choice('submitted','R',{submissions:[{id:'receipt'}]}),
+    choice('flagged','ip',{badData:true}), choice('other scope','rp',{telescope:'1m0a'}),
+    choice('other site','R',{site:'coj'}), choice('other night','R',{night:'2020-11-14'}),
+    choice('other target','R',{target:'WASP-10'})];
+  const grouped = lcoSessions(runs);
+  assert.equal(grouped.length, 5);
+  const options = grouped.find(group => group.runs.includes(red)).runs;
+  assert.deepEqual(options.slice(0, 3).map(run => run.id), ['longer','red','visual']);
+  assert.deepEqual(options.slice(-3).map(run => run.id), ['missed','submitted','flagged']);
+  assert.equal(new Set(grouped.flatMap(group => group.runs)).size, runs.length);
+});
+
+test("a one-session index page returns every filter for that session and the full session count", async () => {
+  const inputs = ['ip','H-Alpha','rp'].map((filter,i) => ({ ...run, id: String(i), filter, query: search, start:'2020-11-13T04:00:00Z',end:'2020-11-13T06:00:00Z' }));
+  inputs.push({ ...inputs[0], id:'older', night:'2020-11-12', start:'2020-11-12T04:00:00Z', end:'2020-11-12T06:00:00Z' });
+  const response = await routes({runs:inputs}).recent(false,undefined,{view:'sessions',sort:'newest',limit:'1'});
+  assert.equal(response.status,200);
+  assert.equal(response.body.matching_sessions,2);
+  assert.deepEqual(Array.from(response.body.runs,run=>run.filter).sort(), ['H-Alpha','ip','rp']);
+});
+
+test("dashboard listings hand off in-flight or ready reads once and retry failed or expired preloads", async () => {
+  const requests = [], blocked = { saveData: false }, document = { hidden: false };
+  const exports = {}; let now = 0;
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/listing-preloads.ts',import.meta.url),'utf8'), {
+    compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS},
+  }).outputText, {exports, Response, AbortSignal, document, navigator: {connection: blocked}, Date: {now: () => now},
+    fetch: (url, options) => new Promise(resolve => requests.push({url, options, resolve}))});
+  const type = exports.ListingPreloads, url = exports.firstLcoSessions, one = new type('one'), two = new type('two');
+  const warm = one.warm(url); void one.warm(url);
+  const read = one.read(url);
+  assert.equal(requests.length, 1);
+  requests[0].resolve(Response.json({owner:'one'})); await warm;
+  assert.equal((await (await read).json()).owner,'one');
+  const other = two.read(url);
+  assert.equal(requests.length, 2);
+  requests[1].resolve(Response.json({owner:'two'})); await other;
+  const attempt = one.warm(url); requests[2].resolve(new Response(null,{status:503})); await attempt;
+  const retry = one.read(url); await new Promise(setImmediate);
+  requests[3].resolve(Response.json({ok:true})); assert.equal((await retry).ok,true);
+  const expired = one.warm(url); requests[4].resolve(Response.json({stale:true})); await expired;
+  now += 31000;
+  const fresh = one.read(url); requests[5].resolve(Response.json({fresh:true})); assert.equal((await (await fresh).json()).fresh,true);
+  blocked.saveData = true; await one.warm(url); blocked.saveData = false;
+  document.hidden = true; await one.warm(url); document.hidden = false;
+  await new type().warm(url); await one.warm('/api/jobs/123/run');
+  assert.equal(requests.length,6);
+  const truncated = one.warm(url);
+  requests[6].resolve(new Response(new ReadableStream({ start(controller) { controller.error(new Error('Interrupted body')); } })));
+  await truncated;
+  const recovered = one.read(url); await new Promise(setImmediate);
+  requests[7].resolve(Response.json({fresh:true}));
+  assert.equal((await (await recovered).json()).fresh,true);
 });

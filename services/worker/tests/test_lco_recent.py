@@ -51,6 +51,9 @@ class LcoRecentTests(unittest.TestCase):
         self.assertEqual(page["matching_datasets"], len(expected))
         self.assertEqual(page["matching_hosts"], 1)
         self.assertEqual(page["targets"], [])
+        sessions = archive.listing(view="sessions", limit=1, status="confirmed", minimum_frames=20, search="hat p32")
+        self.assertEqual(sessions["runs"], expected)
+        self.assertEqual(sessions["targets"], [])
         self.assertEqual(archive.listing(limit=36, minimum_frames=20)["runs"], expected)
         self.assertEqual(archive.listing(limit=12, status="candidate")["matching_datasets"], 0)
         ids = [full[1]["id"], full[35]["id"]]

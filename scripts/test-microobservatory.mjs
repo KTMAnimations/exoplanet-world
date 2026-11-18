@@ -1,3 +1,4 @@
+import { archiveJsx, lcoSessionMocks } from "./fixtures/lco-session-ui.mjs";
 import { archiveTiming } from "../src/lib/archive-candidates.ts";
 import { archivePriority } from "../src/lib/microobservatory.ts";
 import test from "node:test";
@@ -426,7 +427,7 @@ const archiveText = tree => Array.isArray(tree) ? tree.map(archiveText).join('')
 test('MicroObservatory outages offer another source and recover with Check again without importing', async () => {
   const states=[],calls=[];let cursor=0,lcoChoices=0;
   const outage={available:false,runs:[],fetched_at:null,unavailable_reason:'The source image directory is offline.'};
-  const jsx=(type,props)=>({type,props}),exports={};
+  const jsx = archiveJsx,exports={};
   const mocks={react:{
     useState(initial){const i=cursor++;if(!(i in states))states[i]=i===0?outage:i===1?false:initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
     useEffect(){},useMemo:fn=>fn(),useRef:initial=>({current:initial}),
@@ -434,7 +435,7 @@ test('MicroObservatory outages offer another source and recover with Check again
     '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation':{},'@/components/lco-recent-targets':{},
     '@/lib/api-response':{readApiResponse:async response=>response.payload,apiErrorMessage:error=>error.message}};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,
-    {exports,require:name=>mocks[name],AbortController,URLSearchParams,fetch:async(url,options)=>{calls.push({url,options});return{payload:{runs:[run],fetched_at:'2026-10-21T00:00:00Z'}};}});
+    {exports,require:name=>mocks[name] ?? lcoSessionMocks[name],AbortController,URLSearchParams,fetch:async(url,options)=>{calls.push({url,options});return{payload:{runs:[run],fetched_at:'2026-10-21T00:00:00Z'}};}});
   const render=()=>{cursor=0;return exports.MicroObservatoryBrowser({onImported(){assert.fail('Availability checks must not import');},onChooseLco(){lcoChoices++;}});};
   let tree=render();assert.match(archiveText(tree),/temporarily unavailable/);assert.match(archiveText(tree),/source image directory is offline/);
   assert.doesNotMatch(archiveText(tree),/HTTP 502|0 observations|Listing checked|Retry loading/);
@@ -458,7 +459,7 @@ test('LCO full-sequence loading preserves search dates, other nights and paginat
   const nextQuery = { ...query, page: '1' };
   const states = [], calls = [], busy = { current: false }, listingRequest = { current: null };
   let cursor = 0;
-  const jsx = (type, props) => ({ type, props }), exports = {};
+  const jsx = archiveJsx, exports = {};
   const mocks = {
     react: { useState: initial => {
       const i = cursor++;
@@ -473,7 +474,7 @@ test('LCO full-sequence loading preserves search dates, other nights and paginat
   const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
-  vm.runInNewContext(source, { exports, require: name => mocks[name], URLSearchParams, AbortController,
+  vm.runInNewContext(source, { exports, require: name => mocks[name] ?? lcoSessionMocks[name], URLSearchParams, AbortController,
     fetch: async (url, options = {}) => { calls.push({ url, method: options.method ?? 'GET', body: options.body && JSON.parse(options.body) }); return { payload: { runs: [complete], query: refinedQuery, bad: true } }; },
   });
   const render = () => { cursor = 0; return exports.MicroObservatoryBrowser({ provider: 'lco', onImported() { assert.fail('Loading metadata must not import'); } }); };
@@ -513,7 +514,7 @@ test('LCO opens a selectable recent-host list and choosing a host browses its ob
   const states = [], calls = [], busy = { current: false }, listingRequest = { current: null };
   let cursor = 0;
   const query = { target: 'HAT-P-32', start: '', end: '', page: '0' };
-  const jsx = (type, props) => ({ type, props }), exports = {};
+  const jsx = archiveJsx, exports = {};
   const mocks = {
     react: { useState: initial => {
       const i = cursor++;
@@ -528,7 +529,7 @@ test('LCO opens a selectable recent-host list and choosing a host browses its ob
   const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
-  vm.runInNewContext(source, { exports, require: name => mocks[name], URLSearchParams, AbortController,
+  vm.runInNewContext(source, { exports, require: name => mocks[name] ?? lcoSessionMocks[name], URLSearchParams, AbortController,
     fetch: async (url, options = {}) => { calls.push({ url, method: options.method ?? 'GET' }); return { payload: { runs: [run], query, fetched_at: '2026-10-21' } }; },
   });
   const render = () => { cursor = 0; return archiveNodes(exports.MicroObservatoryBrowser({ provider: 'lco', onImported() {} })); };
@@ -567,7 +568,7 @@ test('LCO clear and back abandon pending host, search, and full-sequence request
     let cursor = 0, refCursor = 0;
     const query = { target: 'HAT-P-32', start: '2026-10-01', end: '2026-10-20', page: '0' };
     const selected = { ...run, refine_query: { ...query, request_id: '123' } };
-    const jsx = (type, props) => ({ type, props }), exports = {};
+    const jsx = archiveJsx, exports = {};
     const mocks = {
       react: { useState: initial => {
         const index = cursor++;
@@ -581,7 +582,7 @@ test('LCO clear and back abandon pending host, search, and full-sequence request
     };
     vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
-    }).outputText, { exports, require: name => mocks[name], URLSearchParams, AbortController,
+    }).outputText, { exports, require: name => mocks[name] ?? lcoSessionMocks[name], URLSearchParams, AbortController,
       fetch: (url, options) => new Promise(resolve => pending.push({ url, signal: options.signal, resolve })),
     });
     const render = () => { cursor = 0; refCursor = 0; return archiveNodes(exports.MicroObservatoryBrowser({ provider: 'lco', onImported() { assert.fail('Browsing must not import'); } })); };
@@ -629,7 +630,7 @@ test('LCO results stay usable during history checks and late history cannot over
   let cursor = 0, finishHistory;
   const listing = { runs: [{ ...run, start: '2026-10-17T01:00:00Z', end: '2026-10-17T02:00:00Z' }],
     query: { target: run.target, start: '', end: '', page: '0' }, fetched_at: '2026-10-20', historyPending: true };
-  const jsx = (type, props) => ({ type, props }), exports = {};
+  const jsx = archiveJsx, exports = {};
   const mocks = {
     react: { useState: initial => {
       const index = cursor++;
@@ -644,7 +645,7 @@ test('LCO results stay usable during history checks and late history cannot over
   const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
-  vm.runInNewContext(source, { exports, require: name => mocks[name], URLSearchParams, AbortController,
+  vm.runInNewContext(source, { exports, require: name => mocks[name] ?? lcoSessionMocks[name], URLSearchParams, AbortController,
     fetch: async (url, options) => {
       calls.push(url);
       if (options.method === 'PUT') return { payload: { bad: true } };
@@ -674,7 +675,7 @@ test('both archive browsers show the duplicate confirmation and only an explicit
     const workspace = [{ id: 'existing', overlap: 2, sameFrames: true }];
     const listing = { runs: [{ ...run, start: '2026-10-17T01:00:00Z', end: '2026-10-17T02:00:00Z' }],
       query: provider === 'lco' ? { target: run.target } : undefined, fetched_at: '2026-10-20' };
-    const jsx = (type, props) => ({ type, props });
+    const jsx = archiveJsx;
     const exports = {};
     const mocks = {
       react: { useState: initial => {
@@ -690,7 +691,7 @@ test('both archive browsers show the duplicate confirmation and only an explicit
     const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
     }).outputText;
-    vm.runInNewContext(source, { exports, require: name => mocks[name], URLSearchParams,
+    vm.runInNewContext(source, { exports, require: name => mocks[name] ?? lcoSessionMocks[name], URLSearchParams,
       fetch: async (endpoint, options) => {
         const body = JSON.parse(options.body); calls.push({ endpoint, body });
         return body.confirmImport ? { status: 202, payload: { job: { id: 'new-job' } } }
@@ -744,7 +745,7 @@ test('direct LCO dataset import and flag keep the per-run query when no host is 
   const states=[],calls=[],refs=[];let cursor=0,refCursor=0;
   const search={target:'TOI6333',start:'2026-07-21',end:'2026-07-21',request_id:'123',camera:'sq31',filter:'V',site:'elp',telescope_id:'0m4a'};
   const selected={...run,provider:'lco',query:search};
-  const jsx=(type,props)=>({type,props}),exports={};
+  const jsx = archiveJsx,exports={};
   const mocks={react:{
     useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
     useEffect(){},useMemo:fn=>fn(),useRef:initial=>refs[refCursor++]??={current:initial},
@@ -753,7 +754,7 @@ test('direct LCO dataset import and flag keep the per-run query when no host is 
     '@/lib/api-response':{readApiResponse:async response=>response.payload,apiErrorMessage:error=>error.message}};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx',import.meta.url),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,
-    {exports,require:name=>mocks[name],URLSearchParams,AbortController,fetch:async(url,options)=>{
+    {exports,require:name=>mocks[name] ?? lcoSessionMocks[name],URLSearchParams,AbortController,fetch:async(url,options)=>{
       calls.push({url,method:options.method,body:JSON.parse(options.body)});
       return{payload:options.method==='PUT'?{bad:true}:{job:{id:'fixture'}},status:200};
     }});
