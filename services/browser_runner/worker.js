@@ -7,10 +7,13 @@ let sourceReadFailure;
 let diskStore;
 let diskFailure;
 let diskRoot;
+let inspectionVersion;
+let mountedZip = false;
 let chain = Promise.resolve();
 let preparationInput = null;
 let preparationOnly = false;
-let spectraReady = false;
+let fitReady = false;
+let needsPlotting = false;
 const send = value => globalThis.postMessage(value);
 const sourceError = error => `The browser could not read the saved observation file (${error.name}: ${error.message}). Restore the observation to retry, or reconnect the original file below. Your saved review choices are preserved.`;
 
@@ -79,6 +82,7 @@ async function initialize(origin, framePreparationOnly = false, colorFrames = fa
     if (pinnedManifest) await cache?.put(manifestURL, new Response(manifestBytes)).catch(() => {});
   }
   const manifest = JSON.parse(new TextDecoder().decode(manifestBytes));
+  inspectionVersion = manifestURL + ":" + manifest.pythonSha256;
   step(1, "Loading Python");
   const base = new URL(manifest.indexURL, origin).href;
   globalThis.importScripts(`${base}pyodide.js`);
@@ -91,9 +95,10 @@ async function initialize(origin, framePreparationOnly = false, colorFrames = fa
   // Monochrome calibration uses NumPy/SciPy/Astropy, not plotting, catalogue
   // tables or registration libraries. Bayer images retain the complete set
   // used by colour-demosaicing and its optional imports.
+  needsPlotting = !framePreparationOnly && manifest.packages.includes("bokeh");
   const packages = framePreparationOnly && !colorFrames
     ? [...manifest.packages.filter(name => !['pandas', 'matplotlib', 'pillow', 'scikit-image', 'bokeh'].includes(name)), 'python-dateutil']
-    : manifest.packages;
+    : manifest.packages.filter(name => name !== "bokeh");
   const packageProgress = () => send({event:"progress",message:`Loading scientific libraries · ${packages.filter(name => Object.hasOwn(python.loadedPackages ?? {}, name)).length} of ${packages.length} packages`});
   packageProgress();
   await python.loadPackage(packages, {
@@ -136,7 +141,7 @@ async function initialize(origin, framePreparationOnly = false, colorFrames = fa
 import sys, json
 sys.path.insert(0, '/science')
 from browser_support import initialize
-initialize(_origin, frame_preparation_only=bool(_preparation_only), defer_spectra=True, progress=_startup_progress)
+initialize(_origin, frame_preparation_only=bool(_preparation_only), defer_fit=True, progress=_startup_progress)
 import engine
 engine.emit_callback = _emit
 engine.runtime_sha256 = _runtime_digest
@@ -174,15 +179,31 @@ _source_checksum
     }
 }
 
+async function loadDiskRuntime() {
+  let timer, storage;
+  try {
+    storage = await Promise.race([import(globalThis.browserDiskRuntimeURL), new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Local storage download timed out. Retry opening this observation.')), 60_000);
+    })]);
+  } catch (error) {
+    if (error instanceof TypeError) throw new Error('Scientific files unavailable. Reload this page.');
+    throw error;
+  } finally { clearTimeout(timer); }
+  return { mountDisk: storage.mountDisk, sqlite: await storage.prepareSqlite(globalThis.browserDiskWasmURL) };
+}
+
 async function execute(message) {
+  const { id, command, jobId } = message;
+  if (!/^[a-f0-9-]{36}$/.test(jobId)) throw new Error("Invalid browser observation");
   if (!boot) {
     preparationOnly = message.command === 'preparation-setup';
     boot = initialize(message.origin, preparationOnly, message.review?.frames?.some(frame => frame.bayer_pattern));
   }
-  await boot;
-  const { id, command, jobId } = message;
   if (preparationOnly && !['preparation-setup', 'preparation-measure'].includes(command)) throw new Error('This interpreter only prepares frames.');
-  if (!/^[a-f0-9-]{36}$/.test(jobId)) throw new Error("Invalid browser observation");
+  // Compile SQLite alongside Python. Acquire the OPFS handles after Python's
+  // own startup I/O finishes, so the two runtimes do not compete for disk.
+  const disk = command === 'mount' && message.storageKey && !diskRoot ? loadDiskRuntime() : undefined;
+  const [, storage] = await Promise.all([boot, disk]);
   // Load the interpreter while immutable originals are still downloading.
   if (command === 'warmup') return send({id, result:true});
   const root = `/observations/${jobId}`;
@@ -235,24 +256,14 @@ async function execute(message) {
   if (command === 'mount' && message.storageKey && diskRoot !== root) {
     if (diskRoot) throw new Error('Reopen the worker before opening another local filesystem.');
     send({ event: 'progress', message: 'Opening local disk storage…' });
-    let timer;
-    let storage;
-    try {
-      storage = await Promise.race([import(globalThis.browserDiskRuntimeURL), new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Local storage download timed out. Retry opening this observation.')), 60_000);
-      })]);
-    } catch (error) {
-      if (error instanceof TypeError) throw new Error('Scientific files unavailable. Reload this page.');
-      throw error;
-    } finally { clearTimeout(timer); }
-    const { mountDisk } = storage;
-    diskStore = await mountDisk(python, root, message.storageKey, globalThis.browserDiskWasmURL, error => {
+    diskStore = await storage.mountDisk(python, root, message.storageKey, globalThis.browserDiskWasmURL, error => {
       diskFailure = `Local disk storage failed. Free space or reopen this observation to recover its last saved state. ${error?.message || ''}`;
-    });
+    }, storage.sqlite);
     diskRoot = root;
     python.runPython('engine.disk_backed = True');
   }
   if (command === "mount") {
+    mountedZip = false;
     if (message.resultsOnly) {
       // AAVSO confirmed this result and its original frames were released.
       // Outputs, review choices and settings remain on the disk-backed filesystem.
@@ -280,6 +291,7 @@ async function execute(message) {
       fs.writeFile(`${root}/dataset/${provider}-provenance.json`, message.directory.provenance_json);
     } else {
       await mountFileSource(message, root);
+      mountedZip = !message.report;
     }
     const diskMarker = `${root}/.browser-disk-workspace-v1`;
     if (message.snapshot && (!diskStore || !python.FS.analyzePath(diskMarker).exists)) {
@@ -297,6 +309,8 @@ async function execute(message) {
     }
     if (diskStore) python.FS.writeFile(diskMarker, '1\n');
     diskStore?.checkpoint();
+    if (diskStore && mountedZip && message.expectedSha256 && diskStore.hasInspection(inspectionVersion + ":" + message.expectedSha256))
+      return send({ id, result: { inspected: true } });
     return send({ id, result: true });
   }
   if (command === "file") {
@@ -306,10 +320,15 @@ async function execute(message) {
     return globalThis.postMessage({ id, result: data }, [data.buffer]);
   }
   // Binary inputs travel as transferable arrays/Blobs, never JSON byte lists.
-  if (command === "reduce" && !spectraReady) {
-    send({ event: "progress", message: "Loading the EXOTIC spectral library" });
-    python.runPython("from browser_support import install_phoenix_transport\ninstall_phoenix_transport()");
-    spectraReady = true;
+  if (command === "reduce" && !fitReady) {
+    if (needsPlotting) {
+      send({ event: "progress", message: "Loading EXOTIC plotting tools" });
+      await python.loadPackage(["bokeh"], { checkIntegrity: true });
+      needsPlotting = false;
+    }
+    send({ event: "progress", message: "Loading EXOTIC photometry and spectral library" });
+    python.runPython("from browser_support import install_reduction_adapters, install_phoenix_transport\ninstall_reduction_adapters()\ninstall_phoenix_transport()");
+    fitReady = true;
   }
   const request = {...message};
   if (command.startsWith('preparation-')) for (const key of ['source','files','calibrations','review']) delete request[key];
@@ -317,6 +336,9 @@ async function execute(message) {
   const result = JSON.parse(python.runPython("json.dumps(engine.dispatch(json.loads(_request_json)), allow_nan=False)"));
   if (diskFailure) throw new Error(diskFailure);
   if (sourceReadFailure) throw new Error(sourceReadFailure);
+  if (command === 'inspect' && diskStore && mountedZip && /^[a-f0-9]{64}$/.test(result.sourceSha256)) {
+    diskStore.rememberInspection(inspectionVersion + ":" + result.sourceSha256);
+  }
   if (command === 'preparation-source') {
     const data = python.FS.readFile(`${root}/${result}`);
     return globalThis.postMessage({id, result:data}, [data.buffer]);

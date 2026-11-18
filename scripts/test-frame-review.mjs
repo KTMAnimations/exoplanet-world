@@ -18,7 +18,7 @@ test('frame preparation reconnects after exhausted network retries without reope
   const timers = new Map(), states = [], errors = [], events = new EventTarget();
   let calls = 0, serial = 0, cleanup;
   vm.runInNewContext(body, { useEffect: callback => { cleanup = callback(); }, preparationRevision: 'revision', preparationRetry: 0,
-    job: { id: 'job' }, execution: 'server', AbortController, Error, URLSearchParams, window: events,
+    job: { id: 'job' }, execution: 'server', review: { on_demand_calibration: true }, AbortController, Error, URLSearchParams, window: events,
     fetch: async () => ++calls <= 3 ? Response.json({ error: 'Service unavailable.' }, { status: 503 })
       : Response.json({ revision: 'revision', state: 'succeeded', frames: {} }),
     setFramePreparation: next => states.push(next), setPreparationError: error => errors.push(error), readApiResponse, apiErrorMessage,
@@ -42,9 +42,9 @@ test('browser preparation progress updates in hidden tabs while server status re
   const start = source.indexOf('  useEffect(() => {\n    if (!preparationRevision)');
   const end = source.indexOf('\n\n  const aidReference', start);
   const body = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  for (const execution of ['browser', 'server']) {
+  for (const [execution, visibilityState] of [['browser', 'visible'], ['browser', 'hidden'], ['server', 'visible']]) {
     const delays = [], states = []; let next, calls = 0, cleanup, cancelled = 0;
-    vm.runInNewContext(body, { execution, useEffect: callback => { cleanup = callback(); },
+    vm.runInNewContext(body, { execution, document: { visibilityState }, review: { on_demand_calibration: true }, useEffect: callback => { cleanup = callback(); },
       preparationRevision: 'revision', preparationRetry: 0, job: { id: 'job' },
       AbortController, Error, URLSearchParams, window: new EventTarget(),
       fetch: async () => Response.json({ revision: 'revision', state: ++calls === 1 ? 'preparing' : 'succeeded', frames: {} }),
@@ -52,6 +52,10 @@ test('browser preparation progress updates in hidden tabs while server status re
       setTimeout: (callback, delay) => { next = callback; delays.push(['page', delay]); return 1; }, clearTimeout() {},
       // Hidden tabs throttle page timers; browser preparation is paced from a worker.
       backgroundTimeout: (callback, delay) => { next = callback; delays.push(['worker', delay]); return () => { cancelled++; }; } });
+    if (execution === 'browser' && visibilityState === 'visible') {
+      assert.equal(calls, 0, 'The first visible preview can enqueue before the preparation poll');
+      assert.deepEqual(delays.shift(), ['page', 0]); next();
+    }
     await new Promise(setImmediate);
     assert.equal(delays.length, 1);
     const [timer, delay] = delays[0];
@@ -173,7 +177,7 @@ test("finder chart is rendered in both review steps and resets when the selected
   const selection = readFileSync(new URL("../src/components/observation-selection.tsx", import.meta.url), "utf8");
   const chart = readFileSync(new URL("../src/components/finder-chart.tsx", import.meta.url), "utf8");
   const style = readFileSync(new URL("../src/components/finder-chart.module.css", import.meta.url), "utf8");
-  assert.match(selection, /<FinderChart jobId=\{job.id\} planetName=\{settings.planet_name.trim\(\)\} \/>/);
+  assert.match(selection, /<FinderChart jobId=\{job.id\} planetName=\{settings.planet_name.trim\(\)\} active=\{!finderCollapsed\} \/>/);
   assert.match(chart, /key=\{`\$\{jobId\}:\$\{planetName.trim\(\)\}`\}/);
   assert.match(chart, /abort.abort\(\)/);
   assert.match(chart, /planet_name: planetName/);

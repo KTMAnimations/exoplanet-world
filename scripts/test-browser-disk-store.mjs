@@ -16,6 +16,40 @@ function fixture() {
   return { path, store, id: entry.id };
 }
 
+test('reopening a verified ZIP reuses only its committed and unchanged inspection', () => {
+  const {store, path} = fixture();
+  const dataset = store.create(1, 'dataset', 0o40777).id;
+  const frame = store.create(dataset, 'frame.fits', 0o100666).id;
+  store.write(frame, Uint8Array.of(1), 0, 1, 0);
+  store.rememberInspection('runtime:source');
+  assert.equal(store.hasInspection('runtime:source'), false, 'a missing review cannot be reused');
+  const review = store.create(1, 'observation-review.json', 0o100666).id;
+  store.rememberInspection('runtime:source');
+  store.checkpoint(); store.close();
+  const reopened = new DiskStore(new sqlite.oo1.DB(path, 'c'));
+  try {
+    const valid = () => reopened.hasInspection('runtime:source');
+    assert.equal(valid(), true);
+    assert.equal(reopened.hasInspection('different:source'), false);
+    assert.equal(reopened.hasInspection('runtime:other'), false);
+    reopened.create(1, 'frame-exclusions.json', 0o100666);
+    assert.equal(valid(), true, 'saved choices are independent of the extracted inputs');
+    reopened.checkpoint();
+    for (const change of [
+      () => reopened.write(frame, Uint8Array.of(2), 0, 1, 0),
+      () => reopened.create(dataset, 'another.fits', 0o100666),
+      () => reopened.rename(frame, 1, 'moved.fits'),
+      () => { reopened.remove(frame); reopened.remove(dataset); },
+      () => reopened.remove(review),
+    ]) {
+      change();
+      assert.equal(valid(), false);
+      reopened.rollback();
+      assert.equal(valid(), true, 'an interrupted change rolls back the receipt with the files');
+    }
+  } finally { reopened.close(); }
+});
+
 test('arbitrary binary writes and reads retain every original byte across block boundaries', () => {
   const { store, id } = fixture();
   try {

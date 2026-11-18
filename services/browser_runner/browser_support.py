@@ -182,6 +182,11 @@ def install_serial_runtime(*, frame_preparation_only=False):
     storage.require_space = lambda *_args, **_kwargs: None
     if frame_preparation_only:
         return
+    install_reduction_adapters()
+
+
+def install_reduction_adapters():
+    """Configure EXOTIC's serial photometry and alignment in the fitting interpreter."""
     import sys
     from types import ModuleType
     # Keep geometry reuse when native process pools are unavailable. The
@@ -300,7 +305,7 @@ def install_phoenix_transport():
     ldtk.client.FTP = PhoenixHTTPS
 
 
-def initialize(origin=None, *, frame_preparation_only=False, defer_spectra=False, progress=None):
+def initialize(origin=None, *, frame_preparation_only=False, defer_fit=False, progress=None):
     import sys
     if sys.platform == 'emscripten':
         from browser_storage import install_pyodide_files
@@ -310,18 +315,18 @@ def initialize(origin=None, *, frame_preparation_only=False, defer_spectra=False
     Path("/observations").mkdir(exist_ok=True)
     if origin:
         install_transport(origin)
-    install_serial_runtime(frame_preparation_only=frame_preparation_only)
+    install_serial_runtime(frame_preparation_only=frame_preparation_only or defer_fit)
     if not frame_preparation_only:
-        if not defer_spectra:
+        if not defer_fit:
             if progress:
                 progress(1, "Loading spectral library")
             install_phoenix_transport()
         if progress:
-            progress(1 if defer_spectra else 2, "Loading timing tables")
+            progress(1 if defer_fit else 2, "Loading timing tables")
         from app.science_protocol import configure
         configure()
         if progress:
-            progress(2 if defer_spectra else 3, "Starting frame registration")
+            progress(2 if defer_fit else 3, "Starting frame registration")
     else:
         # This interpreter only calibrates pixels and screens backgrounds. It
         # never converts exposure times or sky coordinates, so parsing the full

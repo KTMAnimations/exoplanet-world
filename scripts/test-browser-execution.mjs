@@ -1358,13 +1358,14 @@ test('Local review skips stellar spectra and the first fit installs them before 
   const events = [];
   const context = { postMessage() {}, Blob, pythonMock: {
     FS: { mkdirTree() {} }, globals: { set() {} },
+    loadPackage(names, options) { assert.equal(options.checkIntegrity, true); events.push(...names); },
     runPython(source) { events.push(source.includes('install_phoenix_transport') ? 'spectra' : 'dispatch'); return '{}'; },
   } };
   vm.runInNewContext(readFileSync(new URL('../services/browser_runner/worker.js', import.meta.url), 'utf8') +
-    '\nboot = Promise.resolve(); python = pythonMock; globalThis.runCommand = execute;', context);
+    '\nboot = Promise.resolve(); python = pythonMock; needsPlotting = true; globalThis.runCommand = execute;', context);
   const jobId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
   for (const command of ['review', 'reduce', 'reduce']) await context.runCommand({ id: 1, command, jobId });
-  assert.deepEqual(events, ['dispatch', 'spectra', 'dispatch', 'dispatch']);
+  assert.deepEqual(events, ['dispatch', 'bokeh', 'spectra', 'dispatch', 'dispatch']);
 });
 
 function browserLoader({ fetch, cache, packages = [] } = {}) {
@@ -1421,13 +1422,13 @@ test('corrupt cached science bytes are replaced before interpreter initializatio
   assert.deepEqual(h.unpacked(), h.bytes);
 });
 
-test('extra monochrome workers load calibration libraries while Bayer and reduction workers keep the full environment', async () => {
+test('monochrome workers keep only calibration libraries and review defers EXOTIC plotting', async () => {
   const packages=['numpy','scipy','astropy','pydantic','pyyaml','requests','ssl','matplotlib','pandas','pillow','bokeh','scikit-image'];
   const monochrome=await browserLoader({packages}); await monochrome.initialize('https://example.test',true,false);
   assert.deepEqual(Array.from(monochrome.packages()),[...packages.slice(0,7),'python-dateutil']);
   for(const [preparation,color] of [[true,true],[false,false]]) {
     const h=await browserLoader({packages}); await h.initialize('https://example.test',preparation,color);
-    assert.deepEqual(Array.from(h.packages()),packages);
+    assert.deepEqual(Array.from(h.packages()),packages.filter(name=>name!=='bokeh'));
   }
 });
 

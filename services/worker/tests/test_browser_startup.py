@@ -27,9 +27,10 @@ class BrowserStartupTests(TestCase):
 
     def test_interactive_review_configures_timing_without_importing_the_fitting_library(self):
         events = []
-        with patch.dict(os.environ), patch.object(Path, "mkdir"), patch.object(support, "install_serial_runtime"), \
+        with patch.dict(os.environ), patch.object(Path, "mkdir"), patch.object(support, "install_serial_runtime") as serial, \
              patch.object(support, "install_phoenix_transport") as phoenix, \
              patch("app.science_protocol.configure", side_effect=lambda: events.append("timing")):
-            support.initialize(defer_spectra=True, progress=lambda count, _: events.append(count))
+            support.initialize(defer_fit=True, progress=lambda count, _: events.append(count))
+        serial.assert_called_once_with(frame_preparation_only=True)
         phoenix.assert_not_called()
         self.assertEqual(events, [1, "timing", 2])

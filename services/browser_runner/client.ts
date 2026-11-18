@@ -806,10 +806,11 @@ export class BrowserWorkspace {
           const directory = this.directories.get(job.id);
           const directoryFiles = directory ? await Promise.all(directory.files.map(readLocalSource)) : undefined;
           signal?.throwIfAborted();
-          await this.rpc("mount", job, { file: this.files.get(job.id), storageKey: job.storageKey,
+          const mounted = await this.rpc<true | { inspected: true }>("mount", job, { file: this.files.get(job.id), storageKey: job.storageKey,
             directory: directory?.descriptor, directoryFiles,
             expectedSha256: job.checksumSha256,
             report: job.sourceName.toLowerCase().endsWith(".txt"), snapshot: this.snapshots.get(job.id) });
+          if (typeof mounted === "object" && mounted?.inspected === true) this.inspected = job.id;
         }
         signal?.throwIfAborted();
         this.mounted = job.id;

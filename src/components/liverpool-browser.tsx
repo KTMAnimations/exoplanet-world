@@ -23,6 +23,7 @@ export function LiverpoolBrowser({ onImported, active = true }: { onImported: (j
   const [submissionError, setSubmissionError] = useState("");
   const [confirmation, setConfirmation] = useState<LiverpoolRun | null>(null);
   const controller = useRef<AbortController | null>(null);
+  const nextRefresh = useRef(0);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
     if (!active || mode !== "recent" || busy) return;
@@ -39,7 +40,7 @@ export function LiverpoolBrowser({ onImported, active = true }: { onImported: (j
           return { ...result, runs: result.runs.map(run => ({ ...run, submissions: verified.get(run.id) ?? run.submissions })) };
         });
         setError(""); setCheckingSubmissions(Boolean(result.historyPending)); setSubmissionError("");
-        if (!result.historyPending) return;
+        if (!result.historyPending) { nextRefresh.current = Date.now() + 30_000; return; }
         try {
           const check = await fetch("/api/liverpool?checks=1", { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(50_000)]) });
           const checked = await readApiResponse<{ runs: Pick<LiverpoolRun, "id" | "history" | "submissions">[]; submissionCheckError?: string | null }>(check, "Could not check AAVSO submissions.");
@@ -47,6 +48,7 @@ export function LiverpoolBrowser({ onImported, active = true }: { onImported: (j
             const statuses = new Map(checked.runs.map(run => [run.id, run]));
             setListing(previous => previous && { ...previous, runs: previous.runs.map(run => ({ ...run, ...statuses.get(run.id) })) });
             setSubmissionError(checked.submissionCheckError ?? "");
+            if (!checked.submissionCheckError) nextRefresh.current = Date.now() + 30_000;
           }
         } catch (error) {
           if (!abort.signal.aborted) setSubmissionError(apiErrorMessage(error, "Could not check AAVSO submissions."));
@@ -59,11 +61,14 @@ export function LiverpoolBrowser({ onImported, active = true }: { onImported: (j
         if (!abort.signal.aborted) timer = setTimeout(() => void refresh(), 30_000);
       }
     }
-    void refresh();
+    const remaining = nextRefresh.current - Date.now();
+    if (remaining > 0) timer = setTimeout(() => void refresh(), remaining);
+    else void refresh();
     return () => { abort.abort(); clearTimeout(timer); };
   }, [mode, busy, active]);
   function changeMode() {
     controller.current?.abort();
+    nextRefresh.current = 0;
     setMode(previous => previous === "recent" ? "manual" : "recent");
     setListing(null); setError(""); setConfirmation(null); setLimit(50); setSubmissionError(""); setCheckingSubmissions(false);
   }

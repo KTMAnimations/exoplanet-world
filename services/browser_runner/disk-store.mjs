@@ -34,8 +34,36 @@ export class DiskStore {
       ) WITHOUT ROWID;
       INSERT OR IGNORE INTO entries(id,parent,name,mode,size,timestamp)
         VALUES(1,NULL,'/',16895,0,0);
+      CREATE TABLE IF NOT EXISTS inspected_zip (identity TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS inspected_files (id INTEGER PRIMARY KEY);
+      CREATE TRIGGER IF NOT EXISTS inspection_insert AFTER INSERT ON entries
+        WHEN EXISTS(SELECT 1 FROM inspected_zip) AND NEW.parent IN inspected_files
+        BEGIN DELETE FROM inspected_zip; END;
+      CREATE TRIGGER IF NOT EXISTS inspection_update AFTER UPDATE ON entries
+        WHEN EXISTS(SELECT 1 FROM inspected_zip) AND (OLD.id IN inspected_files OR NEW.parent IN inspected_files)
+        BEGIN DELETE FROM inspected_zip; END;
+      CREATE TRIGGER IF NOT EXISTS inspection_delete AFTER DELETE ON entries
+        WHEN EXISTS(SELECT 1 FROM inspected_zip) AND OLD.id IN inspected_files
+        BEGIN DELETE FROM inspected_zip; END;
       PRAGMA user_version=${DISK_SCHEMA_VERSION};
     `);
+  }
+
+  // The receipt commits in the same transaction as the extracted dataset and
+  // its review. Every write, including a same-size rewrite, updates its entry.
+  rememberInspection(identity) {
+    this.begin();
+    this.db.exec("DELETE FROM inspected_zip; DELETE FROM inspected_files;");
+    this.db.exec(`WITH RECURSIVE members(id) AS (
+      SELECT id FROM entries WHERE parent=1 AND name IN ('dataset','observation-review.json')
+      UNION ALL SELECT e.id FROM entries e JOIN members m ON e.parent=m.id
+    ) INSERT INTO inspected_files SELECT id FROM members`);
+    this.db.exec({sql: `INSERT INTO inspected_zip SELECT ? WHERE
+      (SELECT count(*) FROM entries WHERE parent=1 AND name IN ('dataset','observation-review.json'))=2`, bind:[identity]});
+  }
+
+  hasInspection(identity) {
+    return this.db.selectValue("SELECT 1 FROM inspected_zip WHERE identity=?", [identity]) === 1;
   }
 
   begin() {

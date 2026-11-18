@@ -9,14 +9,14 @@ import { FinderChartServiceError, finderChartBackupUrl, finderChartOpenUrl, find
 import { apiErrorMessage } from "@/lib/api-response";
 import styles from "./finder-chart.module.css";
 
-export function FinderChart({ jobId, planetName }: { jobId: string; planetName: string }) {
+export function FinderChart({ jobId, planetName, active = true }: { jobId: string; planetName: string; active?: boolean }) {
   const host = catalogHost(planetName);
   return <aside data-review-ui className={styles.panel} aria-label="Finder chart">
-    <ChartContent key={`${jobId}:${planetName.trim()}`} jobId={jobId} host={host} planetName={planetName.trim()} />
+    <ChartContent key={`${jobId}:${planetName.trim()}`} jobId={jobId} host={host} planetName={planetName.trim()} active={active} />
   </aside>;
 }
 
-function ChartContent({ jobId, host, planetName }: { jobId: string; host: string | null; planetName: string }) {
+function ChartContent({ jobId, host, planetName, active }: { jobId: string; host: string | null; planetName: string; active: boolean }) {
   const browser = useContext(ExecutionContext) === "browser";
   const [chart, setChart] = useState<Chart | null>(null);
   const [error, setError] = useState("");
@@ -28,7 +28,7 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
   const [imageVersion, setImageVersion] = useState("");
 
   useEffect(() => {
-    if (!host) return;
+    if (!active || !host || chart) return;
     const abort = new AbortController();
     let failures = 0;
     let timer: ReturnType<typeof setTimeout>;
@@ -59,15 +59,15 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
     };
     timer = setTimeout(load, 400);
     return () => { abort.abort(); clearTimeout(timer); };
-  }, [jobId, host, planetName, attempt]);
+  }, [active, jobId, host, planetName, attempt, chart]);
 
   useEffect(() => {
-    if (!imageFailures) return;
+    if (!active || !imageFailures) return;
     // A survey or catalog outage can fail the drawn image even after its
     // metadata succeeds. Avoid reusing that failed response from the cache.
     const timer = setTimeout(() => setImageVersion(`${Date.now()}-${imageFailures}`), imageFailures * 1000);
     return () => clearTimeout(timer);
-  }, [imageFailures]);
+  }, [active, imageFailures]);
 
   const retry = () => { setChart(null); setLoadedImage(""); setError(""); setAtlasUrl(""); setMastUrl(""); setImageFailures(0); setImageVersion(""); setAttempt((value) => value + 1); };
   const url = host ? browser ? finderChartPageUrl(host) : finderChartOpenUrl(jobId, planetName) : "https://apps.aavso.org/vsp/";

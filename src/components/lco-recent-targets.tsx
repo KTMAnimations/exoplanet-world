@@ -32,6 +32,7 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
   const generation = useRef(0);
   const refreshedAttempt = useRef(0);
   const loaded = useRef(false);
+  const lastListing = useRef({ query: "", nextRefresh: 0 });
   const frameThreshold = Math.max(5, Math.ceil(Number(minimumFrames) || 5));
   const requestQuery = new URLSearchParams({ limit: String(count), view, status, search: filter,
     sort: view === "hosts" && sort === "coverage" ? "newest" : sort, minimum_frames: String(frameThreshold) }).toString();
@@ -49,7 +50,9 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
         setListing(payload);
         setHistoryFailure(null);  // a failed history check is tried again with each new index
         setError("");
-        timer = setTimeout(() => void load(false, true), payload.refreshing ? 5000 : 300000);
+        const interval = payload.refreshing ? 5000 : 300000;
+        lastListing.current = { query: requestQuery, nextRefresh: Date.now() + interval };
+        timer = setTimeout(() => void load(false, true), interval);
       } catch (error) {
         if (!controller.signal.aborted) {
           setError(apiErrorMessage(error, "Could not load LCO hosts"));
@@ -62,9 +65,13 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
     const start = () => {
       const force = attempt > refreshedAttempt.current;
       refreshedAttempt.current = attempt;
-      setLoading(true); void load(force);
+      setLoading(true); void load(force, lastListing.current.query === requestQuery);
     };
-    if (filter) timer = setTimeout(start, 180); else start();
+    const remaining = lastListing.current.nextRefresh - Date.now();
+    if (lastListing.current.query === requestQuery && remaining > 0 && attempt === refreshedAttempt.current) {
+      setLoading(false);
+      timer = setTimeout(() => void load(false, true), remaining);
+    } else if (filter) timer = setTimeout(start, 180); else start();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [attempt, requestQuery, active, filter]);
   const targets = useMemo(() => {
