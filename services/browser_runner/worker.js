@@ -10,6 +10,7 @@ let diskRoot;
 let chain = Promise.resolve();
 let preparationInput = null;
 let preparationOnly = false;
+let spectraReady = false;
 const send = value => globalThis.postMessage(value);
 const sourceError = error => `The browser could not read the saved observation file (${error.name}: ${error.message}). Restore the observation to retry, or reconnect the original file below. Your saved review choices are preserved.`;
 
@@ -64,7 +65,7 @@ function protectSourceReads() {
 }
 
 async function initialize(origin, framePreparationOnly = false, colorFrames = false) {
-  const totalSteps = framePreparationOnly ? 6 : 9;
+  const totalSteps = framePreparationOnly ? 6 : 8;
   const step = (completed, detail) => send({event:"progress",message:`Preparing Local · ${completed} of ${totalSteps} steps · ${detail}`});
   step(0, "Reading runtime settings");
   const manifestURL = globalThis.browserRuntimeManifestURL ?? "/browser/runtime.json";
@@ -135,7 +136,7 @@ async function initialize(origin, framePreparationOnly = false, colorFrames = fa
 import sys, json
 sys.path.insert(0, '/science')
 from browser_support import initialize
-initialize(_origin, frame_preparation_only=bool(_preparation_only), progress=_startup_progress)
+initialize(_origin, frame_preparation_only=bool(_preparation_only), defer_spectra=True, progress=_startup_progress)
 import engine
 engine.emit_callback = _emit
 engine.runtime_sha256 = _runtime_digest
@@ -305,6 +306,11 @@ async function execute(message) {
     return globalThis.postMessage({ id, result: data }, [data.buffer]);
   }
   // Binary inputs travel as transferable arrays/Blobs, never JSON byte lists.
+  if (command === "reduce" && !spectraReady) {
+    send({ event: "progress", message: "Loading the EXOTIC spectral library" });
+    python.runPython("from browser_support import install_phoenix_transport\ninstall_phoenix_transport()");
+    spectraReady = true;
+  }
   const request = {...message};
   if (command.startsWith('preparation-')) for (const key of ['source','files','calibrations','review']) delete request[key];
   python.globals.set("_request_json", JSON.stringify(request));

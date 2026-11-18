@@ -1354,6 +1354,19 @@ test('closing a workspace cancels its transfers and cannot resurrect a scientifi
   assert.equal(h.workspace.files.get(h.job.id), h.file);
 });
 
+test('Local review skips stellar spectra and the first fit installs them before execution', async () => {
+  const events = [];
+  const context = { postMessage() {}, Blob, pythonMock: {
+    FS: { mkdirTree() {} }, globals: { set() {} },
+    runPython(source) { events.push(source.includes('install_phoenix_transport') ? 'spectra' : 'dispatch'); return '{}'; },
+  } };
+  vm.runInNewContext(readFileSync(new URL('../services/browser_runner/worker.js', import.meta.url), 'utf8') +
+    '\nboot = Promise.resolve(); python = pythonMock; globalThis.runCommand = execute;', context);
+  const jobId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  for (const command of ['review', 'reduce', 'reduce']) await context.runCommand({ id: 1, command, jobId });
+  assert.deepEqual(events, ['dispatch', 'spectra', 'dispatch', 'dispatch']);
+});
+
 function browserLoader({ fetch, cache, packages = [] } = {}) {
   const bytes = new Uint8Array([1, 9, 3]);
   return crypto.subtle.digest('SHA-256', bytes).then(hash => {
@@ -1368,7 +1381,7 @@ function browserLoader({ fetch, cache, packages = [] } = {}) {
         loadedPackages:installed, loadPackage: async (names, options) => { loadedPackages = names; for (const name of names) { installed[name]='test'; options.messageCallback(); } },
         unpackArchive: data => { unpacked = data; }, globals: { set: (key,value) => globals.set(key,value) }, runPython: code => {
           scripts.push(code);
-          if (!globals.get('_preparation_only')) for (const [count,detail] of [[1,'Loading spectral library'],[2,'Loading timing tables'],[3,'Starting frame registration']]) globals.get('_startup_progress')(count,detail);
+          if (!globals.get('_preparation_only')) for (const [count,detail] of [[1,'Loading timing tables'],[2,'Starting frame registration']]) globals.get('_startup_progress')(count,detail);
         } }),
     };
     vm.createContext(context);
@@ -1381,7 +1394,7 @@ test('Local startup reports completed steps, real loaded packages and decoded ar
   const h = await browserLoader({packages:['numpy','astropy']});
   await h.initialize('https://example.test');
   const messages=h.events.filter(event=>event.event==='progress').map(event=>event.message);
-  assert.deepEqual(messages.filter(message=>message.startsWith('Preparing Local')).map(message=>Number(message.match(/· (\d+)/)[1])),[0,1,2,3,4,5,6,7,8,9]);
+  assert.deepEqual(messages.filter(message=>message.startsWith('Preparing Local')).map(message=>Number(message.match(/· (\d+)/)[1])),[0,1,2,3,4,5,6,7,8]);
   assert.deepEqual(messages.filter(message=>message.startsWith('Loading scientific libraries')), [
     'Loading scientific libraries · 0 of 2 packages','Loading scientific libraries · 1 of 2 packages','Loading scientific libraries · 2 of 2 packages']);
   assert.ok(messages.includes('Downloading analysis files · 0 of 3 bytes'));

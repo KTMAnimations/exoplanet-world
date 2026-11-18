@@ -300,7 +300,7 @@ def install_phoenix_transport():
     ldtk.client.FTP = PhoenixHTTPS
 
 
-def initialize(origin=None, *, frame_preparation_only=False, progress=None):
+def initialize(origin=None, *, frame_preparation_only=False, defer_spectra=False, progress=None):
     import sys
     if sys.platform == 'emscripten':
         from browser_storage import install_pyodide_files
@@ -312,15 +312,16 @@ def initialize(origin=None, *, frame_preparation_only=False, progress=None):
         install_transport(origin)
     install_serial_runtime(frame_preparation_only=frame_preparation_only)
     if not frame_preparation_only:
+        if not defer_spectra:
+            if progress:
+                progress(1, "Loading spectral library")
+            install_phoenix_transport()
         if progress:
-            progress(1, "Loading spectral library")
-        install_phoenix_transport()
-        if progress:
-            progress(2, "Loading timing tables")
+            progress(1 if defer_spectra else 2, "Loading timing tables")
         from app.science_protocol import configure
         configure()
         if progress:
-            progress(3, "Starting frame registration")
+            progress(2 if defer_spectra else 3, "Starting frame registration")
     else:
         # This interpreter only calibrates pixels and screens backgrounds. It
         # never converts exposure times or sky coordinates, so parsing the full
