@@ -218,6 +218,9 @@ else original(event);};""", content_type="text/javascript")
                 return self.reply({"error": "Oversized test request"}, 413)
             data = self.rfile.read(length)
             url = urllib.parse.urlparse(self.path)
+            if url.path == "/api/planet-transit-window":
+                # Public ephemeris lookup is allowed during Local frame review.
+                return self.reply({"planet": None, "candidates": [], "reason": "No published timing in this fixture."})
             if url.path.startswith("/api/browser/jobs/") and url.path.endswith("/solve"):
                 context = json.loads(urllib.parse.parse_qs(url.query)["context"][0])
                 from app.browser_plate_solve import _image
