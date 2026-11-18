@@ -43,7 +43,7 @@ export async function cleanSubmittedInputs(job: JobRow) {
 
 export { receiptUrl };
 
-export async function reconcileAavsoSubmission(job: JobRow, ownerId: string, progress?: SubmissionServiceProgress | null, observerCode?: string | null) {
+export async function reconcileAavsoSubmission(job: JobRow, ownerId: string, progress?: SubmissionServiceProgress | null | "unavailable", observerCode?: string | null) {
   const previous = job.submission;
   await cleanSubmittedInputs(job);
   if (previous?.state === "submitted" && observerCode) {
@@ -60,9 +60,14 @@ export async function reconcileAavsoSubmission(job: JobRow, ownerId: string, pro
     return saved.rows[0] ?? (await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [job.id, ownerId])).rows[0] ?? job;
   }
   if (previous?.state !== "submitting") return job;
-  const current = progress === undefined ? await submissionProgress(job.id).catch(() => null) : progress;
+  const status = progress === undefined ? await submissionProgress(job.id).catch(() => "unavailable" as const) : progress;
+  const current = status === "unavailable" ? null : status;
   const result = current?.attempt_id === previous.attemptId ? current?.result : null;
-  if (!result && !submissionAttemptExpired(previous)) return job;
+  // A service restart can lose its active task. Allow admission time after
+  // the database claim, and distinguish an explicit absence from an outage.
+  const missingAttempt = status !== "unavailable" && previous.attemptId && current?.attempt_id !== previous.attemptId
+    && Date.now() - Date.parse(previous.attemptedAt) >= 90_000;
+  if (!result && !missingAttempt && !submissionAttemptExpired(previous)) return job;
   const receipt = receiptUrl(result?.receipt_url);
   const succeeded = result?.status === "submitted" && Boolean(receipt);
   const state = succeeded ? "submitted" : previous.checking ? unconfirmedState(previous)

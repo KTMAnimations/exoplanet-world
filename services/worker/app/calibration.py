@@ -199,8 +199,8 @@ class CalibrationSession:
         with file.open("rb") as handle:
             return self.verified_inputs.digest(handle)
 
-    def prepare(self, reference):
-        return prepare_frame(self.dataset, reference, session=self)
+    def prepare(self, reference, *, decoded=None):
+        return prepare_frame(self.dataset, reference, session=self, decoded=decoded)
 
     def calibrate(self, reference: dict):
         inventory = calibration_inventory(self.dataset, reference, session=self)
@@ -390,7 +390,7 @@ def calibration_header(header, report):
     return result
 
 
-def prepare_frame(dataset: Path, reference: dict, *, session=None) -> tuple[Path, dict]:
+def prepare_frame(dataset: Path, reference: dict, *, session=None, decoded=None) -> tuple[Path, dict]:
     """Cache the exact shared calibration, keeping original FITS files untouched.
 
     Missing calibration is an explicit no-op. Actual calibration errors propagate
@@ -414,11 +414,13 @@ def prepare_frame(dataset: Path, reference: dict, *, session=None) -> tuple[Path
             if saved.get("on_demand") or saved.get("unchanged_pixels") or image.exists():
                 return source if saved.get("on_demand") or saved.get("unchanged_pixels") else image, {**saved, "frame_review_revision": reference["revision"]}
         if inventory.get("lco_banzai_version"):
-            # Cache only the provenance and BPM count; decode science pixels
-            # only when a consumer actually needs that frame.
+            # Review can consume masked pixels immediately. Metadata-only callers
+            # still avoid decoding the science extension.
             from .lco_pixels import banzai_pixels
             with fits.open(source, memmap=False) as hdus:
-                calibrated, header, steps, masked = banzai_pixels(hdus, metadata_only=True)
+                calibrated, header, steps, masked = banzai_pixels(hdus, metadata_only=decoded is None)
+            if decoded is not None:
+                decoded.append((calibrated, header))
             inventory.update(applied=[], existing_calibration=True, existing_steps=steps, full_calibration=False,
                              masked_bad_pixels=masked, resampled=False, smoothed=False, on_demand=True)
             inventory["warnings"] = ["LCO BANZAI calibration preserved; no bias, dark or flat correction was repeated."]

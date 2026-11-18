@@ -181,7 +181,7 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
     "@/lib/aavso-session": { aavsoSession: async () => "session" },
     "@/lib/jobs": { serializeJob: value => value, submissionAttemptExpired: value => value.expired,
       unconfirmedState: submissionRules.unconfirmedState, NO_MATCHING_RECORD: submissionRules.NO_MATCHING_RECORD },
-    "@/lib/submission": { submissionProgress: async () => progress, cancelAavsoSubmission: async (...args) => { cancellations.push(args); if (cancelError) throw cancelError; return progress; }, submitAavso: async input => { sentInput = input; sent++; if (result instanceof Error) throw result; return result; } },
+    "@/lib/submission": { submissionProgress: async () => { if (progress instanceof Error) throw progress; return progress; }, cancelAavsoSubmission: async (...args) => { cancellations.push(args); if (cancelError) throw cancelError; return progress; }, submitAavso: async input => { sentInput = input; sent++; if (result instanceof Error) throw result; return result; } },
     "@/lib/submitted-storage": { removeSubmittedArchive: async () => {} },
     "@/lib/worker": { releaseSubmittedInputs: async () => {}, workerAction: async (...args) => { prepared.push(args); if (preparationError) throw preparationError; return { instrument: "lco" }; } },
     "@/lib/db": { query: async (sql, values) => {
@@ -332,11 +332,32 @@ test("failed setup remains retryable and final updates are bound to their attemp
   const update = r.calls.find(c => c.sql.includes("submission->>'attemptId' = $4"));
   assert.equal(update.values[3], "attempt-123");
 });
-test("transport failure after dispatch becomes uncertain and cannot overwrite another attempt", async () => {
+test("a lost start acknowledgement follows the same attempt to its receipt", async () => {
   const r = route({ result: Error("Connection ended") });
-  assert.equal((await r.post(true)).status, 502); assert.equal(r.job.submission.state, "uncertain");
-  const update = r.calls.find(c => c.sql.includes("submission->>'attemptId' = $4"));
-  assert.equal(update.values[3], "attempt-123");
+  assert.equal((await r.post(true)).status, 202);
+  assert.equal(r.job.submission.state, "submitting");
+  assert.equal(r.job.submission.attemptId, "attempt-123");
+  r.progress({ percent: 100, active: false, attempt_id: "attempt-123", result: {
+    status: "submitted", message: "Exact match", receipt_url: "https://apps.aavso.org/exosite/g/18650" } });
+  assert.equal((await r.get()).body.job.submission.state, "submitted");
+  assert.equal(r.sent(), 1);
+});
+
+test("a missing service task recovers after admission time, while an outage preserves a live claim until expiry", async () => {
+  const r = route({ result: null });
+  await r.post(true);
+  assert.equal((await r.get()).body.job.submission.state, "submitting");
+  r.job.submission.attemptedAt = new Date(Date.now() - 95_000).toISOString();
+  r.progress(new Error("Service unreachable"));
+  const unavailable = (await r.get()).body;
+  assert.equal(unavailable.progressUnavailable, true);
+  assert.equal(unavailable.job.submission.state, "submitting");
+  r.progress(null);
+  assert.equal((await r.get()).body.job.submission.state, "uncertain");
+  const expired = route({ submission: { state: "submitting", expired: true, attemptId: "old" } });
+  expired.progress(new Error("Service unreachable"));
+  assert.equal((await expired.get()).body.job.submission.state, "uncertain");
+  assert.equal(r.sent(), 1);
 });
 test("failure recording an attempt releases its claim without implying an upload", async () => {
   const r = route({ insertFails: true });
@@ -817,10 +838,13 @@ test('an unreadable submit response reconciles the saved outcome without claimin
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests.filter(request => request.method === 'POST').length, 1);
     assert.ok(requests.some(request => request.url === '/api/jobs/job'));
-    assert.equal(d.states.submissionBusy, false);
+    assert.equal(d.states.submissionBusy, savedState === 'submitting');
     assert.doesNotMatch(d.states.toast + d.states.submissionError, /did not accept|rejected|Unexpected token/);
     if (savedState === 'submitted') assert.match(d.states.toast, /accepted/);
-    else if (savedState === 'submitting') assert.match(d.states.toast, /still in progress/);
+    else if (savedState === 'submitting') {
+      assert.equal(d.states.submissionOpen, job.id);
+      assert.equal(d.states.reloadCheckJobId, job.id);
+    }
     else assert.match(d.states.toast + d.states.submissionError, /Check AAVSO before retrying/);
   }
 });

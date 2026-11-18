@@ -14,7 +14,7 @@ from app.calibration import CalibrationSession
 from app.frame_preparation import FramePreparation, VERSION
 from app.reference_context import review_revision
 from app.sequence_screening import VERSION as SCREENING_VERSION, screen_sequence
-from app.image_preview_cache import MAX_BYTES, preview_cache_path, save_preview
+from app.image_preview_cache import MAX_BYTES, preview_cache_path, read_preview, save_preview
 from app.science_protocol import calibration_runtime
 
 contexts = {}
@@ -38,6 +38,8 @@ def cached_preview(root, index, revision):
             data = source.read(MAX_BYTES + 1)
         if len(data) <= MAX_BYTES:
             saved = json.loads(data)
+            if isinstance(saved, str) and re.fullmatch(r"[0-9a-f]{64}\.json\.gz", saved):
+                saved = read_preview(root / "preview-calibration" / "display" / saved)
             if (isinstance(saved, dict) and saved.get("index") == index
                     and saved.get("frame_review_revision") == revision
                     and all(key in saved for key in ("file", "width", "height", "pixels", "calibration", "histogram", "auto_limits"))):
@@ -102,7 +104,8 @@ class Preparation:
 
     def measure(self, index):
         frame = self.review["frames"][index]
-        info, measurement = FramePreparation.measure(frame, self.session, self.revision, warm_previews=True)
+        overview = {}
+        info, measurement = FramePreparation.measure(frame, self.session, self.revision, overview=overview)
         result = {"index": index, "token": self.token, "revision": self.revision,
                   "info": info, "measurement": measurement, "artifacts": []}
         if not frame.get("error") and not info.get("calibration_error"):
@@ -111,16 +114,9 @@ class Preparation:
             result["artifacts"] = [path.relative_to(self.root).as_posix()
                                    for name in ("reference.fits", "report.json")
                                    if (path := directory / name).is_file()]
-            try:
-                from .preview import calibrated_selection_preview
-                reference = {"reference_file": frame["path"], "revision": self.revision,
-                             "files": [frame["path"] for frame in self.review["frames"]]}
-                result["preview"] = {**calibrated_selection_preview(self.dataset, reference, prepared=report,
-                                                                   max_size=512, lossless_full=True),
-                                     "preview_view": info["view"]}
-            except (OSError, ValueError, TypeError):
-                # A failed disposable preview can be retried by the viewer.
-                pass
+            if overview:
+                result["preview"] = {**overview, "file": frame["path"], "index": index, "frame_review_revision": self.revision,
+                                     "calibration": report, "preview_view": info["view"]}
         return result
 
     def validate_result(self, request):
@@ -154,8 +150,16 @@ class Preparation:
         if request.get("preview"):
             path = preview_path(self.root, request["index"], self.revision)
             try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                save_preview(path, request["preview"])
+                report = request["info"]["calibration"]
+                cache = self.root / "preview-calibration"
+                pixels_file = (self.dataset / frame["path"] if report.get("on_demand") or report.get("unchanged_pixels")
+                               else cache / report["cache_key"] / "reference.fits")
+                display = preview_cache_path(cache, pixels_file, True, 512)
+                # Playback and full-detail metadata share one compressed overview.
+                save_preview(display, request["preview"])
+                if display.is_file():
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    save_preview(path, display.name)
             except OSError:
                 pass  # Checks remain valid when the disposable display cache is full.
         payload = self.payload

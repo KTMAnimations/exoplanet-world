@@ -131,12 +131,12 @@ class BrowserSessions:
                 viewport=VIEWPORT,
                 user_agent=f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{self.browser.version} Safari/537.36",
             )
-            await restrict_browser_network(context)
-            page = await context.new_page()
-            page.set_default_timeout(20_000)
-            token = token or secrets.token_urlsafe(48)
-            session = ConnectedBrowser(token, owner_id, context, page, expected_code)
             try:
+                await restrict_browser_network(context)
+                page = await context.new_page()
+                page.set_default_timeout(20_000)
+                token = token or secrets.token_urlsafe(48)
+                session = ConnectedBrowser(token, owner_id, context, page, expected_code)
                 if navigate:
                     await page.goto("https://apps.aavso.org/v2/accounts/settings/", wait_until="domcontentloaded", timeout=30_000)
             except BaseException:

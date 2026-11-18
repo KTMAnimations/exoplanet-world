@@ -34,7 +34,7 @@ def read_preview(path: Path):
     return None
 
 
-def save_preview(path: Path, payload: dict):
+def save_preview(path: Path, payload: dict | str):
     """Cache failure or low storage never prevents review or screening."""
     temporary = None
     try:

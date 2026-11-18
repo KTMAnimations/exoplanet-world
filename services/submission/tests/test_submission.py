@@ -364,6 +364,25 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
         return self.main.SubmissionCancel(owner_id=values.get('owner_id', self.req.owner_id),
             attempt_id=values.get('attempt_id', self.req.attempt_id))
 
+    async def test_stalled_browser_startup_is_acknowledged_once_and_can_be_cancelled(self):
+        opening = asyncio.Event()
+        async def stalled(*_args):
+            opening.set()
+            await asyncio.Event().wait()
+        with patch("app.main.submission_package", return_value=(Path("report"), [])) as package, \
+                patch("app.main.accepted_report", return_value=Path("report")), \
+                patch.object(self.main.browser_sessions, "restore", side_effect=stalled) as restore, \
+                patch("app.main.submit_form", new=AsyncMock()) as upload:
+            self.assertEqual(await asyncio.wait_for(self.main.start_submission(self.req, None), 1), {"accepted": True})
+            await asyncio.wait_for(opening.wait(), 1)
+            self.assertTrue(self.main.submission_progress.get(self.req.job_id).cancellable)
+            self.assertEqual(await self.main.start_submission(self.req, None), {"accepted": True})
+            cancelled = await asyncio.wait_for(self.main.cancel_submission(self.req.job_id, self.cancellation(), None), 1)
+            self.assertEqual(cancelled.result.status, SubmissionStatus.CANCELLED)
+            restore.assert_awaited_once()
+            package.assert_called_once()
+            upload.assert_not_awaited()
+
     async def test_cancel_queued_attempt_before_its_coroutine_starts(self):
         with patch('app.main.submission_package'), patch.object(self.main.browser_sessions, 'restore', new=AsyncMock()), patch('app.main.submit', new=AsyncMock()) as submit:
             await self.main.start_submission(self.req, None)

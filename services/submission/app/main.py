@@ -319,12 +319,8 @@ async def enqueue_submission(request: SubmissionRequest):
         return {"accepted": True}
     if key in submission_tasks and not submission_tasks[key].done():
         raise HTTPException(status_code=409, detail="This observation is already being checked or submitted.")
-    # Validate paths, observer ownership and the browser before dispatching work.
-    try:
-        submission_package(request, Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))))
-        await browser_sessions.restore(request.browser_session, request.owner_id)
-    except SubmissionError as exc:
-        return JSONResponse(SubmissionResponse(status=exc.status, message=exc.public_message).model_dump(mode="json"))
+    # Record the attempt before browser startup. submit() validates the package
+    # and owned session inside the cancellable task before any AAVSO operation.
     submission_progress.set(request.job_id, 1, "Checking AAVSO" if request.verify_only else "Starting submission", attempt_id=request.attempt_id, cancellable=True)
     async def run():
         try:
@@ -405,7 +401,9 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
             work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work")))
             report, images = submission_package(request, work_root)
             report = accepted_report(report, request)
-            session, _ = await browser_sessions.restore(request.browser_session, request.owner_id)
+            progress(3, "Opening your AAVSO session")
+            async with asyncio.timeout(30):
+                session, _ = await browser_sessions.restore(request.browser_session, request.owner_id)
             async with session.lock:
                 def verification_changed(active):
                     submission_progress.set(request.job_id, current_percent, "Complete AAVSO verification below" if active else "Continuing AAVSO", interaction_required=active, attempt_id=request.attempt_id, cancellable=not upload_started)

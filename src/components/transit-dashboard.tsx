@@ -434,16 +434,20 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     if (!pendingSubmissionId) return;
     let cancelled = false;
     let polling = false;
+    const interrupted = "Submission status is temporarily unavailable. Checking again automatically.";
+    const showInterrupted = () => { if (!cancelled) setSubmissionError(interrupted); };
     const poll = async () => {
       if (polling) return;
       polling = true;
       const run = submissionRun.current;
       try {
         const response = await fetch(`/api/jobs/${pendingSubmissionId}/submit`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
-        if (!response.ok) return;
-        const payload = (await response.json()) as { job?: JobRecord; progress?: SubmissionProgress; reconnect?: boolean };
+        if (!response.ok) { if (run === submissionRun.current) showInterrupted(); return; }
+        const payload = (await response.json()) as { job?: JobRecord; progress?: SubmissionProgress; reconnect?: boolean; progressUnavailable?: boolean };
         if (cancelled || run !== submissionRun.current || !payload.job) return;
         const job = payload.job;
+        if (payload.progressUnavailable && job.submission?.state === "submitting") showInterrupted();
+        else setSubmissionError(current => current === interrupted ? "" : current);
         if (payload.progress) setSubmissionProgress(payload.progress);
         setSubmissionChecking(Boolean(job.submission?.checking));
         setSubmissionBusy(job.submission?.state === "submitting");
@@ -460,7 +464,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         }
         setJobs(current => current.map(item => item.id === job.id ? job : item));
       } catch {
-        // Keep monitoring the durable attempt if the connection is interrupted.
+        if (run === submissionRun.current) showInterrupted();
       } finally {
         polling = false;
       }
@@ -485,7 +489,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       setSubmissionChecking(true);
       try {
         const response = await fetch(`/api/jobs/${job.id}/submit`, {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ check: true }),
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ check: true }), signal: AbortSignal.timeout(120_000),
         });
         const payload = await readApiPayload<{ job?: JobRecord; error?: string; reconnect?: boolean }>(response, "Could not recheck AAVSO");
         if (restoredAccount.current !== ownerId) return;
@@ -911,9 +915,13 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     const showSavedOutcome = (job: JobRecord | null) => {
       const state = job?.submission?.state;
       if (state !== "submitted" && state !== "uncertain" && state !== "submitting" && state !== "failed") return false;
+      if (state === "submitting" && job) {
+        background = true;
+        setReloadCheckJobId(job.id);
+        return true;
+      }
       setSubmissionOpen(null);
-      setToast(state === "failed" ? "" : state === "submitted" ? "AAVSO accepted the submission." : state === "submitting"
-        ? "Submission is still in progress."
+      setToast(state === "failed" ? "" : state === "submitted" ? "AAVSO accepted the submission."
         : "Submission outcome unconfirmed. Check AAVSO before retrying.");
       return true;
     };
@@ -926,7 +934,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     setSubmissionProgress({ percent: 1, message: checking ? "Checking AAVSO for this EXOTIC report" : "Starting submission", active: true });
     try {
       const response = await fetch(`/api/jobs/${jobId}/submit`, {
-        method: "POST",
+        method: "POST", signal: AbortSignal.timeout(120_000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           consent: !checking,
@@ -940,7 +948,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       const updated = payload.job ?? (!response.ok ? await refreshSubmission() : null);
       if (run !== submissionRun.current) return;
       if (showSavedOutcome(updated)) {
-        if (updated?.submission?.state === "submitted") await loadGallery();
+        if (updated?.submission?.state === "submitted") void loadGallery();
         if (payload.reconnect) setConnectOpen(true);
         return;
       }
@@ -963,7 +971,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       const updated = await refreshSubmission();
       if (run !== submissionRun.current) return;
       if (!showSavedOutcome(updated)) { setSubmissionOpen(null); setSubmissionError("Submission status unavailable. Check AAVSO before retrying."); setToast("Submission status unavailable. Check AAVSO before retrying."); }
-      else if (updated?.submission?.state === "submitted") await loadGallery();
+      else if (updated?.submission?.state === "submitted") void loadGallery();
     } finally {
       if (!background && run === submissionRun.current) setSubmissionBusy(false);
     }

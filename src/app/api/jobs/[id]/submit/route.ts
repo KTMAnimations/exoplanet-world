@@ -41,12 +41,14 @@ export async function GET(_request: Request, context: Context) {
     const existing = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     let job = existing.rows[0];
     if (!job) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
-    const progress = await submissionProgress(id);
-    job = await reconcileAavsoSubmission(job, user.id, progress, user.observerCode);
-    return NextResponse.json({ progress, job: serializeJob(job), reconnect: progress?.result?.status === "interaction_required" || progress?.result?.status === "invalid_credentials" }, { headers: { "Cache-Control": "no-store, private" } });
+    const status = await submissionProgress(id).catch(() => "unavailable" as const);
+    const progress = status !== "unavailable" && status?.attempt_id === job.submission?.attemptId ? status : null;
+    job = await reconcileAavsoSubmission(job, user.id, status, user.observerCode);
+    return NextResponse.json({ progress, job: serializeJob(job), progressUnavailable: status === "unavailable",
+      reconnect: progress?.result?.status === "interaction_required" || progress?.result?.status === "invalid_credentials" }, { headers: { "Cache-Control": "no-store, private" } });
   } catch (error) {
     if (error instanceof Response) return error;
-    return NextResponse.json({ progress: null }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ error: "Could not check the saved submission status." }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 }
 
@@ -195,7 +197,7 @@ export async function POST(request: Request, context: Context) {
       observatory,
       reportPath: report.path,
       imagePaths: images.map((image) => image.path),
-    });
+    }).catch(() => null); // A lost acknowledgement must still follow this exact attempt.
 
     if (result === null) return NextResponse.json({ job: serializeJob(claimed.rows[0]) }, { status: 202, headers: { "Cache-Control": "no-store, private" } });
 

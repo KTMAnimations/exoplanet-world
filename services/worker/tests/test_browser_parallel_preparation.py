@@ -3,6 +3,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from app.browser_frame_preparation import Preparation, cached_preview
 from app.reference_context import review_revision
@@ -65,6 +66,19 @@ class BrowserParallelPreparationTests(unittest.TestCase):
             self.assertEqual(preview, expected_preview)
         for path, data in originals.items():
             self.assertEqual(path.read_bytes(), data)
+
+    def test_preparation_writes_the_overview_once_and_full_detail_reuses_its_statistics(self):
+        from app import browser_frame_preparation, image_preview_cache, preview as pixel_preview
+        with patch.object(pixel_preview, "save_preview", wraps=image_preview_cache.save_preview) as generic, \
+                patch.object(browser_frame_preparation, "save_preview", wraps=image_preview_cache.save_preview) as commit:
+            self.context.commit(self.context.measure(0))
+            preview = cached_preview(self.owner, 0, self.revision)
+            self.assertEqual(sum(isinstance(call.args[1], dict) and "pixels" in call.args[1]
+                                 for mock in (generic, commit) for call in mock.call_args_list), 1)
+            with patch("app.preview._image_statistics", side_effect=AssertionError("repeated full image analysis")):
+                full = engine.frame(self.owner, {"index": 0, "revision": self.revision}, calibrated=True)
+            self.assertEqual(full["histogram"], preview["histogram"])
+            self.assertEqual(full["auto_limits"], preview["auto_limits"])
 
     def test_partial_checkpoint_resumes_without_repeating_completed_frames(self):
         self.context.commit(self.remote_frame(4))

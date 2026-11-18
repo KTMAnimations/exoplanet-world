@@ -182,33 +182,47 @@ class FramePreparation:
         future.result()
 
     @staticmethod
-    def measure(frame, session, revision, *, warm_previews=False):
+    def measure(frame, session, revision, *, overview=None):
         """One independent frame; sequence screening runs only after collection."""
         info = {"view": "uploaded", "warning": frame.get("warning"), "uploaded_warning": frame.get("warning")}
         if frame.get("error"):
             return {**info, "error": frame["error"]}, {"unavailable": frame["error"]}
         try:
-            file, report = session.prepare({"reference_file": frame["path"], "revision": revision})
+            reference = {"reference_file": frame["path"], "revision": revision}
+            decoded = []
+            file, report = session.prepare(reference, decoded=decoded) if overview is not None else session.prepare(reference)
             pixels = None
-            if report.get("on_demand") or (warm_previews and report.get("applied") and not report.get("unchanged_pixels")):
-                # Newly calibrated FITS already contain float64 pixels. Reuse
-                # the exact warning analysis for their display preview and
-                # background check, instead of rereading the image three times.
-                # Unchanged raw images retain frame_warning's original dtype.
-                pixels, header = read_image(file, calibrated=True)
+            if report.get("on_demand") or (overview is not None and report.get("applied")):
+                # The same masked or calibrated pixels supply the warning,
+                # playback image and background measurement.
+                pixels, header = decoded.pop() if decoded else read_image(file, calibrated=True)
                 from .color_camera import identification_pixels
+                from .preview import _pixel_preview, warm_lco_preview
                 display_pixels = identification_pixels(pixels, header)
                 analysis = ImageAnalysis(display_pixels)
                 statistics = image_statistics(display_pixels, analysis=analysis)
                 warning = statistics["warning"]
-                from .preview import warm_lco_preview
                 try:
-                    warm_lco_preview(file, session.dataset.parent / "preview-calibration", display_pixels, header, statistics, analysis=analysis)
+                    if overview is None:
+                        warm_lco_preview(file, session.dataset.parent / "preview-calibration", display_pixels, header, statistics, analysis=analysis)
+                    else:
+                        overview.update(_pixel_preview(display_pixels, header, max_size=512, statistics=statistics,
+                                                       analysis=analysis, lossless_full=True))
                 except (OSError, ValueError):
                     pass  # A disposable preview must not stop scientific checks.
                 del display_pixels, analysis
             else:
+                # Warnings for unchanged pixels use the original FITS dtype.
                 warning = frame_warning(file)
+                if overview is not None:
+                    from .color_camera import identification_pixels
+                    from .preview import _pixel_preview
+                    try:
+                        pixels, header = read_image(file, calibrated=True)
+                        overview.update(_pixel_preview(identification_pixels(pixels, header), header, max_size=512,
+                                                       lossless_full=True))
+                    except (OSError, ValueError, TypeError):
+                        pass
             info.update(view=preview_view(report), calibration=report, warning=warning)
             try:
                 measured = measure_background_pixels(pixels, header) if pixels is not None else measure_background(file)
