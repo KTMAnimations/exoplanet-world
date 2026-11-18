@@ -15,7 +15,7 @@ import { releaseSubmittedOriginals, stageBrowserUpload } from "../../services/br
 import { checkBrowserArchive } from "@/lib/browser-archive-limit";
 import { SupportLink } from "@/components/support-link";
 import dynamic from "next/dynamic";
-import { allowListingPreload, ListingPreloads, whenIdle } from "@/lib/listing-preloads";
+import { allowListingPreload, galleryPreviewURL, ListingPreloads, whenIdle } from "@/lib/listing-preloads";
 import { ListingPreloadsContext } from "./listing-preloads-context";
 import { PrivateWorkspace } from "@/components/private-workspace-access";
 
@@ -55,7 +55,7 @@ import {
 } from "lucide-react";
 import { ChangeEvent, DragEvent, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { fitSnr } from "@/lib/fit-snr";
-import { matchesGallerySearch, observerAttribution, publicGraphs, type PublicContribution } from "@/lib/gallery";
+import { matchesGallerySearch, observerAttribution, publicGraphs, type GalleryCard } from "@/lib/gallery";
 import { jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { reductionFailure } from "@/lib/reduction-failure";
@@ -116,7 +116,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const preloads = useMemo(() => new ListingPreloads(user?.id), [user?.id]);
   const publicPreloads = useMemo(() => new ListingPreloads(), []);
   const [jobs, setJobs] = useState<JobRecord[]>([]);
-  const [contributions, setContributions] = useState<PublicContribution[]>([]);
+  const [contributions, setContributions] = useState<GalleryCard[]>([]);
+  const galleryRequest = useRef(0);
   const [galleryError, setGalleryError] = useState("");
   const [galleryLoading, setGalleryLoading] = useState(true);
   const browser = useBrowserWorkspace(user);
@@ -271,16 +272,28 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loadGallery = useCallback(async (navigation = false) => {
+    const request = ++galleryRequest.current;
+    let complete = false;
+    if (navigation) {
+      void publicPreloads.read(galleryPreviewURL)
+        .then(response => readApiResponse<{contributions: GalleryCard[]}>(response, "Could not load the newest light curves"))
+        .then(data => {
+          if (!complete && request === galleryRequest.current) {
+            setContributions(current => current.length ? current : data.contributions);
+          }
+        }).catch(() => {}); // The complete index can open independently.
+    }
     try {
-      const response = await (navigation ? publicPreloads.read("/api/gallery") : fetch("/api/gallery", { cache: "no-store" }));
-      if (!response.ok) throw new Error("Gallery unavailable. Try again shortly.");
-      const payload = (await response.json()) as { contributions?: PublicContribution[] };
-      setContributions(payload.contributions ?? []);
-      setGalleryError("");
+      const response = await fetch("/api/gallery?view=cards", {cache:"no-store"});
+      const data = await readApiResponse<{contributions: GalleryCard[]; partial?: boolean}>(response, "Could not load the gallery");
+      if (request !== galleryRequest.current) return;
+      complete = true;
+      setContributions(data.contributions);
+      setGalleryError(data.partial ? "Some light curves could not be verified." : "");
     } catch {
-      setGalleryError("Gallery unavailable. Try again shortly.");
+      if (request === galleryRequest.current) setGalleryError("Gallery unavailable. Try again shortly.");
     } finally {
-      setGalleryLoading(false);
+      if (request === galleryRequest.current) setGalleryLoading(false);
     }
   }, [publicPreloads]);
 
@@ -334,13 +347,17 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const hasSubmittedJobs = jobs.some(job => job.submission?.state === "submitted");
   // A browser result may not have registered with the account yet. Keep
   // checking while another tab owns it so its uploaded copy can open here.
-  const hasLocalJobs = jobs.some(job => job.execution?.kind === "local") || browser.jobs.some(job => !job.serverMode && !job.synced);
+  const hasLocalJobs = jobs.some(job => job.execution?.kind === "local" && (
+    ["queued", "running", "uploading"].includes(job.state) || job.execution.phase === "syncing" ||
+    job.id === routeJobId && job.state === "ready"
+  )) || browser.jobs.some(job => !job.serverMode && !job.synced);
   useEffect(() => {
-    if (loading || !userId || !hasSubmittedJobs && !hasLocalJobs && view !== "observations") return;
+    const needsHistory = view === "observations" || view === "workbench" && hasSubmittedJobs;
+    if (loading || !userId || !needsHistory && !hasLocalJobs) return;
     const controller = new AbortController();
     let checking = false;
     const refresh = async () => {
-      if (checking) return;
+      if (checking || !hasLocalJobs && window.document?.hidden) return;
       checking = true;
       const snapshot = latestJobs.current;
       try {
@@ -999,8 +1016,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         </section></div>
       : <Workbench awaitingExecutionChoice={awaitingLocalChoice} inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} waitingForLock={browser.waitingForLock} onTakeControl={() => routeJobId ? browser.takeControl(routeJobId) : Promise.resolve()} awaitingChoice={awaitingLocalChoice} preparation={routeJobId ? browser.preparation[routeJobId] : undefined} onOpenLocal={() => void chooseExecution("browser")} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onClearSubmission={() => void clearUncertainSubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={openImportedObservation} user={user} job={browserView ? browserJob ?? activeJob : activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
     gallery: <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
-    discover: <PrivateWorkspace key={user?.id ?? "signed-out"} title="Discover" userId={user?.id} onSignIn={openSignIn}><DiscoveryWorkspace userId={user?.id} accountLoading={loading} onSignIn={openSignIn} /></PrivateWorkspace>,
-    asteroids: <AsteroidsPage userId={user?.id} accountLoading={loading} onSignIn={openSignIn} />,
+    discover: <PrivateWorkspace key={user?.id ?? "signed-out"} title="Discover" userId={user?.id} onSignIn={openSignIn}><DiscoveryWorkspace userId={user?.id} accountLoading={loading && !user} onSignIn={openSignIn} /></PrivateWorkspace>,
+    asteroids: <AsteroidsPage userId={user?.id} accountLoading={loading && !user} onSignIn={openSignIn} />,
     moons: <PrivateWorkspace key={user?.id ?? "signed-out"} title="Exomoons" userId={user?.id} onSignIn={openSignIn}><MoonsWorkspace /></PrivateWorkspace>,
     settings: <Settings user={user} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onNameSaved={savedName} />,
   };
@@ -1013,7 +1030,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         </div>
         <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
         <nav className="site-nav" aria-label="Main navigation">
-          <NavItem active={view === "gallery"} href="/gallery" onIntent={() => publicPreloads.warm("/api/gallery")}>Gallery</NavItem>
+          <NavItem active={view === "gallery"} href="/gallery" onIntent={() => publicPreloads.warm(galleryPreviewURL)}>Gallery</NavItem>
           <NavItem active={view === "workbench"} href="/observations/new" onNavigate={prepareNew}>New reductions</NavItem>
           <NavItem active={view === "observations"} href="/observations">Observations</NavItem>
           <ComingSoonNav active={view} activity={<MoonsActivity />} />
@@ -1031,7 +1048,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         <div className="mobile-drawer">
           <div className="mobile-drawer__head"><Wordmark /><button onClick={() => setMobileNav(false)} aria-label="Close navigation"><X /></button></div>
           <nav aria-label="Mobile navigation">
-            <Link href="/gallery" onFocus={() => publicPreloads.warm("/api/gallery")} onPointerEnter={() => publicPreloads.warm("/api/gallery")} onNavigate={() => setMobileNav(false)}>Gallery</Link>
+            <Link href="/gallery" onFocus={() => publicPreloads.warm(galleryPreviewURL)} onPointerEnter={() => publicPreloads.warm(galleryPreviewURL)} onNavigate={() => setMobileNav(false)}>Gallery</Link>
             <Link href="/observations/new" onNavigate={prepareNew}>New reductions</Link>
             <Link href="/observations" onNavigate={() => setMobileNav(false)}>Observations</Link>
             <ComingSoonNav active={view} mobile onNavigate={() => setMobileNav(false)} />
@@ -1272,7 +1289,7 @@ function ArtifactList({ job }: { job: JobRecord }) {
   return <div className="artifact-strip">{visible.map((artifact) => <a key={artifact.path} href={resolveArtifact?.(job.id, artifact.path) ?? artifactUrl(job, artifact)} target={artifact.kind === "package" ? undefined : "_blank"} rel="noreferrer"><FileArchive /><span><strong>{artifact.name}</strong><small>{formatBytes(artifact.size)}</small></span><Download /></a>)}</div>;
 }
 
-function Gallery({ contributions, loading, error, onRetry }: { contributions: PublicContribution[]; loading: boolean; error: string; onRetry: () => void }) {
+function Gallery({ contributions, loading, error, onRetry }: { contributions: GalleryCard[]; loading: boolean; error: string; onRetry: () => void }) {
   const [search,setSearch]=useState("");
   const [resolvedSearch, setResolvedSearch] = useState<{ search: string; aliases: string[] } | null>(null);
   useEffect(() => {
@@ -1289,17 +1306,17 @@ function Gallery({ contributions, loading, error, onRetry }: { contributions: Pu
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [search]);
   const filtered=contributions.filter(item=>matchesGallerySearch(item,search,resolvedSearch?.search === search ? resolvedSearch.aliases : []));
-  return <div className="product-page page-enter"><header className="page-head"><h1>Light curve gallery</h1><p><Link href="/guides/exoplanet-light-curve-classroom-activity">Read the WASP-39 b light curve</Link></p></header>
+  return <div className="product-page page-enter"><header className="page-head"><h1>Light curve gallery</h1></header>
     <label className="archive-search gallery-search"><Search size={16} /><span className="sr-only">Search by observer or planet</span><input type="search" placeholder="Search by observer or planet" value={search} onChange={event=>setSearch(event.target.value)} /></label>
     {error && <p className="field-note field-note--error" role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
-    {loading && contributions.length === 0 ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading light curves</strong></section>
+    {loading && filtered.length === 0 ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading light curves</strong></section>
       : !error && !contributions.length ? <section className="records-empty records-empty--message"><strong>No submitted observations yet</strong></section>
       : !filtered.length && !error ? <section className="records-empty records-empty--message"><strong>No observations match your search</strong></section>
       : <section className="gallery-grid">{filtered.map((contribution) => <ContributionCard key={contribution.id} contribution={contribution} />)}</section>}
   </div>;
 }
 
-function ContributionCard({ contribution }: { contribution: PublicContribution }) {
+function ContributionCard({ contribution }: { contribution: GalleryCard }) {
   return <article className="gallery-card">
     <GalleryPlots contribution={contribution} />
     <div className="gallery-card__body">
@@ -1311,7 +1328,7 @@ function ContributionCard({ contribution }: { contribution: PublicContribution }
         <div><dt>Observer</dt><dd>{observerAttribution(contribution)}</dd></div>
       </dl>
       <div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>
-        {contribution.outputs.length > 0 && <a href={`/api/gallery/${encodeURIComponent(contribution.id)}/download`} aria-label={`Download all files for ${contribution.target} as ZIP`}><Download /> Download ZIP</a>}
+        {contribution.hasDownload && <a href={`/api/gallery/${encodeURIComponent(contribution.id)}/download`} aria-label={`Download all files for ${contribution.target} as ZIP`}><Download /> Download ZIP</a>}
       </div>
     </div>
   </article>;

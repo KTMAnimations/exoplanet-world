@@ -1,5 +1,6 @@
 import { join, resolve } from "node:path";
 import { query } from "@/lib/db";
+import { aavsoSubmissionPresent } from "@/lib/aavso-submission-presence";
 import { archivedOutputs, archiveUrl, recordExists } from "@/lib/aavso-archive";
 import { aavsoRecordId, isPublicOutput, observationSource, primaryReport, publicGraphs, publicOutputs, publicReport, reportMetadata, residualScatterFromParams, sortGalleryContributions } from "@/lib/gallery";
 import type { PublicContribution, PublicOutput } from "@/lib/gallery";
@@ -10,6 +11,7 @@ import { resultFileSource } from "@/lib/result-files";
 
 type GalleryRow = {
   id: string;
+  version?: string;
   target: string | null;
   telescope: string | null;
   source_name: string | null;
@@ -24,16 +26,16 @@ type GalleryRow = {
 // the public archive, rather than unconditionally inserting a client-side card.
 const IMPORTED_RECORD = "18518";
 
-async function submittedJobs(id?: string) {
+async function submittedJobs(id?: string, limit = 100) {
   if (id && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return [];
   const result = await query<GalleryRow>(
-    `SELECT id, target, telescope, source_name, observed_at, frame_count, artifacts, submission, quality
+    `SELECT id, updated_at::text AS version, target, telescope, source_name, observed_at, frame_count, artifacts, submission, quality
        FROM jobs
       WHERE state = 'succeeded'
         AND submission->>'state' = 'submitted'
         ${id ? "AND id = $1" : ""}
-      ORDER BY submission->>'submittedAt' DESC NULLS LAST, updated_at DESC LIMIT 100`,
-    id ? [id] : [],
+      ORDER BY submission->>'submittedAt' DESC NULLS LAST, updated_at DESC, id DESC LIMIT ${id ? "$2" : "$1"}`,
+    id ? [id, limit] : [limit],
   );
   return result.rows;
 }
@@ -54,9 +56,34 @@ const publicFileData = (name: string, data: Buffer) => /^(?:\d+_)?(?:AID_)?AAVSO
 
 const visibleTelescope = (value: string | null) => value?.replace(/^MicroObservatory\s*[·:—-]?\s*/i, "").trim() || value;
 
-async function jobContribution(row: GalleryRow): Promise<PublicContribution | null> {
+const summaries = new Map<string, {version: string; expires: number; value: Promise<PublicContribution | null>}>();
+
+async function jobContribution(row: GalleryRow, directCheck = false) {
   const record = aavsoRecordId(row.submission?.receiptUrl);
-  if (!record || !await recordExists(record)) return null;
+  if (!record) return null;
+  const version = [row.version, record, row.submission?.submittedAt].join("/");
+  let saved = summaries.get(row.id);
+  if (!saved || !row.version || saved.version !== version || saved.expires <= Date.now()) {
+    saved = {version, expires:Date.now() + 5 * 60_000, value:readContribution(row, record)};
+    if (row.version) {
+      if (summaries.size >= 128 && !summaries.has(row.id)) summaries.delete(summaries.keys().next().value!);
+      summaries.set(row.id, saved);
+    }
+  }
+  let summary;
+  try { summary = await saved.value; }
+  finally { /* A missing or failed file read must be retried on the next visit. */
+    if (!summary && summaries.get(row.id) === saved) summaries.delete(row.id);
+  }
+  if (!summary) return null;
+  // Group exact receipt checks by the submitted observer code for the full
+  // index. The first cards and all file downloads can check a receipt directly.
+  const published = directCheck ? await recordExists(record)
+    : await aavsoSubmissionPresent(summary.observerCode, record) ?? await recordExists(record);
+  return published ? summary : null;
+}
+
+async function readContribution(row: GalleryRow, record: string): Promise<PublicContribution | null> {
   const artifacts = row.artifacts ?? [];
   const report = primaryReport(artifacts);
   if (!report) return null;
@@ -129,15 +156,35 @@ async function importedContribution(): Promise<PublicContribution | null> {
   };
 }
 
-export async function verifiedGallery() {
+const PREVIEW_SIZE = 4;
+
+export async function galleryPreview() {
+  const rows = await submittedJobs(undefined, PREVIEW_SIZE);
+  const items = await Promise.all(rows.slice(0, PREVIEW_SIZE).map(row => jobContribution(row, true)));
+  return items.filter((item): item is PublicContribution => item !== null);
+}
+
+export async function verifiedGallery(onUnavailable?: () => void) {
   const rows = await submittedJobs();
-  const contributions: PublicContribution[] = [];
-  for (let offset = 0; offset < rows.length; offset += 8) {
-    const batch = await Promise.all(rows.slice(offset, offset + 8).map(jobContribution));
-    contributions.push(...batch.filter((item): item is PublicContribution => Boolean(item)));
-  }
-  const imported = await importedContribution();
-  if (imported && !contributions.some((item) => item.receiptUrl === imported.receiptUrl)) contributions.push(imported);
+  const unavailable = (error: unknown) => {
+    if (!onUnavailable) throw error;
+    onUnavailable();
+    return null;
+  };
+  const jobs = async () => {
+    const contributions: (PublicContribution | null)[] = [];
+    let next = 0;
+    const check = async () => {
+      while (next < rows.length) {
+        const index = next++;
+        contributions[index] = await jobContribution(rows[index]).catch(unavailable);
+      }
+    };
+    await Promise.all(Array.from({length:Math.min(8, rows.length)}, check));
+    return contributions.filter((item): item is PublicContribution => item !== null);
+  };
+  const [contributions, imported] = await Promise.all([jobs(), importedContribution().catch(unavailable)]);
+  if (imported && !contributions.some(item => item.receiptUrl === imported.receiptUrl)) contributions.push(imported);
   return sortGalleryContributions(contributions);
 }
 

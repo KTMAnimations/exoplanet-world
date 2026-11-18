@@ -4,9 +4,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { TransitVisualizer } from "@/components/transit-visualizer";
-import type { PublicContribution } from "@/lib/gallery";
+import type { GalleryCard } from "@/lib/gallery";
 
-export function GalleryPlots({ contribution }: { contribution: PublicContribution }) {
+export function GalleryPlots({ contribution }: { contribution: GalleryCard }) {
   const graphs = contribution.graphs.filter(graph => graph.url);
   const initial = graphs[0]?.key ?? "lightcurve";
   const [selected, setSelected] = useState<string>(initial);

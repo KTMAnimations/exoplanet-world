@@ -3,6 +3,7 @@ import { inflateRawSync } from "node:zlib";
 const LIMIT = 32 * 1024 * 1024;
 const CACHE_MS = 30_000;
 const recordCache = new Map<string, { expires: number; exists: boolean }>();
+const pendingRecords = new Map<string, Promise<boolean>>();
 const bundleCache = new Map<string, { expires: number; entries: Map<string, Buffer> }>();
 
 export function archiveUrl(id: string) {
@@ -13,6 +14,15 @@ export function archiveUrl(id: string) {
 export async function recordExists(id: string) {
   const cached = recordCache.get(id);
   if (cached && cached.expires > Date.now()) return cached.exists;
+  const inFlight = pendingRecords.get(id);
+  if (inFlight) return inFlight;
+  const request = checkRecord(id);
+  pendingRecords.set(id, request);
+  try { return await request; }
+  finally { pendingRecords.delete(id); }
+}
+
+async function checkRecord(id: string) {
   const response = await fetch(archiveUrl(id), {
     method: "HEAD", redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(8_000),
   });

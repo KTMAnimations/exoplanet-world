@@ -1,7 +1,8 @@
 // Only these first-page GETs can be started before navigation. No file transfers
 // or per-dataset operations belong in this list.
 export const firstLcoSessions = "/api/lco/recent?limit=12&view=sessions&status=confirmed&search=&sort=coverage&minimum_frames=5";
-const listingURLs = new Set(["/api/microobservatory", firstLcoSessions, "/api/liverpool", "/api/gallery"]);
+export const galleryPreviewURL = "/api/gallery?view=preview";
+const listingURLs = new Set(["/api/microobservatory", firstLcoSessions, "/api/liverpool", galleryPreviewURL]);
 
 export function allowListingPreload() {
   const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
@@ -24,7 +25,7 @@ export class ListingPreloads {
   constructor(userId?: string) { this.userId = userId; }
 
   async warm(url: string) {
-    if (!listingURLs.has(url) || (!this.userId && url !== "/api/gallery") || !allowListingPreload()) return;
+    if (!listingURLs.has(url) || (!this.userId && url !== galleryPreviewURL) || !allowListingPreload()) return;
     const existing = this.entries.get(url);
     if (existing && existing.until > Date.now()) { await existing.response; return; }
     const response = fetch(url, { cache: "no-store", priority: "low", signal: AbortSignal.timeout(15_000) })

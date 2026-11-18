@@ -46,6 +46,16 @@ export type PublicContribution = {
   outputs: PublicOutput[];
 };
 
+export type GalleryCard = Pick<PublicContribution, "id" | "target" | "observedAt" | "submittedAt" | "fitSnr"
+  | "residualScatterPercent" | "observerCode" | "secondaryObserverCode" | "dataSource" | "receiptUrl" | "graphs"> & { hasDownload: boolean };
+
+export function galleryCard(item: PublicContribution): GalleryCard {
+  const {id, target, observedAt, submittedAt, fitSnr, residualScatterPercent, observerCode,
+    secondaryObserverCode, dataSource, receiptUrl, graphs} = item;
+  return {id, target, observedAt, submittedAt, fitSnr, residualScatterPercent, observerCode,
+    secondaryObserverCode, dataSource, receiptUrl, graphs, hasDownload:item.outputs.length > 0};
+}
+
 export function sortGalleryContributions(contributions: PublicContribution[]) {
   const submittedTime = (value: string | null) => Date.parse(value ?? "") || 0;
   return [...contributions].sort((left, right) => submittedTime(right.submittedAt) - submittedTime(left.submittedAt));

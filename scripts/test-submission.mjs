@@ -602,7 +602,7 @@ test('submitted observations refresh on the 30-second timer and returning to the
   callbacks.get(30_000)();
   await flush();
   assert.equal(d.states.jobs[0].submission.state, 'removed');
-  assert.ok(requests.includes('/api/gallery'));
+  assert.ok(requests.includes('/api/gallery?view=cards'));
   const resultNodes = d.nodes(d.exports.result({ job: removed, connected: true, checkingSubmission: false }));
   assert.equal(resultNodes.find(node => node.props.className === 'primary-button result-submit').props.disabled, false);
   assert.equal(resultNodes.some(node => node.props.children === 'View AAVSO record'), false);
@@ -831,7 +831,7 @@ test('an unreadable submit response reconciles the saved outcome without claimin
       requests.push({ url, method: options?.method ?? 'GET' });
       if (url === '/api/aavso/connection') return Response.json({connected:true});
       if (url.endsWith('/submit')) return new Response('<h1>Bad gateway</h1>', { status: 502 });
-      if (url === '/api/gallery') return Response.json({ contributions: [] });
+      if (url === '/api/gallery?view=cards') return Response.json({ contributions: [] });
       return Response.json({ job: { ...job, submission: savedState ? { state: savedState } : null } });
     });
     await d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
@@ -1057,7 +1057,7 @@ function reloadDashboard(savedJobs, { openJobId, verification = false, reconnect
     requests.push({ url, method, body: options?.body && JSON.parse(options.body) });
     if (url === '/api/auth/session') return Response.json({ user });
     if (url === '/api/jobs' || url === '/api/jobs?snapshot=1') return Response.json({ jobs: serverJobs });
-    if (url === '/api/gallery') return Response.json({ contributions: [] });
+    if (url === '/api/gallery?view=cards') return Response.json({ contributions: [] });
     if (url === '/api/health') return Response.json({ checks: {} });
     const id = url.split('/')[3];
     const job = serverJobs.find(item => item.id === id);
@@ -1125,12 +1125,12 @@ test('an expired AAVSO session stops automatic checks and preserves saved uncert
 test('a matching reload check updates both the reopened observation and the submitted gallery', async () => {
   const r = reloadDashboard([{ id: 'job', state: 'succeeded', submission: { state: 'uncertain' } }], { openJobId: 'job', resultState: 'submitted' });
   await r.tick();
-  assert.equal(r.requests.filter(request => request.url === '/api/gallery').length, 0, 'Opening an observation should not load the unrelated gallery');
+  assert.equal(r.requests.filter(request => request.url === '/api/gallery?view=cards').length, 0, 'Opening an observation should not load the unrelated gallery');
   for (let i = 0; i < 4; i++) await r.tick();
   assert.equal(r.d.states.activeJob.submission.state, 'submitted');
   assert.equal(r.d.states.jobs[0].submission.state, 'submitted');
   assert.equal(r.d.states.submissionBusy, false);
-  assert.equal(r.requests.filter(request => request.url === '/api/gallery').length, 1, 'A confirmed receipt still refreshes the gallery');
+  assert.equal(r.requests.filter(request => request.url === '/api/gallery?view=cards').length, 1, 'A confirmed receipt still refreshes the gallery');
   assert.equal(r.requests.filter(request => request.method === 'POST').length, 1);
 });
 

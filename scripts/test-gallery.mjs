@@ -169,7 +169,7 @@ test("gallery cards offer one ZIP download without an expanding file list", () =
   const contribution = { id: "job", target: "WASP-2 b", observerCode: "RVBA", secondaryObserverCode: "MOBS",
     graphs: publicGraphs(outputs), outputs, receiptUrl: "https://apps.aavso.org/exosite/g/123/", fitSnr: 9, residualScatterPercent: 1.09,
     observedAt: "2026-10-11", submittedAt: "2026-10-22T01:02:03Z" };
-  const html = renderToStaticMarkup(React.createElement(views.card, { contribution }));
+  const html = renderToStaticMarkup(React.createElement(views.card, { contribution: gallery.galleryCard(contribution) }));
   assert.match(html, /<dt>SNR<\/dt><dd>9\.0<\/dd><\/div><div><dt[^>]*>Scatter/);
   assert.match(html, /<dd>1\.09%<\/dd>/);
   assert.match(html, /<dt>Observed<\/dt><dd><time dateTime="2026-10-11">2026-10-11<\/time>/);
@@ -179,7 +179,7 @@ test("gallery cards offer one ZIP download without an expanding file list", () =
   assert.doesNotMatch(html, /<details|<summary/);
   for (const output of outputs) assert.ok(!html.includes(`href="${output.url}?download"`));
   assert.ok(html.includes(contribution.receiptUrl));
-  const empty = renderToStaticMarkup(React.createElement(views.card, { contribution: { ...contribution, outputs: [], submittedAt: null } }));
+  const empty = renderToStaticMarkup(React.createElement(views.card, { contribution: gallery.galleryCard({ ...contribution, outputs: [], submittedAt: null }) }));
   assert.doesNotMatch(empty, /Download ZIP|\/api\/gallery\/job\/download/);
   assert.match(empty, /<dt>Submitted<\/dt><dd>—<\/dd>/);
   assert.ok(empty.includes(contribution.receiptUrl));
@@ -371,11 +371,18 @@ test("gallery fit metrics use saved values and backfill only missing metrics fro
         JSON.stringify({"FINAL PLANETARY PARAMETERS":{"Ratio of Planet to Stellar Radius (Rp/R*)":"0.15 +/- 0.03","Scatter in the residuals of the lightcurve fit is":"1.23 %"}}));
     } },
     "@/lib/db": {query:async()=>({rows})}, "@/lib/gallery":gallery, "@/lib/fit-snr":{fitSnr,fitSnrFromParams},
+    "@/lib/aavso-submission-presence":{aavsoSubmissionPresent:async()=>true},
     "@/lib/aavso-archive":{recordExists:async()=>true,archivedOutputs:async()=>archived,archiveUrl:id=>`https://apps.aavso.org/exosite/d/${id}/`},
   };
   mocks['@/lib/result-files'] = resultSourceMock(mocks);
   const source=ts.transpileModule(readFileSync(new URL("../src/lib/gallery-server.ts",import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   vm.runInNewContext(source,{exports,require:name=>mocks[name],process:{env:{EXORELAY_WORK_ROOT:"/work"}},Buffer});
+  const preview = await exports.galleryPreview();
+  assert.equal(preview.length, 4);
+  const card = gallery.galleryCard(preview[0]);
+  assert.equal(card.hasDownload, true);
+  assert.ok(card.graphs.length);
+  assert.equal("outputs" in card, false);
   const result=await exports.verifiedGallery();
   assert.deepEqual(Array.from(result,item=>item.fitSnr),[3,5,3,5,5,null]);
   assert.deepEqual(Array.from(result,item=>item.residualScatterPercent),[1.09,1.23,1.23,0,1.23,null]);
@@ -389,8 +396,45 @@ test("gallery fit metrics use saved values and backfill only missing metrics fro
   const imported=(await exports.verifiedGallery()).at(-1);
   assert.equal(imported.id,"aavso-18518");
   assert.equal(imported.residualScatterPercent,.42);
+  mocks["@/lib/aavso-submission-presence"].aavsoSubmissionPresent = async (_observer,id) => id !== "127";
+  mocks["@/lib/aavso-archive"].archivedOutputs = async () => { throw Error("Archive unavailable"); };
+  let partial = false;
+  const verified = await exports.verifiedGallery(() => { partial = true; });
+  assert.equal(partial, true);
+  assert.ok(verified.length > 0);
+  assert.ok(verified.every(row => !row.receiptUrl.includes("/127/") && row.source !== "imported"));
 });
 
+
+test('the newest verified cards can render while the full index loads and cannot overwrite a completed search index', async () => {
+  const source = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  const loadGallery = useCallback');
+  const end = source.indexOf('  useEffect(', start);
+  const body = ts.transpileModule(source.slice(start, end), {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const defer = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return {promise,resolve}; };
+  for (const first of ['preview','index']) {
+    const preview = defer(), index = defer();
+    let cards = [], error = '', loading = true;
+    const scope = {useCallback:callback=>callback, galleryRequest:{current:0}, galleryPreviewURL:'/preview',
+      publicPreloads:{read:()=>preview.promise}, fetch:()=>index.promise, readApiResponse:response=>response.json(),
+      setContributions:next=>{cards=typeof next==='function'?next(cards):next;}, setGalleryError:value=>{error=value;},
+      setGalleryLoading:value=>{loading=value;}};
+    vm.runInNewContext(body+'\nglobalThis.load=loadGallery;', scope);
+    const loadingIndex = scope.load(true);
+    if (first==='preview') {
+      preview.resolve(Response.json({contributions:['first']}));
+      await new Promise(setImmediate);
+      assert.deepEqual(cards,['first']);
+      assert.equal(loading,true);
+    }
+    index.resolve(Response.json({contributions:['latest','all']}));
+    await loadingIndex;
+    preview.resolve(Response.json({contributions:['obsolete']}));
+    await new Promise(setImmediate);
+    assert.deepEqual(cards,['latest','all']);
+    assert.equal(error,''); assert.equal(loading,false);
+  }
+});
 
 test('gallery search expands verified aliases without requiring a special-case planet list', () => {
   const item = { target: 'WASP-11 b', observerCode: 'RVBA', secondaryObserverCode: null };
