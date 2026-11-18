@@ -265,7 +265,7 @@ export async function workerFramePreparation(jobId: string, revision: string, re
   return payload;
 }
 
-export async function workerAction(jobId: string, action: "diagnostics" | "diagnostics/status" | "diagnostics/stop" | "report" | "package" | "refit" | "transit-model" | "observing-setup" | "refit-filter", method: "GET" | "POST", body?: unknown) {
+export async function workerAction(jobId: string, action: "diagnostics" | "diagnostics/status" | "diagnostics/stop" | "report" | "package" | "submission-files" | "refit" | "transit-model" | "observing-setup" | "refit-filter", method: "GET" | "POST", body?: unknown) {
   const transit = (typeof body === "string" ? { planet_name: body } : body) as { planet_name?: string; refresh?: boolean; catalog?: boolean } | undefined;
   const search = action === "diagnostics" && method === "GET" ? `?${new URLSearchParams({ selection: JSON.stringify(body) })}` : action === "transit-model" ? `?${new URLSearchParams({
     planet_name: transit?.planet_name ?? "", ...(transit?.refresh ? { refresh: "true" } : {}), ...(transit?.catalog === false ? { catalog: "false" } : {}),

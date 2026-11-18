@@ -201,6 +201,31 @@ class LcoAuditTests(unittest.TestCase):
             self.assertEqual(failure.exception.status_code,409)
             self.assertEqual((self.root/"submission.zip").read_bytes(),previous)
 
+    def test_submission_and_receipt_checks_validate_and_restore_files_without_building_a_zip(self):
+        from app import main, result_storage
+        from app.models import JobState
+        from fastapi import HTTPException
+        job = uuid4()
+        self.root = self.root / str(job)
+        self.root.mkdir()
+        output = self.completed()
+        (output / "extra-table.csv").write_text("1,2,3\n" * 20000)
+        expected = (output / "AAVSO_WASP52.txt").read_bytes()
+        with patch.object(main, "store") as store, patch.object(main.executions, "active", return_value=False):
+            store.path = self.root.parent / "jobs.sqlite3"
+            store.get.return_value = SimpleNamespace(state=JobState.SUCCEEDED)
+            for compact in (False, True):
+                if compact:
+                    self.assertIsNotNone(result_storage.compact_results(self.root))
+                self.assertEqual(main.prepare_submission_files(job, None), {"ready": True})
+                self.assertEqual((output / "AAVSO_WASP52.txt").read_bytes(), expected)
+                self.assertFalse((self.root / "submission.zip").exists())
+            store.update.assert_not_called()
+            (output / "AAVSO_WASP52.txt").write_text("invalid")
+            with self.assertRaises(HTTPException) as exc:
+                main.prepare_submission_files(job, None)
+            self.assertEqual(exc.exception.status_code, 422)
+
     def test_profile_data_changes_update_the_portable_worker_identity(self):
         source=self.root/"app";source.mkdir()
         (source/"worker.py").write_text("# unchanged code")

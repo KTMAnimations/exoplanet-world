@@ -237,7 +237,7 @@ test('late cancellation preserves an accepted receipt or the active attempt afte
 test("LCO submissions refresh original hardware metadata and use the same submission service", async () => {
   const r = route({ lco: true });
   assert.equal((await r.post(true)).status, 200);
-  assert.deepEqual(r.prepared, [["job", "package", "POST"], ["job", "observing-setup", "POST"]]);
+  assert.deepEqual(r.prepared, [["job", "submission-files", "POST"], ["job", "observing-setup", "POST"]]);
   assert.equal(r.input().observatory, "Las Cumbres Observatory");
   assert.equal(r.input().telescope, "LCO OGG 2m0a");
   assert.equal(r.sent(), 1);
@@ -249,7 +249,7 @@ test("LCO hardware failure never starts an upload, and receipt checks need no or
   assert.equal(r.calls.some(call => call.sql.includes("INSERT INTO submission_attempts")), false);
   const check = route({ lco: true, submission: { state: "uncertain" } });
   assert.equal((await check.post(false, true)).status, 200);
-  assert.deepEqual(check.prepared, [["job", "package", "POST"]]);
+  assert.deepEqual(check.prepared, [["job", "submission-files", "POST"]]);
   for (const opts of [{ owned: false }, { submission: { state: "submitted" } }]) {
     const blocked = route({ lco: true, ...opts });
     await blocked.post(true);
@@ -612,6 +612,48 @@ test('one Submit click reuses the AAVSO connection and sends the report without 
   assert.equal(requests.filter(request=>request.method==='POST').length,1);
   assert.equal(requests.find(request=>request.method==='POST').body.consent,true);
   assert.equal(d.render().some(node=>node.type==='input'&&node.props.type==='checkbox'),false);
+});
+
+test('opening a finished result warms only its session and Submit joins the in-flight lookup', async () => {
+  const job = {id:'job',state:'succeeded',artifacts:[{kind:'report'},{kind:'plot'}]};
+  const user = {id:'owner',observerCode:'REAL'};
+  const requested = [];
+  let finish;
+  const d = dashboard({loading:false,activeJob:job,user}, async (url, options) => {
+    if (url.startsWith('/api/aavso/connection') || url.endsWith('/submit')) requested.push([url,options?.method ?? 'GET']);
+    if (url.endsWith('?preload=1')) return new Promise(resolve => { finish=resolve; });
+    if (url.endsWith('/submit')) return Response.json({job:{...job, submission:{state:'submitting'}}},{status:202});
+    if (url === '/api/auth/session') return Response.json({user});
+    if (url.startsWith('/api/jobs?') || url === '/api/jobs') return Response.json({jobs:[job]});
+    return Response.json({job,contributions:[],checks:{}});
+  });
+  const workbench=d.render().find(node=>node.props?.value?.workbench).props.value.workbench;
+  d.flushEffects();
+  assert.deepEqual(requested,[['/api/aavso/connection?preload=1','GET']]);
+  const submitting=workbench.props.onSubmit(job);
+  await new Promise(setImmediate);
+  assert.equal(requested.length,1);
+  finish(Response.json({connected:true,observerCode:'REAL'})); await submitting;
+  assert.deepEqual(requested,[['/api/aavso/connection?preload=1','GET'],['/api/jobs/job/submit','POST']]);
+});
+
+test('the speculative AAVSO check never starts a login or updates the saved profile', async () => {
+  for (const [session, available] of [[null,false],['saved',false],['saved',true]]) {
+    const calls = [];
+    const route = compile('../src/app/api/aavso/connection/route.ts',{
+      'next/server':{NextResponse:Response}, '@/lib/session':{requireUser:async()=>({id:'owner',observerCode:'REAL'})},
+      '@/lib/aavso-session':{aavsoSession:async()=>session,connectionRouteError:err=>{throw err;}},
+      '@/lib/db':{query:()=>assert.fail('speculation changed the account')},
+      '@/lib/submission':{aavsoConnectionRequest:async path=>{
+        calls.push(path);
+        if (!available) throw new Response('Expired',{status:428});
+        return Response.json({connected:true,state:'connected',profile:{observerCode:'REAL'}});
+      }},
+    });
+    const response=await route.GET(new Request('https://example.test/api/aavso/connection?preload=1'));
+    assert.equal((await response.json()).connected,available);
+    assert.deepEqual(calls,session ? ['/saved?owner_id=owner&preload=true'] : []);
+  }
 });
 
 test('a missing AAVSO session opens sign-in without sending the report', async () => {

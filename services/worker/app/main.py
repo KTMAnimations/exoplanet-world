@@ -1383,6 +1383,15 @@ def delete_upload(job_id: UUID, _: Auth) -> None:
 
 @app.post("/jobs/{job_id}/package")
 def refresh_package(job_id: UUID, _: Auth) -> dict:
+    return prepare_result_files(job_id, create_zip=True)
+
+
+@app.post("/jobs/{job_id}/submission-files")
+def prepare_submission_files(job_id: UUID, _: Auth) -> dict:
+    return prepare_result_files(job_id, create_zip=False)
+
+
+def prepare_result_files(job_id: UUID, *, create_zip: bool) -> dict:
     job = str(job_id)
     with job_lock:
         status = store.get(job)
@@ -1393,7 +1402,9 @@ def refresh_package(job_id: UUID, _: Auth) -> dict:
         root = _safe_child(store.path.parent.resolve(), job)
         from .runner import _create_submission_package, _validate_exotic_output, _artifacts
         try:
-            _validate_exotic_output(root / "output")
+            _validate_exotic_output(root / "output")  # Also restores archived results.
+            if not create_zip:
+                return {"ready": True}
             _create_submission_package(root / "output")
             store.update(job, artifacts=_artifacts(root))
         except (OSError, ValueError, RuntimeError) as error:

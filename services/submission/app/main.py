@@ -142,7 +142,7 @@ async def resume_connection(request: ConnectionClaim, _: Auth):
 
 
 @app.get("/connections/{token}")
-async def connection_status(token: str, owner_id: UUID, _: Auth):
+async def connection_status(token: str, owner_id: UUID, _: Auth, preload: bool = False):
     try:
         session = browser_sessions.sessions.get(token)
         if session and session.owner_id == owner_id and session.verification and session.verification.active:
@@ -150,7 +150,7 @@ async def connection_status(token: str, owner_id: UUID, _: Auth):
         attempt = await connections.restore(token, owner_id)
         if attempt.state == "connected":
             session = browser_sessions.get(token, owner_id)
-            if not session.lock.locked():
+            if not preload and not session.lock.locked():
                 async with session.lock:
                     await browser_sessions.persist(session, attempt.profile)
         return {**attempt.public_status(), "profile": attempt.profile if attempt.state == "connected" else None}

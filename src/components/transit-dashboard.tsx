@@ -176,6 +176,22 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const [submissionError, setSubmissionError] = useState("");
   const [submissionPreparation, setSubmissionPreparation] = useState<"idle"|"connecting"|"failed">("idle");
   const submissionConnectionCheck = useRef<AbortController|null>(null);
+  const warmConnection = useRef<{ key: string; freshness: AbortSignal; result: Promise<boolean> } | null>(null);
+  const resultJob = activeJob?.state === "succeeded" ? activeJob : browserJob;
+  const connectionKey = user?.observerCode && resultJob?.state === "succeeded"
+    && !["submitting", "submitted", "uncertain"].includes(resultJob.submission?.state ?? "")
+    && resultJob.artifacts?.some(a => a.kind === "report") && resultJob.artifacts.some(a => a.kind === "plot" || a.kind === "image")
+    ? JSON.stringify([user.id, user.observerCode, resultJob.id]) : null;
+  useEffect(() => {
+    if (!connectionKey) return;
+    const controller = new AbortController();
+    // Only restore an existing session. Opening results must never initiate a login or submission.
+    const result = fetch("/api/aavso/connection?preload=1", { cache: "no-store",
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) })
+      .then(async response => response.ok && (await response.json()).connected === true).catch(() => false);
+    warmConnection.current = { key: connectionKey, freshness: AbortSignal.timeout(30_000), result };
+    return () => { controller.abort(); warmConnection.current = null; };
+  }, [connectionKey]);
   const [toast, setToast] = useState("");
 
   const restoredAccount = useRef<string | null>(null);
@@ -765,12 +781,6 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       return;
     }
     if (submissionConnectionCheck.current || submissionBusy) return;
-    const local = browser.workspace?.jobs.get(job.id);
-    if (local && !local.synced) {
-      try { await browser.workspace!.syncResults(local); await loadAccount(); }
-      catch (error) { setToast(apiErrorMessage(error, "Could not save the results")); return; }
-      if (!local.synced) { setToast(local.syncError || "Save the results before submitting."); return; }
-    }
     const report = job.artifacts.find((artifact) => artifact.kind === "report");
     const images = job.artifacts.filter((artifact) => artifact.kind === "plot" || artifact.kind === "image").slice(0, 3);
     if (!report || !images.length) {
@@ -793,8 +803,19 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     setToast("");
     const failed=(message:string)=>{setSubmissionPreparation("failed");setSubmissionProgress(null);setSubmissionError(message);setSubmissionOpen(null);setToast(message);};
     try {
-      let connected = false;
-      for (let attempt = 0; attempt < 70; attempt++) {
+      const local = browser.workspace?.jobs.get(job.id);
+      if (local && !local.synced) {
+        setSubmissionProgress({percent:1,message:"Saving reduction results to your account",active:true});
+        await browser.workspace!.syncResults(local);
+        if (controller.signal.aborted) return;
+        if (!local.synced) { failed(local.syncError || "Save the results before submitting."); return; }
+        setSubmissionProgress({percent:1,message:"Checking your AAVSO connection",active:true});
+      }
+      const warmed = warmConnection.current;
+      const key = JSON.stringify([user?.id, connectedObserverCode ?? user?.observerCode, job.id]);
+      let connected = warmed?.key === key && !warmed.freshness.aborted ? await warmed.result : false;
+      if (controller.signal.aborted) return;
+      for (let attempt = 0; !connected && attempt < 70; attempt++) {
         const response = await fetch("/api/aavso/connection", { cache: "no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15_000)]) });
         const connection = await readApiPayload<{ connected?: boolean; state?: string; percent?:number; message?: string; error?: string }>(response, "Could not check the AAVSO connection");
         if(controller.signal.aborted)return;

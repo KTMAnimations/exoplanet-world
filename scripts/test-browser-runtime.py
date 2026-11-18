@@ -639,13 +639,14 @@ async def tests(directory, handler, origin, expected):
         }""", {"id": job_id, "review": recovered})
         assert client_analysis["suggestions"]["state"] == "succeeded", client_analysis["suggestions"]
         assert client_analysis["diagnostics"]["state"] == "succeeded", client_analysis["diagnostics"]
-        assert client_analysis["diagnostics"]["total"] == 44
+        assert client_analysis["diagnostics"]["completed_frames"] == client_analysis["diagnostics"]["total_frames"] == 44
         await page.screenshot(path=str(directory / "browser-workspace.png"), full_page=True)
         print("Browser upload, calibrated review, IndexedDB recovery, exclusions and analysis lifecycle: PASS", flush=True)
         if not args.live:
             assert not handler.plate_uploads, "Browser review must never upload an image automatically"
             applied = await page.evaluate("""async ({id,review})=>{
-              const optional={reference_file:review.frames[0].path,revision:review.revision,target:[42,42],comparisons:[[90,42],[42,90]],excluded_frames:review.excluded_frames};
+              // Request a different comparison set so this is an in-flight check, not the just-saved result.
+              const optional={reference_file:review.frames[0].path,revision:review.revision,target:[42,42],comparisons:[[42,90]],excluded_frames:review.excluded_frames};
               const check=await(await fetch('/api/jobs/'+id+'/diagnostics',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(optional)})).json();
               if(check.state!=='queued')throw Error(JSON.stringify(check));
               const choice={reference_file:review.frames[0].path,revision:review.revision,planet_name:'WASP-12 b',calibrated:false,solver:'auto',force:true};
@@ -681,7 +682,8 @@ async def tests(directory, handler, origin, expected):
               return (await fetch('/api/jobs/'+id+'/selection/solve?'+search)).json();
             }""", {"id": job_id, "review": recovered})
             assert restored["state"] == "succeeded" and restored["wcs_sha256"] == applied["wcs_sha256"], restored
-            assert len(handler.plate_uploads) == 2 and not handler.native_job_calls
+            assert len(handler.plate_uploads) == 2, [(item["calibrated"], item.get("force")) for item in handler.plate_uploads]
+            assert not handler.native_job_calls, handler.native_job_calls
             print("Foreground plate solving interrupts comparison checks; raw/calibrated exports pass native FITS validation; saved WCS recovers: PASS", flush=True)
             before_failure = await page.evaluate("async id=>(await(await fetch('/api/jobs/'+id)).json()).job", job_id)
             await page.evaluate("async id=>fetch('/api/jobs/'+id+'/cancel',{method:'POST'})", job_id)
@@ -743,7 +745,8 @@ async def tests(directory, handler, origin, expected):
             assert reconnected_solve["wcs_sha256"] == applied["wcs_sha256"], reconnected_solve
             reconnected_job = await page.evaluate("async id=>(await(await fetch('/api/jobs/'+id)).json()).job", job_id)
             assert (reconnected_job["id"], reconnected_job["attempt"], reconnected_job["checksumSha256"]) == (job_id, before_failure["attempt"], before_failure["checksumSha256"])
-            assert len(handler.plate_uploads) == 2 and not handler.native_job_calls
+            assert len(handler.plate_uploads) == 2, [(item["calibrated"], item.get("force")) for item in handler.plate_uploads]
+            assert not handler.native_job_calls, handler.native_job_calls
             print("Reconnecting rejects different bytes and durably restores the original ZIP, exclusions and WCS without replacing the observation: PASS", flush=True)
         selection = {"reference_frame": review["frames"][0]["path"], "target": [42, 42], "comparisons": [[90, 42], [42, 90]],
             "excluded_frames": recovered["excluded_frames"], "planet_name": "WASP-12 b", "pixel_binning": "1x1", "filter_name": "V",

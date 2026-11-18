@@ -280,7 +280,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     return () => { frameCache.clear(); previews.clear(); };
   }, [job.id]);
 
-  const loadFrame = useCallback((frameIndex: number, resolution: "preview" | "full" = frameResolution, view = effectiveFrameView) => {
+  const loadFrame = useCallback((frameIndex: number, resolution: "preview" | "full" = frameResolution, view = effectiveFrameView, background = false) => {
     if (!review || !review.frames[frameIndex]) return Promise.reject(new Error("This frame is unavailable."));
     const expectedFrame = review.frames[frameIndex];
     const key = framePreviewKey(job.id, review.revision, loadAttempt, frameIndex, view, resolution);
@@ -303,7 +303,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       // loading state and retry once instead of requiring a tab round trip.
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          response = await fetch(`/api/jobs/${job.id}/frames/${frameIndex}?view=${view}&resolution=${resolution}&pixel_encoding=lossless`, { cache: "no-store", signal });
+          response = await fetch(`/api/jobs/${job.id}/frames/${frameIndex}?view=${view}&resolution=${resolution}&pixel_encoding=lossless`, { cache: "no-store", signal, priority: background ? "low" : "auto" });
           if (![408, 500, 502, 503, 504].includes(response.status) || attempt) break;
           await response.body?.cancel();
         } catch (reason) { if (signal.aborted || attempt) throw reason; }
@@ -339,6 +339,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     automaticFrame.current = frameIndex;
     setIndex(frameIndex); setFrameError("");
   }, [job.id, review, loadAttempt, effectiveFrameView]);
+
+  const loadPlaybackFrame = useCallback((i: number) => loadFrame(i, "preview", effectiveFrameView, true), [loadFrame, effectiveFrameView]);
 
   useEffect(() => {
     if (!review || !currentFrame) return;
@@ -394,7 +396,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   useEffect(() => {
     if (step !== "frames" || !reviewVisible || referenceIndex < 0 || review?.frames[referenceIndex]?.error) return;
     let stale = false;
-    void loadFrame(referenceIndex, "full", "uploaded").then(frame => {
+    void loadFrame(referenceIndex, "full", "uploaded", true).then(frame => {
       if (!stale) setReferencePreview(frame);
     }).catch(() => { /* Opening Select stars retries through the same frame cache. */ });
     return () => { stale = true; };
@@ -867,7 +869,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const progressSummary = progressPercent === null ? "" :
     `${activityLabel === "Comparison-star check" ? `${activity!.completed} of ${activity!.total} frames · ` : ""}${Math.floor(progressPercent)}%`;
   const playback = step === "frames" ? <FramePlayback frames={review.frames} frameIndices={navigationIndices} index={index} ready={Boolean(rawPreview)} disabled={disabled}
-    preloadable={effectiveFrameView === "calibrated" ? framePreparation?.frames ?? {} : undefined} pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} onPlayingChange={setPlaybackActive} /> : null;
+    preloadable={effectiveFrameView === "calibrated" ? framePreparation?.frames ?? {} : undefined} pauseKey={playbackPauseKey} loadFrame={loadPlaybackFrame} onAdvance={advancePlayback} onFrame={moveToFrame} onPlayingChange={setPlaybackActive} /> : null;
 
   return <section className="observation-review">
     {activity && createPortal(<div className="star-preparation" role="status" aria-live="polite">

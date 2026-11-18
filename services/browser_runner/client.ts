@@ -363,6 +363,7 @@ export class BrowserWorkspace {
   private plateOperations = new Map<string, Promise<Json>>();
   private plateCancellations = new Map<string, Set<AbortController>>();
   private syncing = new Set<string>();
+  private resultUploads = new Map<string, Promise<void>>();
   private deviceId = "";
   private checkpointing: Promise<void> = Promise.resolve();
   private releaseLocks: (() => void)[] = [];
@@ -1437,20 +1438,34 @@ export class BrowserWorkspace {
       ...(job.state === "succeeded" && !job.synced ? { syncError: job.syncError?.slice(0, 2000) } : {}) };
   }
 
-  async syncResults(job: BrowserJob) {
-    if (job.preparedOnly) return;
+  syncResults(job: BrowserJob): Promise<void> {
+    if (job.preparedOnly || job.synced || job.accountResults) return Promise.resolve();
+    const attempt = job.attempt;
+    const key = `${job.id}/${attempt}`;
+    const pending = this.resultUploads.get(key);
+    if (pending) return pending;
+    const upload = this.publishResults(job, attempt).finally(() => this.resultUploads.delete(key));
+    this.resultUploads.set(key, upload);
+    return upload;
+  }
+
+  private async publishResults(job: BrowserJob, attempt: string) {
+    const current = () => job.attempt === attempt && this.jobs.get(job.id) === job;
     try {
       await this.register(job);
-      if (job.accountResults) return;
+      if (!current() || job.accountResults || job.synced) return;
       await this.mount(job);
-      const data = await this.rpc<Uint8Array<ArrayBuffer>>("bundle", job, { attempt: job.attempt,
+      const data = await this.rpc<Uint8Array<ArrayBuffer>>("bundle", job, { attempt,
         sourceSha256: job.checksumSha256, metadata: job.metadata });
       const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)), n => n.toString(16).padStart(2, "0")).join("");
+      if (!current()) return;
       await readApiResponse(await this.server(`jobs/${job.id}/results`, undefined, { body: new Blob([data]),
         headers: { "Content-Type": "application/zip", "x-browser-device": this.deviceId,
-          "x-local-attempt": job.attempt, "x-content-sha256": hash } }), "Could not save browser results to your account");
+          "x-local-attempt": attempt, "x-content-sha256": hash } }), "Could not save browser results to your account");
+      if (!current()) return;
       this.changed(job, { synced: true, syncError: "" }); await this.save(job);
     } catch (error) {
+      if (!current()) return;
       this.changed(job, { syncError: detail(error) }); await this.save(job).catch(() => {});
       await this.syncStatus(job);
     }
@@ -1947,7 +1962,8 @@ export class BrowserWorkspace {
       const command = action === "selection/target-check" ? "target-check" : action === "selection/calibrate" ? "calibrate" : ["selection/solve", "selection/catalog"].includes(action) ? "solve" : /^frames\/\d+$/.test(action) ? "frame" : action;
       if (!["target-check", "calibrate", "solve", "frame", "review", "review/preparation", "report", "chart", "quick-look"].includes(command)) return json({ error: "This action is unavailable in the browser workspace" }, 404);
       if (command === "target-check" && this.active) return json({ retry: true }, 409);
-      if (command === "frame" || command === "calibrate" || command === "review" && method === "PATCH") {
+      const preloadingPixels = init?.priority === "low" && (command === "frame" || command === "calibrate");
+      if (!preloadingPixels && (command === "frame" || command === "calibrate" || command === "review" && method === "PATCH")) {
         // Comparison checks outlive their controls when returning to frame
         // review. Give viewing and editing priority, restoring the saved review
         // rather than leaving the viewer stuck on a generic busy error.
@@ -1955,7 +1971,10 @@ export class BrowserWorkspace {
         await this.stopAnalysis(id, undefined, signal);
         signal?.throwIfAborted();
       }
-      if (this.active) throw new Error("The browser is computing. Wait for this operation to finish.");
+      // Speculative reads share the serial queue with checks on this mounted
+      // observation. Only a user-initiated view/edit may interrupt those checks.
+      const queuedBehindCheck = preloadingPixels && this.backgroundAnalysis?.jobId === id && this.mounted === id;
+      if (this.active && !queuedBehindCheck) throw new Error("The browser is computing. Wait for this operation to finish.");
       await this.mount(job);
       const result = await this.rpc(command, job, { ...parameters, ...body,
         ...(command === "frame" ? { index: Number(parts[1]) } : {}),

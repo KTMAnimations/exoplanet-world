@@ -380,6 +380,29 @@ test('browser status recovery clears stale outage messages without hiding unsave
   h.workspace.dispose();
 });
 
+test('automatic Local result sync and a Submit click share one bundle and upload, and a failed upload can retry', async () => {
+  let finish, uploads = 0;
+  const h = browserAdapter({networkOverride:async path => {
+    if (!path.endsWith('/results')) return;
+    uploads++;
+    return new Promise(resolve => { finish = resolve; });
+  }});
+  h.job.state = 'succeeded';
+  for (const status of [503, 200]) {
+    finish = null;
+    const first = h.workspace.syncResults(h.job);
+    assert.equal(h.workspace.syncResults(h.job), first);
+    for (let i = 0; i < 50 && !finish; i++) await new Promise(setImmediate);
+    assert.ok(finish);
+    finish(Response.json(status === 200 ? {} : {error:'offline'}, {status})); await first;
+    assert.equal(!!h.job.synced, status === 200);
+  }
+  await h.workspace.syncResults(h.job);
+  assert.equal(uploads, 2);
+  assert.equal(h.commands.filter(c => c.command === 'bundle').length, 2);
+  h.workspace.dispose();
+});
+
 test('a failed result save reports the save error while retaining completed local results', async () => {
   const h = browserAdapter({ networkOverride: async url => url.endsWith('/results')
     ? Response.json({ error: 'Result format unavailable.' }, { status: 422 }) : undefined });
@@ -523,6 +546,23 @@ test('reconnecting rejects a different source before replacing saved bytes or it
   assert.equal(h.workspace.files.get(h.job.id), h.file); assert.equal(h.workspace.snapshots.get(h.job.id), snapshot);
   assert.equal(h.job.state, 'failed'); assert.equal(h.job.attempt, 'attempt'); assert.equal(h.workspace.active, null);
   assert.equal(h.workers[0].terminated, true);
+  h.workspace.dispose();
+});
+
+test('speculative playback, reference pixels and automatic calibration never cancel Local comparison checks', async () => {
+  const h = browserAdapter();
+  const options = {method:'POST', body:JSON.stringify({reference_file:'a.fits', revision:'rev', target:[2,2], comparisons:[[4,4]]})};
+  await h.workspace.fetch('/api/jobs/job/diagnostics', options);
+  const worker = h.workers[0], pending = worker.pending;
+  assert.equal(pending.command, 'diagnostics');
+  for (const url of ['frames/1?resolution=preview','frames/0?resolution=full','selection/calibrate']) {
+    assert.ok((await h.workspace.fetch('/api/jobs/job/' + url, {...(url.includes('calibrate') && options),priority:'low'})).ok);
+    assert.equal(worker.terminated, undefined);
+    assert.equal(h.workspace.active,'job');
+  }
+  worker.onmessage({data:{id:pending.id, result:{state:'succeeded'}}});
+  await new Promise(setImmediate);
+  assert.equal((await (await h.workspace.fetch('/api/jobs/job/diagnostics?status=true',options)).json()).state,'succeeded');
   h.workspace.dispose();
 });
 

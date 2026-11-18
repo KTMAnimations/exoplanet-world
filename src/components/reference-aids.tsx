@@ -115,7 +115,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
           try { localStorage.setItem(previewKey, "calibrated"); } catch { /* Storage may be unavailable. */ }
           return;
         }
-        const response = await fetch(`/api/jobs/${jobId}/selection/calibrate`, { method: "POST", headers: { "Content-Type": "application/json" },
+        const response = await fetch(`/api/jobs/${jobId}/selection/calibrate`, { method: "POST", priority: "low", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision, calibrated: true }), signal: AbortSignal.any([abort.signal, AbortSignal.timeout(70_000)]) });
         const preview = await readApiResponse<CalibratedPreview>(response, "Could not restore the calibrated preview");
         validateAidReference(preview, reference); pixelsForFrame(preview);
@@ -158,7 +158,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
           if (calibrationAvailable && next.state === "succeeded" && next.calibrated) {
             void (async () => {
               try {
-              const response = await fetch(`/api/jobs/${jobId}/selection/calibrate`, { method: "POST", headers: { "Content-Type": "application/json" },
+              const response = await fetch(`/api/jobs/${jobId}/selection/calibrate`, { method: "POST", priority: "low", headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision, calibrated: true }), signal: AbortSignal.any([abort.signal, AbortSignal.timeout(70_000)]) });
               const preview = await readApiResponse<CalibratedPreview>(response, "Could not restore the calibrated preview");
               validateAidReference(preview, reference);

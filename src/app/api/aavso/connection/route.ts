@@ -11,12 +11,13 @@ type Profile = { observerCode: string; observer: unknown; equipment: unknown; se
 type ConnectionStatus = { state: "connecting" | "verification" | "connected" | "failed"; connected: boolean; percent: number; message: string; errorCode?: string; profile?: Profile };
 const noStore = { "Cache-Control": "no-store, private" };
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const user = await requireUser();
+    const preload = new URL(request.url).searchParams.get("preload") === "1";
     const session = await aavsoSession(user.id);
     const resume = async () => {
-      if (!user.observerCode) return NextResponse.json({ state: "disconnected", connected: false }, { headers: noStore });
+      if (preload || !user.observerCode) return NextResponse.json({ state: "disconnected", connected: false }, { headers: noStore });
       const restored = await aavsoConnectionRequest("/resume", { method: "POST", body: JSON.stringify({ owner_id: user.id, user_id: user.id, observer_code: user.observerCode }) });
       const { session: restoredSession, ...status } = await restored.json();
       if (!/^[a-zA-Z0-9_-]{40,100}$/.test(restoredSession)) throw new Error("Invalid session handle");
@@ -26,17 +27,18 @@ export async function GET() {
     };
     if (!session) return await resume();
     let response;
-    try { response = await aavsoConnectionRequest(`/${session}?owner_id=${encodeURIComponent(user.id)}`, {}, 10_000); }
+    try { response = await aavsoConnectionRequest(`/${session}?owner_id=${encodeURIComponent(user.id)}${preload ? "&preload=true" : ""}`, {}, 10_000); }
     catch (error) { if (error instanceof Response && error.status === 428) return await resume(); throw error; }
     const { profile, ...status } = await response.json() as ConnectionStatus;
     if (status.state === "connected" && profile) {
       if (!/^[A-Z0-9-]{2,16}$/.test(profile.observerCode)) throw new Error("Invalid observer code");
       if (profile.observerCode !== user.observerCode) throw new Response("Sign out to use a different AAVSO account.", { status: 409 });
+      if (preload) return NextResponse.json({ connected: true, observerCode: profile.observerCode }, { headers: noStore });
       const saved = { observer: profile.observer, equipment: profile.equipment, setup: profile.setup, verifiedAt: new Date().toISOString() };
       await query("UPDATE users SET observer_code = $2, aavso_profile = $3::jsonb, updated_at = now() WHERE id = $1", [user.id, profile.observerCode, JSON.stringify(saved)]);
       return NextResponse.json({ ...status, observerCode: profile.observerCode, setup: profile.setup }, { headers: noStore });
     }
-    return NextResponse.json(status, { headers: noStore });
+    return NextResponse.json(preload ? { connected:false } : status, { headers: noStore });
   } catch (error) {
     return connectionRouteError(error);
   }
