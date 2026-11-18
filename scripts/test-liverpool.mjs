@@ -1,3 +1,5 @@
+import { archiveTiming } from "../src/lib/archive-candidates.ts";
+import { archivePriority } from "../src/lib/microobservatory.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -17,6 +19,8 @@ function routes({ signedIn = true, sameOrigin = true, active = false, truncated 
   const bad = new Set();
   const mocks = {
     "node:crypto": { randomUUID: () => "new-job" },
+    "@/lib/archive-candidates": { archiveTiming },
+    "@/lib/microobservatory": { archivePriority },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
     "@/lib/discovery-access": { discoveryBody: async request => request.json() },
     "@/lib/session": { requireUser: async () => { calls.push({ signIn: true }); if (!signedIn) throw new Response("Authentication required.", { status: 401 }); return { id: "owner", observerCode: "TEST" }; },
@@ -33,7 +37,7 @@ function routes({ signedIn = true, sameOrigin = true, active = false, truncated 
     }, rememberArchiveImport: async (owner, id, run) => calls.push({ receipt: { owner, id, run } }),
       badArchiveDatasets: async owner => { calls.push({ flags: owner }); return bad; }, isBadArchiveDataset },
     "@/lib/observation-history": { archiveImportHistory: async owner => { calls.push({ history: owner }); return new Map([[archiveDatasetKey(run), history]]); } },
-    "@/lib/aavso-observations": { aavsoObservations: async code => { calls.push({ observer: code }); return submissions; } },
+    "@/lib/aavso-observations": { recentAavsoObservations: () => undefined, aavsoObservations: async code => { calls.push({ observer: code }); return submissions; } },
   };
   const exports = {};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/app/api/liverpool/route.ts", import.meta.url), "utf8"),
@@ -131,7 +135,7 @@ test("Cached Liverpool listing loads without a target, retains exact import quer
   assert.equal(result.body.searched_hosts, 42);
   assert.equal(result.body.catalogue_hosts, 8717);
   assert.equal(result.body.catalogue_date, "2026-10-29");
-  assert.equal(r.calls.some(c => c.browse || c.worker || c.observer || c.history), false);
+  assert.equal(r.calls.some(c => c.browse || c.worker || c.observer), false);
 });
 
 

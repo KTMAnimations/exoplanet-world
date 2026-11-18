@@ -29,8 +29,10 @@ function database() {
 /** Session-scoped, lossless previews; originals and saved observations are separate. */
 export class FramePreviewDiskStorage implements FramePreviewStorage {
   private session = crypto.randomUUID();
+  private savedKeys = new Set<string>();
 
   async get(key: string) {
+    if (!this.savedKeys.has(key)) return undefined;
     const session = this.session;
     const db = await database();
     const saved = await new Promise<StoredPreview | undefined>((resolve, reject) => {
@@ -53,7 +55,10 @@ export class FramePreviewDiskStorage implements FramePreviewStorage {
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction("frames", "readwrite");
       transaction.objectStore("frames").put({id:`${session}:${key}`, session, data, compressed, expires:Date.now() + 24 * 60 * 60 * 1000} satisfies StoredPreview);
-      transaction.oncomplete = () => resolve();
+      transaction.oncomplete = () => {
+        if (session === this.session) this.savedKeys.add(key);
+        resolve();
+      };
       transaction.onerror = transaction.onabort = () => reject(new Error("Could not cache all frames. Free browser storage and retry."));
     });
   }
@@ -61,6 +66,7 @@ export class FramePreviewDiskStorage implements FramePreviewStorage {
   async clear() {
     const session = this.session;
     this.session = crypto.randomUUID();
+    this.savedKeys.clear();
     if (!connection) return;
     const db = await database();
     await new Promise<void>((resolve, reject) => {

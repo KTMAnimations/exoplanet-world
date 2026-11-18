@@ -108,3 +108,17 @@ test('prefetch endpoints enforce owner, archive phase and feature flag before ac
     assert.equal(response.headers.get('x-browser-source-receipt'),null);
   }
 });
+
+test('growing manifests open a resumed original only once and never reopen newly verified files', async () => {
+  const saved = initial(), reads = [], downloads = [];
+  saved.files[frames[0].path] = source(frames[0]);
+  let count = 0;
+  await prefetchArchive({...defaults(saved), status:async () => {
+    count++;
+    return status(frames.slice(0,count), count === frames.length);
+  }, read:async file => reads.push(file.file), download:async query => {
+    const i = Number(query.get('frame')); downloads.push(i); return source(frames[i]);
+  }});
+  assert.deepEqual(reads, ['file-0']);
+  assert.deepEqual(downloads, [1,2,3,4,5]);
+});

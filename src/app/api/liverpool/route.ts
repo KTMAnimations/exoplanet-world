@@ -1,3 +1,5 @@
+import { archivePriority } from "@/lib/microobservatory";
+import { archiveTiming } from "@/lib/archive-candidates";
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { discoveryBody } from "@/lib/discovery-access";
@@ -7,7 +9,7 @@ import { serializeJob, type JobRow } from "@/lib/jobs";
 import { liverpoolQuery } from "@/lib/liverpool";
 import { browseLiverpool, browseRecentLiverpool, createWorkerJob } from "@/lib/worker";
 import { archiveDatasetKey, flagArchiveDataset, rememberArchiveImport, badArchiveDatasets, isBadArchiveDataset } from "@/lib/archive-flags";
-import { aavsoObservations } from "@/lib/aavso-observations";
+import { aavsoObservations, recentAavsoObservations } from "@/lib/aavso-observations";
 import { archiveImportHistory } from "@/lib/observation-history";
 
 export const runtime = "nodejs";
@@ -26,27 +28,24 @@ export async function GET(request: Request) {
     const user = await requireUser();
     const params = new URL(request.url).searchParams;
     const checks = params.get("checks") === "1" && params.size === 1;
-    if (!params.size) {
-      const [listing, bad] = await Promise.all([browseRecentLiverpool(), badArchiveDatasets(user.id)]);
-      return NextResponse.json({ ...listing, runs: listing.runs.map(run => {
-        const { files: _files, science_files: _names, ...visible } = run;
-        void _files; void _names;
-        return { ...visible, badData: isBadArchiveDataset(run, bad) };
-      }) }, { headers });
-    }
-    const listingRequest = checks ? browseRecentLiverpool() : browseLiverpool(liverpoolQuery(Object.fromEntries(params)));
+    const recent = !params.size;
+    const listingRequest = checks || recent ? browseRecentLiverpool() : browseLiverpool(liverpoolQuery(Object.fromEntries(params)));
     const [listing, history, bad] = await Promise.all([listingRequest, archiveImportHistory(user.id), badArchiveDatasets(user.id)]);
     const hasReceipts = listing.runs.some(run => history.get(archiveDatasetKey(run))?.some(item => item.receiptId));
-    const submissions = hasReceipts ? await aavsoObservations(user.observerCode).catch(() => null) : [];
+    const saved = recentAavsoObservations(user.observerCode, 60_000);
+    const submissions = saved ?? (hasReceipts && !recent ? await aavsoObservations(user.observerCode, 60_000).catch(() => null) : []);
     const runs = listing.runs.map(run => {
       const { files: _files, science_files: _names, ...visible } = run;
       void _files; void _names;
       const owned = history.get(archiveDatasetKey(run)) ?? [];
       const receipts = new Set(owned.map(item => item.receiptId).filter(Boolean));
-      const status = { id: run.id, history: owned, submissions: submissions?.filter(item => receipts.has(item.id)) ?? [] };
-      return checks ? status : { ...visible, ...status, badData: isBadArchiveDataset(run, bad) };
+      return { ...visible, timing: archiveTiming(run), badData: isBadArchiveDataset(run, bad),
+        history: owned.map(item => ({ ...item, submitted: recent && !saved && Boolean(item.receiptId) })),
+        submissions: submissions?.filter(item => receipts.has(item.id)) ?? [] };
     });
-    return NextResponse.json(checks ? { runs, submissionCheckError: submissions === null ? "Could not check AAVSO submissions." : null } : { ...listing, runs }, { headers });
+    if (checks) return NextResponse.json({ runs: runs.map(({id,history,submissions}) => ({id,history,submissions})),
+      submissionCheckError: submissions === null ? "Could not check AAVSO submissions." : null }, { headers });
+    return NextResponse.json({ ...listing, historyPending: recent && hasReceipts && !saved, runs: runs.sort((a,b) => archivePriority(a) - archivePriority(b)) }, { headers });
   } catch (error) { return failure(error, "Could not search Liverpool. Try again."); }
 }
 
@@ -65,8 +64,7 @@ export async function POST(request: Request) {
     if (!run) throw new Response("This Liverpool sequence changed. Search again.", { status: 409 });
     if (listing.truncated || run.import_error) throw new Response(run.import_error || "The complete sequence could not be verified.", { status: 422 });
     if (isBadArchiveDataset(run, await badArchiveDatasets(user.id))) throw new Response("You marked this dataset as bad. Undo its flag before importing.", { status: 409 });
-    const history = await archiveImportHistory(user.id);
-    if (history.get(archiveDatasetKey(run))?.length && body.confirmImport !== true)
+    if (body.confirmImport !== true && (await archiveImportHistory(user.id)).get(archiveDatasetKey(run))?.length)
       return NextResponse.json({ confirmationRequired: true }, { status: 409, headers });
     const id = randomUUID();
     await query(`INSERT INTO jobs (id, user_id, source_name, state, progress, message, target, telescope, frame_count)

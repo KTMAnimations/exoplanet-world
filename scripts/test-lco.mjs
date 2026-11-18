@@ -1,3 +1,5 @@
+import { archiveTiming } from "../src/lib/archive-candidates.ts";
+import { archivePriority } from "../src/lib/microobservatory.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -17,6 +19,7 @@ function routes({ signedIn = true, origin = true, active = false, bad = false, r
     "node:fs/promises": {},
     "node:path": {},
     "node:crypto": { randomUUID: () => "new-job" },
+    "@/lib/archive-candidates": { archiveTiming },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
     "@/lib/session": { requireUser: async () => { if (!signedIn) throw new Response("Sign in", { status: 401 }); return { id: "owner", observerCode: "REAL" }; },
       assertSameOrigin: () => { if (!origin) throw new Response("Wrong origin", { status: 403 }); } },
@@ -28,12 +31,12 @@ function routes({ signedIn = true, origin = true, active = false, bad = false, r
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerError) throw new Response("LCO unavailable", { status: 502 }); } },
     "@/lib/observation-history": { observationHistory: async owner => { calls.push({ historyOwner: owner }); return history; },
       archiveImportHistory: async owner => { calls.push({ historyOwner: owner }); const result=new Map(); for(const item of history.filter(item=>item.dataset)) { const datasetKey=archiveDatasetKey(item.dataset); for(const key of archiveDatasetFlagKeys(item.dataset)) result.set(key,[...result.get(key)??[],{id:item.id,submitted:false,overlap:0,sameFrames:false,datasetKey,receiptId:item.submitted?item.receiptId:undefined}]); } return result; } },
-    "@/lib/microobservatory": { archiveHistory },
+    "@/lib/microobservatory": { archiveHistory, archivePriority },
     "@/lib/archive-submission-matches": { archiveSubmissionMatches: async (run, records) => ({ matches: matchingAavsoObservations(run, records), error: null }) },
-    "@/lib/aavso-observations": { aavsoObservations: async code => { calls.push({ observer: code }); if (submissionError) throw Error("Unavailable"); return submissions; }, matchingAavsoObservations,
+    "@/lib/aavso-observations": { recentAavsoObservations: () => undefined, aavsoObservations: async code => { calls.push({ observer: code }); if (submissionError) throw Error("Unavailable"); return submissions; }, matchingAavsoObservations,
       sameInstrumentObservations: async (run, records, aliases) => { if (profiles === "unavailable") throw Error("Unavailable");
         return matchingAavsoObservations(run, records, aliases).filter(record => `${profiles[record.id] ?? ""} `.toLowerCase().startsWith(`${run.telescope} ${run.camera} `.toLowerCase())); } },
-    "@/lib/archive-flags": { archiveDatasetKey, archiveDatasetFlagKeys, isBadArchiveDataset: (run, bad) => bad.has("key"), badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key"] : []); },
+    "@/lib/archive-flags": { archiveDatasetKey, archiveDatasetFlagKeys, isBadArchiveDataset: (run, bad) => bad.has("key"), badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key", ...runs.map(archiveDatasetKey)] : []); },
       rememberArchiveImport: async (owner, jobId, run) => { calls.push({ receiptOwner: owner, jobId, run }); if (receiptError) throw receiptError; },
       flagArchiveDataset: async (owner, run, bad) => calls.push({ flagOwner: owner, run, bad }) },
   };
@@ -136,14 +139,14 @@ test("LCO browsing exposes only personal history/flags and no private frame file
   assert.ok(r.calls.some(c => c.historyOwner === "owner")); assert.ok(r.calls.some(c => c.flagsOwner === "owner"));
 });
 
-test("initial LCO results do not wait for workspace or AAVSO history", async () => {
+test("initial LCO results include local receipts without waiting for AAVSO", async () => {
   const r = routes({ bad: true });
   const result = await r.get({ ...search, page: "0" }, false);
   assert.equal(result.status, 200);
   assert.equal(result.body.historyPending, true);
   assert.equal(result.body.runs[0].badData, true);
   assert.equal(Object.hasOwn(result.body.runs[0], "science_files"), false);
-  assert.equal(r.calls.some(call => call.observer || call.historyOwner), false);
+  assert.equal(r.calls.some(call => call.observer), false);
   assert.equal(r.calls.find(call => call.search).search.page, "0");
   for (const page of ["-1", "00", "1000", "1&limit=9999", 1, null]) assert.throws(() => lcoQuery({ ...search, page }));
 });
@@ -229,7 +232,7 @@ test('LCO submissions belong only to the exact imported dataset and current obse
   const record={id:'1',target:'HAT-P-32 b',star:'HAT-P-32',observedAt:'2020-11-14',observerCode:'REAL',url:'https://apps.aavso.org/exosite/g/1/'};
   const r=routes({runs:rows,history:[{id:'owned',dataset:base,submitted:true,receiptId:'1'}],submissions:[record]});
   for(const result of [(await r.get()).body,(await r.recent(false,rows.map(row=>row.id))).body]) {
-    assert.deepEqual(Array.from(result.runs,row=>row.submissions.length),[1,0,0,0,0,0]);
+    assert.deepEqual(Array.from(result.runs).filter(row => row.submissions.length).map(row => row.id), [base.id]);
   }
   for(const history of [[],[{id:'unsubmitted',dataset:base}], [{id:'different-receipt',dataset:base,submitted:true,receiptId:'2'}]]) {
     const isolated=routes({runs:[base],history,submissions:[record]});
@@ -301,7 +304,7 @@ test("the minimum-frame filter uses complete dataset counts, includes its bounda
       return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
     useRef(initial) { const i = cursor++; if (!(i in states)) states[i] = { current: initial }; return states[i]; },
     useEffect() {}, useMemo: fn => fn(),
-  }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, '@/lib/api-response': {}, '@/components/candidate-investigation-link': { CandidateInvestigationLink: 'a' } };
+  }, '@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, '@/lib/api-response': {}, '@/components/candidate-investigation-link': { CandidateInvestigationLink: 'a' } };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/lco-recent-targets.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText, { exports, require: name => mocks[name], URLSearchParams });
@@ -340,7 +343,8 @@ test('recent LCO status checks match owned import receipts and confirmed AAVSO r
   const records=[{id:'1',target:'HAT-P-32 b',star:'HAT-P-32',observedAt:'2020-11-14',observerCode:'REAL',url:'https://apps.aavso.org/exosite/g/1/'}];
   const r=routes({runs:[dated],history:[{id:'owned-run',dataset:dated,submitted:true,receiptId:'1'}],submissions:records});
   const initial=await r.recent();
-  assert.equal(r.calls.some(c=>c.observer||c.historyOwner),false);
+  assert.equal(r.calls.some(c=>c.observer),false);
+  assert.equal(initial.body.runs[0].history[0].submitted,true);
   const checked=await r.recent(false,[run.id]);
   assert.equal(checked.status,200);
   assert.equal(checked.body.runs[0].history[0].id,'owned-run');
@@ -382,7 +386,7 @@ test('recent LCO rows stay importable while loading personal labels, then link t
   const react={useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;dirty=true;}];},
     useRef(initial){const i=cursor++;if(!(i in states))states[i]={current:initial};return states[i];},
     useMemo:fn=>fn(),useEffect(fn,deps){const i=effectCursor++;if(!dependencies[i]||deps.some((value,j)=>value!==dependencies[i][j])){dependencies[i]=deps;effects.push(()=>{cleanups[i]?.();cleanups[i]=fn();});}}};
-  const mocks={react,'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{default:'a'},
+  const mocks={react,'@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{default:'a'},
     '@/lib/api-response':{apiErrorMessage:e=>e.message,readApiResponse:async response=>{const data=await response.json();if(!response.ok)throw Error(data.error);return data;}}};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/lco-recent-targets.tsx',import.meta.url),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX},
@@ -417,7 +421,7 @@ test('Show more while a history check runs keeps that check and asks only about 
   const react={useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;dirty=true;}];},
     useRef(initial){const i=cursor++;if(!(i in states))states[i]={current:initial};return states[i];},
     useMemo:fn=>fn(),useEffect(fn,deps){const i=effectCursor++;if(!dependencies[i]||deps.some((value,j)=>value!==dependencies[i][j])){dependencies[i]=deps;effects.push(()=>{cleanups[i]?.();cleanups[i]=fn();});}}};
-  const mocks={react,'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{default:'a'},'@/components/candidate-investigation-link':{CandidateInvestigationLink:'a'},
+  const mocks={react,'@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{default:'a'},'@/components/candidate-investigation-link':{CandidateInvestigationLink:'a'},
     '@/lib/api-response':{apiErrorMessage:e=>e.message,readApiResponse:async response=>{const data=await response.json();if(!response.ok)throw Error(data.error);return data;}}};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/lco-recent-targets.tsx',import.meta.url),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX},
@@ -479,7 +483,7 @@ test('editing the LCO target preserves dates and sends them with the next search
     useState(initial) { const i = cursor++; if (!(i in states)) states[i] = initial;
       return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
     useEffect() {}, useMemo: fn => fn(), useRef: value => ({ current: value }),
-  }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': {},
+  }, '@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': {},
     '@/lib/api-response': { readApiResponse: async response => response.json() },
     '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': {}, '@/components/lco-recent-targets': {}, '@/components/candidate-investigation-link': {} };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
@@ -534,7 +538,7 @@ test('repeating a cached LCO search reuses the screen and only its explicit arch
   const mocks={react:{
     useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
     useRef(initial){return refs[refCursor++]??(refs[refCursor-1]={current:initial});},useEffect(){},useMemo:fn=>fn(),
-  },'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{},
+  },'@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{},
     '@/lib/api-response':{readApiResponse:async response=>response.json(),apiErrorMessage:error=>error.message},
     '@/components/archive-transit-timing':{useArchiveTransitTiming:()=>({})},'@/components/archive-import-confirmation':{},'@/components/lco-recent-targets':{},'@/components/candidate-investigation-link':{}};
   const source=ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx',import.meta.url),'utf8'),{
@@ -555,4 +559,24 @@ test('repeating a cached LCO search reuses the screen and only its explicit arch
   render().find(node=>node.type==='button'&&node.props.children==='Search LCO archive').props.onClick();await new Promise(setImmediate);
   assert.equal(requests.length,3);assert.equal(requests[2].get('live'),'1');
   assert.equal(render().some(node=>node.type==='button'&&node.props.children==='Search LCO archive'),false);
+});
+
+test('best coverage ranks the whole index before slicing and distinguishes uncertain timing', async () => {
+  const snapshot = JSON.parse(readFileSync(new URL('../src/data/archive-timing.json', import.meta.url)));
+  const planet = snapshot.planets.find(row => !row[7] && row[8] && row[9] > 0 && row[9] < .2 && row[4] > 1 && row[4] < 5 && row[2] > 2 && row[5] && row[6] && row[6] < .005);
+  assert.ok(planet);
+  const at = hours => new Date((planet[3] - 2440587.5 + hours / 24) * 86400000).toISOString();
+  const good = {...run, target:planet[0], start:at(-5), end:at(5)};
+  const missed = {...good, id:'b'.repeat(64), start:at(10), end:at(12)};
+  assert.equal(archiveTiming(good).rank,0);
+  assert.equal(archiveTiming(missed).rank,4);
+  assert.equal(archiveTiming({...good, start:'unknown'}).rank,3);
+  assert.match(archiveTiming({...good,frames:4}).label,/at least 5/);
+  const r = routes({runs:[missed,good]});
+  const result = await r.recent(false,undefined,{view:'datasets',sort:'coverage',limit:'1'});
+  assert.equal(result.body.runs.length,1);
+  assert.equal(result.body.runs[0].id,good.id);
+  assert.match(result.body.runs[0].timing.label,/midpoint.*UTC/);
+  const variable = snapshot.planets.find(row => row[7] && row[2] && row[3]);
+  assert.equal(archiveTiming({...good,target:variable[0]}).rank,3);
 });

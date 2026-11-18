@@ -8,6 +8,7 @@ export const CLOCK_ALLOWANCE_DAYS = 20 / 1440;
 // BJD or HJD on any of these scales is within two minutes of BJD_TDB. Plain JD
 // does not say whether it is geocentric, so it stays a manual decision.
 const TIME_SYSTEM = /^(?:(?:BJD|HJD)(?:[ _/-]?(?:TDB|TBD|TT|TCB|UTC))?|UTC-BJD)$/i;
+export function isTransitTimeSystem(value: unknown) { return typeof value === "string" && TIME_SYSTEM.test(value.trim()); }
 export type TransitRow = Record<string, unknown>;
 export type TransitCandidate = {
   name: string; status: "overlap" | "outside" | "uncertain"; reason: string;
@@ -97,7 +98,7 @@ export function matchTransitWindow(names: string[], rows: TransitRow[], times: s
       // Each PS row is one publication. Never combine an epoch from one paper
       // with a period from another or interpret limits as measurements. An
       // incomplete row cannot place a transit, but it can contradict one.
-      const complete = row.ttv_flag === 0 && TIME_SYSTEM.test(String(row.pl_tsystemref)) && positive(duration) && periodError !== null && epochError !== null
+      const complete = row.ttv_flag === 0 && isTransitTimeSystem(row.pl_tsystemref) && positive(duration) && periodError !== null && epochError !== null
         && durationError !== null && 3 * durationError < duration && row.pl_trandurlim === 0 && duration / 24 < period / 2 && periodError < period / 100;
       const farCycle = Math.max(Math.abs((start - epoch) / period), Math.abs((end - epoch) / period)) + 2 + Math.ceil(CLOCK_ALLOWANCE_DAYS / period);
       // Linear uncertainty sum is conservative even when epoch/period covariance
@@ -241,7 +242,7 @@ export function exoticMidpoint(times: string[], ephemeris: ExoticEphemeris | nul
 // `late-start`/`early-end`/`middle`: a predicted midpoint lies in the frames but
 // the transit begins before them, ends after them, or both, leaving no baseline.
 export type ArchiveTransitCoverage =
-  | { kind: "full" }
+  | { kind: "full" | "midpoint-only" | "duration-unknown" }
   | { kind: "late-start" | "early-end"; missed: number }
   | { kind: "middle" }
   | { kind: "egress"; before: number }
@@ -262,7 +263,7 @@ export function archiveTransitCoverage(start: string, end: string, ephemeris: Ex
   const half = positive(ephemeris.duration) && ephemeris.duration / 24 < period / 2 ? ephemeris.duration / 48 : null;
   const previous = tranmid + Math.floor((first - CLOCK_ALLOWANCE_DAYS - tranmid) / period) * period, upcoming = previous + period;
   if (upcoming <= last + CLOCK_ALLOWANCE_DAYS) {
-    if (half === null) return { kind: "full" };
+    if (half === null) return { kind: "midpoint-only" };
     const late = first - (upcoming - half), early = upcoming + half - last;
     if (late > CLOCK_ALLOWANCE_DAYS && early > CLOCK_ALLOWANCE_DAYS) return { kind: "middle" };
     if (late > CLOCK_ALLOWANCE_DAYS) return { kind: "late-start", missed: late };
@@ -270,12 +271,15 @@ export function archiveTransitCoverage(start: string, end: string, ephemeris: Ex
     return { kind: "full" };
   }
   const before = first - previous, next = upcoming - last;
+  if (half === null) return { kind: "duration-unknown" };
   if (half !== null && previous + half >= first - CLOCK_ALLOWANCE_DAYS) return { kind: "egress", before };
   if (half !== null && upcoming - half <= last + CLOCK_ALLOWANCE_DAYS) return { kind: "ingress", after: next };
   return { kind: "none", distance: Math.min(before, next), after: next < before };
 }
 
 const archiveLabels: Record<Exclude<ArchiveTransitCoverage["kind"], "full">, ArchiveTransitNote> = {
+  "midpoint-only": { level: "note", text: "Predicted midpoint near or inside the window. Transit duration unknown." },
+  "duration-unknown": { level: "note", text: "Midpoint outside the window. Transit duration unknown." },
   "late-start": { level: "note", text: "No baseline before transit" },
   "early-end": { level: "note", text: "No baseline after transit" },
   middle: { level: "note", text: "No baseline before or after transit" },
@@ -288,7 +292,8 @@ const archiveLabels: Record<Exclude<ArchiveTransitCoverage["kind"], "full">, Arc
  * each label with the planet whose transit reaches the frames. */
 export function archiveTransitNotes(planets: { name: string; coverage: ArchiveTransitCoverage | null }[]): ArchiveTransitNote[] {
   const known = planets.filter(planet => planet.coverage);
-  const label = (coverage: ArchiveTransitCoverage | null) => !coverage || coverage.kind === "full" ? null : archiveLabels[coverage.kind];
+  const label = (coverage: ArchiveTransitCoverage | null): ArchiveTransitNote | null => !coverage ? null :
+    coverage.kind === "full" ? { level: "note", text: "Window spans the nominal transit within the 20-minute clock allowance" } : archiveLabels[coverage.kind];
   if (known.length === 1) return [label(known[0].coverage)].filter(note => note !== null);
   const reaching = known.filter(planet => planet.coverage!.kind !== "none");
   if (known.length > 1 && !reaching.length) return [archiveLabels.none];

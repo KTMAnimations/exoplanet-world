@@ -12,7 +12,15 @@ class CandidateFitError(ValueError):
     """This candidate has insufficient usable measurements or invalid numerics."""
 
 
-def validate_series(times, fluxes, errors, airmasses, *, minimum=5):
+MINIMUM_FIT_FRAMES = 5
+
+
+def validate_frame_count(count):
+    if count < MINIMUM_FIT_FRAMES:
+        raise ValueError(f"EXOTIC needs at least {MINIMUM_FIT_FRAMES} retained science frames; {count} selected.")
+
+
+def validate_series(times, fluxes, errors, airmasses, *, minimum=MINIMUM_FIT_FRAMES):
     arrays = [np.asarray(value) for value in (times, fluxes, errors, airmasses)]
     if any(value.ndim != 1 or value.shape != arrays[0].shape for value in arrays):
         raise CandidateFitError("Light-curve measurements and uncertainties must have matching rows.")

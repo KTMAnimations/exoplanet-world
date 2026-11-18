@@ -13,6 +13,7 @@ export type ArchiveRun = {
   darks: number;
   science_files?: string[];
   badData?: boolean;
+  timing?: import("./archive-candidates").ArchiveTiming;
   provider?: "microobservatory" | "lco" | "liverpool";
   dataset_scope?: string;
   request_ids?: string[];
@@ -55,4 +56,10 @@ export function archiveHistory(run: ArchiveRun, history: ObservationHistory[]): 
     const overlap = [...files].filter(file => previous.has(file)).length;
     return overlap ? [{ id: item.id, submitted: item.submitted, overlap, sameFrames: overlap === files.size && overlap === previous.size }] : [];
   }).sort((a, b) => Number(b.submitted) - Number(a.submitted) || b.overlap - a.overlap);
+}
+
+export function archivePriority(run: Pick<ArchiveRun, "badData" | "import_error" | "frames" | "history" | "submissions" | "timing">) {
+  if (run.badData || run.import_error || run.frames < 5) return 8;
+  if (run.submissions?.length || run.history?.some(item => item.submitted)) return 7;
+  return run.timing?.rank ?? 3;
 }

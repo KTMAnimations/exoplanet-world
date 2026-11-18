@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+from functools import lru_cache
 from pathlib import Path
 import re
+import stat
 import struct
 
 VERSION = 1
@@ -101,11 +103,36 @@ def directory_source(root: Path, *, check_files: bool = True, provider="lco") ->
         raise ValueError("The saved archive input provenance is invalid.") from error
 
 
-def input_file(root: Path, index: int, expected_source: str, *, provider="lco") -> tuple[Path, dict]:
+def metadata_version(path: Path) -> tuple:
+    info = path.lstat()
+    if path.parent.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_size > MAX_METADATA_BYTES:
+        raise ValueError("The saved archive input manifest is unavailable or invalid.")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _versions(root, provider):
+    if root.is_symlink() or provider not in {"lco", "liverpool"}:
+        raise ValueError("The observation inputs are unavailable.")
+    return metadata_version(root / f"{provider}-source.json"), metadata_version(root / "dataset" / f"{provider}-provenance.json")
+
+
+@lru_cache(maxsize=4)
+def _frame_index(root, provider, versions):
     source = directory_source(root, check_files=False, provider=provider)
-    if source["source_sha256"] != expected_source:
+    if _versions(root, provider) != versions:
         raise ValueError("The archive sequence changed during transfer. Reopen the observation.")
-    if type(index) is not int or not 0 <= index < len(source["files"]):
+    return source["source_sha256"], source["files"], json.loads(source["manifest_json"])["id"]
+
+
+def frame_index(root, provider):
+    return _frame_index(root, provider, _versions(root, provider))
+
+
+def input_file(root: Path, index: int, expected_source: str, *, provider="lco") -> tuple[Path, dict]:
+    digest, files, _ = frame_index(Path(root), provider)
+    if digest != expected_source:
+        raise ValueError("The archive sequence changed during transfer. Reopen the observation.")
+    if type(index) is not int or not 0 <= index < len(files):
         raise ValueError("Choose an original frame from this archive sequence.")
-    record = source["files"][index]
+    record = files[index]
     return _frame(Path(root), record), record

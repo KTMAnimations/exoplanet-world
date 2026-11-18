@@ -1547,3 +1547,11 @@ test('medium- and low-confidence suggestions can start a reduction without a sep
   await ui.button('Start EXOTIC').props.onClick();await ui.settle();assert.equal(ui.starts[0].planet_name,planet);ui.cleanup();
  }
 });
+
+test('a selection below the fitter minimum is explained before starting EXOTIC', async () => {
+  const ui = selectionHarness(undefined, {review:{...selectionReview, minimum_fit_frames:5}});
+  await ui.settle();
+  assert.equal(ui.button('Start EXOTIC').props.disabled,true);
+  assert.ok(ui.nodes().some(node => typeof node.props.children === 'string' && node.props.children.includes('3 selected')));
+  ui.cleanup();
+});

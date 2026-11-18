@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { RotateCcw, TriangleAlert, X } from "lucide-react";
 import { frameReviewIndices, frameWarnings, type FrameReviewFilter, type ObservationFrame } from "@/lib/frame-review";
 
@@ -14,7 +14,9 @@ export function ignoresFrameKeys(event: KeyboardEvent): boolean {
   return Boolean(document.querySelector('dialog[open], [aria-modal="true"]'));
 }
 
-export function FrameReviewList({ frames, reference, excluded, transits = {}, index, filter, disabled, checksPending = false, checksCompleted = 0, minimumRetained = 1, purpose = "EXOTIC", showChecks = true, keyboardShortcuts = true, title = "Observation frames", children, onFrame, onFilter, onExclusions, onSpace, spaceHelp }: {
+const noTransits: Record<string, string> = {};
+
+export function FrameReviewList({ frames, reference, excluded, transits = noTransits, index, filter, disabled, checksPending = false, checksCompleted = 0, minimumRetained = 1, purpose = "EXOTIC", showChecks = true, keyboardShortcuts = true, title = "Observation frames", children, onFrame, onFilter, onExclusions, onSpace, spaceHelp }: {
   frames: ObservationFrame[]; reference?: ObservationFrame; excluded: string[]; transits?: Record<string, string>; index: number; disabled: boolean;
   filter: FrameReviewFilter; onFilter: (filter: FrameReviewFilter) => void;
   checksPending?: boolean;
@@ -25,11 +27,11 @@ export function FrameReviewList({ frames, reference, excluded, transits = {}, in
   onSpace?: () => void; spaceHelp?: string;
 }) {
   const activeFilter = filter === "all" ? "selected" : filter;
-  const rows = frames.map((frame, index) => ({ frame, index, warnings: frameWarnings(frame, reference, transits[frame.path]) }));
+  const rows = useMemo(() => frames.map((frame, index) => ({ frame, index, warnings: frameWarnings(frame, reference, transits[frame.path]) })), [frames, reference, transits]);
   const flagged = rows.filter((row) => row.warnings.length);
   const pending = flagged.filter((row) => !excluded.includes(row.frame.path));
   const retained = frames.length - excluded.length;
-  const visibleIndices = frameReviewIndices(frames, reference, excluded, activeFilter, transits);
+  const visibleIndices = useMemo(() => frameReviewIndices(frames, reference, excluded, activeFilter, transits), [frames, reference, excluded, activeFilter, transits]);
   const visible = visibleIndices.map(i => rows[i]);
   const activeRow = useRef<HTMLLIElement>(null);
 

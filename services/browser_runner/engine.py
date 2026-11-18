@@ -73,6 +73,7 @@ def read_json(path, default=None):
 
 
 def observation_review(root):
+    from app.exotic_fit_validation import MINIMUM_FIT_FRAMES
     from app.reference_context import review_revision
     from app.frame_exclusions import load_exclusions
     from app.inspector import calibration_review, refresh_review_settings
@@ -97,7 +98,7 @@ def observation_review(root):
     if not review.get("frame_preparation"):
         review["frame_preparation"] = {"revision": revision, "state": "queued", "completed": 0,
             "total": len(review["frames"]), "frames": {}, "message": "Checking frames in the background…"}
-    return {**review, "on_demand_calibration": True, "revision": revision, "excluded_frames": excluded, "filters": sorted(standard_passbands()),
+    return {**review, "minimum_fit_frames": MINIMUM_FIT_FRAMES, "on_demand_calibration": True, "revision": revision, "excluded_frames": excluded, "filters": sorted(standard_passbands()),
             "filter_passbands": standard_passbands(), "calibration_review": calibration,
             "calibrations": {kind: count > 0 for kind, count in calibration["counts"].items()}}
 
@@ -489,6 +490,12 @@ def reduce(root, request):
     source = root / "source" / ("input.txt" if refit else "input.zip")
     parsed = ReductionRequest(job_id=root.name, archive_path=source.relative_to(ROOT).as_posix(),
         observer_code=request["observerCode"], selection=request.get("selection"), refit=request.get("settings"))
+    if parsed.selection and not refit:
+        from app.exotic_fit_validation import validate_frame_count
+        review = read_json(root / "observation-review.json")
+        if review:
+            excluded = set(parsed.selection.excluded_frames)
+            validate_frame_count(sum(f["path"] not in excluded for f in review["frames"]))
     if output.exists():
         shutil.rmtree(output)
     emit(progress=19, message="Preparing calibrated science frames")

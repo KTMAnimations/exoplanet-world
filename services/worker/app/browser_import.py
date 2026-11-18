@@ -1,12 +1,13 @@
 """Read-only delivery of verified archive inputs while an import is running."""
 import asyncio
 import json
+from functools import lru_cache
 from pathlib import Path
 import re
 import time
 from uuid import uuid4
 
-from .browser_lco_inputs import directory_source
+from .browser_lco_inputs import frame_index, metadata_version
 
 PROGRESS = ".browser-import-zip.json"
 SHA = re.compile(r"[a-f0-9]{64}")
@@ -24,16 +25,22 @@ def start_zip(root):
     return token
 
 
+@lru_cache(maxsize=4)
+def _selection(path, version):
+    value = json.loads(path.read_text())
+    if (metadata_version(path) != version or not SHA.fullmatch(value.get("id", ""))
+            or not isinstance(value.get("files"), list) or not 0 < len(value["files"]) <= 10_000):
+        raise ValueError("This observation has no valid saved archive selection.")
+    return value
+
+
 def manifest(root):
     if root.is_symlink():
         raise ValueError("Invalid observation input path.")
     for provider in ("lco", "liverpool", "microobservatory"):
         path = root / f"{provider}-source.json"
         if path.is_file() and not path.is_symlink() and path.stat().st_size <= 16 * 1024**2:
-            value = json.loads(path.read_text())
-            if not SHA.fullmatch(value.get("id", "")) or not isinstance(value.get("files"), list) or not 0 < len(value["files"]) <= 10_000:
-                break
-            return provider, value
+            return provider, _selection(path, metadata_version(path))
     raise ValueError("This observation has no saved archive selection.")
 
 
@@ -73,7 +80,10 @@ def status(root, state):
                 result["complete"] = completed
         return result
     if (root / "dataset" / f"{provider}-provenance.json").is_file():
-        result.update(files=directory_source(root, check_files=False, provider=provider)["files"], complete=True)
+        _, files, selection_id = frame_index(root, provider)
+        if selection_id != selected["id"]:
+            raise ValueError("The archive sequence changed during transfer.")
+        result.update(files=files, complete=True)
     else:
         for index, frame in enumerate(selected["files"]):
             try:
@@ -98,8 +108,10 @@ def original(root, index, selection):
     if record:
         return record
     if (root / "dataset" / f"{provider}-provenance.json").is_file():
-        descriptor = directory_source(root, check_files=False, provider=provider)
-        frame = descriptor["files"][index]
+        _, files, selection_id = frame_index(root, provider)
+        if selection_id != selection or index >= len(files):
+            raise ValueError("The archive sequence changed during transfer.")
+        frame = files[index]
         path = root / "dataset" / frame["path"]
         if _regular(path, root / "dataset") and path.stat().st_size == frame["bytes"]:
             return path, frame

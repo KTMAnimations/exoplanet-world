@@ -45,6 +45,7 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
   useEffect(() => {
     if (!ready || disabled || indices.length < 2 || position >= 0 && frames[index]?.error) return;
     let cancelled = false;
+    if (buffer.frames.size === frames.length) return;
     const queue = allFramePreloadIndices(anchor, indices.length).map(i => indices[i])
       .filter(i => !buffer.frames.has(i) && !buffer.pending.has(i) && !buffer.failed.has(i) && !frames[i].error && (!preloadable || preloadable[frames[i].path]));
     const preload = () => {

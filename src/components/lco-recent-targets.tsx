@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Download, Flag, LoaderCircle, RefreshCw, Search } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
-import type { ArchiveRun } from "@/lib/microobservatory";
+import { archivePriority, type ArchiveRun } from "@/lib/microobservatory";
 import type { LcoQuery, LcoRecentListing } from "@/lib/lco";
 import { CandidateInvestigationLink } from "@/components/candidate-investigation-link";
 
@@ -20,7 +20,7 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
   const [error, setError] = useState("");
   const [count, setCount] = useState(12);
   const [attempt, setAttempt] = useState(0);
-  const [sort, setSort] = useState("newest");
+  const [sort, setSort] = useState("coverage");
   const [status, setStatus] = useState("confirmed");
   const [filter, setFilter] = useState("");
   const [minimumFrames, setMinimumFrames] = useState("5");
@@ -34,7 +34,7 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
   const loaded = useRef(false);
   const frameThreshold = Math.max(5, Math.ceil(Number(minimumFrames) || 5));
   const requestQuery = new URLSearchParams({ limit: String(count), view, status, search: filter,
-    sort, minimum_frames: String(frameThreshold) }).toString();
+    sort: view === "hosts" && sort === "coverage" ? "newest" : sort, minimum_frames: String(frameThreshold) }).toString();
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
@@ -71,16 +71,16 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
     const key = filter.toLowerCase().replace(/[^a-z0-9]/g, "");
     const rows = (listing?.targets ?? []).filter(target =>
       (status === "all" || target.status === status) && target.target.toLowerCase().replace(/[^a-z0-9]/g, "").includes(key));
-    return rows.sort((a, b) => (sort === "newest" ? b.observed_at.localeCompare(a.observed_at) : 0) || a.target.localeCompare(b.target, undefined, { numeric: true }));
+    return rows.sort((a, b) => (sort !== "name" ? b.observed_at.localeCompare(a.observed_at) : 0) || a.target.localeCompare(b.target, undefined, { numeric: true }));
   }, [listing, filter, sort, status]);
   const datasets = useMemo(() => {
     const key = filter.toLowerCase().replace(/[^a-z0-9]/g, "");
     return (listing?.runs ?? []).filter(run => run.query && run.frames >= frameThreshold && !run.incomplete && !run.import_error
       && (status === "all" || run.status === status)
       && [run.host, run.target, run.night, run.telescope].join(" ").toLowerCase().replace(/[^a-z0-9]/g, "").includes(key))
-      .sort((a, b) => (sort === "newest" ? b.start.localeCompare(a.start) : 0)
+      .sort((a, b) => sort === "coverage" ? archivePriority({ ...a, ...history[a.id] }) - archivePriority({ ...b, ...history[b.id] }) : (sort === "newest" ? b.start.localeCompare(a.start) : 0)
         || (a.host ?? a.target).localeCompare(b.host ?? b.target, undefined, { numeric: true }) || b.start.localeCompare(a.start));
-  }, [listing, filter, sort, status, frameThreshold]);
+  }, [listing, filter, sort, status, frameThreshold, history]);
   const datasetTotal = listing?.matching_datasets ?? datasets.length;
   const hostTotal = listing?.matching_hosts ?? new Set(datasets.map(run => run.host ?? run.target)).size;
   const targetTotal = listing?.matching_targets ?? targets.length;
@@ -134,14 +134,14 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
       </div>
       <div className="lco-host-controls">
         <label className="archive-search"><Search size={15} /><input aria-label={view === "datasets" ? "Filter indexed datasets" : "Filter indexed hosts"} placeholder={view === "datasets" ? "Filter by host, night or telescope" : "Filter these hosts"} value={filter} onChange={event => { setFilter(event.target.value); setCount(12); }} /></label>
-        <label>Sort by<select aria-label="Sort LCO hosts" value={sort} onChange={event => { setSort(event.target.value); setCount(12); }}><option value="newest">Newest observation first</option><option value="name">Host name A–Z</option></select></label>
+        <label>Sort by<select aria-label="Sort LCO hosts" value={sort} onChange={event => { setSort(event.target.value); setCount(12); }}><option value="coverage">{view === "datasets" ? "Best transit coverage" : "Default (newest)"}</option><option value="newest">Newest observation first</option><option value="name">Host name A–Z</option></select></label>
         <label>Systems<select aria-label="Filter LCO host status" value={status} onChange={event => { setStatus(event.target.value); setCount(12); }}><option value="all">Confirmed + candidates</option><option value="confirmed">Confirmed hosts</option><option value="candidate">TESS candidates</option></select></label>
         {view === "datasets" && <label className="lco-minimum-frames">Minimum frames<input type="number" min="5" step="1" placeholder="5" value={minimumFrames} onChange={event => { setMinimumFrames(event.target.value); setCount(12); }} /></label>}
       </div>
       <p className="lco-host-index-status" role="status">{view === "datasets" ? datasetTotal.toLocaleString() + (datasetTotal === 1 ? " dataset across " : " datasets across ") + hostTotal.toLocaleString() + (hostTotal === 1 ? " host" : " hosts") : targetTotal.toLocaleString() + " hosts with public data"}{listing.refreshing && " · Checking archive…"}{listing.fetched_at && <> · Index updated <time dateTime={listing.fetched_at}>{new Date(listing.fetched_at).toLocaleString()}</time></>}</p>
       {view === "datasets" ? <>
         <ul className="archive-runs" aria-label="Importable LCO datasets">{datasets.slice(0, count).map(run => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>
-          <div className="archive-run__identity"><strong>{run.host ?? run.target}{run.status === "candidate" && <span className="lco-host-badge lco-host-badge--candidate">TESS candidate</span>}</strong><span>{run.night} · {run.telescope}</span><small>{new Date(run.start).toLocaleTimeString([], { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hour12: false })}–{new Date(run.end).toLocaleTimeString([], { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hour12: false })} UT</small>{history[run.id]?.submissions?.map(item => <a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!history[run.id]?.submissions?.length && history[run.id]?.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>In your workspace</Link>)}</div>
+          <div className="archive-run__identity"><strong>{run.host ?? run.target}{run.status === "candidate" && <span className="lco-host-badge lco-host-badge--candidate">TESS candidate</span>}</strong><span>{run.night} · {run.telescope}</span><small>{new Date(run.start).toLocaleTimeString([], { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hour12: false })}–{new Date(run.end).toLocaleTimeString([], { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hour12: false })} UT</small>{run.timing && <small>{run.timing.label}</small>}{(history[run.id]?.submissions ?? run.submissions)?.map(item => <a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!(history[run.id]?.submissions ?? run.submissions)?.length && (history[run.id]?.history ?? run.history)?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>{item.submitted ? "Submission receipt in your workspace" : "In your workspace"}</Link>)}</div>
           <div className="archive-run__frames"><strong>{run.frames.toLocaleString()} frames</strong><span>LCO calibrated</span><small>{run.exposure}s · {run.filter} · {run.camera}{(run.request_ids?.length ?? 0) > 1 && <> · {run.request_ids!.length} requests</>}</small></div>
           <div className="archive-run__actions">
             {run.status === "candidate" && <CandidateInvestigationLink name={run.target} />}

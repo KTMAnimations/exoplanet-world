@@ -27,6 +27,7 @@ from .storage import cleanup_generated, remove_science_input, require_space, Sto
 from .store import JobStore
 from .executions import JobExecutions, ReductionCancelled, check_cancelled
 from .runner import _safe_child
+from .exotic_fit_validation import MINIMUM_FIT_FRAMES, validate_frame_count
 from .inspector import calibration_review, refresh_review_settings, validate_calibration_inputs, validate_selection
 from .reference_context import reference_context, review_revision
 from .preview import frame_pixels, calibrated_selection_preview
@@ -606,6 +607,7 @@ def get_review(job_id: UUID, _: Auth, prepare: bool = True) -> dict:
     retained = [frame for frame in review["frames"] if frame["path"] not in review["excluded_frames"] and not frame["error"]]
     review["calibration_review"] = calibration_review(root / "dataset", retained)
     review["calibrations"] = {kind: count > 0 for kind, count in review["calibration_review"]["counts"].items()}
+    review["minimum_fit_frames"] = MINIMUM_FIT_FRAMES
     review["revision"] = revision
     review["filters"] = standard_filters()
     from .reduction_filters import standard_passbands
@@ -1298,6 +1300,7 @@ def start_job(job_id: str, request: StartReductionRequest, _: Auth) -> Reduction
         try:
             review = observation_review(job_id)
             retained = validate_selection(request.selection, review["frames"])
+            validate_frame_count(len(retained))
             dataset = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job_id) / "dataset"
             patterns = {frame.get("bayer_pattern") for frame in retained}
             if len(patterns) != 1:

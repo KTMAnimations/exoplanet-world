@@ -44,11 +44,17 @@ export function parseAavsoObservations(html: string, observerCode: string) {
   return {observations,next:next ? htmlText(next) : null};
 }
 
-export async function aavsoObservations(observerCode: string | null): Promise<AavsoObservation[]> {
+const recentRecords = new Map<string, { at: number; records: AavsoObservation[] }>();
+export function recentAavsoObservations(observerCode: string | null, maxAge: number) {
+  const saved = recentRecords.get(observerCode?.toUpperCase() ?? "");
+  return saved && Date.now() - saved.at < maxAge ? saved.records : undefined;
+}
+
+export async function aavsoObservations(observerCode: string | null, maxAge = 0): Promise<AavsoObservation[]> {
   if (!observerCode || !/^[a-z0-9]{1,10}$/i.test(observerCode)) throw new Error("Connect an AAVSO observer code to check submissions.");
   const key = observerCode.toUpperCase();
-  // Coalesce simultaneous reads only. Completed results are never cached, so
-  // deleting a record on AAVSO is reflected by the next check.
+  const recent = recentAavsoObservations(key, maxAge);
+  if (recent) return recent;
   const inFlight = pending.get(key);
   if (inFlight) return inFlight;
   const read = async () => {
@@ -91,7 +97,12 @@ export async function aavsoObservations(observerCode: string | null): Promise<Aa
     }
   })();
   pending.set(key,request);
-  try { return await request; } finally { if(pending.get(key)===request) pending.delete(key); }
+  try {
+    const records = await request;
+    if (recentRecords.size >= 128) recentRecords.delete(recentRecords.keys().next().value!);
+    recentRecords.set(key, { at: Date.now(), records });
+    return records;
+  } finally { if(pending.get(key)===request) pending.delete(key); }
 }
 
 export function matchingAavsoObservations(run: ArchiveRun, records: AavsoObservation[], planetAliases: string[] = []) {

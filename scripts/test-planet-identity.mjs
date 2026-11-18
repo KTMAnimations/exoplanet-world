@@ -416,7 +416,7 @@ test('archive transit coverage separates full, partial and missed transits',()=>
   const note=(start,end,value)=>archiveTransitNotes([{name:'System b',coverage:check(start,end,value)}])[0];
   assert.deepEqual(check(-2,2),{kind:'full'});
   assert.deepEqual(check(-0.9,2),{kind:'full'},'Within the 20-minute clock allowance');
-  assert.equal(note(-2,2),undefined,'A fully covered transit gets no label');
+  assert.match(note(-2,2).text,/spans the nominal transit/);
   assert.deepEqual(check(-0.5,2),{kind:'late-start',missed:check(-0.5,2).missed});assert.deepEqual(note(-0.5,2),{level:'note',text:'No baseline before transit'});
   assert.equal(check(-2,0.5).kind,'early-end');assert.deepEqual(note(-2,0.5),{level:'note',text:'No baseline after transit'});
   assert.deepEqual(check(-0.5,0.5),{kind:'middle'});assert.equal(note(-0.5,0.5).text,'No baseline before or after transit');
@@ -426,14 +426,14 @@ test('archive transit coverage separates full, partial and missed transits',()=>
   assert.deepEqual(note(5,8),{level:'warning',text:'No predicted transit'});
   assert.equal(check(80,82).after,true);
   // Without a duration only the midpoint can be checked.
-  assert.deepEqual(check(-0.1,0.1,{period:4,tranmid:observingEpoch}),{kind:'full'});
-  assert.equal(check(0.5,3,{period:4,tranmid:observingEpoch}).kind,'none');
+  assert.deepEqual(check(-0.1,0.1,{period:4,tranmid:observingEpoch}),{kind:'midpoint-only'});
+  assert.equal(check(0.5,3,{period:4,tranmid:observingEpoch}).kind,'duration-unknown');
   // Times must state their offset; spans over two days are not one observation.
   assert.equal(archiveTransitCoverage('2026-09-06T02:00:00','2026-09-06T06:00:00',ephemeris),null);
   assert.equal(archiveTransitCoverage(at(-2),at(60),ephemeris),null);
   assert.equal(archiveTransitCoverage(at(2),at(-2),ephemeris),null);
   assert.deepEqual(archiveTransitNotes([{name:'System b',coverage:check(5,8)},{name:'System c',coverage:check(5,8)}]),[{level:'warning',text:'No predicted transit'}]);
-  assert.deepEqual(archiveTransitNotes([{name:'System b',coverage:check(-2,2)},{name:'System c',coverage:check(5,8)}]),[]);
+  assert.match(archiveTransitNotes([{name:'System b',coverage:check(-2,2)},{name:'System c',coverage:check(5,8)}])[0].text,/System b: window spans/);
 });
 
 test('archive timing endpoint checks sign-in, validates runs and keeps lookups failures quiet',async()=>{
@@ -444,6 +444,7 @@ test('archive timing endpoint checks sign-in, validates runs and keeps lookups f
     '@/lib/planet-identity':{planetIdentities:async name=>{looked.push(name);if(name==='Unknown')throw Error('NASA did not verify');return name==='Host'?[]:[{name:'System b'},{name:'System c'}];}},
     '@/lib/transit-ephemerides':{transitEphemerides:async names=>{reads++;return names.map(name=>timingRow(name,name==='System b'?observingEpoch:observingEpoch+1));}},
     '@/lib/transit-window':{archiveTransitCoverage,archiveTransitNotes,exoticEphemeris},
+    '@/lib/archive-candidates':{cataloguedTransitPlanet:()=>false},
   },{Response});
   const req=body=>new Request('https://example.test/api/archive-transit-timing',{method:'POST',headers:{'Content-Type':'application/json'},body:typeof body==='string'?body:JSON.stringify(body)});
   const run=(id,target,start,end,extra={})=>({id,target,start:new Date(Date.parse('2026-09-06T04:00:00Z')+start*3600_000).toISOString(),end:new Date(Date.parse('2026-09-06T04:00:00Z')+end*3600_000).toISOString(),...extra});
@@ -455,7 +456,7 @@ test('archive timing endpoint checks sign-in, validates runs and keeps lookups f
   const response=await route.POST(req({runs:[run('full','System',-2,2),run('egress','System',0.5,3),run('unknown','Unknown',0.5,3),run('host','Host',0.5,3,{host:'System'})]}));
   assert.equal(response.status,200);assert.equal(response.headers.get('Cache-Control'),'private, no-store');
   const {notes}=await response.json();
-  assert.deepEqual(notes.full,[]);
+  assert.match(notes.full[0].text,/System b: window spans/);
   assert.deepEqual(notes.egress,[{level:'warning',text:'System b: transit end only'}],'A host listing names the planet');
   assert.equal(notes.unknown,undefined,'A target NASA cannot identify gets no note');
   assert.deepEqual(notes.host,notes.egress,'An unknown target falls back to its listed host');

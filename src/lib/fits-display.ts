@@ -53,6 +53,8 @@ export function pixelsForFrame(frame: RawFrame): Float64Array {
   return pixels;
 }
 
+const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
 export function decodeFitsPixels(encoded: string, width: number, height: number, bytesPerPixel: 4 | 8 = 8): Float64Array {
   const count = width * height;
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || !Number.isSafeInteger(count) || width < 1 || height < 1) throw new Error("Invalid FITS dimensions.");
@@ -69,6 +71,10 @@ export function decodeFitsPixels(encoded: string, width: number, height: number,
     for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
   }
   if (bytes.byteLength !== count * bytesPerPixel) throw new Error("Incomplete FITS pixel buffer. Reload this frame.");
+  if (littleEndian && bytes.byteOffset % bytesPerPixel === 0) {
+    return bytesPerPixel === 8 ? new Float64Array(bytes.buffer, bytes.byteOffset, count)
+      : new Float64Array(new Float32Array(bytes.buffer, bytes.byteOffset, count));
+  }
   const source = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const pixels = new Float64Array(count);
   for (let index = 0; index < count; index++) pixels[index] = bytesPerPixel === 4 ? source.getFloat32(index * 4, true) : source.getFloat64(index * 8, true);
@@ -85,8 +91,7 @@ export function displayByte(value: number, black: number, white: number, stretch
 }
 
 export function displayRgba(pixels: Float64Array, width: number, height: number,
-  black: number, white: number, stretch: DisplayStretch, inverted: boolean): Uint8ClampedArray {
-  const result = new Uint8ClampedArray(width * height * 4);
+  black: number, white: number, stretch: DisplayStretch, inverted: boolean, result: Uint8ClampedArray = new Uint8ClampedArray(width * height * 4)): Uint8ClampedArray {
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       // FITS coordinates increase upwards. Flip only the display, not the data.

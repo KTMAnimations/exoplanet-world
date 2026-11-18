@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Download, Flag, LoaderCircle, RefreshCw, Search } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
-import type { ArchiveListing, ArchiveRun } from "@/lib/microobservatory";
+import { archivePriority, type ArchiveListing, type ArchiveRun } from "@/lib/microobservatory";
 import type { JobRecord } from "@/lib/jobs";
 import Link from "next/link";
 import { ArchiveImportConfirmation } from "@/components/archive-import-confirmation";
@@ -19,7 +19,7 @@ function timeRange(run: ArchiveRun) {
 }
 
 async function fetchListing(signal?: AbortSignal, search?: LcoQuery, checks = false, live = false) {
-  const response = await fetch(search ? `/api/lco?${new URLSearchParams({ ...search, ...(!search.request_id ? { grouping: "night" } : {}), ...(checks ? { checks: "1" } : {}), ...(live ? {live:"1"} : {}) })}` : "/api/microobservatory", { signal, cache: "no-store" });
+  const response = await fetch(search ? `/api/lco?${new URLSearchParams({ ...search, ...(!search.request_id ? { grouping: "night" } : {}), ...(checks ? { checks: "1" } : {}), ...(live ? {live:"1"} : {}) })}` : checks ? "/api/microobservatory?checks=1" : "/api/microobservatory", { signal, cache: "no-store" });
   return readApiResponse<ArchiveListing>(response, "Could not load the archive");
 }
 
@@ -73,25 +73,26 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     return () => controller.abort();
   }, [isLco]);
   const historyQuery = listing?.historyPending ? listing.query : undefined;
+  const microHistoryPending = !isLco && Boolean(listing?.historyPending);
   useEffect(() => {
-    if (!isLco || !historyQuery) return;
+    if (!historyQuery && !microHistoryPending) return;
     const controller = new AbortController();
     void fetchListing(controller.signal, historyQuery, true).then(checked => {
       if (controller.signal.aborted) return;
       const byId = new Map(checked.runs.map(run => [run.id, run]));
-      setListing(current => current?.query === historyQuery ? { ...current, historyPending: false, submissionCheckError: checked.submissionCheckError,
+      setListing(current => current?.historyPending && current.query === historyQuery ? { ...current, historyPending: false, submissionCheckError: checked.submissionCheckError,
         runs: current.runs.map(run => { const checkedRun = byId.get(run.id); return checkedRun
           ? { ...run, history: checkedRun.history, submissions: checkedRun.submissions } : run; }) } : current);
     }).catch(() => {
-      if (!controller.signal.aborted) setListing(current => current?.query === historyQuery
+      if (!controller.signal.aborted) setListing(current => current?.historyPending && current.query === historyQuery
         ? { ...current, historyPending: false, submissionCheckError: "Could not check your previous observations. Import will check again." } : current);
     });
     return () => controller.abort();
-  }, [isLco, historyQuery]);
+  }, [microHistoryPending, historyQuery]);
   const nights = useMemo(() => [...new Set(listing?.runs.map(run => run.night) ?? [])].sort().reverse(), [listing]);
   const matches = useMemo(() => listing?.runs.filter(run => (!night || run.night === night)
-    && (isLco || `${run.target} ${run.telescope}`.toLowerCase().includes(search.toLowerCase().trim()))) ?? [], [listing, night, search, isLco]);
-  const transitNotes = useArchiveTransitTiming(matches.slice(0, count));
+    && (isLco || `${run.target} ${run.telescope}`.toLowerCase().includes(search.toLowerCase().trim()))).sort((a,b) => archivePriority(a) - archivePriority(b)) ?? [], [listing, night, search, isLco]);
+  const transitNotes = useArchiveTransitTiming(matches.slice(0, count).filter(run => !run.timing || run.timing.label === "Transit timing unavailable"));
   const updateFlag = (runId: string, bad: boolean) => setListing(current => current && ({ ...current,
     runs: current.runs.map(run => run.id === runId ? { ...run, badData: bad } : run) }));
   const changePage = async (query: LcoQuery, live = false) => {
@@ -198,7 +199,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     {loading && !listing ? <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading recent observations…</p></div> : listing && <>
       <div className="archive-browser__caption"><span>{matches.length} observation{matches.length === 1 ? "" : "s"}{listing.query ? ` · ${listing.query.target}` : ""}</span>{listing.historyPending && <span role="status">Checking your previous observations…</span>}</div>
       <ul className="archive-runs" aria-label="Available observations">{matches.slice(0, count).map(run => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>
-        <div className="archive-run__identity"><strong>{run.target}{isLco && run.status === "candidate" && <span className="lco-host-badge lco-host-badge--candidate">TESS candidate</span>}</strong><span>{run.night} <span aria-hidden="true">·</span> {run.telescope}</span><small>{timeRange(run)}</small>{transitNotes[run.id]?.map(note => <small key={note.text} className={`archive-run__timing${note.level === "warning" ? " archive-run__timing--warning" : ""}`}>{note.text}</small>)}{run.submissions?.map(item=><a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!run.submissions?.length && run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>In your workspace</Link>)}</div>
+        <div className="archive-run__identity"><strong>{run.target}{isLco && run.status === "candidate" && <span className="lco-host-badge lco-host-badge--candidate">TESS candidate</span>}</strong><span>{run.night} <span aria-hidden="true">·</span> {run.telescope}</span><small>{timeRange(run)}</small>{run.timing && !transitNotes[run.id]?.length && <small>{run.timing.label}</small>}{transitNotes[run.id]?.map(note => <small key={note.text} className={`archive-run__timing${note.level === "warning" ? " archive-run__timing--warning" : ""}`}>{note.text}</small>)}{run.submissions?.map(item=><a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!run.submissions?.length && run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>{item.submitted ? "Submission receipt in your workspace" : "In your workspace"}</Link>)}</div>
         <div className="archive-run__frames"><strong>{run.frames} frames{isLco && run.incomplete ? " found" : ""}</strong><span className={!run.calibrated && !run.darks ? "archive-no-darks" : undefined}>{run.calibrated ? "LCO calibrated" : run.darks ? `${run.darks} matching darks` : "No matching darks"}</span><small>{run.exposure}s · {run.filter} · {run.camera}</small>{run.import_error && <small className="archive-no-darks">{isLco && run.refine_query ? "Partial sequence" : run.import_error}</small>}</div>
         <div className="archive-run__actions">
           {isLco && run.status === "candidate" && <CandidateInvestigationLink name={run.target} />}

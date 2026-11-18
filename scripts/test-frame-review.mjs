@@ -673,7 +673,7 @@ function keyboardReview(options = {}) {
   }
   const jsx = (type, props) => ({ type, props });
   const mocks = {
-    react: { useRef: () => activeRow, useLayoutEffect: callback => callback(), useEffect: callback => { const cleanup = callback(); if (cleanup) cleanups.push(cleanup); } },
+    react: { useMemo: fn => fn(), useRef: () => activeRow, useLayoutEffect: callback => callback(), useEffect: callback => { const cleanup = callback(); if (cleanup) cleanups.push(cleanup); } },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
     '@/lib/frame-review': { frameWarnings, frameReviewIndices },
   };

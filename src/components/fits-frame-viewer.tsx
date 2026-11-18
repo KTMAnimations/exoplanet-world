@@ -62,7 +62,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
     let rendered = renderedFrames.get(preview);
     if (!rendered || rendered.key !== key) {
       const image = context.createImageData(preview.width, preview.height);
-      image.data.set(displayRgba(decoded.pixels, preview.width, preview.height, black, white, stretch, inverted));
+      displayRgba(decoded.pixels, preview.width, preview.height, black, white, stretch, inverted, image.data);
       rendered = { key, image };
       renderedFrames.set(preview, rendered);
     }

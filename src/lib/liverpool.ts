@@ -7,6 +7,7 @@ export type LiverpoolRun = Omit<import("./microobservatory").ArchiveRun, "query"
 export type LiverpoolListing = {
   runs: LiverpoolRun[];
   truncated: boolean;
+  historyPending?: boolean;
   updating?: boolean;
   catalogue_hosts?: number;
   catalogue_date?: string;

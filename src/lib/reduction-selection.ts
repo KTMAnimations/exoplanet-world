@@ -34,6 +34,7 @@ export type FramePreparation = {
 };
 
 export type ObservationReview = {
+  minimum_fit_frames?: number;
   target_metadata?: import("./planet-recommendation").TargetMetadata[];
   submission_setup?: { status: "automatic" | "manual"; camera?: string; message?: string };
   excluded_frames?: string[];

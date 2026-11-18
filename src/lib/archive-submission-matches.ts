@@ -5,6 +5,7 @@ import { archiveDatasetKey } from "@/lib/archive-flags";
 import type { ArchiveImportMatch } from "@/lib/observation-history";
 
 export async function archiveSubmissionMatches(run: ArchiveRun, records: AavsoObservation[], history?: Map<string, ArchiveImportMatch[]>) {
+  const dates = runDates(run);
   if (run.provider === "lco") {
     // A target/date search cannot distinguish simultaneous cameras or filters.
     // Prefer this account's original dataset and its confirmed AAVSO receipt.
@@ -15,8 +16,11 @@ export async function archiveSubmissionMatches(run: ArchiveRun, records: AavsoOb
     // An observation can leave the workspace while its AAVSO record remains, for
     // example after deletion or recovery from results alone. Fall back to the
     // record's own equipment profile, which is what Exosite checks.
-    if (!records.some(record => runDates(run).has(record.observedAt))) return { matches: [], error: null };
+    if (!records.some(record => dates.has(record.observedAt))) return { matches: [], error: null };
     try {
+      const dated = records.filter(record => dates.has(record.observedAt));
+      if (matchingAavsoObservations(run, dated).length === dated.length)
+        return { matches: await sameInstrumentObservations(run, dated), error: null };
       const identities = await planetIdentities(run.target).catch(() => []);
       return { matches: await sameInstrumentObservations(run, records, identities.flatMap(identity => identity.aliases)), error: null };
     } catch {
@@ -24,7 +28,7 @@ export async function archiveSubmissionMatches(run: ArchiveRun, records: AavsoOb
     }
   }
   const direct = matchingAavsoObservations(run, records);
-  if (!records.some(record => runDates(run).has(record.observedAt))) return { matches: direct, error: null };
+  if (direct.length === records.filter(record => dates.has(record.observedAt)).length) return { matches: direct, error: null };
   try {
     const identities = await planetIdentities(run.target);
     return { matches: matchingAavsoObservations(run, records, identities.flatMap(identity => identity.aliases)), error: null };

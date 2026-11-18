@@ -182,6 +182,10 @@ def read_response(response, limit: int, cancelled: Event | None = None) -> bytes
     return b"".join(chunks)
 
 
+def archive_file_limit():
+    return min(599, int(os.environ.get("EXOPLANET_WORLD_MAX_ARCHIVE_FILES", os.environ.get("EXORELAY_MAX_ARCHIVE_FILES", "600"))) - 1)
+
+
 class Archive:
     def __init__(self):
         self.lock = Lock()
@@ -200,7 +204,9 @@ class Archive:
                 self.runs = runs
                 self.updated = time.monotonic()
                 self.fetched_at = datetime.now(timezone.utc).isoformat()
-            return {"runs": [{**{k: v for k, v in run.items() if k != "files"},
+            max_files = archive_file_limit()
+            return {"runs": [{**({"import_error": f"This dataset exceeds the {max_files}-file import limit."} if len(run["files"]) > max_files else {}),
+                              **{k: v for k, v in run.items() if k != "files"},
                               "science_files": [image["url"].rsplit("/", 1)[-1] for image in run["files"] if not image["dark"]]}
                              for run in self.runs],
                     "fetched_at": self.fetched_at, "source_url": DIRECTORY}
@@ -210,7 +216,7 @@ class Archive:
         with self.lock:
             for run in self.runs:
                 if run["id"] == run_id:
-                    max_files = min(599, int(os.environ.get("EXOPLANET_WORLD_MAX_ARCHIVE_FILES", os.environ.get("EXORELAY_MAX_ARCHIVE_FILES", "600"))) - 1)
+                    max_files = archive_file_limit()
                     if len(run["files"]) > max_files:
                         raise ValueError("This observation has too many files for one import.")
                     return {**run, "source_url": DIRECTORY, "listed_at": self.fetched_at}

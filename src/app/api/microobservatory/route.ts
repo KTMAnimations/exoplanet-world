@@ -1,3 +1,5 @@
+import { archivePriority } from "@/lib/microobservatory";
+import { archiveTiming } from "@/lib/archive-candidates";
 import { archiveSubmissionMatches } from "@/lib/archive-submission-matches";
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
@@ -5,29 +7,41 @@ import { query } from "@/lib/db";
 import { type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { browseMicroObservatory, createWorkerJob } from "@/lib/worker";
-import { observationHistory } from "@/lib/observation-history";
+import { archiveImportHistory, observationHistory } from "@/lib/observation-history";
 import { archiveHistory } from "@/lib/microobservatory";
-import { aavsoObservations } from "@/lib/aavso-observations";
+import { aavsoObservations, matchingAavsoObservations, recentAavsoObservations } from "@/lib/aavso-observations";
 import { archiveDatasetKey, badArchiveDatasets, rememberArchiveImport } from "@/lib/archive-flags";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const headers = { "Cache-Control": "private, no-store" };
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const user = await requireUser();
     const listing = await browseMicroObservatory();
     if (listing.available === false) return NextResponse.json({ available: false, runs: [], fetched_at: null,
       source_url: listing.source_url, unavailable_reason: listing.unavailable_reason }, { headers });
+    if (new URL(request.url).searchParams.get("checks") !== "1") {
+      const [imports, bad] = await Promise.all([archiveImportHistory(user.id), badArchiveDatasets(user.id)]);
+      const records = recentAavsoObservations(user.observerCode, 60_000) ?? [];
+      const runs = listing.runs.map(run => {
+        const {science_files: _files, ...visible} = run;
+        void _files;
+        const key = archiveDatasetKey(run);
+        const history = (imports.get(key) ?? []).map(item => ({ ...item, submitted: item.datasetKey === key && Boolean(item.receiptId) }));
+        return { ...visible, timing: archiveTiming(run), badData: bad.has(key), history, submissions: matchingAavsoObservations(run, records) };
+      });
+      return NextResponse.json({ ...listing, historyPending: runs.length > 0, runs: runs.sort((a,b) => archivePriority(a) - archivePriority(b)) }, { headers });
+    }
     const [history, bad, submissions] = await Promise.all([observationHistory(user.id), badArchiveDatasets(user.id),
-      aavsoObservations(user.observerCode).then(observations=>({observations,error:null})).catch(()=>({observations:[],error:"Could not check your AAVSO submissions. Import will check again."}))]);
-    return NextResponse.json({ ...listing, runs: await Promise.all(listing.runs.map(async run => {
+      aavsoObservations(user.observerCode, 60_000).then(observations=>({observations,error:null})).catch(()=>({observations:[],error:"Could not check your AAVSO submissions. Import will check again."}))]);
+    return NextResponse.json({ ...listing, runs: (await Promise.all(listing.runs.map(async run => {
       const matches = archiveHistory(run, history);
       const { science_files: _files, ...visible } = run;
       void _files;
-      return { ...visible, badData: bad.has(archiveDatasetKey(run)), history: matches.map(item=>({...item,submitted:false})), submissions: (await archiveSubmissionMatches(run, submissions.observations)).matches };
-    })), submissionCheckError:submissions.error }, { headers });
+      return { ...visible, timing: archiveTiming(run), badData: bad.has(archiveDatasetKey(run)), history: matches.map(item=>({...item,submitted:false})), submissions: (await archiveSubmissionMatches(run, submissions.observations)).matches };
+    }))).sort((a,b) => archivePriority(a) - archivePriority(b)), submissionCheckError:submissions.error }, { headers });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status, headers });
     console.error("Could not load MicroObservatory archive", error);
@@ -52,18 +66,21 @@ export async function POST(request: Request) {
     if (listing.available === false) throw new Response(listing.unavailable_reason ?? "MicroObservatory is temporarily unavailable. Check again later.", { status: 503 });
     const run = listing.runs.find(run => run.id === body.runId);
     if (!run) throw new Response("This observation changed or expired. Refresh the archive and choose it again.", { status: 409 });
+    if (run.import_error) throw new Response(run.import_error, {status:422});
     if ((await badArchiveDatasets(user.id)).has(archiveDatasetKey(run))) return NextResponse.json({
       badData: true, error: "You marked this dataset as bad. Undo the flag before importing it.",
     }, { status: 409, headers: { "Cache-Control": "private, no-store" } });
-    const submissions = await aavsoObservations(user.observerCode).then(records=>({records,error:null})).catch(()=>({records:[],error:"Could not check your current AAVSO submissions."}));
-    const history = archiveHistory(run, await observationHistory(user.id)).map(item => ({ ...item, submitted: false }));
-    const identity = await archiveSubmissionMatches(run, submissions.records);
-    const matches = identity.matches;
-    if ((matches.length || history.length || submissions.error || identity.error) && body.confirmImport !== true) return NextResponse.json({
-      confirmationRequired: true, matches, history, submissionCheckError: submissions.error ?? identity.error,
-      error: matches.length ? "You already submitted an observation of this planet on this date. Import it again?"
-        : history.length ? "This data is already in your workspace. Import it again?" : submissions.error ?? identity.error,
-    },{status:409,headers:{"Cache-Control":"private, no-store"}});
+    if (body.confirmImport !== true) {
+      const submissions = await aavsoObservations(user.observerCode).then(records=>({records,error:null})).catch(()=>({records:[],error:"Could not check your current AAVSO submissions."}));
+      const history = archiveHistory(run, await observationHistory(user.id)).map(item => ({ ...item, submitted: false }));
+      const identity = await archiveSubmissionMatches(run, submissions.records);
+      const matches = identity.matches;
+      if ((matches.length || history.length || submissions.error || identity.error)) return NextResponse.json({
+        confirmationRequired: true, matches, history, submissionCheckError: submissions.error ?? identity.error,
+        error: matches.length ? "You already submitted an observation of this planet on this date. Import it again?"
+          : history.length ? "This data is already in your workspace. Import it again?" : submissions.error ?? identity.error,
+      },{status:409,headers:{"Cache-Control":"private, no-store"}});
+    }
     jobId = randomUUID();
     await query(`INSERT INTO jobs (id, user_id, source_name, state, progress, message, target, telescope, frame_count)
       VALUES ($1, $2, $3, 'queued', 1, 'Queued for MicroObservatory import', $4, $5, $6)`,

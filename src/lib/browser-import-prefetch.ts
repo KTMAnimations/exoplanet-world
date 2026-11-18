@@ -16,9 +16,11 @@ export async function prefetchArchive(options: {
   checkpoint: () => Promise<unknown>; pause: () => Promise<void>;
 }) {
   const {saved, signal} = options;
+  const verified = new WeakSet<LocalSource>();
   let saving = Promise.resolve();
   let zipFailures = 0;
   while (!signal.aborted) {
+    const polledAt = Date.now();
     const current = await options.status();
     if (current.version !== 1 || !["lco","liverpool","microobservatory"].includes(current.provider)
       || !/^[a-f0-9]{64}$/.test(current.selection) || !Number.isSafeInteger(current.total) || current.total < 1 || current.total > 10_000
@@ -31,7 +33,7 @@ export async function prefetchArchive(options: {
       if (zip) {
         if (!/^[a-f0-9-]{36}$/.test(zip.token) || !Number.isSafeInteger(zip.bytes) || zip.bytes < 0) throw new Error("Invalid archive stream");
         let valid = saved.zip && saved.zip.key === saved.key && /^[a-f0-9]{64}$/.test(saved.zip.sha256 ?? "") && saved.zipToken === zip.token;
-        if (valid) { try { await options.read(saved.zip!); } catch { valid = false; } }
+        if (valid && !verified.has(saved.zip!)) { try { await options.read(saved.zip!); verified.add(saved.zip!); } catch { valid = false; } }
         if (!valid) {
           let source: LocalSource;
           try { source = await options.download(new URLSearchParams({token:zip.token}), "archive.zip", signal); }
@@ -43,7 +45,7 @@ export async function prefetchArchive(options: {
             await options.pause(); continue;
           }
           const previous = saved.zip, previousToken = saved.zipToken;
-          saved.zip = source; saved.zipToken = zip.token;
+          saved.zip = source; saved.zipToken = zip.token; verified.add(source);
           try { await options.checkpoint(); }
           catch (error) { saved.zip = previous; saved.zipToken = previousToken; await options.remove(source).catch(() => {}); throw error; }
           if (previous?.key === saved.key) await options.remove(previous).catch(() => {});
@@ -70,7 +72,7 @@ export async function prefetchArchive(options: {
           signal.throwIfAborted(); controller.signal.throwIfAborted();
           const frame = current.files[next++], cached = saved.files[frame.path];
           let valid = cached?.key === saved.key && cached.size === frame.bytes && cached.sha256 === frame.sha256 && cached.name === frame.path.slice(8);
-          if (valid) { try { await options.read(cached); } catch { valid = false; } }
+          if (valid && !verified.has(cached)) { try { await options.read(cached); verified.add(cached); } catch { valid = false; } }
           if (!valid) {
             const source = await options.download(new URLSearchParams({frame:String(frame.index),selection:current.selection}), frame.path.slice(8), downloadSignal, frame.bytes, frame.sha256);
             const commit = saving.then(async () => {
@@ -81,6 +83,7 @@ export async function prefetchArchive(options: {
             saving = commit.catch(() => {});
             try { await commit; }
             catch (error) { await options.remove(source).catch(() => {}); controller.abort(error); throw error; }
+            verified.add(source);
             if (cached?.key === saved.key) await options.remove(cached).catch(() => {});
           }
         }
@@ -91,7 +94,7 @@ export async function prefetchArchive(options: {
       if (failure) throw failure.reason;
       if (current.complete && current.files.length === current.total) return;
     }
-    await options.pause();
+    if (Date.now() - polledAt < 1000) await options.pause();
   }
   signal.throwIfAborted();
 }

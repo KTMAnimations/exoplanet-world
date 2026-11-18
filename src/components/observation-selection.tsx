@@ -620,20 +620,21 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     return () => clearTimeout(timer);
   }, [siblingTiming, disabled]);
 
-  if (!review || !settings) return <section className="single-task"><span className="micro-label">OBSERVATION REVIEW</span><h2>{loadError ? "Images unavailable" : "Loading observation images"}</h2>{loadError ? <><p className="field-note field-note--error">{loadError}</p><button className="secondary-button" onClick={() => setLoadAttempt((value) => value + 1)}>Try again</button></> : <><LoaderCircle className="spin" /><p role="status">{loadingMessage || "Opening saved image review…"}</p><ActivityElapsed key={`${job.id}:${loadAttempt}`} label="Waiting" /></>}</section>;
-
-  const reviewedFrames = review.frames.map(item => ({ ...item, ...framePreparation?.frames[item.path] }));
-  const frame = reviewedFrames[index];
-  const retained = reviewedFrames.filter((item) => !excluded.includes(item.path));
+  const reviewedFrames = useMemo(() => (review?.frames ?? []).map(item => ({ ...item, ...framePreparation?.frames[item.path] })), [review?.frames, framePreparation?.frames]);
+  const excludedSet = useMemo(() => new Set(excluded), [excluded]);
+  const retained = useMemo(() => reviewedFrames.filter(item => !excludedSet.has(item.path)), [reviewedFrames, excludedSet]);
   const siblingNote = siblings ? siblingSummary(siblings, planetName, excluded) : "";
   const preparingFrames = Boolean(framePreparation && ["queued", "preparing"].includes(framePreparation.state));
-  const frameChecksIncomplete = Boolean(review.frame_preparation && framePreparation?.state !== "succeeded");
+  const frameChecksIncomplete = Boolean(review?.frame_preparation && framePreparation?.state !== "succeeded");
   const reference = retained.find(item => item.path === referencePath);
-  const retainedWarnings = reviewedFrames.flatMap((item, frameIndex) => {
-    const warnings = excluded.includes(item.path) ? [] : frameWarnings(item, reference, transitWarnings[item.path]);
+  const retainedWarnings = useMemo(() => reviewedFrames.flatMap((item, frameIndex) => {
+    const warnings = excludedSet.has(item.path) ? [] : frameWarnings(item, reference, transitWarnings[item.path]);
     return warnings.length ? [{ index: frameIndex, path: item.path, warnings }] : [];
-  });
-  const navigationFrames = navigationIndices.map(i => ({ frame: review.frames[i], index: i }));
+  }), [reviewedFrames, excludedSet, reference, transitWarnings]);
+  const frameOptions = useMemo(() => navigationIndices.map(i => <option key={i} value={i}>{i + 1} · {review!.frames[i].name}</option>), [navigationIndices, review]);
+  if (!review || !settings) return <section className="single-task"><span className="micro-label">OBSERVATION REVIEW</span><h2>{loadError ? "Images unavailable" : "Loading observation images"}</h2>{loadError ? <><p className="field-note field-note--error">{loadError}</p><button className="secondary-button" onClick={() => setLoadAttempt((value) => value + 1)}>Try again</button></> : <><LoaderCircle className="spin" /><p role="status">{loadingMessage || "Opening saved image review…"}</p><ActivityElapsed key={`${job.id}:${loadAttempt}`} label="Waiting" /></>}</section>;
+
+  const frame = reviewedFrames[index];
   const previousFrame = navigationIndices.findLast(i => i < index);
   const nextFrame = navigationIndices.find(i => i > index);
   const isReference = frame.path === reference?.path;
@@ -649,7 +650,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     : retained.some(item => item.calibration_error) ? "Calibration failed for a retained frame. Review its warning, exclude it or retry preparation before continuing."
     : retained.some((item) => item.width !== reference?.width || item.height !== reference?.height)
       ? "Retained science frames must have matching image dimensions. Exclude mismatched frames before continuing."
-      : "";
+      : review.minimum_fit_frames && retained.length < review.minimum_fit_frames
+        ? `EXOTIC needs at least ${review.minimum_fit_frames} retained science frames. You have ${retained.length} selected.`
+        : new Set(retained.map(item => item.bayer_pattern || "")).size > 1
+          ? "Retained frames mix detector color patterns. Keep frames with the same Bayer pattern or keep only monochrome frames."
+          : "";
   const parsePixel = (values: [string, string]): Pixel | null => values.every((value) => /^\d+$/.test(value))
     && Number(values[0]) < (reference?.width ?? 0) && Number(values[1]) < (reference?.height ?? 0)
     ? [Number(values[0]), Number(values[1])] : null;
@@ -872,7 +877,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     </div>
     <div className={`review-layout ${finderStyles.workbench}${finderCollapsed ? ` ${finderStyles.collapsed}` : ""}`}>
       <div ref={previewPanel} className="review-images" role="region" aria-label="Selected frame preview" tabIndex={-1}>
-        <div data-review-ui className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={previousFrame === undefined || disabled} onClick={() => previousFrame !== undefined && moveToFrame(previousFrame)}><ArrowLeft /></button><label>Frame <select value={index} disabled={disabled} onChange={(event) => moveToFrame(Number(event.target.value))}>{excluded.includes(frame.path) && <option value={index} disabled>{index + 1} · {frame.name} (excluded)</option>}{navigationFrames.map(({ frame: item, index: i }) => <option key={item.path} value={i}>{i + 1} · {item.name}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={nextFrame === undefined || disabled} onClick={() => nextFrame !== undefined && moveToFrame(nextFrame)}><ArrowRight /></button></div>
+        <div data-review-ui className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={previousFrame === undefined || disabled} onClick={() => previousFrame !== undefined && moveToFrame(previousFrame)}><ArrowLeft /></button><label>Frame <select value={index} disabled={disabled} onChange={(event) => moveToFrame(Number(event.target.value))}>{excluded.includes(frame.path) && <option value={index} disabled>{index + 1} · {frame.name} (excluded)</option>}{frameOptions}</select></label><button className="icon-button" aria-label="Next frame" disabled={nextFrame === undefined || disabled} onClick={() => nextFrame !== undefined && moveToFrame(nextFrame)}><ArrowRight /></button></div>
         {step === "frames" && review.frame_preparation && <div className="frame-calibration-view">
           <label>View <select aria-label="Frame pixel view" value={effectiveFrameView} disabled={disabled || !reductionImagesAvailable} onChange={event => {
             setFrameView(event.target.value as "calibrated" | "uploaded"); setFrameError(""); setPlaybackPauseKey(value => value + 1);

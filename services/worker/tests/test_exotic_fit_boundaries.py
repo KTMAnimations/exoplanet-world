@@ -13,12 +13,17 @@ import numpy as np
 
 from app.exotic_diagnostics import optional_diagnostics
 from app.exotic_fit_rows import capture_fit_rows,align_selected_fit
-from app.exotic_fit_validation import CandidateFitError,FitSetupError,guarded_fitter,validate_series
+from app.exotic_fit_validation import CandidateFitError,FitSetupError,guarded_fitter,validate_series,validate_frame_count
 from app.exotic_fitting import guarded_lightcurve
 from test_exotic_fitting import native_fit
 
 
 class FitBoundaryTests(unittest.TestCase):
+    def test_frame_count_preflight_uses_final_fit_minimum(self):
+        with self.assertRaisesRegex(ValueError, "at least 5 retained science frames"):
+            validate_frame_count(4)
+        validate_frame_count(5)
+
     def test_exact_native_masks_keep_fluxes_and_centroids_on_the_same_original_rows(self):
         original=native_fit()
         namespace=original.__globals__

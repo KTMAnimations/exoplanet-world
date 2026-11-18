@@ -111,6 +111,22 @@ class BrowserLcoInputTests(unittest.TestCase):
         self.assertNotEqual(source_checksum(b"{}", b"{}"), source_checksum(b"{ }", b"{}"))
         self.assertEqual(source_checksum(b"{}", b"{}"), source_checksum(b"{}", b"{}"))
 
+    def test_frame_requests_reuse_the_index_until_either_manifest_changes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.fixture(root)
+            digest = directory_source(root)["source_sha256"]
+            with patch("app.browser_lco_inputs.directory_source", wraps=directory_source) as reads:
+                for index in range(3):
+                    input_file(root, index, digest)
+                self.assertEqual(reads.call_count, 1)
+                for count, path in enumerate((root / "lco-source.json", root / "dataset/lco-provenance.json"), 2):
+                    path.write_bytes(path.read_bytes() + b" ")
+                    with self.assertRaisesRegex(ValueError, "changed during transfer"):
+                        input_file(root, 0, digest)
+                    self.assertEqual(reads.call_count, count)
+                    digest = directory_source(root)["source_sha256"]
+
     def test_source_identity_and_indices_are_checked_on_every_frame_request(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

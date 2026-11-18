@@ -1,3 +1,5 @@
+import { archiveTiming } from "../src/lib/archive-candidates.ts";
+import { archivePriority } from "../src/lib/microobservatory.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { jobStatusLabel } from "../src/lib/jobs.ts";
@@ -84,14 +86,15 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
   const exports = {};
   const mocks = {
     "node:crypto": { randomUUID: () => "new-job-id" },
+    "@/lib/archive-candidates": { archiveTiming },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
     "@/lib/session": {
       requireUser: async () => { if (!signedIn) throw new Response("Sign in", { status: 401 }); return { id: "owner", observerCode: "REAL" }; },
       assertSameOrigin: () => { if (!origin) throw new Response("Wrong origin", { status: 403 }); },
     },
     "@/lib/jobs": { serializeJob: row => row },
-    "@/lib/observation-history": { observationHistory: async userId => { calls.push({ historyOwner: userId }); return history; } },
-    "@/lib/microobservatory": { archiveHistory },
+    "@/lib/observation-history": { archiveImportHistory: async () => new Map(), observationHistory: async userId => { calls.push({ historyOwner: userId }); return history; } },
+    "@/lib/microobservatory": { archiveHistory, archivePriority },
     "@/lib/archive-submission-matches": { archiveSubmissionMatches: async (run, records) => ({ matches: matchingAavsoObservations(run, records), error: null }) },
     "@/lib/archive-flags": {
       archiveDatasetKey,
@@ -99,7 +102,7 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
       rememberArchiveImport: async (userId, jobId, dataset) => { calls.push({ importOwner: userId, jobId, dataset }); if (receiptError) throw receiptError; },
       flagArchiveDataset: async (userId, dataset, bad) => calls.push({ flagOwner: userId, dataset, bad }),
     },
-    "@/lib/aavso-observations": { matchingAavsoObservations, aavsoObservations: async code => { calls.push({aavsoCode:code}); if(aavsoError)throw Error("Offline"); return submissions; } },
+    "@/lib/aavso-observations": { matchingAavsoObservations, recentAavsoObservations: () => undefined, aavsoObservations: async code => { calls.push({aavsoCode:code}); if(aavsoError)throw Error("Offline"); return submissions; } },
     "@/lib/db": { query: async (sql, values) => {
       calls.push({ sql, values });
       if (sql.includes("SELECT id")) return { rows: active ? [{ id: "other-job" }] : [] };
@@ -112,11 +115,11 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
     },
   };
   const source = ts.transpileModule(readFileSync(new URL("../src/app/api/microobservatory/route.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-  vm.runInNewContext(source, { exports, require: name => mocks[name], Response, console: { error() {} } });
+  vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL, console: { error() {} } });
   const flags = {};
   const flagsSource = ts.transpileModule(readFileSync(new URL("../src/app/api/microobservatory/flags/route.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   vm.runInNewContext(flagsSource, { exports: flags, require: name => mocks[name], Response });
-  return { calls, get: () => exports.GET(), post: (body = { runId: run.id }) => exports.POST(new Request("https://example.test/api/microobservatory", { method: "POST", body: JSON.stringify(body) })),
+  return { calls, get: (checks = true) => exports.GET(new Request("https://example.test/api/microobservatory" + (checks ? "?checks=1" : ""))), post: (body = { runId: run.id }) => exports.POST(new Request("https://example.test/api/microobservatory", { method: "POST", body: JSON.stringify(body) })),
     flag: body => flags.PUT(new Request("https://example.test/api/microobservatory/flags", { method: "PUT", body: JSON.stringify(body) })) };
 }
 
@@ -131,6 +134,17 @@ test("observation pills distinguish archive imports and file inspection from red
   for (const state of ["queued", "ready", "failed", "cancelled", "succeeded", "uploading", "deleting"]) {
     assert.equal(jobStatusLabel({ ...job, state }), state);
   }
+});
+
+test("MicroObservatory renders ranked rows before reading frame history or contacting AAVSO", async () => {
+  const r = route({ aavsoError: true });
+  const first = await r.get(false);
+  assert.equal(first.status, 200);
+  assert.equal(first.body.historyPending, true);
+  assert.equal(first.body.runs[0].id, run.id);
+  assert.ok(first.body.runs[0].timing.label);
+  assert.equal(r.calls.some(call => call.aavsoCode || call.historyOwner), false);
+  assert.match((await r.get()).body.submissionCheckError, /Could not check/);
 });
 
 test("archive browsing and importing require sign-in; imports require a safe origin", async () => {
@@ -416,7 +430,7 @@ test('MicroObservatory outages offer another source and recover with Check again
   const mocks={react:{
     useState(initial){const i=cursor++;if(!(i in states))states[i]=i===0?outage:i===1?false:initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
     useEffect(){},useMemo:fn=>fn(),useRef:initial=>({current:initial}),
-  },'react/jsx-runtime':{jsx,jsxs:jsx},'next/link':{default:'Link'},'lucide-react':{},
+  },'@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime':{jsx,jsxs:jsx},'next/link':{default:'Link'},'lucide-react':{},
     '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation':{},'@/components/lco-recent-targets':{},
     '@/lib/api-response':{readApiResponse:async response=>response.payload,apiErrorMessage:error=>error.message}};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,
@@ -451,7 +465,7 @@ test('LCO full-sequence loading preserves search dates, other nights and paginat
       if (!(i in states)) states[i] = i === 0 ? { runs: [partial, other], query, next_query: nextQuery } : initial;
       return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }];
     }, useEffect() {}, useMemo: fn => fn(), useRef: initial => initial === false ? busy : initial === null ? listingRequest : {current:initial} },
-    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+    '@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
     '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
     '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': {},
     '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
@@ -506,7 +520,7 @@ test('LCO opens a selectable recent-host list and choosing a host browses its ob
       if (!(i in states)) states[i] = initial;
       return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }];
     }, useEffect() {}, useMemo: fn => fn(), useRef: initial => initial === false ? busy : initial === null ? listingRequest : {current:initial} },
-    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+    '@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
     '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
     '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': {},
     '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
@@ -560,7 +574,7 @@ test('LCO clear and back abandon pending host, search, and full-sequence request
         if (!(index in states)) states[index] = initial;
         return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
       }, useEffect() {}, useMemo: fn => fn(), useRef: initial => refs[refCursor++] ??= { current: initial } },
-      'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+      '@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
       '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
       '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': {},
       '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
@@ -622,7 +636,7 @@ test('LCO results stay usable during history checks and late history cannot over
       if (!(index in states)) states[index] = index === 0 ? listing : index === 1 ? false : initial;
       return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
     }, useEffect: callback => effects.push(callback), useMemo: callback => callback(), useRef: () => ({ current: false }) },
-    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+    '@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
     '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
     '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': {},
     '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
@@ -668,7 +682,7 @@ test('both archive browsers show the duplicate confirmation and only an explicit
         if (!(index in states)) states[index] = index === 0 ? listing : index === 1 ? false : initial;
         return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
       }, useEffect() {}, useMemo: callback => callback(), useRef: () => busy },
-      'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+      '@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
       '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
     '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': { ArchiveImportConfirmation: 'ImportConfirmation' },
       '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
@@ -705,7 +719,7 @@ test('reimport dialog distinguishes workspace and submitted data and links to ex
   const exports = {}, jsx = (type, props) => ({ type, props });
   const mocks = {
     react: { useRef: () => ({ current: null }), useId: () => 'confirm', useEffect() {} },
-    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+    '@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
   };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/archive-import-confirmation.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
@@ -734,7 +748,7 @@ test('direct LCO dataset import and flag keep the per-run query when no host is 
   const mocks={react:{
     useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
     useEffect(){},useMemo:fn=>fn(),useRef:initial=>refs[refCursor++]??={current:initial},
-  },'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{default:'Link'},
+  },'@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{default:'Link'},
     '@/components/lco-recent-targets':{LcoRecentTargets:'LcoRecentTargets'},'@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation':{},
     '@/lib/api-response':{readApiResponse:async response=>response.payload,apiErrorMessage:error=>error.message}};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx',import.meta.url),'utf8'),{
