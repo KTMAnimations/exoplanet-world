@@ -259,6 +259,7 @@ class PlateSolveTests(unittest.TestCase):
         with patch("app.preview.reference_chart", return_value={"ra": "01:00:00", "dec": "20:00:00"}), patch("app.astrometry.requests.Session") as nova:
             pending = self.solver.status(self.dataset, planet_name=self.planet)
             self.assertEqual(pending["catalog_state"], "pending")
+            self.assertEqual(pending["chart_orientation"], "-1.000,0.000,0.000,1.000")
             self.solver.shutdown(wait=True)
             result = self.solver.status(self.dataset, planet_name=self.planet)
         self.assertEqual(result["state"], "succeeded")

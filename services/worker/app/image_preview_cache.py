@@ -7,7 +7,7 @@ import tempfile
 
 from .storage import require_space
 
-VERSION = 2  # BANZAI previews must have passed the required BPM structure check.
+VERSION = 3  # Includes the displayed image's celestial orientation.
 MAX_BYTES = 8 * 1024**2
 
 

@@ -1196,6 +1196,25 @@ test('finder-chart image failures retry a fresh image URL and keep the loading s
   harness.cleanup();
 });
 
+test('changing detector orientation updates the enlarged image and caption without a catalog reload', async () => {
+  let calls = 0;
+  const h = finderHarness(async () => { calls++; return Response.json(finderPayload); });
+  await h.settle(); let tree = await h.next();
+  const standard = nodes(tree).find(node => node.type === 'img');
+  standard.props.onLoad(); tree = await h.settle();
+  assert.match(JSON.stringify(tree), /Standard orientation/);
+  const orientation = '0,-1,1,0';
+  tree = await h.settle({jobId:'job', planetName:'WASP-52 b', host:'WASP-52', active:true, orientation});
+  const image = nodes(tree).find(node => node.type === 'img');
+  assert.equal(new URL(image.props.src, 'https://example.test').searchParams.get('orientation'), orientation);
+  assert.doesNotMatch(JSON.stringify(tree), /Aligned to image/);
+  image.props.onLoad(); tree = await h.settle();
+  assert.equal(nodes(tree).find(node => node.props['aria-label']?.startsWith('Enlarge finder chart')).props.href, image.props.src);
+  assert.match(JSON.stringify(tree), /Aligned to image/);
+  assert.equal(calls, 1);
+  h.cleanup();
+});
+
 test('persistent finder-chart image failures expose manual recovery after two retries', async () => {
   const harness = finderHarness(async () => Response.json(finderPayload));
   await harness.settle(); let tree = await harness.next();

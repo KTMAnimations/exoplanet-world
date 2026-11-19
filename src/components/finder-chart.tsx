@@ -10,23 +10,33 @@ import { FinderChartServiceError, finderChartImageUrl, finderChartBackupUrl, fin
 import { apiErrorMessage } from "@/lib/api-response";
 import styles from "./finder-chart.module.css";
 
-export function FinderChart({ jobId, planetName, active = true }: { jobId: string; planetName: string; active?: boolean }) {
+type ChartProps = { jobId: string; planetName: string; orientation?: string | null; active?: boolean };
+
+export function FinderChart({ jobId, planetName, orientation, active = true }: ChartProps) {
   const host = catalogHost(planetName);
   return <aside data-review-ui className={styles.panel} aria-label="Finder chart">
-    <ChartContent key={`${jobId}:${planetName.trim()}`} jobId={jobId} host={host} planetName={planetName.trim()} active={active} />
+    <ChartContent key={`${jobId}:${planetName.trim()}`} jobId={jobId} host={host} planetName={planetName.trim()} orientation={orientation} active={active} />
   </aside>;
 }
 
-function ChartContent({ jobId, host, planetName, active }: { jobId: string; host: string | null; planetName: string; active: boolean }) {
+function ChartContent({ jobId, host, planetName, orientation, active }: ChartProps & { host: string | null }) {
   const browser = useContext(ExecutionContext) === "browser";
   const [chart, setChart] = useState<Chart | null>(null);
-  const [error, setError] = useState("");
+  const [metadataError, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [loadedImage, setLoadedImage] = useState("");
   const [atlasUrl, setAtlasUrl] = useState("");
   const [mastUrl, setMastUrl] = useState("");
-  const [imageFailures, setImageFailures] = useState(0);
-  const [imageVersion, setImageVersion] = useState("");
+  const [failedImage, setFailedImage] = useState({src: "", failures: 0, version: ""});
+  const base = chart?.image_url ?? finderChartImageUrl(planetName);
+  const chartURL = orientation ? `${base}${base.includes("?") ? "&" : "?"}${new URLSearchParams({orientation})}` : base;
+  const imageFailures = failedImage.src === chartURL ? failedImage.failures : 0;
+  const imageVersion = failedImage.src === chartURL ? failedImage.version : "";
+  const error = metadataError || (imageFailures > 2 ? "Finder chart image unavailable. Try again." : "");
+
+  useEffect(() => {
+    if (active && host && !chart) preload(chartURL, { as: "image", fetchPriority: "low" });
+  }, [active, host, chart, chartURL]);
 
   useEffect(() => {
     if (!active || !host || chart) return;
@@ -36,7 +46,6 @@ function ChartContent({ jobId, host, planetName, active }: { jobId: string; host
     const load = async () => {
       let retryable = true;
       try {
-        preload(finderChartImageUrl(planetName), { as: "image", fetchPriority: "low" });
         const params = new URLSearchParams({ planet_name: planetName });
         if (browser) params.set("format", "metadata");
         const endpoint = browser ? "/api/finder-chart" : `/api/jobs/${jobId}/chart`;
@@ -66,33 +75,31 @@ function ChartContent({ jobId, host, planetName, active }: { jobId: string; host
   }, [active, jobId, host, planetName, attempt, chart, browser]);
 
   useEffect(() => {
-    if (!active || !imageFailures) return;
+    if (!active || !imageFailures || imageFailures > 2) return;
     // A survey or catalog outage can fail the drawn image even after its
     // metadata succeeds. Avoid reusing that failed response from the cache.
-    const timer = setTimeout(() => setImageVersion(`${Date.now()}-${imageFailures}`), imageFailures * 1000);
+    const timer = setTimeout(() => setFailedImage(current => current.src === chartURL
+      ? {...current, version: `${Date.now()}-${imageFailures}`} : current), imageFailures * 1000);
     return () => clearTimeout(timer);
-  }, [active, imageFailures]);
+  }, [active, chartURL, imageFailures]);
 
-  const retry = () => { setChart(null); setLoadedImage(""); setError(""); setAtlasUrl(""); setMastUrl(""); setImageFailures(0); setImageVersion(""); setAttempt((value) => value + 1); };
+  const retry = () => { setChart(null); setLoadedImage(""); setError(""); setAtlasUrl(""); setMastUrl(""); setFailedImage({src: "", failures: 0, version: ""}); setAttempt((value) => value + 1); };
   const url = host ? browser ? finderChartPageUrl(host) : finderChartOpenUrl(jobId, planetName) : "https://apps.aavso.org/vsp/";
   const nextFinder = host ? browser ? nextFinderUrl(host) : nextFinderOpenUrl(jobId, planetName) : "";
-  const imageSrc = chart ? chart.image_url + (imageVersion ? `${chart.image_url.includes("?") ? "&" : "?"}chart_retry=${imageVersion}` : "") : "";
+  const imageSrc = chart ? chartURL + (imageVersion ? `${chartURL.includes("?") ? "&" : "?"}chart_retry=${imageVersion}` : "") : "";
   const imageLoaded = !!chart && loadedImage === imageSrc;
   return <>
     <div className={styles.heading}><strong>Finder chart{host && <span> · {host}</span>}</strong><a href={url} target="_blank" rel="noreferrer" className="text-button" aria-label="Open finder chart in AAVSO">Open <ArrowUpRight size={13} /></a></div>
     {chart && !error ? <div className={styles.imageStage} aria-busy={!imageLoaded}>
       <a className={`${styles.image}${imageLoaded ? "" : ` ${styles.imagePending}`}`} href={imageSrc} target="_blank" rel="noreferrer" aria-label={`Enlarge finder chart for ${host}`} aria-hidden={!imageLoaded} tabIndex={imageLoaded ? 0 : -1}>
         <Image key={imageSrc} src={imageSrc} alt={`Finder chart for ${host}; crosshairs mark the target and numbered labels identify AAVSO comparison stars`} width={900} height={900} unoptimized loading="eager"
-          onLoad={() => setLoadedImage(imageSrc)} onError={() => {
-            if (imageFailures < 2) setImageFailures(value => value + 1);
-            else setError("Finder chart image unavailable. Try again.");
-          }} />
+          onLoad={() => setLoadedImage(imageSrc)} onError={() => setFailedImage({src:chartURL, failures:imageFailures + 1, version:imageVersion})} />
       </a>
       {!imageLoaded && <div className={`${styles.status} ${styles.imageLoading}`} role="status"><LoaderCircle className="spin" /><span>Loading finder chart</span></div>}
     </div> : <div className={styles.status} role="status">
       {!host ? <p>Confirm the planet name to load its finder chart.</p> : error ? <><p>{error}</p><button className="secondary-button" onClick={retry}><RotateCcw /> Retry chart</button></> : <><LoaderCircle className="spin" /><span>Loading finder chart</span></>}
     </div>}
-    {chart && !error && imageLoaded && <p className={styles.caption}>DSS2 Red · AAVSO {chart.chart_id} · N ↓ · E ←</p>}
+    {chart && !error && imageLoaded && <p className={styles.caption}>DSS2 Red · AAVSO {chart.chart_id} · {orientation ? "Aligned to image" : "Standard orientation (N ↓, E ←)"}</p>}
     {host && <div className={styles.backup}>
       {(!imageLoaded || !!error) && <>
         <a href={mastUrl || mastFinderUrl(host)} target="_blank" rel="noreferrer" className="text-button">Open MAST sky viewer <ArrowUpRight size={13} /></a>

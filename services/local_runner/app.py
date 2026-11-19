@@ -436,7 +436,7 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
     async def finder_chart_image(request: Request):
         from .finder_chart import finder_chart_image
         return await asyncio.to_thread(finder_chart_image, request.query_params.get("planet_name", ""),
-                                       worker.store.path.parent / "finder-charts")
+                                       worker.store.path.parent / "finder-charts", request.query_params.get("orientation"))
 
     @app.get("/api/jobs/{job_id}/quick-look")
     async def quick_look(job_id: str):

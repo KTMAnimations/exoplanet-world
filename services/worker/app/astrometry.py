@@ -24,6 +24,7 @@ from astropy.wcs.utils import proj_plane_pixel_scales
 from .calibration import calibrate_reference
 from .color_camera import read_identification_image
 from .reference_context import reference_context
+from .image_orientation import image_orientation
 from .catalog_targets import planet_host
 from . import astap, local_astrometry
 
@@ -270,6 +271,13 @@ class PlateSolver:
             payload = {"state": "idle", "message": ""} if payload.get("state") == "succeeded" else {**payload, "markers": []}
         if refresh_catalog and payload["state"] == "succeeded" and path.with_suffix(".fits").exists():
             payload = self._queue_catalog(path, payload)
+        if payload["state"] == "succeeded" and "chart_orientation" not in payload and path.with_suffix(".fits").is_file():
+            # Existing observations already have a solution; never solve again for a chart.
+            try:
+                payload = {**payload, "chart_orientation": image_orientation(fits.getheader(path.with_suffix(".fits")),
+                           payload["width"], payload["height"])}
+            except (OSError, ValueError, KeyError):
+                pass
         return {**payload, **self.capabilities(),
                 "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
                 "planet_name": planet_name, "catalog_host": planet_host(planet_name) or planet_name}
@@ -369,14 +377,16 @@ class PlateSolver:
 
     def _completed(self, path, payload, wcs_bytes, event, update, chart=None):
         markers = []
-        if payload.get("target_position"):
-            with fits.open(io.BytesIO(wcs_bytes)) as hdul:
-                markers = project_chart(WCS(hdul[0].header), payload["target_position"], payload["width"], payload["height"])
+        with fits.open(io.BytesIO(wcs_bytes)) as hdul:
+            wcs = WCS(hdul[0].header)
+            orientation = image_orientation(wcs, payload["width"], payload["height"])
+            if payload.get("target_position"):
+                markers = project_chart(wcs, payload["target_position"], payload["width"], payload["height"])
         with self.lock:
             if event.is_set() or not path.parent.exists():
                 raise InterruptedError
             path.with_suffix(".fits").write_bytes(wcs_bytes)
-        update(state="succeeded", markers=markers, catalog_state="pending", catalog_attempts=1,
+        update(state="succeeded", markers=markers, chart_orientation=orientation, catalog_state="pending", catalog_attempts=1,
                message="Plate solved. Loading catalog positions…", last_checked_at=time.time(),
                solve_elapsed_seconds=max(0., time.time() - payload.get("started_at", time.time())),
                wcs_sha256=hashlib.sha256(wcs_bytes).hexdigest())

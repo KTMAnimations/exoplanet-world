@@ -52,10 +52,10 @@ def finder_chart(planet, source=None):
         raise HTTPException(502, "Finder chart unavailable. Retry or open AAVSO; manual star selection remains available.") from None
 
 
-def finder_chart_image(planet, cache):
+def finder_chart_image(planet, cache, orientation=None):
     from app.finder_chart_image import FinderChartTargetError, FinderChartUnavailable, finder_chart_png
     try:
-        return Response(finder_chart_png(planet, cache), media_type="image/png")
+        return Response(finder_chart_png(planet, cache, orientation), media_type="image/png")
     except FinderChartTargetError as error:
         raise HTTPException(422, str(error)) from None
     except FinderChartUnavailable as error:

@@ -27,6 +27,7 @@ export type PlateSolution = {
   pixel_scale?: number;
   local_astrometry_log?: string; solve_elapsed_seconds?: number; geometry_preserved?: boolean;
   wcs_sha256?: string;
+  chart_orientation?: string | null;
   execution_location?: "server";
   started_at?: number; last_checked_at?: number; submission_id?: number;
   job_id?: number; job_ids?: number[]; job_status?: string;

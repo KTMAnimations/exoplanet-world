@@ -21,6 +21,7 @@ export type FramePreview = {
   mean: number;
   unit: string;
   fits_header?: string;
+  chart_orientation?: string | null;
   color_processing?: string | null;
   auto_limits: [number, number];
   pixels: { encoding: "base64"; dtype: "float64-le" | "float32-le"; data: string };

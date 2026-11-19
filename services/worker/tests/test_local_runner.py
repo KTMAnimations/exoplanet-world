@@ -74,10 +74,10 @@ class LocalRunnerTests(unittest.TestCase):
         self.env.stop()
         self.temp.cleanup()
 
-    def upload(self):
+    def upload(self, frames=3):
         content = io.BytesIO()
         with zipfile.ZipFile(content, "w") as archive:
-            for index in range(3):
+            for index in range(frames):
                 image = io.BytesIO()
                 header = fits.Header({"OBJECT": "CoRoT-2", "TELESCOP": "Cecilia", "DATE-OBS": f"2019-08-23T04:2{index}:33",
                     "XBINNING": 2, "YBINNING": 2, "FILTER": "clear", "EXPTIME": 60})
@@ -105,11 +105,11 @@ class LocalRunnerTests(unittest.TestCase):
         with patch("app.finder_chart_image.finder_chart_png", return_value=b"\x89PNG fixture") as draw:
             self.assertEqual(anonymous.get("/api/finder-chart?planet_name=WASP-12+b").status_code, 401)
             draw.assert_not_called()
-            response = self.client.get("/api/finder-chart?planet_name=WASP-12+b")
+            response = self.client.get("/api/finder-chart?planet_name=WASP-12+b&orientation=0,-1,1,0")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["content-type"], "image/png")
         self.assertEqual(response.content, b"\x89PNG fixture")
-        self.assertEqual(draw.call_args.args, ("WASP-12 b", self.root / "work/finder-charts"))
+        self.assertEqual(draw.call_args.args, ("WASP-12 b", self.root / "work/finder-charts", "0,-1,1,0"))
         for error, status in ((FinderChartTargetError("Enter the complete planet name."), 422),
                               (FinderChartUnavailable("Sky survey image unavailable. Try again."), 502)):
             with patch("app.finder_chart_image.finder_chart_png", side_effect=error):
@@ -144,11 +144,11 @@ class LocalRunnerTests(unittest.TestCase):
         anonymous.close()
 
     def test_inspection_previews_exclusions_manual_stars_and_preparation_are_local(self):
-        job_id, original = self.upload()
+        job_id, original = self.upload(frames=6)
         response = self.client.get(f"/api/jobs/{job_id}/review")
         self.assertEqual(response.status_code, 200, response.text)
         review = response.json()
-        self.assertEqual(len(review["frames"]), 3)
+        self.assertEqual(len(review["frames"]), 6)
         self.assertNotIn("target", review, "Inspection must not choose stars")
         preview = self.client.get(f"/api/jobs/{job_id}/frames/0?resolution=preview")
         self.assertEqual(preview.status_code, 200, preview.text)
@@ -170,14 +170,14 @@ class LocalRunnerTests(unittest.TestCase):
             started = self.client.post(f"/api/jobs/{job_id}/run", json={"selection": selection})
             self.assertEqual(started.status_code, 200, started.text)
             record = self.wait_for(job_id, {"succeeded"})
-        self.assertEqual(record["frameCount"], 2)
+        self.assertEqual(record["frameCount"], 5)
         self.assertEqual(record["quality"], {
             "radiusRatio": .12, "radiusRatioUncertainty": .02, "residualScatterPercent": 1.09,
             "transitDepthPercent": 1.44, "transitDepthUncertaintyPercent": .48, "comparisonStar": "#2", "transitOutsideFrames": False})
         audit = json.loads((self.root / "work" / job_id / "reduction-selection.json").read_text())
         self.assertEqual(audit["target"], [63, 48])
         self.assertEqual(audit["comparisons"], [[20, 35]])
-        self.assertEqual(len(audit["staged_frames"]), 2)
+        self.assertEqual(len(audit["staged_frames"]), 5)
         self.assertEqual((self.root / "data" / job_id / "input.zip").read_bytes(), original)
         report = next(item for item in record["artifacts"] if item["kind"] == "report")
         self.assertEqual(self.client.get(f"/api/jobs/{job_id}/artifacts/{report['path']}").status_code, 200)

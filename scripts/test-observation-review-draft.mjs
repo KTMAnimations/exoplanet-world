@@ -935,7 +935,9 @@ test('buffered previews render immediately, cold scrubs coalesce, and zoomed det
 
 test('review preloads the exact reference and finder chart, and reuses the frame when star selection opens', async () => {
   for (const execution of ['browser', 'server']) {
-    const h = selectionHarness(new Map(), { execution, jobSourceName:'MicroObservatory-Test.zip' });
+    const h = selectionHarness(new Map(), { execution, jobSourceName:'MicroObservatory-Test.zip',
+      frameResponse: index => Response.json({index, file:selectionReview.frames[index].path, frame_review_revision:'rev',
+        width:10, height:10, calibration:{available:false}, pixels:{data:'pixels'}, chart_orientation: index === 0 ? '-1,0,0,1' : null}) });
     await h.settle();
     assert.equal(h.node('FinderChart').props.active, true);
     const early = h.node('ReferenceAids').props;
@@ -944,11 +946,14 @@ test('review preloads the exact reference and finder chart, and reuses the frame
     assert.equal(early.autoStart, true);
     assert.equal(early.onApplyTarget, undefined);
     early.onActivity({message:'Plate solving reference frame…', blocking:true});
+    early.onSolution({state:'succeeded', planet_name:early.planetName, reference_file:'b', frame_review_revision:'rev', chart_orientation:'0,-1,1,0'});
     await h.settle();
     assert.equal(h.node('FitsFrameViewer').props.preview.file, 'a');
+    assert.equal(h.node('FinderChart').props.orientation, '-1,0,0,1');
     h.button('Continue to star selection').props.onClick(); await h.settle();
     assert.equal(h.node('ReferenceAids').props.preparingDuringReview, false);
     assert.equal(h.node('FitsFrameViewer').props.preview.file, 'b');
+    assert.equal(h.node('FinderChart').props.orientation, '0,-1,1,0');
     assert.equal(h.requests.filter(url => url.includes('/frames/1?') && url.includes('resolution=full')).length, 1);
     h.cleanup();
   }

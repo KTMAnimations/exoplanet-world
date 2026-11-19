@@ -687,6 +687,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const displayedPreview = step === "stars" && isReference && calibrated && calibrated.file === referencePath && calibrated.frame_review_revision === review.revision ? calibrated : rawPreview;
   // Preserve the viewer and controls while a cold preview is fetched.
   const viewerPreview = displayedPreview ?? (preview?.frame_review_revision === review.revision ? preview : null);
+  const useSolvedOrientation = viewerPreview && solution?.state === "succeeded" &&
+    solution.reference_file === viewerPreview.file && solution.frame_review_revision === viewerPreview.frame_review_revision &&
+    (solution.geometry_preserved || Boolean(solution.calibrated) === (viewerPreview === calibrated || viewerPreview.preview_view === "calibrated"));
+  const chartOrientation = (useSolvedOrientation && solution.chart_orientation) || viewerPreview?.chart_orientation || null;
   const viewerError = frame.error || frameError;
   const viewportFrame = review.frames.find(item => !item.error && item.width > 0 && item.height > 0);
   const canSelect = step === "stars" && framesReviewed && isReference && !frame.error && !!displayedPreview && !disabled;
@@ -998,7 +1002,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
             setError(next.length === comparisons.length ? "No additional suggestions fit. EXOTIC accepts up to ten distinct comparison stars." : "");
           }} /></div>}
       </div>
-      <FinderChart jobId={job.id} planetName={settings.planet_name.trim()} active={reviewVisible || !finderCollapsed} />
+      <FinderChart jobId={job.id} planetName={settings.planet_name.trim()} orientation={chartOrientation} active={reviewVisible || !finderCollapsed} />
       {step === "frames" ? <FrameReviewList frames={reviewedFrames} reference={reference} excluded={excluded} transits={transitWarnings} index={index} filter={frameFilter} disabled={disabled} checksPending={frameChecksIncomplete} checksCompleted={framePreparation?.completed}
         onFrame={moveToFrame} onFilter={(value) => { setPlaybackPauseKey(key => key + 1); setFrameFilter(value); }} onExclusions={changeExclusions} /> : <div className="review-stars">
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields" onFocus={() => setMode("target")}><legend>Target star</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} max={(i === 0 ? reference?.width : reference?.height) ? (i === 0 ? reference?.width ?? 1 : reference?.height ?? 1) - 1 : 0} value={targetInputs[i]} onChange={(event) => { const next: [string, string] = [...targetInputs]; next[i] = event.target.value; setTargetInputs(next); setConfirmed(false); }} /></label>)}</fieldset>

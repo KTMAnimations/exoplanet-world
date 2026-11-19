@@ -13,6 +13,7 @@ from astropy.wcs import WCS
 from PIL import Image
 
 from app import finder_chart_image
+from app.image_orientation import image_orientation
 from app.finder_chart_image import FinderChartTargetError, FinderChartUnavailable, finder_chart_png
 
 TARGET = (97.6366, 29.6723)
@@ -55,7 +56,7 @@ class FinderChartImageTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def draw(self, chart, downloads, planet="WASP-12 b"):
+    def draw(self, chart, downloads, planet="WASP-12 b", orientation=None):
         def urlopen(url, timeout=None):
             self.requested.append(url)
             for host, content in downloads.items():
@@ -66,7 +67,7 @@ class FinderChartImageTests(unittest.TestCase):
             raise OSError("unexpected download")
         with patch("app.preview.aavso_reference_chart", return_value=chart) as lookup, \
                 patch("urllib.request.urlopen", urlopen):
-            image = finder_chart_png(planet, self.cache)
+            image = finder_chart_png(planet, self.cache, orientation)
         return image, lookup
 
     @staticmethod
@@ -104,6 +105,44 @@ class FinderChartImageTests(unittest.TestCase):
         self.assertEqual([url.split("?")[0] for url in self.requested],
                          ["https://skyview.gsfc.nasa.gov/cgi-bin/images", "https://archive.stsci.edu/cgi-bin/dss_search"])
         self.assert_orientation(image)
+
+    def test_rotated_and_reflected_detector_axes_match_survey_pixels_and_markers(self):
+        catalog = sequence()
+        target = finder_chart_image._position(catalog["ra"], catalog["dec"])
+        stamp = survey(300)
+        with fits.open(io.BytesIO(stamp)) as hdus:
+            survey_wcs = WCS(hdus[0].header)
+        source = np.zeros((300, 300), dtype=np.float32)
+        source[105, 117] = 1
+        star = survey_wcs.pixel_to_world(117, 105)
+        angle = np.deg2rad(37)
+        rotation = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
+        images = []
+        for parity in (-1, 1):
+            camera = WCS(naxis=2)
+            camera.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+            camera.wcs.crpix = [450.5, 450.5]
+            camera.wcs.crval = [target.ra.deg, target.dec.deg]
+            camera.wcs.cd = rotation @ np.diag([parity, 1.]) * FIELD / 900
+            orientation = image_orientation(camera.to_header(), 900, 900)
+            chart, _ = self.draw(catalog, {"skyview.gsfc.nasa.gov": stamp}, orientation=orientation)
+            images.append(chart)
+            for entry in catalog["photometry"]:
+                x, y = camera.world_to_pixel(finder_chart_image._position(entry["ra"], entry["dec"]))
+                x, y = round(float(x)), 899 - round(float(y))
+                self.assertGreater(self.color(chart, (31, 95, 191), (x - 14, y - 14, x + 15, y + 15)), 45)
+            pixels, _ = finder_chart_image._orient_field(source, survey_wcs, target, finder_chart_image._chart_matrix(orientation))
+            y, x = np.unravel_index(np.nanargmax(pixels), pixels.shape)
+            np.testing.assert_allclose([x, y], camera.world_to_pixel(star), atol=1)
+        self.assertNotEqual(*images)
+        self.assertEqual(len(self.requested), 1, "Camera orientation changes reuse the public survey field")
+
+    def test_missing_wcs_and_invalid_orientation(self):
+        self.assertIsNone(image_orientation(fits.Header(), 900, 900))
+        for invalid in ("1,0,0,nan", "1,0,1,0", "", "9,0,0,1"):
+            with self.assertRaises(FinderChartTargetError):
+                self.draw(sequence(), {}, orientation=invalid)
+        self.assertEqual(self.requested, [])
 
     def test_a_chart_without_aavso_labels_is_drawn_again_next_time(self):
         self.draw(sequence("unavailable"), {"skyview.gsfc.nasa.gov": survey(300)})

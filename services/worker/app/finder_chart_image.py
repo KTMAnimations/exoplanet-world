@@ -16,14 +16,19 @@ import time
 import urllib.parse
 import urllib.request
 import warnings
+from collections import OrderedDict
 from pathlib import Path
+from weakref import WeakValueDictionary
 
 import numpy as np
 
-VERSION = 2
-# The AAVSO "D"-scale field and orientation used by the plate-solve guides.
+VERSION = 3
+# Preserve the AAVSO D-scale field when matching the detector axes.
 FIELD_ARCMIN = 56.44
 PIXELS = 900
+# A square rotated by 45 degrees spans its diagonal. Keep the same sampling
+# when requesting that margin so the displayed field retains its resolution.
+SURVEY_PIXELS = math.ceil(PIXELS * math.sqrt(2))
 CACHE_SECONDS = 7 * 86400
 CACHE_FILES = 400
 MAX_DOWNLOAD = 48 * 1024**2
@@ -35,7 +40,8 @@ LABEL_POINTS = 8.5
 LABEL_DIRECTIONS = ((1, 0), (-1, 0), (0.7, 0.7), (0.7, -0.7), (-0.7, 0.7), (-0.7, -0.7), (0, 1), (0, -1))
 
 _guard = threading.Lock()
-_locks: dict[str, threading.Lock] = {}
+_locks = WeakValueDictionary()
+_fields = OrderedDict()
 _render = threading.Lock()
 
 
@@ -47,16 +53,17 @@ class FinderChartUnavailable(RuntimeError):
     """A catalog or sky survey did not answer."""
 
 
-def finder_chart_png(planet_name: str, cache: Path | None = None) -> bytes:
+def finder_chart_png(planet_name: str, cache: Path | None = None, orientation: str | None = None) -> bytes:
     from .catalog_targets import planet_host
     planet = planet_name.strip()
     host = planet_host(planet) if len(planet) <= 80 else None
     if not host:
         raise FinderChartTargetError("Enter the complete planet name.")
-    key = hashlib.sha256(f"{VERSION}\0{planet.lower()}".encode()).hexdigest()[:32]
+    matrix = _chart_matrix(orientation)
+    key = hashlib.sha256(f"{VERSION}\0{planet.lower()}".encode() + matrix.tobytes()).hexdigest()[:32]
     path = cache / f"{key}.png" if cache else None
     with _guard:
-        lock = _locks.setdefault(key, threading.Lock())
+        lock = _locks.setdefault(planet.lower(), threading.Lock())
     # Concurrent viewers of one target share a single survey download.
     with lock:
         try:
@@ -64,7 +71,7 @@ def finder_chart_png(planet_name: str, cache: Path | None = None) -> bytes:
                 return path.read_bytes()
         except OSError:
             pass
-        image, complete = _draw(host, planet)
+        image, complete = _draw(host, planet, matrix, cache)
         # Without AAVSO labels the chart is still useful, but draw it again
         # next time so the comparison sequence appears once AAVSO recovers.
         if path and complete:
@@ -72,7 +79,41 @@ def finder_chart_png(planet_name: str, cache: Path | None = None) -> bytes:
         return image
 
 
-def _draw(host: str, planet: str) -> tuple[bytes, bool]:
+def _chart_matrix(orientation):
+    if orientation is None:
+        return np.diag([-1., -1.])  # Standard chart: north down, east left.
+    try:
+        if len(orientation) > 50:
+            raise ValueError
+        matrix = np.array([float(value) for value in orientation.split(",")]).reshape(2, 2)
+        if not np.isfinite(matrix).all() or np.max(np.abs(matrix)) != 1 or abs(np.linalg.det(matrix)) < 0.01:
+            raise ValueError
+        return np.round(matrix, 3) + 0.
+    except (ValueError, TypeError):
+        raise FinderChartTargetError("Invalid finder chart orientation.") from None
+
+
+def _draw(host: str, planet: str, matrix, cache) -> tuple[bytes, bool]:
+    field_key = (cache, planet.lower())
+    with _guard:
+        field = _fields.get(field_key)
+    if not field or field[0] <= time.monotonic():
+        data, wcs, target, stars, complete = _catalog_field(host, planet)
+        if cache and complete:
+            with _guard:
+                _fields[field_key] = (time.monotonic() + 300, data, wcs, target, stars)
+                _fields.move_to_end(field_key)
+                if len(_fields) > 4:
+                    _fields.popitem(last=False)
+    else:
+        _, data, wcs, target, stars = field
+        complete = True
+    data, wcs = _orient_field(data, wcs, target, matrix)
+    with _render:
+        return _plot(data, wcs, target, stars), complete
+
+
+def _catalog_field(host, planet):
     from .preview import aavso_reference_chart
     chart = aavso_reference_chart(host, planet)
     if chart.get("ra") is None or chart.get("dec") is None:
@@ -86,9 +127,26 @@ def _draw(host: str, planet: str) -> tuple[bytes, bool]:
         except (KeyError, TypeError, ValueError):
             continue
     data, wcs = _sky_image(target)
-    with _render:
-        image = _plot(data, wcs, target, stars)
-    return image, chart.get("comparison_catalog_state") == "ready"
+    return data, wcs, target, stars, chart.get("comparison_catalog_state") == "ready"
+
+
+def _orient_field(data, survey_wcs, target, matrix):
+    from astropy.wcs import WCS
+    from astropy.wcs.utils import pixel_to_pixel
+    from scipy.ndimage import map_coordinates
+
+    chart = WCS(naxis=2)
+    chart.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    chart.wcs.crval = [target.icrs.ra.deg, target.icrs.dec.deg]
+    chart.wcs.crpix = [(PIXELS + 1) / 2] * 2
+    chart.wcs.cd = matrix * (FIELD_ARCMIN / 60 / PIXELS / np.sqrt(abs(np.linalg.det(matrix))))
+    pixels = np.empty((PIXELS, PIXELS), dtype=np.float32)
+    for start in range(0, PIXELS, 128):
+        region = pixels[start:start + 128]
+        y, x = np.indices(region.shape, dtype=float)
+        sx, sy = pixel_to_pixel(chart, survey_wcs, x, y + start)
+        map_coordinates(data, [sy, sx], output=region, order=1, cval=np.nan)
+    return pixels, chart
 
 
 def _position(ra, dec):
@@ -104,7 +162,7 @@ def _survey_urls(target) -> list[str]:
     return [
         "https://skyview.gsfc.nasa.gov/cgi-bin/images?" + urllib.parse.urlencode({
             "Survey": "DSS2 Red", "Position": f"{ra},{dec}", "Coordinates": "J2000", "Projection": "Tan",
-            "Size": f"{FIELD_ARCMIN / 60:.6f}", "Pixels": PIXELS, "Return": "FITS"}),
+            "Size": f"{FIELD_ARCMIN / 60 * SURVEY_PIXELS / PIXELS:.6f}", "Pixels": SURVEY_PIXELS, "Return": "FITS"}),
         "https://archive.stsci.edu/cgi-bin/dss_search?" + urllib.parse.urlencode({
             "v": "poss2ukstu_red", "r": ra, "d": dec, "e": "J2000", "h": FIELD_ARCMIN, "w": FIELD_ARCMIN, "f": "fits"}),
     ]
@@ -127,7 +185,7 @@ def _sky_image(target):
             if data.ndim != 2 or min(data.shape) < 64 or not wcs.has_celestial or not np.isfinite(data).any():
                 continue
             # The STScI cutout is native plate resolution; bin it to the chart size.
-            step = max(1, -(-max(data.shape) // PIXELS))
+            step = max(1, -(-max(data.shape) // SURVEY_PIXELS))
             if step > 1:
                 rows, columns = data.shape[0] // step * step, data.shape[1] // step * step
                 data = data[:rows, :columns].reshape(rows // step, step, columns // step, step).mean(axis=(1, 3))
@@ -154,11 +212,11 @@ def _plot(data, wcs, target, stars) -> bytes:
     axes = figure.add_axes((0, 0, 1, 1), projection=wcs)
     finite = np.where(np.isfinite(data), data, np.nanmedian(data))
     # Dark stars on a white sky, sized by brightness like a printed chart.
-    axes.imshow(finite, cmap="gray_r", origin="lower", interpolation="nearest",
+    axes.imshow(np.ma.masked_invalid(data), cmap="gray_r", origin="lower", interpolation="nearest",
                 norm=ImageNormalize(finite, interval=AsymmetricPercentileInterval(25, 99.7), stretch=AsinhStretch(0.2)))
-    # Match the AAVSO chart orientation used here: north down, east left.
+    # Both this chart and the FITS viewer display increasing pixel Y upward.
     axes.set_xlim(-0.5, columns - 0.5)
-    axes.set_ylim(rows - 0.5, -0.5)
+    axes.set_ylim(-0.5, rows - 0.5)
     for coordinate in axes.coords:
         coordinate.set_ticks_visible(False)
         coordinate.set_ticklabel_visible(False)
