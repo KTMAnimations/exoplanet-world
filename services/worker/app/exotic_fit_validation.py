@@ -14,6 +14,13 @@ class CandidateFitError(ValueError):
 
 MINIMUM_FIT_FRAMES = 5
 
+# Human-readable names for the EXOTIC fit parameters surfaced in error messages.
+FIT_PARAMETER_LABELS = {
+    "tmid": "mid-transit time", "per": "orbital period", "rprs": "planet-to-star radius ratio",
+    "ars": "scaled semi-major axis", "inc": "inclination", "ecc": "eccentricity",
+    "omega": "argument of periastron",
+}
+
 
 def validate_frame_count(count):
     if count < MINIMUM_FIT_FRAMES:
@@ -42,8 +49,14 @@ def guarded_fitter(original):
                 raise FitSetupError(f"The {name} prior is not finite. Review the planet's catalog parameters.")
         for name, values in bounds.items():
             values = np.asarray(values)
-            if values.shape != (2,) or not np.isfinite(values).all() or values[0] >= values[1]:
-                raise FitSetupError(f"The {name} fitting bounds are invalid. Review the catalog value and uncertainty.")
+            label = FIT_PARAMETER_LABELS.get(name, name)
+            if values.shape != (2,) or not np.isfinite(values).all():
+                raise FitSetupError(f"The catalog {label} values are missing or invalid, so EXOTIC cannot set a fitting range. Review this planet's catalog parameters.")
+            # A zero-width bound means the catalog gives no uncertainty for this
+            # parameter, so EXOTIC pins it with no room to fit (e.g. a planet whose
+            # NASA default row has no mid-transit-time uncertainty).
+            if values[0] >= values[1]:
+                raise FitSetupError(f"The catalog has no {label} uncertainty for this planet, so EXOTIC can't set a fitting range for it. This observation can't be reduced automatically without it.")
         for name in ("per", "ars", "rprs"):
             if name in prior and prior[name] <= 0:
                 raise FitSetupError(f"The {name} prior must be positive. Review the planet's catalog parameters.")

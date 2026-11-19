@@ -86,6 +86,12 @@ test('an entirely unmeasurable target has a concise message without its Python c
   assert.equal(conciseErrorMessage('EXOTIC reduction failed: NonFiniteReferenceStar: Review this comparison.'), 'Review this comparison.');
 });
 
+test('a catalog fit-setup failure shows its explanation without the Python class name', () => {
+  const raw = "EXOTIC reduction failed: FitSetupError: The catalog has no mid-transit time uncertainty for this planet, so EXOTIC can't set a fitting range for it. This observation can't be reduced automatically without it.";
+  assert.equal(conciseErrorMessage(raw), "The catalog has no mid-transit time uncertainty for this planet, so EXOTIC can't set a fitting range for it. This observation can't be reduced automatically without it.");
+  assert.equal(conciseErrorMessage('EXOTIC reduction failed: CandidateFitError: Fewer than six usable measurements remain.'), 'Fewer than six usable measurements remain.');
+});
+
 function worker(fetch) {
   const exports = {};
   const source = ts.transpileModule(readFileSync(new URL('../src/lib/worker.ts', import.meta.url), 'utf8'), {

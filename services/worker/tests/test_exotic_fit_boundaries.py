@@ -83,8 +83,14 @@ class FitBoundaryTests(unittest.TestCase):
         self.assertIs(original.call_args.args[0],time)
         self.assertIs(original.call_args.args[4],prior)
         self.assertEqual(original.call_args.kwargs,{'mode':'ns'})
-        with self.assertRaisesRegex(FitSetupError,'bounds'):
+        # A zero-width bound names the parameter whose catalog uncertainty is missing.
+        with self.assertRaisesRegex(FitSetupError,'no planet-to-star radius ratio uncertainty'):
             guarded_fitter(original)(time,data,errors,airmass,prior,{'rprs':[0.,0.]})
+        with self.assertRaisesRegex(FitSetupError,'no mid-transit time uncertainty'):
+            guarded_fitter(original)(time,data,errors,airmass,prior,{'tmid':[5.,5.]})
+        # A malformed (non-finite) bound is reported as missing/invalid catalog values.
+        with self.assertRaisesRegex(FitSetupError,'missing or invalid'):
+            guarded_fitter(original)(time,data,errors,airmass,prior,{'rprs':[0.,np.inf]})
 
     def test_optional_plot_failure_keeps_science_running_and_closes_its_figures(self):
         def broken():
