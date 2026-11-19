@@ -1334,9 +1334,18 @@ test('a busy browser worker retries a target check without showing a computation
 });
 
 test('an unavailable target check requires an explicit unverified-start decision', async () => {
-  const h = targetCheckHarness(async () => { throw new Error('Target check unavailable.'); });
-  h.component(h.props); const cleanup = h.effects[0](); h.timers.shift()();
-  await new Promise(resolve => setImmediate(resolve));
+  let calls = 0;
+  const h = targetCheckHarness(async () => { calls++; throw new Error('Target check unavailable.'); });
+  h.component(h.props); const cleanup = h.effects[0]();
+  // A transient failure is retried quietly three times before asking.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    assert.equal(h.notifications.at(-1).state, 'checking');
+    assert.equal(h.timers.length, 1);
+    h.timers.shift()();
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(calls, 4);
+  assert.equal(h.timers.length, 0);
   assert.equal(h.notifications.at(-1).state, 'error');
   assert.doesNotMatch(h.updates.at(-1).message, /You can still run EXOTIC/);
   cleanup();
@@ -1362,6 +1371,59 @@ test('busy retries share one deadline and eventually require a decision', async 
   assert.equal(h.notifications.at(-1).state,'error');
   assert.match(h.notifications.at(-1).message,/timed out/);
   assert.equal(h.timers.length,0);cleanup();
+});
+
+test('frame review starts the comparison-star check once the reference is solved, on Server only', async () => {
+  const run = async (execution, extra = {}) => {
+    const states = [], refs = [], requests = [];
+    let cursor = 0, refCursor = 0, effects = [];
+    const jsx = (type, props) => ({ type, props });
+    const reference = { reference_file: 'frame', frame_review_revision: 'rev', width: 10, height: 10,
+      calibration: { available: false, counts: { bias: 0, dark: 0, flat: 0 }, warnings: [] } };
+    const solved = { ...reference, state: 'succeeded', configured: true, planet_name: 'CoRoT-2 b', solver: 'astap',
+      calibrated: false, catalog_state: 'ready', chart_projection_version: 3, wcs_sha256: 'w',
+      markers: [{ kind: 'catalog-target', pixel: [4, 5] }] };
+    const Component = moduleAt('../src/components/reference-aids.tsx', {
+      react: {
+        useState: initial => {
+          const index = cursor++;
+          if (!(index in states)) states[index] = initial;
+          return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
+        },
+        useRef: value => { const index = refCursor++; refs[index] ??= { current: value }; return refs[index]; },
+        useContext: () => execution,
+        useLayoutEffect: () => {}, useEffect: callback => { effects.push(callback); },
+      },
+      'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
+      '@/lib/api-response': moduleAt('../src/lib/api-response.ts', {}, { Error }),
+      '@/lib/reference-aids': moduleAt('../src/lib/reference-aids.ts', {}),
+      '@/lib/fits-display': { pixelsForFrame: () => {} },
+    }, {
+      AbortController, AbortSignal, URLSearchParams, Error, localStorage: { getItem: () => 'raw', setItem: () => {} },
+      fetch: async (url, options = {}) => {
+        requests.push({ url, method: options.method ?? 'GET', body: options.body ? JSON.parse(options.body) : null });
+        return new Response(JSON.stringify(solved));
+      },
+      setTimeout: () => 1, clearTimeout: () => {},
+    }).ReferenceAids;
+    const props = { jobId: 'job', planetName: 'CoRoT-2 b', disabled: false, autoStart: true, preparingDuringReview: true,
+      suggestDuringReview: true, filterName: 'V', reference, onPreview: () => {}, onSolution: () => {}, ...extra };
+    const render = () => { cursor = 0; refCursor = 0; effects = []; return Component(props); };
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    render(); effects[0](); effects[1]();
+    await flush(); await flush();
+    render(); effects.at(-1)();
+    render(); effects.at(-1)();
+    await flush();
+    return requests.filter(request => request.method === 'POST' && request.url.endsWith('/selection/suggestions'));
+  };
+  const started = await run('server');
+  assert.equal(started.length, 1, 'One request per solved reference');
+  assert.deepEqual(started[0].body, { reference_file: 'frame', revision: 'rev', planet_name: 'CoRoT-2 b',
+    target: [4, 5], filter_name: 'V', calibrated: false, method: 'hybrid' });
+  assert.equal((await run('server', { suggestDuringReview: false })).length, 0);
+  assert.equal((await run('server', { selectedComparisons: [[1, 2]] })).length, 0, 'Chosen comparisons are left alone');
+  assert.equal((await run('browser')).length, 0, 'Local keeps its single worker for viewing frames');
 });
 
 test('a verified solution stays shown when the calibrated preview replaces the uploaded one', async () => {

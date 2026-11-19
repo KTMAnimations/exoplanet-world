@@ -17,9 +17,9 @@ import { catalogHost, needsAstrometryKey, plateSolutionMessage, plateSolveActive
 type Reference = { width: number; height: number; reference_file: string; frame_review_revision: string; calibration: CalibrationReport };
 type ActionError = { action: "calibrate" | "solve" | "stop" | "catalog"; message: string };
 
-export function ReferenceAids({ jobId, reference, planetName, disabled, autoStart = false, preparingDuringReview = false, pixelScale, preparedPreview, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers, onApplyTarget, selectedComparisons, comparisonLabels, onRemoveComparison, onActivity, visibleGuideCount }: {
+export function ReferenceAids({ jobId, reference, planetName, disabled, autoStart = false, preparingDuringReview = false, suggestDuringReview = false, pixelScale, preparedPreview, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers, onApplyTarget, selectedComparisons, comparisonLabels, onRemoveComparison, onActivity, visibleGuideCount }: {
   jobId: string; reference: Reference; planetName: string; disabled: boolean;
-  autoStart?: boolean; preparingDuringReview?: boolean; pixelScale?: number | null;
+  autoStart?: boolean; preparingDuringReview?: boolean; suggestDuringReview?: boolean; pixelScale?: number | null;
   preparedPreview?: CalibratedPreview | null;
   onPreview: (preview: FramePreview | null) => void; onSolution: (solution: PlateSolution | null) => void;
   target?: Pixel | null; selectedComparisons?: Pixel[]; filterName?: string; onApplySuggestions?: (pixels: Pixel[]) => void;
@@ -293,6 +293,24 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const startedAt = activityMessage === suggestionActivity?.message ? suggestionActivity.startedAt : undefined;
   useEffect(() => { onActivity?.(activityMessage ? { message: activityMessage, blocking: activityBlocking, completed, total, startedAt } : null); }, [onActivity, activityMessage, activityBlocking, completed, total, startedAt]);
   useEffect(() => () => onActivity?.(null), [onActivity]);
+  // Begin the across-frame comparison check before Select stars opens. The
+  // server keys it by this exact request, so the later request joins it.
+  const earlySuggestions = useRef(new Set<string>());
+  const solutionReady = currentSolution?.state === "succeeded" && Boolean(currentSolution.calibrated) === showCalibrated;
+  useEffect(() => {
+    const pixel: Pixel | null = targetX !== undefined && targetY !== undefined ? [targetX, targetY]
+      : solvedX !== undefined && solvedY !== undefined ? [solvedX, solvedY] : null;
+    if (!suggestDuringReview || browser || disabled || calibrating || !solutionReady || !pixel || selectedComparisons?.length || !filterName?.trim()) return;
+    const key = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated,
+      currentSolution?.wcs_sha256, pixel, filterName]);
+    if (earlySuggestions.current.has(key)) return;
+    earlySuggestions.current.add(key);
+    void fetch(`/api/jobs/${jobId}/selection/suggestions`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName,
+        target: pixel, filter_name: filterName, calibrated: showCalibrated, method: "hybrid" }), signal: AbortSignal.timeout(30_000), keepalive: true })
+      .then(response => response.body?.cancel(), () => { /* Select stars starts the check itself. */ });
+  }, [fetch, suggestDuringReview, browser, disabled, calibrating, solutionReady, targetX, targetY, solvedX, solvedY, selectedComparisons?.length,
+    filterName, jobId, reference, planetName, showCalibrated, currentSolution?.wcs_sha256]);
   const report = calibrated?.calibration ?? reference.calibration;
   const applied = report.applied?.map((step) => `${step[0].toUpperCase()}${step.slice(1)} corrected`).join(" · ");
   return <div className="reference-aids">

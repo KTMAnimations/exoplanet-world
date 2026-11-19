@@ -6,6 +6,8 @@ import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { Pixel } from "@/lib/reduction-selection";
 import { targetCheckIdentity, type TargetCheckNotice, type TargetCheckResult } from "@/lib/target-check";
 
+const AUTOMATIC_RETRIES = 3;
+
 export function ReferenceTargetCheck({ jobId, reference, revision, target, paused, disabled, onCheck }: {
   jobId: string; reference: string; revision: string; target: Pixel | null; paused: boolean; disabled: boolean;
   onCheck: (notice: TargetCheckNotice) => void;
@@ -18,6 +20,7 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, pause
     if (!target || paused || disabled) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(210_000)]);
+    let failures = 0, conclusive = false;
     const publish = (next: TargetCheckNotice) => { setNotice(next); onCheck(next); };
     publish({ identity, state: "checking", message: "Checking target star…" });
     let timer: ReturnType<typeof setTimeout>;
@@ -36,6 +39,7 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, pause
         }
         const result = await readApiResponse<TargetCheckResult>(response, "Could not check the target pixels");
         if (controller.signal.aborted) return;
+        conclusive = true;  // The service answered; a retry would repeat it.
         if (!["clear", "warning", "not_applicable"].includes(result.state) || result.scope !== "reference" || result.blocking !== false
           || result.reference_file !== reference || result.revision !== revision
           || JSON.stringify(result.target) !== JSON.stringify(target)) throw new Error("The target selection changed. Retry the target check.");
@@ -50,6 +54,11 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, pause
         publish({ identity, state: result.state, message });
       } catch (reason) {
         if (controller.signal.aborted) return;
+        // A cold engine or brief outage usually clears; retry before asking.
+        if (!conclusive && !signal.aborted && ++failures <= AUTOMATIC_RETRIES) {
+          timer = setTimeout(() => void check(), 2000 * failures);
+          return;
+        }
         publish({ identity, state: "error", message: apiErrorMessage(reason, "Could not check the target pixels") });
       }
     };
