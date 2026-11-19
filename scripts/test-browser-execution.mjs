@@ -2646,6 +2646,34 @@ test('Local preparation reuses its warmed interpreter and inspection without ado
   h.workspace.dispose();
 });
 
+test('waiting for the Local choice preloads prepared frame images and hands each to frame review once', async () => {
+  const h = browserAdapter();
+  Object.assign(h.job, {preparedOnly:true,registered:false,pendingInspection:true});
+  h.workspace.importOriginal = async () => h.job;
+  const frames = [0,1,2].map(i => ({path:`${i}.fits`}));
+  const rpc = h.workspace.rpc.bind(h.workspace);
+  h.workspace.rpc = (command, job, body, ...args) => command === 'review' ? Promise.resolve({revision:'rev',frames})
+    : command === 'preparation-local' ? rpc(command, job, body, ...args).then(status => ({...status,
+      frames:Object.fromEntries(frames.slice(0, body.index + 1).map(frame => [frame.path, {view:'calibrated'}]))}))
+    : command === 'frame' ? rpc(command, job, body, ...args).then(() => ({file:frames[body.index].path, pixels:{data:'pixels'}}))
+    : rpc(command, job, body, ...args);
+  await h.workspace.prepareObservation(h.job.id, true);
+  const loaded = () => h.commands.filter(item => item.command === 'frame');
+  for (let i = 0; i < 300 && loaded().length < 3; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(loaded().map(item => [item.index, item.view, item.resolution, item.pixel_encoding]),
+    [0,1,2].map(index => [index, 'calibrated', 'preview', 'lossless']));
+  assert.equal(h.job.preparedOnly, true);
+  assert.equal(h.networkCalls.length, 0, 'Preloading images cannot adopt, register, or publish status');
+  h.workspace.startStaged(h.job);
+  await new Promise(setImmediate);
+  const url = '/api/jobs/job/frames/1?view=calibrated&resolution=preview&pixel_encoding=lossless';
+  assert.equal((await (await h.workspace.fetch(url, {priority:'low'})).json()).file, '1.fits');
+  assert.equal(loaded().length, 3, 'Frame review must receive the preloaded image without another read');
+  await h.workspace.fetch(url, {priority:'low'});
+  assert.equal(loaded().length, 4, 'A handed-over image leaves the workspace cache');
+  h.workspace.dispose();
+});
+
 test('selecting Local exposes staged originals before warmup and optional preparation finish', async () => {
   const h=browserAdapter();
   Object.assign(h.job,{preparedOnly:true,registered:false,pendingInspection:true});

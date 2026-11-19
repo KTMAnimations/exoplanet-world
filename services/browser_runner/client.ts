@@ -337,6 +337,8 @@ export class BrowserWorkspace {
   readonly urls = new Map<string, string>();
   private snapshots = new Map<string, Blob>();
   private cache = new Map<string, unknown>();
+  private framePreloads = new Map<string, number>();
+  private framePreload: object | null = null;
   private quickLooks = new Map<string, unknown>();
   private worker: Worker | null = null;
   private warmedFor: string | null = null;
@@ -909,12 +911,61 @@ export class BrowserWorkspace {
         const review = await this.fetch(`/api/jobs/${id}/review`).then(response => readApiResponse<ObservationReview>(response, "Could not prepare Local"));
         signal.throwIfAborted();
         // Pass the lease to the frame runner, avoiding a release/reacquire race.
-        if (review.revision) await this.fetch(`/api/jobs/${id}/review/preparation?${new URLSearchParams({revision:review.revision})}`);
+        if (review.revision) {
+          await this.fetch(`/api/jobs/${id}/review/preparation?${new URLSearchParams({revision:review.revision})}`);
+          // Detached: opening Local never waits for optional images.
+          void this.preloadFrames(job, review).catch(() => {});
+        }
       } finally { task.release?.(); task.release = null; }
     })().catch(() => { /* Preserve inputs and retry normally on explicit Local open. */ })
       .finally(() => { staged(); if (this.archivePreparation === task) this.archivePreparation = null; this.onChange(); });
     this.archivePreparation = task;
     return task.promise;
+  }
+
+  private framePreloadBytes() {
+    let total = 0;
+    for (const [key, bytes] of this.framePreloads) {
+      if (this.cache.has(key)) total += bytes; else this.framePreloads.delete(key);
+    }
+    return total;
+  }
+
+  /** Load prepared images while the Local/Server choice is open, as frame review would after it. */
+  private async preloadFrames(job: BrowserJob, review: ObservationReview) {
+    const id = job.id, token = this.framePreload = {};
+    const statusKey = `${id}/review/preparation:${canonical({revision:review.revision})}`;
+    const current = () => this.framePreload === token && !this.disposed && this.jobs.get(id) === job
+      && Boolean(job.preparedOnly) && job.state === "ready" && !this.active && !this.mounting;
+    let status: FramePreparation | undefined;
+    while (current()) {
+      status = this.cache.get(statusKey) as FramePreparation | undefined;
+      if (!status || status.state === "failed") return;
+      if (status.state === "succeeded") break;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    if (!current() || !status) return;
+    const first = review.frames.find(frame => !frame.error && status.frames[frame.path]);
+    const prepared = first && status.frames[first.path];
+    if (!prepared) return;
+    // Frame review shows reduction images when the prepared frame has them.
+    const view = prepared.view === "calibrated" && !prepared.calibration_error ? "calibrated" : "uploaded";
+    const release = await claimBackgroundComputation();
+    if (!release) return;
+    const unwatch = watchForegroundComputation(busy => { if (busy && this.framePreload === token) this.framePreload = null; });
+    try {
+      for (const [index, frame] of review.frames.entries()) {
+        if (!current()) return;
+        if (frame.error || !status.frames[frame.path]) continue;
+        const query = {view, resolution:"preview", pixel_encoding:"lossless"};
+        const key = `${id}/frames/${index}:${canonical(query)}`;
+        if (this.cache.has(key)) continue;
+        const response = await this.fetch(`/api/jobs/${id}/frames/${index}?${new URLSearchParams(query)}`, {priority:"low"});
+        await response.body?.cancel();
+        // A full budget or a failed frame leaves the rest to frame review.
+        if (!this.cache.has(key)) return;
+      }
+    } finally { unwatch(); release(); if (this.framePreload === token) this.framePreload = null; }
   }
 
   async reconnectSource(job: BrowserJob, file: File) {
@@ -1976,7 +2027,12 @@ export class BrowserWorkspace {
       // result before checking worker availability or interrupting comparison work.
       const referenceRead = method === "POST" && body.reference_file && body.revision
         && (action === "selection/target-check" || action === "selection/calibrate");
-      if ((method === "GET" || referenceRead) && this.cache.has(key)) return json(this.cache.get(key));
+      if ((method === "GET" || referenceRead) && this.cache.has(key)) {
+        const cached = this.cache.get(key);
+        // Frame review keeps its own bounded image cache; hand a preloaded image over once.
+        if (!job.preparedOnly && this.framePreloads.delete(key)) this.cache.delete(key);
+        return json(cached);
+      }
       if (action === "transit-model") {
         if (this.active) throw new Error("Wait for the current calculation to finish before loading transit parameters.");
         await this.mount(job);
@@ -2049,6 +2105,16 @@ export class BrowserWorkspace {
         ...(command === "review/preparation" && method === "POST" ? { retry: true } : {}) });
       if (method === "PATCH") { this.cache.clear(); await this.checkpoint(job); }
       else if (command !== "frame") this.cache.set(key, result);
+      else if (!job.preparedOnly && parameters.resolution === "preview") {
+        // Frame review chose another image view; its own cache replaces these.
+        const suffix = key.slice(key.indexOf(":"));
+        for (const held of this.framePreloads.keys()) {
+          if (held.startsWith(`${id}/frames/`) && !held.endsWith(suffix)) { this.framePreloads.delete(held); this.cache.delete(held); }
+        }
+      } else if (job.preparedOnly && preloadingPixels && method === "GET") {
+        const bytes = String((result as {pixels?: {data?: unknown}})?.pixels?.data ?? "").length * 2 + 4096;
+        if (this.framePreloadBytes() + bytes <= 128 * 1024 ** 2) { this.cache.set(key, result); this.framePreloads.set(key, bytes); }
+      }
       return json(result, command === "chart" && (result as Json)?.error ? 502 : 200);
     } catch (error) { return json({ error: detail(error) }, 422); }
   };
