@@ -70,12 +70,12 @@ def memory_required(frames: int, width: int, height: int) -> int:
 
 
 def check_memory(frames: int, width: int, height: int) -> int:
-    required = memory_required(frames, width, height)
-    available = available_memory()
-    if available is not None and required > available * .8:
-        raise ValueError(f"This sequence needs about {required / GIB:.1f} GB of working memory; "
-                         f"{available / GIB:.1f} GB is available. Try again when other processing finishes.")
-    return required
+    # Estimate only — never refuse a reduction up front. memory_required is a
+    # conservative guess about peak usage, so comparing it to a momentary
+    # MemAvailable reading would stop work that usually fits. If a sequence
+    # genuinely exhausts memory it fails during the attempt, and the user can
+    # retry once the host is quieter; we do not pre-empt that here.
+    return memory_required(frames, width, height)
 
 
 def download_limit() -> int:

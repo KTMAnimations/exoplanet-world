@@ -17,7 +17,7 @@ from app.calibration import CalibrationSession
 from app.preview import calibrated_selection_preview
 from app.reference_context import reference_context
 from app.lco import Archive, MANIFEST, frame_record, group_runs, import_archive, query
-from app.lco_resources import available_memory, check_import_space, check_memory, download_limit, download_workers, overlap_downloads, GIB
+from app.lco_resources import available_memory, check_import_space, check_memory, download_limit, download_workers, memory_required, overlap_downloads, GIB
 from app.models import ReductionSelection, FrameExclusionsRequest, ComparisonDiagnosticsRequest
 from test_lco import raw_frame, image_data
 
@@ -48,8 +48,8 @@ class ResourceTests(unittest.TestCase):
         with patch.object(Path, "read_text", autospec=True, side_effect=read):
             self.assertEqual(available_memory(), GIB // 2)
             self.assertEqual(download_limit(), GIB // 8)
-            with self.assertRaisesRegex(ValueError, "working memory"):
-                check_memory(662, 2048, 2048)
+            # Tight headroom no longer blocks: check_memory only estimates.
+            self.assertEqual(check_memory(662, 2048, 2048), memory_required(662, 2048, 2048))
 
     def test_dimensions_and_real_byte_sizes_control_admission_not_frame_count(self):
         disk = shutil._ntuple_diskusage(2 * GIB, 0, 2 * GIB)
@@ -66,11 +66,15 @@ class ResourceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_import_space(Path("/unused"), 10, 32, 32, downloaded=2, total_bytes=512 * 1024**2, written_bytes=1024**2)
 
-    def test_memory_budget_grows_with_the_photometry_grid(self):
+    def test_memory_estimate_grows_with_the_photometry_grid_and_never_blocks(self):
+        # The estimate still rises with frame count, but a tight host no longer
+        # refuses the reduction — it is returned for telemetry, not admission.
         with patch("app.lco_resources.available_memory", return_value=GIB):
-            check_memory(662, 128, 128)
-            with self.assertRaisesRegex(ValueError, "working memory"):
-                check_memory(9000, 128, 128)
+            small = check_memory(662, 128, 128)
+            large = check_memory(9000, 128, 128)
+            self.assertEqual(small, memory_required(662, 128, 128))
+            self.assertEqual(large, memory_required(9000, 128, 128))
+            self.assertGreater(large, small)
 
 
 class NativeLcoTests(unittest.TestCase):
