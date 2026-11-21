@@ -1,4 +1,4 @@
-import { archivePriority } from "./microobservatory.ts";
+import { compareArchiveObservations } from "./microobservatory.ts";
 
 export type LiverpoolQuery = { target: string; night: string; instrument: "RISE" | "IO:O" };
 export type LiverpoolRun = Omit<import("./microobservatory").ArchiveRun, "query"> & {
@@ -23,10 +23,8 @@ export function liverpoolSpanMinutes(run: Pick<LiverpoolRun, "start" | "end">) {
   return Number.isFinite(minutes) ? Math.max(0, minutes) : 0;
 }
 
-export function compareLiverpoolCoverage(a: LiverpoolRun, b: LiverpoolRun) {
-  return archivePriority(a) - archivePriority(b)
-    || liverpoolSpanMinutes(b) - liverpoolSpanMinutes(a) || b.frames - a.frames
-    || b.start.localeCompare(a.start) || a.id.localeCompare(b.id);
+export function compareLiverpoolRuns(a: LiverpoolRun, b: LiverpoolRun, sort = "coverage") {
+  return compareArchiveObservations(a, b, sort) || a.id.localeCompare(b.id);
 }
 
 export function liverpoolQuery(value: unknown): LiverpoolQuery {

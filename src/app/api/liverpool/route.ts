@@ -5,7 +5,7 @@ import { discoveryBody } from "@/lib/discovery-access";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { query } from "@/lib/db";
 import { serializeJob, type JobRow } from "@/lib/jobs";
-import { compareLiverpoolCoverage, liverpoolQuery } from "@/lib/liverpool";
+import { compareLiverpoolRuns, liverpoolQuery } from "@/lib/liverpool";
 import { browseLiverpool, browseRecentLiverpool, createWorkerJob } from "@/lib/worker";
 import { archiveDatasetKey, flagArchiveDataset, rememberArchiveImport, badArchiveDatasets, isBadArchiveDataset } from "@/lib/archive-flags";
 import { aavsoObservations, recentAavsoObservations } from "@/lib/aavso-observations";
@@ -44,7 +44,7 @@ export async function GET(request: Request) {
     });
     if (checks) return NextResponse.json({ runs: runs.map(({id,history,submissions}) => ({id,history,submissions})),
       submissionCheckError: submissions === null ? "Could not check AAVSO submissions." : null }, { headers });
-    return NextResponse.json({ ...listing, historyPending: recent && hasReceipts && !saved, runs: runs.sort(compareLiverpoolCoverage) }, { headers });
+    return NextResponse.json({ ...listing, historyPending: recent && hasReceipts && !saved, runs: runs.sort(compareLiverpoolRuns) }, { headers });
   } catch (error) { return failure(error, "Could not search Liverpool. Try again."); }
 }
 

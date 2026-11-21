@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
-import { compareLiverpoolCoverage, liverpoolQuery, liverpoolSpanMinutes } from "../src/lib/liverpool.ts";
+import { compareLiverpoolRuns, liverpoolQuery, liverpoolSpanMinutes } from "../src/lib/liverpool.ts";
 import { archiveDatasetKey, isBadArchiveDataset } from "../src/lib/archive-flags.ts";
 
 const search = { target: "WASP-12", night: "2019-01-25", instrument: "IO:O" };
@@ -27,7 +27,7 @@ function routes({ signedIn = true, sameOrigin = true, active = false, truncated 
       assertSameOrigin: () => { if (!sameOrigin) throw new Response("Wrong origin", { status: 403 }); } },
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "active" }] : [] : [{ id: "new-job" }] }; } },
     "@/lib/jobs": { serializeJob: job => job },
-    "@/lib/liverpool": { compareLiverpoolCoverage, liverpoolQuery },
+    "@/lib/liverpool": { compareLiverpoolRuns, liverpoolQuery },
     "@/lib/worker": { browseLiverpool: async query => { calls.push({ browse: query }); return { runs: [{ ...run, import_error: importError }], truncated }; },
       browseRecentLiverpool: async () => { calls.push({ recent: true }); return { runs: [{ ...run, host: "WASP-12", host_status: "confirmed" }], truncated: false, updating: true, searched_hosts: 42, catalogue_hosts: 8717, catalogue_date: "2026-10-29", next_search_at: null }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerFailure) throw new Response("Liverpool unavailable", { status: 502 }); } },
@@ -170,13 +170,16 @@ test("LT observing-field aliases use the right planet before sorting, without re
   assert.equal(liverpoolTiming({...wasp, target:"TIC 123.02", host:"WASP-3"}).rank, 3);
 });
 
-test("LT coverage ordering compares observing spans across midnight and keeps blocked and submitted runs below eligible data", () => {
+test("LT uses the LCO session sort order for coverage, date, and host name", () => {
   const base = {...run, start:"2019-01-25T23:30:00Z", end:"2019-01-26T03:30:00Z", timing:{rank:1}};
   const short = {...base,id:"short",start:"2025-01-01T00:00:00Z",end:"2025-01-01T00:04:00Z", frames:800};
   const complete = {...base,id:"complete",timing:{rank:0}};
   const submitted = {...complete,id:"submitted",history:[{submitted:true}]};
   const blocked = {...complete,id:"blocked",import_error:"Unknown filter"};
   assert.equal(liverpoolSpanMinutes(base),240);
-  assert.deepEqual([blocked,short,submitted,base,complete].sort(compareLiverpoolCoverage).map(r=>r.id),
-    ["complete",base.id,"short","submitted","blocked"]);
+  assert.deepEqual([blocked,short,submitted,base,complete].sort(compareLiverpoolRuns).map(r=>r.id),
+    ["complete","short",base.id,"submitted","blocked"]);
+  assert.equal([complete, short].sort((a,b) => compareLiverpoolRuns(a,b,"newest"))[0].id, "short");
+  const names = [{...short,host:"WASP-10"}, {...base,host:"WASP-2"}];
+  assert.equal(names.sort((a,b) => compareLiverpoolRuns(a,b,"name"))[0].host, "WASP-2");
 });

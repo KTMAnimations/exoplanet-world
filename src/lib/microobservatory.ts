@@ -63,3 +63,12 @@ export function archivePriority(run: Pick<ArchiveRun, "badData" | "import_error"
   if (run.submissions?.length || run.history?.some(item => item.submitted)) return 7;
   return run.timing?.rank ?? 3;
 }
+
+type RankedObservation = Parameters<typeof archivePriority>[0] & Pick<ArchiveRun, "host" | "target" | "start">;
+
+export function compareArchiveObservations(a: RankedObservation, b: RankedObservation, sort = "coverage",
+    latestA = a.start, latestB = b.start) {
+  const priority = sort === "coverage" ? archivePriority(a) - archivePriority(b) : 0;
+  const name = sort === "name" ? (a.host ?? a.target).localeCompare(b.host ?? b.target, undefined, { numeric: true }) : 0;
+  return priority || name || latestB.localeCompare(latestA);
+}

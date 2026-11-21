@@ -1,5 +1,5 @@
 import filters from "../../services/worker/app/lco-filters.json" with { type: "json" };
-import { archivePriority, type ArchiveRun } from "./microobservatory.ts";
+import { archivePriority, compareArchiveObservations, type ArchiveRun } from "./microobservatory.ts";
 
 const standardBands = new Map(filters.filters.flatMap(profile =>
   [profile.code, ...profile.aliases].map(alias => [alias, profile.standard ?? ""] as const)));
@@ -40,10 +40,6 @@ export function lcoSessions(runs: ArchiveRun[], sort = "coverage"): LcoSession[]
   }
   const sessions = [...groups.values()];
   for (const group of sessions) group.runs.sort(compareConfigurations);
-  return sessions.sort((a, b) => {
-    const first = a.runs[0], second = b.runs[0];
-    const priority = sort === "coverage" ? archivePriority(first) - archivePriority(second) : 0;
-    const name = sort === "name" ? (first.host ?? first.target).localeCompare(second.host ?? second.target, undefined, { numeric: true }) : 0;
-    return priority || name || b.latest.localeCompare(a.latest) || a.key.localeCompare(b.key);
-  });
+  return sessions.sort((a, b) => compareArchiveObservations(a.runs[0], b.runs[0], sort, a.latest, b.latest)
+    || a.key.localeCompare(b.key));
 }

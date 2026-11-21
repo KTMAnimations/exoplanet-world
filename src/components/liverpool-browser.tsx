@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Download, Flag, LoaderCircle, Search } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
-import { compareLiverpoolCoverage, liverpoolSpanMinutes } from "@/lib/liverpool";
+import { compareLiverpoolRuns, liverpoolSpanMinutes } from "@/lib/liverpool";
 import type { LiverpoolQuery, LiverpoolRun, LiverpoolListing } from "@/lib/liverpool";
 import type { JobRecord } from "@/lib/jobs";
 import { useArchiveTransitTiming } from "@/components/archive-transit-timing";
@@ -18,7 +18,7 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
   const [target, setTarget] = useState("");
   const [instrument, setInstrument] = useState("");
   const [systems, setSystems] = useState("confirmed");
-  const [minimumSpan, setMinimumSpan] = useState(30);
+  const [minimumFrames, setMinimumFrames] = useState("5");
   const [sort, setSort] = useState("coverage");
   const [limit, setLimit] = useState(50);
   const [busy, setBusy] = useState("");
@@ -117,16 +117,17 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
     } catch (error) { if (!abort.signal.aborted) setError(apiErrorMessage(error, "Could not save your flag.")); }
     finally { if (!abort.signal.aborted) setBusy(""); }
   }
+  const frameThreshold = Math.max(5, Math.ceil(Number(minimumFrames) || 5));
   const runs = (listing?.runs ?? []).filter(run => mode === "manual" || (
-    liverpoolSpanMinutes(run) >= minimumSpan && (!instrument || run.camera === instrument) && (!systems || run.host_status === systems)
-    && (!target || `${run.host ?? ""} ${run.target}`.toLowerCase().includes(target.trim().toLowerCase())))).sort(mode === "recent" && sort === "newest" ? (a,b) => b.start.localeCompare(a.start) || compareLiverpoolCoverage(a,b) : compareLiverpoolCoverage);
+    run.frames >= frameThreshold && (!instrument || run.camera === instrument) && (!systems || run.host_status === systems)
+    && (!target || `${run.host ?? ""} ${run.target}`.toLowerCase().includes(target.trim().toLowerCase())))).sort((a, b) => compareLiverpoolRuns(a, b, mode === "recent" ? sort : "coverage"));
   const transitNotes = useArchiveTransitTiming(runs.slice(0, limit).filter(run => !run.timing || run.timing.label === "Transit timing unavailable"));
   return <section className="archive-browser archive-browser--liverpool" aria-label="Liverpool data browser" aria-busy={Boolean(busy)}>
     <div className="archive-browser__filters">
       {mode === "recent" && <>
         <label className="archive-search"><Search size={16} /><span className="sr-only">Filter by host star</span><input value={target} placeholder="Host star" onChange={event => { setTarget(event.target.value); setLimit(50); }} /></label>
-        <label>Sort by<select value={sort} onChange={event => { setSort(event.target.value); setLimit(50); }}><option value="coverage">Best transit coverage</option><option value="newest">Newest first</option></select></label>
-        <label>Minimum span<select value={minimumSpan} onChange={event => { setMinimumSpan(Number(event.target.value)); setLimit(50); }}><option value={0}>Any duration</option><option value={30}>30 minutes</option><option value={60}>1 hour</option><option value={120}>2 hours</option></select></label>
+        <label>Sort by<select value={sort} onChange={event => { setSort(event.target.value); setLimit(50); }}><option value="coverage">Best transit coverage</option><option value="newest">Newest observation first</option><option value="name">Host name A–Z</option></select></label>
+        <label className="lco-minimum-frames">Minimum frames<input type="number" min="5" step="1" placeholder="5" value={minimumFrames} onChange={event => { setMinimumFrames(event.target.value); setLimit(50); }} /></label>
         <label><span className="sr-only">Systems</span><select aria-label="Systems" value={systems} onChange={event => { setSystems(event.target.value); setLimit(50); }}><option value="confirmed">Confirmed hosts</option><option value="candidate">Candidate hosts</option><option value="">All hosts</option></select></label>
         <label><span className="sr-only">Instrument</span><select aria-label="Liverpool instrument" value={instrument} onChange={event => { setInstrument(event.target.value); setLimit(50); }}><option value="">All instruments</option><option>IO:O</option><option>RISE</option></select></label>
       </>}
