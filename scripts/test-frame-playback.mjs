@@ -99,11 +99,11 @@ test('normal playback preloads while paused, holds each frame and stops at the l
   assert.equal(harness.speed('Fast').props['aria-pressed'], false);
   assert.deepEqual(harness.fetched, [1, 2, 0]); assert.equal(harness.advances.length, 0);
   harness.button().props.onClick(); await harness.settle();
-  await harness.tick(499); assert.equal(harness.advances.length, 0);
+  await harness.tick(249); assert.equal(harness.advances.length, 0);
   await harness.tick(1); assert.equal(harness.advances[0].index, 1);
   assert.equal(harness.advances[0].frame.file, 'frame-1');
   assert.deepEqual(harness.fetched, [1, 2, 0]);
-  await harness.tick(500); assert.equal(harness.advances[1].index, 2);
+  await harness.tick(250); assert.equal(harness.advances[1].index, 2);
   assert.equal(harness.button().props['aria-pressed'], false);
   await harness.tick(10000); assert.equal(harness.advances.length, 2);
   harness.button().props.onClick(); await harness.settle(); await harness.tick(0);
@@ -153,11 +153,11 @@ test('excluding a frame while its playback request is pending prevents a late ad
   let finish;
   const harness = playbackHarness(index => index === 1 ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(preview(index)));
   await harness.settle();
-  harness.button().props.onClick(); await harness.settle(); await harness.tick(500);
+  harness.button().props.onClick(); await harness.settle(); await harness.tick(250);
   await harness.settle({ frameIndices: [0, 2], pauseKey: 1 });
   finish(preview(1)); await harness.settle();
   assert.deepEqual(harness.advances, []);
-  harness.button().props.onClick(); await harness.settle(); await harness.tick(500);
+  harness.button().props.onClick(); await harness.settle(); await harness.tick(250);
   assert.deepEqual(harness.advances.map(item => item.index), [2]);
   harness.cleanup();
 });
@@ -245,9 +245,9 @@ test('a distant preload failure lets earlier frames play and retries when that f
   harness.button().props.onClick(); await harness.settle();
   failLast(new Error('Preview unavailable')); await harness.settle();
   assert.equal(harness.button().props['aria-pressed'], true);
-  await harness.tick(500);
+  await harness.tick(250);
   assert.deepEqual(harness.advances.map(item => item.index), [1]);
-  await harness.tick(500);
+  await harness.tick(250);
   assert.equal(harness.fetched.filter(i => i === 2).length, 2);
   failLast(new Error('Preview unavailable')); await harness.settle();
   assert.equal(harness.button().props['aria-pressed'], false);
@@ -258,10 +258,10 @@ test('a distant preload failure lets earlier frames play and retries when that f
 test('a preload failure pauses on the current frame and can be retried', async () => {
   let fail = true;
   const harness = playbackHarness(async index => { if (fail) throw new Error('Preview server unavailable'); return preview(index); });
-  await harness.settle(); harness.button().props.onClick(); await harness.settle(); await harness.tick(500);
+  await harness.settle(); harness.button().props.onClick(); await harness.settle(); await harness.tick(250);
   assert.equal(harness.advances.length, 0); assert.equal(harness.button().props['aria-pressed'], false);
   assert.match(harness.text(), /Playback paused.*Preview server unavailable/);
-  fail = false; harness.button().props.onClick(); await harness.settle(); await harness.tick(500);
+  fail = false; harness.button().props.onClick(); await harness.settle(); await harness.tick(250);
   assert.equal(harness.advances[0].index, 1);
   harness.cleanup();
 });
@@ -289,7 +289,7 @@ test('Play advances through available frames, buffers at a pending frame and res
   assert.equal(harness.advances.length, 18, 'A distant uncached frame does not block available frames');
   assert.equal(harness.button().props['aria-pressed'], true);
   assert.match(harness.text(), /Buffering frame/);
-  finish(image(19)); await harness.settle(); await harness.tick(19 * 500);
+  finish(image(19)); await harness.settle();
   assert.deepEqual(harness.advances.map(value => value.index), Array.from({length:19}, (_, index) => index + 1));
   assert.equal(harness.fetched.length, 20, 'Playback uses the fully preloaded sequence');
   assert.equal(harness.button().props['aria-pressed'], false);

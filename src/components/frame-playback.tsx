@@ -32,7 +32,7 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
   const nextIndex = indices[anchor + 1] ?? indices[0];
   const lastIndex = indices.at(-1);
   const playing = session === pauseKey && !disabled;
-  const frameDelay = speed === "fast" ? 0 : 500;
+  const frameDelay = speed === "fast" ? 0 : 250;
   const loadableIndices = indices.filter(i => !frames[i].error);
   const loadedCount = loadableIndices.filter(i => buffer.frames.has(i)).length;
   const failedCount = loadableIndices.filter(i => buffer.failed.has(i)).length;
