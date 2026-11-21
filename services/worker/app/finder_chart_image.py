@@ -221,12 +221,14 @@ def _position(ra, dec):
 
 def _survey_urls(target, span) -> list[str]:
     ra, dec = f"{target.ra.deg:.6f}", f"{target.dec.deg:+.6f}"
+    # The STScI DSS extraction service accepts at most 60 arcminutes per side.
+    dss_span = min(span, 60.)
     return [
         "https://skyview.gsfc.nasa.gov/cgi-bin/images?" + urllib.parse.urlencode({
             "Survey": "DSS2 Red", "Position": f"{ra},{dec}", "Coordinates": "J2000", "Projection": "Tan",
             "Size": f"{span / 60:.6f}", "Pixels": SURVEY_PIXELS, "Return": "FITS"}),
         "https://archive.stsci.edu/cgi-bin/dss_search?" + urllib.parse.urlencode({
-            "v": "poss2ukstu_red", "r": ra, "d": dec, "e": "J2000", "h": span, "w": span, "f": "fits"}),
+            "v": "poss2ukstu_red", "r": ra, "d": dec, "e": "J2000", "h": dss_span, "w": dss_span, "f": "fits"}),
     ]
 
 

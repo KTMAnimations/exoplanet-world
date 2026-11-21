@@ -104,6 +104,10 @@ class FinderChartImageTests(unittest.TestCase):
         image, _ = self.draw(sequence(), {"skyview.gsfc.nasa.gov": OSError("timed out"), "archive.stsci.edu": survey(1800)})
         self.assertEqual([url.split("?")[0] for url in self.requested],
                          ["https://skyview.gsfc.nasa.gov/cgi-bin/images", "https://archive.stsci.edu/cgi-bin/dss_search"])
+        from urllib.parse import parse_qs, urlsplit
+        fallback = parse_qs(urlsplit(self.requested[1]).query)
+        self.assertLessEqual(float(fallback["w"][0]), 60)
+        self.assertLessEqual(float(fallback["h"][0]), 60)
         self.assert_orientation(image)
 
     def test_rotated_and_reflected_detector_axes_match_survey_pixels_and_markers(self):
