@@ -18,6 +18,7 @@ from scipy.stats import mode
 from exotic.plate_status import PlateStatus
 
 from app.exotic_centroids import NonFiniteReferenceStar, guarded_centroid
+from app.exotic_fitting import guard_reference_comparisons
 from app.exotic_process import EXOTIC_ERROR_PREFIX, captured_logging, main, noninteractive_input, run_exotic
 
 
@@ -89,9 +90,40 @@ class MaskedCentroidTests(unittest.TestCase):
     def test_first_image_fails_clearly_instead_of_poisoning_aperture_initialization(self):
         self.status.setCurrentFilename("000000.fits")
         self.image[35, 40] = np.nan
-        for index in (0, 1):
-            with self.assertRaisesRegex(NonFiniteReferenceStar, "Exclude the earliest frame"):
-                self.fit(self.image, [40, 35], index)
+        with self.assertRaisesRegex(NonFiniteReferenceStar, "Exclude the earliest frame"):
+            self.fit(self.image, [40, 35], 0)
+        self.assertTrue(np.isnan(self.fit(self.image, [40, 35], 1)).all())
+
+    def test_first_frame_retries_wcs_then_keeps_other_image_measurements(self):
+        source = Path(importlib.util.find_spec("exotic.exotic").origin)
+        main = next(node for node in ast.parse(source.read_text()).body
+                    if isinstance(node, ast.FunctionDef) and node.name == "main")
+        guard_reference_comparisons(main)
+        registration = next(node for node in ast.walk(main) if isinstance(node, ast.Try)
+                            and "wcs_hdr = search_wcs(fileName)" in ast.unparse(node.body[0]))
+        code = compile(ast.fix_missing_locations(ast.Module(body=[registration], type_ignores=[])),
+                       str(source), "exec")
+        self.status.setCurrentFilename("000000.fits")
+        yy, xx = np.mgrid[:80, :90]
+        self.image += 500 * np.exp(-((xx - 20)**2 + (yy - 20)**2) / 6)
+        self.image[55, 65] = np.nan
+        comps = [[20, 20], [65, 55]]
+        psfs = {name: np.zeros((1, 7)) for name in ("target", "comp1", "comp2")}
+        distances = {name: np.zeros(2) for name in ("comp1", "comp2")}
+        # Project both stars onto the masked pixel. Native image alignment
+        # recovers the first at its selected location.
+        wcs = SimpleNamespace(is_celestial=True, world_to_pixel_values=lambda *_: np.array([65, 55]))
+        context = dict(np=np, i=0, fileName=self.status.filename, search_wcs=lambda _: wcs,
+                       imageData=self.image, fit_centroid=self.fit, exotic_UIprevTPX=40, exotic_UIprevTPY=35,
+                       SimilarityTransform=lambda **_: lambda coord: [coord], ra_dec_wcs=comps,
+                       exotic_infoDict={"comp_stars": comps}, psf_data=psfs, tar_comp_dist=distances)
+        exec(code, context)
+        self.assertTrue(np.isfinite(psfs["target"]).all() and np.isfinite(psfs["comp1"]).all())
+        self.assertTrue(np.isfinite(distances["comp1"]).all())
+        self.assertTrue(np.isnan(psfs["comp2"]).all() and np.isnan(distances["comp2"]).all())
+        self.image[20, 20] = np.nan
+        with self.assertRaisesRegex(ValueError, "No comparison star could be measured"):
+            exec(code, context)
 
     def test_guard_honors_upstream_custom_box_argument(self):
         self.image[25, 28] = np.nan

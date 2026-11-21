@@ -116,6 +116,34 @@ def guard_selection(tree):
     return ast.fix_missing_locations(result)
 
 
+def guard_reference_comparisons(main):
+    """Keep EXOTIC's WCS-to-image fallback and handle missing image fits."""
+    loops = [node for node in ast.walk(main) if isinstance(node, ast.For)
+             and ast.unparse(node.iter) == "enumerate(exotic_infoDict['comp_stars'])"
+             and ast.unparse(node.target) == "(j, coord)"
+             and isinstance(node.body[-1], ast.If)
+             and ast.unparse(node.body[-1].test) == "i == 0"
+             and "tar_comp_dist[ckey]" in ast.unparse(node.body[-1])]
+    if len(loops) != 1:
+        raise RuntimeError("The reference comparison guard does not match pinned EXOTIC 4.3.1.")
+    loop = loops[0]
+    # The WCS path already retries at the selected pixel if int(NaN) fails.
+    # In the image-alignment fallback there is no further position to try.
+    # A missing reference distance must stay missing, never zero or invented.
+    missing = ast.parse("""
+if not np.isfinite(psf_data[ckey][0, :2]).all():
+    tar_comp_dist[ckey][:] = np.nan
+    continue
+""").body[0]
+    loop.body[-1].body.insert(0, ast.increment_lineno(missing, loop.lineno - 1))
+    check = ast.parse("""
+if i == 0 and not any(np.isfinite(distance).all() for distance in tar_comp_dist.values()):
+    raise ValueError("No comparison star could be measured in the starting frame after alignment. Choose other comparisons or exclude that frame.")
+""").body[0]
+    handler = next(node for node in ast.walk(main) if isinstance(node, ast.ExceptHandler) and loop in node.body)
+    handler.body.insert(handler.body.index(loop) + 1, ast.increment_lineno(check, loop.lineno - 1))
+
+
 def guarded_entry(entry):
     if "fit_lightcurve" not in entry.__code__.co_names:
         return entry
@@ -123,6 +151,7 @@ def guarded_entry(entry):
     tree = ast.parse(source.read_text())
     main = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
                 and node.name == entry.__name__ and node.lineno == entry.__code__.co_firstlineno)
+    guard_reference_comparisons(main)
     guarded = guard_selection(ast.Module(body=[main], type_ignores=[]))
     if sum(isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_validate_final_series"
            for node in ast.walk(guarded)) != 1:

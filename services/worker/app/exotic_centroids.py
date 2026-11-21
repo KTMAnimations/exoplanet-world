@@ -102,8 +102,8 @@ def guarded_centroid(original, mesh_box, status):
             name = "Target" if starIndex == 0 else f"Comparison {starIndex}"
             filename = str(status.filename)
             message = f"{name} measurement unavailable in {Path(filename).name}: its core is masked or its remaining pixels cannot support a Gaussian fit."
-            if status.filenameList and filename == str(status.filenameList[0]):
-                raise NonFiniteReferenceStar(message + (" Exclude the earliest frame before retrying." if starIndex == 0 else " Exclude the earliest frame or replace this comparison before retrying."))
+            if starIndex == 0 and status.filenameList and filename == str(status.filenameList[0]):
+                raise NonFiniteReferenceStar(message + " Exclude the earliest frame before retrying.")
             code = "masked_target" if starIndex == 0 else f"masked_comp{starIndex}"
             if code not in status.statusByFilename.get(filename, {}):
                 status._logError(code, message)
