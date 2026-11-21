@@ -486,8 +486,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       const identity = JSON.stringify([job.id, next.reference_file, next.frame_review_revision,
         next.planet_name, Boolean(next.calibrated), next.started_at]);
       const active = plateSolveActive(next.state);
-      if (finderSolve.current?.identity !== identity || finderSolve.current.active !== active) {
-        setFinderCollapsed(!active);
+      // A new solve opens the chart; finishing leaves it as the observer has it.
+      if (active && (finderSolve.current?.identity !== identity || !finderSolve.current.active)) {
+        setFinderCollapsed(false);
       }
       finderSolve.current = { identity, active };
     } else {
@@ -758,8 +759,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     setFrameError("");
     setFramesReviewed(true);
     setStep("stars");
-    setFinderCollapsed(solution?.state === "succeeded" && solution.solver !== "header" && solution.planet_name === planetName
-      && solution.reference_file === referencePath && solution.frame_review_revision === review.revision);
+    setFinderCollapsed(false);
     requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "instant" }));
     setConfirmed(false);
     setError("");
