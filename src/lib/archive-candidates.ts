@@ -57,3 +57,13 @@ export function archiveTiming(run: Window): ArchiveTiming {
   const matches = /[A-Z]$/.test(run.target.trim()) ? hosts.get(key) : planets.get(key) ?? hosts.get(key);
   return matches?.map(row => timing(row, start, end)).sort((a, b) => a.rank - b.rank)[0] ?? unknown;
 }
+
+// LT OBJECT labels can name an offset field. Keep a named planet specific,
+// including candidate suffixes in TIC/TOI labels, when resolving its ephemeris.
+export function liverpoolTiming(run: Window & {host?: string}) {
+  const name = run.target.replace(/(?:[_ ]field[_ ]cent(?:er|re)|[_ ]fld\d+)$/i, "").trim();
+  const specific = /(?:[\d\s][b-z]|\.\d{2}(?:\)|$))$/i.test(name);
+  const target = planets.has(planetCatalogKey(name)) || hosts.has(planetCatalogKey(name)) || specific
+    ? name : run.host || name;
+  return archiveTiming({ ...run, target });
+}

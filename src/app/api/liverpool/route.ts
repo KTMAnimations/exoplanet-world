@@ -1,12 +1,11 @@
-import { archivePriority } from "@/lib/microobservatory";
-import { archiveTiming } from "@/lib/archive-candidates";
+import { liverpoolTiming } from "@/lib/archive-candidates";
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { discoveryBody } from "@/lib/discovery-access";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { query } from "@/lib/db";
 import { serializeJob, type JobRow } from "@/lib/jobs";
-import { liverpoolQuery } from "@/lib/liverpool";
+import { compareLiverpoolCoverage, liverpoolQuery } from "@/lib/liverpool";
 import { browseLiverpool, browseRecentLiverpool, createWorkerJob } from "@/lib/worker";
 import { archiveDatasetKey, flagArchiveDataset, rememberArchiveImport, badArchiveDatasets, isBadArchiveDataset } from "@/lib/archive-flags";
 import { aavsoObservations, recentAavsoObservations } from "@/lib/aavso-observations";
@@ -39,13 +38,13 @@ export async function GET(request: Request) {
       void _files; void _names;
       const owned = history.get(archiveDatasetKey(run)) ?? [];
       const receipts = new Set(owned.map(item => item.receiptId).filter(Boolean));
-      return { ...visible, timing: archiveTiming(run), badData: isBadArchiveDataset(run, bad),
-        history: owned.map(item => ({ ...item, submitted: recent && !saved && Boolean(item.receiptId) })),
+      return { ...visible, timing: liverpoolTiming(run), badData: isBadArchiveDataset(run, bad),
+        history: owned.map(item => ({ ...item, submitted: Boolean(item.receiptId) })),
         submissions: submissions?.filter(item => receipts.has(item.id)) ?? [] };
     });
     if (checks) return NextResponse.json({ runs: runs.map(({id,history,submissions}) => ({id,history,submissions})),
       submissionCheckError: submissions === null ? "Could not check AAVSO submissions." : null }, { headers });
-    return NextResponse.json({ ...listing, historyPending: recent && hasReceipts && !saved, runs: runs.sort((a,b) => archivePriority(a) - archivePriority(b)) }, { headers });
+    return NextResponse.json({ ...listing, historyPending: recent && hasReceipts && !saved, runs: runs.sort(compareLiverpoolCoverage) }, { headers });
   } catch (error) { return failure(error, "Could not search Liverpool. Try again."); }
 }
 

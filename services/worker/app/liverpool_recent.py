@@ -10,7 +10,7 @@ from threading import Event, Lock, Thread
 import time
 
 from .liverpool import ArchiveUnavailable, SEARCH, archive, query
-from .liverpool_metadata import listing_filter_error
+from .liverpool_metadata import exposure_error, listing_filter_error
 from .lco_host_catalog import archive_host, archive_target, catalog, source_names
 
 VERSION = 2
@@ -39,7 +39,8 @@ def public_run(run):
     # Only complete nights enter this cache. Re-evaluate filter eligibility so
     # newly reviewed profiles take effect without another archive request.
     return {**{key: run[key] for key in FIELDS}, **host, "query": search,
-            "import_error": listing_filter_error(run["camera"], run["filter"], run["night"])}
+            "import_error": listing_filter_error(run["camera"], run["filter"], run["night"])
+            or exposure_error(run["camera"], run["start"][:10], run["exposure"])}
 
 
 def search_key(search):

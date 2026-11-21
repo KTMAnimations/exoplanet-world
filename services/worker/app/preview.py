@@ -19,7 +19,7 @@ from .color_camera import identification_pixels, bayer_pattern
 from .catalog_targets import resolve_planet_coordinates
 from .display_limits import auto_display_limits
 from .image_analysis import ImageAnalysis
-from .image_orientation import image_orientation
+from .image_orientation import image_chart_geometry
 from .image_preview_cache import preview_cache_path, read_preview, save_preview
 
 
@@ -54,7 +54,7 @@ def _encoded_pixels(pixels, *, overview=False, lossless_full=True):
             'data': base64.b64encode(encoded.tobytes()).decode()}
 
 
-_DISPLAY_METADATA = ('minimum', 'maximum', 'constant', 'maximum_percent', 'warning', 'overexposed_percent', 'chart_orientation',
+_DISPLAY_METADATA = ('minimum', 'maximum', 'constant', 'maximum_percent', 'warning', 'overexposed_percent', 'chart_orientation', 'chart_field', 'chart_nominal',
                      'histogram', 'auto_limits', 'fits_header', 'mean', 'unit', 'color_processing')
 
 
@@ -81,7 +81,7 @@ def _pixel_preview(data: np.ndarray, header: fits.Header, *, max_size: int | Non
             "histogram": {"counts": [int(finite.size)] if statistics["constant"] else np.histogram(finite, bins=128, range=(low, high))[0].tolist(), "minimum": low, "maximum": high},
             "auto_limits": auto_limits,
             "fits_header": header.tostring(sep="\n", endcard=True, padding=False),
-            "chart_orientation": image_orientation(header, data.shape[1], data.shape[0]),
+            **image_chart_geometry(header, data.shape[1], data.shape[0]),
             "mean": float(finite.mean()), "unit": str(header.get("BUNIT", "")).strip(),
             "color_processing": f"{bayer_pattern(header)} → green channel (bilinear)" if bayer_pattern(header) else None}
 

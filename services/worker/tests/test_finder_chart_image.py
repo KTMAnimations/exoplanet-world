@@ -13,7 +13,7 @@ from astropy.wcs import WCS
 from PIL import Image
 
 from app import finder_chart_image
-from app.image_orientation import image_orientation
+from app.image_orientation import image_chart_geometry
 from app.finder_chart_image import FinderChartTargetError, FinderChartUnavailable, finder_chart_png
 
 TARGET = (97.6366, 29.6723)
@@ -56,7 +56,7 @@ class FinderChartImageTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def draw(self, chart, downloads, planet="WASP-12 b", orientation=None):
+    def draw(self, chart, downloads, planet="WASP-12 b", orientation=None, field=None):
         def urlopen(url, timeout=None):
             self.requested.append(url)
             for host, content in downloads.items():
@@ -67,7 +67,7 @@ class FinderChartImageTests(unittest.TestCase):
             raise OSError("unexpected download")
         with patch("app.preview.aavso_reference_chart", return_value=chart) as lookup, \
                 patch("urllib.request.urlopen", urlopen):
-            image = finder_chart_png(planet, self.cache, orientation)
+            image = finder_chart_png(planet, self.cache, orientation, field)
         return image, lookup
 
     @staticmethod
@@ -124,7 +124,7 @@ class FinderChartImageTests(unittest.TestCase):
             camera.wcs.crpix = [450.5, 450.5]
             camera.wcs.crval = [target.ra.deg, target.dec.deg]
             camera.wcs.cd = rotation @ np.diag([parity, 1.]) * FIELD / 900
-            orientation = image_orientation(camera.to_header(), 900, 900)
+            orientation = image_chart_geometry(camera.to_header(), 900, 900)["chart_orientation"]
             chart, _ = self.draw(catalog, {"skyview.gsfc.nasa.gov": stamp}, orientation=orientation)
             images.append(chart)
             for entry in catalog["photometry"]:
@@ -137,8 +137,68 @@ class FinderChartImageTests(unittest.TestCase):
         self.assertNotEqual(*images)
         self.assertEqual(len(self.requested), 1, "Camera orientation changes reuse the public survey field")
 
+    def test_lt_fields_preserve_off_axis_positions_and_detector_edges(self):
+        # Public RISE q_e_20130830_1_1_1_1 and IO:O h_e_20190125_44_1_1_1.
+        for width, height, center, crpix, cd in (
+            (513, 513, (278.546951837, 35.694450005), (261, 262),
+             [[3.9380138e-5, -2.91800467e-4], [-2.91800467e-4, -3.9380138e-5]]),
+            (2048, 2056, (97.634508172, 29.689138347), (1024, 1024),
+             [[-8.4228682e-5, 2.31346e-7], [2.31346e-7, 8.4228682e-5]])):
+            detector = WCS(naxis=2)
+            detector.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+            detector.wcs.crval, detector.wcs.crpix, detector.wcs.cd = center, crpix, cd
+            geom = image_chart_geometry(detector, width, height)
+            matrix = finder_chart_image._chart_matrix(geom["chart_orientation"])
+            ra, dec, w, h = finder_chart_image._chart_field(geom["chart_field"], geom["chart_orientation"])
+            with patch("app.finder_chart_image.PIXELS", 256):
+                pixels, chart = finder_chart_image._orient_field(np.zeros((height, width), dtype=np.float32),
+                    detector, finder_chart_image._position(ra, dec), matrix, (w, h))
+            rows, cols = pixels.shape
+            x = np.array([.02, .78, .98])
+            y = np.array([.05, .1, .96])
+            target_and_stars = detector.pixel_to_world(x * width - .5, y * height - .5)
+            chart_x, chart_y = chart.world_to_pixel(target_and_stars)
+            np.testing.assert_allclose(chart_x, x * cols - .5, atol=.15)
+            np.testing.assert_allclose(chart_y, y * rows - .5, atol=.15)
+            header = detector.to_header()
+            header.update(TELESCOP="Liverpool Telescope", WCS_ERR=1)
+            self.assertTrue(image_chart_geometry(header, width, height)["chart_nominal"])
+            self.assertFalse(geom["chart_nominal"])
+
+    def test_reference_solution_distortion_survives_resizing_to_chart_pixels(self):
+        from astropy.wcs import Sip
+        detector = WCS(naxis=2)
+        detector.wcs.ctype = ["RA---TAN-SIP", "DEC--TAN-SIP"]
+        detector.wcs.crval, detector.wcs.crpix = TARGET, [240., 257.]
+        detector.wcs.cd = [[.00006, .00029], [.00029, -.00006]]
+        detector.wcs.radesys, detector.wcs.equinox = "FK5", 2000.
+        a, b = np.zeros((3, 3)), np.zeros((3, 3))
+        a[2, 0], b[1, 1] = 2.3e-5, 4.7e-5
+        detector.sip = Sip(a, b, None, None, detector.wcs.crpix)
+        field = image_chart_geometry(detector, 513, 500)["chart_field"]
+        chart = finder_chart_image._chart_projection(field.split("|")[1])
+        x, y = np.array([5., 221., 509.]), np.array([490., 200., 5.])
+        xx, yy = chart.world_to_pixel(detector.pixel_to_world(x, y))
+        np.testing.assert_allclose((xx+.5)*513/chart.pixel_shape[0]-.5, x, atol=.001)
+        np.testing.assert_allclose((yy+.5)*500/chart.pixel_shape[1]-.5, y, atol=.001)
+        for encoded in ("{}", '[]', '{"NAXIS1":1000000}', 'a' * 4000):
+            with self.assertRaises(FinderChartTargetError):
+                finder_chart_image._chart_projection(encoded)
+
+    def test_field_specific_charts_keep_the_reference_pointing_in_the_cache_key(self):
+        orientation = "-1,0,0,1"
+        for field in ["0,0,nan,9", "99,91,9,9", "97,29,99,9", "a"]:
+            with self.assertRaises(FinderChartTargetError):
+                self.draw(sequence(), {}, orientation=orientation, field=field)
+        for ra in ["97.636", "97.637"]:
+            field = f"{ra},29.68,10.3,10.4"
+            image, _ = self.draw(sequence(), {"skyview.gsfc.nasa.gov":survey(300)}, orientation=orientation, field=field)
+            self.assertEqual(Image.open(io.BytesIO(image)).size, (891, 900))
+        self.assertEqual(len(list(self.cache.glob("*.png"))), 2)
+        self.assertEqual(len(self.requested), 1, "Small pointing offsets reuse the same DSS tile")
+
     def test_missing_wcs_and_invalid_orientation(self):
-        self.assertIsNone(image_orientation(fits.Header(), 900, 900))
+        self.assertIsNone(image_chart_geometry(fits.Header(), 900, 900)["chart_orientation"])
         for invalid in ("1,0,0,nan", "1,0,1,0", "", "9,0,0,1"):
             with self.assertRaises(FinderChartTargetError):
                 self.draw(sequence(), {}, orientation=invalid)

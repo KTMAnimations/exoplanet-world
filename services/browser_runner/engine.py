@@ -328,7 +328,7 @@ def solve(root, request):
     """Project the header or an explicitly requested server solve in this browser."""
     from astropy.wcs.utils import proj_plane_pixel_scales
     from app.astrometry import project_chart
-    from app.image_orientation import image_orientation
+    from app.image_orientation import image_chart_geometry
     reference, data, header = _reference_image(root, request)
     wcs, saved = reference_wcs(root, reference, request.get("calibrated"), header, data.shape)
     result = {**(saved or {}), "reference_file": reference["reference_file"], "frame_review_revision": reference["revision"],
@@ -337,7 +337,10 @@ def solve(root, request):
         "width": data.shape[1], "height": data.shape[0], "calibrated": request.get("calibrated", False), "markers": []}
     if not wcs.has_celestial:
         return {**result, "state": "idle", "message": "This frame has no celestial WCS. Plate solve this reference frame or select the target manually."}
-    result["chart_orientation"] = image_orientation(wcs, data.shape[1], data.shape[0])
+    geometry = image_chart_geometry(wcs if saved else header, data.shape[1], data.shape[0])
+    if not geometry["chart_orientation"] or geometry["chart_nominal"]:
+        return {**result, "state": "idle", "message": "Plate solve this frame to align its catalog guides."}
+    result.update(geometry)
     if request.get("status_only"):
         # Review needs the WCS identity to decide whether to solve. A synchronous
         # catalog lookup on this interpreter would stall browsing other frames.

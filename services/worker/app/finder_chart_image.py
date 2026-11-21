@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import math
 import os
 import re
@@ -22,10 +23,12 @@ from weakref import WeakValueDictionary
 
 import numpy as np
 
-VERSION = 3
+from .image_orientation import CHART_PIXELS
+
+VERSION = 4
 # Preserve the AAVSO D-scale field when matching the detector axes.
 FIELD_ARCMIN = 56.44
-PIXELS = 900
+PIXELS = CHART_PIXELS
 # A square rotated by 45 degrees spans its diagonal. Keep the same sampling
 # when requesting that margin so the displayed field retains its resolution.
 SURVEY_PIXELS = math.ceil(PIXELS * math.sqrt(2))
@@ -53,14 +56,17 @@ class FinderChartUnavailable(RuntimeError):
     """A catalog or sky survey did not answer."""
 
 
-def finder_chart_png(planet_name: str, cache: Path | None = None, orientation: str | None = None) -> bytes:
+def finder_chart_png(planet_name: str, cache: Path | None = None, orientation: str | None = None, field: str | None = None) -> bytes:
     from .catalog_targets import planet_host
     planet = planet_name.strip()
     host = planet_host(planet) if len(planet) <= 80 else None
     if not host:
         raise FinderChartTargetError("Enter the complete planet name.")
     matrix = _chart_matrix(orientation)
-    key = hashlib.sha256(f"{VERSION}\0{planet.lower()}".encode() + matrix.tobytes()).hexdigest()[:32]
+    base, _, projection = (field or "").partition("|")
+    footprint = _chart_field(base if field is not None else None, orientation)
+    detector = _chart_projection(projection) if projection else None
+    key = hashlib.sha256(f"{VERSION}\0{planet.lower()}\0{footprint}\0{projection}".encode() + matrix.tobytes()).hexdigest()[:32]
     path = cache / f"{key}.png" if cache else None
     with _guard:
         lock = _locks.setdefault(planet.lower(), threading.Lock())
@@ -71,7 +77,7 @@ def finder_chart_png(planet_name: str, cache: Path | None = None, orientation: s
                 return path.read_bytes()
         except OSError:
             pass
-        image, complete = _draw(host, planet, matrix, cache)
+        image, complete = _draw(host, planet, matrix, cache, footprint, detector)
         # Without AAVSO labels the chart is still useful, but draw it again
         # next time so the comparison sequence appears once AAVSO recovers.
         if path and complete:
@@ -93,12 +99,59 @@ def _chart_matrix(orientation):
         raise FinderChartTargetError("Invalid finder chart orientation.") from None
 
 
-def _draw(host: str, planet: str, matrix, cache) -> tuple[bytes, bool]:
-    field_key = (cache, planet.lower())
+def _chart_field(value, orientation):
+    if value is None:
+        return None
+    try:
+        if not orientation or len(value) > 80:
+            raise ValueError
+        ra, dec, width, height = map(float, value.split(","))
+        if not (0 <= ra < 360 and -90 <= dec <= 90 and .1 <= width <= 60 and .1 <= height <= 60
+                and .1 <= width / height <= 10):
+            raise ValueError
+        return ra, dec, width, height
+    except (TypeError, ValueError):
+        raise FinderChartTargetError("Invalid finder chart field.") from None
+
+
+def _chart_projection(encoded):
+    """Read only the bounded celestial projection cards produced for a SIP solve."""
+    from astropy.io.fits import Header
+    from astropy.wcs import WCS
+    try:
+        if len(encoded) > 3500:
+            raise ValueError
+        cards = json.loads(encoded)
+        required = {"NAXIS1", "NAXIS2", "RADESYS", "CRPIX1", "CRPIX2", "CRVAL1", "CRVAL2",
+                    "CD1_1", "CD1_2", "CD2_1", "CD2_2", "A_ORDER", "B_ORDER"}
+        if not isinstance(cards, dict) or not required <= cards.keys() or cards["RADESYS"] not in ("FK5", "ICRS"):
+            raise ValueError
+        if not all(type(cards[k]) is int and 1 <= cards[k] <= CHART_PIXELS for k in ("NAXIS1", "NAXIS2")):
+            raise ValueError
+        if not all(type(cards[k]) is int and 2 <= cards[k] <= 5 for k in ("A_ORDER", "B_ORDER")):
+            raise ValueError
+        for k, value in cards.items():
+            if k == "RADESYS":
+                continue
+            if (k not in required and k != "EQUINOX" and not re.fullmatch(r"[AB]_[0-5]_[0-5]", k)
+                    or type(value) not in (int, float) or not math.isfinite(value) or abs(value) > 1e7):
+                raise ValueError
+        header = Header({"NAXIS": 2, "CTYPE1": "RA---TAN-SIP", "CTYPE2": "DEC--TAN-SIP", **cards})
+        return WCS(header)
+    except (ValueError, TypeError, ArithmeticError, RuntimeError):
+        raise FinderChartTargetError("Invalid detector projection.") from None
+
+
+def _draw(host: str, planet: str, matrix, cache, footprint, detector) -> tuple[bytes, bool]:
+    # Dithers share a DSS download. Rounding the survey centre to 0.01°
+    # adds at most 0.3 arcmin per axis; pad both edges of the detector diagonal.
+    survey = ((round(footprint[0], 2) % 360, round(footprint[1], 2), math.ceil(math.hypot(*footprint[2:])) + 1)
+              if footprint else None)
+    field_key = (cache, planet.lower(), survey)
     with _guard:
         field = _fields.get(field_key)
     if not field or field[0] <= time.monotonic():
-        data, wcs, target, stars, complete = _catalog_field(host, planet)
+        data, wcs, target, stars, complete = _catalog_field(host, planet, survey)
         if cache and complete:
             with _guard:
                 _fields[field_key] = (time.monotonic() + 300, data, wcs, target, stars)
@@ -108,12 +161,14 @@ def _draw(host: str, planet: str, matrix, cache) -> tuple[bytes, bool]:
     else:
         _, data, wcs, target, stars = field
         complete = True
-    data, wcs = _orient_field(data, wcs, target, matrix)
+    center = _position(*footprint[:2]) if footprint else target
+    size = footprint[2:] if footprint else (FIELD_ARCMIN, FIELD_ARCMIN)
+    data, wcs = _orient_field(data, wcs, center, matrix, size, detector)
     with _render:
-        return _plot(data, wcs, target, stars), complete
+        return _plot(data, wcs, target, stars, size[0]), complete
 
 
-def _catalog_field(host, planet):
+def _catalog_field(host, planet, survey):
     from .preview import aavso_reference_chart
     chart = aavso_reference_chart(host, planet)
     if chart.get("ra") is None or chart.get("dec") is None:
@@ -126,22 +181,29 @@ def _catalog_field(host, planet):
             stars.append((_position(row["ra"], row["dec"]), label))
         except (KeyError, TypeError, ValueError):
             continue
-    data, wcs = _sky_image(target)
+    data, wcs = _sky_image(_position(*survey[:2]), survey[2]) if survey else _sky_image(target)
     return data, wcs, target, stars, chart.get("comparison_catalog_state") == "ready"
 
 
-def _orient_field(data, survey_wcs, target, matrix):
+def _orient_field(data, survey_wcs, target, matrix, size=(FIELD_ARCMIN, FIELD_ARCMIN), detector=None):
     from astropy.wcs import WCS
     from astropy.wcs.utils import pixel_to_pixel
     from scipy.ndimage import map_coordinates
 
-    chart = WCS(naxis=2)
-    chart.wcs.ctype = ["RA---TAN", "DEC--TAN"]
-    chart.wcs.crval = [target.icrs.ra.deg, target.icrs.dec.deg]
-    chart.wcs.crpix = [(PIXELS + 1) / 2] * 2
-    chart.wcs.cd = matrix * (FIELD_ARCMIN / 60 / PIXELS / np.sqrt(abs(np.linalg.det(matrix))))
-    pixels = np.empty((PIXELS, PIXELS), dtype=np.float32)
-    for start in range(0, PIXELS, 128):
+    if detector is None:
+        chart = WCS(naxis=2)
+        chart.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+        chart.wcs.crval = [target.icrs.ra.deg, target.icrs.dec.deg]
+        axes = np.linalg.norm(matrix, axis=0)
+        aspect = np.array(size) / axes
+        width, height = np.maximum(1, np.round(PIXELS * aspect / max(aspect))).astype(int)
+        chart.wcs.crpix = [(width + 1) / 2, (height + 1) / 2]
+        chart.wcs.cd = matrix / axes * (np.array(size) / [width, height] / 60)
+    else:
+        chart = detector
+        width, height = chart.pixel_shape
+    pixels = np.empty((height, width), dtype=np.float32)
+    for start in range(0, height, 128):
         region = pixels[start:start + 128]
         y, x = np.indices(region.shape, dtype=float)
         sx, sy = pixel_to_pixel(chart, survey_wcs, x, y + start)
@@ -157,21 +219,21 @@ def _position(ra, dec):
     return SkyCoord(float(ra), float(dec), unit=u.deg)
 
 
-def _survey_urls(target) -> list[str]:
+def _survey_urls(target, span) -> list[str]:
     ra, dec = f"{target.ra.deg:.6f}", f"{target.dec.deg:+.6f}"
     return [
         "https://skyview.gsfc.nasa.gov/cgi-bin/images?" + urllib.parse.urlencode({
             "Survey": "DSS2 Red", "Position": f"{ra},{dec}", "Coordinates": "J2000", "Projection": "Tan",
-            "Size": f"{FIELD_ARCMIN / 60 * SURVEY_PIXELS / PIXELS:.6f}", "Pixels": SURVEY_PIXELS, "Return": "FITS"}),
+            "Size": f"{span / 60:.6f}", "Pixels": SURVEY_PIXELS, "Return": "FITS"}),
         "https://archive.stsci.edu/cgi-bin/dss_search?" + urllib.parse.urlencode({
-            "v": "poss2ukstu_red", "r": ra, "d": dec, "e": "J2000", "h": FIELD_ARCMIN, "w": FIELD_ARCMIN, "f": "fits"}),
+            "v": "poss2ukstu_red", "r": ra, "d": dec, "e": "J2000", "h": span, "w": span, "f": "fits"}),
     ]
 
 
-def _sky_image(target):
+def _sky_image(target, span=FIELD_ARCMIN * SURVEY_PIXELS / PIXELS):
     from astropy.io import fits
     from astropy.wcs import WCS, FITSFixedWarning
-    for url in _survey_urls(target):
+    for url in _survey_urls(target, span):
         try:
             with urllib.request.urlopen(url, timeout=30) as response:
                 content = response.read(MAX_DOWNLOAD + 1)
@@ -196,7 +258,7 @@ def _sky_image(target):
     raise FinderChartUnavailable("Sky survey image unavailable. Try again.")
 
 
-def _plot(data, wcs, target, stars) -> bytes:
+def _plot(data, wcs, target, stars, field_width) -> bytes:
     import astropy.units as u
     from astropy.visualization import AsinhStretch, AsymmetricPercentileInterval, ImageNormalize
     from astropy.visualization.wcsaxes import add_scalebar
@@ -208,7 +270,7 @@ def _plot(data, wcs, target, stars) -> bytes:
     from PIL import Image
 
     rows, columns = data.shape
-    figure = Figure(figsize=(6, 6), dpi=150)
+    figure = Figure(figsize=(columns / 150, rows / 150), dpi=150)
     axes = figure.add_axes((0, 0, 1, 1), projection=wcs)
     finite = np.where(np.isfinite(data), data, np.nanmedian(data))
     # Dark stars on a white sky, sized by brightness like a printed chart.
@@ -227,6 +289,7 @@ def _plot(data, wcs, target, stars) -> bytes:
     obstacles = []
     # Comparison stars stay visible where they sit under the target crosshair.
     x, y = wcs.world_to_pixel(target)
+    bar_corner = "bottom left" if x > columns / 2 and y < rows / 4 else "bottom right"
     gap, arm = columns * 0.012, columns * 0.03
     for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
         ends = [(x + dx * gap, y + dy * gap), (x + dx * (gap + arm), y + dy * (gap + arm))]
@@ -247,7 +310,8 @@ def _plot(data, wcs, target, stars) -> bytes:
                                                  lambda text: canvas.get_renderer().get_text_width_height_descent(text, font, ismath=False)[:2]):
         axes.text(left, bottom, label, transform=IdentityTransform(), fontproperties=font, color=COMPARISON_COLOR,
                   ha="left", va="bottom", path_effects=outline, zorder=5)
-    add_scalebar(axes, 10 * u.arcmin, label="10'", corner="bottom right", color="black",
+    scale = max(value for value in (.01, .02, .05, .1, .2, .5, 1, 2, 5, 10) if value <= field_width / 4)
+    add_scalebar(axes, scale * u.arcmin, label=f"{scale:g}′", corner=bar_corner, color="black",
                  fontproperties={"size": LABEL_POINTS}, size_vertical=1)
     canvas.draw()
     # A small palette keeps the labelled chart lossless at a fraction of RGBA size.

@@ -33,6 +33,12 @@ components and signed coordinate identifiers. Missing or ambiguous names are nev
 replaced with another planet. Finder-chart name errors return an actionable 422
 response instead of a generic gateway error.
 
+In the Liverpool Telescope review, the drawn DSS2 finder chart uses the displayed
+frame's pointing, dimensions and pixel scale. A saved reference solution supplies
+its fitted optical distortion. A nominal LT header is labelled as approximate
+until a plate solution is available. The target and comparison stars retain their
+catalog positions, including when the telescope pointed off-center.
+
 Finder-chart failures identify the service whose request failed: AAVSO chart
 timeouts, HTTP errors and invalid chart responses are distinguished from NASA
 catalog failures. This is a per-request status, not a claim of a global outage.

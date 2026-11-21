@@ -1207,11 +1207,31 @@ test('changing detector orientation updates the enlarged image and caption witho
   tree = await h.settle({jobId:'job', planetName:'WASP-52 b', host:'WASP-52', active:true, orientation});
   const image = nodes(tree).find(node => node.type === 'img');
   assert.equal(new URL(image.props.src, 'https://example.test').searchParams.get('orientation'), orientation);
-  assert.doesNotMatch(JSON.stringify(tree), /Aligned to image/);
+  assert.doesNotMatch(JSON.stringify(tree), /Image orientation · 56.4′ field/);
   image.props.onLoad(); tree = await h.settle();
   assert.equal(nodes(tree).find(node => node.props['aria-label']?.startsWith('Enlarge finder chart')).props.href, image.props.src);
-  assert.match(JSON.stringify(tree), /Aligned to image/);
+  assert.match(JSON.stringify(tree), /Image orientation · 56.4′ field/);
   assert.equal(calls, 1);
+  h.cleanup();
+});
+
+test('LT chart and enlargement share the field of the displayed frame, and nominal pointing is identified', async () => {
+  const h = finderHarness(async () => Response.json(finderPayload));
+  await h.settle(); await h.next();
+  const props = {jobId:'job', planetName:'WASP-52 b', host:'WASP-52', active:true, orientation:'0,-1,1,0', field:'9.52,34.73,9.13,9.09', nominal:true};
+  await h.settle(props);
+  let tree = await h.next();
+  const img = nodes(tree).find(node => node.type === 'img');
+  assert.equal(new URL(img.props.src,'https://example.test').searchParams.get('field'),props.field);
+  img.props.onLoad(); tree = await h.settle();
+  assert.match(JSON.stringify(tree), /Approximate telescope pointing · 9.1′ × 9.1′/);
+  const solved = {...props, nominal:false, field:'9.52,34.73,9.13,9.09|{"A_ORDER":2}'};
+  await h.settle(solved); tree = await h.next();
+  const exact = nodes(tree).find(node => node.type === 'img');
+  assert.equal(new URL(exact.props.src,'https://example.test').searchParams.get('field'),solved.field);
+  exact.props.onLoad(); tree = await h.settle();
+  assert.match(JSON.stringify(tree), /Image field · 9.1′ × 9.1′/);
+  assert.equal(nodes(tree).find(node => node.props['aria-label']?.startsWith('Enlarge finder chart')).props.href, exact.props.src);
   h.cleanup();
 });
 

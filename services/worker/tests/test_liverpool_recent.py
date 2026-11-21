@@ -55,6 +55,13 @@ class LiverpoolIndexTests(unittest.TestCase):
         self.index.state["hosts"]["wasp12"] = {"names": host_names(self.host), "checked": 0,
             "windows": [{"instrument": "IO:O", "start": start, "end": end}]}
 
+    def test_cached_and_fresh_lists_screen_the_legacy_short_shutter_exposures(self):
+        for exposure, blocked in ((19.9, True), (20., False)):
+            frames = [{**frame, "exposure":exposure} for frame in self.frames]
+            run = group_runs(frames, SEARCH)[0]
+            self.assertEqual(bool(run["import_error"]), blocked)
+            self.assertEqual(public_run({**run, "import_error": None})["import_error"], run["import_error"])
+
     def test_metadata_contains_no_transport_urls_or_files_and_rechecks_filters(self):
         run = public_run(self.run)
         self.assertEqual(run["query"], SEARCH)

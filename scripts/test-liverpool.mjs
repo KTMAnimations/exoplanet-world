@@ -1,11 +1,11 @@
-import { archiveTiming } from "../src/lib/archive-candidates.ts";
+import { archiveTiming, liverpoolTiming } from "../src/lib/archive-candidates.ts";
 import { archivePriority } from "../src/lib/microobservatory.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
-import { liverpoolQuery } from "../src/lib/liverpool.ts";
+import { compareLiverpoolCoverage, liverpoolQuery, liverpoolSpanMinutes } from "../src/lib/liverpool.ts";
 import { archiveDatasetKey, isBadArchiveDataset } from "../src/lib/archive-flags.ts";
 
 const search = { target: "WASP-12", night: "2019-01-25", instrument: "IO:O" };
@@ -19,7 +19,7 @@ function routes({ signedIn = true, sameOrigin = true, active = false, truncated 
   const bad = new Set();
   const mocks = {
     "node:crypto": { randomUUID: () => "new-job" },
-    "@/lib/archive-candidates": { archiveTiming },
+    "@/lib/archive-candidates": { liverpoolTiming },
     "@/lib/microobservatory": { archivePriority },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
     "@/lib/discovery-access": { discoveryBody: async request => request.json() },
@@ -27,7 +27,7 @@ function routes({ signedIn = true, sameOrigin = true, active = false, truncated 
       assertSameOrigin: () => { if (!sameOrigin) throw new Response("Wrong origin", { status: 403 }); } },
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "active" }] : [] : [{ id: "new-job" }] }; } },
     "@/lib/jobs": { serializeJob: job => job },
-    "@/lib/liverpool": { liverpoolQuery },
+    "@/lib/liverpool": { compareLiverpoolCoverage, liverpoolQuery },
     "@/lib/worker": { browseLiverpool: async query => { calls.push({ browse: query }); return { runs: [{ ...run, import_error: importError }], truncated }; },
       browseRecentLiverpool: async () => { calls.push({ recent: true }); return { runs: [{ ...run, host: "WASP-12", host_status: "confirmed" }], truncated: false, updating: true, searched_hosts: 42, catalogue_hosts: 8717, catalogue_date: "2026-10-29", next_search_at: null }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerFailure) throw new Response("Liverpool unavailable", { status: 502 }); } },
@@ -157,4 +157,26 @@ test("Liverpool skips AAVSO reads when none of the datasets has an owned submiss
   assert.equal(result.body.runs[0].history[0].id, "mine");
   assert.deepEqual(Array.from(result.body.runs[0].submissions), []);
   assert.equal(r.calls.some(c => c.observer), false);
+});
+
+test("LT observing-field aliases use the right planet before sorting, without redirecting named planets to siblings", () => {
+  const wasp = {start:"2013-08-30T21:48:38Z", end:"2013-08-31T02:04:32Z", frames:5060};
+  const expected = archiveTiming({...wasp, target:"WASP-3"});
+  assert.equal(expected.rank, 0);
+  assert.deepEqual(liverpoolTiming({...wasp, target:"WASP-3_field_center", host:"WASP-3"}), expected);
+  assert.deepEqual(liverpoolTiming({...wasp, target:"WASP-3_field_center"}), expected);
+  assert.deepEqual(liverpoolTiming({...wasp, target:"Unresolved alias", host:"WASP-3"}), expected);
+  assert.equal(liverpoolTiming({...wasp, target:"Unknown c", host:"WASP-3"}).rank, 3);
+  assert.equal(liverpoolTiming({...wasp, target:"TIC 123.02", host:"WASP-3"}).rank, 3);
+});
+
+test("LT coverage ordering compares observing spans across midnight and keeps blocked and submitted runs below eligible data", () => {
+  const base = {...run, start:"2019-01-25T23:30:00Z", end:"2019-01-26T03:30:00Z", timing:{rank:1}};
+  const short = {...base,id:"short",start:"2025-01-01T00:00:00Z",end:"2025-01-01T00:04:00Z", frames:800};
+  const complete = {...base,id:"complete",timing:{rank:0}};
+  const submitted = {...complete,id:"submitted",history:[{submitted:true}]};
+  const blocked = {...complete,id:"blocked",import_error:"Unknown filter"};
+  assert.equal(liverpoolSpanMinutes(base),240);
+  assert.deepEqual([blocked,short,submitted,base,complete].sort(compareLiverpoolCoverage).map(r=>r.id),
+    ["complete",base.id,"short","submitted","blocked"]);
 });

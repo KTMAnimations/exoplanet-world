@@ -22,7 +22,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ ...await cachedFinderChart(host, fetch, planet), host, image_url: finderChartImageUrl(planet) },
         { headers: { "Cache-Control": "private, max-age=3600" } });
     }
-    const image = await finderChartImage(planet, params.get("orientation"));
+    const image = await finderChartImage(planet, params.get("orientation"), params.get("field"));
     return new Response(image, { headers: {
       "Content-Type": "image/png", "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
     } });

@@ -190,7 +190,7 @@ test("finder chart is rendered in both review steps and resets when the selected
   const selection = readFileSync(new URL("../src/components/observation-selection.tsx", import.meta.url), "utf8");
   const chart = readFileSync(new URL("../src/components/finder-chart.tsx", import.meta.url), "utf8");
   const style = readFileSync(new URL("../src/components/finder-chart.module.css", import.meta.url), "utf8");
-  assert.match(selection, /<FinderChart jobId=\{job.id\} planetName=\{settings.planet_name.trim\(\)\} orientation=\{chartOrientation\} active=\{reviewVisible \|\| !finderCollapsed\} \/>/);
+  assert.match(selection, /<FinderChart jobId=\{job.id\} planetName=\{settings.planet_name.trim\(\)\} orientation=\{chartOrientation\} field=\{chartField\} nominal=\{nominalPointing\} active=\{chartActive\} \/>/);
   assert.match(chart, /key=\{`\$\{jobId\}:\$\{planetName.trim\(\)\}`\}/);
   assert.match(chart, /abort.abort\(\)/);
   assert.match(chart, /planet_name: planetName/);

@@ -1038,10 +1038,10 @@ def browse_recent_liverpool(_: Auth):
 
 
 @app.get("/finder-chart")
-def finder_chart(_: Auth, planet_name: str, orientation: str | None = None):
+def finder_chart(_: Auth, planet_name: str, orientation: str | None = None, field: str | None = None):
     from .finder_chart_image import FinderChartTargetError, FinderChartUnavailable, finder_chart_png
     try:
-        image = finder_chart_png(planet_name, store.path.parent / "finder-charts", orientation)
+        image = finder_chart_png(planet_name, store.path.parent / "finder-charts", orientation, field)
     except FinderChartTargetError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except FinderChartUnavailable as error:

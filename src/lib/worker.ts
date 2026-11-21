@@ -193,9 +193,10 @@ export async function browseMicroObservatory() {
 
 // Public catalog data only: a finder chart drawn from the planet's AAVSO
 // comparison sequence over a DSS2 sky image.
-export async function finderChartImage(planetName: string, orientation: string | null = null): Promise<Uint8Array<ArrayBuffer>> {
+export async function finderChartImage(planetName: string, orientation: string | null = null, field: string | null = null): Promise<Uint8Array<ArrayBuffer>> {
   const params = new URLSearchParams({ planet_name: planetName });
   if (orientation !== null) params.set("orientation", orientation);
+  if (field !== null) params.set("field", field);
   const response = await workerFetch(`/finder-chart?${params}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
   if (response.ok && response.headers.get("content-type")?.startsWith("image/png")) return new Uint8Array(await response.arrayBuffer());
   if (response.ok) { await response.body?.cancel(); throw new Response("Finder chart unavailable. Try again.", { status: 502 }); }

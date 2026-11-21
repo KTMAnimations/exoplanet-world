@@ -28,6 +28,15 @@ def read_preview(path: Path):
             if (isinstance(payload, dict) and payload.get("resolution") == "preview"
                     and all(key in payload for key in ("width", "height", "pixels", "histogram", "auto_limits", "fits_header"))
                     and isinstance(payload["pixels"], dict) and isinstance(payload["pixels"].get("data"), str)):
+                # Existing LT overviews include their original FITS header and detector
+                # dimensions. Recover their footprint without reopening the science image.
+                if "chart_field" not in payload and isinstance(payload["fits_header"], str) and "Liverpool" in payload["fits_header"]:
+                    from astropy.io.fits import Header
+                    from .image_orientation import image_chart_geometry
+                    header = Header.fromstring(payload["fits_header"], sep="\n")
+                    payload.update(image_chart_geometry(header, payload.get("source_width", header.get("NAXIS1")),
+                                                        payload.get("source_height", header.get("NAXIS2"))))
+                    save_preview(path, payload)
                 return payload
     except (OSError, ValueError, EOFError):
         pass

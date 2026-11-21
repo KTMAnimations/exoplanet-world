@@ -1,3 +1,5 @@
+import { archivePriority } from "./microobservatory.ts";
+
 export type LiverpoolQuery = { target: string; night: string; instrument: "RISE" | "IO:O" };
 export type LiverpoolRun = Omit<import("./microobservatory").ArchiveRun, "query"> & {
   query: LiverpoolQuery;
@@ -15,6 +17,17 @@ export type LiverpoolListing = {
   next_search_at?: number | null;
   unavailable_reason?: string | null;
 };
+
+export function liverpoolSpanMinutes(run: Pick<LiverpoolRun, "start" | "end">) {
+  const minutes = (Date.parse(run.end) - Date.parse(run.start)) / 60_000;
+  return Number.isFinite(minutes) ? Math.max(0, minutes) : 0;
+}
+
+export function compareLiverpoolCoverage(a: LiverpoolRun, b: LiverpoolRun) {
+  return archivePriority(a) - archivePriority(b)
+    || liverpoolSpanMinutes(b) - liverpoolSpanMinutes(a) || b.frames - a.frames
+    || b.start.localeCompare(a.start) || a.id.localeCompare(b.id);
+}
 
 export function liverpoolQuery(value: unknown): LiverpoolQuery {
   const input = value as Partial<LiverpoolQuery> | null;

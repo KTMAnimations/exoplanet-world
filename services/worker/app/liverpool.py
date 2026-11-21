@@ -139,8 +139,9 @@ def group_runs(frames, search, truncated=False):
         files.sort(key=lambda f: (f["observed_at"], f["filename"]))
         stable = [{k: v for k, v in f.items() if k != "url"} for f in files]
         identity = hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest()
-        from .liverpool_metadata import listing_filter_error
+        from .liverpool_metadata import exposure_error, listing_filter_error
         error = "Too many frames. Use the source archive for this night." if truncated else listing_filter_error(camera, band, night)
+        error = error or exposure_error(camera, files[0]["observed_at"][:10], exposure)
         if len(files) < 10:
             error = "Fewer than 10 frames in this sequence."
         runs.append({"id": identity, "provider": "liverpool", "target": target, "night": night,

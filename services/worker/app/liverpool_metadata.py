@@ -63,6 +63,15 @@ def is_liverpool(header):
     return str(header.get("TELESCOP", "")).strip().lower() == "liverpool telescope" and str(header.get("ORIGIN", "")).strip() == "Liverpool JMU"
 
 
+def exposure_error(camera, utc_date, seconds):
+    if camera == "RISE" and seconds < .6:
+        return "This RISE exposure is below the verified timing range."
+    # The IO:O iris shutter changed in March 2022. Match FITS validation.
+    if camera == "IO:O" and utc_date < "2022-04-01" and seconds < 20:
+        return "Short IO:O exposures need shutter correction review."
+    return None
+
+
 def listing_filter_error(camera, band, night):
     if camera == "RISE":
         return rise_filter_error(band, night)
@@ -130,16 +139,13 @@ def validate_header(header):
     if not .95 <= scale / ((.54 if rise else .15) * bx) <= 1.05:
         raise ValueError("Liverpool pixel scale disagrees with its detector.")
     exposure = number(header, "EXPTIME", .001, 10000)
-    # The iris shutter was replaced in March 2022. Keep the transition month
-    # conservative until the exact commissioning boundary is validated.
+    error = exposure_error("RISE" if rise else "IO:O", str(header["DATE-OBS"])[:10], exposure)
+    if error:
+        raise ValueError(error)
     if rise:
         if header.get("L1STATDA") != 1 or not (header.get("L1DARK") or header.get("L1STATDM") == 1 and number(header, "L1DARKSC", 0, 1000) > 0):
             raise ValueError("RISE dark calibration is incomplete.")
-        if exposure < .6:
-            raise ValueError("This RISE exposure is below the verified timing range.")
         number(header, "NTPERROR", 0, 1000)
-    elif str(header["DATE-OBS"]) < "2022-04-01" and exposure < 20:
-        raise ValueError("Short IO:O exposures need shutter correction review.")
     number(header, "GAIN", .001, 1000)
     number(header, "READNOIS", 0, 1000)
 

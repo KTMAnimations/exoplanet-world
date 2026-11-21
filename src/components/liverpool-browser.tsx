@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Download, Flag, LoaderCircle, Search } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
-import { archivePriority } from "@/lib/microobservatory";
+import { compareLiverpoolCoverage, liverpoolSpanMinutes } from "@/lib/liverpool";
 import type { LiverpoolQuery, LiverpoolRun, LiverpoolListing } from "@/lib/liverpool";
 import type { JobRecord } from "@/lib/jobs";
 import { useArchiveTransitTiming } from "@/components/archive-transit-timing";
@@ -18,6 +18,8 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
   const [target, setTarget] = useState("");
   const [instrument, setInstrument] = useState("");
   const [systems, setSystems] = useState("confirmed");
+  const [minimumSpan, setMinimumSpan] = useState(30);
+  const [sort, setSort] = useState("coverage");
   const [limit, setLimit] = useState(50);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -116,13 +118,15 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
     finally { if (!abort.signal.aborted) setBusy(""); }
   }
   const runs = (listing?.runs ?? []).filter(run => mode === "manual" || (
-    (!instrument || run.camera === instrument) && (!systems || run.host_status === systems)
-    && (!target || `${run.host ?? ""} ${run.target}`.toLowerCase().includes(target.trim().toLowerCase())))).sort((a,b) => archivePriority(a) - archivePriority(b));
+    liverpoolSpanMinutes(run) >= minimumSpan && (!instrument || run.camera === instrument) && (!systems || run.host_status === systems)
+    && (!target || `${run.host ?? ""} ${run.target}`.toLowerCase().includes(target.trim().toLowerCase())))).sort(mode === "recent" && sort === "newest" ? (a,b) => b.start.localeCompare(a.start) || compareLiverpoolCoverage(a,b) : compareLiverpoolCoverage);
   const transitNotes = useArchiveTransitTiming(runs.slice(0, limit).filter(run => !run.timing || run.timing.label === "Transit timing unavailable"));
   return <section className="archive-browser archive-browser--liverpool" aria-label="Liverpool data browser" aria-busy={Boolean(busy)}>
     <div className="archive-browser__filters">
       {mode === "recent" && <>
         <label className="archive-search"><Search size={16} /><span className="sr-only">Filter by host star</span><input value={target} placeholder="Host star" onChange={event => { setTarget(event.target.value); setLimit(50); }} /></label>
+        <label>Sort by<select value={sort} onChange={event => { setSort(event.target.value); setLimit(50); }}><option value="coverage">Best transit coverage</option><option value="newest">Newest first</option></select></label>
+        <label>Minimum span<select value={minimumSpan} onChange={event => { setMinimumSpan(Number(event.target.value)); setLimit(50); }}><option value={0}>Any duration</option><option value={30}>30 minutes</option><option value={60}>1 hour</option><option value={120}>2 hours</option></select></label>
         <label><span className="sr-only">Systems</span><select aria-label="Systems" value={systems} onChange={event => { setSystems(event.target.value); setLimit(50); }}><option value="confirmed">Confirmed hosts</option><option value="candidate">Candidate hosts</option><option value="">All hosts</option></select></label>
         <label><span className="sr-only">Instrument</span><select aria-label="Liverpool instrument" value={instrument} onChange={event => { setInstrument(event.target.value); setLimit(50); }}><option value="">All instruments</option><option>IO:O</option><option>RISE</option></select></label>
       </>}
@@ -143,7 +147,7 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
     {listing?.unavailable_reason && <p role="status">{listing.unavailable_reason}</p>}
     {listing?.truncated && <p role="status">Too many frames to verify this night. Import is unavailable.</p>}
     <ul className="archive-runs" aria-label="Liverpool observations">{runs.slice(0, limit).map(run => <li className={run.badData ? "archive-run--bad" : undefined} key={run.id}>
-      <div className="archive-run__identity"><strong>{run.host ?? run.target}</strong>{(run.status === "candidate" || run.host_status === "candidate") && <small>Candidate</small>}<span>{run.night} · {run.camera}</span><small>{run.start.slice(11, 16)}–{run.end.slice(11, 16)} UT</small>{run.timing && !transitNotes[run.id]?.length && <small>{run.timing.label}</small>}{transitNotes[run.id]?.map(note => <small key={note.text} className={`archive-run__timing${note.level === "warning" ? " archive-run__timing--warning" : ""}`}>{note.text}</small>)}{run.submissions?.map(item => <a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!run.submissions?.length && run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>{item.submitted ? "Submission receipt in your workspace" : "In your workspace"}</Link>)}</div>
+      <div className="archive-run__identity"><strong>{run.host ?? run.target}</strong>{(run.status === "candidate" || run.host_status === "candidate") && <small>Candidate</small>}<span>{run.night} · {run.camera}</span><small>{run.start.slice(11, 16)}–{run.end.slice(11, 16)} UT · {Math.round(liverpoolSpanMinutes(run))} min</small>{run.timing && !transitNotes[run.id]?.length && <small>{run.timing.label}</small>}{transitNotes[run.id]?.map(note => <small key={note.text} className={`archive-run__timing${note.level === "warning" ? " archive-run__timing--warning" : ""}`}>{note.text}</small>)}{run.submissions?.map(item => <a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!run.submissions?.length && run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>{item.submitted ? "Submission receipt in your workspace" : "In your workspace"}</Link>)}</div>
       <div className="archive-run__frames"><strong>{run.frames.toLocaleString()} frames</strong><span>Liverpool calibrated</span><small>{run.exposure}s · {run.filter}</small>{run.import_error && <small className="archive-no-darks">{run.import_error}</small>}</div>
       <div className="archive-run__actions"><button aria-label={`Import ${run.target}, ${run.filter}, ${run.night}`} className="secondary-button" disabled={Boolean(busy) || Boolean(run.import_error) || run.badData} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => void importRun(run)}>{busy === run.id ? <LoaderCircle className="spin" /> : <Download />}{run.history?.length ? "Import again" : "Import"}</button><button className="archive-run__flag" aria-label={`${run.badData ? "Undo bad-data flag for" : "Mark as bad data:"} ${run.target}, ${run.filter}, ${run.night}`} aria-pressed={Boolean(run.badData)} title={run.badData ? "Undo your flag for this dataset" : "Flag only this observing dataset for your account"} disabled={Boolean(busy)} onClick={() => void flag(run)}>{busy === "flag:" + run.id ? <LoaderCircle className="spin" /> : <Flag fill={run.badData ? "currentColor" : "none"} />}</button></div>
     </li>)}</ul>
