@@ -318,6 +318,7 @@ async def submit_form(
     images: list[Path],
     progress: ProgressReporter | None = None,
     *, credentials: dict[str, str] | None = None,
+    on_complete: Callable[[str], None] | None = None,
     on_authenticated: Callable[[], Awaitable[None]] | None = None,
     renew_login: Callable[[], Awaitable[None]] | None = None,
 ) -> SubmissionResponse:
@@ -358,9 +359,16 @@ async def submit_form(
         labels=[request.equipment_name or "", request.telescope, request.observatory],
     )
 
-    report_progress(progress, 80, "Attaching EXOTIC results")
+    if on_complete:
+        on_complete("Selected the site and equipment on the submission form")
+    total_files = 1 + len(images)
+    report_progress(progress, 80, f"Attaching EXOTIC report · 0 of {total_files} files attached")
     await page.locator("#id_report").set_input_files(str(report))
+    report_progress(progress, 82, f"Attaching images · 1 of {total_files} files attached")
     await page.locator("#id_image").set_input_files([str(image) for image in images])
+    if on_complete:
+        on_complete(f"Attached {total_files} of {total_files} files")
+    report_progress(progress, 85, "Validating the submission form")
     await page.locator("input[name='terms']").check()
 
     previous_receipt = await find_receipt(page)

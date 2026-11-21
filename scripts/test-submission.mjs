@@ -747,6 +747,18 @@ test('Cancel remains clickable during equipment preparation and stops the exact 
   assert.match(d.states.toast, /cancelled/);
 });
 
+test('submission progress shows completed work from the service and the current file count', () => {
+  const job = { id: 'job', state: 'succeeded', artifacts: [], submission: { state: 'submitting' } };
+  const completed = ['Opened the AAVSO session', 'Verified observing site: MicroObservatory'];
+  const message = 'Attaching images · 1 of 4 files attached';
+  const d = dashboard({ loading: false, activeJob: job, submissionOpen: 'job', submissionBusy: true,
+    submissionProgress: { percent: 82, active: true, completed, message } }, async () => Response.json({}));
+  const view = d.render();
+  const list = view.find(node => node.props['aria-label'] === 'Completed submission steps');
+  assert.deepEqual(Array.from(list.props.children, row => row.props.children[1]), completed);
+  assert.ok(view.some(node => node.props.role === 'status' && node.props.children[1] === message));
+});
+
 test('a closed submission dialog reopens the same attempt without cancelling or sending another report', async () => {
   const job = { id: 'job', state: 'succeeded', sourceName: 'frames.zip', artifacts: [], submission: { state: 'submitting', attemptId: 'attempt' } };
   const calls = [];

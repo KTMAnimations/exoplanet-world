@@ -357,7 +357,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .submission-progress { margin-top: 17px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); }
 .submission-progress > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink); font: 9px var(--mono); }
 .submission-progress > div span { overflow-wrap: anywhere; }
-.submission-progress__elapsed { display: block; margin-top: 8px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.submission-checklist { display: grid; gap: 5px; padding: 0; margin: 0 0 10px; list-style: none; }
+.submission-checklist li, .submission-progress .submission-current { display: flex; align-items: baseline; gap: 8px; font-size: .85rem; line-height: 1.4; }
+.submission-checklist svg, .submission-current svg { width: 14px; height: 14px; flex: none; align-self: center; }
+.submission-checklist svg { color: var(--green-dark); }
+.submission-progress .submission-current { margin: 0; color: var(--ink); font-weight: 600; }
 .submission-progress > div strong { color: var(--green-dark); font-weight: 700; }
 .submission-progress__track { height: 4px; margin-top: 9px; display: block; overflow: hidden; border-radius: 999px; background: #dce3e0; }
 .submission-progress__track i { height: 100%; display: block; border-radius: inherit; background: var(--green); transition: width .35s ease; }

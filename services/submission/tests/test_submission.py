@@ -659,7 +659,13 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_page_failures_before_upload_retry_without_repeating_an_upload(self):
         from playwright.async_api import Error as PlaywrightError
-        result, messages = await self.run_flow(find=[None, None], profile=[PlaywrightError('net::ERR_CONNECTION_RESET'), {'observerCode': 'REAL'}], downloaded=True)
+        with patch.object(self.main.submission_progress, 'set', wraps=self.main.submission_progress.set) as snapshots:
+            result, messages = await self.run_flow(find=[None, None], profile=[PlaywrightError('net::ERR_CONNECTION_RESET'), {'observerCode': 'REAL'}], downloaded=True)
+        attempts = [call.kwargs["completed"] for call in snapshots.call_args_list
+                    if call.args[2] == "Checking connected AAVSO session"]
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0], attempts[1])
+        self.assertEqual(attempts[1].count("Checked AAVSO for a duplicate report"), 1)
         self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
         self.assertIn("AAVSO's page did not finish loading. Retrying (2 of 3)", messages)
         self.form.assert_awaited_once()

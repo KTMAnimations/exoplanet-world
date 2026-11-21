@@ -60,7 +60,6 @@ import { jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { reductionFailure } from "@/lib/reduction-failure";
 import { BrandLogo } from "@/components/brand-logo";
-import { ActivityElapsed } from "@/components/activity-elapsed";
 import { AavsoVerification } from "@/components/aavso-verification";
 import { AavsoConnection } from "@/components/aavso-connection";
 
@@ -97,7 +96,7 @@ type User = {
   observerCode: string | null;
   aavsoProfile: unknown;
 };
-type SubmissionProgress = { percent: number; message: string; active: boolean; interaction_required?: boolean; cancellable?: boolean; attempt_id?: string };
+type SubmissionProgress = { completed?: string[]; percent: number; message: string; active: boolean; interaction_required?: boolean; cancellable?: boolean; attempt_id?: string };
 
 const NASA_CHECKOUT_URL = "https://epw.ipac.caltech.edu/checkout/";
 const PUBLIC_ARCHIVE_PATH = "/observations/new/archive";
@@ -1104,13 +1103,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           <p>Observer {user?.observerCode} · {activeJob.telescope}</p>
           {(submissionBusy || submissionPreparation === "connecting") && submissionProgress && (
             <div className="submission-progress">
-              <div aria-live="polite"><span>{submissionProgress.message}</span><strong>{Math.round(submissionProgress.percent)}%</strong></div>
-              <span className="submission-progress__track" role="progressbar" aria-label={submissionProgress.message}
-                aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(submissionProgress.percent)}>
-                <i style={{ width: `${Math.max(1, Math.min(100, submissionProgress.percent))}%` }} />
-              </span>
-              <ActivityElapsed label="Elapsed" className="submission-progress__elapsed" startedAt={activeJob.submission?.state === "submitting"
-                ? Date.parse(activeJob.submission.attemptedAt) || undefined : undefined} />
+              {Boolean(submissionProgress.completed?.length) && (
+                <ul className="submission-checklist" aria-label="Completed submission steps">
+                  {submissionProgress.completed?.map(step => <li key={step}><Check aria-hidden="true" />{step}</li>)}
+                </ul>
+              )}
+              <p className="submission-current" role="status"><LoaderCircle className="spin" aria-hidden="true" />{submissionProgress.message}</p>
             </div>
           )}
           {submissionBusy && submissionProgress?.interaction_required && <AavsoVerification endpoint="/api/aavso/connection/verification" />}

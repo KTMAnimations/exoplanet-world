@@ -136,10 +136,10 @@ async def find_matching_record(page, report: Path, observer_code: str, progress=
     visited = set()
     candidates = set()
     complete = False
-    report_progress(progress, 92, "Checking your EXOTIC report in AAVSO search")
     # Keep this in the authenticated browser. A separate local tab cannot share
     # its challenge clearance, and a public HTTP search can return a WAF page.
-    for _ in range(MAX_PAGES):
+    for page_number in range(1, MAX_PAGES + 1):
+        report_progress(progress, 92, f"Searching AAVSO records · page {page_number}, {len(candidates)} reports checked")
         if url in visited:
             raise incomplete_search()
         visited.add(url)
@@ -162,6 +162,7 @@ async def find_matching_record(page, report: Path, observer_code: str, progress=
             candidates.add(record)
             # The search links omit '/', but Exosite redirects to this canonical
             # URL. Request it directly so redirect rejection cannot hide a ZIP.
+            report_progress(progress, 92, f"Comparing AAVSO report {record} with your EXOTIC report · {len(candidates) - 1} checked")
             if await downloaded_match(page, record, expected, progress):
                 return f"https://apps.aavso.org/exosite/g/{record}"
         next_link = next((link["href"] for link in links if link["rel"] == "next" or link["text"].lower() in {"next", "next ›", "next »", "›", "»"}), None)

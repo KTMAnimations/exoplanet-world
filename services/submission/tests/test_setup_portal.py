@@ -170,11 +170,14 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         self.sites["42"] = self.saved_site()
         self.equipment["84"] = self.saved_equipment()
         updates = []
-        result = await ensure_observing_setup(self.page, self.setup, lambda percent, message: updates.append((percent, message)))
+        completed = []
+        result = await ensure_observing_setup(self.page, self.setup, lambda percent, message: updates.append((percent, message)), completed.append)
+        self.assertEqual(completed, [f"Verified observing site: {self.setup['site_name']}",
+                                     f"Verified equipment: {self.setup['equipment_name']}"])
         self.assertEqual((result["siteId"], result["equipmentId"]), ("42", "84"))
-        self.assertEqual(updates, [(26, "Checking observing site 1 of 2 in AAVSO"),
+        self.assertEqual(updates, [(26, "Checking coordinates and elevation for MicroObservatory · site 1 of 2"),
                                    (40, "Loading saved equipment from AAVSO"),
-                                   (41, "Checking equipment record 1 of 1 in AAVSO")])
+                                   (41, f"Checking telescope and camera settings for {self.setup['equipment_name']} · record 1 of 1")])
         self.assertEqual(self.posts, [])
 
     async def test_new_records_survive_reload_and_are_reused_on_retry(self):

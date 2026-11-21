@@ -5,6 +5,7 @@ import json
 import math
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -216,7 +217,7 @@ def form_option(field: dict, spec: SetupField) -> dict | None:
     return None
 
 
-async def fill_form(page: Page, specs: list[SetupField]) -> dict[str, str]:
+async def fill_form(page: Page, specs: list[SetupField], on_field: Callable[[str, int], None] | None = None) -> dict[str, str]:
     fields = await read_form_fields(page)
     used: set[str] = set()
     applied: dict[str, str] = {}
@@ -228,6 +229,8 @@ async def fill_form(page: Page, specs: list[SetupField]) -> dict[str, str]:
             continue
         identity = field.get("id") or field["name"]
         locator = page.locator(f'[id="{field["id"]}"]') if field.get("id") else page.locator(f'[name="{field["name"]}"]')
+        if on_field:
+            on_field(spec.key.replace("_", " "), len(applied))
         if field["tag"] == "select":
             option = form_option(field, spec)
             if not option:
@@ -405,9 +408,9 @@ async def matching_site(page: Page, setup: dict, progress: ProgressReporter | No
     # A label is a search hint. The coordinates and elevation decide the match.
     expected_name = normalized(setup["site_name"])
     candidates.sort(key=lambda entry: normalized(entry[1]) != expected_name)
-    for index, (entry_id, _name, option_value) in enumerate(candidates):
+    for index, (entry_id, name, option_value) in enumerate(candidates):
         report_progress(progress, 26 + 8 * index // len(candidates),
-                        f"Checking observing site {index + 1} of {len(candidates)} in AAVSO")
+                        f"Checking coordinates and elevation for {name} · site {index + 1} of {len(candidates)}")
         await select_entry(page, "sites", entry_id, option_value)
         fields = await read_form_fields(page)
         lat = match_field(fields, site_fields(setup)[1], set())
@@ -431,7 +434,7 @@ async def matching_equipment(page: Page, setup: dict, site_id: str,
     matches_by_name = [entry for entry in candidates if normalized(entry[1]) == expected_name]
     for index, (entry_id, _name, option_value) in enumerate(matches_by_name):
         report_progress(progress, 41 + 8 * index // len(matches_by_name),
-                        f"Checking equipment record {index + 1} of {len(matches_by_name)} in AAVSO")
+                        f"Checking telescope and camera settings for {setup['equipment_name']} · record {index + 1} of {len(matches_by_name)}")
         await select_entry(page, "equipment", entry_id, option_value)
         fields = await read_form_fields(page)
         specs = equipment_fields(setup, site_id)
@@ -494,20 +497,24 @@ async def confirm_saved_entry(page: Page, kind: str, setup: dict, site_id: str |
     return None
 
 
-async def ensure_observing_setup(page: Page, setup: dict, progress: ProgressReporter | None = None) -> dict:
+async def ensure_observing_setup(page: Page, setup: dict, progress: ProgressReporter | None = None,
+                                 on_complete: Callable[[str], None] | None = None) -> dict:
     await open_settings(page, "sites")
     site_id = await matching_site(page, setup, progress)
     if site_id is None:
         report_progress(progress, 34, "Preparing a new observing site in AAVSO")
         await open_settings(page, "sites")
         await open_create(page, "sites")
-        await fill_form(page, site_fields(setup))
+        await fill_form(page, site_fields(setup), lambda field, count: report_progress(
+            progress, 35, f"Setting site {field} · {count} fields filled"))
         report_progress(progress, 36, "Saving observing site in AAVSO")
         await save_form(page)
         site_id = await confirm_saved_entry(page, "sites", setup, progress=progress)
         if site_id is None:
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO site location could not be verified. Review account settings. No results were submitted.")
 
+    if on_complete:
+        on_complete(f"Verified observing site: {setup['site_name']}")
     report_progress(progress, 40, "Loading saved equipment from AAVSO")
     await open_settings(page, "equipment")
     outdated: list[tuple[str, str]] = []
@@ -530,10 +537,13 @@ async def ensure_observing_setup(page: Page, setup: dict, progress: ProgressRepo
         report_progress(progress, 50, "Preparing new equipment in AAVSO")
         await open_settings(page, "equipment")
         await open_create(page, "equipment")
-        await fill_form(page, equipment_fields(setup, site_id))
+        await fill_form(page, equipment_fields(setup, site_id), lambda field, count: report_progress(
+            progress, 51, f"Setting equipment {field} · {count} fields filled"))
         report_progress(progress, 53, "Saving equipment in AAVSO")
         await save_form(page)
         equipment_id = await confirm_saved_entry(page, "equipment", setup, site_id, progress)
         if equipment_id is None:
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "Could not verify the saved equipment. Retry to check it again.")
+    if on_complete:
+        on_complete(f"Verified equipment: {setup['equipment_name']}")
     return {"siteId": site_id, "equipmentId": equipment_id, "siteName": setup["site_name"], "equipmentName": setup["equipment_name"], "source": setup["source"]}

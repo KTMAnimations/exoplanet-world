@@ -229,7 +229,7 @@ def status(job_id: UUID, _: Auth) -> SubmissionProgress:
     current = submission_progress.get(job_id)
     if not current:
         raise HTTPException(status_code=404, detail="Submission progress is not available")
-    return SubmissionProgress(percent=current.percent, message=current.message, active=current.active, interaction_required=current.interaction_required, cancellable=current.cancellable, attempt_id=current.attempt_id, result=current.result)
+    return SubmissionProgress(completed=current.completed, percent=current.percent, message=current.message, active=current.active, interaction_required=current.interaction_required, cancellable=current.cancellable, attempt_id=current.attempt_id, result=current.result)
 
 
 class SubmissionCancel(BaseModel):
@@ -372,13 +372,14 @@ async def confirm_upload(page, report: Path, observer_code: str, linked: str | N
 async def submit(request: SubmissionRequest) -> SubmissionResponse:
     upload_started = False
     acquired = False
+    completed: list[str] = []
     current_percent = 2
     session = None
     def progress(percent, message):
         nonlocal current_percent
         current_percent = max(current_percent, min(percent, 99))
         submission_stages[str(request.job_id)] = message
-        submission_progress.set(request.job_id, current_percent, message, attempt_id=request.attempt_id, cancellable=not upload_started)
+        submission_progress.set(request.job_id, current_percent, message, attempt_id=request.attempt_id, cancellable=not upload_started, completed=tuple(completed))
     def profile_progress(percent, message):
         # These helpers report a whole connection's progress. Account checks
         # occupy only 12–24% of the submission, including any renewed sign-in.
@@ -401,22 +402,28 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
             work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work")))
             report, images = submission_package(request, work_root)
             report = accepted_report(report, request)
+            completed.append(f"Checked the EXOTIC report and {len(images)} image" + ("" if len(images) == 1 else "s"))
             progress(3, "Opening your AAVSO session")
             async with asyncio.timeout(30):
                 session, _ = await browser_sessions.restore(request.browser_session, request.owner_id)
             async with session.lock:
                 def verification_changed(active):
-                    submission_progress.set(request.job_id, current_percent, "Complete AAVSO verification below" if active else "Continuing AAVSO", interaction_required=active, attempt_id=request.attempt_id, cancellable=not upload_started)
+                    submission_progress.set(request.job_id, current_percent, "Complete AAVSO verification below" if active else "Continuing AAVSO", interaction_required=active, attempt_id=request.attempt_id, cancellable=not upload_started, completed=tuple(completed))
                 if session.verification:
                     session.verification.close()
                 session.verification = VerificationGate(session.page, verification_changed)
 
+                completed.append("Opened the AAVSO session")
+                session_steps = len(completed)
+
                 async def attempt() -> SubmissionResponse:
+                    del completed[session_steps:]  # A pre-upload retry checks these steps again.
                     receipt = await find_matching_record(session.page, report, request.observer_code, lambda _percent, message: progress(8, message))
                     if receipt:
                         return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
                     if request.verify_only:
                         return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="No AAVSO record confirmed. Check again later; this upload has not been retried.")
+                    completed.append("Checked AAVSO for a duplicate report")
                     observing_setup = setup_for_job(work_root, request.job_id)
                     if observing_setup.get("instrument") == "liverpool":
                         from .liverpool_setup import validate_report as validate_liverpool_report
@@ -430,8 +437,9 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
                     profile = await browser_sessions.submission_profile(session, progress=profile_progress)
                     if profile["observerCode"] != request.observer_code:
                         raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "This AAVSO session belongs to a different observer code.")
+                    completed.append(f"Verified observer code {request.observer_code}")
                     progress(25, "Loading saved observing sites from AAVSO")
-                    setup = await ensure_observing_setup(session.page, observing_setup, progress)
+                    setup = await ensure_observing_setup(session.page, observing_setup, progress, completed.append)
                     request.site_id = setup["siteId"]
                     request.equipment_id = setup["equipmentId"]
                     request.equipment_name = setup["equipmentName"]
@@ -441,13 +449,15 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
                         if saved_login and saved_login.get("observer_code") != request.observer_code:
                             saved_login = None
                         result = await submit_form(session.page, request, report, images, form_progress,
-                                                   credentials=saved_login,
+                                                   credentials=saved_login, on_complete=completed.append,
                                                    on_authenticated=lambda: browser_sessions.persist(session, profile),
                                                    renew_login=lambda: browser_sessions.renew_exosite_login(session, saved_login, progress=form_progress))
                     except SubmissionError as exc:
                         if not upload_started:
                             raise
                         result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=exc.public_message)
+                    if result.status == SubmissionStatus.SUBMITTED:
+                        completed.append("AAVSO acknowledged the upload")
                     if result.status in {SubmissionStatus.SUBMITTED, SubmissionStatus.UNCERTAIN}:
                         receipt = await confirm_upload(session.page, report, request.observer_code, result.receipt_url, progress)
                         if receipt:

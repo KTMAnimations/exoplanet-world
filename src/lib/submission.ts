@@ -16,6 +16,7 @@ export type SubmissionServiceResult = {
 };
 
 export type SubmissionServiceProgress = {
+  completed?: string[];
   percent: number;
   message: string;
   active: boolean;
