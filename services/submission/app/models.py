@@ -63,6 +63,7 @@ class SubmissionResponse(BaseModel):
 
 class SubmissionProgress(BaseModel):
     completed: tuple[str, ...] = ()
+    upload_acknowledged: bool = False
     percent: int = Field(ge=0, le=100)
     message: str
     active: bool

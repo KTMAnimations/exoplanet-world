@@ -798,6 +798,54 @@ test('a saved pending receipt check can reopen before polling resumes without an
   assert.equal(calls.length, 0);
 });
 
+test('an acknowledged upload closes its dialog once and a receipt from the account wins over a late progress poll', async () => {
+  const job = { id: 'job', state: 'succeeded', sourceName: 'frames.zip', artifacts: [],
+    submission: { state: 'submitting', attemptId: 'attempt', message: 'Submitting' } };
+  const confirmed = { ...job, submission: { ...job.submission, state: 'submitted', receiptUrl: 'https://apps.aavso.org/exosite/g/19968' } };
+  const user = { id: 'owner', observerCode: 'REAL' };
+  const timers = new Map(), calls = [];
+  let acknowledged = false, attempt = 'attempt', release, accountJob = job;
+  const response = () => Response.json({ job, progress: { active: true, percent: 92, attempt_id: attempt,
+    upload_acknowledged: acknowledged, message: 'Checking AAVSO report' } });
+  const d = dashboard({ pathname: '/observations/job' }, async (url, options) => {
+    calls.push(options?.method ?? 'GET');
+    if (url === '/api/auth/session') return Response.json({ user });
+    if (url === '/api/jobs' || url === '/api/jobs?snapshot=1') return Response.json({ jobs: [accountJob] });
+    if (url.endsWith('/submit')) return new Promise(resolve => { release = () => resolve(response()); });
+    if (url === '/api/gallery?view=cards') return Response.json({ contributions: [] });
+    return Response.json({ job: accountJob });
+  }, { setInterval(callback, delay) { timers.set(delay, callback); return delay; }, clearInterval(delay) { timers.delete(delay); } });
+  const tick = async () => { d.render(); d.flushEffects(); await new Promise(setImmediate); };
+  const workbench = () => d.render().find(node => node.props?.value?.workbench).props.value.workbench.props;
+  await tick(); await tick();
+  await workbench().onSubmit(job);
+  release(); await tick();
+  assert.equal(d.states.submissionOpen, 'job', 'Sending the files still shows progress');
+  acknowledged = true;
+  attempt = 'previous-attempt';
+  const poll = () => timers.get(1200)();
+  const stale = poll(); release(); await stale;
+  assert.equal(d.states.submissionOpen, 'job', 'A stale acknowledgment cannot dismiss the current upload');
+  attempt = 'attempt';
+  const accepted = poll(); release(); await accepted;
+  assert.equal(d.states.submissionOpen, null);
+  assert.match(workbench().job.submission.message, /accepted the upload.*receipt/i);
+  assert.equal(workbench().job.submission.receiptUrl, undefined);
+  await workbench().onSubmit(job);
+  const checking = poll(); release(); await checking;
+  assert.equal(d.states.submissionOpen, 'job', 'An explicitly reopened receipt check stays visible');
+  const late = poll();
+  accountJob = confirmed;
+  d.states.jobs = [accountJob];
+  await tick();
+  assert.equal(d.states.submissionBusy, false);
+  assert.equal(d.states.submissionOpen, null);
+  release(); await late; await tick();
+  assert.equal(workbench().job.submission.receiptUrl, confirmed.submission.receiptUrl);
+  assert.equal(workbench().job.submission.state, 'submitted');
+  assert.ok(calls.every(method => method === 'GET'));
+});
+
 test('submission preparation can reopen before its POST returns and stays scoped to that observation', async () => {
   for (const checking of [false, true]) {
     const job = { id: 'job', state: 'succeeded', sourceName: 'frames.zip', artifacts: [{ kind: 'report', path: 'output/report.txt' }, { kind: 'plot', path: 'output/plot.png' }],

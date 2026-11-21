@@ -162,7 +162,7 @@ async def find_matching_record(page, report: Path, observer_code: str, progress=
             candidates.add(record)
             # The search links omit '/', but Exosite redirects to this canonical
             # URL. Request it directly so redirect rejection cannot hide a ZIP.
-            report_progress(progress, 92, f"Comparing AAVSO report {record} with your EXOTIC report · {len(candidates) - 1} checked")
+            report_progress(progress, 92, f"Checking AAVSO report {record} against your EXOTIC report")
             if await downloaded_match(page, record, expected, progress):
                 return f"https://apps.aavso.org/exosite/g/{record}"
         next_link = next((link["href"] for link in links if link["rel"] == "next" or link["text"].lower() in {"next", "next ›", "next »", "›", "»"}), None)

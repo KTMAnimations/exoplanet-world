@@ -57,6 +57,7 @@ import { ChangeEvent, DragEvent, createContext, useCallback, useContext, useEffe
 import { fitSnr } from "@/lib/fit-snr";
 import { matchesGallerySearch, observerAttribution, publicGraphs, type GalleryCard } from "@/lib/gallery";
 import { jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
+import type { SubmissionServiceProgress as SubmissionProgress } from "@/lib/submission";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { reductionFailure } from "@/lib/reduction-failure";
 import { BrandLogo } from "@/components/brand-logo";
@@ -96,7 +97,6 @@ type User = {
   observerCode: string | null;
   aavsoProfile: unknown;
 };
-type SubmissionProgress = { completed?: string[]; percent: number; message: string; active: boolean; interaction_required?: boolean; cancellable?: boolean; attempt_id?: string };
 
 const NASA_CHECKOUT_URL = "https://epw.ipac.caltech.edu/checkout/";
 const PUBLIC_ARCHIVE_PATH = "/observations/new/archive";
@@ -171,6 +171,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const [submissionCancelling, setSubmissionCancelling] = useState(false);
   const submissionCancellation = useRef(false);
   const submissionRun = useRef(0);
+  const acknowledgedAttempt = useRef<string | null>(null);
   const [reloadCheckJobId, setReloadCheckJobId] = useState<string | null>(null);
   const [submissionChecking, setSubmissionChecking] = useState(false);
   const [submissionProgress, setSubmissionProgress] = useState<SubmissionProgress | null>(null);
@@ -415,6 +416,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   // Poll every pending run so a queued import cannot block the other pills.
   const pollingJobIds = JSON.stringify(jobs.filter(job => ["queued", "running", "uploading"].includes(job.state)).map(job => job.id).sort());
   const pendingSubmissionId = reloadCheckJobId ?? (activeJob?.submission?.state === "submitting" ? activeJob.id : jobs.find(job => job.submission?.state === "submitting")?.id);
+  const confirmedSubmission = jobs.find(job => job.id === pendingSubmissionId && job.submission?.state === "submitted");
   const canCancelSubmission = submissionBusy && submissionProgress?.cancellable === true && Boolean(activeJob?.submission?.attemptId) && submissionProgress.attempt_id === activeJob?.submission?.attemptId;
 
   useEffect(() => {
@@ -458,23 +460,35 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       polling = true;
       const run = submissionRun.current;
       try {
-        const response = await fetch(`/api/jobs/${pendingSubmissionId}/submit`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
-        if (!response.ok) { if (run === submissionRun.current) showInterrupted(); return; }
-        const payload = (await response.json()) as { job?: JobRecord; progress?: SubmissionProgress; reconnect?: boolean; progressUnavailable?: boolean };
-        if (cancelled || run !== submissionRun.current || !payload.job) return;
+        // An account refresh can deliver the verified receipt before the progress poll.
+        let payload: { job?: JobRecord; progress?: SubmissionProgress; reconnect?: boolean; progressUnavailable?: boolean };
+        if (confirmedSubmission) payload = { job: confirmedSubmission };
+        else {
+          const response = await fetch(`/api/jobs/${pendingSubmissionId}/submit`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+          if (!response.ok) { if (run === submissionRun.current) showInterrupted(); return; }
+          payload = await response.json();
+        }
+        if (cancelled || run !== submissionRun.current || payload.job?.id !== pendingSubmissionId) return;
         const job = payload.job;
         if (payload.progressUnavailable && job.submission?.state === "submitting") showInterrupted();
         else setSubmissionError(current => current === interrupted ? "" : current);
         if (payload.progress) setSubmissionProgress(payload.progress);
         setSubmissionChecking(Boolean(job.submission?.checking));
         setSubmissionBusy(job.submission?.state === "submitting");
-        if (payload.progress?.interaction_required && job.submission?.state === "submitting") {
-          if (window.location.pathname !== observationPath(job.id)) router.replace(observationPath(job.id));
-          setSubmissionOpen(job.id);
-        }
-        if (job.submission?.state !== "submitting") {
+        if (job.submission?.state === "submitting") {
+          setReloadCheckJobId(job.id);
+          if (payload.progress?.interaction_required) {
+            if (window.location.pathname !== observationPath(job.id)) router.replace(observationPath(job.id));
+            setSubmissionOpen(job.id);
+          } else if (payload.progress?.upload_acknowledged && payload.progress.attempt_id
+            && payload.progress.attempt_id === job.submission.attemptId && acknowledgedAttempt.current !== job.submission.attemptId) {
+            acknowledgedAttempt.current = job.submission.attemptId;
+            setSubmissionOpen(current => current === job.id ? null : current);
+          }
+        } else {
           setReloadCheckJobId(current => current === job.id ? null : current);
-          setSubmissionOpen(null);
+          setSubmissionOpen(current => current === job.id ? null : current);
+          setSubmissionProgress(null);
           setToast(job.submission?.state === "failed" ? "" : job.submission?.message ?? "AAVSO check finished.");
           if (job.submission?.state === "submitted") void loadGallery();
           if (payload.reconnect) setConnectOpen(true);
@@ -489,7 +503,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     void poll();
     const interval = window.setInterval(poll, 1200);
     return () => { cancelled = true; window.clearInterval(interval); };
-  }, [pendingSubmissionId, loadGallery, router]);
+  }, [pendingSubmissionId, confirmedSubmission, loadGallery, router]);
 
   useEffect(() => {
     if (loading || !user?.observerCode || submissionBusy || pendingSubmissionId || recheckStarting.current) return;
@@ -803,6 +817,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 
   const openSubmission = async (job: JobRecord, connectedObserverCode?: string | null) => {
     if (job.submission?.state === "submitting" || submissionBusy && submissionJobId === job.id) {
+      if (job.submission?.state === "submitting") setReloadCheckJobId(job.id);
       setSubmissionOpen(job.id);
       return;
     }
@@ -966,13 +981,18 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       });
       const payload = await readApiPayload<{ job?: JobRecord; error?: string; reconnect?: boolean; reviewRequired?: boolean }>(response, "Could not check submission status");
       if (run !== submissionRun.current) return;
+      // A slow admission response can arrive after another read confirmed this attempt.
+      const saved = latestJobs.current.find(item => item.id === jobId)?.submission;
+      if (payload.job?.submission?.state === "submitting" && saved?.state === "submitted"
+        && saved.attemptId && saved.attemptId === payload.job.submission.attemptId) {
+        payload.job = { ...payload.job, submission: saved };
+      }
       if (payload.job) saveJob(payload.job);
       if (payload.reviewRequired) {
         setSubmissionOpen(null);
         setToast(payload.error ?? "Review the updated light curve before submitting.");
         return;
       }
-      if (response.status === 202 && payload.job?.submission?.state === "submitting") { background = true; return; }
       const updated = payload.job ?? (!response.ok ? await refreshSubmission() : null);
       if (run !== submissionRun.current) return;
       if (showSavedOutcome(updated)) {
@@ -1017,6 +1037,11 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const displayedJob = browserView ? browserJob ?? activeJob : activeJob;
+  const receiptAttempt = submissionProgress?.upload_acknowledged ? submissionProgress.attempt_id : null;
+  const workbenchJob = displayedJob?.submission?.state === "submitting" && receiptAttempt && receiptAttempt === displayedJob.submission.attemptId
+    ? { ...displayedJob, submission: { ...displayedJob.submission, message: "AAVSO accepted the upload. Confirming the receipt…" } }
+    : displayedJob;
   const pages: Record<View, React.ReactNode> = {
     observations: <ObservationsIndex loading={loading} user={user} jobs={visibleJobs} browserJobIds={browser.jobs.filter(job => !job.serverMode).map(job => job.id)} onNew={beginNew} onSignIn={openSignIn} />,
     workbench: routeJobId && (loading || (user && !activeJob))
@@ -1025,7 +1050,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             ? <><div><strong>Observation unavailable</strong><p>{observationError.message}</p><Link className="text-button" href="/observations">Back to observations</Link></div><button className="secondary-button" onClick={() => setObservationAttempt(attempt => attempt + 1)}>Try again</button></>
             : <strong><LoaderCircle className="spin" /> Loading observation</strong>}
         </section></div>
-      : <Workbench awaitingExecutionChoice={awaitingLocalChoice} inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} waitingForLock={browser.waitingForLock} onTakeControl={() => routeJobId ? browser.takeControl(routeJobId) : Promise.resolve()} awaitingChoice={awaitingLocalChoice} preparation={routeJobId ? browser.preparation[routeJobId] : undefined} onOpenLocal={() => void chooseExecution("browser")} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onClearSubmission={() => void clearUncertainSubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={openImportedObservation} user={user} job={browserView ? browserJob ?? activeJob : activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
+      : <Workbench awaitingExecutionChoice={awaitingLocalChoice} inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} waitingForLock={browser.waitingForLock} onTakeControl={() => routeJobId ? browser.takeControl(routeJobId) : Promise.resolve()} awaitingChoice={awaitingLocalChoice} preparation={routeJobId ? browser.preparation[routeJobId] : undefined} onOpenLocal={() => void chooseExecution("browser")} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onClearSubmission={() => void clearUncertainSubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={openImportedObservation} user={user} job={workbenchJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
     gallery: <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
     discover: <PrivateWorkspace key={user?.id ?? "signed-out"} title="Discover" userId={user?.id} onSignIn={openSignIn}><DiscoveryWorkspace userId={user?.id} accountLoading={loading && !user} onSignIn={openSignIn} /></PrivateWorkspace>,
     asteroids: <AsteroidsPage userId={user?.id} accountLoading={loading && !user} onSignIn={openSignIn} />,
@@ -1097,9 +1122,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         </Modal>
       )}
 
-      {activeJob && submissionOpen === activeJob.id && (
+      {activeJob && activeJob.submission?.state !== "submitted" && submissionOpen === activeJob.id && (
         <Modal onClose={closeSubmission}>
-          <h2>{submissionChecking ? "Check AAVSO for" : "Submit"} {activeJob.target ?? "observation"}</h2>
+          <h2>{receiptAttempt && receiptAttempt === activeJob.submission?.attemptId ? "Confirming AAVSO receipt for" : submissionChecking ? "Check AAVSO for" : "Submit"} {activeJob.target ?? "observation"}</h2>
           <p>Observer {user?.observerCode} · {activeJob.telescope}</p>
           {(submissionBusy || submissionPreparation === "connecting") && submissionProgress && (
             <div className="submission-progress">

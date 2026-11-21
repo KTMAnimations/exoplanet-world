@@ -532,9 +532,13 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
             current = self.main.submission_progress.get(self.req.job_id)
             self.assertTrue(current.active)
             self.assertLess(current.percent, 100)
+            self.assertFalse(self.main.status(self.req.job_id, None).upload_acknowledged)
             return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message='Form receipt found', receipt_url=receipt)
         async def find_record(_page, _report, _observer, progress):
             progress(92, 'Checking exact report')
+            status = self.main.status(self.req.job_id, None)
+            self.assertEqual(status.upload_acknowledged, bool(form_mock.await_count))
+            self.assertIsNone(status.result)
             return receipt if form_mock.await_count else None
         with (
             patch('app.main.submission_package', return_value=(report, [Path('plot.png')])),

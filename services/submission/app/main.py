@@ -72,6 +72,7 @@ PAGE_RETRY_SECONDS = 2
 # AAVSO can list a new record after its receipt page. Search again before
 # reporting an unconfirmed upload; the upload itself is never repeated.
 CONFIRM_DELAYS = (0, 20, 40, 60)
+UPLOAD_ACKNOWLEDGED = "AAVSO acknowledged the upload"
 RECORD = re.compile(r"https://apps\.aavso\.org/exosite/[gd]/([1-9]\d*)/?")
 
 
@@ -229,7 +230,10 @@ def status(job_id: UUID, _: Auth) -> SubmissionProgress:
     current = submission_progress.get(job_id)
     if not current:
         raise HTTPException(status_code=404, detail="Submission progress is not available")
-    return SubmissionProgress(completed=current.completed, percent=current.percent, message=current.message, active=current.active, interaction_required=current.interaction_required, cancellable=current.cancellable, attempt_id=current.attempt_id, result=current.result)
+    return SubmissionProgress(completed=current.completed, percent=current.percent, message=current.message, active=current.active,
+                              upload_acknowledged=UPLOAD_ACKNOWLEDGED in current.completed,
+                              interaction_required=current.interaction_required, cancellable=current.cancellable,
+                              attempt_id=current.attempt_id, result=current.result)
 
 
 class SubmissionCancel(BaseModel):
@@ -457,7 +461,8 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
                             raise
                         result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=exc.public_message)
                     if result.status == SubmissionStatus.SUBMITTED:
-                        completed.append("AAVSO acknowledged the upload")
+                        completed.append(UPLOAD_ACKNOWLEDGED)
+                        progress(92, "Confirming the AAVSO receipt")
                     if result.status in {SubmissionStatus.SUBMITTED, SubmissionStatus.UNCERTAIN}:
                         receipt = await confirm_upload(session.page, report, request.observer_code, result.receipt_url, progress)
                         if receipt:

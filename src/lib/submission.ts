@@ -17,6 +17,7 @@ export type SubmissionServiceResult = {
 
 export type SubmissionServiceProgress = {
   completed?: string[];
+  upload_acknowledged?: boolean;
   percent: number;
   message: string;
   active: boolean;
