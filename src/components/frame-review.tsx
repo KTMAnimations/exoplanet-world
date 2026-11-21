@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import { RotateCcw, TriangleAlert, X } from "lucide-react";
-import { frameReviewIndices, frameWarnings, type FrameReviewFilter, type ObservationFrame } from "@/lib/frame-review";
+import { frameReviewIndices, frameWarnings, skyBackgroundNote, type FrameReviewFilter, type ObservationFrame } from "@/lib/frame-review";
 
 export type { FrameReviewFilter } from "@/lib/frame-review";
 
@@ -22,12 +22,14 @@ const FrameRow = memo(function FrameRow({ frame, frameIndex, warnings, active, a
   frame: ObservationFrame; frameIndex: number; warnings: string[]; active: boolean; activeRow: RefObject<HTMLLIElement | null>;
   excluded: boolean; lastRetained: boolean; disabled: boolean; purpose: string; actions: RefObject<RowActions>;
 }) {
+  const skyNote = skyBackgroundNote(frame.screening);
   return <li ref={active ? activeRow : undefined} className={`frame-review-row${active ? " active" : ""}${warnings.length ? " flagged" : ""}${excluded ? " excluded" : ""}`}>
     <button className="frame-review-open" disabled={disabled} onClick={() => actions.current.onFrame(frameIndex)} aria-current={active ? "true" : undefined}
       aria-label={`Preview frame ${frameIndex + 1}: ${frame.name}`}>
       <span className="frame-review-row-head"><span>{String(frameIndex + 1).padStart(2, "0")}</span><strong title={frame.path}>{frame.name}</strong></span>
       <time className="frame-review-row-info">{frame.observed_at?.split("T").at(-1) ?? "Time unavailable"}</time>
-      {frame.screening?.background_adu !== undefined && <span className="frame-review-row-info">{frame.screening.pixel_basis === "uploaded" ? "Uploaded background" : "Sky"} {frame.screening.background_adu.toFixed(1)} · noise {frame.screening.background_noise_adu?.toFixed(1)} {frame.screening.unit || "image units"}{frame.screening.background_deviation !== null && frame.screening.background_deviation !== undefined ? ` · ${frame.screening.background_deviation.toFixed(1)} deviations` : " · sequence comparison unavailable"}</span>}
+      {frame.screening?.background_adu !== undefined && <span className="frame-review-row-info">{frame.screening.pixel_basis === "uploaded" ? "Uploaded background" : "Sky"} {frame.screening.background_adu.toFixed(1)} · noise {frame.screening.background_noise_adu?.toFixed(1)} {frame.screening.unit || "image units"}</span>}
+      {skyNote && <span className="frame-review-row-info">{skyNote}</span>}
       {!frame.error && !frame.calibration_error && frame.screening?.unavailable && <span className="frame-review-row-info">Background check unavailable: {frame.screening.unavailable}</span>}
       {warnings.map((warning) => <span className="frame-review-warning" key={warning}><TriangleAlert aria-hidden="true" />{warning}</span>)}
     </button>

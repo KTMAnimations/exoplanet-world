@@ -54,8 +54,8 @@ function preferredMicroObservatoryReference(frames: ObservationReview["frames"],
   const middle = (retained.length - 1) / 2;
   let best = 0;
   for (let i = 1; i < retained.length; i++) {
-    const flagged = Boolean(retained[i].screening?.sequence_warning);
-    const bestFlagged = Boolean(retained[best].screening?.sequence_warning);
+    const flagged = Boolean(retained[i].warning || retained[i].uploaded_warning || retained[i].calibration_error);
+    const bestFlagged = Boolean(retained[best].warning || retained[best].uploaded_warning || retained[best].calibration_error);
     if (flagged !== bestFlagged ? !flagged : Math.abs(i - middle) < Math.abs(best - middle)) best = i;
   }
   return retained[best].path;

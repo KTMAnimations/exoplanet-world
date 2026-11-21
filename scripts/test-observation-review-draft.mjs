@@ -533,15 +533,14 @@ test('changing reference requires an explicit action and clearing selections can
   harness.cleanup();
 });
 
-test('MicroObservatory star selection starts from a central unflagged frame', async () => {
+test('sky brightness alone does not interrupt review or disqualify the central MicroObservatory reference', async () => {
   const review = { ...selectionReview, frames: selectionReview.frames.map((frame, index) => ({ ...frame,
-    screening: { sequence_warning: index === 0 ? 'Unusual sky background' : null } })) };
+    screening: { sequence_warning: index === 1 ? 'Unusual sky background' : null } })) };
   const harness = selectionHarness(new Map(), { review, jobSourceName: 'MicroObservatory-WASP-50' });
   await harness.settle();
   harness.nodes().find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Continue to star selection')).props.onClick();
   await harness.settle();
-  harness.node('FrameReviewConfirmation').props.onContinue();
-  await harness.settle();
+  assert.equal(harness.nodes().some(node => node.type === 'FrameReviewConfirmation'), false);
   assert.equal(harness.draft().reference, 'b');
   assert.equal(harness.node('ReferenceAids').props.reference.reference_file, 'b');
   assert.equal(harness.node('ReferenceAids').props.autoStart, true);

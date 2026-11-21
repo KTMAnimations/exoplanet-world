@@ -57,11 +57,10 @@ it with the matching group's median. The robust spread is 1.4826 times the media
 absolute deviation (MAD), with a minimum of 1 ADU. As in TransitLab, medians use
 the sorted middle element, including the upper middle for even-sized groups.
 
-A background warning is raised when the absolute departure exceeds eight times
-that spread. This is deliberately less sensitive than TransitLab's three-deviation
-default, since ordinary background variation alone does not establish poor
-photometry. Pixel noise remains visible; there is no local detrending or relative
-floor. Source rules: [background estimate](https://github.com/ArtTrail/TransitLab/blob/25cbe7d/Services/FitsImageService.cs#L14-L58)
+When a frame differs from the group median by more than eight robust deviations,
+its card shows the difference in image units. Sky brightness alone does not flag
+a frame for exclusion or affect reference selection. A frame with a pixel defect
+still appears under **Flagged**. The comparison uses the whole group. See the [background estimate](https://github.com/ArtTrail/TransitLab/blob/25cbe7d/Services/FitsImageService.cs#L14-L58)
 and [original frame flags](https://github.com/ArtTrail/TransitLab/blob/25cbe7d/ViewModels/FrameAnalysisViewModel.cs#L503-L534).
 
 The site's compatibility safeguards remain: compare at least five frames of

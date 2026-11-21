@@ -11,11 +11,17 @@ export function canShowReductionImages(review: ObservationReview | null,
 }
 
 export function frameWarnings(frame: ObservationFrame, reference?: ObservationFrame, transit?: string): string[] {
-  const warnings = [frame.error ? `EXOTIC cannot use this frame: ${frame.error}` : null, frame.uploaded_warning, frame.warning, frame.screening?.sequence_warning, transit];
+  const warnings = [frame.error ? `EXOTIC cannot use this frame: ${frame.error}` : null, frame.uploaded_warning, frame.warning, transit];
   if (!frame.error && reference && !reference.error && (frame.width !== reference.width || frame.height !== reference.height)) {
     warnings.push(`Image dimensions differ from the reference frame (${reference.width} × ${reference.height} px).`);
   }
   return [...new Set(warnings.filter((warning): warning is string => !!warning))];
+}
+
+export function skyBackgroundNote(screening: ObservationFrame["screening"]): string | null {
+  const difference = screening?.background_difference_adu;
+  if (!screening?.sequence_warning || typeof difference !== "number" || !Number.isFinite(difference)) return null;
+  return `${Math.abs(difference).toFixed(1)} ${screening.unit || "image units"} ${difference > 0 ? "above" : "below"} the median of ${screening.background_group_count} matching frames`;
 }
 
 export type FrameReviewFilter = "selected" | "all" | "flagged" | "excluded";

@@ -2740,11 +2740,38 @@ test('prepared originals renew an expired adoption receipt with metadata and rej
       await h.workspace.register(h.job);
       const adoption=h.networkCalls.find(call=>call.url==='/api/browser/jobs');
       assert.equal(JSON.parse(adoption.init.body).adoptReceipt,'renewed-receipt');
+      assert.equal(h.job.preparedAt,undefined);
+      Object.assign(h.job,{registered:false,previousAttempt:h.job.attempt,attempt:'new-attempt'});
+      await h.workspace.register(h.job);
+      assert.equal(h.networkCalls.filter(call=>call.url.includes('/browser-source?')).length,1);
     }
     assert.equal(h.networkCalls[0].url,'/api/jobs/job/browser-source?disk=true&metadata=true');
     assert.equal(h.commands.length,0);
     h.workspace.dispose();
   }
+});
+
+test('saving a completed run from an older tab renews the receipt and uploads its existing result once', async () => {
+  const h = browserAdapter({networkOverride: async url => url.endsWith('?disk=true&metadata=true')
+    ? Response.json({cached:true}, {headers:{
+      'x-browser-source-receipt':'new-proof', 'x-browser-source-sha256':'a'.repeat(64), 'x-observation-size':'14',
+    }}) : undefined});
+  Object.assign(h.job, {registered:false, state:'succeeded', progress:100, previousAttempt:'review',
+    preparedAt:Date.now()-25*60*60_000, adoptReceipt:'old-proof'});
+  await h.workspace.syncResults(h.job);
+  await h.workspace.syncResults(h.job);
+  assert.equal(h.job.synced,true);
+  assert.equal(h.job.syncError,'');
+  const registrations = h.networkCalls.filter(call => call.url === '/api/browser/jobs');
+  assert.equal(registrations.length,1);
+  assert.equal(JSON.parse(registrations[0].init.body).previousAttempt,'review');
+  assert.equal(JSON.parse(registrations[0].init.body).adoptReceipt,'new-proof');
+  const uploads = h.networkCalls.filter(call => call.url === '/api/browser/jobs/job/results');
+  assert.equal(uploads.length,1);
+  assert.equal(uploads[0].init.headers['x-local-attempt'],h.job.attempt);
+  assert.equal(h.commands.filter(call => call.command === 'bundle').length,1);
+  assert.equal(h.commands.some(call => call.command === 'reduce' || call.command === 'inspect'),false);
+  h.workspace.dispose();
 });
 
 test('private prepared jobs stay out of the visible account workspace until Local is selected',async()=>{

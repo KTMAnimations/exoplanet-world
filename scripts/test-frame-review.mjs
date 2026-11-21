@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canShowReductionImages, frameReviewIndices, frameWarnings } from "../src/lib/frame-review.ts";
+import { canShowReductionImages, frameReviewIndices, frameWarnings, skyBackgroundNote } from "../src/lib/frame-review.ts";
 import { coordinateString, fetchFinderChart, finderChartApiUrl, finderChartPageUrl, normalizeFinderChart, planetCoordinatesUrl } from "../src/lib/finder-chart.ts";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -82,6 +82,19 @@ test("reduction image view is unavailable when a frame has no applicable calibra
 test("unreadable frames and pixel warnings are visible without opening a preview", () => {
   assert.deepEqual(frameWarnings(frame({error:"Invalid timestamp"})), ["EXOTIC cannot use this frame: Invalid timestamp"]);
   assert.deepEqual(frameWarnings(frame({warning:"No finite image pixels."})), ["No finite image pixels."]);
+});
+
+test("sky level alone is descriptive for bright and dark exposures while pixel defects still flag the same frame", () => {
+  for (const sign of [1, -1]) {
+    const screening = { sequence_warning:"Unusual sky background", background_group_count:49,
+      background_difference_adu:sign*137.9, background_deviation:sign*11.5 };
+    const normal = frame({path:"clear.fits", screening});
+    const defective = frame({path:"constant.fits", screening, warning:"All finite pixels have the same value."});
+    assert.equal(skyBackgroundNote(screening), `137.9 image units ${sign > 0 ? "above" : "below"} the median of 49 matching frames`);
+    assert.deepEqual(frameWarnings(normal), []);
+    assert.deepEqual(frameReviewIndices([normal, defective], normal, [], "flagged"), [1]);
+    assert.deepEqual(frameWarnings(defective), [defective.warning]);
+  }
 });
 
 test("dark subtraction cannot hide a defective upload's warning or duplicate it", () => {

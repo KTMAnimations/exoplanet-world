@@ -1523,6 +1523,8 @@ export class BrowserWorkspace {
           ...(job.adoptReceipt ? { adoptReceipt: job.adoptReceipt } : {}) }), "Could not sync this browser observation");
         if (result.completed && result.job) this.changed(job, { ...result.job, attempt: result.attempt!, accountResults: true, synced: true, syncError: "" });
         delete job.takeControl;
+        // Subsequent attempts on this registered observation use its recovery key.
+        delete job.preparedAt;
         this.changed(job, { registered: true, ...(job.state !== "succeeded" ? { syncError: "" } : {}) }); await this.save(job);
       } catch (error) {
         if (!job.synced && (job.state !== "succeeded" || !job.syncError)) this.changed(job, { syncError: detail(error) });

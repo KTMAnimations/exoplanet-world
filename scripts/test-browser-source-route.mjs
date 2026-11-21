@@ -5,10 +5,10 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as receipt from '../src/lib/browser-source.ts';
 const id='11111111-1111-4111-8111-111111111111',secret='browser-transfer-test-key-'.repeat(3);
-function route({owned=true,signedIn=true,state='ready',progress=3,execution=null,size=3,inputSize,type='application/zip'}={}) {
+function route({owned=true,signedIn=true,state='ready',progress=3,execution=null,submission=null,size=3,inputSize,type='application/zip'}={}) {
   const exports={},calls=[];
   const mocks={
-    '@/lib/db':{query:async(sql,values)=>{calls.push({sql,values});return {rows:owned?[{id,state,progress,execution,source_name:'LCO-night.zip',checksum_sha256:'a'.repeat(64),source_size:size}]:[]};}},
+    '@/lib/db':{query:async(sql,values)=>{calls.push({sql,values});return {rows:owned?[{id,state,progress,execution,submission,source_name:'LCO-night.zip',checksum_sha256:'a'.repeat(64),source_size:size}]:[]};}},
     '@/lib/session':{requireUser:async()=>{if(!signedIn)throw new Response('Sign in',{status:401});return {id:'owner'};}},
     '@/lib/browser-source':receipt,
     '@/lib/worker':{getWorkerBrowserSource:async(jobId,options)=>{calls.push({worker:jobId,options});return new Response('zip',{headers:{'Content-Length':String(size),'Content-Type':type,'X-Browser-Source-Sha256':'a'.repeat(64),...(inputSize?{'X-Browser-Source-Size':String(inputSize)}:{})}});}},
@@ -30,6 +30,32 @@ test('browser input downloads stream private bytes with an owner-bound receipt i
   const large = await route({size:300*1024**2}).get();
   assert.equal(large.status,200);
   assert.equal(receipt.verifyBrowserSourceReceipt(large.headers.get('x-browser-source-receipt'),'owner',id,secret).size,300*1024**2);
+});
+
+test('an already adopted browser run renews its receipt for result sync using only the account record', async () => {
+  const execution = {kind:'local', runtime:'browser', phase:'computing'};
+  const size = 11_385_771_840;
+  const metadata = '?disk=true&metadata=true';
+  const source = route({execution, size});
+  const response = await source.get(metadata);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {cached:true});
+  const proof = receipt.verifyBrowserSourceReceipt(response.headers.get('x-browser-source-receipt'), 'owner', id, secret);
+  assert.equal(proof.size, size);
+  assert.equal(proof.name, 'LCO-night.zip');
+  assert.equal(response.headers.get('x-browser-source-sha256'), proof.checksum);
+  assert.equal(proof.checksum, 'a'.repeat(64));
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  for (const query of ['', '?disk=true', metadata+'&prepare=true', metadata+'&frame=0&source='+proof.checksum]) {
+    assert.equal((await source.get(query)).status, 409);
+  }
+  assert.equal(source.calls.some(call => call.worker), false);
+  for (const [options,status] of [[{owned:false},404],[{signedIn:false},401],[{state:'deleting'},409],
+    [{submission:{state:'submitted'}},409],[{execution:{kind:'local',runtime:'native'}},409],[{size:0},409]]) {
+    const guarded = route({execution, size, ...options});
+    assert.equal((await guarded.get(metadata)).status, status);
+    assert.equal(guarded.calls.some(call => call.worker), false);
+  }
 });
 
 test('disk directory transfers bind receipts to the complete input sequence instead of metadata response length',async()=>{
