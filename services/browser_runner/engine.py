@@ -410,7 +410,11 @@ def suggestions(root, request):
         path, _ = calibrate_reference(root / "dataset", reference)
     data, _ = read_image(path, calibrated=parsed.calibrated)
     data, raw = identification_pixels(data, header), identification_pixels(original, header)
-    wcs, _ = reference_wcs(root, reference, parsed.calibrated, header, data.shape)
+    wcs, saved = reference_wcs(root, reference, parsed.calibrated, header, data.shape)
+    if request.get("wcs_digest"):
+        digest = saved["wcs_sha256"] if saved else hashlib.sha256(wcs.to_header().tostring().encode()).hexdigest()
+        if request["wcs_digest"] != digest:
+            raise ValueError("The plate solution changed. Check comparison stars on the current reference.")
     if wcs.has_celestial:
         result = recommend(data, raw, header, wcs, parsed.target, parsed.filter_name, parsed.method, event,
                            lambda message: emit(message=message))

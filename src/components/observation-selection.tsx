@@ -92,6 +92,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [index, setIndex] = useState(0);
   const [playbackPauseKey, setPlaybackPauseKey] = useState(0);
   const [playbackActive, setPlaybackActive] = useState(false);
+  const [playbackPreloaded, setPlaybackPreloaded] = useState(false);
   const automaticFrame = useRef<number | null>(null);
   const pendingPlaybackSave = useRef<(() => void) | null>(null);
   const [selectedReference, setSelectedReference] = useState<string | null>(null);
@@ -879,7 +880,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const progressSummary = progressPercent === null ? "" :
     `${activityLabel === "Comparison-star check" ? `${activity!.completed} of ${activity!.total} frames · ` : ""}${Math.floor(progressPercent)}%`;
   const playback = step === "frames" ? <FramePlayback frames={review.frames} frameIndices={navigationIndices} index={index} ready={Boolean(rawPreview)} disabled={disabled}
-    preloadable={effectiveFrameView === "calibrated" ? framePreparation?.frames ?? {} : undefined} pauseKey={playbackPauseKey} loadFrame={loadPlaybackFrame} onAdvance={advancePlayback} onFrame={moveToFrame} onPlayingChange={setPlaybackActive} /> : null;
+    preloadable={effectiveFrameView === "calibrated" ? framePreparation?.frames ?? {} : undefined} pauseKey={playbackPauseKey} loadFrame={loadPlaybackFrame} onAdvance={advancePlayback} onFrame={moveToFrame} onPlayingChange={setPlaybackActive} onPreloadSettled={setPlaybackPreloaded} /> : null;
 
   return <section className="observation-review">
     {activity && createPortal(<div className="star-preparation" role="status" aria-live="polite">
@@ -984,7 +985,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           </>}
         </div>}
         {aidReference && <div hidden={step !== "stars" || !isReference}><ReferenceAids key={`${job.id}:${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
-          autoStart={startReferenceWork} preparingDuringReview={step === "frames"} suggestDuringReview={step === "frames" && !frameChecksPending} pixelScale={settings.pixel_scale}
+          autoStart={startReferenceWork} preparingDuringReview={step === "frames"}
+          suggestDuringReview={step === "frames" && !frameChecksPending && !frameReviewError && !exclusionSaving && !exclusionError
+            && (execution !== "browser" || playbackPreloaded)} excludedFrames={excluded} pixelScale={settings.pixel_scale}
           preparedPreview={preparedReference && preparedReference.file === referencePath && preparedReference.frame_review_revision === review.revision ? preparedReference : null}
           onActivity={receiveReferenceActivity}
           visibleGuideCount={catalogGuides.length} disabled={disabled} onPreview={receivePreview} onSolution={receiveSolution}

@@ -1658,6 +1658,60 @@ test('Local review matches in an isolated worker, serves frame requests througho
   }
 });
 
+test('idle review uses installed assistance after the local match is exhausted and keeps the frame viewer available', async () => {
+  const url = '/api/jobs/job/selection/solve';
+  const context = { reference_file: 'a.fits', revision: 'rev', planet_name: 'WASP-12 b' };
+  const h = browserAdapter({ networkOverride: async (path, init) => path.includes('/solve?') && init.method === 'GET'
+    ? Response.json({ state: 'idle', configured: true, astap_configured: true }) : undefined });
+  const rpc = h.workspace.rpc.bind(h.workspace);
+  h.workspace.rpc = (cmd, job, body) => {
+    if (cmd === 'solve-copy') return Promise.resolve({ image: new Uint8Array(2880), header: 'header' });
+    if (cmd === 'solve') return Promise.resolve({ ...context, state: 'idle', configured: true });
+    return rpc(cmd, job, body);
+  };
+  await h.workspace.fetch(url + '?' + new URLSearchParams({ ...context, background: 'true' }));
+  const early = h.workspace.fetch(url, { method: 'POST', body: JSON.stringify({ ...context, background: true }) });
+  for (let i = 0; i < 30 && !h.workers.some(w => w.pending?.command === 'solve-copy-match'); i++) await new Promise(setImmediate);
+  h.workers.find(w => w.pending?.command === 'solve-copy-match').onmessage({ data: { id: 1, result: { state: 'idle' } } });
+  assert.ok((await early).ok);
+  assert.equal(h.networkCalls.filter(c => c.url.includes('/solve?') && c.init.method === 'POST').length, 0);
+  const pending = h.workspace.fetch(url, { method: 'POST', body: JSON.stringify({ ...context, background: true, review_idle: true }) });
+  await h.waitForSolve();
+  assert.equal(h.workspace.active, null);
+  assert.equal((await h.workspace.fetch('/api/jobs/job/frames/1?view=uploaded&resolution=preview')).status, 200);
+  assert.equal(h.commands.filter(c => c.command === 'solve-copy-match').length, 1);
+  assert.equal(h.commands.filter(c => c.command === 'solve-local').length, 0);
+  assert.equal(h.networkCalls.filter(c => c.url.includes('/solve?') && c.init.method === 'POST').length, 1);
+  h.releaseSolve();
+  assert.ok((await pending).ok);
+  h.workspace.dispose();
+});
+
+test('a previously completed installed solve returned on start is adopted with catalog guides before reuse', async () => {
+  const context = { reference_file: 'a.fits', revision: 'rev', planet_name: 'WASP-12 b' };
+  const cachedWcs = { ...context, state: 'succeeded', solver: 'astap', wcs_sha256: 'saved' };
+  const guides = [{ kind: 'catalog-target', pixel: [42, 24] }];
+  const h = browserAdapter({ networkOverride: async (path, init) => path.includes('/solve?')
+    ? Response.json(init.method === 'POST' ? cachedWcs : { state: 'idle', configured: true }) : undefined });
+  const rpc = h.workspace.rpc.bind(h.workspace);
+  let adopted = 0;
+  h.workspace.rpc = (command, job, body) => {
+    if (command !== 'solve-adopt') return rpc(command, job, body);
+    adopted++;
+    assert.equal(body.status_only, false);
+    assert.equal(body.solution.wcs_sha256, 'saved');
+    return Promise.resolve({ ...body.solution, markers: guides });
+  };
+  const url = '/api/jobs/job/selection/solve';
+  const start = await h.workspace.fetch(url, { method: 'POST', body: JSON.stringify({ ...context, solver: 'astap' }) });
+  assert.deepEqual((await start.json()).markers, guides);
+  const status = await h.workspace.fetch(url + '?' + new URLSearchParams(context));
+  assert.deepEqual((await status.json()).markers, guides);
+  assert.equal(h.workspace.assistedSolves.size, 0);
+  assert.equal(adopted, 1);
+  h.workspace.dispose();
+});
+
 test('header-only previews use an available installed solver without waiting for browser matching', async () => {
   for (const [solver,native,localMatches] of [['header',true,0],['header',false,1],['gaia-pattern',true,1]]) {
     const h=browserAdapter({networkOverride:async(url,init)=>url.includes('/solve?')&&init.method==='GET'

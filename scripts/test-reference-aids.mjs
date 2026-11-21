@@ -124,36 +124,32 @@ test('solved target uses only one in-frame marker for the current successful sol
 });
 
 test('requested suggestions auto-add passing stars once and leave failed stars for manual review', async () => {
-  const states = [], refs = [], effects = [], applied = [];
-  let stateIndex = 0, refIndex = 0;
-  const jsx = (type, props) => ({ type, props });
+  const applied = [];
+  let poll;
   const passed = { pixel: [40, 50], label: 'pass', source: 'Gaia', snr: 100, fwhm: 3, magnitude: null };
   const review = { pixel: [60, 70], label: 'review', reason: 'Repeated saturation' };
-  const result = { state: 'queued', reference_file: 'frame', frame_review_revision: 'rev', planet_name: 'K2-31 b',
-    target: [20, 30], filter_name: 'V', calibrated: false, method: 'hybrid', stars: [], rejected: [] };
-  const Component = moduleAt('../src/components/comparison-suggestions.tsx', {
-    react: {
-      useState: initial => { const i = stateIndex++; if (!(i in states)) states[i] = initial; return [states[i], value => { states[i] = value; }]; },
-      useRef: initial => { const i = refIndex++; return refs[i] ??= { current: initial }; },
-      useLayoutEffect: callback => callback(), useEffect: callback => effects.push(callback), useCallback: callback => callback,
-    },
-    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
-    '@/lib/api-response': { readApiResponse: response => response.json() }, '@/lib/reference-aids': { validateAidReference: () => {} },
-  }, { AbortSignal, fetch: async () => new Response(JSON.stringify(result)) }).ComparisonSuggestions;
-  const props = { jobId: 'job', reference: { reference_file: 'frame', frame_review_revision: 'rev' }, planetName: 'K2-31 b',
-    target: [20, 30], filterName: 'V', calibrated: false, ready: true, disabled: false, selectedComparisons: [],
+  let result = { ...solution('idle'), target: [20, 30], filter_name: 'V', method: 'hybrid', stars: [], rejected: [] };
+  const props = { ...suggestionProps, target: [20, 30], autoRequest: null, selectedComparisons: [],
     onApply: pixels => applied.push(Array.from(pixels, point => Array.from(point))) };
-  const render = () => { stateIndex = 0; refIndex = 0; effects.length = 0; return Component(props); };
-  const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
-  await nodes(render()).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Suggest comparison stars')).props.onClick();
-  render(); effects[0](); assert.deepEqual(applied, []);
-  states[1] = { ...result, state: 'succeeded', stars: [passed], rejected: [review] };
-  const tree = render(); effects[0](); assert.deepEqual(applied, [[[40, 50]]]);
-  // Removing an automatically accepted star must not cause it to be re-added on render.
-  render(); effects[0](); assert.equal(applied.length, 1);
+  const harness = hookHarness('../src/components/comparison-suggestions.tsx', props, async (_url, options) => {
+    if (options.method === 'POST') result = { ...result, state: 'queued' };
+    return Response.json(result);
+  }, {}, { setTimeout: callback => { poll = callback; return 1; }, clearTimeout() {} });
+  let tree = await harness.settle();
+  await nodes(tree).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Suggest comparison stars')).props.onClick();
+  await harness.settle();
+  assert.deepEqual(applied, []);
+  result = { ...result, state: 'succeeded', stars: [passed], rejected: [review] };
+  await poll();
+  tree = await harness.settle();
+  assert.deepEqual(applied, [[[40, 50]]]);
+  await harness.settle({ ...props, selectedComparisons: [passed.pixel] });
+  await harness.settle(props);
+  assert.equal(applied.length, 1, 'Manually removed stars stay removed');
   const manual = nodes(tree).find(node => node.type === 'button' && node.props.children === 'Add alternative');
   assert.ok(manual); assert.equal(manual.props.disabled, false);
   manual.props.onClick(); assert.deepEqual(applied[1], [[60, 70]]);
+  harness.cleanup();
 });
 
 test('solve messages distinguish missing, hidden and partial catalog guides and preview mismatches', () => {
@@ -420,6 +416,29 @@ test('star selection reuses a verified review solve and promotes an unsuccessful
     assert.ok(gets.some(url => !url.includes('background=true')));
     harness.cleanup();
   }
+});
+
+test('idle frame review hydrates the local catalog and warms the comparison check for the saved exclusions', async () => {
+  const posts = [];
+  const props = { ...aidProps, preparingDuringReview: true, suggestDuringReview: false, filterName: 'V', excludedFrames: [] };
+  const harness = hookHarness('../src/components/reference-aids.tsx', props, async (url, options) => {
+    if (options.method === 'POST') posts.push([url, JSON.parse(options.body)]);
+    const light = url.includes('background=true');
+    return Response.json({ ...solution('succeeded'), solver: 'gaia-pattern', wcs_sha256: 'wcs', chart_projection_version: 3,
+      catalog_state: light ? 'pending' : 'ready', reference_status_only: light, markers: light ? [] : [{ kind: 'catalog-target', pixel: [344, 36] }] });
+  }, { '@/lib/execution-context': { ExecutionContext: { value: 'browser' } } });
+  await harness.settle();
+  assert.equal(posts.length, 0);
+  const idle = { ...props, suggestDuringReview: true };
+  await harness.settle(idle);
+  await harness.settle({ ...idle });
+  assert.equal(posts.length, 1);
+  assert.ok(posts[0][0].endsWith('/suggestions'));
+  assert.equal(posts[0][1].wcs_digest, 'wcs');
+  assert.deepEqual(posts[0][1].target, [344, 36]);
+  await harness.settle({ ...idle, excludedFrames: ['other.fits'] });
+  assert.equal(posts.length, 2);
+  harness.cleanup();
 });
 
 test('manual browser plate solving forwards the entered image scale', async () => {
@@ -856,6 +875,30 @@ test('suggestions start once after the solved target is accepted and passing sta
   harness.cleanup();
 });
 
+test('opening Select stars joins or restores the warmed comparison check and applies passing stars once', async () => {
+  for (const initialState of ['solving', 'succeeded']) {
+    const applied = [], calls = [];
+    let state = initialState, poll;
+    const props = { ...suggestionProps, target: suggestionRequest.target, onApply: pixels => applied.push(pixels) };
+    const harness = hookHarness('../src/components/comparison-suggestions.tsx', props, async (url, options) => {
+      calls.push([url, options.method ?? 'GET']);
+      return Response.json({ ...solution(state), target: props.target, filter_name: 'V', method: 'hybrid',
+        stars: state === 'succeeded' ? [{ pixel: [200, 100], label: '70', source: 'AAVSO', magnitude: null }] : [] });
+    }, {}, { setTimeout: callback => { poll = callback; return 1; }, clearTimeout() {} });
+    await harness.settle();
+    if (state === 'solving') {
+      assert.equal(applied.length, 0);
+      state = 'succeeded';
+      await poll();
+    }
+    await harness.settle();
+    await harness.settle({ ...props, selectedComparisons: [[200, 100]] });
+    assert.ok(calls.length > 0 && calls.every(([url, method]) => method === 'GET' && url.includes('wcs_digest=wcs')));
+    assert.deepEqual(JSON.parse(JSON.stringify(applied)), [[[200, 100]]]);
+    harness.cleanup();
+  }
+});
+
 test('auto suggestions wait for filter/readiness and reject stale frame, planet, preview, WCS or target requests', async () => {
   for (const change of [
     { autoRequest: null }, { target: [1, 2] }, { planetName: 'K2-295 b' }, { calibrated: true }, { wcsDigest: 'other' },
@@ -864,10 +907,10 @@ test('auto suggestions wait for filter/readiness and reject stale frame, planet,
   ]) {
     let posts = 0;
     const props = { ...suggestionProps, target: [344, 36], onApply: () => {}, ...change };
-    const harness = hookHarness('../src/components/comparison-suggestions.tsx', props, async (_url, options) => {
+    const harness = hookHarness('../src/components/comparison-suggestions.tsx', props, async (url, options) => {
       if (options.method === 'POST') posts++;
       return new Response(JSON.stringify({ ...solution('idle'), ...props.reference, planet_name: props.planetName,
-        target: props.target, filter_name: props.filterName, calibrated: props.calibrated, method: 'hybrid', stars: [] }));
+        target: props.target, filter_name: options.body ? JSON.parse(options.body).filter_name : new URL(url, 'https://example.test').searchParams.get('filter_name'), calibrated: props.calibrated, method: 'hybrid', stars: [] }));
     });
     await harness.settle();
     assert.equal(posts, 0, JSON.stringify(change));
@@ -1393,7 +1436,7 @@ test('busy retries share one deadline and eventually require a decision', async 
   assert.equal(h.timers.length,0);cleanup();
 });
 
-test('frame review starts the comparison-star check once the reference is solved, on Server only', async () => {
+test('settled frame review prequeries comparisons once on Local and Server', async () => {
   const run = async (execution, extra = {}) => {
     const states = [], refs = [], requests = [];
     let cursor = 0, refCursor = 0, effects = [];
@@ -1443,7 +1486,11 @@ test('frame review starts the comparison-star check once the reference is solved
     target: [4, 5], filter_name: 'V', calibrated: false, method: 'hybrid' });
   assert.equal((await run('server', { suggestDuringReview: false })).length, 0);
   assert.equal((await run('server', { selectedComparisons: [[1, 2]] })).length, 0, 'Chosen comparisons are left alone');
-  assert.equal((await run('browser')).length, 0, 'Local keeps its single worker for viewing frames');
+  const local = await run('browser');
+  assert.equal(local.length, 1);
+  assert.deepEqual(local[0].body, { ...started[0].body, wcs_digest: 'w' });
+  assert.equal((await run('browser', { suggestDuringReview: false })).length, 0);
+  assert.equal((await run('browser', { selectedComparisons: [[1, 2]] })).length, 0);
 });
 
 test('a verified solution stays shown when the calibrated preview replaces the uploaded one', async () => {

@@ -51,18 +51,11 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
   };
   const toggle = (pixel: Pixel) => { if (isSelected(pixel)) onRemove?.(pixel); else onApply([pixel]); };
   const remaining = current?.stars.filter(star => !isSelected(star.pixel)) ?? [];
-  const active = starting || current?.state === "queued" || current?.state === "solving";
+  const running = current?.state === "queued" || current?.state === "solving" ? current : null;
+  const active = starting || !!running;
   const canSuggest = ready && target && filterName.trim();
   const prerequisite = !target ? "Select a target first." : !ready ? "Plate solve the displayed frame first." : !filterName.trim() ? "Set the observation filter first." : "";
   const targetX = target?.[0], targetY = target?.[1];
-
-  useEffect(() => {
-    if (starting || disabled || current?.state !== "succeeded" || pendingAcceptance.current !== identity) return;
-    pendingAcceptance.current = null;
-    const pixels = current.stars.filter(star => !selectedComparisons.some(point => Math.hypot(point[0] - star.pixel[0], point[1] - star.pixel[1]) < 6))
-      .slice(0, Math.max(0, 10 - selectedComparisons.length)).map(star => star.pixel);
-    if (pixels.length) onApply(pixels);
-  }, [current, identity, starting, disabled, selectedComparisons, onApply]);
 
   useEffect(() => {
     onMarkers?.(current?.state === "succeeded" ? current.stars.map((star, index) => ({ pixel: star.pixel, label: `S${index + 1}`, kind: "suggested-comparison" })) : []);
@@ -77,7 +70,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
       try {
         const search = new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision,
           planet_name: planetName, target_x: String(targetX), target_y: String(targetY), filter_name: filterName,
-          calibrated: String(calibrated), method });
+          calibrated: String(calibrated), method, ...(wcsDigest ? { wcs_digest: wcsDigest } : {}) });
         const response = await fetch(`/api/jobs/${jobId}/selection/suggestions?${search}`, { cache: "no-store", signal: abort.signal });
         const next = await readApiResponse<Suggestions>(response, "Could not check star suggestions");
         validateAidReference(next, { ...reference, planet_name: planetName });
@@ -93,7 +86,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     };
     void poll();
     return () => { abort.abort(); clearTimeout(timer); };
-  }, [fetch, jobId, reference, planetName, targetX, targetY, filterName, calibrated, method, ready, identity, starting]);
+  }, [fetch, jobId, reference, planetName, targetX, targetY, filterName, calibrated, method, wcsDigest, ready, identity, active]);
 
   const suggest = useCallback(async () => {
     if (!canSuggest) return;
@@ -102,20 +95,27 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     try {
       const response = await fetch(`/api/jobs/${jobId}/selection/suggestions`, { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName,
-          target, filter_name: filterName, calibrated, method }), signal: AbortSignal.timeout(30_000), keepalive: true });
+          target, filter_name: filterName, calibrated, method, ...(wcsDigest ? { wcs_digest: wcsDigest } : {}) }), signal: AbortSignal.timeout(30_000), keepalive: true });
       const next = await readApiResponse<Suggestions>(response, "Could not suggest comparison stars");
       validateAidReference(next, { ...reference, planet_name: planetName });
       if (currentIdentity.current === identity) { setResult(next); setResultIdentity(identity); }
     } catch (reason) {
       if (currentIdentity.current === identity) { pendingAcceptance.current = null; setError(apiErrorMessage(reason, "Could not suggest comparison stars")); }
     } finally { setStarting(false); }
-  }, [fetch, canSuggest, jobId, reference, planetName, target, filterName, calibrated, method, identity]);
+  }, [fetch, canSuggest, jobId, reference, planetName, target, filterName, calibrated, method, wcsDigest, identity]);
 
   useEffect(() => {
-    if (!autoRequest || consumedRequest.current === autoRequest || disabled || active || !canSuggest
+    if (!autoRequest || consumedRequest.current === autoRequest || disabled || starting || !canSuggest || (!current && !error)
       || autoRequest.reference_file !== reference.reference_file || autoRequest.frame_review_revision !== reference.frame_review_revision
       || autoRequest.planet_name !== planetName || autoRequest.calibrated !== calibrated || autoRequest.wcsDigest !== wcsDigest
       || autoRequest.target[0] !== targetX || autoRequest.target[1] !== targetY) return;
+    // Join work started on Exclude frames. The status request above reads the
+    // same reference, target, passband and WCS as the foreground check.
+    if (current && ["succeeded", "queued", "solving"].includes(current.state)) {
+      consumedRequest.current = autoRequest;
+      pendingAcceptance.current = identity;
+      return;
+    }
     // Wait for the parent to accept the solved target before requesting suggestions for it.
     let cancelled = false;
     void Promise.resolve().then(() => {
@@ -124,8 +124,15 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
       void suggest();
     });
     return () => { cancelled = true; };
-  }, [autoRequest, disabled, active, canSuggest, reference, planetName, calibrated, wcsDigest, targetX, targetY, suggest]);
-  const running = current?.state === "queued" || current?.state === "solving" ? current : null;
+  }, [autoRequest, disabled, starting, current, error, identity, canSuggest, reference, planetName, calibrated, wcsDigest, targetX, targetY, suggest]);
+  useEffect(() => {
+    if (starting || disabled || current?.state !== "succeeded" || pendingAcceptance.current !== identity) return;
+    pendingAcceptance.current = null;
+    const pixels = current.stars.filter(star => !selectedComparisons.some(point => Math.hypot(point[0] - star.pixel[0], point[1] - star.pixel[1]) < 6))
+      .slice(0, Math.max(0, 10 - selectedComparisons.length)).map(star => star.pixel);
+    if (pixels.length) onApply(pixels);
+  }, [current, identity, starting, disabled, selectedComparisons, onApply, autoRequest]);
+
   const completed = running?.completed_frames, total = running?.total_frames;
   const startedAt = running?.started_at === undefined ? undefined : running.started_at * 1000;
   const activityMessage = total && total > 0 && completed !== undefined ? "Checking comparison stars…"

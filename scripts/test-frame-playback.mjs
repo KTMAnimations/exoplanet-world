@@ -77,6 +77,21 @@ function playbackHarness(fetchFrame = async index => preview(index), changes = {
   return harness;
 }
 
+test('review reports idle only after retained previews settle, including a failed preview', async () => {
+  const settled = [];
+  let finish;
+  const harness = playbackHarness(i => i === 1 ? new Promise(resolve => { finish = resolve; })
+    : i === 2 ? Promise.reject(Error('Preview unavailable')) : Promise.resolve(preview(i)),
+  { onPreloadSettled: value => settled.push(value) });
+  await harness.settle();
+  assert.equal(settled.at(-1), false);
+  finish(preview(1));
+  await harness.settle();
+  assert.equal(settled.at(-1), true);
+  harness.cleanup();
+  assert.equal(settled.at(-1), false);
+});
+
 test('normal playback preloads while paused, holds each frame and stops at the last frame', async () => {
   const harness = playbackHarness(); await harness.settle();
   assert.equal(harness.node('select'), undefined);

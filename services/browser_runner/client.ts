@@ -1790,36 +1790,42 @@ export class BrowserWorkspace {
       if (method === "GET" && cached && (quickStatus || !cached.reference_status_only) && !["queued", "uploading", "solving"].includes(String(cached.state))) return cached;
       const matchScale = request.pixel_scale ?? job.pixelScale ?? null;
       if (method === "POST") {
+        const idleReview = request.background === true && request.review_idle === true && context.solver === "auto";
         if (request.background === true && context.solver === "auto") {
           const idle = cached ?? { ...context, frame_review_revision: context.revision, state: "idle", configured: true };
           const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
-          if (this.active || this.mounting || job.state !== "ready" || this.mounted !== job.id
-            || navigator.hardwareConcurrency < 2 || (memory !== undefined && memory < 4)) return idle;
+          if (this.active || this.mounting || job.state !== "ready" || this.mounted !== job.id) return idle;
           const generation = this.operation;
-          this.plateProgress(plate!, "Matching reference stars on this device…");
-          const input = await this.rpc<{ image: Uint8Array<ArrayBuffer>; header: string }>("solve-copy", job, context);
-          signal.throwIfAborted();
-          const solved = await this.matchInWorker(job.id, input, { ...context, pixel_scale: request.pixel_scale ?? job.pixelScale }, signal);
-          signal.throwIfAborted();
-          if (this.active || this.mounted !== job.id || this.operation !== generation) return idle;
-          if (solved.state !== "succeeded") {
+          if (navigator.hardwareConcurrency >= 2 && (memory === undefined || memory >= 4) && cached?.exhausted_match_scale !== matchScale) {
+            this.plateProgress(plate!, "Matching reference stars on this device…");
+            const input = await this.rpc<{ image: Uint8Array<ArrayBuffer>; header: string }>("solve-copy", job, context);
+            signal.throwIfAborted();
+            const solved = await this.matchInWorker(job.id, input, { ...context, pixel_scale: matchScale }, signal).catch(error => {
+              if (!idleReview || signal.aborted) throw error;
+              return { state: "failed" } as Json;
+            });
+            signal.throwIfAborted();
+            if (this.active || this.mounted !== job.id || this.operation !== generation) return idle;
+            if (solved.state === "succeeded") {
+              const result = await this.rpc<Json>("solve-adopt", job, { ...context, solution: solved, status_only: !idleReview });
+              signal.throwIfAborted();
+              withSolverAvailability(result, cached);
+              this.cache.set(key, result);
+              await this.checkpoint(job);
+              return result;
+            }
             if (solved.state === "idle") this.cache.set(key, { ...idle, exhausted_match_scale: matchScale });
-            return idle;
           }
-          const result = await this.rpc<Json>("solve-adopt", job, { ...context, solution: solved, status_only: true });
-          signal.throwIfAborted();
-          withSolverAvailability(result, cached);
-          this.cache.set(key, result);
-          await this.checkpoint(job);
-          return result;
+          if (this.active || this.mounted !== job.id || this.operation !== generation) return idle;
+          // While previews are loading, limit background work to the isolated local match.
+          if (!idleReview || !cached?.astap_configured && !cached?.local_astrometry_configured) return idle;
         }
-        await this.stopAnalysis(job.id, undefined, signal);
+        if (!idleReview) await this.stopAnalysis(job.id, undefined, signal);
         signal?.throwIfAborted();
         if (this.active) throw new Error("Wait for the current calculation to finish before plate solving.");
         if (job.state !== "ready") throw new Error("Plate solve the reference frame before starting EXOTIC.");
-        const generation = ++this.operation;
-        plate!.generation = generation;
-        this.active = job.id;
+        const generation = idleReview ? this.operation : ++this.operation;
+        if (!idleReview) { plate!.generation = generation; this.active = job.id; }
         try {
           await this.register(job);
           // Inspection may have just completed, before the periodic metadata sync.
@@ -1835,7 +1841,7 @@ export class BrowserWorkspace {
           // available installed solver over repeating a costly browser search.
           const nativeHeaderSolve = cached?.solver === "header" && (cached.astap_configured || cached.local_astrometry_configured);
           const alreadyMatched = cached?.exhausted_match_scale === matchScale && request.force !== true;
-          if (context.solver === "auto" && !nativeHeaderSolve && !alreadyMatched) {
+          if (!idleReview && context.solver === "auto" && !nativeHeaderSolve && !alreadyMatched) {
             try {
               plate!.status = { ...plate!.status, state: "solving" };
               const solved = await this.rpc<Json>("solve-local", job, { ...context, force: request.force === true,
@@ -1870,10 +1876,19 @@ export class BrowserWorkspace {
           }), "Could not start plate solving");
           signal?.throwIfAborted();
           if (generation !== this.operation) throw new Error("Plate solving stopped.");
+          if (result.state === "succeeded") {
+            // An installed solver can return an existing WCS directly from POST.
+            const adopted = await this.rpc<Json>("solve-adopt", job, { ...context, solution: result, status_only: false });
+            signal.throwIfAborted();
+            if (generation !== this.operation) throw new Error("Plate solving stopped.");
+            withSolverAvailability(adopted, result);
+            this.assistedSolves.delete(job.id);
+            this.cache.set(key, adopted); await this.checkpoint(job); return adopted;
+          }
           this.cache.set(key, result); return result;
         } catch (error) {
           this.assistedSolves.delete(job.id); throw error;
-        } finally { if (generation === this.operation) this.active = null; this.onChange(); }
+        } finally { if (!idleReview && generation === this.operation) this.active = null; this.onChange(); }
       }
       let remote: Json | undefined;
       const savedMatch = method === "GET" && cached?.reference_status_only && cached.state === "succeeded" && cached.solver !== "header";

@@ -8,13 +8,14 @@ import { allFramePreloadIndices } from "@/lib/frame-preview-cache";
 import { apiErrorMessage } from "@/lib/api-response";
 import styles from "./playback-speed.module.css";
 
-export function FramePlayback({ frames, frameIndices, index, ready, disabled, pauseKey, preloadable, loadFrame, onAdvance, onFrame, onPlayingChange }: {
+export function FramePlayback({ frames, frameIndices, index, ready, disabled, pauseKey, preloadable, loadFrame, onAdvance, onFrame, onPlayingChange, onPreloadSettled }: {
   frames: ObservationReview["frames"]; index: number; ready: boolean; disabled: boolean; pauseKey: number;
   frameIndices?: number[];
   preloadable?: Record<string, unknown>;
   loadFrame: (index: number) => Promise<FramePreview>;
   onAdvance: (index: number, preview: FramePreview | null) => void; onFrame: (index: number) => void;
   onPlayingChange?: (playing: boolean) => void;
+  onPreloadSettled?: (settled: boolean) => void;
 }) {
   const [session, setSession] = useState<number | null>(null);
   const [speed, setSpeed] = useState<"fast" | "normal">("normal");
@@ -36,6 +37,11 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
   const loadedCount = loadableIndices.filter(i => buffer.frames.has(i)).length;
   const failedCount = loadableIndices.filter(i => buffer.failed.has(i)).length;
   const allReady = loadedCount === loadableIndices.length;
+  const settled = ready && !disabled && (indices.length < 2 || loadedCount + failedCount === loadableIndices.length);
+  useEffect(() => {
+    onPreloadSettled?.(settled);
+    return () => onPreloadSettled?.(false);
+  }, [settled, onPreloadSettled]);
 
   useEffect(() => {
     onPlayingChange?.(playing);
