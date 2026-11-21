@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 180;
 
 type Context = { params: Promise<{ id: string }> };
-type SubmitBody = { consent?: unknown; check?: unknown };
+type SubmitBody = { consent?: unknown; check?: unknown; reportSha256?: unknown };
 
 function submissionArtifacts(artifacts: Artifact[]) {
   const report = artifacts.find((artifact) => artifact.kind === "report");
@@ -139,6 +139,10 @@ export async function POST(request: Request, context: Context) {
     if (!report || !images.length) {
       return NextResponse.json({ error: "EXOTIC did not produce a complete AAVSO package." }, { status: 409 });
     }
+    if (!checking && (report.sha256 ?? null) !== (body.reportSha256 ?? null)) {
+      return NextResponse.json({ job: serializeJob(job), reviewRequired: true,
+        error: "The report changed. Reload this observation and review the updated light curve before submitting." }, { status: 409 });
+    }
     // Submitted results may be archived after an earlier accepted submission.
     // The submitter needs ordinary files for its browser upload/receipt check.
     if (checking) await workerAction(jobId, "submission-files", "POST", { receipt_check: true });
@@ -166,16 +170,17 @@ export async function POST(request: Request, context: Context) {
     const claimed = await query<JobRow>(
       `UPDATE jobs SET submission = $3::jsonb, updated_at = now()
         WHERE id = $1 AND user_id = $2 AND state = 'succeeded'
+          AND EXISTS (SELECT 1 FROM jsonb_array_elements(artifacts) AS item WHERE item = $5::jsonb)
           AND (
             submission IS NULL
             OR submission->>'state' IN ('failed', 'removed')
             OR ($4::boolean AND submission->>'state' = 'uncertain')
           )
         RETURNING *`,
-      [jobId, user.id, JSON.stringify(pending), checking],
+      [jobId, user.id, JSON.stringify(pending), checking, JSON.stringify(report)],
     );
     if (!claimed.rows[0]) {
-      return NextResponse.json({ error: "A submission is already in progress." }, { status: 409 });
+      return NextResponse.json({ error: "The observation changed. Review its current status before submitting." }, { status: 409 });
     }
 
     claimStarted = true;

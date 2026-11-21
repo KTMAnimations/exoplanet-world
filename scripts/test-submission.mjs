@@ -194,10 +194,28 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
   };
   mocks["@/lib/aavso-submission-state"] = compile("../src/lib/aavso-submission-state.ts", { ...mocks, "server-only": {} });
   const exports = compile("../src/app/api/jobs/[id]/submit/route.ts", mocks);
-  return { calls, job, prepared, cancellations, cancel: attemptId => exports.PATCH(new Request("https://example.test/api/jobs/job/submit", { method: "PATCH", body: JSON.stringify({ attemptId }) }), { params: Promise.resolve({ id: "job" }) }), sent: () => sent, input: () => sentInput, progress: value => { progress = value; }, get: () => exports.GET(new Request("https://example.test"), { params: Promise.resolve({ id: "job" }) }), post: (consent, check = false) => exports.POST(new Request("https://example.test/api/jobs/job/submit", {
-    method: "POST", body: JSON.stringify({ consent, check }),
+  return { calls, job, prepared, cancellations, cancel: attemptId => exports.PATCH(new Request("https://example.test/api/jobs/job/submit", { method: "PATCH", body: JSON.stringify({ attemptId }) }), { params: Promise.resolve({ id: "job" }) }), sent: () => sent, input: () => sentInput, progress: value => { progress = value; }, get: () => exports.GET(new Request("https://example.test"), { params: Promise.resolve({ id: "job" }) }), post: (consent, check = false, reportSha256) => exports.POST(new Request("https://example.test/api/jobs/job/submit", {
+    method: "POST", body: JSON.stringify({ consent, check, reportSha256 }),
   }), { params: Promise.resolve({ id: "job" }) }) };
 }
+
+test("a stale result tab returns to the current report before starting an AAVSO upload", async () => {
+  const r = route();
+  const digest = "b".repeat(64);
+  r.job.artifacts[0].sha256 = digest;
+  for (const viewed of [undefined, "a".repeat(64)]) {
+    const response = await r.post(true, false, viewed);
+    assert.equal(response.status, 409);
+    assert.equal(response.body.reviewRequired, true);
+    assert.equal(response.body.job.artifacts[0].sha256, digest);
+    assert.equal(r.prepared.length, 0);
+    assert.equal(r.sent(), 0);
+  }
+  assert.equal((await r.post(true, false, digest)).status, 200);
+  assert.equal(r.sent(), 1);
+  const claim = r.calls.find(call => call.sql.includes("jsonb_array_elements(artifacts)"));
+  assert.equal(JSON.parse(claim.values[4]).sha256, digest);
+});
 
 test("submission requires consent and ownership before sending artifacts", async () => {
   for (const [options, consent, status] of [[{}, false, 400], [{ owned: false }, true, 404]]) {

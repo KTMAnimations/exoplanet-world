@@ -241,6 +241,7 @@ class Artifact(BaseModel):
     name: str
     kind: str
     size: int = Field(ge=0)
+    sha256: str | None = None
 
 
 class QualityMetrics(BaseModel):

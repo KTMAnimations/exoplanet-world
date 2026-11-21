@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import json
 import re
@@ -148,6 +149,7 @@ def _artifacts(job_path: Path) -> list[Artifact]:
             name=path.name,
             kind="other" if (_kind(path) == "plot" and path != main_plot) or (_kind(path) == "report" and path != main_report) else _kind(path),
             size=path.stat().st_size,
+            sha256=hashlib.sha256(path.read_bytes()).hexdigest() if path == main_report else None,
         )
         for path in paths
     ]

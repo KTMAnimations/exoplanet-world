@@ -6,6 +6,7 @@ export type Artifact = {
   name: string;
   kind: "plot" | "report" | "image" | "package" | "log" | "other";
   size: number;
+  sha256?: string | null;
 };
 
 export type QualityMetrics = {
