@@ -1,5 +1,6 @@
 import ast
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -9,15 +10,15 @@ from astropy.io import fits
 from astropy.wcs import WCS
 
 from app import exotic_wcs_grid
-from app.exotic_wcs_grid import banded_wcs_grid
+from app.exotic_wcs_grid import banded_wcs_grid, comparison_coordinates
 
 
 def pinned_namespace():
     source = Path(importlib.util.find_spec("exotic.exotic").origin)
-    function = next(node for node in ast.parse(source.read_text()).body
-                    if isinstance(node, ast.FunctionDef) and node.name == "get_ra_dec")
-    namespace = dict(np=np, WCS=WCS)
-    exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), "exec"), namespace)
+    functions = [node for node in ast.parse(source.read_text()).body
+                 if isinstance(node, ast.FunctionDef) and node.name in {"get_ra_dec", "save_comp_ra_dec"}]
+    namespace = dict(np=np, WCS=WCS, fits=fits)
+    exec(compile(ast.Module(body=functions, type_ignores=[]), str(source), "exec"), namespace)
     return namespace
 
 
@@ -36,6 +37,23 @@ def header(width, height, distorted=False):
 
 
 class BandedWcsGridTests(unittest.TestCase):
+    def test_comparison_report_keeps_pixels_and_omits_sky_position_for_failed_lt_solution(self):
+        namespace = pinned_namespace()
+        original = namespace["save_comp_ra_dec"]
+        grid = np.full((5, 5), 2.5)
+        with tempfile.TemporaryDirectory() as directory, comparison_coordinates(namespace):
+            file = Path(directory) / "reference.fits"
+            for telescope, status, expected in [("Liverpool Telescope", 3, None),
+                                                ("Liverpool Telescope", 0, "2.5"),
+                                                ("Other", 3, "2.5")]:
+                hdu = fits.PrimaryHDU(grid)
+                hdu.header.update(TELESCOP=telescope, WCS_ERR=status)
+                hdu.writeto(file, overwrite=True)
+                result = namespace["save_comp_ra_dec"](file, grid, grid, [1, 2])
+                self.assertEqual(result, dict(ra=expected, dec=expected, x="1", y="2"))
+            self.assertIsNone(namespace["save_comp_ra_dec"](None, None, None, [1, 2])["ra"])
+        self.assertIs(namespace["save_comp_ra_dec"], original)
+
     def test_banded_grid_equals_the_pinned_all_pixel_grid(self):
         for distorted in (False, True):
             namespace = pinned_namespace()

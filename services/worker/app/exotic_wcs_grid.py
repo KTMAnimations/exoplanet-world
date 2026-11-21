@@ -10,6 +10,11 @@ from functools import wraps
 
 import numpy as np
 
+try:
+    from .liverpool_metadata import nominal_liverpool_wcs
+except ImportError:  # The native runner can import this module from a standalone script.
+    from liverpool_metadata import nominal_liverpool_wcs
+
 BAND_PIXELS = 2**20
 
 
@@ -42,3 +47,23 @@ def banded_wcs_grid(namespace):
         yield
     finally:
         namespace["get_ra_dec"] = original
+
+
+@contextmanager
+def comparison_coordinates(namespace):
+    original = namespace.get("save_comp_ra_dec")
+    if not callable(original):
+        yield
+        return
+
+    @wraps(original)
+    def save_comp_ra_dec(wcs_file, ra_file, dec_file, comp_coords):
+        if wcs_file and nominal_liverpool_wcs(namespace["fits"].getheader(wcs_file)):
+            wcs_file = None  # EXOTIC reports just the reference pixel in this case.
+        return original(wcs_file, ra_file, dec_file, comp_coords)
+
+    namespace["save_comp_ra_dec"] = save_comp_ra_dec
+    try:
+        yield
+    finally:
+        namespace["save_comp_ra_dec"] = original

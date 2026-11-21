@@ -4,6 +4,7 @@ import warnings
 
 import numpy as np
 from astropy.wcs import FITSFixedWarning, WCS
+from .liverpool_metadata import nominal_liverpool_wcs
 
 
 CHART_PIXELS = 900
@@ -42,9 +43,7 @@ def image_chart_geometry(header_or_wcs, width, height):
         if isinstance(header_or_wcs, WCS):
             wcs = header_or_wcs.celestial
         else:
-            # LT writes a nominal pointing even when it could not fit the stars.
-            nominal = (str(header_or_wcs.get("TELESCOP", "")).strip().lower() == "liverpool telescope"
-                       and str(header_or_wcs.get("WCS_ERR", 0)).strip() != "0")
+            nominal = nominal_liverpool_wcs(header_or_wcs)
             if not header_or_wcs.get("CTYPE1") or not header_or_wcs.get("CTYPE2"):
                 return unavailable
             with warnings.catch_warnings():

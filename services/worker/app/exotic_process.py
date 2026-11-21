@@ -45,7 +45,7 @@ try:
     from .exotic_alignment import accelerated_alignment
     from .exotic_photometry import parallel_photometry
     from .exotic_startup import startup_progress, report as report_startup
-    from .exotic_wcs_grid import banded_wcs_grid
+    from .exotic_wcs_grid import banded_wcs_grid, comparison_coordinates
     from .exotic_fitting import guarded_entry, guarded_fitting
     from .exotic_diagnostics import optional_diagnostics
     from .exotic_sampling import reproducible_sampling
@@ -60,7 +60,7 @@ except ImportError:  # The production runner invokes this file as a child script
     from exotic_alignment import accelerated_alignment
     from exotic_photometry import parallel_photometry
     from exotic_startup import startup_progress, report as report_startup
-    from exotic_wcs_grid import banded_wcs_grid
+    from exotic_wcs_grid import banded_wcs_grid, comparison_coordinates
     from exotic_fitting import guarded_entry, guarded_fitting
     from exotic_diagnostics import optional_diagnostics
     from exotic_sampling import reproducible_sampling
@@ -417,7 +417,7 @@ def run_exotic():
     log.setLevel(logging.DEBUG)
     log.propagate = False
     try:
-        with startup_progress(globals_), banded_wcs_grid(globals_), accelerated_alignment(globals_), parallel_photometry(globals_, entry), guarded_fitting(globals_), cached_transit_models(), optional_diagnostics(globals_), quick_look(globals_, entry):
+        with startup_progress(globals_), banded_wcs_grid(globals_), comparison_coordinates(globals_), accelerated_alignment(globals_), parallel_photometry(globals_, entry), guarded_fitting(globals_), cached_transit_models(), optional_diagnostics(globals_), quick_look(globals_, entry):
             try:
                 entry()
             except _ReferenceStarAbort as stopped:

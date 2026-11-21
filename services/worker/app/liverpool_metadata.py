@@ -67,6 +67,12 @@ def is_rise(header):
     return is_liverpool(header) and str(header.get("INSTRUME", "")).strip().upper() == "RISE"
 
 
+def nominal_liverpool_wcs(header):
+    # LT retains telescope pointing cards when fitting the field stars failed.
+    return (str(header.get("TELESCOP", "")).strip().lower() == "liverpool telescope"
+            and str(header.get("WCS_ERR", 0)).strip() != "0")
+
+
 def exposure_error(camera, utc_date, seconds):
     if camera == "RISE" and seconds < .6:
         return "This RISE exposure is below the verified timing range."
