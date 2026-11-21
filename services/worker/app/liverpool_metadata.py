@@ -63,6 +63,10 @@ def is_liverpool(header):
     return str(header.get("TELESCOP", "")).strip().lower() == "liverpool telescope" and str(header.get("ORIGIN", "")).strip() == "Liverpool JMU"
 
 
+def is_rise(header):
+    return is_liverpool(header) and str(header.get("INSTRUME", "")).strip().upper() == "RISE"
+
+
 def exposure_error(camera, utc_date, seconds):
     if camera == "RISE" and seconds < .6:
         return "This RISE exposure is below the verified timing range."

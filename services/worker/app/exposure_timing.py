@@ -12,6 +12,8 @@ import re
 from astropy.time import Time, TimeDelta
 from dateutil.parser import parse
 
+from .liverpool_metadata import is_rise
+
 
 @dataclass(frozen=True)
 class ExposureTiming:
@@ -27,6 +29,10 @@ class ExposureTiming:
 def exposure_midpoint(header) -> ExposureTiming:
     keys = ("BJD_TDB", "BJD_TBD", "BJD", "DATE-AVG", "JD-AVG", "MJD-AVG",
             "UT-OBS", "DATE-BEG", "DATE-OBS", "JULIAN", "MJD-OBS")
+    if is_rise(header):
+        # Use a time at the telescope for AltAz. Time.scale conversion alone
+        # cannot remove the geometric light-travel delay from a BJD.
+        keys = ("DATE-AVG", "JD-AVG", "MJD-AVG", "DATE-OBS", "DATE-BEG")
     key = next((key for key in keys if header.get(key) not in (None, "")), None)
     if key is None:
         raise ValueError("A science frame is missing an observation timestamp.")
@@ -96,6 +102,13 @@ def exposure_midpoint(header) -> ExposureTiming:
 
 def midpoint_header(header, timing: ExposureTiming):
     result = header.copy()
+    if is_rise(header):
+        # RISE multi-exposure runs can repeat the same telescope state through
+        # a sequence, including when several runs with different values are
+        # combined. Use EXOTIC's target/site/UTC calculation for every frame.
+        for key in ("AIRMASS", "TELALT"):
+            result.remove(key, ignore_missing=True, remove_all=True)
+        result.add_history("RISE airmass from target coordinates, observatory and UTC exposure midpoint")
     barycentric = timing.source_key in {"BJD_TDB", "BJD_TBD", "BJD"}
     for key in ("BJD_TDB", "BJD_TBD", "BJD", "JULIAN", "MJD-OBS", "DATE-AVG", "JD-AVG", "MJD-AVG", "TIME-OBS"):
         result.remove(key, ignore_missing=True, remove_all=True)

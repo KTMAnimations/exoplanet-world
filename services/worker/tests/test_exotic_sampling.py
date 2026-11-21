@@ -61,8 +61,13 @@ class SamplingTests(unittest.TestCase):
                     actual = elca.lc_fitter(*copy.deepcopy(arguments), mode='ns', verbose=False)
                 provenance = json.loads((Path(directory)/'sampling-protocol.json').read_text())
             self.assertEqual(actual.ns_type, 'ultranest')
-            self.assertEqual(actual.parameters, expected.parameters)
-            self.assertEqual(actual.errors, expected.errors)
+            for key in expected.parameters.keys() - {"a1"}:
+                self.assertEqual(actual.parameters[key], expected.parameters[key])
+            for key in expected.errors.keys() - {"a1"}:
+                self.assertEqual(actual.errors[key], expected.errors[key])
+            self.assertAlmostEqual(np.median(actual.detrended / actual.transit), 1., places=12)
+            self.assertAlmostEqual(actual.chi2, -2*actual.results["maximum_likelihood"]["logl"], places=8)
+            self.assertGreater(actual.errors["a1"], 0)
             self.assertEqual(actual.quantiles, expected.quantiles)
             np.testing.assert_array_equal(actual.results['weighted_samples']['points'],
                                           expected.results['weighted_samples']['points'])
@@ -127,6 +132,12 @@ class SamplingTests(unittest.TestCase):
         with patch.object(elca.lc_fitter, 'fit_nested', fallback):
             with reproducible_sampling(), self.assertRaisesRegex(SamplingSetupError, 'different scientific sampler'):
                 elca.lc_fitter(*fixture(), mode='ns')
+
+    def test_free_extinction_slope_requires_distinct_airmasses(self):
+        fit = elca.lc_fitter(*fixture(), mode="none")
+        fit.bounds["a2"] = [-3., 3.]
+        with reproducible_sampling(), self.assertRaisesRegex(SamplingSetupError, "per-exposure airmasses"):
+            fit.fit_nested()
 
     def test_input_digest_includes_measurements_priors_and_parameter_order(self):
         fit = elca.lc_fitter(*fixture(), mode='none')

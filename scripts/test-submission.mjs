@@ -242,6 +242,15 @@ test("LCO submissions refresh original hardware metadata and use the same submis
   assert.equal(r.input().telescope, "LCO OGG 2m0a");
   assert.equal(r.sent(), 1);
 });
+test("an incompatible saved baseline is explained before an upload attempt starts", async () => {
+  const reason = "Every measurement is on the same side of the exported model. Reduce the original frames again before submitting.";
+  const r = route({ preparationError: new Response(reason, { status: 422 }) });
+  const response = await r.post(true);
+  assert.equal(response.status, 422);
+  assert.equal(response.body.error, reason);
+  assert.equal(r.sent(), 0);
+  assert.equal(r.calls.some(call => call.sql.includes("INSERT INTO submission_attempts")), false);
+});
 test("LCO hardware failure never starts an upload, and receipt checks need no original frames", async () => {
   const r = route({ lco: true, preparationError: Error("Original unavailable") });
   assert.equal((await r.post(true)).status, 502);
@@ -249,7 +258,7 @@ test("LCO hardware failure never starts an upload, and receipt checks need no or
   assert.equal(r.calls.some(call => call.sql.includes("INSERT INTO submission_attempts")), false);
   const check = route({ lco: true, submission: { state: "uncertain" } });
   assert.equal((await check.post(false, true)).status, 200);
-  assert.deepEqual(check.prepared, [["job", "submission-files", "POST"]]);
+  assert.deepEqual(structuredClone(check.prepared), [["job", "submission-files", "POST", { receipt_check: true }]]);
   for (const opts of [{ owned: false }, { submission: { state: "submitted" } }]) {
     const blocked = route({ lco: true, ...opts });
     await blocked.post(true);

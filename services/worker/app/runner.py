@@ -260,7 +260,7 @@ def quality_from_output(output: Path) -> QualityMetrics:
     )
 
 
-def _validate_exotic_output(output: Path) -> None:
+def _validate_exotic_output(output: Path, *, for_submission: bool = False) -> None:
     from .result_storage import restore_results
     restore_results(output.parent)
     report = _native_output(output, "AAVSO_*.txt")
@@ -288,6 +288,24 @@ def _validate_exotic_output(output: Path) -> None:
                 or headers.get("MEASUREMENT_TYPE") != "Rnflux" or len(rows) < 2
                 or any(second[0] <= first[0] for first, second in zip(rows, rows[1:]))):
             raise ValueError("The report lacks complete, ordered BJD_TDB measurements.")
+        protocol_path = output.parent / "sampling-protocol.json"
+        protocol = json.loads(protocol_path.read_text()) if protocol_path.is_file() else {}
+        if not isinstance(protocol, dict):
+            raise ValueError("The saved fitting protocol is invalid.")
+        profiled = protocol.get("version") == 3
+        if for_submission and not profiled and len(rows) >= 3:
+            from .airmass_headers import MINIMUM_SPAN_DAYS
+            from .liverpool_metadata import is_rise
+            setup_path = output.parent / "observing-setup.json"
+            if (rows[-1][0] - rows[0][0] >= MINIMUM_SPAN_DAYS
+                    and all(row[3] == rows[0][3] for row in rows)
+                    and setup_path.is_file()
+                    and is_rise(json.loads(setup_path.read_text()).get("liverpool", {}))):
+                raise ValueError("The RISE report repeats one airmass throughout the sequence. Reduce the original frames again before submitting.")
+        if profiled or for_submission:
+            from .exotic_baseline import validate_export
+            curve = _native_output(output, "FinalLightCurve_*.csv", prefer_temp=True)
+            validate_export(curve, rows, profiled=profiled)
     except (OSError, ValueError, UnicodeError, SyntaxError) as error:
         raise ExoticRunError(f"EXOTIC produced incomplete output: {error} The original observation is retained for retry.") from error
 

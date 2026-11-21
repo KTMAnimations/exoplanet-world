@@ -69,4 +69,4 @@ def frozen_airmass_note(keys):
     if not keys:
         return ""
     return (f" The FITS {' and '.join(keys)} header held one value for the whole sequence, so it was omitted and"
-            " EXOTIC calculated airmass from the target position, site and time.")
+            " EXOTIC calculated airmass using the remaining altitude metadata or the target position, site and time.")

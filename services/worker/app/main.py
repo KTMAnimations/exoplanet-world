@@ -1391,11 +1391,11 @@ def refresh_package(job_id: UUID, _: Auth) -> dict:
 
 
 @app.post("/jobs/{job_id}/submission-files")
-def prepare_submission_files(job_id: UUID, _: Auth) -> dict:
-    return prepare_result_files(job_id, create_zip=False)
+def prepare_submission_files(job_id: UUID, _: Auth, receipt_check: Annotated[bool, Body(embed=True)] = False) -> dict:
+    return prepare_result_files(job_id, create_zip=False, for_submission=not receipt_check)
 
 
-def prepare_result_files(job_id: UUID, *, create_zip: bool) -> dict:
+def prepare_result_files(job_id: UUID, *, create_zip: bool, for_submission: bool = False) -> dict:
     job = str(job_id)
     with job_lock:
         status = store.get(job)
@@ -1406,7 +1406,7 @@ def prepare_result_files(job_id: UUID, *, create_zip: bool) -> dict:
         root = _safe_child(store.path.parent.resolve(), job)
         from .runner import _create_submission_package, _validate_exotic_output, _artifacts
         try:
-            _validate_exotic_output(root / "output")  # Also restores archived results.
+            _validate_exotic_output(root / "output", for_submission=for_submission)  # Also restores archived results.
             if not create_zip:
                 return {"ready": True}
             _create_submission_package(root / "output")

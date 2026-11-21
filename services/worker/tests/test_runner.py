@@ -287,6 +287,21 @@ class ValidateExoticOutputTests(unittest.TestCase):
             Image.new("RGB", (2, 2)).save(output / "FinalLightCurve_test.png")
             _validate_exotic_output(output)
 
+    def test_legacy_rise_submission_requires_per_exposure_airmass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "output"
+            output.mkdir()
+            (root / "observing-setup.json").write_text(json.dumps({"liverpool": {
+                "ORIGIN": "Liverpool JMU", "TELESCOP": "Liverpool Telescope", "INSTRUME": "RISE"}}))
+            (output / "AAVSO_test.txt").write_text(
+                "#TYPE=EXOPLANET\n#DATE_TYPE=BJD_TDB\n#MEASUREMENT_TYPE=Rnflux\n"
+                "2455524.4,1.,.005,1.0069,1.027\n2455524.5,.98,.005,1.0069,1.027\n2455524.6,1.,.005,1.0069,1.027\n")
+            Image.new("RGB", (2, 2)).save(output / "FinalLightCurve_test.png")
+            _validate_exotic_output(output)
+            with self.assertRaisesRegex(ExoticRunError, "RISE report repeats one airmass"):
+                _validate_exotic_output(output, for_submission=True)
+
     def test_truncated_plots_and_invalid_measurements_are_not_reported_as_success(self):
         with tempfile.TemporaryDirectory() as directory:
             output=Path(directory)

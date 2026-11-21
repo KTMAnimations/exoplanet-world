@@ -11,6 +11,11 @@ import sys
 
 import numpy as np
 
+try:
+    from .exotic_baseline import likelihood_baseline
+except ImportError:
+    from exotic_baseline import likelihood_baseline
+
 
 EXOTIC_VERSION = "4.3.1"
 SAMPLER_VERSION = "3.6.5"
@@ -89,7 +94,8 @@ def reproducible_sampling(root=None, *, portable=False):
     elca = require_sampler(portable=portable)
     original = elca.lc_fitter.fit_nested
     records = []
-    provenance = {"version": 2, "exotic": EXOTIC_VERSION,
+    provenance = {"version": 3, "exotic": EXOTIC_VERSION,
+                  "baseline": "EXOTIC likelihood median with joint posterior standard deviation",
                   "sampler": f"UltraNest {SAMPLER_VERSION}", "seed": "EXOTIC",
                   "max_ncalls": MAX_NCALLS, "fits": records,
                   "libraries": {name: package_version(name) for name in
@@ -104,6 +110,8 @@ def reproducible_sampling(root=None, *, portable=False):
     def fit_nested(fit):
         if fit.max_ncalls != MAX_NCALLS:
             raise SamplingSetupError("The EXOTIC sampling budget differs from the shared scientific protocol.")
+        if "a2" in fit.bounds and np.ptp(fit.airmass) == 0:
+            raise SamplingSetupError("All retained measurements have the same airmass. The extinction coefficient needs per-exposure airmasses.")
         record = {"input_sha256": fit_input_digest(fit), "random_state_sha256": random_state_digest(),
                   "parameters": list(fit.bounds), "state": "running"}
         records.append(record)
@@ -116,11 +124,17 @@ def reproducible_sampling(root=None, *, portable=False):
                     from exotic_portable import fit_in_portable_runtime
                 result = fit_in_portable_runtime(fit)
             else:
-                result = original(fit)
+                with likelihood_baseline(elca, fit):
+                    result = original(fit)
                 fit._fitting_runtime = {"runtime": "Pyodide 0.26.4" if sys.platform == "emscripten" else "Native",
                                         "libraries": provenance["libraries"]}
             if fit.ns_type != "ultranest":
                 raise SamplingSetupError("EXOTIC attempted to use a different scientific sampler.")
+            # This tests the actual model that will be written to the plot and
+            # report, including the baseline, against the sampler's best point.
+            loglike = fit.results["maximum_likelihood"]["logl"]
+            if not np.isclose(fit.chi2, -2 * loglike, rtol=1e-9, atol=1e-9):
+                raise SamplingSetupError("The final light curve disagrees with EXOTIC's fitted likelihood.")
             provenance["fitting_runtime"] = fit._fitting_runtime
             record["state"] = "succeeded"
             return result

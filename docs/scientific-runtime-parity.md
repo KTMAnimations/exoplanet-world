@@ -51,6 +51,20 @@ with their original provenance and are not rewritten.
   `default_rng()`, as in upstream EXOTIC; for normal fields its final refinement
   over every matched star usually makes the transform independent of trial order.
   `science_protocol.seeded_registration` seeds it only for run comparisons.
+- Liverpool RISE exposures use the target coordinates, validated LT site and
+  topocentric exposure midpoints for EXOTIC's geometric airmass calculation.
+  RISE runs can copy the telescope state into every header. A combination of
+  such runs can contain several distinct values while each individual run is
+  still stale. The original archive files retain their telescope metadata.
+- For a one-dimensional airmass fit, both hosts export EXOTIC's profiled
+  normalization at UltraNest's maximum-likelihood point. For measured flux
+  `F`, transit model `T`, airmass `X` and fitted slope `a2`, this is
+  `a1 = median(F / (T * exp(a2 * X)))`. The reported standard deviation
+  of this derived parameter uses that same expression at each weighted joint
+  posterior point. The sampler, its priors and the original likelihood are
+  unchanged. Sampling protocol 3 verifies the reconstructed chi-square against
+  UltraNest's saved log likelihood. Completed products are checked against
+  the full-precision curve and the AAVSO text rounding before submission.
 - Both hosts carry astropy-iers-data 0.2026.10.5.1.0.7. Automatic replacement of
   these Earth-orientation tables is disabled inside the shared engine. Updating
   reference tables is an explicit scientific-runtime release. Barycorrpy's

@@ -170,13 +170,16 @@ python.FS.filesystems.WORKERFS.reader={readAsArrayBuffer(){throw new DOMExceptio
                 # in production. The production worker exposes JSON commands only.
                 return self.reply(b"""importScripts('/browser/worker.js');
 const original=globalThis.onmessage;
-globalThis.onmessage=event=>{if(event.data.command==='source-read-failure'){
+globalThis.onmessage=async event=>{if(event.data.command==='source-read-failure'){
 const fs=python.FS.filesystems.WORKERFS;
 if(event.data.enabled){globalThis.originalTestReader=fs.reader;fs.reader={readAsArrayBuffer(){throw new DOMException('The requested file could not be found.','NotFoundError');}};}
 else fs.reader=globalThis.originalTestReader;
 globalThis.postMessage({id:event.data.id,result:true});}
 else if(event.data.command==='evaluate'){
-try{globalThis.postMessage({id:event.data.id,result:python.runPython(event.data.code)});}
+try{
+if(event.data.fit){await python.loadPackage(['bokeh'],{checkIntegrity:true});
+python.runPython("from browser_support import install_reduction_adapters, install_phoenix_transport; install_reduction_adapters(); install_phoenix_transport()");}
+globalThis.postMessage({id:event.data.id,result:python.runPython(event.data.code)});}
 catch(error){globalThis.postMessage({id:event.data.id,error:String(error)});}}
 else original(event);};""", content_type="text/javascript")
             if url.path == "/api/auth/session":
@@ -301,6 +304,8 @@ def sample():
     return result
 fit = sample()
 assert fit.ns_type=='ultranest'
+np.testing.assert_allclose(np.median(fit.detrended/fit.transit), 1., rtol=0, atol=1e-12)
+np.testing.assert_allclose(fit.chi2, -2*fit.results['maximum_likelihood']['logl'], rtol=1e-9, atol=1e-9)
 assert abs(fit.parameters['rprs']-.1)<.002, fit.parameters
 assert abs(fit.parameters['tmid']-2460641.5)<.0005, fit.parameters
 assert np.isfinite(list(fit.errors.values())).all()
@@ -405,7 +410,7 @@ async def tests(directory, handler, origin, expected):
             assert alignment['exact'] and alignment['fallback_calls'] == 4
             print("Large-image browser alignment: PASS", alignment, flush=True)
             science = SCIENCE.replace("JOB", JOB).replace("EXPECTED_APERTURE", repr(expected)).replace("NATIVE_REFERENCE", repr(reference))
-            result = json.loads(await page.evaluate("code=>window.scienceRPC('evaluate',{code})", science))
+            result = json.loads(await page.evaluate("code=>window.scienceRPC('evaluate',{code,fit:true})", science))
             print("WASM aperture/native parity, CCDProc calibration, UltraNest native/browser fit parity, repeatability and PNG: PASS", result, flush=True)
             reference_full = sampler_reference(extended=True)
             science_full = SCIENCE.replace("JOB", JOB).replace("EXPECTED_APERTURE", repr(expected)).replace("NATIVE_REFERENCE", repr(reference_full))

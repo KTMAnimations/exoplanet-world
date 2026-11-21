@@ -141,7 +141,8 @@ export async function POST(request: Request, context: Context) {
     }
     // Submitted results may be archived after an earlier accepted submission.
     // The submitter needs ordinary files for its browser upload/receipt check.
-    await workerAction(jobId, "submission-files", "POST");
+    if (checking) await workerAction(jobId, "submission-files", "POST", { receipt_check: true });
+    else await workerAction(jobId, "submission-files", "POST");
     const lco = job.source_name?.startsWith("LCO-") || /^LCO\s/i.test(job.telescope ?? "");
     if (lco && !checking && job.execution?.kind !== "local") {
       try {
@@ -230,7 +231,7 @@ export async function POST(request: Request, context: Context) {
       { status: responseStatus(result), headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
-    if (error instanceof Response) return error;
+    if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
     if (jobId && userId && claimStarted) {
       const attemptedAt = new Date().toISOString();
       const uncertain = {

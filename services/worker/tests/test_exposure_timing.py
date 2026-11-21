@@ -56,6 +56,21 @@ class ExposureTimingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             exposure_midpoint(self.header(TIMEPIXR=2))
 
+    def test_rise_uses_topocentric_midpoint_even_with_bjd_and_stale_telescope_state(self):
+        header = self.header(**{"DATE-OBS": "2010-11-23T21:25:20.468", "EXPTIME": 15.,
+                                "ORIGIN": "Liverpool JMU", "TELESCOP": "Liverpool Telescope",
+                                "INSTRUME": "RISE", "AIRMASS": 1.0069, "TELALT": 83.3,
+                                "DATE-BEG": "2010-11-23T21:25:20.468",
+                                "BJD_TDB": 2455524.39740868})
+        before = header.tostring()
+        timing = exposure_midpoint(header)
+        self.assertEqual(timing.time.utc.isot, "2010-11-23T21:25:27.968")
+        staged = midpoint_header(header, timing)
+        for name in ("AIRMASS", "TELALT", "BJD_TDB"):
+            self.assertNotIn(name, staged)
+        self.assertEqual(exposure_midpoint(staged).time.utc.jd, timing.time.utc.jd)
+        self.assertEqual(header.tostring(), before)
+
     def test_normalized_header_retains_submillisecond_precision(self):
         header = self.header(**{"DATE-OBS": "2021-06-12T07:09:27.187123456"})
         staged = midpoint_header(header, exposure_midpoint(header))

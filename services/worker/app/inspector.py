@@ -366,7 +366,7 @@ def prepare_observation(
         calibration_files = validate_calibration_inputs(dataset, included, cancelled, skipped=skipped_calibrations)
         calibration_report = {"counts": {kind: len(files) for kind, files in calibration_files.items()}, "skipped": skipped_calibrations}
         reference = headers[selection.reference_frame]
-        from .liverpool_metadata import is_liverpool, validate_selection as validate_liverpool
+        from .liverpool_metadata import is_liverpool, is_rise, validate_selection as validate_liverpool
         for frame in included:
             if is_liverpool(headers[frame["path"]]):
                 validate_liverpool(headers[frame["path"]], selection)
@@ -393,8 +393,14 @@ def prepare_observation(
         # its legacy routines cannot reapply calibration or shift timing again.
         from .calibration import CalibrationSession, calibration_header
         from .airmass_headers import frozen_airmass_keys, frozen_airmass_note, without_keys
-        frozen_airmass = frozen_airmass_keys([headers[frame["path"]] for frame in included],
-                                             [frame["jd"] for frame in included])
+        if is_rise(reference):
+            # midpoint_header routes each RISE frame to the geometric calculation.
+            frozen_airmass = ()
+            airmass_note = " RISE airmass calculated from the target coordinates, Liverpool site and each UTC exposure midpoint."
+        else:
+            frozen_airmass = frozen_airmass_keys([headers[frame["path"]] for frame in included],
+                                                 [frame["jd"] for frame in included])
+            airmass_note = frozen_airmass_note(frozen_airmass)
         calibrator = CalibrationSession(dataset)
         staged = output.parent / "science-input"
         if staged.exists():
@@ -456,7 +462,7 @@ def prepare_observation(
                 "Obs. Elevation (meters)": selection.elevation,
                 "Camera Type (CCD or DSLR)": "DSLR" if pattern else "CCD", "Pixel Binning": selection.pixel_binning,
                 "Filter Name (aavso.org/filters)": filter_label,
-                "Observing Notes": f"User-selected stars; {len(selection.excluded_frames)} frames excluded before EXOTIC. Original filter: {selection.filter_name.strip()}. Reduced with Exoplanet World.{frozen_airmass_note(frozen_airmass)}",
+                "Observing Notes": f"User-selected stars; {len(selection.excluded_frames)} frames excluded before EXOTIC. Original filter: {selection.filter_name.strip()}. Reduced with Exoplanet World.{airmass_note}",
                 "Plate Solution? (y/n)": "n", "Add Comparison Stars from AAVSO? (y/n)": "n",
                 "Target Star X & Y Pixel": target,
                 "Comparison Star(s) X & Y Pixel": comparisons,
