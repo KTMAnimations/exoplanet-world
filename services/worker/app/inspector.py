@@ -392,6 +392,9 @@ def prepare_observation(
         # EXOTIC receives midpoint timestamps and no calibration directories, so
         # its legacy routines cannot reapply calibration or shift timing again.
         from .calibration import CalibrationSession, calibration_header
+        from .airmass_headers import frozen_airmass_keys, frozen_airmass_note, without_keys
+        frozen_airmass = frozen_airmass_keys([headers[frame["path"]] for frame in included],
+                                             [frame["jd"] for frame in included])
         calibrator = CalibrationSession(dataset)
         staged = output.parent / "science-input"
         if staged.exists():
@@ -408,7 +411,7 @@ def prepare_observation(
             prepared, report = calibrator.prepare({"reference_file": frame["path"], "revision": "reduction"})
             source_header = _image_header(prepared)
             timing = exposure_midpoint(source_header)
-            staged_header = midpoint_header(calibration_header(source_header, report), timing)
+            staged_header = without_keys(midpoint_header(calibration_header(source_header, report), timing), frozen_airmass)
             from .storage import require_space
             if report.get("on_demand"):
                 # Empty FITS placeholders fail closed without the child adapter.
@@ -453,7 +456,7 @@ def prepare_observation(
                 "Obs. Elevation (meters)": selection.elevation,
                 "Camera Type (CCD or DSLR)": "DSLR" if pattern else "CCD", "Pixel Binning": selection.pixel_binning,
                 "Filter Name (aavso.org/filters)": filter_label,
-                "Observing Notes": f"User-selected stars; {len(selection.excluded_frames)} frames excluded before EXOTIC. Original filter: {selection.filter_name.strip()}. Reduced with Exoplanet World.",
+                "Observing Notes": f"User-selected stars; {len(selection.excluded_frames)} frames excluded before EXOTIC. Original filter: {selection.filter_name.strip()}. Reduced with Exoplanet World.{frozen_airmass_note(frozen_airmass)}",
                 "Plate Solution? (y/n)": "n", "Add Comparison Stars from AAVSO? (y/n)": "n",
                 "Target Star X & Y Pixel": target,
                 "Comparison Star(s) X & Y Pixel": comparisons,
