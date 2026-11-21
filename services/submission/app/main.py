@@ -430,8 +430,8 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
                     profile = await browser_sessions.submission_profile(session, progress=profile_progress)
                     if profile["observerCode"] != request.observer_code:
                         raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "This AAVSO session belongs to a different observer code.")
-                    progress(25, "Preparing observing site and equipment")
-                    setup = await ensure_observing_setup(session.page, observing_setup)
+                    progress(25, "Loading saved observing sites from AAVSO")
+                    setup = await ensure_observing_setup(session.page, observing_setup, progress)
                     request.site_id = setup["siteId"]
                     request.equipment_id = setup["equipmentId"]
                     request.equipment_name = setup["equipmentName"]

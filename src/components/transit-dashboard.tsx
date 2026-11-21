@@ -60,6 +60,7 @@ import { jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { reductionFailure } from "@/lib/reduction-failure";
 import { BrandLogo } from "@/components/brand-logo";
+import { ActivityElapsed } from "@/components/activity-elapsed";
 import { AavsoVerification } from "@/components/aavso-verification";
 import { AavsoConnection } from "@/components/aavso-connection";
 
@@ -1101,7 +1102,17 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         <Modal onClose={closeSubmission}>
           <h2>{submissionChecking ? "Check AAVSO for" : "Submit"} {activeJob.target ?? "observation"}</h2>
           <p>Observer {user?.observerCode} · {activeJob.telescope}</p>
-          {(submissionBusy || submissionPreparation==="connecting") && submissionProgress && <div className="submission-progress" aria-live="polite"><div><span>{submissionProgress.message}</span><strong>{Math.round(submissionProgress.percent)}%</strong></div><span className="submission-progress__track" role="progressbar" aria-label={submissionProgress.message} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(submissionProgress.percent)}><i style={{ width: `${Math.max(1, Math.min(100, submissionProgress.percent))}%` }} /></span></div>}
+          {(submissionBusy || submissionPreparation === "connecting") && submissionProgress && (
+            <div className="submission-progress">
+              <div aria-live="polite"><span>{submissionProgress.message}</span><strong>{Math.round(submissionProgress.percent)}%</strong></div>
+              <span className="submission-progress__track" role="progressbar" aria-label={submissionProgress.message}
+                aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(submissionProgress.percent)}>
+                <i style={{ width: `${Math.max(1, Math.min(100, submissionProgress.percent))}%` }} />
+              </span>
+              <ActivityElapsed label="Elapsed" className="submission-progress__elapsed" startedAt={activeJob.submission?.state === "submitting"
+                ? Date.parse(activeJob.submission.attemptedAt) || undefined : undefined} />
+            </div>
+          )}
           {submissionBusy && submissionProgress?.interaction_required && <AavsoVerification endpoint="/api/aavso/connection/verification" />}
           {submissionError && <p className="field-note field-note--error">{submissionError}{/site|equipment|observing setup|account settings/i.test(submissionError) && <> <a href="https://apps.aavso.org/v2/accounts/settings/sites/" target="_blank" rel="noreferrer">Review AAVSO setup</a></>}</p>}
           {submissionError && <SupportLink jobId={activeJob.id} stage="submission" />}

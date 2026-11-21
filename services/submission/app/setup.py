@@ -12,7 +12,7 @@ from uuid import UUID
 
 from playwright.async_api import Error as PlaywrightError, Page
 
-from .automation import goto_aavso, SubmissionError, invalid_field_labels, require_aavso_navigation, validation_reason
+from .automation import ProgressReporter, SubmissionError, goto_aavso, invalid_field_labels, report_progress, require_aavso_navigation, validation_reason
 from .models import SubmissionStatus
 
 SETTINGS = "https://apps.aavso.org/v2/accounts/settings/"
@@ -400,8 +400,14 @@ def numeric_match(value: str, expected: str, tolerance: float) -> bool:
         return False
 
 
-async def matching_site(page: Page, setup: dict) -> str | None:
-    for entry_id, _name, option_value in await existing_entries(page, "sites"):
+async def matching_site(page: Page, setup: dict, progress: ProgressReporter | None = None) -> str | None:
+    candidates = await existing_entries(page, "sites")
+    # A label is a search hint. The coordinates and elevation decide the match.
+    expected_name = normalized(setup["site_name"])
+    candidates.sort(key=lambda entry: normalized(entry[1]) != expected_name)
+    for index, (entry_id, _name, option_value) in enumerate(candidates):
+        report_progress(progress, 26 + 8 * index // len(candidates),
+                        f"Checking observing site {index + 1} of {len(candidates)} in AAVSO")
         await select_entry(page, "sites", entry_id, option_value)
         fields = await read_form_fields(page)
         lat = match_field(fields, site_fields(setup)[1], set())
@@ -416,13 +422,16 @@ async def matching_site(page: Page, setup: dict) -> str | None:
 
 
 async def matching_equipment(page: Page, setup: dict, site_id: str,
-                             outdated: list[tuple[str, str]] | None = None) -> str | None:
+                             outdated: list[tuple[str, str]] | None = None,
+                             progress: ProgressReporter | None = None) -> str | None:
     """A saved equipment entry for this setup. Entries that differ only by the app's
     earlier over-long description are collected in `outdated` for repair."""
     candidates = await existing_entries(page, "equipment")
-    for entry_id, name, option_value in candidates:
-        if normalized(name) != normalized(setup["equipment_name"]):
-            continue
+    expected_name = normalized(setup["equipment_name"])
+    matches_by_name = [entry for entry in candidates if normalized(entry[1]) == expected_name]
+    for index, (entry_id, _name, option_value) in enumerate(matches_by_name):
+        report_progress(progress, 41 + 8 * index // len(matches_by_name),
+                        f"Checking equipment record {index + 1} of {len(matches_by_name)} in AAVSO")
         await select_entry(page, "equipment", entry_id, option_value)
         fields = await read_form_fields(page)
         specs = equipment_fields(setup, site_id)
@@ -468,10 +477,14 @@ async def matching_equipment(page: Page, setup: dict, site_id: str,
     return None
 
 
-async def confirm_saved_entry(page: Page, kind: str, setup: dict, site_id: str | None = None) -> str | None:
+async def confirm_saved_entry(page: Page, kind: str, setup: dict, site_id: str | None = None,
+                              progress: ProgressReporter | None = None) -> str | None:
     # The save can persist before AAVSO's next settings page exposes the record.
     # Retry reads only: never repeat a Save or create a duplicate on uncertainty.
-    for delay in (0, 0.5, 1.5):
+    label = "observing site" if kind == "sites" else "equipment"
+    for attempt, delay in enumerate((0, 0.5, 1.5), start=1):
+        report_progress(progress, (36 if kind == "sites" else 53) + attempt,
+                        f"Verifying saved {label} in AAVSO (check {attempt} of 3)")
         if delay:
             await asyncio.sleep(delay)
         await open_settings(page, kind)
@@ -481,39 +494,46 @@ async def confirm_saved_entry(page: Page, kind: str, setup: dict, site_id: str |
     return None
 
 
-async def ensure_observing_setup(page: Page, setup: dict) -> dict:
+async def ensure_observing_setup(page: Page, setup: dict, progress: ProgressReporter | None = None) -> dict:
     await open_settings(page, "sites")
-    site_id = await matching_site(page, setup)
+    site_id = await matching_site(page, setup, progress)
     if site_id is None:
+        report_progress(progress, 34, "Preparing a new observing site in AAVSO")
         await open_settings(page, "sites")
         await open_create(page, "sites")
         await fill_form(page, site_fields(setup))
+        report_progress(progress, 36, "Saving observing site in AAVSO")
         await save_form(page)
-        site_id = await confirm_saved_entry(page, "sites", setup)
+        site_id = await confirm_saved_entry(page, "sites", setup, progress=progress)
         if site_id is None:
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO site location could not be verified. Review account settings. No results were submitted.")
 
+    report_progress(progress, 40, "Loading saved equipment from AAVSO")
     await open_settings(page, "equipment")
     outdated: list[tuple[str, str]] = []
-    equipment_id = await matching_equipment(page, setup, site_id, outdated)
+    equipment_id = await matching_equipment(page, setup, site_id, outdated, progress)
     if equipment_id is None and outdated:
         # Earlier releases saved descriptions longer than Exosite accepts with a
         # submission. Shorten that description instead of adding a duplicate; AAVSO
         # saves the edit as a replacement record and retires the old one.
+        report_progress(progress, 50, "Updating equipment description in AAVSO")
         entry_id, option_value = outdated[0]
         await open_settings(page, "equipment")
         await select_entry(page, "equipment", entry_id, option_value)
         await fill_form(page, [field for field in equipment_fields(setup, site_id) if field.key == "comments"])
+        report_progress(progress, 53, "Saving equipment in AAVSO")
         await save_form(page)
-        equipment_id = await confirm_saved_entry(page, "equipment", setup, site_id)
+        equipment_id = await confirm_saved_entry(page, "equipment", setup, site_id, progress)
         if equipment_id is None:
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "Could not verify the shortened equipment description. Retry to check it again.")
     if equipment_id is None:
+        report_progress(progress, 50, "Preparing new equipment in AAVSO")
         await open_settings(page, "equipment")
         await open_create(page, "equipment")
         await fill_form(page, equipment_fields(setup, site_id))
+        report_progress(progress, 53, "Saving equipment in AAVSO")
         await save_form(page)
-        equipment_id = await confirm_saved_entry(page, "equipment", setup, site_id)
+        equipment_id = await confirm_saved_entry(page, "equipment", setup, site_id, progress)
         if equipment_id is None:
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "Could not verify the saved equipment. Retry to check it again.")
     return {"siteId": site_id, "equipmentId": equipment_id, "siteName": setup["site_name"], "equipmentName": setup["equipment_name"], "source": setup["source"]}

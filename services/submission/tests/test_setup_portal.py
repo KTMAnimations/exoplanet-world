@@ -169,8 +169,12 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         self.sites["41"] = {**self.saved_site(), "site_name": "Different location", "site_lat": "34.38"}
         self.sites["42"] = self.saved_site()
         self.equipment["84"] = self.saved_equipment()
-        result = await ensure_observing_setup(self.page, self.setup)
+        updates = []
+        result = await ensure_observing_setup(self.page, self.setup, lambda percent, message: updates.append((percent, message)))
         self.assertEqual((result["siteId"], result["equipmentId"]), ("42", "84"))
+        self.assertEqual(updates, [(26, "Checking observing site 1 of 2 in AAVSO"),
+                                   (40, "Loading saved equipment from AAVSO"),
+                                   (41, "Checking equipment record 1 of 1 in AAVSO")])
         self.assertEqual(self.posts, [])
 
     async def test_new_records_survive_reload_and_are_reused_on_retry(self):
