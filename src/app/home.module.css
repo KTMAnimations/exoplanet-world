@@ -29,13 +29,13 @@
 .hero { position: relative; display: flex; align-items: center; min-height: 660px; padding: 74px 48px 84px; color: white; background: #101010; }
 .heroCopy { position: relative; z-index: 1; width: min(1280px, 100%); margin: 0 auto; }
 .hero h1 { max-width: 850px; margin: 0; font-size: clamp(48px, 5.4vw, 78px); font-weight: 800; line-height: 1.07; letter-spacing: -.045em; text-transform: uppercase; }
-.heroCycle { display: grid; }
-.heroCycle > span { grid-area: 1 / 1; }
-.heroCycle > span > span { visibility: hidden; }
-.heroCycle > span > em { color: var(--green); font-style: normal; opacity: 0; transition: opacity .15s ease; }
-.heroCycle > .heroCycleActive > span { visibility: visible; }
-.heroCycle > .heroCycleActive > em { opacity: 1; transition: opacity .25s ease .15s; }
-@media (prefers-reduced-motion: reduce) { .heroCycle > span > em, .heroCycle > .heroCycleActive > em { transition: none; } }
+.hero h1.heroCycle { max-width: none; white-space: nowrap; }
+.heroCycle > span { display: block; }
+.heroCycle br { display: none; }
+.heroCycle > .heroAudience { display: grid; }
+.heroAudience em { grid-area: 1 / 1; color: var(--green); font-style: normal; opacity: 0; transition: opacity .15s ease; }
+.heroAudience .heroAudienceActive { opacity: 1; transition: opacity .25s ease .15s; }
+@media (prefers-reduced-motion: reduce) { .heroAudience em, .heroAudience .heroAudienceActive { transition: none; } }
 .heroIntro { max-width: 620px; margin: 28px 0 32px; color: #fff; font-size: 18px; line-height: 1.7; }
 .primaryLink { display: inline-flex; justify-content: center; align-items: center; gap: 24px; min-height: 49px; padding: 11px 22px; border: 1px solid var(--home-green); background: var(--home-green); color: white; font-size: 13px; font-weight: 750; text-decoration: none; }
 .primaryLink:hover { background: var(--green-dark); }
@@ -111,7 +111,7 @@
   .header { gap: 16px; }
   .nav { gap: 16px; }
   .hero { padding-inline: 32px; min-height: 620px; }
-  .hero h1 { max-width: 750px; font-size: 64px; }
+  .hero h1 { max-width: 750px; font-size: min(64px, 7vw); }
   .heroIntro { max-width: 560px; font-size: 17px; }
   .mission { grid-template-columns: 200px 1fr; gap: 32px; padding-inline: 32px; }
   .missionBody { font-size: 16px; }
@@ -136,7 +136,8 @@
   .header { --brand-logo-width: clamp(116px, 38vw, 180px); min-height: 80px; gap: 8px; }
   .workspaceLink { min-height: 44px; padding: 8px; gap: 6px; font-size: 11px; }
   .hero { min-height: 630px; padding: 48px 20px 70px; }
-  .hero h1 { max-width: 560px; font-size: clamp(37px, 7.8vw, 54px); line-height: 1.13; letter-spacing: -.04em; }
+  .hero h1 { max-width: 560px; font-size: clamp(22px, 7.3vw, 54px); line-height: 1.13; letter-spacing: -.04em; }
+  .heroCycle br { display: inline; }
   .heroIntro { max-width: 540px; font-size: 16px; margin: 24px 0 28px; }
   .heroImage > img { object-position: 62% center; }
   .heroImage::after { background: #000000b8; }
@@ -172,6 +173,8 @@
 }
 
 @media (max-width: 480px) {
+  .hero .primaryLink, .heroMore { display: flex; width: fit-content; }
+  .heroMore { margin: 10px 0 0; }
   .menuToggle { padding: 8px; }
   .menuToggle span { display: none; }
 }
