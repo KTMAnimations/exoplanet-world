@@ -29,6 +29,13 @@
 .hero { position: relative; display: flex; align-items: center; min-height: 660px; padding: 74px 48px 84px; color: white; background: #101010; }
 .heroCopy { position: relative; z-index: 1; width: min(1280px, 100%); margin: 0 auto; }
 .hero h1 { max-width: 850px; margin: 0; font-size: clamp(48px, 5.4vw, 78px); font-weight: 800; line-height: 1.07; letter-spacing: -.045em; text-transform: uppercase; }
+.heroCycle { display: grid; }
+.heroCycle > span { grid-area: 1 / 1; }
+.heroCycle > span > span { visibility: hidden; }
+.heroCycle > span > em { color: var(--green); font-style: normal; opacity: 0; transition: opacity .2s ease; }
+.heroCycle > .heroCycleActive > span { visibility: visible; }
+.heroCycle > .heroCycleActive > em { opacity: 1; transition: opacity .35s ease .2s; }
+@media (prefers-reduced-motion: reduce) { .heroCycle > span > em, .heroCycle > .heroCycleActive > em { transition: none; } }
 .heroIntro { max-width: 620px; margin: 28px 0 32px; color: #fff; font-size: 18px; line-height: 1.7; }
 .primaryLink { display: inline-flex; justify-content: center; align-items: center; gap: 24px; min-height: 49px; padding: 11px 22px; border: 1px solid var(--home-green); background: var(--home-green); color: white; font-size: 13px; font-weight: 750; text-decoration: none; }
 .primaryLink:hover { background: var(--green-dark); }

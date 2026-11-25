@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
+import { HeroHeading } from "@/components/hero-heading";
 import { PublicSiteShell } from "@/components/public-site-shell";
 import { HCB_DONATION_URL } from "@/lib/nonprofit";
 import styles from "./home.module.css";
@@ -26,7 +27,7 @@ export default function Home() {
       <main id="main" tabIndex={-1}>
         <section className={styles.hero} aria-labelledby="hero-heading">
           <div className={styles.heroCopy}>
-            <h1 id="hero-heading">Exoplanet research for high school students</h1>
+            <HeroHeading id="hero-heading" />
             <p className={styles.heroIntro}>Use telescope images to measure when a planet crosses its star. Work online on your own schedule, or bring a research project to your astronomy club.</p>
             <Link className={styles.primaryLink} href="/guides/exoplanet-research-without-a-telescope">Start your first project <ArrowRight size={18} aria-hidden="true" /></Link>
             <Link className={styles.heroMore} href="/contact#educators">Start a school or club project</Link>
