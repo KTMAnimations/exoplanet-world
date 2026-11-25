@@ -71,7 +71,7 @@ type Reply = { id?: number; event?: string; error?: string; fatal?: boolean; sou
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const randomKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const detail = (error: unknown) => apiErrorMessage(error, "Local computation failed");
-const originalsReleasedMessage = "AAVSO confirmed this submission, so its original frames were removed from this browser. Results, plots and settings are still saved.";
+const originalsReleasedMessage = "AAVSO confirmed this submission, so its original frames were removed from this browser. Results and plots are saved to your account.";
 // Saved results, reports and review choices do not read the original frames.
 const releasedActions = new Set(["cancel", "stop-and-edit", "transit-model", "report", "quick-look"]);
 
@@ -183,15 +183,23 @@ async function releaseOriginals(userId: string, id: string): Promise<boolean> {
       // Reports are the input for refits. Only a completed or server-owned result is released.
       if (!job.storageKey || job.storageKey !== await localStorageKey(userId, job.localGeneration ?? id) || job.sourceName.toLowerCase().endsWith(".txt")
         || !job.serverMode && job.state !== "succeeded") return true;
-      if (!job.originalsReleased || record.source || record.directory || record.file) {
-        await releaseOriginalRecord(record, state, { ...job, originalsReleased: job.originalsReleased ?? new Date().toISOString() });
+      // The account already holds a result that was uploaded or reduced on the server. Keep no
+      // copy here: frames, working files and results all go, and views read from the account.
+      const accountHeld = Boolean(job.serverMode || job.synced || job.accountResults);
+      const readFromAccount = accountHeld && !job.serverMode && !job.accountResults;
+      const changed = !job.originalsReleased || Boolean(record.source || record.directory || record.file) || readFromAccount;
+      if (changed) {
+        await releaseOriginalRecord(record, state, { ...job, originalsReleased: job.originalsReleased ?? new Date().toISOString(),
+          ...(readFromAccount ? { accountResults: true } : {}) });
       }
-      await removeLocalSources(job.storageKey);
-      if (globalThis.BroadcastChannel) {
+      if (accountHeld) await removeLocalObservation(job.storageKey);
+      else await removeLocalSources(job.storageKey);
+      if ((changed || accountHeld) && globalThis.BroadcastChannel) {
         const channel = new BroadcastChannel(`exoplanet-browser-control:${userId}`);
         channel.postMessage({ type: "changed", id }); channel.close();
       }
-      return true;
+      // A result still uploading keeps its working files; this runs again once it is saved to the account.
+      return accountHeld;
     }));
 }
 
@@ -813,7 +821,7 @@ export class BrowserWorkspace {
     signal?.throwIfAborted();
     if (["failed", "cancelled"].includes(job.state)) return Promise.reject(new Error("Restore this observation before opening its review or reconnect the original file."));
     const needsDataset = restoreDataset && !job.sourceName.toLowerCase().endsWith(".txt");
-    if (job.originalsReleased && needsDataset) return Promise.reject(new Error(originalsReleasedMessage));
+    if (job.originalsReleased && (needsDataset || job.accountResults)) return Promise.reject(new Error(originalsReleasedMessage));
     if (this.mounted === job.id && (!needsDataset || this.inspected === job.id)) return Promise.resolve();
     if (this.mounting?.id === job.id) return this.mounting.promise.then(() => this.mount(job, restoreDataset, signal));
     if (this.mounting) return Promise.reject(new Error("Another browser observation is opening. Wait a moment and retry."));
@@ -1950,7 +1958,8 @@ export class BrowserWorkspace {
       if (!id) return json({ jobs: [...this.jobs.values()] });
       const job = this.jobs.get(id); if (!job) return json({ error: "Browser observation not found" }, 404);
       const action = parts.join("/");
-      if (job.accountResults && method === "GET" && action) return this.network(input, init);
+      // A submitted result held by the account has no files here; every request for it goes to the account.
+      if (job.accountResults && action && (method === "GET" || job.originalsReleased)) return this.network(input, init);
       const body: Json = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       const parameters = Object.fromEntries(address.searchParams);
       if (["failed", "cancelled"].includes(job.state) && action && !["retry", "cancel", "stop-and-edit", "quick-look"].includes(action)) {

@@ -1733,7 +1733,7 @@ test('header-only previews use an available installed solver without waiting for
 });
 
 function releaseHarness() {
-  const exports = {}, removed = [], messages = [], blocked = new Set(), failRemoval = new Set(), records = {}, states = {};
+  const exports = {}, removed = [], sourcesOnly = [], messages = [], blocked = new Set(), failRemoval = new Set(), records = {}, states = {};
   const key = id => createHash('sha256').update(`owner:${id}`).digest('hex');
   const source = ts.transpileModule(readFileSync(new URL('../services/browser_runner/client.ts', import.meta.url), 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -1744,7 +1744,8 @@ function releaseHarness() {
     '@/lib/browser-reference-image': {}, '@/lib/observation-review-draft': {}, '@/lib/browser-archive-limit': {},
     '@/lib/browser-disk-storage': { browserDiskAvailable: () => true,
       localStorageKey: async (user, job) => createHash('sha256').update(`${user}:${job}`).digest('hex'),
-      removeLocalSources: async storageKey => { if (failRemoval.delete(storageKey)) throw new Error('Storage busy'); removed.push(storageKey); } },
+      removeLocalSources: async storageKey => { sourcesOnly.push(storageKey); },
+      removeLocalObservation: async storageKey => { if (failRemoval.delete(storageKey)) throw new Error('Storage busy'); removed.push(storageKey); } },
     '@/lib/aavso-receipt': { receiptUrl },
   })[name], BroadcastChannel: class { constructor(name) { this.name = name; } postMessage(data) { messages.push({ channel: this.name, ...data }); } close() {} },
     navigator: { locks: { request: async (name, options, callback) => callback(blocked.has(name) ? null : { name, mode: options.mode }) } },
@@ -1754,14 +1755,14 @@ function releaseHarness() {
     queueMicrotask(() => transaction.oncomplete()); return transaction;
   } }));
   const local = (id, changes = {}) => {
-    const job = { id, state: 'succeeded', sourceName: 'frames.zip', storageKey: key(id), artifacts: [{ kind: 'plot', path: 'output/plot.png' }], ...changes };
+    const job = { id, state: 'succeeded', synced: true, sourceName: 'frames.zip', storageKey: key(id), artifacts: [{ kind: 'plot', path: 'output/plot.png' }], ...changes };
     records[id] = { id, userId: 'owner', job, directory: { key: key(id), files: [] }, snapshot: 'snapshot' };
     states[id] = { id, userId: 'owner', job, snapshot: 'snapshot' };
   };
-  return { release: exports.releaseSubmittedOriginals, removed, messages, blocked, failRemoval, records, states, key, local };
+  return { release: exports.releaseSubmittedOriginals, removed, sourcesOnly, messages, blocked, failRemoval, records, states, key, local };
 }
 
-test('confirmed AAVSO receipts release browser originals while keeping results, reports and open observations', async () => {
+test('confirmed AAVSO receipts remove every local file of a result the account holds, and spare reports and open observations', async () => {
   const h = releaseHarness();
   for (const id of ['submitted', 'uncertain', 'foreign', 'open', 'busy']) h.local(id);
   h.local('report', { sourceName: 'report.txt' }); h.local('local-ready', { state: 'ready' }); h.local('server', { serverMode: true, state: 'ready' });
@@ -1776,6 +1777,8 @@ test('confirmed AAVSO receipts release browser originals while keeping results, 
   const saved = h.records.submitted;
   assert.equal(saved.directory, undefined); assert.equal(saved.snapshot, 'snapshot');
   assert.ok(Date.parse(saved.job.originalsReleased)); assert.deepEqual(saved.job.artifacts, [{ kind: 'plot', path: 'output/plot.png' }]);
+  assert.equal(saved.job.accountResults, true, 'Results are read from the account once the local files are gone');
+  assert.equal(h.records.server.job.accountResults, undefined); assert.deepEqual(h.sourcesOnly, []);
   assert.equal(h.states.submitted.job.originalsReleased, saved.job.originalsReleased); assert.equal(h.states.submitted.snapshot, 'snapshot');
   assert.equal(h.states['download:owner:submitted'], undefined, 'An unfinished frame transfer is released with its originals');
   for (const id of ['uncertain', 'foreign', 'report', 'local-ready', 'open']) {
@@ -1790,6 +1793,18 @@ test('confirmed AAVSO receipts release browser originals while keeping results, 
   assert.deepEqual(h.removed.sort(), [h.key('open'), h.key('busy')].sort());
   h.removed.length = 0; await h.release('owner', jobs);
   assert.deepEqual(h.removed, []);
+});
+
+test('a submitted result still uploading keeps its working files until the account has it', async () => {
+  const h = releaseHarness();
+  h.local('uploading', { synced: false });
+  const jobs = [{ id: 'uploading', state: 'succeeded', submission: { state: 'submitted', receiptUrl: 'https://apps.aavso.org/exosite/g/123/' } }];
+  await h.release('owner', jobs);
+  assert.deepEqual(h.removed, []); assert.deepEqual(h.sourcesOnly, [h.key('uploading')]);
+  assert.ok(h.states.uploading.job.originalsReleased); assert.equal(h.states.uploading.job.accountResults, undefined);
+  Object.assign(h.states.uploading.job, { synced: true });
+  await h.release('owner', jobs);
+  assert.deepEqual(h.removed, [h.key('uploading')]); assert.equal(h.states.uploading.job.accountResults, true);
 });
 
 test('a released browser result opens its saved outputs without original frames and explains frame review', async () => {

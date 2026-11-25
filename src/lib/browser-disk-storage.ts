@@ -75,8 +75,12 @@ async function removeEntry(directory: FileSystemDirectoryHandle, name: string) {
 }
 
 export async function removeLocalObservation(key: string) {
+  if (!/^[a-f0-9]{64}$/.test(key)) throw new Error("Invalid local storage identity");
   const root = await navigator.storage.getDirectory();
-  await removeEntry(await root.getDirectoryHandle("exoplanet-local-v1"), key);
+  let local: FileSystemDirectoryHandle;
+  try { local = await root.getDirectoryHandle("exoplanet-local-v1"); }
+  catch (error) { if (error instanceof DOMException && error.name === 'NotFoundError') return; throw error; }
+  await removeEntry(local, key);
 }
 
 /** Remove only an observation's original inputs. Its working filesystem and results stay. */
