@@ -212,6 +212,7 @@ def header_error(run, read=read_header):
 class Archive:
     def __init__(self):
         self.cache, self.lock = OrderedDict(), Lock()
+        self.on_listing = None  # The saved index keeps what a live read found.
 
     def listing(self, target, night, instrument, *, fresh=False):
         search = query(target, night, instrument)
@@ -233,6 +234,11 @@ class Archive:
             self.cache[key] = (time.monotonic(), result)
             while len(self.cache) > 8:
                 self.cache.popitem(last=False)
+        if self.on_listing:
+            try:
+                self.on_listing(result)
+            except Exception:
+                pass  # The index is a convenience; the listing itself is complete.
         return result
 
     def scan(self, instrument, start, end, *, target="", targets=None, limit=1000):

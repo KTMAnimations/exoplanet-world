@@ -176,6 +176,16 @@ class LiverpoolIndexTests(unittest.TestCase):
         self.assertEqual(self.client.listing.call_count, 2)
         self.assertTrue(self.index.state["queries"][search_key(SEARCH)]["screened"])
 
+    def test_a_live_read_that_finds_a_night_unusable_marks_it_in_the_saved_list(self):
+        self.pending(checked=self.now, runs=[public_run(self.run)])
+        self.assertIsNone(self.index.listing(background=False)["runs"][0]["import_error"])
+        self.index.learn({"query": SEARCH, "truncated": False,
+                          "runs": [{**self.run, "header_error": "Liverpool bias, trim or flat calibration is incomplete."}]})
+        saved = RecentTargets(self.path, self.client).listing(background=False)["runs"][0]
+        self.assertEqual(saved["import_error"], "Liverpool bias, trim or flat calibration is incomplete.")
+        self.index.learn({"query": {**SEARCH, "night": "2011-01-01"}, "truncated": False, "runs": []})
+        self.assertEqual(len(self.index.listing(background=False)["runs"]), 1, "Nights outside the saved list are ignored")
+
     def test_verified_empty_night_replaces_stale_metadata(self):
         self.pending(runs=[public_run(self.run)])
         self.client.listing.return_value = {"runs": [], "truncated": False}

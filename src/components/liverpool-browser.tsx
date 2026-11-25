@@ -100,6 +100,13 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
         if (result.confirmationRequired) { setConfirmation(run); return; }
         throw new Error(result.error || "Could not start this import.");
       }
+      if (response.status === 422) {
+        // The archive refused this sequence: say why on its own row, where Import is.
+        const result = await response.json().catch(() => null);
+        const message = typeof result?.error === "string" ? result.error : "This sequence cannot be imported.";
+        setListing(previous => previous && { ...previous, runs: previous.runs.map(item => item.id === run.id ? { ...item, import_error: message } : item) });
+        return;
+      }
       const result = await readApiResponse<{ job: JobRecord }>(response, "Could not import Liverpool data.");
       setConfirmation(null); onImported(result.job);
     } catch (error) { if (!abort.signal.aborted) setError(apiErrorMessage(error, "Could not start the import. Check your workspace before retrying.")); }

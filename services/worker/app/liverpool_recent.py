@@ -269,8 +269,23 @@ class RecentTargets:
                     "next_search_at": resume if resume > now else None,
                     "unavailable_reason": self.state["error"]}
 
+    def learn(self, listing):
+        """Keep a live archive read of a saved night, so a sequence found unusable
+        during a search or an import is marked in the saved list straight away."""
+        if listing.get("truncated"):
+            return
+        with self.lock:
+            self._load()
+            item = self.state["queries"].get(search_key(query(**listing["query"])))
+            if item is None:
+                return
+            runs = [visible for run in listing["runs"] if (visible := public_run(run)) is not None]
+            item.update(runs=runs, screened=all(run.get("import_error") or "header_error" in run for run in runs))
+            self._save()
+
     def close(self):
         self.stopping.set()
 
 
 recent_targets = RecentTargets()
+archive.on_listing = recent_targets.learn
