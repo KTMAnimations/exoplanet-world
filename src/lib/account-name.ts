@@ -10,7 +10,7 @@ export function normalizeAccountName(value: unknown): string | null {
 
 /**
  * AAVSO-style short form: every given name becomes a single initial and the
- * surname is kept whole — "Jane Ann Doe" -> "J A Doe". A single word is returned
+ * surname is kept whole — "Alex Blake Smith" -> "A B Smith". A single word is returned
  * unchanged. Returns null for anything normalizeAccountName rejects.
  */
 export function accountDisplayName(value: unknown): string | null {
