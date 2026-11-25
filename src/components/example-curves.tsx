@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowRight, ArrowUpRight } from "lucide-react";
 import styles from "@/app/home.module.css";
 
 // Original EXOTIC plots from submitted observations; see public/contributions/README.md.
@@ -20,13 +20,12 @@ export function ExampleCurves({ headingId }: { headingId: string }) {
   const [paused, setPaused] = useState(false);
   useEffect(() => {
     if (paused || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const timer = setInterval(() => setActive(value => (value + 1) % CURVES.length), 6000);
-    return () => clearInterval(timer);
-  }, [paused]);
+    // Restarts from the plot now showing, so choosing one gives it a full turn.
+    const timer = setTimeout(() => setActive((active + 1) % CURVES.length), 4500);
+    return () => clearTimeout(timer);
+  }, [active, paused]);
   const curve = CURVES[active];
-  const step = (change: number) => setActive(value => (value + change + CURVES.length) % CURVES.length);
-  return <div className={styles.workGrid} onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}
-    onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
+  return <div className={styles.workGrid} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
     <div className={styles.workCopy}>
       <h2 id={headingId} aria-live="polite">{curve.planet} on {curve.date}</h2>
       <p>Each point on this plot comes from an observation of the star. The {curve.measurements.toLocaleString("en-US")} measurements show the dip as {curve.planet} crossed in front of it.</p>
@@ -42,10 +41,9 @@ export function ExampleCurves({ headingId }: { headingId: string }) {
           src={`/contributions/${item.file}`} width={item.width} height={429} sizes="(max-width: 760px) 100vw, 50vw" loading={index ? "lazy" : undefined}
           alt={`Light curve of ${item.planet} showing the star’s brightness decreasing during a planetary transit, with measurement uncertainties and fit residuals.`} />)}
       </div>
-      <div className={styles.curveControls}>
-        <button type="button" aria-label="Previous light curve" onClick={() => step(-1)}><ChevronLeft size={18} aria-hidden="true" /></button>
-        <span>{active + 1} of {CURVES.length}</span>
-        <button type="button" aria-label="Next light curve" onClick={() => step(1)}><ChevronRight size={18} aria-hidden="true" /></button>
+      <div className={styles.curveDots}>
+        {CURVES.map((item, index) => <button key={item.file} type="button" aria-label={`Show ${item.planet}`} aria-current={index === active ? "true" : undefined}
+          onClick={() => setActive(index)} />)}
       </div>
       <Link className={styles.curveLink} href={`https://apps.aavso.org/exosite/g/${curve.record}/`}>View the {curve.planet} observation at AAVSO <ArrowRight size={17} aria-hidden="true" /></Link>
     </figure>

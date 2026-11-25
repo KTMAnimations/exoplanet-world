@@ -85,9 +85,11 @@
 .curveImage { display: grid; }
 .curveImage img { grid-area: 1 / 1; display: block; width: 100%; height: auto; opacity: 0; transition: opacity .35s ease; }
 .curveImage img.curveActive { opacity: 1; }
-.curveControls { display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 0 6px 14px; font-size: 13px; color: var(--home-muted); }
-.curveControls button { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--home-line); border-radius: 50%; background: var(--white); color: inherit; cursor: pointer; }
-.curveControls button:hover { border-color: var(--home-green); color: var(--home-green); }
+.curveDots { display: flex; justify-content: center; gap: 4px; padding: 0 6px 12px; }
+.curveDots button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
+.curveDots button::before { content: ""; width: 9px; height: 9px; border: 1.5px solid var(--home-muted); border-radius: 50%; transition: background-color .2s ease, border-color .2s ease; }
+.curveDots button[aria-current]::before { border-color: var(--home-green); background: var(--home-green); }
+.curveDots button:hover::before { border-color: var(--home-green); }
 @media (prefers-reduced-motion: reduce) { .curveImage img { transition: none; } }
 .curveLink { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 17px 0; border-top: 1px solid var(--home-line); font-size: 13px; font-weight: 750; text-decoration: none; }
 .curveLink:hover { color: var(--home-green); text-decoration: underline; }
