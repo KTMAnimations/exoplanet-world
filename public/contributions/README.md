@@ -27,3 +27,15 @@ The homepage uses this plot at Jane's request.
 - Public record: AAVSO Exosite
 
 The card is labeled **Imported from AAVSO** because the reduction and submission predate Exoplanet World. It is not included in product-generated reduction counts.
+
+## Homepage slideshow plots
+
+Each file below is the original, unmodified EXOTIC `FinalLightCurve` PNG from a
+submitted Exoplanet World observation, downloaded from the public gallery on
+2026-11-25. The homepage cycles through them with WASP-39 b at Jane's request.
+
+| File | Target | Observed | Telescope | Measurements | Observation | AAVSO record |
+|---|---|---|---|---|---|---|
+| `exotic-wasp-10b-2010-10-14-submitted.png` | WASP-10 b | 2010-10-14 | Liverpool Telescope | 1188 | `39b45d3c-7c93-447e-af6f-570925178f21` | [20134](https://apps.aavso.org/exosite/g/20134/) |
+| `exotic-tres-1b-2026-07-22-submitted.png` | TrES-1 b | 2026-07-22 | LCO ELP 0m4a | 330 | `4ff588fd-3853-4047-911d-0501cd3590c4` | [18973](https://apps.aavso.org/exosite/g/18973/) |
+| `exotic-toi-3486b-2026-07-06-submitted.png` | TOI-3486 b | 2026-07-06 | LCO LSC 0m4a | 105 | `ed3c7915-1c9a-4250-bc58-1d21ee300ee6` | [19073](https://apps.aavso.org/exosite/g/19073/) |

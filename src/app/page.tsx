@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { AavsoShare } from "@/components/aavso-share";
+import { ExampleCurves } from "@/components/example-curves";
 import { HeroHeading } from "@/components/hero-heading";
 import { PublicSiteShell } from "@/components/public-site-shell";
 import { HCB_DONATION_URL } from "@/lib/nonprofit";
@@ -54,21 +55,7 @@ export default function Home() {
         <AavsoShare />
 
         <section id="our-work" className={styles.work} aria-labelledby="work-heading">
-          <div className={styles.workGrid}>
-            <div className={styles.workCopy}>
-              <h2 id="work-heading">WASP-39 b on 7 June 2024</h2>
-              <p>Each point on this plot comes from an observation of the star. The 558 measurements show the dip as WASP-39 b crossed in front of it.</p>
-              <div className={styles.researchSteps}>
-                <h4>Access to telescope data</h4><p>Use public telescope data or upload observations of your own. You can start without owning a telescope.</p>
-                <h4>Data analysis and submission</h4><p>Review frames and use <a href="https://github.com/rzellem/EXOTIC" target="_blank" rel="noreferrer">EXOTIC</a> to produce light curves in our browser workspace. After reviewing your results, submit them to AAVSO for astronomers to use in their research.</p>
-              </div>
-              <Link className={styles.textLink} href="/observations/new">Analyze an observation <ArrowUpRight size={17} aria-hidden="true" /></Link>
-            </div>
-            <figure className={styles.curveFigure}>
-              <div className={styles.curveImage}><Image src="/contributions/exotic-wasp-39b-2024-06-07-submitted.png" alt="Light curve of WASP-39 b showing the star’s brightness decreasing during a planetary transit, with measurement uncertainties and fit residuals." width={611} height={429} sizes="(max-width: 760px) 100vw, 50vw" /></div>
-              <Link className={styles.curveLink} href="https://apps.aavso.org/exosite/g/18957/">View the WASP-39 b observation at AAVSO <ArrowRight size={17} aria-hidden="true" /></Link>
-            </figure>
-          </div>
+          <ExampleCurves headingId="work-heading" />
         </section>
 
         <section id="support" className={styles.support} aria-labelledby="support-heading">

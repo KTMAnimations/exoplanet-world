@@ -82,7 +82,13 @@
 .textLink:hover { color: var(--green-dark); }
 .curveFigure { margin: 0; background: var(--white); }
 .curveImage { margin: 16px 6px 28px; }
-.curveImage img { display: block; width: 100%; height: auto; }
+.curveImage { display: grid; }
+.curveImage img { grid-area: 1 / 1; display: block; width: 100%; height: auto; opacity: 0; transition: opacity .35s ease; }
+.curveImage img.curveActive { opacity: 1; }
+.curveControls { display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 0 6px 14px; font-size: 13px; color: var(--home-muted); }
+.curveControls button { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--home-line); border-radius: 50%; background: var(--white); color: inherit; cursor: pointer; }
+.curveControls button:hover { border-color: var(--home-green); color: var(--home-green); }
+@media (prefers-reduced-motion: reduce) { .curveImage img { transition: none; } }
 .curveLink { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 17px 0; border-top: 1px solid var(--home-line); font-size: 13px; font-weight: 750; text-decoration: none; }
 .curveLink:hover { color: var(--home-green); text-decoration: underline; }
 .support { display: grid; grid-template-columns: 1fr 1fr; gap: 90px; align-items: start; padding: 60px max(48px, calc((100% - 1280px) / 2)); background: var(--white); border-block: 1px solid var(--line); }
