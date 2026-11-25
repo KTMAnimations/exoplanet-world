@@ -13,7 +13,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'runtime/discovery-roster-smoke-source-0e73bd0'
-PLAN = ROOT / 'docs/discovery-qlp-transfer-plan.json'
+PLAN = Path(os.environ.get('EXOPLANET_QLP_EXPERIMENT_PLAN', str(ROOT / 'docs/discovery-qlp-transfer-plan.json'))).resolve()
 SEED = 'qlp-domain-transfer-20261027-v1'
 
 
