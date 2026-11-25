@@ -21,14 +21,15 @@ function load(path, mocks, extra = {}) {
   return exports;
 }
 
-function route({ signedIn = true, owned = true, state = "running", error = null, content = JSON.stringify(preview), size = 1000, missing = false } = {}) {
+function route({ signedIn = true, owned = true, state = "running", error = null, content = JSON.stringify(preview), size = 1000, missing = false, registration } = {}) {
   const reads = [], queries = [];
   const { GET } = load("../src/app/api/jobs/[id]/quick-look/route.ts", {
     "next/server": { NextResponse: { json: (body, init) => ({ body, ...init }) } },
     "@/lib/session": { requireUser: async () => { if (!signedIn) throw new Response("Sign in", { status: 401 }); return { id: "owner" }; } },
     "@/lib/db": { query: async (sql, values) => { queries.push({ sql, values }); return { rows: owned ? [{ state, error }] : [] }; } },
     "@/lib/quick-look": { parseQuickLook },
-    "node:fs/promises": { stat: async file => { reads.push(file); if (missing) throw Error("ENOENT"); return { size }; }, readFile: async file => { reads.push(file); return content; } },
+    "node:fs/promises": { stat: async file => { reads.push(file); if (missing || file.endsWith("registration.json") && registration === undefined) throw Error("ENOENT"); return { size }; },
+      readFile: async file => { reads.push(file); return file.endsWith("registration.json") ? registration : content; } },
   }, { Response, process: { env: { EXORELAY_WORK_ROOT: "/work" } } });
   return { call: (jobId = id) => GET(new Request("https://example.test"), { params: Promise.resolve({ id: jobId }) }), reads, queries };
 }
@@ -74,8 +75,33 @@ test("missing, partial, oversized, and invalid snapshots stay optional", async (
   for (const options of [{ missing: true }, { content: "{" }, { content: "null" }, { size: 5e6 }, { content: JSON.stringify({ ...preview, version: 9 }) }]) {
     const f = route(options);
     assert.equal((await f.call()).body.preview, null);
-    if (options.size) assert.equal(f.reads.length, 1);
+    if (options.size) assert.equal(f.reads.length, 2, 'Neither oversized file is read');
   }
+});
+
+const registering = { version: 1, source: "EXOTIC 4.3.1 aperture sums during registration", startBjd: 2460000.5,
+  points: [[0, 1, 0], [1, .99, 0], [2, 1.01, 0]], model: [], frames: 30, total: 180 };
+
+test("a run still registering frames shows its growing light curve until EXOTIC's quick look exists", async () => {
+  const early = route({ missing: false, content: "{", registration: JSON.stringify(registering) });
+  assert.deepEqual(JSON.parse(JSON.stringify((await early.call()).body.preview)), registering);
+  const later = route({ registration: JSON.stringify(registering) });
+  assert.equal((await later.call()).body.preview.source, preview.source, "EXOTIC's preliminary fit replaces it");
+  const ended = route({ state: "succeeded", registration: JSON.stringify(registering) });
+  assert.equal((await ended.call()).body.preview, null); assert.equal(ended.reads.length, 0);
+  for (const bad of [{ ...registering, model: [[0, 1], [1, 1]] }, { ...registering, frames: 0 }, { ...registering, total: 10 }, { ...preview, model: [] }]) {
+    assert.equal(parseQuickLook(bad), null);
+  }
+});
+
+test("the registration plot follows new frames and keeps a few wild frames from flattening the rest", () => {
+  const steady = Array.from({ length: 60 }, (_, i) => [i / 10, 1 + (i % 5) * .001, 0]);
+  const short = quickLookPlot({ ...registering, points: steady.slice(0, 30) }), long = quickLookPlot({ ...registering, points: steady });
+  assert.equal(short.xTicks.at(-1).label, "2.9"); assert.equal(long.xTicks.at(-1).label, "5.9");
+  const wild = steady.map((point, i) => i === 40 ? [point[0], 9, 0] : point);
+  const framed = quickLookPlot({ ...registering, points: wild });
+  assert.ok(Number(framed.yTicks.at(-1).label) < 1.1, "The outlier leaves the plot instead of setting its scale");
+  assert.equal(framed.model, "");
 });
 
 test("plot validation rejects unusable time series and keeps real flat curves", () => {

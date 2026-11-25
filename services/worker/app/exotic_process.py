@@ -51,6 +51,7 @@ try:
     from .exotic_sampling import reproducible_sampling
     from .exotic_transit_cache import cached_transit_models
     from .quick_look import quick_look
+    from .registration_preview import registration_preview
 except ImportError:  # The production runner invokes this file as a child script.
     from catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
     from nasa_snapshot import MAX_AGE_SECONDS as SAVED_CATALOG_AGE, SAVED_URL, valid_table
@@ -66,6 +67,7 @@ except ImportError:  # The production runner invokes this file as a child script
     from exotic_sampling import reproducible_sampling
     from exotic_transit_cache import cached_transit_models
     from quick_look import quick_look
+    from registration_preview import registration_preview
 
 
 CATALOG_ERROR_PREFIX = "NASA catalog lookup failed: "
@@ -417,7 +419,7 @@ def run_exotic():
     log.setLevel(logging.DEBUG)
     log.propagate = False
     try:
-        with startup_progress(globals_), banded_wcs_grid(globals_), comparison_coordinates(globals_), accelerated_alignment(globals_), parallel_photometry(globals_, entry), guarded_fitting(globals_), cached_transit_models(), optional_diagnostics(globals_), quick_look(globals_, entry):
+        with startup_progress(globals_), banded_wcs_grid(globals_), comparison_coordinates(globals_), accelerated_alignment(globals_), parallel_photometry(globals_, entry), guarded_fitting(globals_), cached_transit_models(), optional_diagnostics(globals_), quick_look(globals_, entry), registration_preview(globals_, entry):
             try:
                 entry()
             except _ReferenceStarAbort as stopped:

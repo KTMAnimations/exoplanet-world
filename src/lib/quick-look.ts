@@ -1,21 +1,29 @@
+const FIT = "EXOTIC 4.3.1 selected least-squares fit";
+/** EXOTIC's aperture sums for the frames registered so far: no fit yet, and it grows. */
+export const REGISTRATION = "EXOTIC 4.3.1 aperture sums during registration";
+
 export type QuickLook = {
   version: 1;
-  source: "EXOTIC 4.3.1 selected least-squares fit";
+  source: typeof FIT | typeof REGISTRATION;
   startBjd: number;
   points: [number, number, number][];
   model: [number, number][];
+  frames?: number;
+  total?: number;
 };
 
 export function parseQuickLook(value: unknown): QuickLook | null {
   if (!value || typeof value !== "object") return null;
   const data = value as Partial<QuickLook>;
-  if (data.version !== 1 || data.source !== "EXOTIC 4.3.1 selected least-squares fit"
+  if (data.version !== 1 || (data.source !== FIT && data.source !== REGISTRATION)
       || !Number.isFinite(data.startBjd)) return null;
   const series = (items: unknown, columns: number, min: number, max: number) =>
     Array.isArray(items) && items.length >= min && items.length <= max
     && items.every((point, i) => Array.isArray(point) && point.length === columns
       && point.every(Number.isFinite) && (i === 0 || point[0] >= items[i - 1][0]));
-  if (!series(data.points, 3, 3, 20000) || !series(data.model, 2, 2, 2000)) return null;
+  const registering = data.source === REGISTRATION;
+  if (!series(data.points, 3, 3, 20000) || !series(data.model, 2, registering ? 0 : 2, registering ? 0 : 2000)) return null;
+  if (registering && !(Number.isInteger(data.frames) && Number.isInteger(data.total) && data.frames! > 0 && data.total! >= data.frames!)) return null;
   const points = data.points!;
   if (points.at(-1)![0] <= points[0][0] || points.some(point => point[2] < 0)) return null;
   return data as QuickLook;
@@ -23,7 +31,12 @@ export function parseQuickLook(value: unknown): QuickLook | null {
 
 export function quickLookPlot(data: QuickLook) {
   const allFlux = [...data.points.map(p => p[1]), ...data.model.map(p => p[1])];
-  const lo = Math.min(...allFlux), hi = Math.max(...allFlux);
+  let lo = Math.min(...allFlux), hi = Math.max(...allFlux);
+  if (data.source === REGISTRATION && allFlux.length >= 20) {
+    // A few wild frames must not flatten the rest: frame the central 96% and let outliers leave the plot.
+    const sorted = [...allFlux].sort((a, b) => a - b);
+    lo = sorted[Math.floor(sorted.length * .02)]; hi = sorted[Math.ceil(sorted.length * .98) - 1];
+  }
   const pad = Math.max((hi - lo) * 0.12, 0.001);
   const xMin = data.points[0][0], xMax = data.points.at(-1)![0];
   const yMin = lo - pad, yMax = hi + pad;

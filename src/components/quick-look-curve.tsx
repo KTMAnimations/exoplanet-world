@@ -3,7 +3,7 @@
 import { useObservationFetch } from "@/lib/execution-context";
 
 import { useEffect, useId, useMemo, useState } from "react";
-import { parseQuickLook, quickLookPlot, type QuickLook } from "@/lib/quick-look";
+import { parseQuickLook, quickLookPlot, REGISTRATION, type QuickLook } from "@/lib/quick-look";
 import styles from "./quick-look-curve.module.css";
 
 export function QuickLookPlot({ preview }: { preview: QuickLook }) {
@@ -11,7 +11,7 @@ export function QuickLookPlot({ preview }: { preview: QuickLook }) {
   const plot = useMemo(() => quickLookPlot(preview), [preview]);
   return <svg className={styles.plot} viewBox="0 0 760 320" role="img" aria-labelledby={`${id}-title ${id}-description`}>
     <title id={`${id}-title`}>Quick-look light curve</title>
-    <desc id={`${id}-description`}>Relative stellar flux and measurement uncertainties with EXOTIC’s preliminary transit fit. Time is in hours from the first measurement, BJD {preview.startBjd.toFixed(5)}. Final values may change.</desc>
+    <desc id={`${id}-description`}>{preview.source === REGISTRATION ? "Relative stellar flux from EXOTIC’s aperture sums for the frames registered so far, before any fit." : "Relative stellar flux and measurement uncertainties with EXOTIC’s preliminary transit fit."} Time is in hours from the first measurement, BJD {preview.startBjd.toFixed(5)}. Final values may change.</desc>
     <defs><clipPath id={`${id}-clip`}><rect x="96" y="20" width="644" height="245" /></clipPath></defs>
     {plot.yTicks.map(tick => <g key={tick.position}><line x1="96" x2="740" y1={tick.position} y2={tick.position} className={styles.grid} /><text x="87" y={tick.position + 4} textAnchor="end">{tick.label}</text></g>)}
     {plot.xTicks.map(tick => <text key={tick.position} x={tick.position} y="285" textAnchor="middle">{tick.label}</text>)}
@@ -38,8 +38,11 @@ export function QuickLookCurve({ jobId, stopped = false }: { jobId: string; stop
         if (response.ok) {
           const data = parseQuickLook((await response.json()).preview);
           if (controller.signal.aborted) return;
-          if (data) { setPreview(data); return; }
-          if (stopped) return;
+          if (data) {
+            setPreview(data);
+            // The registration display keeps growing until EXOTIC's preliminary fit replaces it.
+            if (data.source !== REGISTRATION || stopped) return;
+          } else if (stopped) return;
         } else if (stopped || [401, 404].includes(response.status)) return;
       } catch { /* Keep the reduction running if the preview is unavailable. */ }
       if (!controller.signal.aborted) timer = setTimeout(poll, 5000);
@@ -48,9 +51,11 @@ export function QuickLookCurve({ jobId, stopped = false }: { jobId: string; stop
     return () => { controller.abort(); clearTimeout(timer); };
   }, [fetch, jobId, stopped]);
   if (!preview) return null;
+  const registering = preview.source === REGISTRATION;
   return <figure className={styles.card}>
-    <figcaption><strong>{stopped ? "Preliminary light curve" : "Quick-look light curve"}</strong></figcaption>
+    <figcaption><strong>{registering ? "Light curve so far" : stopped ? "Preliminary light curve" : "Quick-look light curve"}</strong></figcaption>
     <QuickLookPlot preview={preview} />
-    <p>{preview.points.length} measurements · {stopped ? "EXOTIC’s preliminary fit. Its final fit did not finish, so there is no AAVSO report to submit." : "Final values may change."}</p>
+    <p>{registering ? `${preview.frames} of ${preview.total} frames · Target ÷ first comparison star from EXOTIC’s aperture sums, before it chooses an aperture or fits a transit.`
+      : `${preview.points.length} measurements · ${stopped ? "EXOTIC’s preliminary fit. Its final fit did not finish, so there is no AAVSO report to submit." : "Final values may change."}`}</p>
   </figure>;
 }

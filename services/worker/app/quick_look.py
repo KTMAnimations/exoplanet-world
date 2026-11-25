@@ -41,6 +41,8 @@ def save_preview(root: Path, fit) -> None:
     try:
         temporary.write_text(json.dumps(payload, allow_nan=False), encoding="utf-8")
         temporary.replace(path)
+        # EXOTIC's preliminary fit supersedes the registration display.
+        (root / "quick-look.registration.json").unlink(missing_ok=True)
     finally:
         temporary.unlink(missing_ok=True)
 

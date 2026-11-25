@@ -486,6 +486,8 @@ class Log(io.TextIOBase):
         self.file = path.open("w", buffering=1)
         self.quick_look_path = path.parent / "quick-look.json"
         self.quick_look_sent = False
+        self.registration_path = path.parent / "quick-look.registration.json"
+        self.registration_sent = None
 
     def write(self, text):
         self.file.write(text)
@@ -498,6 +500,18 @@ class Log(io.TextIOBase):
             if not self.quick_look_sent and self.quick_look_path.is_file():
                 self.quick_look_sent = True
                 emit(quickLook=read_json(self.quick_look_path))
+            elif not self.quick_look_sent:
+                # The registration display grows; send each new version once.
+                try:
+                    stamp = self.registration_path.stat().st_mtime_ns
+                except OSError:
+                    stamp = None
+                if stamp is not None and stamp != self.registration_sent:
+                    self.registration_sent = stamp
+                    try:
+                        emit(quickLook=read_json(self.registration_path))
+                    except (OSError, ValueError):
+                        pass
         return len(text)
 
     def flush(self):
@@ -684,7 +698,8 @@ def dispatch(request):
     if command == "report":
         return read_json(root / "report-review.json")
     if command == "quick-look":
-        return {"preview": read_json(root / "quick-look.json")}
+        final = root / "quick-look.json"
+        return {"preview": read_json(final if final.is_file() else root / "quick-look.registration.json")}
     if command == "snapshot":
         snapshot(root, Path("/session.zip"))
         return "/session.zip"
