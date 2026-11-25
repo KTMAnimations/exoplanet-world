@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from app.liverpool import ArchiveUnavailable, SEARCH as ARCHIVE_ENDPOINT, parse_listing, group_runs
-from app.liverpool_recent import RecentTargets, identity, public_run, search_key, initial_windows, host_names, DAILY_REQUESTS
+from app.liverpool_recent import RecentTargets, identity, public_run, search_key, initial_windows, host_names
 from app.lco_host_catalog import catalog
 from test_liverpool import listing, SEARCH
 
@@ -223,19 +223,18 @@ class LiverpoolIndexTests(unittest.TestCase):
         self.assertTrue(restarted.step(self.now))
         self.client.scan.assert_called_once()
 
-    def test_migration_retains_verified_rows_and_request_allowance(self):
+    def test_migration_retains_verified_rows_and_searches_without_a_daily_ceiling(self):
         self.pending(checked=self.now, runs=[public_run(self.run)])
         old = {**self.index.state, "version": 1, "windows": [{"done": True}]}
         old.pop("hosts")
-        old["requests"] = [self.now - 1] * DAILY_REQUESTS
+        old["requests"] = [self.now - 1] * 5000
         self.path.write_text(json.dumps(old))
         restarted = RecentTargets(self.path, self.client)
         result = restarted.listing(background=False)
         self.assertEqual(len(result["runs"]), 1)
         self.assertEqual(result["searched_hosts"], 0)  # Old time-window checks were not host searches.
-        self.assertEqual(result["next_search_at"], self.now - 1 + 86400)
-        self.assertFalse(restarted.step(self.now))
-        self.client.scan.assert_not_called()
+        self.assertIsNone(result["next_search_at"])
+        self.assertTrue(restarted.step(self.now), "Earlier requests never pause the search")
         self.assertEqual(restarted.state["version"], 2)
 
     def test_new_seed_nights_merge_without_overwriting_saved_progress(self):
@@ -250,8 +249,8 @@ class LiverpoolIndexTests(unittest.TestCase):
         self.assertEqual(len(result["runs"]), 1)
         self.assertEqual(restarted.state["queries"][search_key(SEARCH)]["checked"], self.now)
 
-    def test_idle_or_rate_limited_thread_does_not_claim_search_is_active(self):
-        self.index.state["requests"] = [self.now] * DAILY_REQUESTS
+    def test_thread_paused_after_an_archive_failure_does_not_claim_search_is_active(self):
+        self.index.state["retry_after"] = time.time() + 3600
         with patch("app.liverpool_recent.Thread") as thread:
             thread.return_value.is_alive.return_value = True
             self.assertFalse(self.index.listing()["updating"])

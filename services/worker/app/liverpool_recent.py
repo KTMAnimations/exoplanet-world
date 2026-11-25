@@ -14,9 +14,6 @@ from .liverpool_metadata import exposure_error, listing_filter_error
 from .lco_host_catalog import archive_host, archive_target, catalog, source_names
 
 VERSION = 2
-# Our own ceiling, not one Liverpool publishes: one catalogue search at a time,
-# ten seconds apart, so indexing stays a light load on a small public archive.
-DAILY_REQUESTS = 1000
 RECHECK = 7 * 86400
 FIELDS = ("id", "provider", "target", "night", "telescope", "site", "camera", "filter", "exposure", "dataset_scope",
           "frames", "darks", "calibrated", "start", "end", "import_error", "query")
@@ -130,7 +127,8 @@ class RecentTargets:
         temporary.replace(path)
 
     def _next_work(self, now):
-        if self.state.get("retry_after", 0) > now or sum(stamp > now - 86400 for stamp in self.state["requests"]) >= DAILY_REQUESTS:
+        # No daily ceiling: one search at a time, two seconds apart, pausing an hour after an archive failure.
+        if self.state.get("retry_after", 0) > now:
             return None, None, None
         pending = next((item for item in self.state["queries"].values()
                         if not item["checked"] and item.get("retry_after", 0) <= now), None)
@@ -248,7 +246,7 @@ class RecentTargets:
                 worked = False
             # Remain resumable without an open browser, including after the
             # daily request allowance or a temporary archive failure clears.
-            if self.stopping.wait(10 if worked else 60):
+            if self.stopping.wait(2 if worked else 60):
                 break
 
     def listing(self, *, background=True):
@@ -261,9 +259,7 @@ class RecentTargets:
                 self.thread.start()
             runs = {run["id"]: public_run(run) for item in self.state["queries"].values() for run in item["runs"]}
             runs = sorted((r for r in runs.values() if r), key=lambda r: (r["night"], r["start"]), reverse=True)
-            recent = sorted(stamp for stamp in self.state["requests"] if stamp > now - 86400)
-            resume = max(recent[-DAILY_REQUESTS] + 86400 if len(recent) >= DAILY_REQUESTS else 0,
-                         self.state.get("retry_after", 0))
+            resume = self.state.get("retry_after", 0)
             return {"runs": runs, "truncated": False,
                     "updating": bool(work_due and self.thread and self.thread.is_alive()),
                     "catalogue_hosts": len(self.hosts), "catalogue_date": catalog()[0]["retrieved"],
