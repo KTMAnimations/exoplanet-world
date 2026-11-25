@@ -55,7 +55,11 @@ def guarded_fitter(original):
             # A zero-width bound means the catalog gives no uncertainty for this
             # parameter, so EXOTIC pins it with no room to fit (e.g. a planet whose
             # NASA default row has no mid-transit-time uncertainty).
-            if values[0] >= values[1]:
+            # A reversed bound is not that. EXOTIC 4.3.1 writes the mid-transit
+            # range upper-first when the frames predate the catalog's reference
+            # transit, and its sampler covers the same interval either way, so
+            # those values reach EXOTIC exactly as it computed them.
+            if values[0] == values[1]:
                 raise FitSetupError(f"The catalog has no {label} uncertainty for this planet, so EXOTIC can't set a fitting range for it. This observation can't be reduced automatically without it.")
         for name in ("per", "ars", "rprs"):
             if name in prior and prior[name] <= 0:

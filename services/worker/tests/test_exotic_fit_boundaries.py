@@ -88,6 +88,10 @@ class FitBoundaryTests(unittest.TestCase):
             guarded_fitter(original)(time,data,errors,airmass,prior,{'rprs':[0.,0.]})
         with self.assertRaisesRegex(FitSetupError,'no mid-transit time uncertainty'):
             guarded_fitter(original)(time,data,errors,airmass,prior,{'tmid':[5.,5.]})
+        # EXOTIC's own reversed range, written for frames before the catalog epoch, is passed through untouched.
+        reversed_bounds={'tmid':[5.3,4.7]}
+        self.assertIs(guarded_fitter(original)(time,data,errors,airmass,prior,reversed_bounds),result)
+        self.assertEqual(original.call_args.args[5],{'tmid':[5.3,4.7]})
         # A malformed (non-finite) bound is reported as missing/invalid catalog values.
         with self.assertRaisesRegex(FitSetupError,'missing or invalid'):
             guarded_fitter(original)(time,data,errors,airmass,prior,{'rprs':[0.,np.inf]})
