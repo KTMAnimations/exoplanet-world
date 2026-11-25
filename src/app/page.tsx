@@ -55,7 +55,7 @@ export default function Home() {
 
         <section id="our-work" className={styles.work} aria-labelledby="work-heading">
           <div className={styles.sectionHead}>
-            <h2 id="work-heading">A submitted observation</h2>
+            <h2 id="work-heading">Example light curve</h2>
           </div>
           <div className={styles.workGrid}>
             <div className={styles.workCopy}>
