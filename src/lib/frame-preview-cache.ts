@@ -59,6 +59,16 @@ export class FramePreviewCache {
     }
   }
 
+  /** A frame already in memory or on disk; never starts a new request. */
+  async stored(key: string): Promise<FramePreview | undefined> {
+    const cached = this.get(key);
+    if (cached || !this.storage) return cached;
+    const generation = this.generation;
+    const saved = await this.storage.get(key).catch(() => undefined);
+    if (saved && generation === this.generation) this.remember(key, saved);
+    return saved;
+  }
+
   async load(key: string, loader: (signal: AbortSignal) => Promise<FramePreview>): Promise<FramePreview> {
     const cached = this.get(key);
     if (cached) return cached;

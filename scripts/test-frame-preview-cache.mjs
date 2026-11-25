@@ -171,3 +171,15 @@ test("a failed disk write is retryable and never marks an evictable frame as pre
   fail = false;
   assert.equal((await cache.load('first', async () => frame(0))).index, 0);
 });
+
+test("a preloaded frame evicted from memory is restored from disk without a request", async () => {
+  const disk = new Map();
+  const storage = {get: async key => structuredClone(disk.get(key)), put: async (key, value) => {disk.set(key, structuredClone(value));}, clear: async () => disk.clear()};
+  const cache = new FramePreviewCache(framePreviewBytes(frame(0)), storage);
+  await cache.load('first', async () => frame(0));
+  await cache.load('second', async () => frame(1));
+  assert.equal(cache.get('first'), undefined, 'The first frame left memory');
+  assert.equal((await cache.stored('first')).index, 0);
+  assert.equal(cache.get('first').index, 0, 'The restored frame is shown immediately afterwards');
+  assert.equal(await cache.stored('never-loaded'), undefined);
+});

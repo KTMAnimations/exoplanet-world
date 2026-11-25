@@ -25,7 +25,7 @@ function CutoffInput({ label, value, disabled, onCommit }: {
 const renderedFrames = new WeakMap<ViewerFrame, { key: string; image: ImageData }>();
 
 export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount, frameIndex, onFrame, disabled: locked, excluded, loading, loadError,
-  onSelectPixel, markers = [], selectionLabel, showFrameNavigation = true, viewportAspectRatio, preserveWhileLoading = false, overlay, children,
+  onSelectPixel, markers = [], selectionLabel, showFrameNavigation = true, viewportAspectRatio, preserveWhileLoading = false, loadingDelayMs = 0, overlay, children,
 }: {
   preview: ViewerFrame; display: FitsDisplaySettings; onDisplayChange: (settings: FitsDisplaySettings) => void;
   frameCount: number; frameIndex: number;
@@ -33,11 +33,20 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
   onSelectPixel?: (pixel: [number, number]) => void;
   markers?: { pixel: [number, number]; label: string; kind: "target" | "comparison" | "catalog-target" | "catalog-comparison" | "suggested-comparison" }[];
   selectionLabel?: string; showFrameNavigation?: boolean; viewportAspectRatio?: number; preserveWhileLoading?: boolean;
+  /** Keep the previous image on screen this long before covering it with the loading notice. */
+  loadingDelayMs?: number;
   /** Drawn over the image at its size; position children with percentages. */
   overlay?: ReactNode;
   children?: ReactNode;
 }) {
   const disabled = locked || loading || !!loadError;
+  const [loadingOverdue, setLoadingOverdue] = useState(false);
+  useEffect(() => {
+    if (!loading || !loadingDelayMs) return;
+    const timer = setTimeout(() => setLoadingOverdue(true), loadingDelayMs);
+    return () => { clearTimeout(timer); setLoadingOverdue(false); };
+  }, [loading, loadingDelayMs]);
+  const loadingNotice = loading && (!loadingDelayMs || loadingOverdue);
   const canvas = useRef<HTMLCanvasElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
@@ -134,7 +143,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
         {markers.map((marker) => <span key={`${marker.kind}:${marker.pixel.join(",")}`} className={`fits-star-marker fits-star-marker--${marker.kind}${marker.pixel[0] > preview.width * .75 ? " fits-star-marker--label-left" : ""}${marker.pixel[1] > preview.height * .92 ? " fits-star-marker--label-below" : ""}`} style={fitsMarkerPosition(marker.pixel, preview.width, preview.height)} aria-hidden="true"><span>{marker.label}</span></span>)}
         {overlay}
       </div>}
-      {(loading || loadError) && <div className={`fits-loading${loading && preserveWhileLoading && !loadError ? " fits-loading--buffering" : ""}`} role={loadError ? "alert" : "status"}>{loadError || <><LoaderCircle className="spin" aria-hidden="true" />Loading frame {frameIndex + 1}</>}</div>}
+      {(loadingNotice || loadError) && <div className={`fits-loading${loading && preserveWhileLoading && !loadError ? " fits-loading--buffering" : ""}`} role={loadError ? "alert" : "status"}>{loadError || <><LoaderCircle className="spin" aria-hidden="true" />Loading frame {frameIndex + 1}</>}</div>}
       {excluded && !loading && !loadError && <span className="frame-excluded-label">Excluded</span>}
     </div>
     {children}

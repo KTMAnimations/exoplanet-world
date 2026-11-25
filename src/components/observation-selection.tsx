@@ -389,7 +389,14 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (full) apply(full);
     // Cached seeks render immediately. Coalesce only cold requests while the
     // pointer crosses frames, so discarded positions do not occupy the worker.
-    else if (step === "frames" && displayedSnapshot.current.preview && displayedSnapshot.current.view === effectiveFrameView && !buffered) seekTimer = setTimeout(fetchPreview, 60);
+    // A preloaded frame that left memory is read back from disk without the delay.
+    else if (step === "frames" && displayedSnapshot.current.preview && displayedSnapshot.current.view === effectiveFrameView && !buffered) {
+      void scrubCache.current.stored(framePreviewKey(job.id, review.revision, loadAttempt, index, effectiveFrameView, "preview")).then(saved => {
+        if (abort.signal.aborted) return;
+        if (saved) fetchPreview();
+        else seekTimer = setTimeout(fetchPreview, 60);
+      });
+    }
     else fetchPreview();
     return () => { abort.abort(); clearTimeout(timer); clearTimeout(seekTimer); };
   }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step, effectiveFrameView, waitingForCurrentFrame, navigationIndices, playbackActive, inspectDetail, referenceKey]);
@@ -950,7 +957,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <div className="review-image-wrap">
           {viewerPreview ? <FitsFrameViewer preview={viewerPreview} display={display} onDisplayChange={setDisplay} frameCount={review.frames.length} frameIndex={index}
               onFrame={moveToFrame} disabled={disabled} excluded={excluded.includes(frame.path)} loading={!displayedPreview && !viewerError}
-              loadError={viewerError} preserveWhileLoading={step === "frames" && previewView === effectiveFrameView && viewerPreview.file === frame.path}
+              loadError={viewerError} loadingDelayMs={step === "frames" ? 250 : 0} preserveWhileLoading={step === "frames" && previewView === effectiveFrameView && viewerPreview.file === frame.path}
               showFrameNavigation={false} viewportAspectRatio={viewportFrame ? viewportFrame.width / viewportFrame.height : undefined}
               selectionLabel={step === "frames" ? `Review frame ${index + 1}` : mode === "target" ? "Select target star on reference image" : "Select comparison star on reference image"}
               onSelectPixel={canSelect && !preparation ? (point) => {
