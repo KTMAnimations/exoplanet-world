@@ -115,6 +115,39 @@ class LiverpoolTests(unittest.TestCase):
         with self.assertRaisesRegex(liverpool.ArchiveUnavailable, "Liverpool's archive is out of temporary storage"):
             liverpool.parse_listing(html, SEARCH)
 
+    def test_header_screen_reports_missing_calibration_before_import_and_ignores_unreadable_files(self):
+        run = {"files": [{"filename": "h_e_20190125_1_1_1_1.fits", "url": "/x"}]}
+        complete = fits.Header({"SIMPLE": True, "NAXIS": 2, **HEADER})
+        self.assertEqual(liverpool.header_error(run, read=lambda _: complete), (True, None))
+        unnamed = complete.copy()
+        for key in ("L1ZERO", "L1FLAT", "L1DATE"):
+            unnamed.remove(key, ignore_missing=True)
+        self.assertEqual(liverpool.header_error(run, read=lambda _: unnamed),
+                         (True, "Liverpool bias, trim or flat calibration is incomplete."))
+        self.assertEqual(liverpool.header_error(run, read=lambda _: fits.Header()), (False, None))
+
+        def unreachable(_):
+            raise OSError("offline")
+        self.assertEqual(liverpool.header_error(run, read=unreachable), (False, None))
+
+    def test_header_is_read_from_the_start_of_a_compressed_frame(self):
+        hdu = fits.PrimaryHDU(np.zeros((64, 64), dtype="float32"))
+        hdu.header.update({key: value for key, value in HEADER.items() if not key.startswith("NAXIS")})
+        buffer = io.BytesIO()
+        hdu.writeto(buffer)
+        packed = gzip.compress(buffer.getvalue())
+        class Reply:
+            status_code = 206
+            raw = SimpleNamespace(stream=lambda size, decode_content: iter([packed[:900], packed[900:]]))
+            def __enter__(self): return self
+            def __exit__(self, *a): return None
+        run = {"files": [{"filename": "h_e_20190125_1_1_1_1.fits.gz", "url": "https://telescope.livjm.ac.uk/archive/scratch/1234/h_e/Pub/h_e_20190125_1_1_1_1.fits.gz"}]}
+        with patch("app.liverpool.public_url", return_value=("https://example.invalid/frame", "", "")), \
+                patch("app.liverpool.requests.get", return_value=Reply()) as get:
+            header = liverpool.read_header(run)
+        self.assertEqual(get.call_args.kwargs["headers"], {"Range": f"bytes=0-{liverpool.HEADER_BYTES - 1}"})
+        self.assertEqual(header["L1STATZE"], HEADER["L1STATZE"])
+
     def test_archive_permission_failure_identifies_download_preparation(self):
         html = 'Failed to create user directory: /data/archive/scratch/123<BR>Permission denied (13, EACCES)'
         with self.assertRaisesRegex(liverpool.ArchiveUnavailable, "could not prepare download links"):

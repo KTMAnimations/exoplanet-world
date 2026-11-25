@@ -39,8 +39,9 @@ def public_run(run):
     # Only complete nights enter this cache. Re-evaluate filter eligibility so
     # newly reviewed profiles take effect without another archive request.
     return {**{key: run[key] for key in FIELDS}, **host, "query": search,
+            **({"header_error": run["header_error"]} if "header_error" in run else {}),
             "import_error": listing_filter_error(run["camera"], run["filter"], run["night"])
-            or exposure_error(run["camera"], run["start"][:10], run["exposure"])}
+            or exposure_error(run["camera"], run["start"][:10], run["exposure"]) or run.get("header_error")}
 
 
 def search_key(search):
@@ -133,6 +134,12 @@ class RecentTargets:
                         if not item["checked"] and item.get("retry_after", 0) <= now), None)
         if pending is not None:
             return pending, None, None
+        # Saved nights whose calibration headers have not been read yet.
+        pending = next((item for item in self.state["queries"].values()
+                        if not item.get("screened") and item.get("screen_tried", 0) < now - 86400
+                        and item.get("retry_after", 0) <= now), None)
+        if pending is not None:
+            return pending, None, None
         for key, host in self.state["hosts"].items():
             if key in self.hosts:
                 window = next((w for w in host["windows"] if w.get("retry_after", 0) <= now), None)
@@ -176,11 +183,12 @@ class RecentTargets:
                     # failed refresh: keep its saved rows and check again later.
                     logging.getLogger(__name__).warning("Liverpool night exceeds the complete-list limit: %s", pending["query"])
                     with self.lock:
-                        pending.update(checked=now, retry_after=0, error="Too many frames to list this night.")
+                        pending.update(checked=now, retry_after=0, screened=True, error="Too many frames to list this night.")
                 else:
                     runs = [visible for run in listing["runs"] if (visible := public_run(run)) is not None]
                     with self.lock:
-                        pending.update(runs=runs, checked=now, retry_after=0, error=None)
+                        pending.update(runs=runs, checked=now, retry_after=0, error=None, screen_tried=now,
+                                       screened=all(run.get("import_error") or "header_error" in run for run in runs))
             else:
                 start, end = date.fromisoformat(window["start"]), date.fromisoformat(window["end"])
                 limit = 10000 if (end - start).days == 1 else 1000

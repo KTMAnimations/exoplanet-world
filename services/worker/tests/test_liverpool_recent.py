@@ -49,7 +49,8 @@ class LiverpoolIndexTests(unittest.TestCase):
         self.client.scan.return_value = ([], False)
 
     def pending(self, *, checked=0, runs=None):
-        self.index.state["queries"][search_key(SEARCH)] = {"query": SEARCH, "checked": checked, "runs": runs or []}
+        self.index.state["queries"][search_key(SEARCH)] = {"query": SEARCH, "checked": checked, "runs": runs or [],
+                                                           "screened": bool(checked)}
 
     def window(self, start="2019-01-01", end="2020-01-01"):
         self.index.state["hosts"]["wasp12"] = {"names": host_names(self.host), "checked": 0,
@@ -150,6 +151,30 @@ class LiverpoolIndexTests(unittest.TestCase):
         self.assertEqual(restarted.listing(background=False)["runs"][0]["id"], self.run["id"])
         self.assertEqual(restarted.state["requests"], [self.now])
         self.assertIsNotNone(restarted.state["error"])
+
+    def test_saved_night_without_a_header_check_is_listed_again_and_blocked_before_import(self):
+        self.pending(checked=self.now, runs=[public_run(self.run)])
+        del self.index.state["queries"][search_key(SEARCH)]["screened"]
+        self.client.listing.return_value = {"runs": [{**self.run, "header_error": "Liverpool bias, trim or flat calibration is incomplete."}], "truncated": False}
+        self.assertTrue(self.index.step(self.now))
+        self.client.listing.assert_called_once()
+        run = self.index.listing(background=False)["runs"][0]
+        self.assertEqual(run["import_error"], "Liverpool bias, trim or flat calibration is incomplete.")
+        self.index.step(self.now + 1)
+        self.client.listing.assert_called_once()
+
+    def test_night_whose_header_could_not_be_read_is_retried_the_next_day(self):
+        self.pending(checked=self.now, runs=[public_run(self.run)])
+        del self.index.state["queries"][search_key(SEARCH)]["screened"]
+        self.client.listing.return_value = {"runs": [self.run], "truncated": False}
+        self.index.step(self.now)
+        self.assertIsNone(self.index.listing(background=False)["runs"][0]["import_error"])
+        self.index.step(self.now + 3600)
+        self.assertEqual(self.client.listing.call_count, 1)
+        self.client.listing.return_value = {"runs": [{**self.run, "header_error": None}], "truncated": False}
+        self.index.step(self.now + 86401)
+        self.assertEqual(self.client.listing.call_count, 2)
+        self.assertTrue(self.index.state["queries"][search_key(SEARCH)]["screened"])
 
     def test_verified_empty_night_replaces_stale_metadata(self):
         self.pending(runs=[public_run(self.run)])

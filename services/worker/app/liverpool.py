@@ -167,6 +167,48 @@ def read_response(response, limit, cancelled=None):
     return b"".join(content)
 
 
+HEADER_BYTES = 256 * 1024
+
+
+def read_header(run):
+    """The FITS header of a sequence's first frame, from the start of the file only."""
+    import zlib
+    frame = run["files"][0]
+    url, _, _ = public_url(frame["url"])
+    with requests.get(url, stream=True, timeout=(10, 30), allow_redirects=False,
+                      headers={"Range": f"bytes=0-{HEADER_BYTES - 1}"}) as response:
+        if response.status_code not in (200, 206):
+            raise ValueError("Liverpool header unavailable.")
+        data = b""
+        for chunk in response.raw.stream(64 * 1024, decode_content=False):
+            data += chunk
+            if len(data) >= HEADER_BYTES:
+                break
+    if frame["filename"].endswith(".gz"):
+        data = zlib.decompressobj(zlib.MAX_WBITS | 16).decompress(data, 64 * 2880)
+    return fits.Header.fromstring(data.decode("ascii", "replace"))
+
+
+def header_error(run, read=read_header):
+    """Why this sequence cannot be imported, judged from one frame's header.
+
+    Returns (screened, message). Calibration status is recorded only inside the
+    files, so the archive listing alone cannot show it.
+    """
+    from .liverpool_metadata import validate_header
+    try:
+        header = read(run)
+        if "SIMPLE" not in header or "NAXIS" not in header:
+            return False, None
+    except Exception:
+        return False, None  # Unread is not a verdict; the import still checks every frame.
+    try:
+        validate_header(header)
+    except ValueError as error:
+        return True, str(error)
+    return True, None
+
+
 class Archive:
     def __init__(self):
         self.cache, self.lock = OrderedDict(), Lock()
@@ -179,7 +221,13 @@ class Archive:
             if not fresh and saved and time.monotonic() - saved[0] < 120:
                 return saved[1]
         frames, truncated = self.scan(instrument, night, (date.fromisoformat(night) + timedelta(days=1)).isoformat(), target=target, limit=MAX_FRAMES)
-        result = {"runs": group_runs(frames, search, truncated), "truncated": truncated, "query": search,
+        runs = group_runs(frames, search, truncated)
+        for run in runs:
+            if not run["import_error"] and run["files"]:
+                screened, message = header_error(run)
+                if screened:
+                    run["header_error"] = run["import_error"] = message
+        result = {"runs": runs, "truncated": truncated, "query": search,
                   "source_url": SOURCE + "/DataProd/", "fetched_at": datetime.now(timezone.utc).isoformat()}
         with self.lock:
             self.cache[key] = (time.monotonic(), result)
