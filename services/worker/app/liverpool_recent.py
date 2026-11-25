@@ -14,7 +14,9 @@ from .liverpool_metadata import exposure_error, listing_filter_error
 from .lco_host_catalog import archive_host, archive_target, catalog, source_names
 
 VERSION = 2
-DAILY_REQUESTS = 240
+# Our own ceiling, not one Liverpool publishes: one catalogue search at a time,
+# ten seconds apart, so indexing stays a light load on a small public archive.
+DAILY_REQUESTS = 1000
 RECHECK = 7 * 86400
 FIELDS = ("id", "provider", "target", "night", "telescope", "site", "camera", "filter", "exposure", "dataset_scope",
           "frames", "darks", "calibrated", "start", "end", "import_error", "query")
@@ -246,7 +248,7 @@ class RecentTargets:
                 worked = False
             # Remain resumable without an open browser, including after the
             # daily request allowance or a temporary archive failure clears.
-            if self.stopping.wait(2 if worked else 60):
+            if self.stopping.wait(10 if worked else 60):
                 break
 
     def listing(self, *, background=True):
