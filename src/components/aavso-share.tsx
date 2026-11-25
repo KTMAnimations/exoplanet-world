@@ -18,6 +18,6 @@ export function AavsoShare() {
   }, []);
   if (!share) return null;
   return <section className={styles.share} aria-label="Exoplanet World submissions">
-    <p>Since Exoplanet World was founded, we’ve contributed <strong>{share.percent}% of submitted light curves</strong>.</p>
+    <p>Since Exoplanet World was founded, we’ve contributed <strong>{share.percent}% of <u>all</u> light curve submissions</strong>.</p>
   </section>;
 }
