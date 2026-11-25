@@ -1,5 +1,5 @@
 import snapshot from "../data/archive-timing.json" with { type: "json" };
-import { CLOCK_ALLOWANCE_DAYS } from "./transit-window.ts";
+import { CLOCK_ALLOWANCE_DAYS, archiveTransitCoverage, type ArchiveTransitCoverage } from "./transit-window.ts";
 import { planetCatalogKey } from "./finder-chart.ts";
 import type { ArchiveRun } from "./microobservatory";
 
@@ -21,32 +21,46 @@ type Window = Pick<ArchiveRun, "start" | "end" | "target"> & {frames?: number};
 const day = 86_400_000;
 const unknown = { rank: 3, label: "Transit timing unavailable" };
 
-function timing(row: Planet, start: number, end: number): ArchiveTiming {
-  const [name, , period, epoch, hours, periodError, epochError, variable, hasTimeSystem, durationError] = row;
+const VERDICT_RANK: Record<ArchiveTransitCoverage["kind"], number> = {
+  full: 0, "late-start": 1, "early-end": 1, middle: 1, "midpoint-only": 1, egress: 2, ingress: 2, "duration-unknown": 4, none: 4,
+};
+const VERDICT: Record<ArchiveTransitCoverage["kind"], string> = {
+  full: "full transit in window", "late-start": "no baseline before transit", "early-end": "no baseline after transit",
+  middle: "no baseline before or after transit", "midpoint-only": "midpoint in window, duration unknown",
+  egress: "transit end only", ingress: "transit start only", none: "no predicted transit",
+  "duration-unknown": "no predicted midpoint in window, duration unknown",
+};
+const span = (days: number) => days * 24 >= 1 ? `${(days * 24).toFixed(1)} h` : `${Math.round(days * 1440)} min`;
+
+/** One planet's verdict for a listed window. The verdict is EXOTIC's own rule
+ * (`archiveTransitCoverage`: is a predicted midpoint of its ephemeris in the
+ * frames?), the same one the review applies after import. Published timing
+ * uncertainty, timing variations and an unclear time standard are caveats on
+ * that verdict; they order nights within it but never replace it. */
+function timing(row: Planet, run: Window, start: number, end: number): ArchiveTiming {
+  const [name, , period, epoch, hours, periodError, epochError, variable, hasTimeSystem] = row;
   if (!period || !epoch) return unknown;
-  const cycle = Math.round(((start + end) / 2 - epoch) / period);
-  const mid = epoch + cycle * period;
+  const coverage = archiveTransitCoverage(run.start, run.end, { period, tranmid: epoch, duration: hours });
+  if (!coverage) return unknown;
+  const previous = epoch + Math.floor((start - CLOCK_ALLOWANCE_DAYS - epoch) / period) * period, upcoming = previous + period;
+  const inside = upcoming <= end + CLOCK_ALLOWANCE_DAYS;
+  const mid = inside || upcoming - end < start - previous ? upcoming : previous;
   const utc = new Date((mid - 2440587.5) * day).toISOString();
-  const when = `${name} · predicted midpoint ≈ ${utc.slice(0, 10)} ${utc.slice(11, 16)} UTC`;
-  if (variable) return { rank: 3, label: `${when} · transit times vary` };
-  if (!hasTimeSystem) return { rank: 3, label: `${name} · published time standard unclear` };
-  if (!periodError || !epochError) return { rank: 3, label: `${when} · timing uncertainty unpublished` };
-  if (!hours || hours >= period * 24) return { rank: 3, label: `${when} · transit duration unavailable` };
-  const midpointMargin = CLOCK_ALLOWANCE_DAYS + 3 * (epochError + Math.abs(cycle) * periodError);
-  if (!durationError) {
-    const inside = mid - midpointMargin >= start && mid + midpointMargin <= end;
-    return { rank: inside ? 1 : 3, label: `${when} · ${inside ? "midpoint in window" : "coverage uncertain"}, duration uncertainty unpublished` };
+  const caveats: string[] = [];
+  let reachable = false;
+  if (variable) caveats.push("transit times vary");
+  if (!hasTimeSystem) caveats.push("published time standard unclear");
+  if (!periodError || !epochError) caveats.push("timing uncertainty unpublished");
+  else {
+    const margin = 3 * (epochError + Math.abs(Math.round((mid - epoch) / period)) * periodError);
+    if (margin > CLOCK_ALLOWANCE_DAYS) caveats.push(`prediction uncertain by ±${span(margin)}`);
+    reachable = !inside && Math.max(start - mid, mid - end) - (hours ?? 0) / 48 <= margin;
   }
-  // Sum the three-sigma epoch and period errors conservatively. UTC frame
-  // times also need an allowance when compared to a barycentric ephemeris.
-  const margin = midpointMargin + 3 * durationError / 48;
-  const first = mid - hours / 48, last = mid + hours / 48;
-  if (start <= first - margin && end >= last + margin) return { rank: 0, label: `${when} · observing window spans ingress and egress` };
-  if (end < first - margin || start > last + margin) return { rank: 4, label: `${when} · outside observing window` };
-  if (mid - midpointMargin >= start && mid + midpointMargin <= end) return { rank: 1, label: `${when} · midpoint in window, partial or uncertain baseline` };
-  if (margin < hours / 48 && start < last - margin && end > first + margin)
-    return { rank: 2, label: `${when} · predicted ${end < mid ? "ingress" : start > mid ? "egress" : "transit"} overlaps the window` };
-  return { rank: 3, label: `${when} · overlap uncertain` };
+  const base = VERDICT_RANK[coverage.kind];
+  // A caveat sorts a night below the same verdict without one. A transit the
+  // published uncertainty could still move into the frames sorts above a clear miss.
+  const rank = base < 3 ? base + (caveats.length ? .5 : 0) : reachable ? 3.5 : base;
+  return { rank, label: [`${name} · predicted midpoint ≈ ${utc.slice(0, 10)} ${utc.slice(11, 16)} UTC`, VERDICT[coverage.kind], ...caveats].join(" · ") };
 }
 
 export function archiveTiming(run: Window): ArchiveTiming {
@@ -55,7 +69,7 @@ export function archiveTiming(run: Window): ArchiveTiming {
   const start = zoned(run.start), end = zoned(run.end), key = planetCatalogKey(run.target);
   if (!Number.isFinite(start + end) || end < start || end - start > 2) return unknown;
   const matches = /[A-Z]$/.test(run.target.trim()) ? hosts.get(key) : planets.get(key) ?? hosts.get(key);
-  return matches?.map(row => timing(row, start, end)).sort((a, b) => a.rank - b.rank)[0] ?? unknown;
+  return matches?.map(row => timing(row, run, start, end)).sort((a, b) => a.rank - b.rank)[0] ?? unknown;
 }
 
 // LT OBJECT labels can name an offset field. Keep a named planet specific,

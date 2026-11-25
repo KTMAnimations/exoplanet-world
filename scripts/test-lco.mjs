@@ -582,7 +582,12 @@ test('best coverage ranks the whole index before slicing and distinguishes uncer
   assert.equal(result.body.runs[0].id,good.id);
   assert.match(result.body.runs[0].timing.label,/midpoint.*UTC/);
   const variable = snapshot.planets.find(row => row[7] && row[2] && row[3]);
-  assert.equal(archiveTiming({...good,target:variable[0]}).rank,3);
+  // Timing variations are a caveat on the verdict, not a reason to withhold it.
+  const near = hours => new Date((variable[3] - 2440587.5 + hours / 24) * 86400000).toISOString();
+  const inWindow = archiveTiming({...good,target:variable[0],start:near(-12),end:near(12)});
+  assert.match(inWindow.label,/transit times vary/); assert.ok(inWindow.rank < 3);
+  const away = archiveTiming({...good,target:variable[0],start:near(variable[2]*12-3),end:near(variable[2]*12+3)});
+  assert.match(away.label,/no predicted (transit|midpoint).*transit times vary/); assert.ok(away.rank >= 3.5);
 });
 
 test("LCO sessions preserve separate imports and rank each configuration on its own timing and passband", () => {
