@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import styles from "@/app/home.module.css";
 
 const AUDIENCES = ["high school students", "college students", "teachers", "astronomy clubs", "citizen scientists",
-  "amateur astronomers", "astronomers", "stargazers", "space enthusiasts", "anyone"];
+  "amateur astronomers", "stargazers", "space enthusiasts", "anyone"];
 
 /** Homepage heading whose audience changes on a loop. The audience has a line
  *  of its own and every audience fits on it, so the heading never changes height. */

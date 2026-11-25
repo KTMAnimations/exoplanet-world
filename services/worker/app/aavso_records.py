@@ -43,9 +43,10 @@ class RecordCount:
     def __init__(self, path=None, status=page_status, pause=0.5):
         self.path = Path(path) if path is not None else None
         self.status, self.pause = status, pause
-        self.lock, self.stopping = Lock(), Event()
+        self.lock, self.stopping, self.wake = Lock(), Event(), Event()
         self.thread = None
         self.state = None
+        self.forced = 0
 
     def _path(self):
         return self.path or Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "runtime/work"))) / "aavso-record-count.json"
@@ -132,19 +133,27 @@ class RecordCount:
     def _run(self):
         while not self.stopping.is_set():
             try:
+                asked = self.wake.is_set()
+                self.wake.clear()
                 with self.lock:
                     self._load()
-                    due = time.time() - self.state["checked"] >= REFRESH
+                    now = time.time()
+                    # A submission of ours newer than the count asks for an early refresh.
+                    early = asked and now - self.forced >= 300
+                    due = early or now - self.state["checked"] >= REFRESH
+                if early:
+                    self.forced = now
                 if due and not self.refresh():
                     logging.getLogger(__name__).warning("AAVSO record count could not be refreshed; keeping the saved count")
             except Exception:
                 logging.getLogger(__name__).exception("AAVSO record count unavailable")
-            if self.stopping.wait(900):
-                break
+            self.wake.wait(900)
 
-    def summary(self, *, background=True):
+    def summary(self, *, background=True, seen=None):
         with self.lock:
             self._load()
+            if seen is not None and seen >= self.state["next"]:
+                self.wake.set()
             if background and (not self.thread or not self.thread.is_alive()) and not self.stopping.is_set():
                 self.thread = Thread(target=self._run, daemon=True, name="aavso-record-count")
                 self.thread.start()
@@ -156,6 +165,7 @@ class RecordCount:
 
     def close(self):
         self.stopping.set()
+        self.wake.set()
 
 
 record_count = RecordCount()

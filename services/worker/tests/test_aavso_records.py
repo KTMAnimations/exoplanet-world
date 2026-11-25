@@ -59,6 +59,12 @@ class AavsoRecordCountTests(unittest.TestCase):
         self.assertTrue(self.count.refresh(RECHECK + 1))
         self.assertEqual(self.summary()["records"], 1405)
 
+    def test_a_newer_submission_of_ours_asks_for_an_early_recount(self):
+        self.count.summary(background=False, seen=SEED_NEXT - 1)
+        self.assertFalse(self.count.wake.is_set())
+        self.count.summary(background=False, seen=SEED_NEXT)
+        self.assertTrue(self.count.wake.is_set())
+
 
 if __name__ == "__main__":
     unittest.main()

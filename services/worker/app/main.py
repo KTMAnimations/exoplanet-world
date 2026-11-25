@@ -1040,8 +1040,8 @@ def browse_recent_liverpool(_: Auth):
 
 
 @app.get("/aavso/record-count")
-def aavso_records(_: Auth):
-    return aavso_record_count.summary()
+def aavso_records(_: Auth, seen: int | None = None):
+    return aavso_record_count.summary(seen=seen)
 
 
 @app.get("/finder-chart")
