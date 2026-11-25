@@ -18,7 +18,9 @@ TERMINAL = {'complete', 'failed', 'cancelled'}
 # downloads the same light curves again. A quarter of the evidence budget, at least 2 GiB.
 TTL = 7 * 86400
 VIEW_GRACE = 900
-CACHE_BYTES = max(2 * 1024**3, EVIDENCE_BYTES // 4)
+# A tenth of the evidence budget: 4 GiB in production, where a quarter (10 GiB) left the
+# 45 GB disk too full to build a release.
+CACHE_BYTES = max(2 * 1024**3, EVIDENCE_BYTES // 10)
 VISUALS = {'curve', 'periodogram', 'folded', 'figures'}
 
 

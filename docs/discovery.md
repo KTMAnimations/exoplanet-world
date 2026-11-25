@@ -366,8 +366,9 @@ keywords restored; the retained download is unchanged.
 11 does so with the two changes above.
 
 A shared search keeps its full details (light curves, pixels, figures) for 7 days
-within a cache of a quarter of the evidence budget, at least 2 GiB
-(`retention.CACHE_BYTES`; 10 GiB in production). Over budget, searches whose signals
+within a cache of a tenth of the evidence budget, at least 2 GiB
+(`retention.CACHE_BYTES`; 4 GiB in production; a quarter, 10 GiB, until 25 Nov, when it
+left the server disk too full to build a release). Over budget, searches whose signals
 were all screened out expire first, then the least recently used. Until 27 Oct the cache
 was a fixed 2 GiB for 24 hours: follow-up stages then rebuilt 275 searches 427 times in
 12 hours, which filled the queue and kept the survey from starting new stars.
