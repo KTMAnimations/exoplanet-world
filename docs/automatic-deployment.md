@@ -69,6 +69,15 @@ manifests. Browser JavaScript still rebuilds for each source revision. Next.js
 retains `.next/cache` by dependency hash, without copying previous application
 source or private environment settings into a build. Logs identify cache hits
 and report build-stage timings. The first build primes these caches.
+The production host has two disks. The 45 GB system disk holds the releases, the
+native toolchain and other projects; `/opt/exoplanet-world/runtime` is a separate
+49 GB data disk. Since 25 Nov 2026 the build cache
+(`~/.cache/exoplanet-world-native-build`) is a link to
+`/opt/exoplanet-world/runtime/release-build-cache` on the data disk, so the
+3 GiB free-space check before a build measures that disk. When a release reports
+too little space, run `df -h / /opt/exoplanet-world/runtime` first: runtime data
+never fills the system disk.
+
 Only four completed archives and two versions of each build-stage cache are kept;
 these are disposable operator-owned build files, never runtime observations.
 
