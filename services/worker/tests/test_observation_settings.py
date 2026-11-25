@@ -62,6 +62,12 @@ class SettingsProvenanceTests(unittest.TestCase):
             self.assertEqual(settings["planet_name"], name)
             self.assertEqual(sources["planet_name"]["kind"], "missing")
 
+    def test_offset_field_labels_name_their_host_or_planet(self):
+        for label, name, kind in [("WASP-3_field_center", "WASP-3", "missing"), ("WASP-12 field centre", "WASP-12", "missing"),
+                                  ("WASP-12b_fld2", "WASP-12 b", "header")]:
+            settings, sources, _ = settings_from_header(fits.Header({"OBJECT": label}))
+            self.assertEqual((settings["planet_name"], sources["planet_name"]["kind"]), (name, kind), label)
+
     def test_explicit_header_values_override_defaults(self):
         settings, sources, _ = settings_from_header(fits.Header({
             "OBJECT": "Example c", "TELESCOP": "Cecilia", "FILTER": "V",

@@ -44,6 +44,8 @@ def settings_from_header(header):
     key, value = read(("OBJECT", "OBJNAME", "TARGET", "TARGNAME"))
     if value is not None:
         name = re.sub(r"[_\s]+", " ", str(value).strip())
+        # Archive labels such as "WASP-3_field_center" name an offset pointing at the same host.
+        name = re.sub(r" (?:field cent(?:er|re)|fld\d+)$", "", name, flags=re.I)
         name = re.sub(r"(?<=\d)([b-z])$", r" \1", name)
         if planet_host(name):
             assign("planet_name", name, "header", f"FITS {key}")
