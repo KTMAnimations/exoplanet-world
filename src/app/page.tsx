@@ -50,17 +50,6 @@ export default function Home() {
           </div>
         </section>
 
-        <section id="get-involved" className={styles.involvement} aria-labelledby="involvement-heading">
-          <div className={styles.sectionHead}>
-            <h2 id="involvement-heading">Choose a research project</h2>
-          </div>
-          <div className={styles.involvementRows}>
-            <Link href="/guides/exoplanet-research-without-a-telescope"><span className={styles.audience}>Independent students</span><div><h3>Analyze a transit from home</h3><p>Pick one night of public data. Measure the dip in starlight in your browser, even if you’ve never used a telescope.</p></div><ArrowRight aria-hidden="true" /></Link>
-            <Link href="/guides/exoplanet-research-paper"><span className={styles.audience}>Student researchers</span><div><h3>Work toward an astronomy paper</h3><p>Contribute a light curve that other researchers can use, or study a question of your own across several observing nights.</p></div><ArrowRight aria-hidden="true" /></Link>
-            <Link href="/contact#educators"><span className={styles.audience}>Club leaders and teachers</span><div><h3>Start research at your school or club</h3><p>Starting a club yourself or planning a class project? Get in touch about a first observing night for your group to analyze.</p></div><ArrowRight aria-hidden="true" /></Link>
-          </div>
-        </section>
-
         <section id="our-work" className={styles.work} aria-labelledby="work-heading">
           <div className={styles.sectionHead}>
             <h2 id="work-heading">A submitted observation</h2>
