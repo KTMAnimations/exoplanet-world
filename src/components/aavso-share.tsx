@@ -18,8 +18,7 @@ export function AavsoShare() {
   }, []);
   if (!share) return null;
   return <section className={styles.share} aria-label="Exoplanet World submissions to AAVSO">
-    <strong>{share.percent}%</strong>
-    <p>of the exoplanet light curves submitted to <a href="https://apps.aavso.org/exosite/" target="_blank" rel="noreferrer">AAVSO</a> since October 2026 came from Exoplanet World.
-      <small>{share.ours.toLocaleString("en-US")} of {share.records.toLocaleString("en-US")} submissions</small></p>
+    <p>Since Exoplanet World was founded in October 2026, we’ve contributed <strong>{share.percent}% of all exoplanet transits</strong> submitted to <a href="https://apps.aavso.org/exosite/" target="_blank" rel="noreferrer">AAVSO</a>.</p>
+    <small>{share.ours.toLocaleString("en-US")} of the {share.records.toLocaleString("en-US")} submissions AAVSO has received since then</small>
   </section>;
 }
