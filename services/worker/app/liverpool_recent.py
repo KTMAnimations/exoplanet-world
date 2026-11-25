@@ -172,10 +172,15 @@ class RecentTargets:
             if pending is not None:
                 listing = self.client.listing(**pending["query"], fresh=True)
                 if listing["truncated"]:
-                    raise ValueError("A Liverpool night exceeds the complete-list limit.")
-                runs = [visible for run in listing["runs"] if (visible := public_run(run)) is not None]
-                with self.lock:
-                    pending.update(runs=runs, checked=now, retry_after=0, error=None)
+                    # Too many frames to list is a property of this night, not a
+                    # failed refresh: keep its saved rows and check again later.
+                    logging.getLogger(__name__).warning("Liverpool night exceeds the complete-list limit: %s", pending["query"])
+                    with self.lock:
+                        pending.update(checked=now, retry_after=0, error="Too many frames to list this night.")
+                else:
+                    runs = [visible for run in listing["runs"] if (visible := public_run(run)) is not None]
+                    with self.lock:
+                        pending.update(runs=runs, checked=now, retry_after=0, error=None)
             else:
                 start, end = date.fromisoformat(window["start"]), date.fromisoformat(window["end"])
                 limit = 10000 if (end - start).days == 1 else 1000

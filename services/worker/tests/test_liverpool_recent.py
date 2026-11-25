@@ -129,9 +129,20 @@ class LiverpoolIndexTests(unittest.TestCase):
         self.assertEqual(windows[0]["end"], windows[1]["start"])
         self.assertEqual((windows[0]["start"], windows[1]["end"]), ("2019-01-01", "2020-01-01"))
 
-    def test_failed_or_truncated_refresh_preserves_old_complete_rows(self):
+    def test_oversized_night_keeps_saved_rows_without_reporting_a_failed_refresh(self):
         self.pending(runs=[public_run(self.run)])
         self.client.listing.return_value = {"runs": [], "truncated": True}
+        with self.assertLogs("app.liverpool_recent", level="WARNING"):
+            self.index.step(self.now)
+        listing = self.index.listing(background=False)
+        self.assertEqual(listing["runs"][0]["frames"], 12)
+        self.assertIsNone(listing["unavailable_reason"])
+        self.index.step(self.now + 3601)
+        self.assertEqual(self.client.listing.call_count, 1, "The night is not retried every hour")
+
+    def test_failed_refresh_preserves_old_complete_rows(self):
+        self.pending(runs=[public_run(self.run)])
+        self.client.listing.side_effect = ValueError("Unreadable listing")
         with self.assertLogs("app.liverpool_recent", level="ERROR"):
             self.index.step(self.now)
         self.assertEqual(self.index.listing(background=False)["runs"][0]["frames"], 12)
