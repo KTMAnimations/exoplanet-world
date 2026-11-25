@@ -32,9 +32,9 @@
 .heroCycle { display: grid; }
 .heroCycle > span { grid-area: 1 / 1; }
 .heroCycle > span > span { visibility: hidden; }
-.heroCycle > span > em { color: var(--green); font-style: normal; opacity: 0; transition: opacity .2s ease; }
+.heroCycle > span > em { color: var(--green); font-style: normal; opacity: 0; transition: opacity .15s ease; }
 .heroCycle > .heroCycleActive > span { visibility: visible; }
-.heroCycle > .heroCycleActive > em { opacity: 1; transition: opacity .35s ease .2s; }
+.heroCycle > .heroCycleActive > em { opacity: 1; transition: opacity .25s ease .15s; }
 @media (prefers-reduced-motion: reduce) { .heroCycle > span > em, .heroCycle > .heroCycleActive > em { transition: none; } }
 .heroIntro { max-width: 620px; margin: 28px 0 32px; color: #fff; font-size: 18px; line-height: 1.7; }
 .primaryLink { display: inline-flex; justify-content: center; align-items: center; gap: 24px; min-height: 49px; padding: 11px 22px; border: 1px solid var(--home-green); background: var(--home-green); color: white; font-size: 13px; font-weight: 750; text-decoration: none; }

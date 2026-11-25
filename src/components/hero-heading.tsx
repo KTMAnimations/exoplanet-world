@@ -10,7 +10,7 @@ const AUDIENCES = ["high school students", "citizen scientists", "astronomers", 
 export function HeroHeading({ id }: { id: string }) {
   const [active, setActive] = useState(0);
   useEffect(() => {
-    const timer = setInterval(() => setActive(value => (value + 1) % AUDIENCES.length), 2400);
+    const timer = setInterval(() => setActive(value => (value + 1) % AUDIENCES.length), 1500);
     return () => clearInterval(timer);
   }, []);
   return <h1 id={id} className={styles.heroCycle} aria-label={`Exoplanet research for ${AUDIENCES.slice(0, -1).join(", ")} and ${AUDIENCES.at(-1)}`}>
