@@ -47,6 +47,7 @@ from .transit_model import nasa_parameters, saved_result, report_result, curve_f
 from .lco_recent import recent_targets
 from .liverpool import MANIFEST as LIVERPOOL_MANIFEST, archive as liverpool, import_archive as import_liverpool
 from .liverpool_recent import recent_targets as liverpool_recent
+from .aavso_records import record_count as aavso_record_count
 from .models import PublishedTransitRequest
 from .discovery.manager import DiscoveryManager
 from .discovery.api import router as discovery_router
@@ -110,6 +111,7 @@ async def lifespan(_app):
         stopping.set()
         catalog_stopping.set()
         liverpool_recent.close()
+        aavso_record_count.close()
         if startup is not None:
             # Do not cancel a live to_thread scan and race stop() against it.
             await startup
@@ -1035,6 +1037,11 @@ def browse_recent_liverpool(_: Auth):
         return liverpool_recent.listing()
     except ValueError as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
+
+
+@app.get("/aavso/record-count")
+def aavso_records(_: Auth):
+    return aavso_record_count.summary()
 
 
 @app.get("/finder-chart")

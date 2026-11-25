@@ -391,3 +391,13 @@ export async function browseRecentLiverpool() {
   if (!response.ok) throw new Response(payload.detail ?? "Could not load Liverpool observations.", { status: 502 });
   return payload as import("@/lib/liverpool").LiverpoolListing;
 }
+
+export type AavsoRecordCount = { first: number; through: number; records: number; excluded: number[]; checked: number | null };
+
+/** Records in AAVSO's exoplanet database since Exoplanet World's first submission. */
+export async function aavsoRecordCount(): Promise<AavsoRecordCount> {
+  const response = await workerFetch("/aavso/record-count", { headers: headers(), cache: "no-store" }, 1, 10_000);
+  const payload = await workerPayload(response, "Could not read the AAVSO record count.");
+  if (!response.ok) throw new Response(payload.detail ?? "Could not read the AAVSO record count.", { status: 502 });
+  return payload as AavsoRecordCount;
+}

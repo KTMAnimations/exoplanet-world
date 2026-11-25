@@ -63,6 +63,15 @@
 .mission h2 { max-width: 220px; }
 .missionBody { max-width: 880px; font-size: 18px; line-height: 1.8; }
 .missionBody p { margin: 0; }
+.share { display: flex; align-items: center; gap: 28px; width: min(1280px, calc(100% - 96px)); margin: 0 auto; padding: 44px 0 0; }
+.share strong { color: var(--home-green); font-size: 76px; font-weight: 800; line-height: 1; letter-spacing: -.045em; }
+.share p { max-width: 520px; margin: 0; font-size: 19px; line-height: 1.45; }
+.share small { display: block; margin-top: 6px; font-size: 13px; }
+@media (max-width: 760px) {
+  .share { width: calc(100% - 40px); gap: 18px; padding-top: 32px; }
+  .share strong { font-size: 54px; }
+  .share p { font-size: 16px; }
+}
 .work { padding: 72px 0 58px; }
 .sectionHead { margin-bottom: 38px; }
 .workGrid { display: grid; grid-template-columns: .9fr 1.1fr; gap: 72px; align-items: center; }

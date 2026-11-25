@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
+import { AavsoShare } from "@/components/aavso-share";
 import { HeroHeading } from "@/components/hero-heading";
 import { PublicSiteShell } from "@/components/public-site-shell";
 import { HCB_DONATION_URL } from "@/lib/nonprofit";
@@ -49,6 +50,8 @@ export default function Home() {
             <a href="https://www.ucsb.edu/" target="_blank" rel="noreferrer"><Image className={styles.ucsb} src="/affiliations/ucsb.svg" alt="UC Santa Barbara" width={197} height={14} unoptimized /></a>
           </div>
         </section>
+
+        <AavsoShare />
 
         <section id="our-work" className={styles.work} aria-labelledby="work-heading">
           <div className={styles.sectionHead}>
