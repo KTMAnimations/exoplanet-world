@@ -54,12 +54,9 @@ export default function Home() {
         <AavsoShare />
 
         <section id="our-work" className={styles.work} aria-labelledby="work-heading">
-          <div className={styles.sectionHead}>
-            <h2 id="work-heading">Example light curve</h2>
-          </div>
           <div className={styles.workGrid}>
             <div className={styles.workCopy}>
-              <h3>WASP-39 b on 7 June 2024</h3>
+              <h2 id="work-heading">WASP-39 b on 7 June 2024</h2>
               <p>Each point on this plot comes from an observation of the star. The 558 measurements show the dip as WASP-39 b crossed in front of it.</p>
               <div className={styles.researchSteps}>
                 <h4>Access to telescope data</h4><p>Use public telescope data or upload observations of your own. You can start without owning a telescope.</p>
