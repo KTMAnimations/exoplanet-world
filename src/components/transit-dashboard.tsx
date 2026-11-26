@@ -55,6 +55,8 @@ import {
 } from "lucide-react";
 import { ChangeEvent, DragEvent, cloneElement, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { fitSnr } from "@/lib/fit-snr";
+import { PlanetFactsBlock } from "@/components/planet-facts";
+import type { PlanetFacts } from "@/lib/planet-fact-text";
 import { galleryPlanets, matchesGallerySearch, observerAttribution, planetBySlug, planetKey, planetSummary, publicGraphs, type GalleryCard } from "@/lib/gallery";
 import { jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
 import type { SubmissionServiceProgress as SubmissionProgress } from "@/lib/submission";
@@ -85,13 +87,13 @@ const DashboardPages = createContext<Record<View, React.ReactNode> | null>(null)
 
 /** A planet page's planet. Its key and name are missing when the server could not read the gallery. */
 export type GalleryPlanetRef = { slug: string; key?: string; name?: string };
-type GalleryServerProps = { initial?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef };
+type GalleryServerProps = { initial?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef; facts?: PlanetFacts | null };
 
-export function DashboardPage({ view, gallery, planets, planet }: { view: View; gallery?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef }) {
+export function DashboardPage({ view, gallery, planets, planet, facts }: { view: View; gallery?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef; facts?: PlanetFacts | null }) {
   const pages = useContext(DashboardPages);
   if (!pages) throw new Error("DashboardPage requires the dashboard layout.");
   // The gallery page passes the cards it rendered on the server, so they are in the first HTML.
-  if (view === "gallery" && (gallery?.length || planets || planet)) return cloneElement(pages.gallery as React.ReactElement<GalleryServerProps>, { initial: gallery, planets, planet });
+  if (view === "gallery" && (gallery?.length || planets || planet)) return cloneElement(pages.gallery as React.ReactElement<GalleryServerProps>, { initial: gallery, planets, planet, facts });
   return pages[view];
 }
 
@@ -1340,7 +1342,7 @@ function ArtifactList({ job }: { job: JobRecord }) {
   return <div className="artifact-strip">{visible.map((artifact) => <a key={artifact.path} href={resolveArtifact?.(job.id, artifact.path) ?? artifactUrl(job, artifact)} target={artifact.kind === "package" ? undefined : "_blank"} rel="noreferrer"><FileArchive /><span><strong>{artifact.name}</strong><small>{formatBytes(artifact.size)}</small></span><Download /></a>)}</div>;
 }
 
-function Gallery({ contributions: loaded, initial, planets: planetIndex, planet, loading, error, onRetry }: { contributions: GalleryCard[]; initial?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef; loading: boolean; error: string; onRetry: () => void }) {
+function Gallery({ contributions: loaded, initial, planets: planetIndex, planet, facts, loading, error, onRetry }: { contributions: GalleryCard[]; initial?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef; facts?: PlanetFacts | null; loading: boolean; error: string; onRetry: () => void }) {
   // Keep the server's cards on screen until the complete list replaces them. A planet
   // page is sent only its own light curves, so a partial list never replaces them.
   const contributions = initial?.length && (!loaded.length || (planet ? loading || Boolean(error) : loading && loaded.length < initial.length)) ? initial : loaded;
@@ -1371,7 +1373,7 @@ function Gallery({ contributions: loaded, initial, planets: planetIndex, planet,
       <Link href="/gallery" className={planetSection ? undefined : "active"} aria-current={planetSection ? undefined : "page"}>Light curves</Link>
       <Link href="/gallery/planets" className={planetSection ? "active" : undefined} aria-current={planetIndex ? "page" : undefined}>Planets</Link>
     </nav>
-    {planet ? shown && <p className="gallery-summary">{planetSummary(shown)}</p>
+    {planet ? shown && <><p className="gallery-summary">{planetSummary(shown)}</p>{facts && <PlanetFactsBlock facts={facts} name={planet.name ?? shown.name} />}</>
       : <label className="archive-search gallery-search"><Search size={16} /><span className="sr-only">Search by observer or planet</span><input type="search" placeholder="Search by observer or planet" value={search} onChange={event=>setSearch(event.target.value)} /></label>}
     {error && <p className="field-note field-note--error" role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
     {loading && (planetIndex ? !listed.length : !filtered.length) ? planetIndex ? <section className="records-empty records-empty--message" aria-busy="true"><strong role="status">Loading planets</strong></section>

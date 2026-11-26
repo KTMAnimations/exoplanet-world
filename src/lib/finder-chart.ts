@@ -150,12 +150,17 @@ export function normalizeFinderChart(payload: unknown, host: string): FinderChar
   return { host, chart_id: chart.chartid };
 }
 
-export function planetCoordinatesUrl(planetName: string): string {
-  const url = new URL("https://exoplanetarchive.ipac.caltech.edu/TAP/sync");
+/** The TAP condition matching a planet's name however it is spaced or hyphenated. Check the returned pl_name against planetCatalogKey. */
+export function planetNameCondition(planetName: string): string {
   // TAP's broad formatting search is checked against the stricter key above,
   // so dropping a coordinate's minus sign can never identify a different star.
   const name = planetCatalogKey(planetName).replaceAll("−", "").replaceAll("'", "''");
-  url.search = new URLSearchParams({ query: `select pl_name,hostname,ra,dec from pscomppars where lower(replace(replace(replace(pl_name,'-',''),' ',''),'_','')) = '${name}'`, format: "json" }).toString();
+  return `lower(replace(replace(replace(pl_name,'-',''),' ',''),'_','')) = '${name}'`;
+}
+
+export function planetCoordinatesUrl(planetName: string): string {
+  const url = new URL("https://exoplanetarchive.ipac.caltech.edu/TAP/sync");
+  url.search = new URLSearchParams({ query: `select pl_name,hostname,ra,dec from pscomppars where ${planetNameCondition(planetName)}`, format: "json" }).toString();
   return url.href;
 }
 

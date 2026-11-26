@@ -739,6 +739,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .gallery-search:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px rgba(0,168,107,.1); }
 .gallery-tabs { margin-bottom: 16px; }
 .gallery-summary { margin: 0 0 20px; color: var(--muted); font-size: 13px; }
+.planet-facts { margin: 0 0 24px; }
+.planet-facts dl { margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px 24px; }
+.planet-facts dt { color: var(--muted); font-size: 12px; }
+.planet-facts dd { margin: 2px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.planet-facts p { margin: 14px 0 0; color: var(--muted); font-size: 12px; }
+.planet-facts a { color: inherit; text-decoration: underline; }
 .planet-table { overflow-x: auto; border: 1px solid var(--line); border-radius: 13px; }
 .planet-table table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .planet-table th, .planet-table td { padding: 11px 15px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
