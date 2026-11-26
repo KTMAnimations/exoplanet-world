@@ -2,11 +2,12 @@
 /* eslint-disable @next/next/no-img-element -- Display the original scientific plots. */
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import type { GalleryCard } from "@/lib/gallery";
 
-export function GalleryPlots({ contribution }: { contribution: GalleryCard }) {
+export function GalleryPlots({ contribution, planetHref }: { contribution: GalleryCard; planetHref?: string }) {
   const graphs = contribution.graphs.filter(graph => graph.url);
   const initial = graphs[0]?.key ?? "lightcurve";
   const [selected, setSelected] = useState<string>(initial);
@@ -53,7 +54,7 @@ export function GalleryPlots({ contribution }: { contribution: GalleryCard }) {
   const current = graphs.find(graph => graph.key === selected);
   const pending = selected !== "geometry" && current?.source === "exotic" && !ready.includes(selected);
   return <>
-    <div className="gallery-card__head" onPointerEnter={() => setEngaged(true)} onFocus={() => setEngaged(true)}><h2>{contribution.target}</h2>
+    <div className="gallery-card__head" onPointerEnter={() => setEngaged(true)} onFocus={() => setEngaged(true)}><h2>{planetHref ? <Link href={planetHref} prefetch={false}>{contribution.target}</Link> : contribution.target}</h2>
       <div className="record-tabs" role="group" aria-label={`Scientific output for ${contribution.target}`}>
         {graphs.map(graph => <button type="button" key={graph.key} aria-pressed={selected === graph.key} className={selected === graph.key ? "active" : ""}
           onPointerEnter={() => preload(graph.key)} onFocus={() => preload(graph.key)} onClick={() => choose(graph.key)}>{graph.label}</button>)}
