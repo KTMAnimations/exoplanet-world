@@ -23,7 +23,10 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         "Content-Type": MIME[extension] ?? "application/octet-stream",
         "Content-Length": String(data.length),
         "Content-Disposition": `${disposition}; filename*=UTF-8''${encodeURIComponent(name)}`,
-        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+        // A submitted plot never changes. Browsers keep it for a day, so a
+        // withdrawn record stops being shown from their cache within that time.
+        "Cache-Control": disposition === "inline" && ["png", "jpg", "jpeg"].includes(extension) ? "public, max-age=86400" : "no-store",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   } catch {

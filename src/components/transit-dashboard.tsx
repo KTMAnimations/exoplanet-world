@@ -1354,7 +1354,10 @@ function Gallery({ contributions, loading, error, onRetry }: { contributions: Ga
   return <div className="product-page page-enter"><header className="page-head"><h1>Light curve gallery</h1></header>
     <label className="archive-search gallery-search"><Search size={16} /><span className="sr-only">Search by observer or planet</span><input type="search" placeholder="Search by observer or planet" value={search} onChange={event=>setSearch(event.target.value)} /></label>
     {error && <p className="field-note field-note--error" role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
-    {loading && filtered.length === 0 ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading light curves</strong></section>
+    {loading && filtered.length === 0 ? <section className="gallery-grid" aria-busy="true"><p className="sr-only" role="status">Loading light curves</p>
+      {Array.from({length:6}, (_, index) => <div key={index} className="gallery-card gallery-card--loading" aria-hidden="true">
+        <div className="gallery-card__head"><i /><i /></div><div className="gallery-card__plots" data-loading="" /><div className="gallery-card__body"><i /><i /></div>
+      </div>)}</section>
       : !error && !contributions.length ? <section className="records-empty records-empty--message"><strong>No submitted observations yet</strong></section>
       : !filtered.length && !error ? <section className="records-empty records-empty--message"><strong>No observations match your search</strong></section>
       : <section className="gallery-grid">{filtered.map((contribution) => <ContributionCard key={contribution.id} contribution={contribution} />)}</section>}
