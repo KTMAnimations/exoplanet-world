@@ -305,6 +305,7 @@ test("initial snapshot returns owned saved jobs without waiting for the worker",
 
 test('Local opening progress uses transferred frames and bytes instead of an unbounded animation',()=>{
   assert.deepEqual(JSON.parse(JSON.stringify(reductionProgress('Downloaded 3 of 12 original frames…'))),{label:'Original frame transfer',percent:25});
+  assert.deepEqual(JSON.parse(JSON.stringify(reductionProgress('Downloaded 1475 of 5900 MB · 40 of 162 original frames'))),{label:'Original frame transfer',percent:25});
   assert.equal(reductionProgress('Copying original input · 0%').percent,0);
   assert.equal(reductionProgress('Copying original input · 64%').percent,64);
   assert.equal(reductionProgress('Copying original input · 100%').percent,100);

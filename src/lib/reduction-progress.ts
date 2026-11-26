@@ -6,6 +6,7 @@ export function reductionProgress(message: string): { label: string; percent: nu
     [/^Downloading analysis files · (\d+) of (\d+) bytes$/, "Analysis file download"],
     [/^(?:Downloading|Checking saved|Retrying) (?:(?:LCO|Liverpool) )?FITS (\d+) of (\d+)$/, "FITS download"],
     [/^Downloaded (\d+) of (\d+) original frames…$/, "Original frame transfer"],
+    [/^Downloaded (\d+) of (\d+) MB · \d+ of \d+ original frames$/, "Original frame transfer"],
     [/^Extracting files (\d+) of (\d+)$/, "Archive extraction"],
     [/^Verifying imported FITS (\d+) of (\d+)$/, "FITS verification"],
     [/^Reading FITS headers (\d+) of (\d+)$/, "FITS headers"],

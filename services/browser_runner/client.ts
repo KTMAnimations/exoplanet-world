@@ -777,7 +777,9 @@ export class BrowserWorkspace {
             startupProgress();
           }
           const current = this.active ? this.jobs.get(this.active) : null;
-          if (data.message) this.message = data.message;
+          // Interpreter start-up runs beside a transfer of the originals; the
+          // transfer is what the person is waiting for, so its count stays shown.
+          if (data.message && (this.active || !this.importing.size)) this.message = data.message;
           const analysis = this.backgroundAnalysis;
           const analysisStatus = analysis ? this.cache.get(analysis.key) as Json | undefined : undefined;
           if (current && analysis?.jobId === current.id && analysisStatus?.phase !== "saving"
@@ -1295,15 +1297,27 @@ export class BrowserWorkspace {
       {
         if (!saved) this.warmInterpreter(id);
         const preparation = this.prepareDuringDownload(id, signal);
+        // Frames are tens of megabytes each, so count megabytes as they arrive
+        // rather than waiting for whole frames to finish.
+        const megabyte = 1_000_000, arriving = new Map<number, number>();
+        let framesDone = 0, frameTotal = descriptor.files.length, reported = "";
+        const reportTransfer = () => {
+          let bytes = 0;
+          for (const frame of descriptor.files) bytes += arriving.get(frame.index) ?? (transfer.files[frame.index] ? frame.bytes : 0);
+          const total = Math.max(1, Math.ceil(size / megabyte));
+          const message = `Downloaded ${Math.min(total, Math.floor(bytes / megabyte))} of ${total} MB · ${framesDone} of ${frameTotal} original frames`;
+          if (message !== reported) { reported = message; this.message = message; this.onChange(); }
+        };
         await downloadDirectoryFrames({ descriptor, key, files: transfer.files, signal, frameReady:preparation.frameReady,
           readCached: readLocalSource, remove: removeLocalSource, checkpoint: saveTransfer,
-          onProgress: (completed, total) => {
-            this.message = `Downloaded ${completed} of ${total} original frames…`; this.onChange();
-          },
+          onProgress: (completed, total) => { framesDone = completed; frameTotal = total; reportTransfer(); },
           download: async (frame, transferSignal) => {
             const original = await this.network(`/api/jobs/${id}/browser-source?disk=true&frame=${frame.index}&source=${descriptor.source_sha256}${preparedOnly ? "&prepare=true" : ""}`, { cache: "no-store", signal: transferSignal });
             if (!original.ok) { await readApiResponse(original, "Could not download this original frame"); throw new Error("Original frame unavailable"); }
-            return writeLocalSource(key, frame.path.slice(8), original.body!, frame.bytes, transferSignal, frame.sha256);
+            try {
+              return await writeLocalSource(key, frame.path.slice(8), original.body!, frame.bytes, transferSignal, frame.sha256, false,
+                received => { arriving.set(frame.index, received); reportTransfer(); });
+            } finally { arriving.delete(frame.index); }
           },
         }).finally(preparation.close);
         const files = transfer.files.filter((file): file is LocalSource => !!file);
