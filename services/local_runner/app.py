@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from .cloud import CloudConnection, CloudError, read_json, write_json
 
@@ -498,8 +498,6 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
                 action += "/stop"
             elif params.pop("status", None) == "true":
                 action += "/status"
-        if action == "review/preparation" and request.method == "POST" and params.get("retry"):
-            params.pop("retry")
         if action == "retry":
             if worker.store.get(job_id).state.value != "failed":
                 raise HTTPException(409, "Only a failed observation can be retried.")

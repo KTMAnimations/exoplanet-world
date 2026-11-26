@@ -333,7 +333,6 @@ async function requestBrowserControl(userId: string, id: string, requester: stri
 }
 
 export class BrowserWorkspace {
-  private assistedSolves = new Set<string>();
   // A server-assisted plate solve does not move the browser reduction. Keep
   // the execution choice stable; the plate-solver panel reports its own host.
   executionLocation(id: string): "browser" | "server" { return !this.importing.has(id) && this.jobs.get(id)?.serverMode ? "server" : "browser"; }
@@ -1439,7 +1438,6 @@ export class BrowserWorkspace {
     if (this.active && this.active !== id) throw new Error("Another observation is computing. Stop it from its observation page.");
     if (this.archivePrefetch?.id === id) await this.cancelPrefetch();
     this.importing.get(id)?.abort();
-    this.assistedSolves.delete(id);
     this.operation++; this.active = null; this.backgroundAnalysis = null;
     this.stopWorker(); this.mounting = null;
     const stops: Promise<unknown>[] = [];
@@ -1777,7 +1775,7 @@ export class BrowserWorkspace {
       return this.network(`/api/browser/jobs/${job.id}/solve?${search}`, {
         method: "DELETE", credentials: "same-origin", headers: { "x-browser-device": this.deviceId }, signal,
       }).then(response => readApiResponse<Json>(response, "Could not stop plate solving")).then(result => {
-        this.assistedSolves.delete(job.id); this.cache.set(key, result); this.onChange(); return result;
+        this.cache.set(key, result); this.onChange(); return result;
       }).catch(error => {
         // The browser stopped, but assistance may still be running. Resume
         // server status checks rather than claiming that cancellation succeeded.
@@ -1891,7 +1889,7 @@ export class BrowserWorkspace {
           const search = new URLSearchParams({ context: JSON.stringify({ ...context, request_id: plate!.requestId, force: request.force === true, hints }) });
           plate!.assisted = true;
           plate!.status = { ...plate!.status, state: "uploading", message: "Sending reference frame to solver…" };
-          this.assistedSolves.add(job.id); this.onChange();
+          this.onChange();
           const result = await readApiResponse<Json>(await this.network(`/api/browser/jobs/${job.id}/solve?${search}`, {
             method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/fits", "x-browser-device": this.deviceId },
             body: new Blob([image], { type: "application/fits" }), signal,
@@ -1904,12 +1902,9 @@ export class BrowserWorkspace {
             signal.throwIfAborted();
             if (generation !== this.operation) throw new Error("Plate solving stopped.");
             withSolverAvailability(adopted, result);
-            this.assistedSolves.delete(job.id);
             this.cache.set(key, adopted); await this.checkpoint(job); return adopted;
           }
           this.cache.set(key, result); return result;
-        } catch (error) {
-          this.assistedSolves.delete(job.id); throw error;
         } finally { if (!idleReview && generation === this.operation) this.active = null; this.onChange(); }
       }
       let remote: Json | undefined;
@@ -1926,8 +1921,6 @@ export class BrowserWorkspace {
           // Header WCS and saved transforms remain usable if assistance is offline.
         }
       }
-      if (remote && ["queued", "uploading", "solving"].includes(String(remote.state))) this.assistedSolves.add(job.id);
-      else this.assistedSolves.delete(job.id);
       this.onChange();
       if (remote && remote.state !== "idle" && remote.state !== "succeeded") { this.cache.set(key, remote); return remote; }
       if (remote?.state === "succeeded" && !quickStatus) await this.stopAnalysis(job.id);
@@ -2122,8 +2115,8 @@ export class BrowserWorkspace {
             if (job.state === "ready") this.changed(job, { message: "Ready for review and reduction" }); } this.onChange(); });
         return json(checking);
       }
-      const command = action === "selection/target-check" ? "target-check" : action === "selection/calibrate" ? "calibrate" : ["selection/solve", "selection/catalog"].includes(action) ? "solve" : /^frames\/\d+$/.test(action) ? "frame" : action;
-      if (!["target-check", "calibrate", "solve", "frame", "review", "review/preparation", "report", "chart", "quick-look"].includes(command)) return json({ error: "This action is unavailable in the browser workspace" }, 404);
+      const command = action === "selection/target-check" ? "target-check" : action === "selection/calibrate" ? "calibrate" : /^frames\/\d+$/.test(action) ? "frame" : action;
+      if (!["target-check", "calibrate", "solve", "frame", "review", "report", "chart", "quick-look"].includes(command)) return json({ error: "This action is unavailable in the browser workspace" }, 404);
       if (command === "target-check" && this.active) return json({ retry: true }, 409);
       const preloadingPixels = init?.priority === "low" && (command === "frame" || command === "calibrate");
       if (!preloadingPixels && (command === "frame" || command === "calibrate" || command === "review" && method === "PATCH")) {
@@ -2141,8 +2134,7 @@ export class BrowserWorkspace {
       await this.mount(job);
       const result = await this.rpc(command, job, { ...parameters, ...body,
         ...(command === "frame" ? { index: Number(parts[1]) } : {}),
-        ...(command === "solve" ? { calibrated: body.calibrated ?? parameters.calibrated === "true" } : {}),
-        ...(command === "review/preparation" && method === "POST" ? { retry: true } : {}) });
+        ...(command === "solve" ? { calibrated: body.calibrated ?? parameters.calibrated === "true" } : {}) });
       if (method === "PATCH") { this.cache.clear(); await this.checkpoint(job); }
       else if (command !== "frame") this.cache.set(key, result);
       else if (!job.preparedOnly && parameters.resolution === "preview") {

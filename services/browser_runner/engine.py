@@ -53,7 +53,7 @@ def image_scale(root, reference_file=None):
                     return value
         except (OSError, ValueError, KeyError, TypeError):
             continue  # A disposable solve cache cannot hide a valid FITS scale.
-    return header_scale(_image_header(root / "dataset" / first["path"]))
+    return None
 
 
 def emit(**message):

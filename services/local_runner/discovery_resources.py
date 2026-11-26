@@ -86,10 +86,6 @@ def resources():
             'requested_workers': requested}
 
 
-def worker_count():
-    return resources()['workers']
-
-
 def evidence_budget(workers):
     """Allow two full searches per worker while respecting custom job budgets."""
     job_bytes = max(128 * 1024**2, int(os.environ.get('EXOPLANET_WORLD_DISCOVERY_JOB_BYTES',

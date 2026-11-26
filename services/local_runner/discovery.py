@@ -221,7 +221,6 @@ class DiscoveryClient:
         from app.discovery.remote_bundle import protocol
         from app.discovery.limits import JOB_BYTES, FREE_BYTES, CapacityError, check_capacity
         from app.discovery import ledger
-        import shutil
         self.poll_seconds = 10
         if not self.cloud.user or self.cloud.connection.get('revoked'):
             self.clear()
