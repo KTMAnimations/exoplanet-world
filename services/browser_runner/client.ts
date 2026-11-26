@@ -81,7 +81,31 @@ function restoredBrowserJob(job: BrowserJob): BrowserJob {
   return { ...job, quality: serializeQuality(job.quality) };
 }
 
-async function database(onBlocked?: () => void): Promise<IDBDatabase> {
+// One connection per tab, reused by every read and save. Opening a connection
+// for each operation left Chrome's browser process with thousands of them
+// during a long reduction, and it crashed.
+let sharedDatabase: Promise<IDBDatabase> | null = null;
+function database(onBlocked?: () => void): Promise<IDBDatabase> {
+  if (sharedDatabase) return sharedDatabase;
+  const opening = openDatabase(onBlocked);
+  const forget = () => { if (sharedDatabase === opening) sharedDatabase = null; };
+  sharedDatabase = opening;
+  opening.then(db => {
+    // Another tab is upgrading the store, or the browser closed it: release
+    // this connection at once and open a fresh one on the next operation.
+    db.onversionchange = () => { forget(); db.close(); };
+    db.onclose = forget;
+  }, forget);
+  return opening;
+}
+
+/** After a failed or stalled transaction, drop the connection so the retry opens a fresh one. */
+function discardDatabase(db: IDBDatabase) {
+  sharedDatabase = null;
+  try { db.close(); } catch { /* Already closed. */ }
+}
+
+async function openDatabase(onBlocked?: () => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("exoplanet-browser-workspace", 3);
     let expired = false, blocked = false;
@@ -100,7 +124,6 @@ async function database(onBlocked?: () => void): Promise<IDBDatabase> {
     request.onsuccess = () => {
       clearTimeout(timeout);
       if (expired) { request.result.close(); return; }
-      request.result.onversionchange = () => request.result.close();
       resolve(request.result);
     };
     request.onerror = () => { clearTimeout(timeout); reject(new Error("Browser storage unavailable. Allow site storage or choose Server.", { cause: request.error })); };
@@ -128,7 +151,7 @@ async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectS
     const request = operation(observationStore(transaction.objectStore(name)));
     return await transactionResult(transaction, () => currentRecord(request.result),
       mode === "readonly" ? "Could not read browser data. Try again." : "Could not save browser data. Try again.");
-  } finally { db.close(); }
+  } catch (error) { discardDatabase(db); throw error; }
 }
 
 async function deleteStored(id: string) {
@@ -139,7 +162,7 @@ async function deleteStored(id: string) {
     // redirect a superseded tab's delayed deletion into the new generation.
     for (const name of transaction.objectStoreNames) transaction.objectStore(name).delete(id);
     await transactionResult(transaction, () => undefined, "Could not delete browser data. Try again.");
-  } finally { db.close(); }
+  } catch (error) { discardDatabase(db); throw error; }
 }
 
 async function replaceOriginal(record: Saved) {
@@ -152,7 +175,7 @@ async function replaceOriginal(record: Saved) {
       transaction.oncomplete = () => resolve();
       transaction.onerror = transaction.onabort = () => reject(new Error("Could not save the original input reference. Your previous copy is preserved.", { cause: transaction.error }));
     });
-  } finally { db.close(); }
+  } catch (error) { discardDatabase(db); throw error; }
 }
 
 async function releaseOriginalRecord(record: Saved, state: SavedState | undefined, job: BrowserJob) {
@@ -167,7 +190,7 @@ async function releaseOriginalRecord(record: Saved, state: SavedState | undefine
       transaction.oncomplete = () => resolve();
       transaction.onerror = transaction.onabort = () => reject(new Error("Could not update browser data. Try again.", { cause: transaction.error }));
     });
-  } finally { db.close(); }
+  } catch (error) { discardDatabase(db); throw error; }
 }
 
 async function releaseOriginals(userId: string, id: string): Promise<boolean> {

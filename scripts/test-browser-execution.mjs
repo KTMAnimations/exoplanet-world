@@ -1893,7 +1893,7 @@ test('stalled browser deletion aborts its transaction and releases the database 
   h.fire(30000);await assert.rejects(pending,/storage is busy.*Close other Exoplanet World tabs/);
   assert.equal(aborted,1);assert.equal(closed,1);assert.equal(h.scheduled.size,0);
   const retried=h.deleteStored('only-this-job');h.open.onsuccess();await new Promise(resolve=>setImmediate(resolve));
-  transaction.oncomplete();await retried;assert.equal(closed,2);assert.equal(h.scheduled.size,0);
+  transaction.oncomplete();await retried;assert.equal(closed,1,'A working connection stays open for reuse');assert.equal(h.scheduled.size,0);
 });
 
 test('deletion finishes local cleanup when its account copy is already gone',async()=>{
