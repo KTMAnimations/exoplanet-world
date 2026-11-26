@@ -106,7 +106,7 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
     "@/lib/aavso-observations": { matchingAavsoObservations, recentAavsoObservations: () => undefined, aavsoObservations: async code => { calls.push({aavsoCode:code}); if(aavsoError)throw Error("Offline"); return submissions; } },
     "@/lib/db": { query: async (sql, values) => {
       calls.push({ sql, values });
-      if (sql.includes("SELECT id")) return { rows: active ? [{ id: "other-job" }] : [] };
+      if (sql.includes("SELECT id")) return { rows: active ? [{ id: "a" }, { id: "b" }, { id: "c" }] : [] };
       return { rows: [{ id: "new-job-id", user_id: "owner", state: "queued" }] };
     } },
     "@/lib/worker": {
@@ -304,7 +304,7 @@ test("invalid, stale and overlapping requests never reach the import worker", as
     assert.equal((await r.post(body)).status, 422);
     assert.equal(r.calls.length, 0);
   }
-  for (const [options, message] of [[{ runs: [] }, /changed or expired/], [{ active: true }, /current import/]]) {
+  for (const [options, message] of [[{ runs: [] }, /changed or expired/], [{ active: true }, /still opening/]]) {
     const r = route(options);
     const result = await r.post();
     assert.equal(result.status, 409);

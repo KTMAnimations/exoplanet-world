@@ -12,7 +12,8 @@ import type { ArchiveRun } from "@/lib/microobservatory";
 import type { LcoQuery, LcoRecentListing } from "@/lib/lco";
 import { CandidateInvestigationLink } from "@/components/candidate-investigation-link";
 
-export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flagging, disabled, preloads, active = true }: {
+export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, importError, flagging, disabled, preloads, active = true }: {
+  importError?: { id: string; message: string } | null;
   onChoose: (query: LcoQuery) => void;
   onImport: (run: ArchiveRun) => void;
   onFlag: (run: ArchiveRun) => Promise<boolean | undefined>;
@@ -156,7 +157,7 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
       {view === "sessions" ? <>
         <LcoSessionList sessions={sessions.slice(0, count)} expanded={expanded} setExpanded={setExpanded} renderRun={(run, grouped) => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>
           <div className="archive-run__identity"><strong>{grouped ? lcoBandLabel(run.filter) : run.host ?? run.target}{run.status === "candidate" && <span className="lco-host-badge lco-host-badge--candidate">TESS candidate</span>}</strong>{!grouped && <span>{run.night} · {run.site} · {run.telescope}</span>}<small>{new Date(run.start).toLocaleTimeString([], { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hour12: false })}–{new Date(run.end).toLocaleTimeString([], { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hour12: false })} UT</small>{run.timing && <small>{run.timing.label}</small>}{(history[run.id]?.submissions ?? run.submissions)?.map(item => <a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!(history[run.id]?.submissions ?? run.submissions)?.length && (history[run.id]?.history ?? run.history)?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>{item.submitted ? "Submission receipt in your workspace" : "In your workspace"}</Link>)}</div>
-          <div className="archive-run__frames"><strong>{run.frames.toLocaleString()} frames</strong><span>LCO calibrated</span><small>{run.exposure}s · {run.filter} · {run.camera}{(run.request_ids?.length ?? 0) > 1 && <> · {run.request_ids!.length} requests</>}</small></div>
+          <div className="archive-run__frames"><strong>{run.frames.toLocaleString()} frames</strong><span>LCO calibrated</span><small>{run.exposure}s · {run.filter} · {run.camera}{(run.request_ids?.length ?? 0) > 1 && <> · {run.request_ids!.length} requests</>}</small>{importError?.id === run.id && <small className="archive-no-darks" role="alert">{importError.message}</small>}</div>
           <div className="archive-run__actions">
             {run.status === "candidate" && <CandidateInvestigationLink name={run.target} />}
             <button type="button" className="secondary-button" disabled={disabled || run.badData} onClick={() => onImport(run)} aria-label={"Import " + run.target + ", night " + run.night + ", " + run.camera + ", " + run.filter + ", " + run.exposure + "s" + ((history[run.id]?.history?.length || history[run.id]?.submissions?.length) ? " again" : "")}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download size={14} />}{importing === run.id ? "Starting…" : (history[run.id]?.history?.length || history[run.id]?.submissions?.length) ? "Import again" : "Import"}</button>

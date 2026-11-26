@@ -23,6 +23,7 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
   const [limit, setLimit] = useState(50);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
   const [checkingSubmissions, setCheckingSubmissions] = useState(false);
   const [submissionError, setSubmissionError] = useState("");
   const [confirmation, setConfirmation] = useState<LiverpoolRun | null>(null);
@@ -91,7 +92,7 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
   async function importRun(run: LiverpoolRun, confirmImport = false) {
     if (busy) return;
     const abort = new AbortController(); controller.current = abort;
-    setBusy(run.id); setError("");
+    setBusy(run.id); setError(""); setRowError(null);
     try {
       const response = await fetch("/api/liverpool", { method: "POST", headers: { "Content-Type": "application/json" },
         signal: AbortSignal.any([abort.signal, AbortSignal.timeout(120_000)]), body: JSON.stringify({ runId: run.id, query: run.query, confirmImport }) });
@@ -109,7 +110,10 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
       }
       const result = await readApiResponse<{ job: JobRecord }>(response, "Could not import Liverpool data.");
       setConfirmation(null); onImported(result.job);
-    } catch (error) { if (!abort.signal.aborted) setError(apiErrorMessage(error, "Could not start the import. Check your workspace before retrying.")); }
+    } catch (error) {
+      // Say it beside the Import button that was pressed, not at the top of a long list.
+      if (!abort.signal.aborted) setRowError({ id: run.id, message: apiErrorMessage(error, "Could not start the import. Check your workspace before retrying.") });
+    }
     finally { if (!abort.signal.aborted) setBusy(""); }
   }
   async function flag(run: LiverpoolRun) {
@@ -155,7 +159,7 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
     {listing?.truncated && <p className="archive-browser__error" role="status">Too many frames to verify this night. Import is unavailable.</p>}
     <ul className="archive-runs" aria-label="Liverpool observations">{runs.slice(0, limit).map(run => <li className={run.badData ? "archive-run--bad" : undefined} key={run.id}>
       <div className="archive-run__identity"><strong>{run.host ?? run.target}</strong>{(run.status === "candidate" || run.host_status === "candidate") && <small>Candidate</small>}<span>{run.night} · {run.camera}</span><small>{run.start.slice(11, 16)}–{run.end.slice(11, 16)} UT · {Math.round(liverpoolSpanMinutes(run))} min</small>{run.timing && !transitNotes[run.id]?.length && <small>{run.timing.label}</small>}{transitNotes[run.id]?.map(note => <small key={note.text} className={`archive-run__timing${note.level === "warning" ? " archive-run__timing--warning" : ""}`}>{note.text}</small>)}{run.submissions?.map(item => <a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!run.submissions?.length && run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>{item.submitted ? "Submission receipt in your workspace" : "In your workspace"}</Link>)}</div>
-      <div className="archive-run__frames"><strong>{run.frames.toLocaleString()} frames</strong><span>Liverpool calibrated</span><small>{run.exposure}s · {run.filter}</small>{run.import_error && <small className="archive-no-darks">{run.import_error}</small>}</div>
+      <div className="archive-run__frames"><strong>{run.frames.toLocaleString()} frames</strong><span>Liverpool calibrated</span><small>{run.exposure}s · {run.filter}</small>{run.import_error && <small className="archive-no-darks">{run.import_error}</small>}{rowError?.id === run.id && <small className="archive-no-darks" role="alert">{rowError.message}</small>}</div>
       <div className="archive-run__actions"><button aria-label={`Import ${run.target}, ${run.filter}, ${run.night}`} className="secondary-button" disabled={Boolean(busy) || Boolean(run.import_error) || run.badData} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => void importRun(run)}>{busy === run.id ? <LoaderCircle className="spin" /> : <Download />}{run.history?.length ? "Import again" : "Import"}</button><button className="archive-run__flag" aria-label={`${run.badData ? "Undo bad-data flag for" : "Mark as bad data:"} ${run.target}, ${run.filter}, ${run.night}`} aria-pressed={Boolean(run.badData)} title={run.badData ? "Undo your flag for this dataset" : "Flag only this observing dataset for your account"} disabled={Boolean(busy)} onClick={() => void flag(run)}>{busy === "flag:" + run.id ? <LoaderCircle className="spin" /> : <Flag fill={run.badData ? "currentColor" : "none"} />}</button></div>
     </li>)}</ul>
     {listing && !runs.length && <p className="archive-browser__empty">{mode === "recent" ? "No cached observations match these filters." : "No public calibrated images match this search."}</p>}

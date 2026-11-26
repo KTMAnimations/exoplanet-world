@@ -60,8 +60,9 @@ export async function POST(request: Request) {
     if (!body || typeof body.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId)) {
       throw new Response("Choose an observation from the archive.", { status: 422 });
     }
-    const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 1", [user.id]);
-    if (active.rows.length) throw new Response("Wait for your current import or upload to finish before starting another.", { status: 409 });
+    // Imports wait their turn on the worker. Three unopened ones per account keeps one person from filling the queue.
+    const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 3", [user.id]);
+    if (active.rows.length >= 3) throw new Response("Three of your observations are still opening. Wait for one to finish, or remove one from Observations.", { status: 409 });
     const listing = await browseMicroObservatory();
     if (listing.available === false) throw new Response(listing.unavailable_reason ?? "MicroObservatory is temporarily unavailable. Check again later.", { status: 503 });
     const run = listing.runs.find(run => run.id === body.runId);

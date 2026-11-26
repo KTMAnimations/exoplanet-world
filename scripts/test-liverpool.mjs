@@ -25,7 +25,7 @@ function routes({ signedIn = true, sameOrigin = true, active = false, truncated 
     "@/lib/discovery-access": { discoveryBody: async request => request.json() },
     "@/lib/session": { requireUser: async () => { calls.push({ signIn: true }); if (!signedIn) throw new Response("Authentication required.", { status: 401 }); return { id: "owner", observerCode: "TEST" }; },
       assertSameOrigin: () => { if (!sameOrigin) throw new Response("Wrong origin", { status: 403 }); } },
-    "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "active" }] : [] : [{ id: "new-job" }] }; } },
+    "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "a" }, { id: "b" }, { id: "c" }] : [] : [{ id: "new-job" }] }; } },
     "@/lib/jobs": { serializeJob: job => job },
     "@/lib/liverpool": { compareLiverpoolRuns, liverpoolQuery },
     "@/lib/worker": { browseLiverpool: async query => { calls.push({ browse: query }); return { runs: [{ ...run, import_error: importError }], truncated }; },

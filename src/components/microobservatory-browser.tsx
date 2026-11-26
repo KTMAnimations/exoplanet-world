@@ -99,6 +99,8 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     && (isLco || `${run.target} ${run.telescope}`.toLowerCase().includes(search.toLowerCase().trim()))).sort((a,b) => archivePriority(a) - archivePriority(b)) ?? [], [listing, night, search, isLco]);
   const sessions = useMemo(() => isLco ? lcoSessions(matches) : [], [matches, isLco]);
   const [expanded, setExpanded] = useState(new Set<string>());
+  // Declared after the other state so their order is unchanged.
+  const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
   const visibleRuns = isLco ? sessions.slice(0, count).flatMap(group => expanded.has(group.key) ? group.runs : [group.runs[0]]) : matches.slice(0, count);
   const transitNotes = useArchiveTransitTiming(visibleRuns.filter(run => !run.timing || run.timing.label === "Transit timing unavailable"));
   const updateFlag = (runId: string, bad: boolean) => setListing(current => current && ({ ...current,
@@ -169,7 +171,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     if (busy.current) return;
     busy.current = true;
     setImporting(run.id);
-    setError("");
+    setError(""); setRowError(null);
     try {
       const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ runId: run.id, confirmImport, ...(isLco ? { query: run.query ?? listing?.query } : {}) }) });
       if (response.status===409) {
@@ -179,12 +181,12 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
       }
       const payload = await readApiResponse<{ job: JobRecord }>(response, "Could not import this observation");
       onImported(payload.job);
-    } catch (error) { setError(apiErrorMessage(error, "Could not import this observation")); }
+    } catch (error) { setRowError({ id: run.id, message: apiErrorMessage(error, "Could not import this observation") }); } // Shown beside the pressed Import button.
     finally { busy.current = false; setImporting(null); }
   };
   const renderRun = (run: ArchiveRun, grouped: boolean) => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>
         <div className="archive-run__identity"><strong>{grouped ? lcoBandLabel(run.filter) : run.target}{isLco && run.status === "candidate" && <span className="lco-host-badge lco-host-badge--candidate">TESS candidate</span>}</strong><span>{run.night} <span aria-hidden="true">·</span> {run.telescope}</span><small>{timeRange(run)}</small>{run.timing && !transitNotes[run.id]?.length && <small>{run.timing.label}</small>}{transitNotes[run.id]?.map(note => <small key={note.text} className={`archive-run__timing${note.level === "warning" ? " archive-run__timing--warning" : ""}`}>{note.text}</small>)}{run.submissions?.map(item=><a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!run.submissions?.length && run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>{item.submitted ? "Submission receipt in your workspace" : "In your workspace"}</Link>)}</div>
-        <div className="archive-run__frames"><strong>{run.frames} frames{isLco && run.incomplete ? " found" : ""}</strong><span className={!run.calibrated && !run.darks ? "archive-no-darks" : undefined}>{run.calibrated ? "LCO calibrated" : run.darks ? `${run.darks} matching darks` : "No matching darks"}</span><small>{run.exposure}s · {run.filter} · {run.camera}</small>{run.import_error && <small className="archive-no-darks">{isLco && run.refine_query ? "Partial sequence" : run.import_error}</small>}</div>
+        <div className="archive-run__frames"><strong>{run.frames} frames{isLco && run.incomplete ? " found" : ""}</strong><span className={!run.calibrated && !run.darks ? "archive-no-darks" : undefined}>{run.calibrated ? "LCO calibrated" : run.darks ? `${run.darks} matching darks` : "No matching darks"}</span><small>{run.exposure}s · {run.filter} · {run.camera}</small>{rowError?.id === run.id && <small className="archive-no-darks" role="alert">{rowError.message}</small>}{run.import_error && <small className="archive-no-darks">{isLco && run.refine_query ? "Partial sequence" : run.import_error}</small>}</div>
         <div className="archive-run__actions">
           {isLco && run.status === "candidate" && <CandidateInvestigationLink name={run.target} />}
           {isLco && run.refine_query ? <button className="secondary-button" aria-label={`Load full sequence for ${run.target}, night ${run.night}`} disabled={loading || importing !== null || flagging !== null || run.badData} onClick={() => void refineRun(run)}>{refining === run.id ? <LoaderCircle className="spin" /> : <Search />}{refining === run.id ? "Loading…" : "Load full sequence"}</button>
@@ -223,7 +225,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
       {listing.previous_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.previous_query!, listing.cached === false)}>Newer observations</button>}
       {listing.next_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.next_query!, listing.cached === false)}>{loading ? "Loading…" : "Older observations"}</button>}
     </>}
-    {isLco && !listing && <LcoRecentTargets preloads={preloads} active={active} onChoose={chooseRecentTarget} onImport={run => void importRun(run)}
+    {isLco && !listing && <LcoRecentTargets preloads={preloads} active={active} onChoose={chooseRecentTarget} onImport={run => void importRun(run)} importError={rowError}
       onFlag={flagRun} importing={importing} flagging={flagging}
       disabled={loading || importing !== null || flagging !== null} />}
     <footer className="archive-browser__foot"><a href={isLco ? "https://archive.lco.global/" : "https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php?SortBy=Date&SortPos=DESC&SearchFor=ExoPlanets&Type=Object&SortRange=30"} target="_blank" rel="noreferrer">Open source directory <ArrowUpRight size={12} /></a>{listing?.fetched_at && <small>Listing checked {new Date(listing.fetched_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>}</footer>
