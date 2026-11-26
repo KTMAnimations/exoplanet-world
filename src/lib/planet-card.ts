@@ -10,6 +10,8 @@ export type PlanetCatalogEntry = { facts: PlanetFacts | null; type?: string; sub
 export type StoredPlanet = { saved: number; complete: boolean; entry: PlanetCatalogEntry };
 
 export const CATALOG_KEEP = 7 * 86_400_000, CATALOG_RETRY = 900_000;
+/** The saved file's format. Version 2 added the orbit's eccentricity, inclination and argument of periastron to the facts. */
+export const CATALOG_VERSION = 2;
 const EARTH_RADII_PER_JUPITER = 11.209, LIGHT_YEARS_PER_PARSEC = 3.26156;
 const PLANET_TYPES = ["Gas Giant", "Neptune-like", "Super Earth", "Terrestrial"];
 const ENTITIES: Record<string, string> = { amp: "&", quot: "\"", apos: "'", lt: "<", gt: ">", nbsp: " ", ndash: "–", mdash: "—", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", hellip: "…" };
@@ -30,10 +32,14 @@ export function catalogEntryFresh(stored: Pick<StoredPlanet, "saved" | "complete
   return now - stored.saved < (stored.complete ? CATALOG_KEEP : CATALOG_RETRY);
 }
 
-/** The entries in a saved catalog file. Anything that is not a saved entry is dropped; a damaged file gives an empty catalog. */
+/**
+ * The entries in a saved catalog file. Anything that is not a saved entry is dropped; a damaged file gives an empty catalog.
+ * Entries from an older format are kept so cards still show, and are dated at zero so each is looked up again.
+ */
 export function storedCatalog(raw: unknown): Map<string, StoredPlanet> {
   const found = new Map<string, StoredPlanet>();
-  if (!raw || typeof raw !== "object" || (raw as { version?: unknown }).version !== 1) return found;
+  if (!raw || typeof raw !== "object" || ![1, CATALOG_VERSION].includes((raw as { version?: unknown }).version as number)) return found;
+  const current = (raw as { version?: unknown }).version === CATALOG_VERSION;
   const entries = (raw as { entries?: unknown }).entries;
   if (!entries || typeof entries !== "object" || Array.isArray(entries)) return found;
   for (const [key, value] of Object.entries(entries)) {
@@ -41,7 +47,7 @@ export function storedCatalog(raw: unknown): Map<string, StoredPlanet> {
     if (!item || typeof item !== "object" || typeof item.saved !== "number" || typeof item.complete !== "boolean") continue;
     const entry = item.entry;
     if (!entry || typeof entry !== "object" || (entry.facts !== null && (typeof entry.facts !== "object" || typeof entry.facts.name !== "string"))) continue;
-    if (found.size < 2000) found.set(key, { saved: item.saved, complete: item.complete, entry });
+    if (found.size < 2000) found.set(key, { saved: current ? item.saved : 0, complete: item.complete, entry });
   }
   return found;
 }

@@ -56,6 +56,7 @@ import {
 import { ChangeEvent, DragEvent, cloneElement, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { fitSnr } from "@/lib/fit-snr";
 import { PlanetCard, PlanetCardLink, PlanetGrid, PlanetSectionHeading } from "@/components/planet-card";
+import { PlanetOrbit } from "@/components/planet-orbit";
 import type { PlanetCatalogEntry } from "@/lib/planet-card";
 import { galleryPlanets, matchesGallerySearch, observerAttribution, planetBySlug, planetKey, publicGraphs, type GalleryCard } from "@/lib/gallery";
 import { jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
@@ -1377,7 +1378,7 @@ function Gallery({ contributions: loaded, initial, planets: planetIndex, planet,
       <Link href="/gallery/planets" className={planetSection ? "active" : undefined} aria-current={planetIndex ? "page" : undefined}>Planets</Link>
     </nav>
     {planet ? shown && <><PlanetCard name={planet.name ?? shown.name} entry={catalog?.[shown.key]} lightCurves={shown.cards.length} observers={shown.observers}
-        firstObserved={shown.firstObserved} lastObserved={shown.lastObserved} /><PlanetSectionHeading>Light curves</PlanetSectionHeading></>
+        firstObserved={shown.firstObserved} lastObserved={shown.lastObserved} /><PlanetOrbit name={planet.name ?? shown.name} facts={catalog?.[shown.key]?.facts} /><PlanetSectionHeading>Light curves</PlanetSectionHeading></>
       : <label className="archive-search gallery-search"><Search size={16} /><span className="sr-only">Search by observer or planet</span><input type="search" placeholder="Search by observer or planet" value={search} onChange={event=>setSearch(event.target.value)} /></label>}
     {error && <p className="field-note field-note--error" role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
     {loading && (planetIndex ? !listed.length : !filtered.length) ? planetIndex ? <section className="records-empty records-empty--message" aria-busy="true"><strong role="status">Loading planets</strong></section>

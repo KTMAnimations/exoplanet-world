@@ -6,6 +6,8 @@ export type PlanetFacts = {
   periodDays?: number; radiusEarth?: number; radiusJupiter?: number;
   massEarth?: number; massJupiter?: number; minimumMass?: boolean;
   temperatureK?: number; orbitAu?: number; depthPercent?: number; durationHours?: number;
+  /** Orbit shape and tilt: eccentricity, inclination to the sky plane and argument of periastron, in degrees. Only measurements; an upper limit on eccentricity is kept apart. */
+  eccentricity?: number; eccentricityBelow?: number; inclinationDeg?: number; periastronDeg?: number;
   starTemperatureK?: number; starRadiusSun?: number; starMassSun?: number;
   distanceParsecs?: number; magnitudeV?: number; stars?: number; planets?: number; ra?: number; dec?: number;
   /** Pages NASA lists for this planet. Present only when NASA's catalog returned them. */
@@ -15,7 +17,7 @@ export type PlanetFacts = {
 /** pscomppars columns read for a planet page. The provenance, limit and reference columns decide whether a mass or radius is a measurement. */
 export const PLANET_FACT_COLUMNS = ["pl_name", "hostname", "discoverymethod", "disc_year", "disc_facility", "pl_orbper", "pl_rade", "pl_radj",
   "pl_bmasse", "pl_bmassj", "pl_eqt", "pl_orbsmax", "pl_trandep", "pl_trandur", "st_teff", "st_rad", "st_mass", "sy_dist", "sy_vmag",
-  "sy_snum", "sy_pnum", "ra", "dec", "pl_bmassprov", "pl_bmasselim", "pl_radelim", "pl_bmasse_reflink", "pl_rade_reflink"] as const;
+  "sy_snum", "sy_pnum", "ra", "dec", "pl_orbeccen", "pl_orbincl", "pl_orblper", "pl_orbeccenlim", "pl_orbincllim", "pl_orblperlim", "pl_bmassprov", "pl_bmasselim", "pl_radelim", "pl_bmasse_reflink", "pl_rade_reflink"] as const;
 
 const EARTH_RADII_PER_JUPITER = 11.209, EARTH_MASSES_PER_JUPITER = 317.83, LIGHT_YEARS_PER_PARSEC = 3.26156;
 
@@ -43,6 +45,8 @@ export function planetFactsFromRow(row: unknown, year = new Date().getUTCFullYea
   // The composite table fills a missing mass or radius from a mass-radius relation and stores upper limits beside measurements.
   const calculated = (key: string) => typeof values[key] === "string" && /calculated/i.test(values[key] as string);
   const measured = (limit: string, reference: string) => (values[limit] === 0 || values[limit] === null || values[limit] === undefined) && !calculated(reference);
+  // A limit flag of 1 or −1 marks an upper or lower limit, not a measured value.
+  const isValue = (limit: string) => values[limit] === 0 || values[limit] === null || values[limit] === undefined;
   const provenance = text("pl_bmassprov")?.toLowerCase().replace(/[^a-z]/g, "");
   const massKind = provenance === "mass" ? "mass" : provenance === "msini" ? "minimum" : null;
   const hasMass = massKind !== null && measured("pl_bmasselim", "pl_bmasse_reflink");
@@ -55,6 +59,10 @@ export function planetFactsFromRow(row: unknown, year = new Date().getUTCFullYea
     minimumMass: hasMass && massKind === "minimum" ? true : undefined,
     temperatureK: number("pl_eqt", 0, 10_000), orbitAu: number("pl_orbsmax", 0, 100_000),
     depthPercent: number("pl_trandep", 0, 100), durationHours: number("pl_trandur", 0, 1000),
+    eccentricity: isValue("pl_orbeccenlim") ? number("pl_orbeccen", 0, .99, true) : undefined,
+    eccentricityBelow: values.pl_orbeccenlim === 1 ? number("pl_orbeccen", 0, .99) : undefined,
+    inclinationDeg: isValue("pl_orbincllim") ? number("pl_orbincl", 0, 180, true) : undefined,
+    periastronDeg: isValue("pl_orblperlim") ? number("pl_orblper", -360, 360, true) : undefined,
     starTemperatureK: number("st_teff", 500, 200_000), starRadiusSun: number("st_rad", 0, 2000), starMassSun: number("st_mass", 0, 300),
     distanceParsecs: number("sy_dist", 0, 100_000), magnitudeV: number("sy_vmag", -2, 40, true),
     stars: whole("sy_snum", 1, 10), planets: whole("sy_pnum", 1, 20),

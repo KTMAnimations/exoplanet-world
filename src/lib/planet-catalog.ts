@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { planetKey } from "./gallery.ts";
 import { catalogJson, planetFacts } from "./planet-facts.ts";
 import { nasaPlanetId } from "./planet-fact-text.ts";
-import { catalogEntryFresh, nasaImage, nasaPlanetEntry, storedCatalog, type PlanetCatalogEntry, type StoredPlanet } from "./planet-card.ts";
+import { CATALOG_VERSION, catalogEntryFresh, nasaImage, nasaPlanetEntry, storedCatalog, type PlanetCatalogEntry, type StoredPlanet } from "./planet-card.ts";
 
 const NASA = "https://science.nasa.gov/wp-json/wp/v2";
 const WAIT = 4000, LOOKUP_LIMIT = 15_000, ACTIVE_LIMIT = 2, QUEUE_LIMIT = 400;
@@ -32,7 +32,7 @@ function save() {
       try {
         const path = file(), temporary = `${path}.${process.pid}.tmp`;
         await mkdir(join(path, ".."), { recursive: true });
-        await writeFile(temporary, JSON.stringify({ version: 1, entries: Object.fromEntries(entries ?? []) }));
+        await writeFile(temporary, JSON.stringify({ version: CATALOG_VERSION, entries: Object.fromEntries(entries ?? []) }));
         await rename(temporary, path);
       } catch { /* The next refresh writes again. */ }
     }
