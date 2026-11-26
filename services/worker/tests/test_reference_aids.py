@@ -460,7 +460,7 @@ class PlateSolveTests(unittest.TestCase):
             self.assertEqual(started["state"], "queued")
             self.solver.start(self.dataset, calibrated=False, planet_name=self.planet)
             self.assertEqual(submit.call_count, 1)
-            _, _, payload, content, _, _, _ = submit.call_args.args
+            _, _, payload, content, _, _ = submit.call_args.args
             with fits.open(io.BytesIO(content)) as hdul:
                 self.assertNotIn("OBSERVER", hdul[0].header)
                 self.assertNotIn("LATITUDE", hdul[0].header)

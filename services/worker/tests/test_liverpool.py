@@ -278,7 +278,7 @@ class LiverpoolTests(unittest.TestCase):
             with patch.object(liverpool.archive, "select", return_value=run), patch.object(liverpool.requests, "Session", Session), \
                     patch.object(liverpool, "read_response", return_value=b"verified original"), \
                     patch.object(liverpool, "validate_image", return_value=HEADER), \
-                    patch("app.lco_resources.check_memory"), patch("app.lco_resources.check_import_space", return_value={"additional_disk_bytes": 0}), \
+                    patch("app.lco_resources.check_import_space", return_value={"additional_disk_bytes": 0}), \
                     patch("app.storage.require_space"), patch("app.archive_downloads.download_workers", return_value=1):
                 with self.assertRaisesRegex(ValueError, "completed frames are saved"):
                     liverpool.import_archive(root, lambda *_: None, Event())
@@ -313,7 +313,7 @@ class LiverpoolTests(unittest.TestCase):
             with patch.object(liverpool.archive, "select", return_value=run), patch.object(liverpool.requests, "Session", Session), \
                     patch.object(liverpool, "read_response", return_value=b"verified original"), \
                     patch.object(liverpool, "validate_image", return_value=HEADER), \
-                    patch("app.lco_resources.check_memory"), patch("app.lco_resources.check_import_space", return_value={"additional_disk_bytes":0}), \
+                    patch("app.lco_resources.check_import_space", return_value={"additional_disk_bytes":0}), \
                     patch("app.storage.require_space"), patch("app.archive_downloads.download_workers", return_value=4):
                 with self.assertRaisesRegex(ValueError, "completed frames are saved"):
                     liverpool.import_archive(root, lambda *_: None, Event())

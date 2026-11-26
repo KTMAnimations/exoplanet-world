@@ -31,7 +31,3 @@ def exotic_filter(name, minimum=None, maximum=None):
     # EXOTIC's standard/alias matcher otherwise replaces user-supplied bounds.
     # The original name is retained in observing setup, selection and notes.
     return "Custom", minimum, maximum
-
-
-def exotic_filter_name(name, minimum=None, maximum=None):
-    return exotic_filter(name, minimum, maximum)[0]

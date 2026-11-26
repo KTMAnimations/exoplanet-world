@@ -2,8 +2,6 @@
 import json
 from pathlib import Path
 
-PROFILES = json.loads(Path(__file__).with_name("lco-instruments.json").read_text())
-
 LCO_KEYS = ("ORIGIN", "SITEID", "SITE", "ENCID", "TELID", "TELESCOP", "INSTRUME", "DETECTOR",
             "DATE-OBS", "FILTER", "CCDSUM", "PIXSCALE", "GAIN", "RDNOISE", "CONFMODE",
             "RLEVEL", "PIPEVER", "EXPTIME", "REQTIME", "TIMESYS", "TIMEPIXR", "DATE-AVG",
@@ -14,18 +12,6 @@ def lco_metadata(header):
     if str(header.get("ORIGIN", "")).upper() != "LCOGT":
         return {}
     return {"instrument": "lco", "lco": {key: header[key] for key in LCO_KEYS if key in header}}
-
-
-def muscat_bandpass(header):
-    if str(header.get("ORIGIN", "")).upper() != "LCOGT" or header.get("TELID") != "2m0a":
-        return None
-    site, camera = (str(header.get(key, "")).lower() for key in ("SITEID", "INSTRUME"))
-    channel = PROFILES["muscat_cameras"].get(site, {}).get(camera)
-    band = PROFILES["muscat_narrowband"].get(header.get("FILTER"))
-    if not band or band["channel"] != channel:
-        return None
-    return (round(band["center_nm"] - band["width_nm"] / 2, 3),
-            round(band["center_nm"] + band["width_nm"] / 2, 3))
 
 
 def refresh_lco_setup(root: Path) -> dict:

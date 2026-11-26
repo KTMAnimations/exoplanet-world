@@ -331,7 +331,7 @@ def import_archive(root: Path, progress, cancelled):
         progress(3, "Checking the complete Liverpool sequence")
         fresh = archive.select(manifest["id"], manifest["query"], fresh=True)
         from .lco_downloads import DownloadCache
-        from .lco_resources import check_memory, check_import_space
+        from .lco_resources import check_import_space
         cache = DownloadCache(root, manifest, provider="liverpool")
         provenance, total, shape, setup = [], 0, None, None
         from .archive_downloads import ordered_downloads
@@ -362,7 +362,6 @@ def import_archive(root: Path, progress, cancelled):
                 if shape and (shape != dimensions or setup != signature):
                     raise ValueError("Liverpool sequence mixes detector configurations. No frames were skipped.")
                 shape, setup = dimensions, signature
-                check_memory(len(fresh["files"]), *shape)
                 total += len(data)
                 # Generic staging uses float64 FITS; budget for all private copies.
                 from .storage import require_space

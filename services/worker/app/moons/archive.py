@@ -10,7 +10,6 @@ import io
 import json
 import math
 import re
-from urllib.parse import urlencode
 
 from ..discovery.archive import ArchiveError, request_bytes, network_slot, archive_http_error
 from ..discovery.network import session
@@ -256,7 +255,3 @@ def prepare_product(cache, product):
                     'product_key':product['product_key'], 'decoder':DECODER_VERSION,
                     'at':cache.store.clock()})
             raise
-
-
-def product_url(product):
-    return DOWNLOAD_URL+'?'+urlencode({'uri':product['dataURL']})

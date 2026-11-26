@@ -12,7 +12,7 @@ from astropy.io import fits
 
 from app.lco_filters import CATALOG, INSTRUMENTS, filter_profile
 from app.observation_settings import settings_from_header, SETTINGS_VERSION
-from app.reduction_filters import exotic_filter_name, standard_passbands
+from app.reduction_filters import exotic_filter, standard_passbands
 
 
 EXPECTED = {"B": (391.6, 480.6), "V": (502.8, 586.8), "R": (561.7, 719.7), "I": (721., 875.),
@@ -137,7 +137,7 @@ class LcoFilterAuditTests(unittest.TestCase):
         for name, low, high in choices:
             with self.subTest(name=name, bounds=(low, high)):
                 ld = LimbDarkening({})
-                info = {"filter": exotic_filter_name(name, low, high), "wl_min": low, "wl_max": high}
+                info = {"filter": exotic_filter(name, low, high)[0], "wl_min": low, "wl_max": high}
                 with patch.object(ld, "calculate_ld"), patch("builtins.input", side_effect=AssertionError("Unexpected filter prompt")):
                     namespace["nonlinear_ld"](ld, info)
                 self.assertEqual((ld.wl_min, ld.wl_max), (low, high))

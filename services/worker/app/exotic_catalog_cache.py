@@ -91,8 +91,7 @@ def load_snapshot(root, filename, identity, now):
 
 def cached_catalog_scrape(original, catalog_error, saved_identity):
     """Wrap the pinned selection boundary; leave _get_params and fitting intact."""
-    if (getattr(original, "_exoplanet_world_cache", False) is True
-            or getattr(original, "_exorelay_cache", False) is True):
+    if getattr(original, "_exoplanet_world_cache", False) is True:
         return original
 
     @wraps(original)

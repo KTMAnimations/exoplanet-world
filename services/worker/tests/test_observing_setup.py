@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 from astropy.io import fits
-from app.observing_setup import lco_metadata, muscat_bandpass, refresh_lco_setup
+from app.observing_setup import lco_metadata, refresh_lco_setup
 from app.observation_settings import settings_from_header, SETTINGS_VERSION
 
 
@@ -32,15 +32,10 @@ class ObservingSetupTests(unittest.TestCase):
 
     def test_narrowband_autofill_requires_documented_site_camera_and_filter_together(self):
         h = header()
-        self.assertEqual(muscat_bandpass(h), (586., 592.2))
         settings, sources, _ = settings_from_header(h)
         self.assertEqual((settings["filter_min_nm"], settings["filter_max_nm"]), (586., 592.2))
         self.assertEqual(sources["filter_min_nm"]["kind"], "assumed")
         self.assertIn("MuSCAT4_Release_Notes", sources["filter_min_nm"]["url"])
-        for change in ({"SITEID": "elp"}, {"INSTRUME": "ep04"}, {"ORIGIN": "OTHER"}, {"FILTER": "unknown"}, {"TELID": "1m0a"}):
-            other = h.copy()
-            other.update(change)
-            self.assertIsNone(muscat_bandpass(other))
 
     def test_cached_review_receives_documented_filter_bounds_without_writing_runtime_files(self):
         from app.inspector import refresh_review_settings

@@ -19,7 +19,6 @@ from .linker import Limits, associate
 from ..rubin.storage import atomic_json, digest, file_hash, now, read_json
 
 TAP = 'https://data.lsst.cloud/api/tap/sync'
-DATALINK = 'https://data.lsst.cloud/api/datalink/links'
 SKYBOT = 'https://ssp.imcce.fr/webservices/skybot/api/conesearch.php'
 STATION = 'X05'
 TAI_MINUS_UTC = 37.0  # seconds since 2017-01-01; Rubin times are TAI
@@ -213,7 +212,6 @@ def run(field, directory, checkpoint=lambda: None, progress=lambda message: None
 
 def _cutout(visit, detector, ra, dec, radius):
     """A FITS cutout of one visit image through datalink and SODA; needs a token with read:image."""
-    import xml.etree.ElementTree as ET
     rows = query(f"SELECT access_url FROM ivoa.ObsCore WHERE dataproduct_subtype='lsst.visit_image' AND lsst_visit={int(visit)} AND lsst_detector={int(detector)}", 5)
     if not rows: raise ArchiveError('Rubin serves no image for this visit yet')
     headers = {'Authorization': 'Bearer ' + token()}

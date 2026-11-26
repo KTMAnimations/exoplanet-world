@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 from app.lco import frame_record, group_runs, query, target_key
 from app.lco_host_catalog import archive_host, archive_target, build_catalog, catalog, host_key, source_names
-from app.lco_recent import DAILY_REQUESTS, RecentTargets, target_record, public_run
+from app.lco_credentials import ANONYMOUS_DAILY_REQUESTS as DAILY_REQUESTS
+from app.lco_recent import RecentTargets, target_record, public_run
 from app import lco_discovery
 from test_lco import raw_frame
 

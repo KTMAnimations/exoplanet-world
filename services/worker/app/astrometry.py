@@ -213,7 +213,7 @@ class PlateSolver:
         nova = bool(os.environ.get("ASTROMETRY_API_KEY"))
         local = astap.configuration() is not None
         astrometry = local_astrometry.configuration() is not None
-        return {"configured": True, "guided_configured": True, "nova_configured": nova,
+        return {"configured": True, "nova_configured": nova,
                 "astap_configured": local, "local_astrometry_configured": astrometry}
 
     def status(self, dataset: Path, reference: dict | None = None, *, planet_name: str, refresh_catalog: bool = True) -> dict:
@@ -252,7 +252,7 @@ class PlateSolver:
                     self.tasks[path] = event
                     self._write(path, payload)
                     try:
-                        self.executor.submit(self._solve, path, payload.copy(), b"", {}, "", event)
+                        self.executor.submit(self._solve, path, payload.copy(), b"", "", event)
                     except RuntimeError:
                         self.tasks.pop(path, None)
                         payload.update(state="failed", status_retry_at=time.time() + 30)
@@ -309,7 +309,7 @@ class PlateSolver:
                 self._write(path, payload)
             return payload
 
-    def _refresh_catalog(self, path, payload, event, chart=None):
+    def _refresh_catalog(self, path, payload, event):
         stage = "wcs"
         position = {}
         try:
@@ -335,8 +335,7 @@ class PlateSolver:
                                 and latest.get("wcs_sha256") == payload.get("wcs_sha256")):
                             comparisons = [marker for marker in latest.get("markers", []) if marker.get("kind") == "catalog-comparison"]
                             self._write(path, {**latest, "target_position": position, "markers": target_markers + comparisons})
-            if not chart:
-                chart = reference_chart(path.parent / "dataset", payload["catalog_host"], planet_name=payload["planet_name"])
+            chart = reference_chart(path.parent / "dataset", payload["catalog_host"], planet_name=payload["planet_name"])
             if event.is_set():
                 return
             state = "partial" if chart.get("comparison_catalog_state") == "unavailable" else "ready" if chart else "unavailable"
@@ -375,7 +374,7 @@ class PlateSolver:
             raise ValueError("Plate solve this frame before retrying its catalog lookup")
         return {**self._queue_catalog(path, current, force=True), **self.capabilities()}
 
-    def _completed(self, path, payload, wcs_bytes, event, update, chart=None):
+    def _completed(self, path, payload, wcs_bytes, event, update):
         markers = []
         with fits.open(io.BytesIO(wcs_bytes)) as hdul:
             wcs = WCS(hdul[0].header)
@@ -398,7 +397,7 @@ class PlateSolver:
                 return
             self.catalog_tasks[path] = event
         try:
-            self.catalog_executor.submit(self._refresh_catalog, path, payload.copy(), event, chart)
+            self.catalog_executor.submit(self._refresh_catalog, path, payload.copy(), event)
         except RuntimeError:
             with self.lock:
                 self.catalog_tasks.pop(path, None)
@@ -555,7 +554,6 @@ class PlateSolver:
         buffer = io.BytesIO()
         fits.PrimaryHDU(data=data.astype(np.float32)).writeto(buffer)
         content = buffer.getvalue()
-        chart = {}
         skip_astap = solver == "auto" and local_available and astrometry_available and data.shape[0] < astap.MIN_AUTO_HEIGHT
         use_astap = solver in {"auto", "astap"} and local_available and not skip_astap
         if use_astap:
@@ -592,14 +590,14 @@ class PlateSolver:
             self.tasks[path] = event
         self._write(path, payload)
         try:
-            self.executor.submit(self._solve, path, payload.copy(), content, chart, key, event)
+            self.executor.submit(self._solve, path, payload.copy(), content, key, event)
         except RuntimeError:
             with self.lock:
                 self.tasks.pop(path, None)
             raise ValueError("Plate solver is restarting. Try again shortly.") from None
         return {**payload, **self.capabilities()}
 
-    def _solve(self, path: Path, payload: dict, content: bytes, chart: dict, api_key: str, event: Event):
+    def _solve(self, path: Path, payload: dict, content: bytes, api_key: str, event: Event):
         stage = "login"
         def update(**changes):
             with self.lock:
@@ -782,7 +780,7 @@ class PlateSolver:
                                 dimensions = (hdul[0].header.get("IMAGEW"), hdul[0].header.get("IMAGEH"))
                                 if all(dimensions) and dimensions != (payload["width"], payload["height"]):
                                     raise PlateSolveError("The plate solution does not match this image’s dimensions.")
-                            self._completed(path, payload, response.content, event, update, chart)
+                            self._completed(path, payload, response.content, event, update)
                             try:
                                 self.diagnostics_executor.submit(self._success_diagnostics, path, payload["wcs_sha256"], job, subid, event, secrets)
                             except RuntimeError:

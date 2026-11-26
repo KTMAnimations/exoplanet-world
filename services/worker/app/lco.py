@@ -422,7 +422,7 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
     # The whole sequence must still pass the fresh archive check before use.
     cache = DownloadCache(root, manifest)
     total, provenance, shape = 0, [], None
-    from .lco_resources import check_import_space, check_memory
+    from .lco_resources import check_import_space, memory_required
     from .lco_prefetch import prefetch_images
     resources = {}
     started = time.monotonic()
@@ -470,7 +470,7 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
             if shape and dimensions != shape:
                 raise ValueError("This LCO sequence mixes image dimensions. Import a consistent observation instead.")
             shape = dimensions
-            memory = check_memory(len(files), *dimensions)
+            memory = memory_required(len(files), *dimensions)
             resources = check_import_space(root, len(files), *dimensions, downloaded=index + 1,
                                            total_bytes=total + len(data), written_bytes=cache.written_bytes)
             resources["memory_bytes"] = memory

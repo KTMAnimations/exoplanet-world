@@ -202,8 +202,6 @@ def cleanup_inactive_inputs(job_id: str | None = None) -> dict:
                 (job_id,) if job_id is not None else ())}
         removed, count = 0, 0
         for job, state in states.items():
-            if job_id is not None and job != job_id:
-                continue
             root = store.path.parent / job
             if state not in {"ready", "failed", "cancelled", "succeeded"} or executions.active(job):
                 continue

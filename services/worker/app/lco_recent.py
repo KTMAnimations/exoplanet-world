@@ -20,9 +20,8 @@ import time
 from .lco import Archive, api_json, frame_record, group_runs, query, stamp, SOURCE
 from .lco_host_catalog import archive_host, archive_target, catalog, host_key, source_names, refresh_catalog
 from . import lco_discovery
-from .lco_credentials import configured as credentials_configured, page_size, daily_requests, ANONYMOUS_DAILY_REQUESTS, AUTHENTICATED_DAILY_REQUESTS
+from .lco_credentials import configured as credentials_configured, page_size, daily_requests, AUTHENTICATED_DAILY_REQUESTS
 
-DAILY_REQUESTS = ANONYMOUS_DAILY_REQUESTS  # Kept for existing cache/test consumers.
 REFRESH_SECONDS = 6 * 3600
 RECHECK_SECONDS = 7 * 86400
 FAILURE_COOLDOWN = 300
@@ -239,7 +238,7 @@ class RecentTargets:
             self._save()  # Persist before sending: restarts/reloads do not reset the allowance.
             return True
 
-    def _enqueue(self, record, site, telescope, request_id=None):
+    def _enqueue(self, record, site, telescope):
         search = query(record["query"]["target"], record["night"], record["night"],
                        "", grouping="night",
                        camera=record["camera"], filter=record["filter"], site=site, telescope_id=telescope)
@@ -260,7 +259,7 @@ class RecentTargets:
         record = target_record(raw)
         if record is not None:
             with self.lock:
-                self._enqueue(record, raw["site_id"], raw["telescope_id"], raw.get("request_id"))
+                self._enqueue(record, raw["site_id"], raw["telescope_id"])
                 self._schedule_history(record)
                 key = host_key(record["target"])
                 current = self.entries.get(key, {}).get("record")
@@ -697,7 +696,7 @@ class RecentTargets:
                 record = target_record(raw)
                 if record is None:
                     continue
-                self._enqueue(record, frame["site"], frame["telescope_id"], frame.get("request"))
+                self._enqueue(record, frame["site"], frame["telescope_id"])
                 self._schedule_history(record)
                 key = host_key(record["target"])
                 current = self.entries.get(key, {}).get("record")

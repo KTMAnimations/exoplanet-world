@@ -64,18 +64,14 @@ def available_memory() -> int | None:
 
 
 def memory_required(frames: int, width: int, height: int) -> int:
+    # Estimate only — never refuse a reduction up front. This is a conservative
+    # guess about peak usage, so comparing it to a momentary MemAvailable
+    # reading would stop work that usually fits. If a sequence genuinely
+    # exhausts memory it fails during the attempt, and the user can retry once
+    # the host is quieter; we do not pre-empt that here.
     # One image's calibration/registration working arrays, plus EXOTIC's
     # target + ten comparisons, aperture/annulus grids and fit scratch arrays.
     return 256 * 1024**2 + width * height * 96 + frames * (11 * 20 * 20 * 3 * 8 + 32768)
-
-
-def check_memory(frames: int, width: int, height: int) -> int:
-    # Estimate only — never refuse a reduction up front. memory_required is a
-    # conservative guess about peak usage, so comparing it to a momentary
-    # MemAvailable reading would stop work that usually fits. If a sequence
-    # genuinely exhausts memory it fails during the attempt, and the user can
-    # retry once the host is quieter; we do not pre-empt that here.
-    return memory_required(frames, width, height)
 
 
 def download_limit() -> int:

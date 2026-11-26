@@ -353,10 +353,6 @@ def prepare_observation(
         if selection is None:
             raise ValueError("Select the target and comparison stars before starting EXOTIC.")
         included = validate_selection(selection, frames)
-        from .lco_archive import is_lco_archive
-        if is_lco_archive(archive, dataset):
-            from .lco_resources import check_memory
-            check_memory(len(included), included[0]["width"], included[0]["height"])
         first_header = headers[included[0]["path"]]
         for frame in included[1:]:
             reason = calibration_mismatch(headers[frame["path"]], first_header, "flat")
