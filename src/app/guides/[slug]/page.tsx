@@ -37,7 +37,7 @@ export default async function GuidePage({ params }: Props) {
     <main id="main" className={styles.article} tabIndex={-1}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredJson(schema) }} />
       <Link className={styles.back} href="/guides"><ArrowLeft size={15} aria-hidden="true" />All guides</Link>
-      <header className={styles.articleHeader}><p className={styles.eyebrow}>{guide.category}</p><h1>{guide.title}</h1><p>{guide.description}</p><div className={styles.byline}>Exoplanet World <span aria-hidden="true">·</span> Updated <time dateTime={guide.updated}>{new Date(`${guide.updated}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}</time></div></header>
+      <header className={styles.articleHeader}><h1>{guide.title}</h1><p>{guide.description}</p><div className={styles.byline}>Exoplanet World <span aria-hidden="true">·</span> Updated <time dateTime={guide.updated}>{new Date(`${guide.updated}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}</time></div></header>
       <div className={styles.articleLayout}>
         <nav className={styles.contents} aria-label="On this page"><p className={styles.eyebrow}>On this page</p>{guide.sections.map(section => <a key={section.id} href={`#${section.id}`}>{section.title}</a>)}</nav>
         <article className={styles.prose} aria-label={guide.title}>
@@ -47,7 +47,7 @@ export default async function GuidePage({ params }: Props) {
           </figure>}
           {guide.sections.map(section => <section id={section.id} key={section.id}><h2>{section.title}</h2>{section.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}</section>)}
           <section className={styles.references} aria-labelledby="sources-heading"><details><summary id="sources-heading">Sources</summary><ul>{guide.sources.map(source => <li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title} <ArrowUpRight size={14} aria-hidden="true" /></a></li>)}</ul></details></section>
-          <div className={styles.next}><span className={styles.eyebrow}>Continue learning</span><Link href={`/guides/${next.slug}`}>{next.title}<ArrowRight size={18} aria-hidden="true" /></Link></div>
+          <div className={styles.next}><Link href={`/guides/${next.slug}`}>{next.title}<ArrowRight size={18} aria-hidden="true" /></Link></div>
           <Link className={styles.workspace} href={guide.action?.href ?? "/observations/new"}>{guide.action?.label ?? "Analyze an observation"} <ArrowRight size={17} aria-hidden="true" /></Link>
         </article>
       </div>

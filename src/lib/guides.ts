@@ -2,7 +2,6 @@ export type ResearchGuide = {
   slug: string;
   title: string;
   description: string;
-  category: string;
   published?: string;
   updated: string;
   sections: { id: string; title: string; paragraphs: string[] }[];
@@ -17,7 +16,6 @@ export const researchGuides: ResearchGuide[] = [
     slug: "exoplanet-research-without-a-telescope",
     title: "Exoplanet research without a telescope",
     description: "Start an independent astronomy project from home. Choose one night of public telescope images and measure how much the star dims during a transit.",
-    category: "Independent students",
     published: "2026-10-24",
     updated: "2026-11-17",
     sections: [
@@ -46,7 +44,6 @@ export const researchGuides: ResearchGuide[] = [
     slug: "exoplanet-research-paper",
     title: "How to contribute to an exoplanet research paper",
     description: "High school students can contribute transit measurements to NASA Exoplanet Watch or use public observations to write their own astronomy paper.",
-    category: "Student researchers",
     updated: "2026-11-17",
     sections: [
       { id: "contribute", title: "Contribute a light curve other astronomers can use", paragraphs: [
@@ -71,7 +68,6 @@ export const researchGuides: ResearchGuide[] = [
     slug: "exotic-in-your-browser",
     title: "Run EXOTIC in your browser",
     description: "Work through your first exoplanet transit reduction in Exoplanet World: review frames, choose the target and comparison stars, run EXOTIC, and inspect the fit.",
-    category: "Data analysis",
     published: "2026-10-24",
     updated: "2026-11-17",
     sections: [
@@ -101,7 +97,6 @@ export const researchGuides: ResearchGuide[] = [
     slug: "submit-an-exoplanet-light-curve-to-aavso",
     title: "Submit an exoplanet light curve to AAVSO",
     description: "Review an EXOTIC reduction, check the observing information, submit through Exoplanet World, and confirm the matching AAVSO record.",
-    category: "Share a result",
     published: "2026-10-24",
     updated: "2026-11-17",
     sections: [
@@ -131,7 +126,6 @@ export const researchGuides: ResearchGuide[] = [
     slug: "exoplanet-light-curve-classroom-activity",
     title: "Exoplanet light curve activity for high school astronomy",
     description: "Read a transit of WASP-39 b with your class or astronomy club. Use 558 measurements from one night to estimate how much starlight the planet blocked.",
-    category: "Teachers and club leaders",
     updated: "2026-11-17",
     examplePlot: true,
     action: { href: "/contact#educators", label: "Ask about a school or club project" },
@@ -159,7 +153,6 @@ export const researchGuides: ResearchGuide[] = [
     slug: "high-school-astronomy-research-programs",
     title: "Astronomy research programs for high school students",
     description: "Compare two summer astrophysics programs with year-round options for students who want to analyze telescope observations from home.",
-    category: "Student opportunities",
     updated: "2026-11-17",
     sections: [
       { id: "from-home", title: "Research you can start from home", paragraphs: [
@@ -185,31 +178,30 @@ export const researchGuides: ResearchGuide[] = [
   {
     slug: "astronomy-science-fair-project",
     title: "Astronomy science fair project: measure an exoplanet transit",
-    description: "A high school astronomy science fair project you can do from home: measure a known exoplanet’s transit in public telescope images and test a hypothesis.",
-    category: "Science fair",
+    description: "A high school astronomy science fair project from home: measure an exoplanet’s transit depth in public telescope images and compare it with the published value.",
     published: "2026-11-26",
     updated: "2026-11-26",
     sections: [
-      { id: "question", title: "Choose a question and a hypothesis", paragraphs: [
-        "A science fair project needs a question you can answer with a measurement. During a transit, a known planet crosses its star and the star dims by a small, predictable amount. Public telescope images let you measure that dimming yourself.",
-        "Two questions work with one or two nights of data. First: does the transit depth I measure agree with the published value for this planet? Second: does the measured depth change when I use different comparison stars on the same night? Write your hypothesis before you start, for example “my depth will agree with the published depth within my uncertainty.”",
+      { id: "question", title: "Question and hypothesis", paragraphs: [
+        "During a transit a planet crosses its star and the star dims by a fixed fraction, the transit depth. A hot Jupiter dims its star by about 1%. You measure that depth from one night of public telescope images.",
+        "Two questions fit one or two nights of data. Does my measured depth agree with the published depth for this planet? Does the depth change when I swap one comparison star on the same night? Write the hypothesis first: “my depth agrees with the published depth within my uncertainty.”",
       ] },
       { id: "data-and-method", title: "Data and method", paragraphs: [
-        "Sign in to Exoplanet World with an AAVSO account. From New reduction, request a dataset from NASA Exoplanet Watch or browse the public archive, and choose one night for a known transiting planet. Prefer a night with images before, during and after the predicted transit.",
-        "Review the frames and exclude ones spoiled by clouds or trails, writing down why. Confirm the target star and pick comparison stars that are not saturated and stay in the image all night. Run EXOTIC, the NASA Exoplanet Watch analysis software, to measure the stars and fit a transit model. The EXOTIC guide covers each step.",
-        "For the comparison-star question, run the same night twice and change only one comparison star. Keep every other setting the same so the comparison is fair.",
+        "Sign in to Exoplanet World with an AAVSO account. In New reduction, request a dataset from NASA Exoplanet Watch or import a night from the public archive. Choose a night with images before, during and after the predicted transit.",
+        "Play the frames and exclude those with clouds or satellite trails, noting the reason for each. Confirm the target star, then pick comparison stars that are unsaturated and stay in the image all night. Run EXOTIC, the NASA Exoplanet Watch analysis software. It measures each star in each frame and fits a transit model.",
+        "For the comparison-star question, run the same night twice and change one comparison star. Keep every other setting identical.",
       ] },
-      { id: "result", title: "What the result looks like", paragraphs: [
-        "The main result is a light curve: the star’s brightness plotted against time, with a dip during the transit and a fitted model drawn through the points. EXOTIC reports the transit depth, the mid-transit time and an uncertainty for each. A lower panel shows the residuals, the differences between the points and the model.",
-        "Compare your depth with the published value from the NASA Exoplanet Archive. Say whether the two agree within your uncertainty, not whether they match exactly.",
+      { id: "result", title: "Result", paragraphs: [
+        "EXOTIC produces a light curve: brightness against time, the fitted model through the points, and the residuals below. It reports the transit depth and the mid-transit time, each with an uncertainty.",
+        "Look up the published depth in the NASA Exoplanet Archive. The two agree when their difference is smaller than the combined uncertainty.",
       ] },
-      { id: "board", title: "What to put on the board", paragraphs: [
-        "Show the question and hypothesis, one telescope image with the target and comparison stars marked, the light curve with residuals, and a small table of measured and published values with uncertainties. List the telescope, observing date, filter and data source. Note which frames you excluded and why.",
-        "Credit the observatory that took the images and the software you used. Say plainly that you analyzed archive images and did not take them yourself. Check your fair’s rules on using existing data before you begin.",
+      { id: "board", title: "Display board", paragraphs: [
+        "Show the question and hypothesis, one telescope image with the target and comparison stars marked, the light curve with residuals, and a table of measured and published values with uncertainties.",
+        "List the telescope, observing date, filter and data source, and the frames you excluded with reasons. Credit the observatory and EXOTIC, and state that you analyzed archive images. Check your fair’s rules on existing data before you start.",
       ] },
-      { id: "limits", title: "Limits to state", paragraphs: [
-        "This project measures a planet that astronomers already know. It does not discover a new one. One night gives one measurement, so a single result cannot show that the planet has changed.",
-        "Clouds, a nearby star blended with the target, or a night that misses the start or end of the transit can all shift the depth. Describe which of these affected your night. Judges can follow a result more easily when its weak points are named.",
+      { id: "limits", title: "Limits", paragraphs: [
+        "The planet is already known; the project measures it. One night gives one depth and one mid-transit time.",
+        "Three things bias the depth: clouds during the transit, a neighboring star inside the measurement aperture, and a night that misses the start or end of the transit. Report which applied to your night.",
       ] },
     ],
     sources: [
@@ -223,31 +215,29 @@ export const researchGuides: ResearchGuide[] = [
   {
     slug: "astronomy-project-ideas",
     title: "Astronomy project ideas you can do from home with real data",
-    description: "Five astronomy passion project ideas for students, using free public data: exoplanet transits, variable stars, Zooniverse and robotic telescopes.",
-    category: "Project ideas",
+    description: "Five astronomy passion project ideas using free public data: exoplanet transits, transit timing, variable stars, Zooniverse and robotic telescopes.",
     published: "2026-11-26",
     updated: "2026-11-26",
     action: { href: "/gallery", label: "See submitted light curves" },
     sections: [
       { id: "transit", title: "1. Measure an exoplanet transit", paragraphs: [
-        "A transit is the small dip in a star’s brightness when a known planet crosses in front of it. NASA Exoplanet Watch gives participants telescope images to analyze, including people without a telescope, and explains how to contribute a light curve.",
-        "Exoplanet World is one way to do that analysis. You sign in with an AAVSO account, choose a night of public images, pick comparison stars and run EXOTIC in your browser or on the server. The product is a light curve with a measured depth and mid-transit time that you can submit to AAVSO.",
+        "Sign in to Exoplanet World with an AAVSO account, import one night of public telescope images, choose the target and comparison stars, and run EXOTIC in your browser or on our server. You get a light curve with a measured transit depth and mid-transit time, and you submit it to AAVSO, where NASA Exoplanet Watch uses it. No telescope is needed.",
       ] },
-      { id: "timing", title: "2. Check a planet’s transit timing", paragraphs: [
-        "Take the first idea further. Measure several transits of the same planet and compare each measured mid-transit time with the published prediction. Plot the difference against date and ask whether it stays within your uncertainties. The research paper guide describes this project in more detail.",
+      { id: "timing", title: "2. Track a planet’s transit timing", paragraphs: [
+        "Measure three or more transits of one planet. Subtract the predicted mid-transit time from each measured one and plot the differences against date. A trend larger than your uncertainties means the published orbital period needs updating. The research paper guide covers this project.",
       ] },
       { id: "variable-stars", title: "3. Follow a variable star with AAVSO", paragraphs: [
-        "Some stars change brightness over days or months. AAVSO collects brightness estimates of these stars from observers around the world and makes the measurements available to download. You can estimate a bright variable star’s brightness by eye or with binoculars using AAVSO comparison charts, or plot existing AAVSO data for one star and measure its period.",
+        "AAVSO collects brightness measurements of variable stars from observers worldwide and offers them for download. Estimate a bright variable’s magnitude by eye or with binoculars using an AAVSO comparison chart, or download the data for one star and measure its period.",
       ] },
       { id: "zooniverse", title: "4. Classify data in a Zooniverse project", paragraphs: [
-        "Zooniverse hosts research projects where volunteers inspect real data in a web browser. Planet Hunters TESS, for example, asks volunteers to look for transit-like dips in light curves from NASA’s TESS mission. Each project has a tutorial and a discussion board. For a passion project, record what you classified, what the research team does with the classifications and one case you found hard to decide.",
+        "Zooniverse hosts research projects where volunteers inspect data in a web browser. In Planet Hunters TESS, volunteers mark transit-like dips in light curves from NASA’s TESS mission. Record how many light curves you classified, how the research team uses the classifications, and one case you found ambiguous.",
       ] },
-      { id: "microobservatory", title: "5. Take your own images with MicroObservatory", paragraphs: [
-        "MicroObservatory is a network of robotic telescopes run by the Center for Astrophysics | Harvard & Smithsonian. Its Observing With NASA page lets you request images of selected targets such as the Moon, nebulae and galaxies, and offers tools for processing them. A project could compare how exposure time or filter changes what you can see in one object.",
+      { id: "microobservatory", title: "5. Request images from MicroObservatory", paragraphs: [
+        "MicroObservatory is a network of robotic telescopes run by the Center for Astrophysics | Harvard & Smithsonian. On its Observing With NASA page you request images of the Moon, nebulae and galaxies and process them with its tools. Compare two exposure times or two filters on one object.",
       ] },
-      { id: "choosing", title: "Choosing between them", paragraphs: [
-        "Pick the idea whose result you can explain to someone else. A transit or variable-star project gives you a number with an uncertainty. A Zooniverse project gives you experience with a research team’s method. An imaging project gives you pictures you processed yourself.",
-        "Whichever you choose, keep a log of the data source, dates and each decision you made. Name the observatory or project that supplied the data. If you want a project for a school or club group, use the contact page to ask about one.",
+      { id: "choosing", title: "Choosing one", paragraphs: [
+        "Ideas 1 to 3 produce a number with an uncertainty. Idea 4 teaches a research team’s method. Idea 5 produces images you processed yourself.",
+        "Keep a log of the data source, the dates and each decision. Name the observatory or project that supplied the data. For a school or club group project, use the contact page.",
       ] },
     ],
     sources: [
@@ -262,28 +252,26 @@ export const researchGuides: ResearchGuide[] = [
   {
     slug: "how-to-detect-an-exoplanet-at-home",
     title: "How to detect an exoplanet at home with the transit method",
-    description: "How the transit method finds exoplanets, and how to detect a known planet’s transit at home by measuring a star’s brightness in public telescope images.",
-    category: "Transit method",
+    description: "How the transit method works, and how to detect a known planet’s transit at home by measuring a star’s brightness in public telescope images.",
     published: "2026-11-26",
     updated: "2026-11-26",
     sections: [
-      { id: "transit-method", title: "How the transit method works", paragraphs: [
-        "Some planets orbit so that they pass between their star and us once per orbit. Each pass is called a transit. The planet blocks a small part of the star’s light, so the star looks slightly dimmer for a few hours and then returns to normal.",
-        "The fraction of light blocked is roughly the planet’s area divided by the star’s area. A planet the size of Jupiter crossing a star the size of the Sun blocks about 1% of the light. An Earth-size planet blocks about a hundredth of that, which is why small planets are found mostly from space.",
-        "Most known exoplanets were found this way. Space telescopes such as Kepler and TESS watch many stars at once and look for dips that repeat on a regular schedule.",
+      { id: "transit-method", title: "The transit method", paragraphs: [
+        "A transiting planet passes between its star and us once per orbit and blocks part of the star’s light for a few hours. The fraction blocked equals the planet’s disk area divided by the star’s. A Jupiter-size planet crossing a Sun-size star blocks 1%. An Earth-size planet blocks 0.008%.",
+        "Kepler and TESS found most known exoplanets this way: they monitor many stars at once and flag dips that repeat at a fixed period.",
       ] },
-      { id: "at-home", title: "What you can do at home", paragraphs: [
-        "Finding a new planet takes repeated dips, checks that rule out other causes such as a pair of eclipsing stars, and follow-up observations by other telescopes. That is not what this guide covers.",
-        "What you can do is detect the transit of a planet that is already known. Small telescopes can record the dip of a large planet around a bright star. If you have no telescope, you can use images that a public telescope already took on a night when a transit was predicted.",
+      { id: "at-home", title: "What you detect at home", paragraphs: [
+        "You detect the transit of a known planet. A 1% dip is within reach of a small telescope, and of the public telescope images you analyze here without owning one.",
+        "Confirming a new planet takes repeated dips, tests that exclude eclipsing binary stars, and follow-up by other telescopes.",
       ] },
-      { id: "measure", title: "Measure a known transit from public images", paragraphs: [
-        "Sign in to Exoplanet World with an AAVSO account and open New reduction. Request a dataset from NASA Exoplanet Watch or browse the public archive, then choose one night for one planet. The data guide lists the sources and their limits.",
-        "The night is a series of images of the same star field. The software measures the brightness of the target star in each image and divides it by the brightness of comparison stars in the same image. Clouds and haze dim every star together, so the ratio removes most of that change and leaves the transit.",
-        "You review the frames, confirm the target and comparison stars, and run EXOTIC. It fits a transit model to the measurements and reports the depth and the mid-transit time with uncertainties.",
+      { id: "measure", title: "Measure a transit from public images", paragraphs: [
+        "Sign in to Exoplanet World with an AAVSO account and open New reduction. Request a dataset from NASA Exoplanet Watch or import a night from the public archive. The data guide lists each source.",
+        "A night is a few hundred images of one star field. EXOTIC measures the target star in each image and divides by comparison stars in the same image. Clouds and haze dim all stars equally, so the ratio cancels them and keeps the transit.",
+        "Review the frames, confirm the target and comparison stars, and run EXOTIC. It fits a transit model and reports the depth and mid-transit time with uncertainties.",
       ] },
-      { id: "check", title: "Check that the dip is real", paragraphs: [
-        "Look for flat brightness before and after the dip. Without that baseline it is hard to say how deep the transit is. Check that the dip falls near the predicted time and that the comparison stars stay steady.",
-        "Look at the residuals, the differences between the points and the model. A pattern in the residuals means something other than the transit changed the brightness. The gallery shows submitted light curves you can compare with your own.",
+      { id: "check", title: "Check the dip", paragraphs: [
+        "A sound detection has flat brightness before and after the dip, a dip centered near the predicted time, and comparison stars that stay constant.",
+        "The residuals, the points minus the model, scatter evenly around zero. A slope or wave in them means something besides the transit changed the brightness. Compare your curve with the submitted light curves in the gallery.",
       ] },
     ],
     sources: [
@@ -296,28 +284,25 @@ export const researchGuides: ResearchGuide[] = [
   {
     slug: "plate-solving-online",
     title: "Plate solving online: what it is and free ways to solve an image",
-    description: "What plate solving does, where to plate solve an image online for free with Astrometry.net, and how Exoplanet World solves an observation’s reference frame.",
-    category: "Image tools",
+    description: "What plate solving does, how to plate solve an image online for free with Astrometry.net, and how Exoplanet World solves each observation’s reference frame.",
     published: "2026-11-26",
     updated: "2026-11-26",
     sections: [
       { id: "what-it-is", title: "What plate solving does", paragraphs: [
-        "A telescope image is a grid of pixels. Plate solving works out which part of the sky that grid covers. A solver finds the stars in the image, matches their pattern against a star catalog, and returns the sky coordinates of every pixel, along with the image scale and rotation.",
-        "The result is stored as a World Coordinate System, or WCS, usually in the FITS header. With it, software can mark a named star on the image or point a telescope more accurately.",
+        "Plate solving finds which part of the sky an image covers. The solver detects the stars, matches their pattern to a star catalog, and returns the sky coordinates of every pixel plus the image scale and rotation.",
+        "The solution is a World Coordinate System (WCS), stored in the FITS header. Software uses it to mark a named star on the image.",
       ] },
-      { id: "any-image", title: "Solve any image online", paragraphs: [
-        "To plate solve one image of your own, use nova.astrometry.net. It is a free web service from the Astrometry.net project. You upload an image, wait for the solve, and get back the coordinates, an annotated image and a WCS file. It needs no pointing information, though a hint can speed it up.",
-        "ASTAP is a free desktop program that plate solves on your own computer after you download a star database. It suits people who solve many images or work offline.",
-        "Exoplanet World is not a general plate-solving tool. You cannot upload a single image here to have it solved.",
+      { id: "any-image", title: "Solve a single image", paragraphs: [
+        "nova.astrometry.net solves one image for free in the browser. Upload the image and it returns coordinates, an annotated image and a WCS file, with no pointing information needed.",
+        "ASTAP is a free desktop solver. Install it with a star database to solve images offline or in bulk.",
       ] },
-      { id: "in-exoplanet-world", title: "Plate solving inside an observation", paragraphs: [
-        "In Exoplanet World, plate solving is one step of a transit reduction. It is available after you sign in with an AAVSO account and open an observation, which is a night of FITS images from the public archive or from a ZIP.",
-        "The workspace solves one image, the reference frame. It starts automatically when you open Select stars, once the full planet name is entered. Automatic mode first tries to match the detected stars against Gaia catalog positions, then ASTAP, then Astrometry.net. You can also choose a solver from the Plate solver list, stop a solve, or choose Plate solve again.",
-        "The online Astrometry.net service is used only as a fallback, and you can add your own Astrometry.net API key in Settings for it. Your original FITS files are not changed by the solver.",
+      { id: "in-exoplanet-world", title: "Plate solving in Exoplanet World", paragraphs: [
+        "Exoplanet World plate solves the reference frame of every observation. Sign in with an AAVSO account and open a night of FITS images from the public archive or a ZIP. The solve starts when you open Select stars and the full planet name is entered.",
+        "Automatic mode matches the detected stars to Gaia catalog positions first, then runs ASTAP, then Astrometry.net. The Plate solver list selects one solver directly; Stop and Plate solve again control the run. Add an Astrometry.net API key in Settings to use your own account for the online fallback. The solver leaves your FITS files unchanged.",
       ] },
-      { id: "what-you-get", title: "What the solution is used for", paragraphs: [
-        "Once the frame is solved, the workspace looks up the planet’s host star and marks it on the image. It also marks catalog comparison stars and can suggest which to use. Pointing coordinates from the FITS header alone are labeled as unverified until a solve succeeds.",
-        "Check the marked target against the finder chart yourself. If the solve fails, try another solver or select the target by hand. A wrong target gives a light curve with no transit in it, however good the fit looks.",
+      { id: "what-you-get", title: "What the solution gives you", paragraphs: [
+        "The workspace looks up the planet’s host star and marks it on the image, marks catalog comparison stars, and suggests which to use. Coordinates read from the FITS header alone are labeled Target not verified until a solve succeeds.",
+        "Compare the marked target with the finder chart before starting EXOTIC. After a failed solve, choose another solver or click the target yourself.",
       ] },
     ],
     sources: [
@@ -330,28 +315,26 @@ export const researchGuides: ResearchGuide[] = [
   {
     slug: "fits-file-viewer-online",
     title: "How to view FITS files: online and desktop FITS viewers",
-    description: "What a FITS file is, free FITS viewers such as SAOImage DS9, JS9, Siril and AstroImageJ, and how frames are reviewed in Exoplanet World.",
-    category: "Image tools",
+    description: "What a FITS file is, free FITS viewers (SAOImage DS9, JS9, Siril, AstroImageJ), and the frame viewer Exoplanet World uses to review a night of images.",
     published: "2026-11-26",
     updated: "2026-11-26",
     sections: [
       { id: "what-is-fits", title: "What a FITS file is", paragraphs: [
-        "FITS stands for Flexible Image Transport System. It is the standard file format for astronomical images. A FITS file holds the pixel values recorded by the camera and a header, a list of keywords giving details such as the exposure time, observing date, filter and telescope.",
-        "The pixel values cover a much wider range than a phone photo, and most of the image is dark sky. Ordinary image programs usually cannot open FITS files. A FITS viewer lets you choose how pixel values map to screen brightness, which is called the stretch.",
+        "FITS (Flexible Image Transport System) is the standard format for astronomical images. A file holds the camera’s pixel values and a header of keywords: exposure time, observing date, filter, telescope.",
+        "Pixel values span a far wider range than a photo and most pixels are dark sky, so a FITS viewer lets you set the stretch, the mapping from pixel value to screen brightness.",
       ] },
-      { id: "viewers", title: "Free viewers for any FITS file", paragraphs: [
-        "SAOImage DS9 is a free desktop viewer used widely in astronomy. It opens FITS images, shows the header and offers several stretches and color maps. JS9 is a related viewer that runs in a web browser.",
-        "Siril is free software for processing astrophotography and opens FITS images and sequences. AstroImageJ is free software for viewing image sequences and measuring star brightness, and is often used for exoplanet transits.",
-        "Use one of these to open a single FITS file from your computer. Exoplanet World does not open one-off FITS files.",
+      { id: "viewers", title: "Viewers for a single FITS file", paragraphs: [
+        "SAOImage DS9 is the standard free desktop viewer: it opens FITS images, shows the header and offers several stretches and color maps. JS9 is its browser counterpart.",
+        "Siril opens FITS images and sequences for astrophotography processing. AstroImageJ opens sequences and measures star brightness, including exoplanet transits.",
       ] },
-      { id: "in-exoplanet-world", title: "Reviewing frames in Exoplanet World", paragraphs: [
-        "Exoplanet World shows FITS frames as part of a transit reduction. After signing in with an AAVSO account, you import a night from the public archive or open a ZIP containing a night of FITS images. The upload step accepts a ZIP or an EXOTIC report, not a single FITS file.",
-        "The frame viewer has Auto, Full range and Manual display levels, a choice of linear, square-root, log or asinh scale, and an Invert button. A histogram shows the pixel values, with sliders for the black and white cutoffs. Moving the pointer over the image shows the pixel position and value, and you can zoom in.",
-        "A slider steps through the night one frame at a time. Play runs the frames as a movie at normal or fast speed, which makes clouds, trails and drifting stars easy to spot.",
+      { id: "in-exoplanet-world", title: "The frame viewer in Exoplanet World", paragraphs: [
+        "Exoplanet World opens a whole night of FITS frames. Sign in with an AAVSO account, then import a night from the public archive or upload a ZIP of FITS images.",
+        "The viewer has Auto, Full range and Manual display levels; linear, square-root, log and asinh scales; and Invert. A histogram shows the pixel values with sliders for the black and white cutoffs. The pointer reads out pixel position and value, and the image zooms to 8×.",
+        "A slider steps through the night frame by frame. Play runs the frames as a movie at normal or fast speed, which shows clouds, satellite trails and drifting stars.",
       ] },
       { id: "excluding", title: "Excluding frames", paragraphs: [
-        "Automatic checks flag frames that may have problems. You decide what to do with them. You can exclude a single frame, exclude all flagged frames at once, or restore everything. Excluded frames are left out of the measurement and can be restored.",
-        "Record why you excluded each group of frames. Keep enough frames before and after the transit to show the star’s normal brightness. The EXOTIC guide covers the steps that follow frame review.",
+        "Automatic checks flag suspect frames. Exclude one frame, exclude all flagged frames, or restore all. EXOTIC skips excluded frames, and you can restore them later.",
+        "Note the reason for each exclusion and keep frames before and after the transit. The EXOTIC guide covers the steps after frame review.",
       ] },
     ],
     sources: [
@@ -366,31 +349,29 @@ export const researchGuides: ResearchGuide[] = [
   {
     slug: "exoplanet-transit-data-sources",
     title: "Exoplanet Watch data checkout and other public transit data",
-    description: "Where to get telescope images of exoplanet transits: NASA Exoplanet Watch data checkout, MicroObservatory, Las Cumbres Observatory and Liverpool Telescope.",
-    category: "Find data",
+    description: "Where to get telescope images of exoplanet transits: NASA Exoplanet Watch data checkout, MicroObservatory, Las Cumbres Observatory and the Liverpool Telescope.",
     published: "2026-11-26",
     updated: "2026-11-26",
     sections: [
       { id: "exoplanet-watch", title: "NASA Exoplanet Watch data checkout", paragraphs: [
-        "NASA Exoplanet Watch provides telescope images to participants who do not have a telescope. You request a dataset on its data checkout page and follow the instructions there. NASA chooses which dataset you receive.",
-        "In Exoplanet World, New reduction starts with Request from NASA, which opens that checkout page in a new tab. When you have the ZIP, return and choose I have a ZIP or report to open it.",
+        "NASA Exoplanet Watch gives telescope images to participants without a telescope. Request a dataset on its data checkout page; NASA assigns the dataset and sends a ZIP.",
+        "In Exoplanet World, New reduction → Request from NASA opens the checkout page in a new tab. Upload the ZIP with I have a ZIP or report.",
       ] },
       { id: "microobservatory", title: "MicroObservatory image directory", paragraphs: [
-        "MicroObservatory is a network of robotic telescopes run by the Center for Astrophysics | Harvard & Smithsonian. Its public image directory lists recent exoplanet images as FITS files. Images stay in the directory for a limited time, so it covers recent nights only.",
-        "In Exoplanet World, Browse public archive opens this directory as a list of observing nights. Each row groups the frames of one target from one telescope and night with the same exposure and filter, and shows how many matching dark frames exist. You can search by target or telescope and filter by night.",
+        "MicroObservatory is a network of robotic telescopes run by the Center for Astrophysics | Harvard & Smithsonian. Its public image directory lists recent exoplanet images as FITS files and keeps them for about four weeks.",
+        "Browse public archive lists that directory by observing night. Each row is one target, telescope, night, exposure and filter, with its count of matching dark frames. Search by target or telescope and filter by night.",
       ] },
       { id: "lco", title: "Las Cumbres Observatory archive", paragraphs: [
-        "Las Cumbres Observatory, or LCO, runs a global network of robotic telescopes. Its science archive makes observations public after a proprietary period. Anyone can search and download public data from the archive website.",
-        "The Las Cumbres Observatory tab in the archive browser searches by planet or host-star name, with optional first and last nights. It offers only public images already calibrated by LCO’s pipeline. If a result is marked incomplete, choose Load full sequence before importing.",
+        "Las Cumbres Observatory (LCO) runs a global network of robotic telescopes and publishes observations in its science archive after a proprietary period.",
+        "The Las Cumbres Observatory tab searches public, pipeline-calibrated images by planet or host-star name, with optional first and last nights. For a result marked incomplete, choose Load full sequence, then Import.",
       ] },
       { id: "liverpool", title: "Liverpool Telescope archive", paragraphs: [
-        "The Liverpool Telescope is a 2-metre robotic telescope on La Palma, operated by Liverpool John Moores University. Its data archive has a public search page.",
-        "The Liverpool Telescope tab lists public calibrated images from two of its cameras, IO:O and RISE. You can browse the saved list or use Search by night with a planet or host-star name and a date. Sequences shorter than five frames are hidden. A night with too many frames to check cannot be imported here; open the source archive for it.",
+        "The Liverpool Telescope is a 2-metre robotic telescope on La Palma, operated by Liverpool John Moores University, with a public archive search.",
+        "The Liverpool Telescope tab lists public calibrated images from the IO:O and RISE cameras. Browse the saved list, or use Search by night with a planet or host-star name and a date. Sequences need at least five frames to appear.",
       ] },
       { id: "choose-a-night", title: "Choose a night", paragraphs: [
-        "All three archive tabs need you to be signed in with an AAVSO account. Rows show the frame count and exposure time, and a note about transit timing when it can be worked out. Import copies the original FITS files into your workspace.",
-        "A listed night is not a checked night. The list does not tell you whether the sky was clear or whether the whole transit was recorded. Every import still goes through frame review and star selection. If the first night is cloudy, try another one.",
-        "Credit the observatory that took the images in anything you write. The EXOTIC guide continues from the imported night.",
+        "Sign in with an AAVSO account to use the three archive tabs. Each row shows the frame count, the exposure time and whether the frames cover the predicted transit. Import copies the original FITS files into your workspace.",
+        "The list reports timing, not weather. Frame review shows whether the sky was clear; if it was cloudy, import another night. Credit the observatory that took the images. The EXOTIC guide continues from the imported night.",
       ] },
     ],
     sources: [
