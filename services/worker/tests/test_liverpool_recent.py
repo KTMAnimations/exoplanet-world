@@ -203,6 +203,9 @@ class LiverpoolIndexTests(unittest.TestCase):
         self.assertEqual(result["unavailable_reason"], message)
         self.assertEqual(result["next_search_at"], self.now + 3600)
         self.assertEqual(len(result["runs"]), 1)
+        # Once the pause has passed, the old failure is no longer reported as current.
+        restarted.state["retry_after"] = 1
+        self.assertIsNone(restarted.listing(background=False)["unavailable_reason"])
         self.assertFalse(restarted.step(self.now + 1))
         self.client.scan.assert_not_called()
 

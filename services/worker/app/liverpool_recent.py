@@ -269,7 +269,10 @@ class RecentTargets:
                     "catalogue_hosts": len(self.hosts), "catalogue_date": catalog()[0]["retrieved"],
                     "searched_hosts": sum(bool(host["checked"]) for key, host in self.state["hosts"].items() if key in self.hosts),
                     "next_search_at": resume if resume > now else None,
-                    "unavailable_reason": self.state["error"]}
+                    # An archive failure is reported only while its one-hour pause lasts. After
+                    # that the search may simply be waiting for the daily allowance, and the
+                    # archive has not been asked again.
+                    "unavailable_reason": self.state["error"] if self.state.get("retry_after", 0) > now else None}
 
     def learn(self, listing):
         """Keep a live archive read of a saved night, so a sequence found unusable
