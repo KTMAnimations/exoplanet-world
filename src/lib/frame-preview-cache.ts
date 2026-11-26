@@ -4,13 +4,6 @@ export function framePreviewKey(jobId: string, revision: string, reload: number,
   return JSON.stringify([jobId, revision, reload, index, view, resolution]);
 }
 
-/** Prioritize forward playback, then nearby frames in either direction. */
-export function framePreloadIndices(index: number, count: number) {
-  if (count < 2) return [];
-  return [...new Set([1, 2, 3, 4, 5, 6, 7, 8, -1, -2, -3].map(offset => ((index + offset) % count + count) % count))]
-    .filter(next => next !== index);
-}
-
 /** The complete sequence, with forward playback first and the current frame last. */
 export function allFramePreloadIndices(index: number, count: number) {
   return Array.from({length: count}, (_, offset) => ((index + offset + 1) % count + count) % count);

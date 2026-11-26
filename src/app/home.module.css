@@ -58,11 +58,7 @@
 .lco { width: 230px; }
 .caltech { width: 160px; }
 .ucsb { width: 240px; }
-.mission { display: grid; grid-template-columns: 240px 1fr; gap: 70px; padding: 64px max(48px, calc((100% - 1280px) / 2)); color: white; background: var(--home-green); }
-.mission h2, .support h2 { margin: 0; font-size: 36px; font-weight: 800; line-height: 1.15; letter-spacing: -.035em; text-transform: uppercase; }
-.mission h2 { max-width: 220px; }
-.missionBody { max-width: 880px; font-size: 18px; line-height: 1.8; }
-.missionBody p { margin: 0; }
+.support h2 { margin: 0; font-size: 36px; font-weight: 800; line-height: 1.15; letter-spacing: -.035em; text-transform: uppercase; }
 .share { width: min(1280px, calc(100% - 96px)); margin: 0 auto; padding: 56px 0 0; }
 .share p { margin: 0; font-size: clamp(18px, calc((100vw - 96px) * .0232), 30px); font-weight: 750; line-height: 1.25; letter-spacing: -.03em; }
 .share strong { color: var(--home-green); font-weight: 800; }
@@ -120,8 +116,6 @@
   .hero { padding-inline: 32px; min-height: 620px; }
   .hero h1 { max-width: 750px; font-size: min(64px, 7vw); }
   .heroIntro { max-width: 560px; font-size: 17px; }
-  .mission { grid-template-columns: 200px 1fr; gap: 32px; padding-inline: 32px; }
-  .missionBody { font-size: 16px; }
   .workGrid { gap: 35px; }
   .support { gap: 40px; padding-inline: 32px; }
   .affiliationLogos { gap: 28px 40px; max-width: 760px; }
@@ -154,9 +148,7 @@
   .affiliationLogos a:first-child { flex-basis: 100%; }
   .aavso { width: 130px; }
   .lco { width: 220px; }
-  .mission { grid-template-columns: 1fr; gap: 24px; padding: 40px 20px; }
-  .mission h2, .support h2 { font-size: 30px; }
-  .missionBody { font-size: 16px; }
+  .support h2 { font-size: 30px; }
   .work { padding: 44px 0; }
   .workGrid { grid-template-columns: 1fr; gap: 38px; }
   .workCopy h2 { font-size: 25px; }

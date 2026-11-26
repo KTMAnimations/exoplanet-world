@@ -98,18 +98,6 @@ export function investigationSource(item: { tic: string; catalog_candidate?: { n
   return candidate.name.startsWith(`TIC ${item.tic}`) ? source : `TIC ${item.tic} · ${source}`;
 }
 
-/** What catalogs say the signal is, naming the object whose transits it shares. */
-export function investigationOrigin(item: { catalog_class: string; catalog_match?: CatalogMatch | null }) {
-  const match = item.catalog_match, name = match ? ` ${match.name}` : "";
-  if (item.catalog_class === "confirmed") return `Known planet${name}`;
-  if (item.catalog_class === "rejected") return `Reported false positive${name}`;
-  if (item.catalog_class === "binary") return "Catalogued eclipsing binary";
-  if (item.catalog_class === "unmatched") return "No catalog match";
-  if (item.catalog_class !== "unresolved") return "Catalog checks incomplete";
-  if (match === undefined) return "Known TESS candidate";
-  return !match ? "No catalog match at these transit times" : `${match.source === "TCE" ? "Earlier" : "Known"} ${candidateKind(match.source)}${name}`;
-}
-
 const candidateKind = (source: string | null) => source === "TOI" ? "TESS candidate" : source === "CTOI" ? "community candidate" : source === "TCE" ? "TESS pipeline signal" : "published candidate";
 
 /** What the catalogs already call a signal, for the list's own column. */

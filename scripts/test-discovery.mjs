@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { hashDiscoveryPassword, checkDiscoveryPassword, discoveryToken, verifyDiscoveryToken, validDiscoveryConfig, DISCOVERY_SECONDS } from "../src/lib/discovery-security.ts";
-import { discoveryCatalogClass, discoveryFollowupEligible, parseDiscoveryIds, chartPoints, needsDiscoveryReview, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, discoveryGroup, discoveryDecision, discoveryActivity } from "../src/lib/discovery.ts";
+import { discoveryCatalogClass, discoveryFollowupEligible, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, discoveryGroup, discoveryDecision, discoveryActivity } from "../src/lib/discovery.ts";
 
-import { capitalized, checkResult, investigationActivity, investigationOrigin, investigationSource, knownAs, nextStep, outcomeText, queueText } from "../src/lib/investigations.ts";
+import { capitalized, checkResult, investigationActivity, investigationSource, knownAs, nextStep, outcomeText, queueText } from "../src/lib/investigations.ts";
 import { plainFinding } from "../src/lib/plain-findings.ts";
 import { consensusLine } from "../src/lib/consensus.ts";
 import { investigationConsensus } from "../src/lib/investigations.ts";
@@ -30,23 +30,6 @@ test("unlock is bound to account, signed-in session, current secret and password
   assert.equal(verifyDiscoveryToken(token.replace(/^./, "Z"), "owner-a", "session-a", hash, secret, now), false);
   assert.equal(verifyDiscoveryToken(token.split(".")[0] + "." + "é".repeat(43), "owner-a", "session-a", hash, secret, now), false);
   assert.throws(() => discoveryToken("a", "b", "", secret));
-});
-test("catalog/search target input is numeric and bounded", () => {
-  assert.deepEqual(parseDiscoveryIds("4206066, 000123;4206066", "tic"), ["4206066", "123"]);
-  assert.deepEqual(parseDiscoveryIds("97,98", "sector"), ["97", "98"]);
-  for (const value of ["", "../secret", "1,2,3,4", "-1", "1e10", "9007199254740993"]) assert.throws(() => parseDiscoveryIds(value, "tic"));
-  assert.throws(() => parseDiscoveryIds("1,2,3,4,5", "sector"));
-  assert.throws(() => parseDiscoveryIds("1000", "sector"));
-});
-test("missing values never turn into zero in plots", () => {
-  assert.deepEqual(chartPoints([[0, 1], [1, null], [2, NaN], [3, .99], [null, 1]]), [[0, 1], [3, .99]]);
-});
-
-test("review decisions change the queue while retaining follow-up selections", () => {
-  assert.equal(needsDiscoveryReview({ status: "review" }), true);
-  for (const disposition of ["known", "rejected"]) assert.equal(needsDiscoveryReview({ status: "review", review: { disposition } }), false);
-  assert.equal(needsDiscoveryReview({ status: "concern", review: { disposition: "follow-up" } }), true);
-  assert.equal(needsDiscoveryReview({ status: "known" }), false);
 });
 test("catalog outages cannot be presented as a successful absence of matches", () => {
   assert.match(discoveryCatalogAssessment({ matches: [] }, { checks: [] }), /incomplete/);
@@ -152,10 +135,8 @@ test("published unresolved detections enter Monitoring without claiming novelty"
   for (const matches of [[{ source: "TCE", disposition: "Automated signal; not a confirmed planet" }], [{ source: "TOI", disposition: "PC" }]]) {
     assert.equal(discoveryCatalogClass(matches), "unresolved");
     const signal = { status: "known", flux_status: "clear", catalog_status: "checked", catalog_class: discoveryCatalogClass(matches), followup_eligible: discoveryFollowupEligible({ matches }) };
-    assert.equal(needsDiscoveryReview(signal), true);
     assert.equal(discoveryGroup(signal), "incomplete");
     assert.match(discoveryDecision(signal), /A catalogued signal has this period/);
-    assert.equal(needsDiscoveryReview({ ...signal, review: { disposition: "rejected" } }), false);
     assert.equal(discoveryGroup({ ...signal, review: { disposition: "follow-up" } }), "shortlist");
   }
   for (const matches of [[{ source: "Confirmed" }], [{ source: "TOI", disposition: "FP" }], [{ source: "TOI", disposition: "CP" }, { source: "TCE" }]])
@@ -177,13 +158,6 @@ test("investigation status distinguishes retry backoff from waiting for work", (
 });
 
 test("investigations name the catalogued object a signal is", () => {
-  assert.equal(investigationOrigin({ catalog_class: "confirmed", catalog_match: { name: "TOI-261.01", source: "Confirmed", disposition: "CP" } }), "Known planet TOI-261.01");
-  assert.equal(investigationOrigin({ catalog_class: "rejected", catalog_match: { name: "TOI 366.01", source: "TOI", disposition: "FP" } }), "Reported false positive TOI 366.01");
-  assert.equal(investigationOrigin({ catalog_class: "unresolved", catalog_match: { name: "TOI 1234.01", source: "TOI", disposition: "PC" } }), "Known TESS candidate TOI 1234.01");
-  assert.equal(investigationOrigin({ catalog_class: "unresolved", catalog_match: { name: "TCE 1.1", source: "TCE", disposition: null } }), "Earlier TESS pipeline signal TCE 1.1");
-  assert.equal(investigationOrigin({ catalog_class: "unresolved", catalog_match: null }), "No catalog match at these transit times");
-  assert.equal(investigationOrigin({ catalog_class: "unresolved" }), "Known TESS candidate", "Records not yet rechecked keep the old meaning");
-  assert.equal(investigationOrigin({ catalog_class: "unmatched" }), "No catalog match");
   assert.deepEqual(checkResult("clear", "catalog"), ["Checked", "open"], "A known planet is not a pass");
   assert.equal(knownAs({ catalog_class: "confirmed", catalog_match: { name: "TOI-261.01", source: "Confirmed", disposition: "CP" } }), "Planet TOI-261.01");
   assert.equal(knownAs({ catalog_class: "unresolved", catalog_match: { name: "TOI 1234.01", source: "TOI", disposition: "PC" } }), "TESS candidate TOI 1234.01");

@@ -1,4 +1,3 @@
-import { binaryRatio } from "./discovery.ts";
 import type { CatalogMatch } from "./investigations.ts";
 import type { BinaryCatalog } from "./review-curve.ts";
 
@@ -22,6 +21,3 @@ const ratioWords: Record<string, string> = { "1": "this period", "2": "twice thi
 export const binaryPeriod = (binary: Pick<BinaryCatalog, "period_days" | "period_ratio">) =>
   `${binary.period_days.toFixed(4)} d${binary.period_ratio != null ? `, ${ratioWords[String(binary.period_ratio)] ?? `${binary.period_ratio.toFixed(2)}× this period`}` : ""}`;
 
-/** A binary-catalog entry against a signal's own period. */
-export const withRatio = (binary: { catalog: string; period_days: number; url?: string } | null | undefined, period: number | null | undefined): BinaryCatalog | null =>
-  binary ? { catalog: binary.catalog, period_days: binary.period_days, url: binary.url ?? "", period_ratio: period ? binaryRatio(binary.period_days, period) : null } : null;

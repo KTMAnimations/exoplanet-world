@@ -1209,7 +1209,7 @@ function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedEx
       {executionControl}
       {reductionStep > 0 && job?.state !== "cancelled" && <div className="task-progress" aria-label={`Step ${reductionStep} of 4`}><i style={{ width: `${(reductionStep / 4) * 100}%` }} /></div>}
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your AAVSO account</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
-      {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data</Link><PublicArchiveBrowser key={user?.id} onImported={onImported} /></> : <RequestStep key={user?.id} execution={execution} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
+      {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data</Link><PublicArchiveBrowser key={user?.id} onImported={onImported} /></> : <RequestStep key={user?.id} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
       {!browserView && step === 3 && !job && <UploadStep execution={execution} progress={uploadProgress} onUpload={onUpload} onCheckout={onCheckout} onBrowse={onBrowse} />}
       <ObservationActivityContext value={onActivity}>{browserView && browserContent}</ObservationActivityContext>
       <ObservationActivityContext value={onActivity}>{!browserView && job && <ObservationStage job={job} observerCode={user?.observerCode ?? null} disabled={jobActionBusy} onConnect={onConnect} onStart={selection => onStart(job, selection)} onRetry={() => onRetry(job)} onEdit={() => onStop(job, false)} onReset={onReset} onSubmit={() => void onSubmit(job)} onClearSubmission={() => void onClearSubmission(job)} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} submissionJobId={submissionJobId} />}</ObservationActivityContext>
@@ -1220,7 +1220,7 @@ function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedEx
 }
 
 
-function RequestStep({ onCheckout, onHaveData, onBrowse }: { execution: ReductionExecution; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void }) {
+function RequestStep({ onCheckout, onHaveData, onBrowse }: { onCheckout: () => void; onHaveData: () => void; onBrowse: () => void }) {
   const preloads = useContext(ListingPreloadsContext);
   const warm = useCallback(() => preloads?.warm("/api/microobservatory"), [preloads]);
   useEffect(() => whenIdle(warm), [warm]);
@@ -1420,8 +1420,8 @@ function Settings({ user, onConnect, onSignIn, onSignOut, onNameSaved }: { user:
   </div>;
 }
 
-function Modal({ children, onClose, wide = false }: { children: React.ReactNode; onClose: () => void; wide?: boolean }) {
-  return <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className={wide ? "modal modal--wide" : "modal"} role="dialog" aria-modal="true"><button className="modal-close" onClick={onClose} aria-label="Close"><X /></button>{children}</section></div>;
+function Modal({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
+  return <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal" role="dialog" aria-modal="true"><button className="modal-close" onClick={onClose} aria-label="Close"><X /></button>{children}</section></div>;
 }
 
 function artifactUrl(job: JobRecord, artifact: Artifact) {

@@ -355,13 +355,6 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
   } finally { await db.close(); await rm(root, { recursive: true, force: true }); }
 });
 
-test("local workspace links permit only validated loopback ports and UUIDs", () => {
-  const { localWorkspaceUrl } = load("../src/lib/local-execution.ts", {});
-  for (const port of [0, -1, 65536, "8765", NaN]) assert.equal(localWorkspaceUrl({ kind: "local", port }), null);
-  assert.equal(localWorkspaceUrl({ kind: "local", port: 8765 }, "https://evil.test"), "http://127.0.0.1:8765/");
-  const id = randomUUID(); assert.equal(localWorkspaceUrl({ kind: "local", port: 8765 }, id), `http://127.0.0.1:8765/#job=${id}`);
-});
-
 test("device authentication proceeds when publication locks its best-effort heartbeat", async () => {
   const device = { id: randomUUID(), user_id: randomUUID(), observer_code: "TEST" };
   let heartbeatSkipped = false;

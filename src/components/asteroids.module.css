@@ -18,12 +18,6 @@
 .speed button { padding:.35rem .7rem; border-radius:4px; }
 .speed button[aria-pressed=true] { background:var(--green-pale); color:var(--green-dark); }
 .findings { margin:1rem 0; }
-.finding { padding:.8rem 0; border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap; gap:.5rem 1rem; align-items:baseline; font-size:.8rem; }
-.finding p { flex-basis:100%; margin:0; color:var(--muted); line-height:1.5; }
-.finding > span { color:var(--muted); }
-.workspace .autoSearch { display:flex; align-items:center; gap:.4rem; }
-.previewHeading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .7rem; margin-bottom: .8rem; font-size: .8rem; color: var(--muted); }
-.previewHeading > div { display: flex; flex-wrap: wrap; gap: .6rem; }
 .image { position: relative; width: 100%; aspect-ratio: 1; background: #0b1114; color: #d6e2e0; overflow: hidden; border-radius: 4px; }
 .image:focus-visible { outline: 3px solid var(--green-dark); outline-offset: 3px; }
 .frame { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
@@ -64,7 +58,6 @@
 .guide p { max-width: 360px; line-height: 1.6; }
 .guide img { display: block; width: min(320px, 100%); height: auto; border-radius: 4px; }
 .guide button { margin: .5rem 0; }
-.searchCounts { color: var(--muted); font-size: .75rem; line-height: 1.6; }
 .empty { display: grid; justify-items: start; gap: .6rem; padding: .75rem 0; font-size: .85rem; color: var(--muted); }
 .empty p { margin: 0 0 .5rem; }
 .history { margin: .3rem 0 1rem; font-size: .8rem; }

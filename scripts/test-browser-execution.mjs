@@ -2,7 +2,6 @@ import { downloadDirectoryFrames, ORIGINAL_DOWNLOAD_CONCURRENCY } from "../src/l
 import test from "node:test";
 import assert from "node:assert/strict";
 import { allowedBrowserCatalog, validBrowserCatalogQuery } from "../src/lib/browser-catalog.ts";
-import { localWorkspaceUrl } from "../src/lib/local-execution.ts";
 import { solvedTargetPixel } from "../src/lib/reference-aids.ts";
 import { archiveImportNeedsServer, DEFAULT_REDUCTION_EXECUTION, requestedExecution } from "../src/lib/reduction-execution.ts";
 import { readFileSync } from "node:fs";
@@ -164,12 +163,6 @@ test("browser catalogue relay allows public science data and rejects arbitrary h
   assert.equal(allowedBrowserCatalog("https://apps.aavso.org/vsp/api/chart/", "POST"), null);
   assert.equal(allowedBrowserCatalog("https://gaia.ari.uni-heidelberg.de/tap/sync", "PUT"), null);
   assert.equal(allowedBrowserCatalog("http://apps.aavso.org/vsp/api/chart/", "GET").protocol, "https:");
-});
-
-test("browser runs open the browser workspace, without a loopback/helper URL", () => {
-  const id = "11111111-1111-4111-8111-111111111111";
-  assert.equal(localWorkspaceUrl({ kind: "local", runtime: "browser" }, id), `/observations/${id}`);
-  assert.equal(localWorkspaceUrl({ kind: "local", runtime: "browser" }, "https://evil.test"), "/observations/new");
 });
 
 test("unverified FITS-header WCS never automatically selects a scientific target", () => {
@@ -1707,7 +1700,6 @@ test('a previously completed installed solve returned on start is adopted with c
   assert.deepEqual((await start.json()).markers, guides);
   const status = await h.workspace.fetch(url + '?' + new URLSearchParams(context));
   assert.deepEqual((await status.json()).markers, guides);
-  assert.equal(h.workspace.assistedSolves.size, 0);
   assert.equal(adopted, 1);
   h.workspace.dispose();
 });

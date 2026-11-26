@@ -1,6 +1,4 @@
 import { plainFinding } from "./plain-findings.ts";
-export type DiscoveryTarget = { tic: string; sectors: number[]; sources: string[]; catalog_status?: string; tmag?: number | null; teff?: number | null; radius?: number | null };
-export type DiscoveryCatalog = { targets: DiscoveryTarget[]; page: number; has_more: boolean; warning: string | null };
 export type KnownSignal = { source: string; name: string; period: number | null; epoch: number | null; disposition: string | null; period_ratio?: number; identity_confirmed?: boolean; match_confidence?: string; reason?: string };
 export type DiscoveryCandidate = {
   covariance_review?: { version: string; alert: boolean; score: number | null; threshold: number; origin: "native" | "covariance"; score_meaning: string };
@@ -76,14 +74,6 @@ export type DiscoveryJob = {
   saved: Record<string, DiscoveryReview>; results?: DiscoveryResult[]; pixels?: DiscoveryPixel[]; errors?: Record<string, string>; pixel_error?: string;
 };
 export const discoveryActive = (job: DiscoveryJob) => ["queued", "running", "paused"].includes(job.state);
-export function parseDiscoveryIds(text: string, kind: "tic" | "sector") {
-  const parts = text.trim().split(/[\s,;]+/).filter(Boolean);
-  if (!parts.length || parts.length > (kind === "tic" ? 3 : 4) || parts.some(p => !/^\d+$/.test(p) || Number(p) <= 0 || Number(p) > (kind === "tic" ? 9999999999999 : 999))) throw new Error(kind === "tic" ? "Enter up to three numeric TIC IDs, separated by commas." : "Enter one to four sector numbers, separated by commas.");
-  return [...new Set(parts.map(p => String(Number(p))))];
-}
-export function chartPoints(rows: (number | null)[][], xColumn = 0, yColumn = 1) {
-  return rows.filter(row => Number.isFinite(row[xColumn]) && Number.isFinite(row[yColumn])).map(row => [row[xColumn]!, row[yColumn]!]);
-}
 
 export type DiscoveryFigure = { file: string; label: string; package: string; sha256: string };
 export type DiscoveryVetting = { status: "clear" | "concern" | "not_evaluated"; reason: string; pixel_status: string; validation_status: string; plot_error?: string;
@@ -149,10 +139,6 @@ export function discoveryActivity(survey: DiscoverySurvey) {
   return { state, title, detail, progress: state === "processing" ? job?.progress : undefined, pauseAfterCurrent: survey.activity?.pause_after_current ?? (survey.state === "paused" && !!job && discoveryActive(job)) };
 }
 
-export function needsDiscoveryReview(signal: Pick<SurveySignal, "status" | "followup_eligible" | "review">) {
-  const disposition = signal.review?.disposition ?? "unreviewed";
-  return disposition === "follow-up" || ((signal.followup_eligible || signal.status === "review") && disposition === "unreviewed");
-}
 export function discoveryCatalogAssessment(candidate: Pick<DiscoveryCandidate, "matches">, known: DiscoveryResult["known"]) {
   const incomplete = !known.checks.length || known.checks.some(check => check.status !== "checked");
   if (candidate.matches.length) return candidate.matches.map(match => match.source === "TCE" ? match.name.replace(/ \(sectors [01]+\)$/, "") : match.name).join(", ") + (incomplete ? " · some catalog checks unavailable" : "");

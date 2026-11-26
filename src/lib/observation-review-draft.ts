@@ -165,20 +165,6 @@ export function clearObservationDrafts(jobId: string) {
   } catch { /* Storage may be unavailable. */ }
 }
 
-export function saveOpenObservation(userId: string, jobId: string | null) {
-  try {
-    const key = `open-observation:${userId}`;
-    if (jobId) localStorage.setItem(key, jobId);
-    else localStorage.removeItem(key);
-  } catch { /* Navigation remains usable without storage. */ }
-}
-export function loadOpenObservation(userId: string, ownedJobIds: string[]): string | null {
-  try {
-    const id = localStorage.getItem(`open-observation:${userId}`);
-    return id && ownedJobIds.includes(id) ? id : null;
-  } catch { return null; }
-}
-
 /** First transfer also preserves exclusions saved on another computer. */
 export function seedReviewSession(jobId: string, review: ObservationReview) {
   if (restoreReviewSession(jobId, review)) return;

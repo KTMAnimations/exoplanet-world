@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
-import { secondLookDepth, secondLookFlag, secondLookFlags, secondLookValidation, variableKind, variableText } from "../src/lib/second-look.ts";
+import { secondLookDepth, secondLookFlag, secondLookFlags, variableKind, variableText } from "../src/lib/second-look.ts";
 import * as consensusLib from "../src/lib/consensus.ts";
 import * as curveLib from "../src/lib/review-curve.ts";
 import * as dipsGuideLib from "../src/lib/dips-guide.ts";
@@ -23,7 +23,7 @@ function load(file, extra = {}) {
     react: React, "react/jsx-runtime": require("react/jsx-runtime"), "lucide-react": require("lucide-react"),
     "next/link": { __esModule: true, default: ({ href, children, ...props }) => React.createElement("a", { href, ...props }, children) },
     "@/lib/discovery-client": { discoveryApi: async () => { throw new Error("no network in tests"); }, discoveryErrorText: String },
-    "@/lib/second-look": { secondLookDepth, secondLookFlag, secondLookFlags, secondLookValidation, variableText, secondLookReasons: { "eclipsing-binary": "Eclipsing binary", systematics: "Systematics", other: "Other" } },
+    "@/lib/second-look": { secondLookDepth, secondLookFlag, secondLookFlags, variableText, secondLookReasons: { "eclipsing-binary": "Eclipsing binary", systematics: "Systematics", other: "Other" } },
     "@/lib/review-curve": curveLib, "@/lib/review-url": reviewUrlLib, "@/lib/consensus": consensusLib,
     "./discovery.module.css": { __esModule: true, default: classes }, "./second-look.module.css": { __esModule: true, default: classes },
     "./field-guide.module.css": { __esModule: true, default: classes },
@@ -44,19 +44,7 @@ const rules = [
   { id: "secondary", kind: "flag", label: "Secondary eclipse", description: "Secondary." },
   { id: "toi-host", kind: "rescue", label: "Star already has a TOI", description: "TOI." },
 ];
-const status = {
-  state: "ready", loaded_at: 1_800_000_000, sources: [{ run: "tess2018206190142-s0001-s0096", url: "https://archive.stsci.edu/tce.csv", sha256: "a", bytes: 1 }],
-  counts: { tces: 20207, toi_matched: 1951, rejected: 18256, hidden: 8030, categories: [327, 1247, 8652, 8030], tags: { secondary: 6188, "toi-host": 450 } },
-  validation: { 0: { planets: 215, planets_hidden: 4, false_positives: 81, false_positives_hidden: 26, planet_categories: [148, 4, 59, 4] },
-    1: { planets: 181, planets_hidden: 1, false_positives: 101, false_positives_hidden: 27, planet_categories: [112, 4, 64, 1] } },
-  rules, dismiss_reasons: ["eclipsing-binary", "systematics", "other"], reviewed: { investigate: 2, dismiss: 5 },
-};
-const signal = (id, changes = {}) => ({ id, run: "r", tceid: `0000${id}-01`, tic: id, planet: 1, period_days: 3.25, epoch_btjd: 1400.5,
-  duration_hours: 2.5, depth_ppm: 1200, mes: 25, transits: 8, radius_earth: 2.3, status: "rejected", category: 0, hidden: false,
-  tags: [], links: { exofop: `https://exofop.ipac.caltech.edu/tess/target.php?id=${id}` }, decision: null, ...changes });
-test("validation sums both halves and reports planet loss with every count", () => {
-  assert.deepEqual(secondLookValidation(status), { planets: 396, planetsHidden: 5, falsePositives: 182, falsePositivesHidden: 53, planetsClean: 260 });
-  assert.equal(secondLookValidation({ validation: {} }), null);
+test("depths read in ppm below one percent and in percent above", () => {
   assert.equal(secondLookDepth(1234.4), "1,234 ppm");
   assert.equal(secondLookDepth(24466), "2.45%");
   assert.equal(secondLookDepth(null), "—");
@@ -109,37 +97,18 @@ test("formatting: sector ranges and significance", () => {
   assert.deepEqual(curveLib.ticks(-1500, 500, 4), [-1500, -1000, -500, 0, 500]);
 });
 
-test("review shows SPOC facts, keys beside each decision and the curve state", () => {
-  const { SignalReview } = review();
-  const base = { rules: new Map(rules.map(rule => [rule.id, rule])), busy: false, dismissing: false, first: true, onDecide() {}, onDismissing() {}, onStep() {}, onStatistics() {} };
-  const loading = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101", { tags: ["toi-host"] }), curve: { state: "building" } }));
-  assert.match(loading, /TIC 101\.01/);
-  assert.match(loading, /TESS pipeline fit: 3\.2500 d · 1,200 ppm · 2\.3 R⊕ · MES 25\.0 · 8 transits/);
-  assert.match(loading, /Star already has a TOI/);
-  const known = renderToStaticMarkup(React.createElement(SignalReview, { ...base, rules: new Map([...rules, { id: "ctoi", label: "Community candidate" }, { id: "binary-star", label: "Binary star" }].map(rule => [rule.id, rule])),
-    curve: null, signal: signal("165493409", { tags: ["binary-star", "ctoi"], links: { exofop: "https://exofop.test", simbad: "https://simbad.test/TIC+165493409" },
-      context: { ctoi: { name: "TIC 165493409.01", disposition: "PC" }, simbad: { name: "TYC 7243-1498-1", type: "spectroscopic binary" } } }) }));
-  assert.match(known, /Community candidate: TIC 165493409\.01 \(PC\)</, "A CTOI is context, not evidence against a planet");
-  assert.match(known, /<strong>Against a planet<\/strong> · Binary star: TYC 7243-1498-1, SIMBAD spectroscopic binary</);
-  assert.match(known, /href="https:\/\/simbad\.test\/TIC\+165493409"[^>]*>Star data \(SIMBAD\)/);
-  const hosted = renderToStaticMarkup(React.createElement(SignalReview, { ...base, curve: null, signal: signal("101", { tags: ["toi-host"],
-    host: [{ name: "TOI 902.01", period_days: 5, disposition: "PC" }, { name: "WASP-18 b", period_days: .9414526, disposition: "KNOWN" }] }) }));
-  assert.match(hosted, /Star already has a TOI: TOI 902\.01 at 5\.0000 d \(PC\), WASP-18 b at 0\.9415 d</, "Known periods appear beside the tag for alias checks");
-  assert.match(loading, /Loading TESS light curve/);
-  assert.match(loading, /Investigate<kbd>I<\/kbd>/);
-  assert.match(loading, /Dismiss<kbd>D<\/kbd>/);
-  assert.match(loading, /disabled=""[^>]*>Back<kbd>←/, "Back is disabled on the first signal");
-  assert.match(loading, /Skip<kbd>→/);
-  const failed = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101"), curve: { state: "failed", error: "No public TESS light curve for this star." } }));
-  assert.match(failed, /role="alert"[^>]*>Light curve unavailable: No public TESS light curve for this star\./);
-  const ready = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101"), curve: curve() }));
+test("review panels and flags describe the measured curve", () => {
+  const { CurvePlots, CatalogLine } = review();
+  const known = new Map([...rules, { id: "ctoi", label: "Community candidate" }, { id: "binary-star", label: "Binary star" }].map(rule => [rule.id, rule]));
+  const plots = data => renderToStaticMarkup(React.createElement(CurvePlots, { curve: data }));
+  const catalog = data => renderToStaticMarkup(React.createElement(CatalogLine, { curve: data }));
+  assert.deepEqual(secondLookFlags(["binary-star", "ctoi"], known, null, { "binary-star": "TYC 7243-1498-1, SIMBAD spectroscopic binary" }),
+    ["Binary star: TYC 7243-1498-1, SIMBAD spectroscopic binary"], "A CTOI is context, not evidence against a planet");
+  const ready = plots(curve());
   assert.match(ready, /Transit<\/strong><span>SNR 30</, "β is shown only when red noise matters");
-  assert.match(ready, /No flags against a planet\./);
-  assert.doesNotMatch(loading, /No flags/, "Nothing is cleared before the curve is measured");
-  const binary = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("200955016", { tags: ["secondary", "ghost", "toi-host"] }),
-    curve: curve({ measured: { ...curve().measured, odd_even_sigma: 18.2, secondary_sigma: 45.4 } }) }));
-  assert.match(binary, /<strong>Against a planet<\/strong> · Odd and even depths differ \(18σ\) · Dip at phase 0\.5 \(45σ\) · Secondary eclipse: secondary · Signal strongest outside the star: halo</);
-  assert.match(binary, /Star already has a TOI</, "Rescue tags stay as context");
+  assert.deepEqual(secondLookFlags([], known, curve()), []);
+  assert.deepEqual(secondLookFlags(["secondary", "ghost", "toi-host"], known, curve({ measured: { ...curve().measured, odd_even_sigma: 18.2, secondary_sigma: 45.4 } })),
+    ["Odd and even depths differ (18σ)", "Dip at phase 0.5 (45σ)", "Secondary eclipse: secondary", "Signal strongest outside the star: halo"], "Rescue tags are not flags");
   const measured = changes => ({ measured: { ...curve().measured, ...changes }, events: [] });
   const event = (depth_ppm, error_ppm = 25) => ({ epoch: 1400, depth_ppm, error_ppm });
   const few = { ...measured({ depth_ppm: 291, odd_even_sigma: 23, red_noise: 1.8 }), events: [event(924), event(-19), event(-74)] };
@@ -158,24 +127,16 @@ test("review shows SPOC facts, keys beside each decision and the curve state", (
   assert.deepEqual(["EA", "EW", "ELL", "EP", "ROT", "BY", "RRAB", "DSCT", "SR", "XYZ", ""].map(type => variableKind({ catalog: "VSX", type })),
     ["eclipsing binary", "eclipsing binary", "ellipsoidal binary", "exoplanet transit", "spotted, rotating star", "spotted, rotating star", "RR Lyrae pulsator", "pulsating star", "long-period variable", "XYZ variable", "variable"]);
   assert.equal(variableText(variable({ separation_arcsec: 36.4 })), "V690 Pup (VSX: eclipsing binary, 2.4496 d, 36″ away)");
-  const listed = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("145338612"), curve: curve({ variables: catalogued.variables }) }));
+  const listed = catalog(curve({ variables: catalogued.variables }));
   assert.match(listed, /Known variable stars · V690 Pup \(VSX: eclipsing binary, 2\.4496 d\) · Gaia DR3 42 \(Gaia DR3: eclipsing binary, 2\.4496 d, 36″ away\) · ASASSN-V J1/);
-  const none = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101"), curve: curve({ variables: { status: "checked", variables: [] } }) }));
-  assert.match(none, /No catalogued variable star within 2\.5′\./);
-  assert.doesNotMatch(ready, /Catalogued|catalogued variable/, "Curves built before the lookup say nothing");
-  const noisy = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101"), curve: curve({ measured: { ...curve().measured, snr: 8, red_noise: 6.43 } }) }));
-  assert.match(noisy, /SNR 8 · β 6\.4/);
+  assert.match(catalog(curve({ variables: { status: "checked", variables: [] } })), /No catalogued variable star within 2\.5′\./);
+  assert.equal(catalog(curve()), "", "Curves built before the lookup say nothing");
+  assert.match(plots(curve({ measured: { ...curve().measured, snr: 8, red_noise: 6.43 } })), /SNR 8 · β 6\.4/);
   assert.match(ready, /0\.8σ apart/);
   assert.match(ready, /Phase 0\.5<\/strong><span>No dip/, "A brightening at phase 0.5 is not reported as a negative eclipse");
   assert.match(ready, /Sectors 40, 41, 43/);
   assert.match(ready, /9 transits/);
   assert.doesNotMatch(ready, /ppm ±|± /, "No box-depth number to confuse with SPOC's model depth");
-  const menu = renderToStaticMarkup(React.createElement(SignalReview, { ...base, dismissing: true, signal: signal("101"), curve: null }));
-  assert.match(menu, /Eclipsing binary<kbd>1<\/kbd>.*Systematics<kbd>2<\/kbd>.*Other<kbd>3<\/kbd>/s);
-  assert.doesNotMatch(menu, /Investigate<kbd>/);
-  const decided = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101", { decision: { decision: "investigate", reason: null, notes: "", investigation_id: "inv-1", updated_at: 1 } }), curve: null }));
-  assert.match(decided, /Investigated · <a href="\/discover\/investigations\/inv-1"/);
-  assert.match(decided, /Undo<kbd>U<\/kbd>/);
 });
 
 test("the field guide shows each Second look and Dips decision in every review panel with several real examples", () => {

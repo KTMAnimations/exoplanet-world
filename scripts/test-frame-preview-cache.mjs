@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { FramePreviewCache, framePreviewBytes, framePreviewKey, framePreloadIndices, allFramePreloadIndices } from "../src/lib/frame-preview-cache.ts";
+import { FramePreviewCache, framePreviewBytes, framePreviewKey, allFramePreloadIndices } from "../src/lib/frame-preview-cache.ts";
 import { catalogHost, validateAidReference } from "../src/lib/reference-aids.ts";
 
 const frame = (index) => ({
@@ -129,14 +129,6 @@ test("a late guide response for the old planet is rejected even on the same refe
   const { planet_name, ...previewReference } = reference;
   assert.equal(planet_name, "WASP-12 b");
   assert.doesNotThrow(() => validateAidReference(previewReference, previewReference));
-});
-
-test("the preload window prioritizes nearby frames, wraps and never duplicates the current frame", () => {
-  assert.deepEqual(framePreloadIndices(0, 20), [1, 2, 3, 4, 5, 6, 7, 8, 19, 18, 17]);
-  assert.deepEqual(framePreloadIndices(0, 3), [1, 2]);
-  assert.deepEqual(framePreloadIndices(0, 2), [1]);
-  assert.deepEqual(framePreloadIndices(1, 2), [0]);
-  assert.deepEqual(framePreloadIndices(0, 1), []);
 });
 
 test("full-sequence preloading covers every frame once, starting at the next frame", () => {

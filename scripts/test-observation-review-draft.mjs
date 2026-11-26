@@ -51,8 +51,7 @@ test('removal clears all observation draft revisions while preserving other obse
   assert.deepEqual([...values.keys()], ['observation-review:other:rev', 'account-settings']);
 });
 
-test('reload preserves comparison mode and only reopens an observation owned by the signed-in account', async () => {
-  const { saveOpenObservation, loadOpenObservation } = await import('../src/lib/observation-review-draft.ts');
+test('reload preserves comparison mode', async () => {
   const values = new Map();
   globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
   const review = { frames: [{ path: 'frame', width: 100, height: 100, error: null }], settings: { planet_name: '', latitude: null } };
@@ -60,12 +59,6 @@ test('reload preserves comparison mode and only reopens an observation owned by 
   const key = reviewDraftKey('job', 'revision');
   saveReviewDraft(key, draft);
   assert.deepEqual(loadReviewDraft(key, review, []), draft);
-  saveOpenObservation('account', 'job');
-  assert.equal(loadOpenObservation('account', ['job']), 'job');
-  assert.equal(loadOpenObservation('other-account', ['job']), null);
-  assert.equal(loadOpenObservation('account', ['other-job']), null);
-  saveOpenObservation('account', null);
-  assert.equal(loadOpenObservation('account', ['job']), null);
 });
 
 const selectionReview = {
