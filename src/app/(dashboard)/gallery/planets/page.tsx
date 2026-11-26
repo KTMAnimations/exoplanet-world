@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { DashboardPage } from "@/components/transit-dashboard";
 import { galleryPlanets } from "@/lib/gallery";
 import { firstGallery, PLANET_PAGE_WAIT } from "@/lib/gallery-first";
+import { planetCatalog } from "@/lib/planet-catalog";
 import { publicMetadata, SITE_URL, structuredJson } from "@/lib/public-seo";
 
 // The planets come from the database, so the page is rendered for each request.
@@ -20,8 +21,11 @@ export default async function GalleryPlanetsPage() {
     { "@type": "ListItem", position: 2, name: "Gallery", item: `${SITE_URL}/gallery` },
     { "@type": "ListItem", position: 3, name: "Planets", item: `${SITE_URL}/gallery/planets` },
   ] };
+  const { cards } = await firstGallery(PLANET_PAGE_WAIT);
+  // Saved catalog data only. Planets without it are looked up in the background and show their name, counts and a generated picture until then.
+  const catalog = await planetCatalog(galleryPlanets(cards).map(planet => planet.name));
   return <>
     <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredJson(schema) }} />
-    <DashboardPage view="gallery" gallery={(await firstGallery(PLANET_PAGE_WAIT)).cards} planets />
+    <DashboardPage view="gallery" gallery={cards} planets catalog={catalog} />
   </>;
 }

@@ -11,7 +11,7 @@ const cache = new Map<string, { expires: number; value: PlanetFacts | null }>();
 const pending = new Map<string, Promise<PlanetFacts | null>>();
 
 /** JSON from a public catalog, refused when it is slow or larger than a planet's row could be. */
-async function json(url: URL, wait: number): Promise<unknown> {
+export async function catalogJson(url: URL, wait: number): Promise<unknown> {
   const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(wait) });
   if (!response.ok || !response.body) throw new Error("Catalog unavailable");
   if (Number(response.headers.get("content-length") ?? 0) > MAX_BYTES) throw new Error("Catalog reply too large");
@@ -31,7 +31,7 @@ async function json(url: URL, wait: number): Promise<unknown> {
 async function archiveRow(condition: string, expected: string): Promise<PlanetFacts | null> {
   const url = new URL(ARCHIVE);
   url.search = new URLSearchParams({ query: `select ${PLANET_FACT_COLUMNS.join(",")} from pscomppars where ${condition}`, format: "json" }).toString();
-  const rows = await json(url, WAIT);
+  const rows = await catalogJson(url, WAIT);
   if (!Array.isArray(rows)) throw new Error("Unexpected catalog reply");
   if (rows.length !== 1) return null;
   const facts = planetFactsFromRow(rows[0]);
@@ -52,7 +52,7 @@ async function lookup(name: string): Promise<{ value: PlanetFacts | null; keep: 
   try {
     const url = new URL(NASA_CATALOG);
     url.search = new URLSearchParams({ exo_id: nasaPlanetId(facts.name), _fields: "link,acf.exo_id" }).toString();
-    return { value: { ...facts, ...nasaPlanetLinks(facts.name, await json(url, LINKS_WAIT)) }, keep: DAY };
+    return { value: { ...facts, ...nasaPlanetLinks(facts.name, await catalogJson(url, LINKS_WAIT)) }, keep: DAY };
   } catch {
     return { value: facts, keep: DAY / 24 };
   }

@@ -1,0 +1,91 @@
+/* Planet cards on the site's light surface. Only the picture is a dark sky. */
+.card { display: block; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--white); color: var(--ink); text-decoration: none; }
+.words { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.card sub { font-size: .72em; line-height: 0; }
+
+.art { position: relative; overflow: hidden; background: #070b15; }
+.art img, .illustration { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: cover; }
+.credit { position: absolute; left: 0; bottom: 0; max-width: 100%; margin: 0; padding: 3px 9px 4px; background: #070b15c9; color: #d5dceb; font-size: 10.5px; line-height: 1.35; }
+
+.name { margin: 0; letter-spacing: -.035em; line-height: 1.05; overflow-wrap: anywhere; }
+.kind { margin: 0; color: var(--muted); }
+.stats { margin: 0; }
+.stats dt { color: var(--muted); }
+.stats dd { margin: 0; font-weight: 400; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
+.stats dd small { letter-spacing: 0; }
+.stats dd > span { display: block; color: var(--muted); letter-spacing: 0; }
+
+/* Small card on the planets index. */
+.small { display: flex; flex-direction: column; transition: transform .16s ease, box-shadow .16s ease; }
+.small:hover { transform: translateY(-2px); box-shadow: 0 10px 24px -14px rgba(20, 25, 29, .35); }
+.small:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.small .art { aspect-ratio: 4 / 3; }
+.small .body { flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 15px; }
+.small .name { font-size: 19px; }
+.small .kind { font-size: 12.5px; margin-top: -5px; }
+.small .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.small .stats dt { font-size: 11.5px; }
+.small .stats dd { font-size: 18px; line-height: 1.25; }
+.small .stats dd small { font-size: 13px; }
+.small .ours { margin: auto 0 0; padding-top: 2px; font-size: 12.5px; font-weight: 600; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 16px; }
+
+/* Large card on a planet's page. */
+.large { margin-bottom: 34px; }
+.top { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); }
+.large .art { min-height: 400px; }
+.large .top .body { display: flex; flex-direction: column; gap: 16px; padding: 34px 36px 30px; }
+.large .name { font-size: clamp(32px, 4.2vw, 50px); }
+.large .kind { font-size: 15px; margin-top: -6px; }
+.subtitle { margin: 0; font-size: 19px; line-height: 1.35; font-weight: 500; max-width: 32ch; }
+.subtitle cite { display: block; margin-top: 2px; color: var(--muted); font-size: 12.5px; font-style: normal; }
+.large .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 24px; padding-top: 4px; }
+.large .stats dt { font-size: 12.5px; margin-bottom: 2px; }
+.large .stats dd { font-size: 32px; line-height: 1.1; }
+.large .stats dd small { font-size: 17px; }
+.large .stats dd > span { font-size: 12.5px; margin-top: 3px; }
+.large .ours { margin: auto 0 0; padding-top: 6px; font-size: 14.5px; font-weight: 600; }
+
+.learn { display: flex; flex-wrap: wrap; align-items: center; gap: 28px 64px; padding: 30px 36px 10px; }
+.sizes { flex: none; display: flex; align-items: flex-end; gap: 24px; }
+.sizes span { flex: 0 0 120px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 9px; height: 148px; }
+.sizes i { display: block; aspect-ratio: 1; border-radius: 50%; min-width: 3px; }
+.sizes b { font-size: 13px; font-weight: 600; text-align: center; }
+.about { flex: 1 1 340px; min-width: 0; }
+.about p:first-child { margin: 0; font-size: 16px; line-height: 1.6; max-width: 62ch; }
+.source { margin: 10px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.source a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.foot { padding: 12px 36px 24px; }
+.more summary { width: max-content; padding: 8px 0 4px; cursor: pointer; font-size: 14px; font-weight: 700; }
+.more summary:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; border-radius: 3px; }
+.more dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px 28px; margin: 12px 0 8px; }
+.more dt { color: var(--muted); font-size: 12.5px; }
+.more dd { margin: 2px 0 0; font-size: 14.5px; overflow-wrap: anywhere; }
+
+.heading { margin: 0 0 14px; font-size: 20px; letter-spacing: -.03em; }
+
+@media (max-width: 860px) {
+  .top { grid-template-columns: minmax(0, 1fr); }
+  .large .art { min-height: 0; aspect-ratio: 4 / 3; }
+  .large .top .body { padding: 22px 20px 18px; }
+  .learn { padding: 14px 20px 6px; gap: 24px; }
+  .foot { padding: 10px 20px 20px; }
+  .subtitle { font-size: 17px; }
+}
+@media (max-width: 560px) {
+  .grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .small { flex-direction: row; }
+  .small .art { flex: none; width: 36%; aspect-ratio: auto; min-height: 140px; }
+  .small .body { padding: 12px 14px; min-width: 0; }
+  .small .name { font-size: 18px; }
+  .large .stats { gap: 16px 14px; }
+  .large .stats dd { font-size: 26px; }
+  .large .stats dd small { font-size: 15px; }
+  .sizes { gap: 14px; }
+  .sizes span { flex-basis: 108px; height: 136px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .small { transition: none; }
+  .small:hover { transform: none; }
+}

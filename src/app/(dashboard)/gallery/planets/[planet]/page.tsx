@@ -5,7 +5,8 @@ import { DashboardPage } from "@/components/transit-dashboard";
 import { galleryPlanets, planetBySlug, planetSummary } from "@/lib/gallery";
 import { firstGallery, PLANET_PAGE_WAIT } from "@/lib/gallery-first";
 import { newestPlotUrl, planetDataset, planetDescription } from "@/lib/planet-fact-text";
-import { planetFacts } from "@/lib/planet-facts";
+import { planetCatalogEntry } from "@/lib/planet-catalog";
+import type { PlanetFacts } from "@/lib/planet-fact-text";
 import { publicMetadata, SITE_URL, structuredJson } from "@/lib/public-seo";
 
 type Props = { params: Promise<{ planet: string }> };
@@ -27,16 +28,16 @@ async function planetPage({ params }: Props) {
   return { slug, planet };
 }
 
-// The archive is asked once for the page and its metadata. A slow or failed lookup gives null and the page shows no facts.
-const factsFor = cache((name: string) => planetFacts(name));
+// The catalog is read once for the page and its metadata. A planet not yet saved waits up to 2.5 seconds; after that the card shows without catalog data.
+const entryFor = cache((name: string) => planetCatalogEntry(name));
 type Planet = NonNullable<Awaited<ReturnType<typeof planetPage>>["planet"]>;
-const describe = (planet: Planet, facts: Awaited<ReturnType<typeof planetFacts>>) => planetDescription(planet.cards.length, planet.name, facts)
+const describe = (planet: Planet, facts: PlanetFacts | null | undefined) => planetDescription(planet.cards.length, planet.name, facts)
   ?? `${planetSummary(planet, planet.name)}. Plots, fit SNR, residual scatter and AAVSO records for each observation.`;
 
 export async function generateMetadata(props: Props): Promise<Metadata> {
   const { slug, planet } = await planetPage(props);
   if (!planet) return { title: "Transit light curves | Exoplanet World", alternates: { canonical: `/gallery/planets/${encodeURIComponent(slug)}` }, robots: { index: false, follow: true } };
-  const metadata = publicMetadata(`${planet.name} transit light curves`, describe(planet, await factsFor(planet.name)), `/gallery/planets/${planet.slug}`);
+  const metadata = publicMetadata(`${planet.name} transit light curves`, describe(planet, (await entryFor(planet.name))?.facts), `/gallery/planets/${planet.slug}`);
   const plot = newestPlotUrl(planet.cards, SITE_URL);
   if (!plot) return metadata;
   return { ...metadata, openGraph: { ...metadata.openGraph, images: [{ url: plot, alt: `${planet.name} transit light curve` }] },
@@ -47,7 +48,7 @@ export default async function GalleryPlanetPage(props: Props) {
   const { slug, planet } = await planetPage(props);
   if (!planet) return <DashboardPage view="gallery" planet={{ slug }} />;
   const url = `${SITE_URL}/gallery/planets/${planet.slug}`;
-  const facts = await factsFor(planet.name);
+  const entry = await entryFor(planet.name);
   const schema = { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [
     { "@type": "ListItem", position: 1, name: "Home", item: SITE_URL },
     { "@type": "ListItem", position: 2, name: "Gallery", item: `${SITE_URL}/gallery` },
@@ -56,7 +57,7 @@ export default async function GalleryPlanetPage(props: Props) {
   ] };
   return <>
     <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredJson(schema) }} />
-    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredJson(planetDataset(planet, url, describe(planet, facts), SITE_URL)) }} />
-    <DashboardPage view="gallery" gallery={planet.cards} planet={{ slug: planet.slug, key: planet.key, name: planet.name }} facts={facts} />
+    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredJson(planetDataset(planet, url, describe(planet, entry?.facts), SITE_URL)) }} />
+    <DashboardPage view="gallery" gallery={planet.cards} planet={{ slug: planet.slug, key: planet.key, name: planet.name }} catalog={entry ? { [planet.key]: entry } : undefined} />
   </>;
 }

@@ -97,15 +97,15 @@ const lhs1478 = { pl_name: "LHS 1478 b", hostname: "LHS 1478", discoverymethod: 
 
 test("archive rows become facts with their units, rounded to three significant figures", () => {
   assert.deepEqual(planetFactRows(planetFactsFromRow(wasp12)), [
-    ["Orbital period", "1.09 days"], ["Radius", "1.97 × Jupiter"], ["Mass", "1.47 × Jupiter"], ["Equilibrium temperature", "2,600 K"],
+    ["Orbital period", "1.09 days"], ["Radius", "1.97 R_J"], ["Mass", "1.47 M_J"], ["Equilibrium temperature", "2,600 K"],
     ["Distance from star", "0.0234 au"], ["Transit depth", "1.5%"], ["Transit duration", "3.0 hours"],
-    ["Host star", "WASP-12 · 6,270 K · radius 1.69 × Sun · mass 1.33 × Sun"], ["Brightness", "V magnitude 11.6"],
+    ["Host star", "WASP-12 · 6,270 K · 1.69 R_☉ · 1.33 M_☉"], ["Brightness", "V magnitude 11.6"],
     ["Distance", "427 parsecs (1,390 light-years)"], ["Sky position", "RA 97.637°, Dec +29.672°"],
     ["Discovered", "2008 by transit (SuperWASP)"], ["Planets in system", "1"], ["Stars in system", "3"],
   ]);
   // A small planet is given in Earth units and a transit under an hour in minutes. The archive's name shows when the page uses another.
   assert.deepEqual(planetFactRows(planetFactsFromRow(lhs1478), "TOI1640").slice(0, 8), [
-    ["Archive name", "LHS 1478 b"], ["Orbital period", "1.95 days"], ["Radius", "1.17 × Earth"], ["Mass", "2.27 × Earth"],
+    ["Archive name", "LHS 1478 b"], ["Orbital period", "1.95 days"], ["Radius", "1.17 R_⊕"], ["Mass", "2.27 M_⊕"],
     ["Equilibrium temperature", "597 K"], ["Distance from star", "0.0187 au"], ["Transit depth", "0.19%"], ["Transit duration", "43 minutes"],
   ]);
   assert.equal(planetFactRows(planetFactsFromRow(lhs1478), "LHS1478b")[0][0], "Orbital period");
@@ -129,7 +129,7 @@ test("values that are missing, out of range, upper limits or calculated are left
   assert.deepEqual(planetFactRows(facts), []);
   assert.doesNotMatch(JSON.stringify(planetFactRows(planetFactsFromRow({ pl_name: "X-1 b", pl_orbper: 2 }))), /unknown|undefined|null|NaN/i);
   // A minimum mass is labelled as one; a mass from a mass-radius relation is not a measurement.
-  assert.deepEqual(planetFactRows(planetFactsFromRow({ pl_name: "GJ 1 b", pl_bmasse: 5, pl_bmassj: 0.0157, pl_bmassprov: "Msini", pl_bmasselim: 0 })), [["Minimum mass", "5.00 × Earth"]]);
+  assert.deepEqual(planetFactRows(planetFactsFromRow({ pl_name: "GJ 1 b", pl_bmasse: 5, pl_bmassj: 0.0157, pl_bmassprov: "Msini", pl_bmasselim: 0 })), [["Minimum mass", "5.00 M_⊕"]]);
   assert.deepEqual(planetFactRows(planetFactsFromRow({ pl_name: "GJ 1 b", pl_bmasse: 5, pl_bmassj: 0.0157, pl_bmassprov: "M-R relationship", pl_bmasselim: 0 })), []);
   assert.deepEqual(planetFactRows(planetFactsFromRow({ pl_name: "GJ 1 b", pl_bmasse: 5, pl_bmassj: 0.0157 })), []);
   assert.equal(planetFactsFromRow({ pl_name: "X-1 b", disc_year: 2031 }, 2026).year, undefined);
@@ -252,4 +252,195 @@ test("an unknown name, a failed archive or an oversized reply gives no facts and
   const partial = await loadFacts(query => { if (!query.includes("pscomppars")) throw new Error("offline"); return [wasp12]; }).planetFacts("WASP-12 b");
   assert.equal(partial.name, "WASP-12 b");
   assert.equal("catalogUrl" in partial, false);
+});
+
+const card$ = await import("../src/lib/planet-card.ts");
+const { catalogEntryFresh, catalogText, CATALOG_KEEP, CATALOG_RETRY, nasaImage, nasaImageCredit, nasaPlanetEntry, planetImageAlt, planetLook, planetStats,
+  remainingFactRows, sizeComparison, starColor, storedCatalog, temperatureColor, UNKNOWN_PLANET_COLOR } = card$;
+
+// The media record NASA returned for WASP-12 b on 2026-11-26. It names no credit.
+const wasp12Media = { source_url: "https://assets.science.nasa.gov/dynamicimage/assets/science/astro/exo-explore/2024/03/wasp12b.png", mime_type: "image/png",
+  caption: { rendered: "" }, credits: "", nasa_hds_core_meta_image_credit: "",
+  media_details: { width: 712, height: 450, image_meta: { credit: "", copyright: "" }, sizes: {
+    medium: { width: 300, height: 190, source_url: "https://assets.science.nasa.gov/dynamicimage/assets/science/astro/exo-explore/2024/03/wasp12b.png?w=300&h=300&fit=clip" },
+    "card-sm": { width: 600, height: 379, source_url: "https://assets.science.nasa.gov/dynamicimage/assets/science/astro/exo-explore/2024/03/wasp12b.png?w=600&h=450&fit=clip" },
+    large: { width: 712, height: 450, source_url: "https://assets.science.nasa.gov/dynamicimage/assets/science/astro/exo-explore/2024/03/wasp12b.png?w=712&h=450&fit=clip" } } } };
+
+test("a NASA image is used only with a credit from its own record", () => {
+  assert.equal(nasaImageCredit(wasp12Media), null);
+  assert.equal(nasaImage(wasp12Media), null);
+  assert.equal(nasaImageCredit({ ...wasp12Media, nasa_hds_core_meta_image_credit: "NASA/JPL-Caltech" }), "NASA/JPL-Caltech");
+  assert.equal(nasaImageCredit({ ...wasp12Media, credits: "Credit: NASA, ESA, M. Kornmesser." }), "NASA, ESA, M. Kornmesser");
+  assert.equal(nasaImageCredit({ ...wasp12Media, caption: { rendered: "<p>A hot planet. Image credit: NASA/JPL-Caltech/R. Hurt (IPAC).</p>" } }), "NASA/JPL-Caltech/R. Hurt (IPAC)");
+  assert.equal(nasaImageCredit({ ...wasp12Media, media_details: { ...wasp12Media.media_details, image_meta: { credit: "NASA Ames" } } }), "NASA Ames");
+  // A rights holder, a licence condition or a copyright notice keeps the image off the card.
+  for (const credit of ["© Jane Doe", "Jane Doe, used with permission", "Getty Images", "ESO (CC BY-NC)", "Copyright Example Observatory", "Licensed to NASA"]) {
+    assert.equal(nasaImageCredit({ ...wasp12Media, credits: credit }), null);
+  }
+  assert.equal(nasaImageCredit({ ...wasp12Media, credits: "NASA", media_details: { ...wasp12Media.media_details, image_meta: { copyright: "Jane Doe" } } }), null);
+  assert.equal(nasaImageCredit({ ...wasp12Media, credits: "NASA", caption: { rendered: "All rights reserved." } }), null);
+  for (const none of [null, undefined, "NASA", 7, {}, { credits: ["NASA"] }, { credits: "<b></b>" }, { credits: "x".repeat(500) }]) assert.equal(nasaImageCredit(none), null);
+});
+
+test("a credited image gives the hero and grid sizes, served by NASA only", () => {
+  const credited = { ...wasp12Media, credits: "NASA" }, image = nasaImage(credited);
+  assert.deepEqual(image, { hero: { url: wasp12Media.media_details.sizes.large.source_url, width: 712, height: 450 },
+    grid: { url: wasp12Media.media_details.sizes["card-sm"].source_url, width: 600, height: 379 }, credit: "NASA", generic: false });
+  assert.equal(planetImageAlt("WASP-12 b", image), "Artist's rendering of WASP-12 b. Credit: NASA.");
+  const generic = nasaImage({ ...credited, source_url: "https://assets.science.nasa.gov/dynamicimage/assets/science/astro/exo-explore/assets/content/planets/gasgiant-7.jpg", mime_type: "image/jpeg",
+    media_details: { width: 1280, height: 720 } });
+  assert.deepEqual([generic.generic, generic.hero.width, generic.grid.width], [true, 1280, 1280]);
+  assert.equal(planetImageAlt("HAT-P-32 b", generic, "Gas Giant"), "Artist's rendering of a gas giant planet, used by NASA for HAT-P-32 b. Credit: NASA.");
+  for (const bad of [{ ...credited, mime_type: "image/svg+xml" }, { ...credited, mime_type: "video/mp4" },
+    { ...credited, source_url: "https://example.org/a.png", media_details: { width: 712, height: 450 } },
+    { ...credited, source_url: "http://assets.science.nasa.gov/a.png", media_details: { width: 712, height: 450 } },
+    { ...credited, source_url: "https://assets.science.nasa.gov.example.org/a.png", media_details: { width: 712, height: 450 } },
+    { ...credited, media_details: { width: "712", height: 450 } }, { ...credited, media_details: {} }]) assert.equal(nasaImage(bad), null);
+});
+
+test("NASA's catalog text is read for the named planet as plain text", () => {
+  const reply = [{ featured_media: 317626, acf: { exo_id: "WASP-12_b", planet_type: "Gas Giant", subtitle: "An egg-shaped world being devoured by its star",
+    short_description: "The doomed planet WASP-12b is a hot Jupiter that orbits so close to its parent star, it&#8217;s being <em>torn apart</em>.", derived_description: "Derived." } }];
+  assert.deepEqual(nasaPlanetEntry("WASP-12 b", reply), { type: "Gas Giant", subtitle: "An egg-shaped world being devoured by its star",
+    description: "The doomed planet WASP-12b is a hot Jupiter that orbits so close to its parent star, it’s being torn apart .", media: 317626 });
+  // An empty subtitle is absent, the derived text stands in for a missing description and an unknown type is dropped.
+  assert.deepEqual(nasaPlanetEntry("X-1 b", [{ featured_media: 0, acf: { exo_id: "X-1_b", planet_type: "Unknown", subtitle: "", short_description: "", derived_description: "X-1 b is a planet." } }]),
+    { description: "X-1 b is a planet." });
+  for (const other of [[], null, { code: "rest_error" }, [{ acf: { exo_id: "WASP-12_c", planet_type: "Gas Giant" } }], [{ featured_media: 1 }]]) assert.deepEqual(nasaPlanetEntry("WASP-12 b", other), {});
+  assert.equal(catalogText("a &amp; b &lt;script&gt;", 80), undefined);
+  assert.equal(catalogText("x".repeat(81), 80), undefined);
+  assert.equal(catalogText("  Rains   glass &mdash; sideways ", 80), "Rains glass — sideways");
+});
+
+test("a saved entry is used for seven days and a failed one is asked for again after 15 minutes", () => {
+  const now = Date.UTC(2026, 10, 26);
+  assert.equal(catalogEntryFresh({ saved: now - CATALOG_KEEP + 1000, complete: true }, now), true);
+  assert.equal(catalogEntryFresh({ saved: now - CATALOG_KEEP, complete: true }, now), false);
+  assert.equal(catalogEntryFresh({ saved: now - CATALOG_RETRY + 1000, complete: false }, now), true);
+  assert.equal(catalogEntryFresh({ saved: now - CATALOG_RETRY, complete: false }, now), false);
+  assert.deepEqual([CATALOG_KEEP, CATALOG_RETRY], [7 * 86_400_000, 900_000]);
+  // No entry, a broken time or a time in the future is not fresh.
+  for (const stale of [undefined, { saved: NaN, complete: true }, { saved: now + 3_600_000, complete: true }]) assert.equal(catalogEntryFresh(stale, now), false);
+  const entry = { facts: { name: "WASP-12 b" }, type: "Gas Giant" };
+  const stored = storedCatalog({ version: 1, entries: { wasp12b: { saved: now, complete: true, entry }, none: { saved: now, complete: false, entry: { facts: null } },
+    broken: { saved: "now", complete: true, entry }, noFacts: { saved: now, complete: true, entry: { facts: "WASP-12 b" } }, empty: null } });
+  assert.deepEqual([...stored.keys()], ["wasp12b", "none"]);
+  assert.deepEqual(stored.get("wasp12b").entry, entry);
+  for (const damaged of [null, "text", [], {}, { version: 2, entries: {} }, { version: 1 }, { version: 1, entries: [] }]) assert.equal(storedCatalog(damaged).size, 0);
+});
+
+test("a card shows at most four large facts in a fixed order, in units a student reads", () => {
+  assert.deepEqual(planetStats(planetFactsFromRow(wasp12)), [
+    { key: "radius", label: "Radius", value: "1.97", unit: "R_J" }, { key: "year", label: "Year length", value: "1.09", unit: "days" },
+    { key: "temperature", label: "Equilibrium temperature", value: "2,600", unit: "K", detail: "2,328 °C" },
+    { key: "distance", label: "Distance from Earth", value: "1,390", unit: "light-years" }]);
+  assert.deepEqual(planetStats(planetFactsFromRow(lhs1478), 2).map(stat => `${stat.value} ${stat.unit}`), ["1.17 R_⊕", "1.95 days"]);
+  // A year under a day is given in hours and one over two Earth years in Earth years; a cold planet's Celsius value keeps its sign.
+  assert.deepEqual(planetStats({ name: "X", periodDays: 0.8134 }), [{ key: "year", label: "Year length", value: "19.5", unit: "hours" }]);
+  assert.deepEqual(planetStats({ name: "X", periodDays: 4332.6, temperatureK: 110 }).map(stat => [stat.value, stat.unit, stat.detail]), [["11.9", "Earth years", undefined], ["110", "K", "−163 °C"]]);
+  for (const none of [null, undefined, { name: "X" }]) assert.deepEqual(planetStats(none), []);
+  // The disclosure holds the rows the large facts do not show.
+  const rest = remainingFactRows(planetFactsFromRow(wasp12)).map(([label]) => label);
+  assert.deepEqual(rest, ["Mass", "Distance from star", "Transit depth", "Transit duration", "Host star", "Brightness", "Distance", "Sky position", "Discovered", "Planets in system", "Stars in system"]);
+  assert.equal(remainingFactRows(planetFactsFromRow(lhs1478), "TOI1640")[0][0], "Archive name");
+});
+
+test("temperature sets the planet's colour and the star's light", () => {
+  const parts = color => [1, 3, 5].map(at => parseInt(color.slice(at, at + 2), 16));
+  const [coolR, , coolB] = parts(temperatureColor(200)), [warmR, warmG, warmB] = parts(temperatureColor(900)), [hotR, hotG, hotB] = parts(temperatureColor(1700));
+  assert.ok(coolB > coolR, "a cool planet is blue-grey");
+  assert.ok(warmR > warmG && warmG > warmB, "a warm planet is amber");
+  assert.ok(hotR > 2 * hotG && hotR > 2 * hotB, "a hot planet is red");
+  assert.equal(temperatureColor(3200), "#ffe0cf");
+  assert.deepEqual([temperatureColor(1), temperatureColor(9000)], [temperatureColor(150), temperatureColor(3200)]);
+  for (const kelvin of [0, 150, 451, 799, 1234, 2600, 5000]) assert.match(temperatureColor(kelvin), /^#[0-9a-f]{6}$/);
+  for (const unknown of [undefined, NaN]) assert.equal(temperatureColor(unknown), UNKNOWN_PLANET_COLOR);
+  const [mR, , mB] = parts(starColor(3000)), [aR, , aB] = parts(starColor(9500));
+  assert.ok(mR > mB + 60, "a cool star is orange");
+  assert.ok(aB > aR, "a hot star is blue-white");
+  assert.equal(starColor(undefined), starColor(5800));
+  // Giants are banded. NASA's type decides when present, otherwise the radius does.
+  assert.equal(planetLook("WASP-12 b", { facts: planetFactsFromRow(wasp12), type: "Gas Giant" }).banded, true);
+  assert.equal(planetLook("LHS 1478 b", { facts: planetFactsFromRow(lhs1478), type: "Super Earth" }).banded, false);
+  assert.equal(planetLook("X", { facts: { name: "X", radiusJupiter: 1 } }).banded, true);
+  assert.deepEqual(planetLook("X", null), { color: UNKNOWN_PLANET_COLOR, star: starColor(5800), banded: false, seed: planetLook("X", undefined).seed, glow: 0 });
+  assert.notEqual(planetLook("WASP-12 b", null).seed, planetLook("WASP-43 b", null).seed);
+});
+
+test("the size comparison is to scale and units are standard symbols", () => {
+  const giant = sizeComparison(planetFactsFromRow(wasp12));
+  assert.equal(giant.body, "Jupiter");
+  assert.equal(giant.planet, 1);
+  assert.ok(Math.abs(giant.reference - 11.209 / 22.02564708) < 1e-9);
+  assert.deepEqual(sizeComparison(planetFactsFromRow(lhs1478)).body, "Earth");
+  // Below 3.35 Earth radii the planet is nearer Earth's size than Jupiter's.
+  assert.equal(sizeComparison({ name: "X", radiusEarth: 3.3 }).body, "Earth");
+  assert.deepEqual(sizeComparison({ name: "X", radiusEarth: 3.4 }), { body: "Jupiter", planet: 3.4 / 11.209, reference: 1 });
+  assert.deepEqual(sizeComparison({ name: "X", radiusEarth: 0.5 }), { body: "Earth", planet: 0.5, reference: 1 });
+  for (const none of [null, undefined, { name: "X" }]) assert.equal(sizeComparison(none), null);
+  // Units are standard symbols in the text; pages draw the subscript and give readers the words.
+  assert.deepEqual(factText.unitParts("WASP-12 · 6,270 K · 1.69 R_☉ · 1.33 M_☉"), ["WASP-12 · 6,270 K · 1.69 ", { letter: "R", sub: "☉", words: "solar radii" }, " · 1.33 ", { letter: "M", sub: "☉", words: "solar masses" }]);
+  assert.deepEqual(factText.unitParts("R_J"), [{ letter: "R", sub: "J", words: "Jupiter radii" }]);
+  assert.deepEqual(factText.unitParts("M_⊕"), [{ letter: "M", sub: "⊕", words: "Earth masses" }]);
+  assert.deepEqual(factText.unitParts("TOI-1234 R_X days"), ["TOI-1234 R_X days"]);
+  assert.equal(card$.contributionLine(5, 3, "2017-02-25", "2026-07-22"), "5 verified light curves from 3 observers, 2017-02-25 to 2026-07-22");
+  assert.equal(card$.contributionLine(1, 1, "2026-05-02", "2026-05-02"), "1 verified light curve from 1 observer, 2026-05-02");
+  assert.equal(card$.contributionLine(2, 1, null, null), "2 verified light curves from 1 observer");
+});
+
+function loadCatalog({ facts, reply, disk = {} }) {
+  const exports = {}, requests = [], writes = [];
+  const files = new Map(Object.entries(disk));
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/lib/planet-catalog.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports, URL, URLSearchParams, setTimeout, clearTimeout, Date, JSON, Object, Promise, Map, process: { env: { EXOPLANET_WORLD_DATA_ROOT: "/data" }, pid: 1, cwd: () => "/" },
+    require: name => ({ "server-only": {}, "node:path": { join: (...parts) => parts.join("/").replace(/\/[^/]+\/\.\.$/, "") },
+      "node:fs/promises": { mkdir: async () => {}, readFile: async path => { if (!files.has(path)) throw new Error("ENOENT"); return files.get(path); },
+        writeFile: async (path, text) => { files.set(path, text); }, rename: async (from, to) => { files.set(to, files.get(from)); files.delete(from); writes.push(to); } },
+      "./gallery.ts": { planetKey }, "./planet-fact-text.ts": factText, "./planet-card.ts": card$,
+      "./planet-facts.ts": { planetFacts: async name => { requests.push(name); return facts(name); }, catalogJson: async url => { requests.push(url.pathname.split("/").pop()); return reply(url); } } })[name] });
+  return { ...exports, requests, writes, files };
+}
+const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+// Values made inside the sandbox are compared as plain JSON.
+const plain = value => JSON.parse(JSON.stringify(value));
+
+test("the catalog answers at once from what is saved and fills the rest in the background, two at a time", async () => {
+  let running = 0, most = 0;
+  const names = ["WASP-12 b", "HAT-P-32 b", "Qatar-1 b", "WASP-43 b", "TOI-9999.01"];
+  const cold = loadCatalog({ facts: async name => { most = Math.max(most, ++running); await settle(); running--; return name.startsWith("TOI") ? null : { name }; },
+    reply: url => url.pathname.endsWith("/exoplanet") ? [{ featured_media: 317626, acf: { exo_id: url.searchParams.get("exo_id"), planet_type: "Gas Giant", subtitle: "" } }]
+      : { ...wasp12Media, credits: url.pathname.endsWith("317626") ? "NASA/JPL-Caltech" : "" } });
+  // A cold start has nothing saved: the index renders with no catalog data and does not wait.
+  assert.deepEqual(plain(await cold.planetCatalog(names)), {});
+  assert.equal(cold.writes.length, 0);
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(most, 2);
+  const filled = await cold.planetCatalog(names);
+  assert.deepEqual(Object.keys(filled), ["wasp12b", "hatp32b", "qatar1b", "wasp43b", "toi9999.01"]);
+  assert.deepEqual([filled.wasp12b.facts.name, filled.wasp12b.type, filled.wasp12b.image.credit, filled["toi9999.01"].facts], ["WASP-12 b", "Gas Giant", "NASA/JPL-Caltech", null]);
+  // Each planet was looked up once and the file holds every entry for the next start.
+  assert.equal(cold.requests.filter(name => names.includes(name)).length, 5);
+  const file = JSON.parse(cold.files.get("/data/planet-catalog.json"));
+  assert.deepEqual([file.version, Object.keys(file.entries).length, file.entries.wasp12b.complete, file.entries["toi9999.01"].complete], [1, 5, true, false]);
+
+  const warm = loadCatalog({ facts: async () => { throw new Error("offline"); }, reply: () => { throw new Error("offline"); }, disk: { "/data/planet-catalog.json": cold.files.get("/data/planet-catalog.json") } });
+  assert.equal((await warm.planetCatalogEntry("WASP-12b")).image.credit, "NASA/JPL-Caltech");
+  assert.equal(warm.requests.length, 0);
+});
+
+test("a planet page waits a bounded time for a first lookup and never throws", async () => {
+  const slow = loadCatalog({ facts: async name => { await new Promise(resolve => setTimeout(resolve, 80)); return { name }; }, reply: () => [] });
+  assert.equal(await slow.planetCatalogEntry("WASP-12 b", 10), null);
+  await new Promise(resolve => setTimeout(resolve, 120));
+  assert.deepEqual(plain(await slow.planetCatalogEntry("WASP-12 b", 10)), { facts: { name: "WASP-12 b" } });
+  // NASA failing keeps the archive facts; the entry is marked for an early retry. A damaged file reads as empty.
+  const partial = loadCatalog({ facts: async name => ({ name }), reply: () => { throw new Error("offline"); }, disk: { "/data/planet-catalog.json": "{not json" } });
+  assert.deepEqual(plain(await partial.planetCatalogEntry("WASP-12 b")), { facts: { name: "WASP-12 b" } });
+  await settle();
+  assert.equal(JSON.parse(partial.files.get("/data/planet-catalog.json")).entries.wasp12b.complete, false);
+  const failing = loadCatalog({ facts: async () => { throw new Error("offline"); }, reply: () => [] });
+  assert.equal(await failing.planetCatalogEntry("WASP-12 b"), null);
+  for (const name of ["", "x".repeat(81), "a/b", null, 7]) assert.equal(await failing.planetCatalogEntry(name), null);
+  assert.deepEqual(plain(await failing.planetCatalog(["", null, "a/b"])), {});
 });

@@ -78,6 +78,17 @@ export function planetScale(earth: number | undefined, jupiter: number | undefin
   if (inJupiters === undefined) return null;
   return inJupiters < 0.3 ? { value: earth ?? inJupiters * earthsPerJupiter, body: "Earth" } : { value: inJupiters, body: "Jupiter" };
 }
+/**
+ * Unit symbols written into fact text as "R_J", "M_⊕" or "R_☉", with the words they stand for.
+ * Pages draw the part after the underscore as a subscript and give readers the words.
+ */
+export const UNIT_WORDS: Record<string, string> = { R_J: "Jupiter radii", "R_⊕": "Earth radii", "R_☉": "solar radii", M_J: "Jupiter masses", "M_⊕": "Earth masses", "M_☉": "solar masses" };
+/** "R_J" for a radius in Jupiter units, "M_⊕" for a mass in Earth units. */
+export const unitSymbol = (quantity: "R" | "M", body: "Earth" | "Jupiter" | "Sun") => `${quantity}_${body === "Jupiter" ? "J" : body === "Earth" ? "⊕" : "☉"}`;
+/** Fact text cut into plain text and unit symbols, in order. */
+export function unitParts(text: string): (string | { letter: string; sub: string; words: string })[] {
+  return text.split(/([RM]_[J⊕☉])/).filter(Boolean).map(part => UNIT_WORDS[part] ? { letter: part[0], sub: part.slice(2), words: UNIT_WORDS[part] } : part);
+}
 const radiusScale = (facts: PlanetFacts) => planetScale(facts.radiusEarth, facts.radiusJupiter, EARTH_RADII_PER_JUPITER);
 const massScale = (facts: PlanetFacts) => planetScale(facts.massEarth, facts.massJupiter, EARTH_MASSES_PER_JUPITER);
 
@@ -93,15 +104,15 @@ export function planetFactRows(facts: PlanetFacts, shownName?: string): [string,
   if (shownName && planetKey(shownName) !== planetKey(facts.name)) rows.push(["Archive name", facts.name]);
   if (facts.periodDays !== undefined) rows.push(["Orbital period", `${significant(facts.periodDays)} days`]);
   const radius = radiusScale(facts), mass = massScale(facts);
-  if (radius) rows.push(["Radius", `${significant(radius.value)} × ${radius.body}`]);
-  if (mass) rows.push([facts.minimumMass ? "Minimum mass" : "Mass", `${significant(mass.value)} × ${mass.body}`]);
+  if (radius) rows.push(["Radius", `${significant(radius.value)} ${unitSymbol("R", radius.body)}`]);
+  if (mass) rows.push([facts.minimumMass ? "Minimum mass" : "Mass", `${significant(mass.value)} ${unitSymbol("M", mass.body)}`]);
   if (facts.temperatureK !== undefined) rows.push(["Equilibrium temperature", `${significant(facts.temperatureK)} K`]);
   if (facts.orbitAu !== undefined) rows.push(["Distance from star", `${significant(facts.orbitAu)} au`]);
   if (facts.depthPercent !== undefined) rows.push(["Transit depth", `${significant(facts.depthPercent, 2)}%`]);
   if (facts.durationHours !== undefined) rows.push(["Transit duration", duration(facts.durationHours)]);
   const star = [facts.host, facts.starTemperatureK === undefined ? undefined : `${significant(facts.starTemperatureK)} K`,
-    facts.starRadiusSun === undefined ? undefined : `radius ${significant(facts.starRadiusSun)} × Sun`,
-    facts.starMassSun === undefined ? undefined : `mass ${significant(facts.starMassSun)} × Sun`].filter(Boolean);
+    facts.starRadiusSun === undefined ? undefined : `${significant(facts.starRadiusSun)} ${unitSymbol("R", "Sun")}`,
+    facts.starMassSun === undefined ? undefined : `${significant(facts.starMassSun)} ${unitSymbol("M", "Sun")}`].filter(Boolean);
   if (star.length) rows.push(["Host star", star.join(" · ")]);
   if (facts.magnitudeV !== undefined) rows.push(["Brightness", `V magnitude ${facts.magnitudeV.toFixed(1)}`]);
   if (facts.distanceParsecs !== undefined) rows.push(["Distance", `${significant(facts.distanceParsecs)} parsecs (${significant(facts.distanceParsecs * LIGHT_YEARS_PER_PARSEC)} light-years)`]);

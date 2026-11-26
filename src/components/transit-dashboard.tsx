@@ -55,9 +55,9 @@ import {
 } from "lucide-react";
 import { ChangeEvent, DragEvent, cloneElement, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { fitSnr } from "@/lib/fit-snr";
-import { PlanetFactsBlock } from "@/components/planet-facts";
-import type { PlanetFacts } from "@/lib/planet-fact-text";
-import { galleryPlanets, matchesGallerySearch, observerAttribution, planetBySlug, planetKey, planetSummary, publicGraphs, type GalleryCard } from "@/lib/gallery";
+import { PlanetCard, PlanetCardLink, PlanetGrid, PlanetSectionHeading } from "@/components/planet-card";
+import type { PlanetCatalogEntry } from "@/lib/planet-card";
+import { galleryPlanets, matchesGallerySearch, observerAttribution, planetBySlug, planetKey, publicGraphs, type GalleryCard } from "@/lib/gallery";
 import { jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
 import type { SubmissionServiceProgress as SubmissionProgress } from "@/lib/submission";
 import { reductionProgress } from "@/lib/reduction-progress";
@@ -87,13 +87,15 @@ const DashboardPages = createContext<Record<View, React.ReactNode> | null>(null)
 
 /** A planet page's planet. Its key and name are missing when the server could not read the gallery. */
 export type GalleryPlanetRef = { slug: string; key?: string; name?: string };
-type GalleryServerProps = { initial?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef; facts?: PlanetFacts | null };
+/** Catalog data for planet cards, keyed by the gallery's planet key. */
+export type GalleryCatalog = Record<string, PlanetCatalogEntry>;
+type GalleryServerProps = { initial?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog };
 
-export function DashboardPage({ view, gallery, planets, planet, facts }: { view: View; gallery?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef; facts?: PlanetFacts | null }) {
+export function DashboardPage({ view, gallery, planets, planet, catalog }: { view: View; gallery?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog }) {
   const pages = useContext(DashboardPages);
   if (!pages) throw new Error("DashboardPage requires the dashboard layout.");
   // The gallery page passes the cards it rendered on the server, so they are in the first HTML.
-  if (view === "gallery" && (gallery?.length || planets || planet)) return cloneElement(pages.gallery as React.ReactElement<GalleryServerProps>, { initial: gallery, planets, planet, facts });
+  if (view === "gallery" && (gallery?.length || planets || planet)) return cloneElement(pages.gallery as React.ReactElement<GalleryServerProps>, { initial: gallery, planets, planet, catalog });
   return pages[view];
 }
 
@@ -1342,7 +1344,7 @@ function ArtifactList({ job }: { job: JobRecord }) {
   return <div className="artifact-strip">{visible.map((artifact) => <a key={artifact.path} href={resolveArtifact?.(job.id, artifact.path) ?? artifactUrl(job, artifact)} target={artifact.kind === "package" ? undefined : "_blank"} rel="noreferrer"><FileArchive /><span><strong>{artifact.name}</strong><small>{formatBytes(artifact.size)}</small></span><Download /></a>)}</div>;
 }
 
-function Gallery({ contributions: loaded, initial, planets: planetIndex, planet, facts, loading, error, onRetry }: { contributions: GalleryCard[]; initial?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef; facts?: PlanetFacts | null; loading: boolean; error: string; onRetry: () => void }) {
+function Gallery({ contributions: loaded, initial, planets: planetIndex, planet, catalog, loading, error, onRetry }: { contributions: GalleryCard[]; initial?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog; loading: boolean; error: string; onRetry: () => void }) {
   // Keep the server's cards on screen until the complete list replaces them. A planet
   // page is sent only its own light curves, so a partial list never replaces them.
   const contributions = initial?.length && (!loaded.length || (planet ? loading || Boolean(error) : loading && loaded.length < initial.length)) ? initial : loaded;
@@ -1368,12 +1370,14 @@ function Gallery({ contributions: loaded, initial, planets: planetIndex, planet,
   // A search by observer lists the planets they observed, each with all of its light curves.
   const listed = planetIndex ? groups.filter(group => group.cards.some(matches)) : [];
   const planetSection = Boolean(planetIndex || planet);
-  return <div className="product-page page-enter"><header className="page-head"><h1>{planet ? `${planet.name ?? shown?.name ?? "Planet"} light curves` : planetIndex ? "Planets" : "Light curve gallery"}</h1></header>
+  // A planet's card carries the page heading, so the plain heading shows only without the card.
+  return <div className="product-page page-enter">{!(planet && shown) && <header className="page-head"><h1>{planet ? `${planet.name ?? "Planet"} light curves` : planetIndex ? "Planets" : "Light curve gallery"}</h1></header>}
     <nav className="record-tabs gallery-tabs" aria-label="Gallery sections">
       <Link href="/gallery" className={planetSection ? undefined : "active"} aria-current={planetSection ? undefined : "page"}>Light curves</Link>
       <Link href="/gallery/planets" className={planetSection ? "active" : undefined} aria-current={planetIndex ? "page" : undefined}>Planets</Link>
     </nav>
-    {planet ? shown && <><p className="gallery-summary">{planetSummary(shown)}</p>{facts && <PlanetFactsBlock facts={facts} name={planet.name ?? shown.name} />}</>
+    {planet ? shown && <><PlanetCard name={planet.name ?? shown.name} entry={catalog?.[shown.key]} lightCurves={shown.cards.length} observers={shown.observers}
+        firstObserved={shown.firstObserved} lastObserved={shown.lastObserved} /><PlanetSectionHeading>Light curves</PlanetSectionHeading></>
       : <label className="archive-search gallery-search"><Search size={16} /><span className="sr-only">Search by observer or planet</span><input type="search" placeholder="Search by observer or planet" value={search} onChange={event=>setSearch(event.target.value)} /></label>}
     {error && <p className="field-note field-note--error" role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
     {loading && (planetIndex ? !listed.length : !filtered.length) ? planetIndex ? <section className="records-empty records-empty--message" aria-busy="true"><strong role="status">Loading planets</strong></section>
@@ -1384,13 +1388,8 @@ function Gallery({ contributions: loaded, initial, planets: planetIndex, planet,
       : planet && !shown ? !error && <section className="records-empty records-empty--message"><strong>No light curves for this planet</strong><Link className="secondary-button" href="/gallery/planets">All planets</Link></section>
       : !error && !contributions.length ? <section className="records-empty records-empty--message"><strong>No submitted observations yet</strong></section>
       : !(planetIndex ? listed : filtered).length && !error ? <section className="records-empty records-empty--message"><strong>{planetIndex ? "No planets match your search" : "No observations match your search"}</strong></section>
-      : planetIndex ? <div className="planet-table"><table>
-        <thead><tr><th scope="col">Planet</th><th scope="col">Light curves</th><th scope="col">Last observed</th><th scope="col">Best SNR</th></tr></thead>
-        <tbody>{listed.map(group => <tr key={group.key}>
-          <th scope="row"><Link prefetch={false} href={`/gallery/planets/${group.slug}`}>{group.name}</Link></th><td>{group.cards.length}</td>
-          <td>{group.lastObserved ? <time dateTime={group.lastObserved}>{group.lastObserved}</time> : "—"}</td><td>{group.bestSnr?.toFixed(1) ?? "—"}</td>
-        </tr>)}</tbody>
-      </table></div>
+      : planetIndex ? <PlanetGrid>{listed.map(group => <PlanetCardLink key={group.key} name={group.name} entry={catalog?.[group.key]}
+        lightCurves={group.cards.length} href={`/gallery/planets/${group.slug}`} />)}</PlanetGrid>
       : <section className="gallery-grid">{filtered.map((contribution) => <ContributionCard key={contribution.id} contribution={contribution}
         planetHref={planet || !slugs.has(planetKey(contribution.target)) ? undefined : `/gallery/planets/${slugs.get(planetKey(contribution.target))}`} />)}</section>}
   </div>;
