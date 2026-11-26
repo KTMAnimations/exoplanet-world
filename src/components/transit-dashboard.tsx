@@ -53,7 +53,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { ChangeEvent, DragEvent, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, DragEvent, cloneElement, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { fitSnr } from "@/lib/fit-snr";
 import { matchesGallerySearch, observerAttribution, publicGraphs, type GalleryCard } from "@/lib/gallery";
 import { jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
@@ -83,9 +83,11 @@ type View = "observations" | "workbench" | "gallery" | "settings" | "discover" |
 // uploads, and submission polling survive client-side navigation.
 const DashboardPages = createContext<Record<View, React.ReactNode> | null>(null);
 
-export function DashboardPage({ view }: { view: View }) {
+export function DashboardPage({ view, gallery }: { view: View; gallery?: GalleryCard[] }) {
   const pages = useContext(DashboardPages);
   if (!pages) throw new Error("DashboardPage requires the dashboard layout.");
+  // The gallery page passes the cards it rendered on the server, so they are in the first HTML.
+  if (view === "gallery" && gallery?.length) return cloneElement(pages.gallery as React.ReactElement<{ initial?: GalleryCard[] }>, { initial: gallery });
   return pages[view];
 }
 
@@ -1334,7 +1336,9 @@ function ArtifactList({ job }: { job: JobRecord }) {
   return <div className="artifact-strip">{visible.map((artifact) => <a key={artifact.path} href={resolveArtifact?.(job.id, artifact.path) ?? artifactUrl(job, artifact)} target={artifact.kind === "package" ? undefined : "_blank"} rel="noreferrer"><FileArchive /><span><strong>{artifact.name}</strong><small>{formatBytes(artifact.size)}</small></span><Download /></a>)}</div>;
 }
 
-function Gallery({ contributions, loading, error, onRetry }: { contributions: GalleryCard[]; loading: boolean; error: string; onRetry: () => void }) {
+function Gallery({ contributions: loaded, initial, loading, error, onRetry }: { contributions: GalleryCard[]; initial?: GalleryCard[]; loading: boolean; error: string; onRetry: () => void }) {
+  // Keep the server's cards on screen until the complete list replaces them.
+  const contributions = initial && (!loaded.length || loading && loaded.length < initial.length) ? initial : loaded;
   const [search,setSearch]=useState("");
   const [resolvedSearch, setResolvedSearch] = useState<{ search: string; aliases: string[] } | null>(null);
   useEffect(() => {

@@ -64,7 +64,10 @@ export function GalleryPlots({ contribution }: { contribution: GalleryCard }) {
       onPointerEnter={() => setEngaged(true)} onFocus={() => setEngaged(true)}>
       {graphs.map(graph => graph.source === "exotic" && requested.includes(graph.key)
         ? <a key={graph.key} className="gallery-card__plot" hidden={visible !== graph.key} href={graph.url!} target="_blank" rel="noreferrer">
-          <img src={graph.url!} loading={nearby || graph.key !== initial ? "eager" : "lazy"} decoding="async" alt={`EXOTIC ${graph.label.toLowerCase()} for ${contribution.target}`}
+          <img ref={image => {
+              // A plot in the server's HTML can finish loading before this component attaches onLoad.
+              if (image?.complete && image.naturalWidth && !ready.includes(graph.key)) setReady(keys => keys.includes(graph.key) ? keys : [...keys, graph.key]);
+            }} src={graph.url!} loading={nearby || graph.key !== initial ? "eager" : "lazy"} decoding="async" alt={`EXOTIC ${graph.label.toLowerCase()} for ${contribution.target}`}
             onLoad={async event => {
               const image = event.currentTarget;
               try { await image.decode(); } catch { /* onLoad already confirms a usable image. */ }
