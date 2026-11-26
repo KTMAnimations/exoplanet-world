@@ -1,8 +1,5 @@
 """Optional research dependency tests: independent covariance algebra, not app policy."""
 
-import sys
-from pathlib import Path
-
 import numpy as np
 import unittest
 
@@ -12,9 +9,7 @@ try:
 except ImportError:
     celerite = None
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "scripts"))
-from discovery_covariance import precision  # noqa: E402
+from app.discovery.covariance import precision
 
 
 def fixture(n=257, rotation=True):

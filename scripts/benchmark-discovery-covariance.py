@@ -37,7 +37,7 @@ Q = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = Q
 spec.loader.exec_module(Q)
 from app.discovery import science, reports  # noqa: E402
-from discovery_covariance.search import search, policy  # noqa: E402
+from app.discovery.covariance.search import search, policy  # noqa: E402
 
 G = {}
 
@@ -94,7 +94,7 @@ def code_hashes():
         pathlib.Path(__file__),
         pathlib.Path(Q.__file__),
         pathlib.Path(Q.PAIRED.__file__),
-        *sorted((ROOT / "scripts/discovery_covariance").glob("*.py")),
+        *sorted((ROOT / "services/worker/app/discovery/covariance").glob("*.py")),
     ]
     return {str(p.relative_to(ROOT)): digest(p.read_bytes()) for p in paths}
 

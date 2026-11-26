@@ -1,3 +1,0 @@
-# Optional offline research environment, in addition to the worker environment.
-# The precision implementation qualifies the version-dependent factorization.
-celerite2==0.3.2

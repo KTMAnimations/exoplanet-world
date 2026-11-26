@@ -190,7 +190,7 @@ described as fresh validation again.
 
 ## Reproduction and canonical evidence
 
-The [offline package](../scripts/discovery_covariance/README.md) and
+The [covariance package](../services/worker/app/discovery/covariance/) and
 `benchmark-discovery-covariance.py` pin source, input, scorer and environment hashes.
 The portable adapter passes input/cadence, seed and score parity on two complete
 long/ordinary-sector cases. Numerical and harness checks include truth isolation,

@@ -175,11 +175,12 @@ known-planet/control rollout gates, so both policies remain disabled.
 
 ## Reproduction and storage
 
-Use `scripts/benchmark-discovery-quality.py` for the current search and
-`scripts/benchmark-discovery-branch.py` with an archived remote source tree and
-its declared dependencies for the full remote pipeline. The latter pins source,
-runner, scorer and adapter hashes, validates frozen FITS bytes and decoded
-cadence identities, and keeps each original/fitted assessment separate. Its
+Use `scripts/benchmark-discovery-quality.py` for the current search. The full
+remote pipeline was compared with `scripts/benchmark-discovery-branch.py`, now
+removed with the modules it loaded (see git history), against an archived remote
+source tree and its declared dependencies. It pinned source,
+runner, scorer and adapter hashes, validated frozen FITS bytes and decoded
+cadence identities, and kept each original/fitted assessment separate. Its
 `plan.json`, per-case results, method outcomes and logs are reviewable evidence.
 
 The raw research, frozen models, cross-validation predictions, inputs and
