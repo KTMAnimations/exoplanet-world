@@ -1303,7 +1303,7 @@ test('leaving the review cancels scheduled finder-chart retries', async () => {
   assert.equal(calls, 1);
 });
 
-function targetCheckHarness(fetch, { timeoutSignal } = {}) {
+function targetCheckHarness(fetch, { timeoutSignal, now } = {}) {
   const effects = [], updates = [], timers = [], notifications = [];
   const lib = moduleAt('../src/lib/target-check.ts', {});
   const component = moduleAt('../src/components/reference-target-check.tsx', {
@@ -1312,7 +1312,7 @@ function targetCheckHarness(fetch, { timeoutSignal } = {}) {
     '@/lib/api-response': moduleAt('../src/lib/api-response.ts', {}, { Error }),
     '@/lib/target-check': lib,
   }, { fetch, AbortController, AbortSignal: timeoutSignal ? { any:AbortSignal.any, timeout:()=>timeoutSignal } : AbortSignal,
-    Error, setTimeout: callback => { timers.push(callback); return timers.length; }, clearTimeout: () => {} }).ReferenceTargetCheck;
+    Error, ...(now ? { Date: { now } } : {}), setTimeout: callback => { timers.push(callback); return timers.length; }, clearTimeout: () => {} }).ReferenceTargetCheck;
   const props = { jobId: 'job', reference: 'frame.fits.fz', revision: 'a'.repeat(64), target: [1112, 1209],
     paused: false, disabled: false, onCheck: notice => notifications.push(notice) };
   return { component, effects, updates, timers, notifications, props, lib };
@@ -1408,9 +1408,29 @@ test('an unavailable target check requires an explicit unverified-start decision
     await new Promise(resolve => setImmediate(resolve));
   }
   assert.equal(calls, 4);
-  assert.equal(h.timers.length, 0);
   assert.equal(h.notifications.at(-1).state, 'error');
   assert.doesNotMatch(h.updates.at(-1).message, /You can still run EXOTIC/);
+  // The decision stays on screen while one quiet attempt remains scheduled.
+  assert.equal(h.timers.length, 1);
+  h.timers.shift()();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 5);
+  assert.deepEqual(h.notifications.map(notice => notice.state), ['checking', 'error'], 'A repeated failure is not announced again');
+  assert.equal(h.timers.length, 1);
+  cleanup();
+});
+
+test('a target check that failed clears itself when a later attempt succeeds', async () => {
+  let calls = 0;
+  const h = targetCheckHarness(async () => {
+    if (++calls <= 4) throw new Error('Target check unavailable.');
+    return Response.json({ state: 'clear', scope: 'reference', blocking: false, reference_file: 'frame.fits.fz', revision: 'a'.repeat(64),
+      target: [1112, 1209], measurement: { method: 'EXOTIC fit_centroid', runtime: 'wasm', available: true } });
+  });
+  h.component(h.props); const cleanup = h.effects[0]();
+  for (let attempt = 0; attempt < 5; attempt++) { h.timers.shift()(); await new Promise(resolve => setImmediate(resolve)); }
+  assert.deepEqual(h.notifications.map(notice => notice.state), ['checking', 'error', 'clear']);
+  assert.equal(h.timers.length, 0, 'An answer ends the attempts');
   cleanup();
 });
 
@@ -1424,16 +1444,17 @@ test('a clear result with an unusable measurement cannot authorize startup', asy
   cleanup();
 });
 
-test('busy retries share one deadline and eventually require a decision', async () => {
-  const timeout = new AbortController();
-  const h = targetCheckHarness(async()=>Response.json({retry:true},{status:409}), {timeoutSignal:timeout.signal});
+test('a long busy wait asks for a decision and keeps waiting for the engine', async () => {
+  let clock = 0;
+  const h = targetCheckHarness(async()=>Response.json({retry:true},{status:409}), {now:()=>clock});
   h.component(h.props);const cleanup=h.effects[0]();h.timers.shift()();
   await new Promise(resolve=>setImmediate(resolve));
-  timeout.abort(new DOMException('Expired','TimeoutError'));
+  assert.equal(h.notifications.at(-1).state,'checking');
+  clock = 211_000;
   h.timers.shift()();await new Promise(resolve=>setImmediate(resolve));
   assert.equal(h.notifications.at(-1).state,'error');
   assert.match(h.notifications.at(-1).message,/timed out/);
-  assert.equal(h.timers.length,0);cleanup();
+  assert.equal(h.timers.length,1);cleanup();
 });
 
 test('settled frame review prequeries comparisons once on Local and Server', async () => {

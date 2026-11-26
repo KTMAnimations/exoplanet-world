@@ -7,6 +7,9 @@ import type { Pixel } from "@/lib/reduction-selection";
 import { targetCheckIdentity, type TargetCheckNotice, type TargetCheckResult } from "@/lib/target-check";
 
 const AUTOMATIC_RETRIES = 3;
+const REQUEST_TIMEOUT = 90_000;   // One request; the route allows the worker 75 s.
+const DECISION_AFTER = 210_000;   // How long a busy engine is awaited before asking.
+const QUIET_RETRY = 15_000;       // Spacing of attempts after the decision is on screen.
 
 export function ReferenceTargetCheck({ jobId, reference, revision, target, paused, disabled, onCheck }: {
   jobId: string; reference: string; revision: string; target: Pixel | null; paused: boolean; disabled: boolean;
@@ -19,22 +22,31 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, pause
   useEffect(() => {
     if (!target || paused || disabled) return;
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(210_000)]);
-    let failures = 0, conclusive = false;
+    const started = Date.now();
+    let failures = 0, reported = false;
     const publish = (next: TargetCheckNotice) => { setNotice(next); onCheck(next); };
     publish({ identity, state: "checking", message: "Checking target star…" });
     let timer: ReturnType<typeof setTimeout>;
+    const later = (delay: number) => { if (!controller.signal.aborted) timer = setTimeout(() => void check(), delay); };
+    // Ask for a decision once, then keep trying quietly: the engine was usually
+    // busy or starting, and the answer arrives without anyone pressing Retry.
+    const report = (reason: unknown) => {
+      if (reported) return;
+      reported = true;
+      publish({ identity, state: "error", message: apiErrorMessage(reason, "Could not check the target pixels") });
+    };
     const check = async () => {
+      let conclusive = false;
       try {
-        if (signal.aborted) throw signal.reason;
         const response = await fetch(`/api/jobs/${jobId}/selection/target-check`, { method: "POST",
           headers: { "Content-Type": "application/json" }, cache: "no-store",
           body: JSON.stringify({ reference_file: reference, revision, target, calibrated: false }),
-          signal });
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT)]) });
         // A serial browser worker may still be completing another aid. Wait
         // quietly without cancelling it or presenting a stale computation error.
         if (response.status === 409 && (await response.clone().json().catch(() => null))?.retry === true) {
-          if (!controller.signal.aborted) timer = setTimeout(() => void check(), 1500);
+          if (Date.now() - started >= DECISION_AFTER) report({ name: "TimeoutError" });
+          later(reported ? QUIET_RETRY : 1500);
           return;
         }
         const result = await readApiResponse<TargetCheckResult>(response, "Could not check the target pixels");
@@ -54,12 +66,11 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, pause
         publish({ identity, state: result.state, message });
       } catch (reason) {
         if (controller.signal.aborted) return;
+        if (conclusive) { reported = false; report(reason); return; }
         // A cold engine or brief outage usually clears; retry before asking.
-        if (!conclusive && !signal.aborted && ++failures <= AUTOMATIC_RETRIES) {
-          timer = setTimeout(() => void check(), 2000 * failures);
-          return;
-        }
-        publish({ identity, state: "error", message: apiErrorMessage(reason, "Could not check the target pixels") });
+        if (!reported && ++failures <= AUTOMATIC_RETRIES) { later(2000 * failures); return; }
+        report(reason);
+        later(QUIET_RETRY);
       }
     };
     timer = setTimeout(() => void check(), 350);
