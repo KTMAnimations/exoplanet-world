@@ -181,9 +181,15 @@ class DiagnosticReuseTests(unittest.TestCase):
         self.assertIn(SINGLE_COMPARISON_WARNING, result["warnings"])
 
     def test_new_stars_and_changed_reference_inputs_require_fresh_measurements(self):
-        for changes in [{"comparisons": [(70, 70)]}, {"reference_file": "b.fits"}, {"target": (31, 31)}, {"excluded_frames": ["c.fits"]}]:
+        for changes in [{"comparisons": [(70, 70)]}, {"reference_file": "b.fits"}, {"excluded_frames": ["c.fits"]}]:
             with self.subTest(changes=changes):
                 self.assertEqual(self.manager.status(self.dataset, self.request.model_copy(update=changes))["state"], "idle")
+
+    def test_a_moved_target_reuses_the_comparison_star_measurements(self):
+        moved = self.manager.status(self.dataset, self.request.model_copy(update={"target": (31, 31)}))
+        self.assertEqual(moved["state"], "succeeded")
+        self.assertEqual(moved["request"]["target"], [31, 31])
+        self.assertEqual(moved["points"], self.saved["points"])
 
     def test_removed_star_issues_are_removed_without_hiding_remaining_issues(self):
         self.saved["points"][0]["stars"] = [{"error": "First star lost"}, {"error": "Second star lost"}, {"error": "Third star lost"}]

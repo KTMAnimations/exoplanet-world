@@ -38,8 +38,9 @@ def subset_result(saved, identity):
     original = saved.get("request", {})
     if not isinstance(original, dict):
         return None
-    if {key: value for key, value in original.items() if key != "comparisons"} != {
-        key: value for key, value in identity.items() if key != "comparisons"
+    # The measurements cover only the comparison stars, so a moved target reuses them.
+    if {key: value for key, value in original.items() if key not in {"comparisons", "target"}} != {
+        key: value for key, value in identity.items() if key not in {"comparisons", "target"}
     }:
         return None
     try:
