@@ -55,7 +55,7 @@ export function QuickLookCurve({ jobId, stopped = false }: { jobId: string; stop
   return <figure className={styles.card}>
     <figcaption><strong>{registering ? "Light curve so far" : stopped ? "Preliminary light curve" : "Quick-look light curve"}</strong></figcaption>
     <QuickLookPlot preview={preview} />
-    <p>{registering ? `${preview.frames} of ${preview.total} frames · Target ÷ first comparison star from EXOTIC’s aperture sums, before it chooses an aperture or fits a transit.`
+    <p>{registering ? `${preview.frames} of ${preview.total} frames · Target ÷ the steadiest comparison star so far, from EXOTIC’s aperture sums. EXOTIC chooses its own comparison star and aperture later, so the final curve can be cleaner.`
       : `${preview.points.length} measurements · ${stopped ? "EXOTIC’s preliminary fit. Its final fit did not finish, so there is no AAVSO report to submit." : "Final values may change."}`}</p>
   </figure>;
 }

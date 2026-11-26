@@ -2,7 +2,7 @@
 
 EXOTIC 4.3.1 fits each star and sums its apertures inside the same loop that
 registers a frame. This reads those numbers for the frames already done and
-writes target / first comparison star for one mid-sized aperture, so a night
+writes target / the steadiest comparison star for one mid-sized aperture, so a night
 of clouds or drifting stars is visible before the long photometry trials.
 Nothing is measured here and nothing is changed: the file is a temporary
 progress display, replaced by the quick look and removed when the run ends.
@@ -25,31 +25,46 @@ APERTURE, ANNULUS = 6, 0   # One fixed pair from EXOTIC's grid: about 2.9 PSF si
 EVERY_FRAMES, EVERY_SECONDS = 10, 3
 
 
+def _steadiness(flux):
+    """Frame-to-frame scatter, which a slow transit dip barely changes."""
+    # Not a robust measure on purpose: a star that jumps on some frames should lose.
+    return float(np.std(np.diff(flux)) / np.median(flux))
+
+
 def preview(aper_data, jd_times, done, total):
-    """Relative flux for the first `done` frames, or None when too few are usable."""
+    """Relative flux for the first `done` frames, or None when too few are usable.
+
+    The target is divided by whichever comparison star has given the steadiest
+    ratio so far. One poor comparison star would otherwise make a good night
+    look bad; EXOTIC makes its own, fuller choice later.
+    """
     target = np.asarray(aper_data["target"], dtype=float)[:done, APERTURE, ANNULUS]
     times = np.asarray(jd_times, dtype=float)[:done]
-    comparison = aper_data.get("comp1")
-    if comparison is not None:
-        comparison = np.asarray(comparison, dtype=float)[:done, APERTURE, ANNULUS]
-        good = np.isfinite(target) & np.isfinite(comparison) & (target > 0) & (comparison > 0)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            flux = target / comparison
-    else:
-        good = np.isfinite(target) & (target > 0)
-        flux = target
-    good &= np.isfinite(times) & np.isfinite(flux)
-    if good.sum() < 3:
+    usable = np.isfinite(times) & np.isfinite(target) & (target > 0)
+    choices = []
+    for key in sorted((name for name in aper_data if name.startswith("comp") and name[4:].isdigit()), key=lambda name: int(name[4:])):
+        comparison = np.asarray(aper_data[key], dtype=float)[:done, APERTURE, ANNULUS]
+        good = usable & np.isfinite(comparison) & (comparison > 0)
+        if good.sum() < 3:
+            continue
+        order = np.argsort(times[good], kind="stable")
+        flux = (target[good] / comparison[good])[order]
+        if np.isfinite(flux).all():
+            choices.append((_steadiness(flux), int(key[4:]), times[good][order], flux))
+    if choices:
+        _, comparison, times, flux = min(choices, key=lambda choice: choice[:2])
+    elif any(name.startswith("comp") for name in aper_data) or usable.sum() < 3:
         return None
-    times, flux = times[good], flux[good]
-    order = np.argsort(times, kind="stable")
-    times, flux = times[order], flux[order]
+    else:
+        comparison = None
+        order = np.argsort(times[usable], kind="stable")
+        times, flux = times[usable][order], target[usable][order]
     if times[-1] <= times[0]:
         return None
     flux = flux / np.median(flux)
     points = np.column_stack(((times - times[0]) * 24, flux, np.zeros(len(flux))))
     return {"version": 1, "source": SOURCE, "startBjd": float(times[0]), "points": points.tolist(), "model": [],
-            "frames": int(done), "total": int(total)}
+            "frames": int(done), "total": int(total), "comparison": comparison}
 
 
 def save(root: Path, payload) -> None:

@@ -32,6 +32,16 @@ class RegistrationPreviewTests(unittest.TestCase):
         self.assertAlmostEqual(np.median(flux), 1); self.assertAlmostEqual(flux.min(), .97)
         json.dumps(result, allow_nan=False)
         self.assertIsNone(preview(sums(40, target, np.zeros(40)), times, 30, 40), "No usable comparison sums yet")
+
+    def test_the_steadiest_comparison_star_is_used(self):
+        times = 2460000 + np.arange(40) / 1440
+        target = np.full(40, 1000.)
+        data = sums(40, target, np.where(np.arange(40) % 7 == 0, 1800., 2000.))  # comp1 jumps by 10%
+        data["comp2"] = np.zeros((40, 20, 19))
+        data["comp2"][:, APERTURE, ANNULUS] = 3000
+        result = preview(data, times, 30, 40)
+        self.assertEqual(result["comparison"], 2)
+        self.assertLess(np.ptp([point[1] for point in result["points"]]), 1e-9)
         self.assertEqual(len(preview(sums(40, np.full(40, 5.)), times, 12, 40)["points"]), 12, "A lone target still shows its counts")
 
     def test_hook_writes_during_the_loop_never_changes_air_mass_and_removes_its_file(self):
