@@ -253,24 +253,32 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   }, [solver, reference, showCalibrated, planetName, send, onSolution, browser, pixelScale]);
   const needsSolve = currentSolution?.state === "idle" || currentSolution?.solver === "header" || currentSolution?.superseded === true
     || !!currentSolution && Boolean(currentSolution.calibrated) !== showCalibrated;
+  const automaticIdentity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated, solver]);
+  const automaticKey = preparingDuringReview ? `${browser && suggestDuringReview ? "idle" : "review"}:${automaticIdentity}` : automaticIdentity;
+  // Coordinates read from the FITS header arrive as a finished status, but the
+  // automatic solve below is still owed and will replace them. Until it has been
+  // tried, treat them as "still solving" so the guides do not appear and vanish.
+  // eslint-disable-next-line react-hooks/refs -- The attempt marker changes only alongside state updates.
+  const headerSolvePending = Boolean(autoStart && !disabled && currentSolution?.solver === "header" && currentSolution.configured && automaticAttempt.current !== automaticKey);
   useEffect(() => {
     // Restore status first, then solve only when it does not match the displayed preview.
     if (!autoStart || disabled || !calibrationSettled.current || calibrating || starting || stopping || !currentSolution
       || !currentSolution.configured && !(browser && preparingDuringReview)) return;
-    const identity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated, solver]);
-    const attempt = preparingDuringReview ? `${browser && suggestDuringReview ? "idle" : "review"}:${identity}` : identity;
+    const identity = automaticIdentity;
+    const attempt = automaticKey;
     const previous = automaticAttempt.current;
     const retryEarlyFailure = currentSolution.state === "failed" && previous !== attempt
       && (previous === `review:${identity}` || !preparingDuringReview && previous === `idle:${identity}`);
     if (!needsSolve && !retryEarlyFailure) return;
     if (plateSolveActive(currentSolution.state) && !otherVersion && !currentSolution.superseded) return;
+    if (currentSolution.solver === "header" && automaticAttempt.current !== attempt) onSolution(null);
     const timer = setTimeout(() => {
       if (automaticAttempt.current === attempt) return;
       automaticAttempt.current = attempt;
       void solve(solver, false, reusable, preparingDuringReview, preparingDuringReview && suggestDuringReview);
     }, 500);
     return () => clearTimeout(timer);
-  }, [browser, autoStart, preparingDuringReview, suggestDuringReview, disabled, calibrating, starting, stopping, solver, currentSolution, jobId, reference, planetName, showCalibrated, solve, needsSolve, reusable, otherVersion]);
+  }, [browser, autoStart, preparingDuringReview, suggestDuringReview, disabled, calibrating, starting, stopping, solver, currentSolution, jobId, reference, planetName, showCalibrated, solve, needsSolve, reusable, otherVersion, automaticIdentity, automaticKey, onSolution]);
   const stop = async () => {
     solveGeneration.current += 1;
     setKeyError(false); setStopping(true); setStarting(false);
@@ -288,10 +296,10 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     finally { setCatalogStarting(false); }
   };
   const activityMessage = disabled ? "" : calibrating ? restoring ? "Restoring calibrated reference frame…" : "Calibrating reference frame…"
-    : starting || active ? "Plate solving reference frame…"
+    : starting || active || headerSolvePending ? "Plate solving reference frame…"
       : catalogStarting || !statusError && currentSolution?.state === "succeeded" && currentSolution.catalog_state === "pending" ? solvedTarget ? "Loading comparison stars…" : "Looking up target and catalog stars…"
         : suggestionActivity?.message ?? "";
-  const activityBlocking = Boolean(calibrating || starting || active);
+  const activityBlocking = Boolean(calibrating || starting || active || headerSolvePending);
   const completed = activityMessage === suggestionActivity?.message ? suggestionActivity.completed : undefined;
   const total = activityMessage === suggestionActivity?.message ? suggestionActivity.total : undefined;
   const startedAt = activityMessage === suggestionActivity?.message ? suggestionActivity.startedAt : undefined;
