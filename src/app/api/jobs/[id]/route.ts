@@ -5,6 +5,7 @@ import { reconcileAavsoSubmission } from "@/lib/aavso-submission-state";
 import { query } from "@/lib/db";
 import { refreshWorkerJob } from "@/lib/job-status";
 import { type JobRow, serializeJob } from "@/lib/jobs";
+import { withImportQueuePosition } from "@/lib/import-queue";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { cancelWorkerJob, getWorkerJob, observationInputStatuses, removeWorkerUpload } from "@/lib/worker";
 import { showsInputExpiry } from "@/lib/observation-inputs";
@@ -29,7 +30,7 @@ export async function GET(_request: Request, context: Context) {
     const refreshed = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!refreshed.rows[0]) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
     const job = await reconcileAavsoSubmission(refreshed.rows[0], user.id, undefined, user.observerCode);
-    const serialized = serializeJob(job);
+    const serialized = serializeJob(await withImportQueuePosition(job));
     // Opening/polling a run replaces its list entry. Return the same read-only
     // expiry status so that replacement cannot discard a valid countdown.
     const inputs = showsInputExpiry(serialized)

@@ -54,9 +54,9 @@ export async function POST(request: Request) {
     const body = JSON.parse(raw);
     const search = lcoQuery(body?.query);
     if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId)) throw new Response("Choose an LCO sequence from the search results.", { status: 422 });
-    // Imports wait their turn on the worker. Three unopened ones per account keeps one person from filling the queue.
-    const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 3", [user.id]);
-    if (active.rows.length >= 3) throw new Response("Three of your observations are still opening. Wait for one to finish, or remove one from Observations.", { status: 409 });
+    // Imports wait their turn on the worker. Ten unopened ones per account keeps one person from filling the queue.
+    const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 10", [user.id]);
+    if (active.rows.length >= 10) throw new Response("Ten of your observations are still opening. Wait for one to finish, or remove one from Observations.", { status: 409 });
     const listing = await browseLco(search);
     const run = listing.runs.find(run => run.id === body.runId);
     if (!run && listing.truncated) throw new Response("LCO could not load the complete sequence. Retry the import.", { status: 503 });

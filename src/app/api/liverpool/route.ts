@@ -56,9 +56,9 @@ export async function POST(request: Request) {
     const search = liverpoolQuery(body?.query);
     if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId))
       throw new Response("Choose a Liverpool sequence from the results.", { status: 422 });
-    // Imports wait their turn on the worker. Three unopened ones per account keeps one person from filling the queue.
-    const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 3", [user.id]);
-    if (active.rows.length >= 3) throw new Response("Three of your observations are still opening. Wait for one to finish, or remove one from Observations.", { status: 409 });
+    // Imports wait their turn on the worker. Ten unopened ones per account keeps one person from filling the queue.
+    const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 10", [user.id]);
+    if (active.rows.length >= 10) throw new Response("Ten of your observations are still opening. Wait for one to finish, or remove one from Observations.", { status: 409 });
     const listing = await browseLiverpool(search);
     const run = listing.runs.find(item => item.id === body.runId);
     if (!run) throw new Response("This Liverpool sequence changed. Search again.", { status: 409 });

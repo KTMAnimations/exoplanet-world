@@ -47,6 +47,7 @@ function fixture({ unavailable = false, missing = false, concurrent = false } = 
   } };
   const status = load("../src/lib/job-status.ts", { "@/lib/db": db, "@/lib/worker": worker });
   const route = load("../src/app/api/jobs/route.ts", {
+    "@/lib/import-queue": { withImportQueuePosition: async row => row },
     "next/server": { NextResponse: { json: body => body } },
     "@/lib/session": { requireUser: async () => ({ id: "owner" }) },
     "@/lib/db": db, "@/lib/job-status": status,

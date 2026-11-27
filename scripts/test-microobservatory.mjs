@@ -106,7 +106,7 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
     "@/lib/aavso-observations": { matchingAavsoObservations, recentAavsoObservations: () => undefined, aavsoObservations: async code => { calls.push({aavsoCode:code}); if(aavsoError)throw Error("Offline"); return submissions; } },
     "@/lib/db": { query: async (sql, values) => {
       calls.push({ sql, values });
-      if (sql.includes("SELECT id")) return { rows: active ? [{ id: "a" }, { id: "b" }, { id: "c" }] : [] };
+      if (sql.includes("SELECT id")) return { rows: active ? Array.from({ length: 10 }, (_, i) => ({ id: String(i) })) : [] };
       return { rows: [{ id: "new-job-id", user_id: "owner", state: "queued" }] };
     } },
     "@/lib/worker": {

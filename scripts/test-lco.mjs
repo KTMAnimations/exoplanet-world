@@ -28,7 +28,7 @@ function routes({ signedIn = true, origin = true, active = false, bad = false, r
     "@/lib/lco": { lcoQuery },
     "@/lib/planet-identity": { planetIdentities: async () => [] },
     "@/lib/jobs": { serializeJob: job => job },
-    "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "a" }, { id: "b" }, { id: "c" }] : [] : [{ id: "new-job" }] }; } },
+    "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? Array.from({ length: 10 }, (_, i) => ({ id: String(i) })) : [] : [{ id: "new-job" }] }; } },
     "@/lib/worker": { browseRecentLco: async (refresh, filters) => { calls.push({ recent: true, refresh, filters }); return { targets: [], runs, fetched_at: "2026-10-21" }; }, browseLco: async (query, cached = false, refresh = false) => { calls.push({ search: query, cached, refresh }); return { runs, query, truncated, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerError) throw new Response("LCO unavailable", { status: 502 }); } },
     "@/lib/observation-history": { observationHistory: async owner => { calls.push({ historyOwner: owner }); return history; },

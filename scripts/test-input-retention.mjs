@@ -68,6 +68,7 @@ test('observation lists batch expiry checks for this owner without changing sour
     {id:'local',state:'ready',execution:{kind:'local'}},{id:'browser',state:'failed',execution:{kind:'local',runtime:'browser'}}];
   let unavailable=false, owner=true;
   const route=compile('../src/app/api/jobs/route.ts',{
+    '@/lib/import-queue': { withImportQueuePosition: async row => row },
     'next/server':{NextResponse:{json:(value,options)=>Response.json(value,options)}},
     '@/lib/session':{requireUser:async()=>({id:'owner'})},
     '@/lib/db':{query:async(sql,values)=>{assert.deepEqual(Array.from(values),['owner']);assert.match(sql,/WHERE user_id = \$1/);return{rows:owner?jobs:[]};}},
@@ -91,6 +92,7 @@ test('opening and final status polling preserve the authoritative expiry in the 
   let owned = true, unavailable = false;
   const job = { id, state: 'ready', execution: null };
   const route = compile('../src/app/api/jobs/[id]/route.ts', {
+    '@/lib/import-queue': { withImportQueuePosition: async row => row },
     'next/server': { NextResponse: { json: (body, options) => Response.json(body, options) } },
     '@/lib/session': { requireUser: async () => ({ id: 'owner' }) },
     '@/lib/db': { query: async (sql, values) => {

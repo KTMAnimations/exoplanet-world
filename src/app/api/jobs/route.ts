@@ -6,6 +6,7 @@ import { reconcileAavsoSubmission } from "@/lib/aavso-submission-state";
 import { query } from "@/lib/db";
 import { refreshWorkerJob } from "@/lib/job-status";
 import { type JobRow, serializeJob } from "@/lib/jobs";
+import { withImportQueuePosition } from "@/lib/import-queue";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { createWorkerJob, observationInputStatuses } from "@/lib/worker";
 import { showsInputExpiry } from "@/lib/observation-inputs";
@@ -51,7 +52,7 @@ export async function GET(request?: Request) {
       const current = await reconcileAavsoSubmission(status?.job ?? job, user.id, undefined, user.observerCode);
       // List polling also refreshes the selected run. Keep its live output so
       // that poll cannot replace an active log with “Waiting for EXOTIC”.
-      return { ...serializeJob(current), ...(status ? { logTail: status.logTail } : {}) };
+      return { ...serializeJob(await withImportQueuePosition(current)), ...(status ? { logTail: status.logTail } : {}) };
     }));
     const expiring = jobs.filter(showsInputExpiry);
     // One bounded read for this owner's list. Browsing never touches last-used time.
