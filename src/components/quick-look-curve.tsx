@@ -53,7 +53,7 @@ export function QuickLookCurve({ jobId, stopped = false }: { jobId: string; stop
   if (!preview) return null;
   const registering = preview.source === REGISTRATION;
   return <figure className={styles.card}>
-    <figcaption><strong>{registering ? "Light curve so far" : stopped ? "Preliminary light curve" : "Quick-look light curve"}</strong></figcaption>
+    <figcaption><strong>{registering ? "Light curve plotting…" : stopped ? "Preliminary light curve" : "Quick-look light curve"}</strong></figcaption>
     <QuickLookPlot preview={preview} />
     <p>{registering ? `${preview.frames} of ${preview.total} frames`
       : `${preview.points.length} measurements · ${stopped ? "EXOTIC’s preliminary fit. Its final fit did not finish, so there is no AAVSO report to submit." : "Final values may change."}`}</p>
