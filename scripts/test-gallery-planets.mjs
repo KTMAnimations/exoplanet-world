@@ -191,7 +191,7 @@ test("the dataset lists each light curve's AAVSO record and the dates observed",
   assert.equal("distribution" in single, false);
   const undated = planetDataset({ ...planet, firstObserved: null, lastObserved: null }, "u", "d", "https://exoplanet.world");
   assert.equal("temporalCoverage" in undated, false);
-  assert.equal("license" in undated, false);
+  assert.equal(undated.license, "https://creativecommons.org/licenses/by/4.0/");
 });
 
 function loadFacts(reply, identities = async () => { throw new Error("unknown"); }) {
