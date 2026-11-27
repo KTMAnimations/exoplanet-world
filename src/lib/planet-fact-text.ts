@@ -204,6 +204,7 @@ export function planetDataset(planet: DatasetPlanet, url: string, description: s
   return {
     "@context": "https://schema.org", "@type": "Dataset", name: `${planet.name} transit light curves`, description, url,
     creator: { "@type": "Organization", "@id": `${siteUrl}/#organization`, name: "Exoplanet World", url: siteUrl },
+    license: "https://creativecommons.org/licenses/by/4.0/",
     variableMeasured: "relative flux",
     ...(coverage ? { temporalCoverage: coverage } : {}),
     ...(records.length ? { distribution: records.map(contentUrl => ({ "@type": "DataDownload", contentUrl, encodingFormat: "text/html" })) } : {}),

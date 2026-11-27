@@ -182,6 +182,7 @@ test("the dataset lists each light curve's AAVSO record and the dates observed",
   assert.deepEqual(planetDataset(planet, "https://exoplanet.world/gallery/planets/wasp-12-b", "Description.", "https://exoplanet.world"), {
     "@context": "https://schema.org", "@type": "Dataset", name: "WASP-12 b transit light curves", description: "Description.", url: "https://exoplanet.world/gallery/planets/wasp-12-b",
     creator: { "@type": "Organization", "@id": "https://exoplanet.world/#organization", name: "Exoplanet World", url: "https://exoplanet.world" },
+    license: "https://creativecommons.org/licenses/by/4.0/",
     variableMeasured: "relative flux", temporalCoverage: "2017-02-25/2026-07-22",
     distribution: [{ "@type": "DataDownload", contentUrl: "https://apps.aavso.org/exosite/g/2/", encodingFormat: "text/html" }, { "@type": "DataDownload", contentUrl: "https://apps.aavso.org/exosite/g/1/", encodingFormat: "text/html" }],
   });

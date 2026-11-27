@@ -20,7 +20,7 @@ export function PublicSiteShell({ children, home = false, activePage }: { childr
     </header>
     {children}
     <footer className={styles.footer}>
-      <p className={styles.copyright}>© 2026 Exoplanet World</p>
+      <p className={styles.copyright}>© 2026 Exoplanet World · Gallery data: <a href="https://creativecommons.org/licenses/by/4.0/" rel="license">CC BY 4.0</a></p>
       <Link href="/contact">Contact</Link>
     </footer>
   </div>;
