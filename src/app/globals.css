@@ -585,7 +585,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .fits-display-toolbar button:hover:not(:disabled), .fits-stack button:hover:not(:disabled) { background: white; border-color: #8a939a; }
 .fits-viewer button:disabled { opacity: .45; cursor: not-allowed; }
 .fits-display-toolbar label { display: inline-flex; align-items: center; gap: 5px; margin-left: 3px; }
-.fits-display-toolbar select { min-height: 25px; border: 1px solid var(--display-border); border-radius: 3px; background: white; }
+.fits-display-toolbar select { min-height: 25px; border: 1px solid var(--display-border); border-radius: 3px; padding: 2px 6px 2px 8px; background: white; }
 .fits-zoom { display: flex; gap: 3px; margin-left: auto; }
 .fits-viewer button svg { width: 13px; height: 13px; }
 .fits-viewport { --fits-frame-height: clamp(100px, calc(50dvh - 100px), 490px); position: relative; display: flex; width: 100%; height: auto; min-height: min(240px, var(--fits-frame-height)); max-height: var(--fits-frame-height); overflow: auto; background: #0b0d10; }
