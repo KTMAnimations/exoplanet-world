@@ -275,7 +275,7 @@ class LiverpoolTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / liverpool.MANIFEST).write_text(json.dumps(run))
-            with patch.object(liverpool.archive, "select", return_value=run), patch.object(liverpool.requests, "Session", Session), \
+            with patch.object(liverpool.archive, "select", return_value=run), patch.object(liverpool, "DOWNLOAD_ATTEMPTS", 1), patch.object(liverpool.requests, "Session", Session), \
                     patch.object(liverpool, "read_response", return_value=b"verified original"), \
                     patch.object(liverpool, "validate_image", return_value=HEADER), \
                     patch("app.lco_resources.check_import_space", return_value={"additional_disk_bytes": 0}), \
@@ -287,6 +287,32 @@ class LiverpoolTests(unittest.TestCase):
                 liverpool.import_archive(root, lambda *_: None, Event())
                 self.assertEqual(len(fetched), 13)  # 12 originals plus one failed request, no repeated successes.
                 self.assertTrue(directory_members(root / "dataset/liverpool-provenance.json", root / "dataset"))
+
+    def test_a_dropped_connection_is_retried_within_the_same_import(self):
+        frames, _ = liverpool.parse_listing(listing(), SEARCH)
+        run = liverpool.group_runs(frames, SEARCH)[0]
+        fetched = []
+
+        class Session:
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def get(self, url, **_):
+                fetched.append(url)
+                if len(fetched) in (4, 5):
+                    raise liverpool.requests.ConnectionError("interrupted")
+                return self
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / liverpool.MANIFEST).write_text(json.dumps(run))
+            with patch.object(liverpool.archive, "select", return_value=run), patch.object(liverpool.requests, "Session", Session), \
+                    patch.object(liverpool, "DOWNLOAD_WAITS", (0, 0, 0)), \
+                    patch.object(liverpool, "read_response", return_value=b"verified original"), \
+                    patch.object(liverpool, "validate_image", return_value=HEADER), \
+                    patch("app.lco_resources.check_import_space", return_value={"additional_disk_bytes": 0}), \
+                    patch("app.storage.require_space"), patch("app.archive_downloads.download_workers", return_value=1):
+                liverpool.import_archive(root, lambda *_: None, Event())
+            self.assertEqual(len(fetched), len(run["files"]) + 2)
+            self.assertTrue((root / "dataset/liverpool-provenance.json").is_file())
 
     def test_parallel_retry_reuses_validated_originals_and_publishes_only_the_complete_sequence(self):
         from collections import Counter
@@ -310,7 +336,7 @@ class LiverpoolTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / liverpool.MANIFEST).write_text(json.dumps(run))
-            with patch.object(liverpool.archive, "select", return_value=run), patch.object(liverpool.requests, "Session", Session), \
+            with patch.object(liverpool.archive, "select", return_value=run), patch.object(liverpool, "DOWNLOAD_ATTEMPTS", 1), patch.object(liverpool.requests, "Session", Session), \
                     patch.object(liverpool, "read_response", return_value=b"verified original"), \
                     patch.object(liverpool, "validate_image", return_value=HEADER), \
                     patch("app.lco_resources.check_import_space", return_value={"additional_disk_bytes":0}), \

@@ -320,6 +320,9 @@ def validate_image(data, expected):
         return header
 
 
+DOWNLOAD_ATTEMPTS, DOWNLOAD_WAITS = 4, (2, 5, 15)
+
+
 def import_archive(root: Path, progress, cancelled):
     if not (root / MANIFEST).is_file() or (root / "dataset/liverpool-provenance.json").is_file():
         return
@@ -343,12 +346,20 @@ def import_archive(root: Path, progress, cancelled):
             if saved:
                 return saved
             url, _, _ = public_url(frame["url"])
-            try:
-                with session.get(url, stream=True, timeout=(10, 30), allow_redirects=False) as response:
-                    data = read_response(response, MAX_FILE, stopped)
-            except requests.RequestException as error:
-                raise ValueError("Liverpool download failed. Retry; completed frames are saved.") from error
-            return data, None
+            # One dropped connection in a thousand-frame night must not end the import.
+            for attempt in range(DOWNLOAD_ATTEMPTS):
+                try:
+                    with session.get(url, stream=True, timeout=(10, 30), allow_redirects=False) as response:
+                        data = read_response(response, MAX_FILE, stopped)
+                    return data, None
+                except requests.RequestException as error:
+                    status = getattr(getattr(error, "response", None), "status_code", None)
+                    refused = status is not None and 400 <= status < 500 and status not in (408, 429)
+                    if refused or attempt == DOWNLOAD_ATTEMPTS - 1:
+                        raise ValueError("Liverpool download failed. Retry; completed frames are saved.") from error
+                for _ in range(4 * DOWNLOAD_WAITS[attempt]):
+                    check_cancelled(stopped)
+                    time.sleep(.25)
 
         with ordered_downloads(len(fresh["files"]), fetch, requests.Session, cancelled) as downloads:
             for index, (data, saved_digest) in enumerate(downloads):
