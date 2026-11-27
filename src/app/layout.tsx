@@ -14,7 +14,7 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://exoplanet.world"),
   title: "Exoplanet World",
   description:
-    "Increasing access to astronomy and exoplanet research for high-school students through telescope data analysis and contributions to science.",
+    "Measure exoplanet transits in public telescope images and contribute the light curves to research.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -10,12 +10,12 @@ import { HCB_DONATION_URL } from "@/lib/nonprofit";
 import styles from "./home.module.css";
 
 export const metadata: Metadata = {
-  title: "High School Astronomy Research with Exoplanet Data | Exoplanet World",
+  title: "Exoplanet Research with Public Telescope Data | Exoplanet World",
   description:
     "Study planets outside our solar system on your own schedule. Use public telescope images to measure a transit and share the result with astronomers.",
   alternates: { canonical: "/" },
   openGraph: {
-    title: "High School Astronomy Research with Exoplanet Data | Exoplanet World",
+    title: "Exoplanet Research with Public Telescope Data | Exoplanet World",
     description: "Analyze telescope data on your own schedule, contribute a light curve to research, or start a project with your school astronomy club.",
     url: "/",
     type: "website",
