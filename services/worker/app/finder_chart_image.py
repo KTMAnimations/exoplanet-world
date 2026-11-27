@@ -25,7 +25,7 @@ import numpy as np
 
 from .image_orientation import CHART_PIXELS
 
-VERSION = 4
+VERSION = 5
 # Preserve the AAVSO D-scale field when matching the detector axes.
 FIELD_ARCMIN = 56.44
 PIXELS = CHART_PIXELS
@@ -173,6 +173,11 @@ def _catalog_field(host, planet, survey):
     chart = aavso_reference_chart(host, planet)
     if chart.get("ra") is None or chart.get("dec") is None:
         raise FinderChartUnavailable("Target coordinates unavailable. Try again.")
+    # The plates predate today's sky: mark a fast-moving host where the plate shows it.
+    motion = chart.get("proper_motion")
+    if motion and math.hypot(motion["pmra"], motion["pmdec"]) > 50:
+        from .preview import position_at
+        chart = position_at(chart, _plate_year(_position(chart["ra"], chart["dec"])))
     target = _position(chart["ra"], chart["dec"])
     stars = []
     for row in chart.get("photometry") or []:
@@ -230,6 +235,23 @@ def _survey_urls(target, span) -> list[str]:
         "https://archive.stsci.edu/cgi-bin/dss_search?" + urllib.parse.urlencode({
             "v": "poss2ukstu_red", "r": ra, "d": dec, "e": "J2000", "h": dss_span, "w": dss_span, "f": "fits"}),
     ]
+
+
+def _plate_year(target) -> float:
+    """When the survey plate was exposed, from STScI's cutout header; SkyView omits the date."""
+    from astropy.io import fits
+    from astropy.time import Time
+    url = "https://archive.stsci.edu/cgi-bin/dss_search?" + urllib.parse.urlencode({
+        "v": "poss2ukstu_red", "r": f"{target.ra.deg:.6f}", "d": f"{target.dec.deg:+.6f}", "e": "J2000", "h": 1, "w": 1, "f": "fits"})
+    try:
+        with urllib.request.urlopen(url, timeout=15) as response:
+            header = fits.getheader(io.BytesIO(response.read(MAX_DOWNLOAD)))
+        year = float(Time(str(header["DATE-OBS"])).jyear)
+        if 1970 < year < 2010:
+            return year
+    except Exception:
+        pass
+    return 1993.  # middle of the second-generation red survey
 
 
 def _sky_image(target, span=FIELD_ARCMIN * SURVEY_PIXELS / PIXELS):

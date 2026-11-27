@@ -355,7 +355,7 @@ def solve(root, request):
     return {**result, "state": "succeeded", "solver": saved["solver"] if saved else "header", "configured": True,
         "message": "Plate solved." if saved
                    else "Catalog guides projected using the FITS header WCS. Verify them against the image; no new plate solve was performed.",
-        "catalog_state": "ready" if guides else "unavailable", "chart_projection_version": 3 if saved else 1,
+        "catalog_state": "ready" if guides else "unavailable", "chart_projection_version": 4 if saved else 1,
         "pixel_scale": float(np.mean(proj_plane_pixel_scales(wcs))) * 3600,
         "wcs_sha256": saved["wcs_sha256"] if saved else hashlib.sha256(wcs.to_header().tostring().encode()).hexdigest(),
         "markers": project_chart(wcs, guides, data.shape[1], data.shape[0])}

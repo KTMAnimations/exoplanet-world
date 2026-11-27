@@ -267,7 +267,7 @@ class PlateSolveTests(unittest.TestCase):
         self.assertEqual(result["markers"][0]["kind"], "catalog-target")
         np.testing.assert_allclose(result["markers"][0]["pixel"], [4, 5], atol=1e-6)
         nova.assert_not_called()
-        self.assertEqual(json.loads(path.read_text())["chart_projection_version"], 3)
+        self.assertEqual(json.loads(path.read_text())["chart_projection_version"], 4)
 
     def test_candidate_retry_repairs_legacy_host_and_reuses_the_saved_solution(self):
         candidate = "TOI-7094.01"
@@ -875,7 +875,7 @@ class ChartFallbackTests(unittest.TestCase):
             with patch("app.preview.urllib.request.urlopen", side_effect=respond):
                 chart = reference_chart(dataset, "K2-31", planet_name="K2-31 b")
                 self.assertEqual(reference_chart(dataset, "K2-31", planet_name="K2-31 b"), chart)
-            self.assertEqual(len(requests), 3)
+            self.assertEqual(len(requests), 4)
             self.assertIn("k231b", parse_qs(urlparse(requests[1]).query)["query"][0])
             params = parse_qs(urlparse(requests[2]).query)
             self.assertNotIn("star", params)
@@ -895,7 +895,7 @@ class ChartFallbackTests(unittest.TestCase):
                 self.assertEqual(chart["photometry"], [])
                 self.assertIsNotNone(chart["ra"])
                 self.assertFalse((dataset.parent/"reference-chart.json").exists())
-                self.assertEqual(request.call_count, 3)
+                self.assertEqual(request.call_count, 4)
 
     def test_missing_exact_planet_does_not_guess_b(self):
         from urllib.error import HTTPError
@@ -924,7 +924,7 @@ class ChartFallbackTests(unittest.TestCase):
                 self.assertEqual(reference_position(dataset, "HATP-32 b"), {"ra":31.,"dec":46.})
                 chart = reference_chart(dataset, "HATP-32", planet_name="HATP-32 b")
                 self.assertEqual(reference_chart(dataset, "HATP-32", planet_name="HATP-32 b"), chart)
-            self.assertEqual(len(requests), 4)
+            self.assertEqual(len(requests), 6)
             self.assertEqual(chart["comparison_catalog_state"], "ready")
             saved = json.loads((dataset.parent / "reference-chart.json").read_text())
             self.assertEqual(saved["planet_name"], "HATP-32 b")
@@ -956,3 +956,17 @@ class NovaErrorMessageTests(unittest.TestCase):
         response.json.return_value = []
         with self.assertRaisesRegex(PlateSolveError, "unexpected response"):
             _response(response, authentication=True)
+
+
+class ProperMotionTests(unittest.TestCase):
+    def test_target_moves_from_the_catalog_epoch_to_the_requested_year(self):
+        from app.preview import position_at
+        chart = {"ra": "23:06:29.37", "dec": "-05:02:29.0", "proper_motion": {"pmra": 901., "pmdec": -492., "epoch": 2000.}}
+        moved = position_at(chart, 2015.5)
+        coordinate = SkyCoord(moved["ra"], moved["dec"], unit=(u.hourangle, u.deg))
+        # NASA lists TRAPPIST-1 at this Gaia-epoch position.
+        self.assertLess(coordinate.separation(SkyCoord(346.6263919, -5.0434618, unit=u.deg)).arcsec, 1)
+        self.assertEqual(moved["position_epoch"], 2015.5)
+        self.assertEqual(position_at(chart, None), chart)
+        self.assertEqual(position_at({"ra": 1., "dec": 2.}, 2020.), {"ra": 1., "dec": 2.})
+        self.assertEqual(position_at({"ra": 1., "dec": 2., "proper_motion": None}, 2020.)["ra"], 1.)

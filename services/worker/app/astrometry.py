@@ -291,7 +291,7 @@ class PlateSolver:
                 payload = {**payload, "catalog_state": "unavailable", "catalog_retry_at": 0,
                            "message": "Plate solved. Catalog lookup was interrupted; use Retry catalog lookup."}
                 self._write(path, payload)
-            needs_lookup = payload.get("chart_projection_version", 0) < 3 or payload.get("catalog_state") in {"pending", "unavailable", "partial"}
+            needs_lookup = payload.get("chart_projection_version", 0) < 4 or payload.get("catalog_state") in {"pending", "unavailable", "partial"}
             if not force and (not needs_lookup or attempts >= 3 or time.time() < payload.get("catalog_retry_at", 0)):
                 return payload
             if len(self.catalog_tasks) >= 4:
@@ -319,8 +319,10 @@ class PlateSolver:
                     raise ValueError("Saved WCS has no celestial coordinates")
             stage = "catalog"
             from .preview import reference_chart, reference_position
-            position = payload.get("target_position") or reference_position(
-                path.parent / "dataset", payload["planet_name"], timeout_seconds=8)
+            # Positions saved before proper motion was applied are resolved again.
+            saved = payload.get("target_position")
+            position = saved if saved and "position_epoch" in saved else reference_position(
+                path.parent / "dataset", payload["planet_name"], timeout_seconds=8) or saved
             if event.is_set():
                 return
             if position:
@@ -345,10 +347,10 @@ class PlateSolver:
                     state = "partial"
                     chart["comparison_catalog_state"] = "unavailable"
             markers = project_chart(wcs, chart, payload["width"], payload["height"])
-            changes = {"markers": markers, "catalog_state": state, "chart_projection_version": 3,
+            changes = {"markers": markers, "catalog_state": state, "chart_projection_version": 4,
                        "catalog_updated_at": time.time(), "message": chart_projection_message(chart, markers)}
         except Exception:
-            changes = {"catalog_state": "partial" if position else "unavailable", "chart_projection_version": 3,
+            changes = {"catalog_state": "partial" if position else "unavailable", "chart_projection_version": 4,
                        "message": "Plate solved. Comparison lookup could not complete; retry the catalog lookup." if position
                        else "Plate solved. Catalog lookup could not complete; retry the catalog lookup."}
             if stage == "wcs":

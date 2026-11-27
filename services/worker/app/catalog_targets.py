@@ -133,6 +133,24 @@ def resolve_planet_coordinates(planet_name, *, timeout_seconds=8):
     return confirmed if confirmed is not None else _candidate_coordinates(planet_name, request)
 
 
+def planet_proper_motion(planet_name, *, timeout_seconds=4):
+    """NASA's proper motion for a confirmed planet's host in mas/yr, or None when it lists none."""
+    quoted = planet_catalog_key(planet_name).replace("−", "").replace("'", "''")
+    query = ("select pl_name,sy_pmra,sy_pmdec from pscomppars where "
+             "lower(replace(replace(replace(pl_name,'-',''),' ',''),'_','')) = '" + quoted + "'")
+    url = ARCHIVE + "/TAP/sync?" + urllib.parse.urlencode({"query": query, "format": "json"})
+    with urllib.request.urlopen(url, timeout=timeout_seconds) as response:
+        rows = json.load(response)
+    if not isinstance(rows, list):
+        raise ValueError("Invalid NASA target table")
+    if len(rows) != 1 or not isinstance(rows[0], dict):
+        return None
+    motion = rows[0].get("sy_pmra"), rows[0].get("sy_pmdec")
+    if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) for value in motion):
+        return None
+    return {"pmra": float(motion[0]), "pmdec": float(motion[1])}
+
+
 def provider_target_aliases(name, *, timeout_seconds=8):
     """Host search names derived only from planet aliases in NASA's system response."""
     alias_name = re.sub(r"^hat[\s_-]*p[\s_-]*(?=\d)", "HAT-P-", name.strip(), flags=re.I)

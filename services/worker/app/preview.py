@@ -2,6 +2,7 @@
 import base64
 import json
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -16,7 +17,7 @@ from .calibration import calibrate_reference, calibration_inventory, read_image
 from .reference_context import reference_context
 from .frame_checks import image_statistics
 from .color_camera import identification_pixels, bayer_pattern
-from .catalog_targets import resolve_planet_coordinates
+from .catalog_targets import planet_proper_motion, resolve_planet_coordinates
 from .display_limits import auto_display_limits
 from .image_analysis import ImageAnalysis
 from .image_orientation import image_chart_geometry
@@ -149,6 +150,62 @@ def calibrated_selection_preview(dataset: Path, reference: dict | None = None, *
             "frame_review_revision": review["revision"], "calibration": report}
 
 
+# AAVSO lists positions for epoch 2000; NASA's composite table uses Gaia's 2015.5.
+AAVSO_EPOCH, NASA_EPOCH = 2000., 2015.5
+
+
+def _with_motion(chart: dict, planet_name, epoch: float) -> dict:
+    """Record the host's proper motion beside a catalog position; absent when NASA cannot be asked."""
+    if planet_name:
+        try:
+            motion = planet_proper_motion(planet_name)
+            chart["proper_motion"] = {**motion, "epoch": epoch} if motion else None
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+    return chart
+
+
+def position_at(chart: dict, year) -> dict:
+    """The catalog target moved to a Julian year. TRAPPIST-1 drifts 1 arcsecond a year."""
+    if year is None or "proper_motion" not in chart or chart.get("ra") is None or chart.get("dec") is None:
+        return chart
+    motion = chart["proper_motion"]
+    if not motion:
+        return {**chart, "position_epoch": float(year)}
+    sexagesimal = isinstance(chart["ra"], str) and ":" in chart["ra"]
+    start = SkyCoord(chart["ra"], chart["dec"], unit=(u.hourangle if sexagesimal else u.deg, u.deg))
+    elapsed = float(year) - motion["epoch"]
+    dec = start.dec.deg + motion["pmdec"] * elapsed / 3_600_000
+    ra = (start.ra.deg + motion["pmra"] * elapsed / (3_600_000 * max(.0001, np.cos(np.radians(start.dec.deg))))) % 360
+    if not np.isfinite([ra, dec]).all() or abs(dec) > 90:
+        return chart
+    if sexagesimal:
+        moved = SkyCoord(ra, dec, unit=u.deg)
+        ra = moved.ra.to_string(unit=u.hourangle, sep=":", precision=3)
+        dec = moved.dec.to_string(unit=u.deg, sep=":", precision=2, alwayssign=True)
+    return {**chart, "ra": ra, "dec": dec, "position_epoch": float(year)}
+
+
+def observation_year(dataset: Path):
+    """Julian year of the reference frame, or None when its header has no usable date."""
+    try:
+        from astropy.io import fits
+        from astropy.time import Time
+        from .reference_context import reference_context
+        with fits.open(dataset / reference_context(dataset)["reference_file"]) as hdul:
+            for hdu in hdul:
+                if hdu.header.get("DATE-OBS"):
+                    year = float(Time(str(hdu.header["DATE-OBS"])).jyear)
+                    return year if 1900 < year < 2200 else None
+    except Exception:
+        pass
+    return None
+
+
+def _bare(position: dict) -> dict:
+    return {key: position[key] for key in ("ra", "dec", "position_epoch") if key in position}
+
+
 def reference_position(dataset: Path, planet_name: str, *, timeout_seconds: float = 2) -> dict:
     """A bounded pointing hint, independent of comparison catalog availability."""
     try:
@@ -158,12 +215,17 @@ def reference_position(dataset: Path, planet_name: str, *, timeout_seconds: floa
             coordinate = SkyCoord(chart["ra"], chart["dec"], unit=(
                 u.hourangle if isinstance(chart["ra"], str) and ":" in chart["ra"] else u.deg, u.deg))
             if np.isfinite([coordinate.ra.deg, coordinate.dec.deg]).all():
-                return {"ra": float(coordinate.ra.deg), "dec": float(coordinate.dec.deg)}
+                return _bare(position_at({"ra": float(coordinate.ra.deg), "dec": float(coordinate.dec.deg),
+                                          **({"proper_motion": chart["proper_motion"]} if "proper_motion" in chart else {})},
+                                         observation_year(dataset)))
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         pass
     try:
         target = resolve_planet_coordinates(planet_name, timeout_seconds=timeout_seconds)
-        return {"ra": target["ra"], "dec": target["dec"]} if target else {}
+        if not target:
+            return {}
+        return _bare(position_at(_with_motion({"ra": target["ra"], "dec": target["dec"]}, target["planet_name"], NASA_EPOCH),
+                                 observation_year(dataset)))
     except (OSError, ValueError, TypeError, KeyError):
         pass
     return {}
@@ -177,17 +239,19 @@ def reference_chart(dataset: Path, host: str, planet_name: str | None = None) ->
             cached = json.loads(path.read_text())
             if cached.get("host") == host and cached.get("planet_name") == planet_name:
                 chart = cached.get("chart", {})
-                if chart.get("ra") is not None and chart.get("dec") is not None and chart.get("comparison_catalog_state") != "unavailable":
-                    return chart
+                # Ask NASA for the motion again an hour after a failed lookup.
+                if (chart.get("ra") is not None and chart.get("dec") is not None and chart.get("comparison_catalog_state") != "unavailable"
+                        and ("proper_motion" in chart or time.time() - cached.get("motion_checked_at", 0) < 3600)):
+                    return position_at(chart, observation_year(dataset))
         except (OSError, ValueError, AttributeError):
             pass
     chart = aavso_reference_chart(host, planet_name)
     if chart.get("comparison_catalog_state") == "ready":
         try:
-            path.write_text(json.dumps({"host": host, "planet_name": planet_name, "chart": chart}))
+            path.write_text(json.dumps({"host": host, "planet_name": planet_name, "chart": chart, "motion_checked_at": time.time()}))
         except OSError:
             pass
-    return chart
+    return position_at(chart, observation_year(dataset))
 
 
 def aavso_reference_chart(host: str, planet_name: str | None = None) -> dict:
@@ -205,7 +269,7 @@ def aavso_reference_chart(host: str, planet_name: str | None = None) -> dict:
         chart = request_chart()
         if isinstance(chart, dict) and chart.get("ra") is not None and chart.get("dec") is not None:
             chart["comparison_catalog_state"] = "ready"
-            return chart
+            return _with_motion(chart, planet_name, AAVSO_EPOCH)
     except (OSError, ValueError, TypeError, KeyError):
         pass
     if not planet_name:
@@ -221,7 +285,7 @@ def aavso_reference_chart(host: str, planet_name: str | None = None) -> dict:
                 chart = request_chart()
                 if isinstance(chart, dict) and chart.get("ra") is not None and chart.get("dec") is not None:
                     chart["comparison_catalog_state"] = "ready"
-                    return chart
+                    return _with_motion(chart, coordinates["planet_name"], AAVSO_EPOCH)
             except (OSError, ValueError, TypeError, KeyError):
                 pass
         position = SkyCoord(coordinates["ra"], coordinates["dec"], unit=u.deg)
@@ -234,9 +298,9 @@ def aavso_reference_chart(host: str, planet_name: str | None = None) -> dict:
             chart = request_chart()
             if isinstance(chart, dict) and isinstance(chart.get("photometry"), list):
                 chart.update(ra=params["ra"], dec=params["dec"], target_catalog="NASA Exoplanet Archive", comparison_catalog_state="ready")
-                return chart
+                return _with_motion(chart, coordinates["planet_name"], NASA_EPOCH)
         except (OSError, ValueError, TypeError, KeyError):
             pass
-        return target
+        return _with_motion(target, coordinates["planet_name"], NASA_EPOCH)
     except (OSError, ValueError, TypeError, KeyError):
         return {}

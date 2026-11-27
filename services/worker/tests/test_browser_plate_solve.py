@@ -194,7 +194,7 @@ class BrowserPlateSolveTests(unittest.TestCase):
             projected = engine.adopt_solve(self.root, {**request, "solution": result})
             self.assertEqual(projected["solver"], "local-astrometry.net")
             np.testing.assert_allclose(projected["markers"][0]["pixel"], [39.5, 29.5], atol=1e-6)
-            self.assertEqual(projected["chart_projection_version"], 3)
+            self.assertEqual(projected["chart_projection_version"], 4)
             raw, _ = engine.reference_wcs(self.root, reference, False, fits.Header())
             calibrated, _ = engine.reference_wcs(self.root, reference, True, fits.Header())
             self.assertTrue(raw.has_celestial)
