@@ -41,7 +41,10 @@ export function parseAavsoObservations(html: string, observerCode: string) {
   if (candidates && !observations.length) throw new Error("Could not verify the observer in AAVSO's results.");
   if (!candidates && /<td\b/i.test(table)) throw new Error("AAVSO returned unrecognized observation records.");
   const next = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)].find(match=>/\brel=["']next["']/i.test(match[1]) || /^(next(?:\s*[›»])?|[›»])$/i.test(htmlText(match[2])))?.[1].match(/\bhref=["']([^"']*)["']/i)?.[1];
-  return {observations,next:next ? htmlText(next) : null};
+  // Exosite's own "next" control is a script with no link; its "page 2 of 6" label gives the page to request.
+  const position = html.match(/\bpage\s+(\d{1,4})\s+of\s+(\d{1,4})\b/i);
+  const following = position && Number(position[1]) < Number(position[2]) ? `?page=${Number(position[1]) + 1}` : null;
+  return {observations,next:next ? htmlText(next) : following};
 }
 
 const recentRecords = new Map<string, { at: number; records: AavsoObservation[] }>();
@@ -58,11 +61,12 @@ export async function aavsoObservations(observerCode: string | null, maxAge = 0)
   const inFlight = pending.get(key);
   if (inFlight) return inFlight;
   const read = async () => {
-    const signal = AbortSignal.timeout(20_000), visited = new Set<string>(), records = new Map<string,AavsoObservation>();
+    const visited = new Set<string>(), records = new Map<string,AavsoObservation>();
     let url = aavsoSearchUrl(key);
-    for (let page=0;page<20;page++) {
+    for (let page=0;page<40;page++) {
       if (visited.has(url)) throw new Error("AAVSO pagination could not be checked completely.");
       visited.add(url);
+      const signal = AbortSignal.timeout(20_000);  // each page has its own allowance
       const response = await fetch(url,{cache:"no-store",redirect:"error",signal,headers:{"User-Agent":"Mozilla/5.0","Accept":"text/html","Cache-Control":"no-cache"}});
       if (!response.ok || !/text\/html/i.test(response.headers.get("content-type") ?? "")) throw new Error("AAVSO is unavailable. Try checking again.");
       const reader = response.body?.getReader();

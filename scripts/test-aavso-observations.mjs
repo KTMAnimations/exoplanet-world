@@ -109,3 +109,11 @@ test('the submissions link searches only the observer\'s own AAVSO records', asy
   assert.equal(url.searchParams.get('obscode'), 'KVAA');
   assert.equal(url.searchParams.get('search'), 'true');
 });
+
+test("Exosite's scripted next button is followed through its page count",()=>{
+  const control=(page,pages)=>`<ul class="pagination"><li><a id="previous-page" class="page-link">previous</a></li><li><a>  page ${page} of ${pages} </a></li><li><a id="next-page" class="page-link" style="cursor:pointer">next</a></li></ul>`;
+  assert.equal(parseAavsoObservations(table(row(),control(1,6)),'RVBA').next,'?page=2');
+  assert.equal(parseAavsoObservations(table(row(),control(5,6)),'RVBA').next,'?page=6');
+  assert.equal(parseAavsoObservations(table(row(),control(6,6)),'RVBA').next,null);
+  assert.equal(parseAavsoObservations(table(row(),control(1,1)),'RVBA').next,null);
+});

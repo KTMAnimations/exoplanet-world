@@ -26,7 +26,7 @@ type GalleryRow = {
 // the public archive, rather than unconditionally inserting a client-side card.
 const IMPORTED_RECORD = "18518";
 
-async function submittedJobs(id?: string, limit = 100) {
+async function submittedJobs(id?: string, limit = 2000) {
   if (id && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return [];
   const result = await query<GalleryRow>(
     `SELECT id, updated_at::text AS version, target, telescope, source_name, observed_at, frame_count, artifacts, submission, quality
@@ -66,7 +66,7 @@ async function jobContribution(row: GalleryRow, directCheck = false) {
   if (!saved || !row.version || saved.version !== version || saved.expires <= Date.now()) {
     saved = {version, expires:Date.now() + 5 * 60_000, value:readContribution(row, record)};
     if (row.version) {
-      if (summaries.size >= 128 && !summaries.has(row.id)) summaries.delete(summaries.keys().next().value!);
+      if (summaries.size >= 4096 && !summaries.has(row.id)) summaries.delete(summaries.keys().next().value!);
       summaries.set(row.id, saved);
     }
   }
