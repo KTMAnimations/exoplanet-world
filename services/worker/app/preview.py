@@ -188,9 +188,19 @@ def position_at(chart: dict, year) -> dict:
 
 def observation_year(dataset: Path):
     """Julian year of the reference frame, or None when its header has no usable date."""
+    from astropy.time import Time
+    try:
+        # The frame review records each frame's time, including for Local observations whose pixels stay in the browser.
+        for frame in json.loads((dataset.parent / "observation-review.json").read_text())["frames"]:
+            if frame.get("observed_at"):
+                year = float(Time(str(frame["observed_at"])).jyear)
+                if 1900 < year < 2200:
+                    return year
+                break
+    except Exception:
+        pass
     try:
         from astropy.io import fits
-        from astropy.time import Time
         from .reference_context import reference_context
         with fits.open(dataset / reference_context(dataset)["reference_file"]) as hdul:
             for hdu in hdul:
