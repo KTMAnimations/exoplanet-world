@@ -596,11 +596,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .fits-image--overview canvas { image-rendering: auto; }
 .fits-image--selectable canvas, .fits-viewport--zoomed canvas { touch-action: none; }
 .fits-viewport--zoomed canvas:active { cursor: grabbing; }
-.fits-star-marker { position: absolute; width: 19px; height: 19px; margin: -9.5px 0 0 -9.5px; border: 2px solid #ffd879; border-radius: 50%; box-shadow: 0 0 0 1px #000b; color: #ffd879; pointer-events: none; }
+.fits-star-marker { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 1.5px solid #ffd879; border-radius: 50%; box-shadow: 0 0 0 1px #000b; color: #ffd879; pointer-events: none; }
 .fits-star-marker--target { border-color: #57efb6; color: #57efb6; }
-.fits-star-marker--catalog-target, .fits-star-marker--catalog-comparison { border: 1px dashed #9dc9ff; color: #9dc9ff; width: 25px; height: 25px; margin: -12.5px 0 0 -12.5px; }
+.fits-star-marker--catalog-target, .fits-star-marker--catalog-comparison { border: 1px dashed #9dc9ff; color: #9dc9ff; width: 18px; height: 18px; margin: -9px 0 0 -9px; }
 .fits-star-marker--catalog-target { border-color: #c5f6dd; color: #c5f6dd; }
-.fits-star-marker--suggested-comparison { border: 2px solid #e6a8ff; border-radius: 50%; color: #e6a8ff; width: 29px; height: 29px; margin: -14.5px 0 0 -14.5px; z-index: 2; }
+.fits-star-marker--suggested-comparison { border: 1.5px solid #e6a8ff; border-radius: 50%; color: #e6a8ff; width: 22px; height: 22px; margin: -11px 0 0 -11px; z-index: 2; }
 .reference-aids { margin: 18px 0; }
 .reference-aid-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .reference-aid-buttons .secondary-button { min-height: 34px; font-size: 12px; }
@@ -655,9 +655,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .reference-calibration-details { margin-top: 8px; font-size: 11px; color: var(--muted); }
 .reference-calibration-details summary { cursor: pointer; }
 .reference-calibration-details p { margin: 6px 0; }
-.fits-star-marker > span { position: absolute; left: 19px; top: -5px; white-space: nowrap; font-size: 12px; font-weight: 800; line-height: 18px; text-shadow: 1px 1px 2px #000, -1px -1px 2px #000; }
-.fits-star-marker--label-left > span { left: auto; right: 19px; }
-.fits-star-marker--label-below > span { top: 18px; }
+.fits-star-marker > span { position: absolute; left: calc(100% + 3px); top: 50%; transform: translateY(-50%); white-space: nowrap; font-size: 11px; font-weight: 700; line-height: 14px; text-shadow: 1px 1px 2px #000, -1px -1px 2px #000; }
+.fits-star-marker--label-left > span { left: auto; right: calc(100% + 3px); }
+.fits-star-marker--label-below > span { top: calc(100% + 2px); transform: none; }
 .fits-viewport > p { margin: auto; padding: 25px; color: white; }
 .fits-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 9px; background: #0b0d10; color: #d9e0e6; padding: 20px; }
 .fits-loading svg { width: 16px; height: 16px; }
