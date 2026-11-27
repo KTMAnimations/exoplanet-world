@@ -85,7 +85,8 @@ def query_gaia(center: SkyCoord, radius: float, event: Event) -> list[dict]:
             if rows and not {"ra", "dec", "source_id"}.issubset(rows[0]):
                 raise ValueError("Invalid catalog response")
             return rows
-        except (requests.RequestException, ValueError):
+        # A mirror that answers with an error page instead of CSV raises csv.Error; try the next one.
+        except (requests.RequestException, ValueError, csv.Error):
             continue
     raise ValueError("Gaia catalog lookup is unavailable.")
 

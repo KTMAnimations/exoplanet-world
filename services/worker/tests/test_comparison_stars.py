@@ -275,3 +275,16 @@ class ComparisonStarTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GaiaMirrorTests(unittest.TestCase):
+    def test_a_mirror_reply_that_is_not_csv_falls_through_to_the_next_mirror(self):
+        from astropy.coordinates import SkyCoord
+        import astropy.units as u
+        from app import comparison_stars
+        # One quoted field longer than the csv module's 131072-character limit.
+        replies = ['source_id,ra,dec\n"' + "x" * 200_000, "source_id,ra,dec\n1,10.5,20.5\n"]
+        with patch.object(comparison_stars, "download", side_effect=replies) as download:
+            rows = comparison_stars.query_gaia(SkyCoord(10.5, 20.5, unit=u.deg), .1, Event())
+        self.assertEqual(download.call_count, 2)
+        self.assertEqual(rows, [{"source_id": "1", "ra": "10.5", "dec": "20.5"}])
