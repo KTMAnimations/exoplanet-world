@@ -52,6 +52,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
   const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const { stretch, inverted, zoom } = display;
+  const showMarkers = display.markers !== false;
   const changeDisplay = (changes: Partial<FitsDisplaySettings>) => onDisplayChange({ ...display, ...changes });
   const [cursor, setCursor] = useState<{ preview: ViewerFrame; x: number; y: number; value: number; clientX: number; clientY: number } | null>(null);
   const [error, setError] = useState("");
@@ -128,6 +129,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
   return <div className="fits-viewer" aria-label="FITS image display" aria-busy={loading}>
     <div className="fits-readout"><span>{preview.source_width ?? preview.width} × {preview.source_height ?? preview.height}{preview.resolution === "preview" && <small> Preview</small>}</span><span>X <output>{currentCursor?.x ?? "—"}</output></span><span>Y <output>{currentCursor?.y ?? "—"}</output></span><span>Value <output>{currentCursor ? number(currentCursor.value) : "—"}</output>{preview.unit && <small>{preview.unit}</small>}</span></div>
     <FitsDisplayToolbar display={display} onChange={(changes) => { changeDisplay(changes); setError(""); }} black={black} white={white} disabled={disabled} onManual={() => edit([black, white])}>
+      {(markers.length > 0 || !showMarkers) && <button disabled={disabled} aria-pressed={showMarkers} title="Show or hide the star circles and labels" onClick={() => changeDisplay({ markers: !showMarkers })}>Markers</button>}
       <div className="fits-zoom"><button disabled={disabled || zoom <= 1} aria-label="Zoom out" onClick={() => changeDisplay({ zoom: Math.max(1, zoom / 2) })}><ZoomOut /></button><button disabled={disabled} aria-label="Fit image to window" onClick={() => { changeDisplay({ zoom: 1 }); viewport.current?.scrollTo(0, 0); }}><Maximize />Fit</button><button disabled={disabled || zoom >= 8} aria-label="Zoom in" onClick={() => changeDisplay({ zoom: Math.min(8, zoom * 2) })}><ZoomIn /></button></div>
     </FitsDisplayToolbar>
     <div ref={viewport} className={`fits-viewport${zoom > 1 ? " fits-viewport--zoomed" : ""}`} style={{ aspectRatio: viewportAspectRatio ?? preview.width / preview.height }}
@@ -140,7 +142,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
           event.currentTarget.setPointerCapture(event.pointerId);
         } }}
         onPointerUp={releasePointer} onPointerCancel={() => { drag.current = null; setCursor(null); }} onLostPointerCapture={() => { drag.current = null; }} />
-        {markers.map((marker) => <span key={`${marker.kind}:${marker.pixel.join(",")}`} className={`fits-star-marker fits-star-marker--${marker.kind}${marker.pixel[0] > preview.width * .75 ? " fits-star-marker--label-left" : ""}${marker.pixel[1] > preview.height * .92 ? " fits-star-marker--label-below" : ""}`} style={fitsMarkerPosition(marker.pixel, preview.width, preview.height)} aria-hidden="true"><span>{marker.label}</span></span>)}
+        {showMarkers && markers.map((marker) => <span key={`${marker.kind}:${marker.pixel.join(",")}`} className={`fits-star-marker fits-star-marker--${marker.kind}${marker.pixel[0] > preview.width * .75 ? " fits-star-marker--label-left" : ""}${marker.pixel[1] > preview.height * .92 ? " fits-star-marker--label-below" : ""}`} style={fitsMarkerPosition(marker.pixel, preview.width, preview.height)} aria-hidden="true"><span>{marker.label}</span></span>)}
         {overlay}
       </div>}
       {(loadingNotice || loadError) && <div className={`fits-loading${loading && preserveWhileLoading && !loadError ? " fits-loading--buffering" : ""}`} role={loadError ? "alert" : "status"}>{loadError || <><LoaderCircle className="spin" aria-hidden="true" />Loading frame {frameIndex + 1}</>}</div>}

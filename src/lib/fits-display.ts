@@ -6,6 +6,8 @@ export type FitsDisplaySettings = {
   stretch: DisplayStretch;
   inverted: boolean;
   zoom: number;
+  /** Star circles and labels drawn over the image; shown unless false. */
+  markers?: boolean;
 };
 
 export const DEFAULT_FITS_DISPLAY: FitsDisplaySettings = { mode: "auto", limits: null, stretch: "linear", inverted: false, zoom: 1 };
