@@ -16,6 +16,7 @@ from .selection import SelectOption, choose_option
 AAVSO_SUBMIT_URL = "https://apps.aavso.org/exosite/submit"
 AAVSO_SETTINGS_URL = "https://apps.aavso.org/v2/accounts/settings/"
 AAVSO_EXOSITE_LOGIN_URL = "https://apps.aavso.org/accounts/login/?next=/exosite/submit"
+AAVSO_DELETE_URL = "https://apps.aavso.org/exosite/del/{}"
 ALLOWED_NAVIGATION_HOSTS = {"apps.aavso.org", "auth.aavso.org"}
 ALLOWED_RESOURCE_HOSTS = {
     "aavso.org",
@@ -251,6 +252,33 @@ async def authenticate(
         SubmissionStatus.INTERACTION_REQUIRED,
         "AAVSO did not finish signing in. Try again.",
     )
+
+
+async def delete_record(page: Page, record: int, *, credentials: dict[str, str] | None = None,
+                        renew_login: Callable[[], Awaitable[None]] | None = None,
+                        progress: ProgressReporter | None = None) -> None:
+    """Follow Exosite's own Delete link for one of the signed-in observer's records.
+
+    Exosite's search list gives each of the observer's records `<a href="del/N">Delete</a>`
+    behind a browser confirmation. The caller confirms with the person, checks that
+    record N holds this observation's report, and searches again afterwards.
+    """
+    report_progress(progress, 45, "Opening AAVSO's exoplanet database")
+    await goto_aavso(page, AAVSO_SUBMIT_URL, wait_until="domcontentloaded", timeout=30_000)
+    await require_aavso_navigation(page)
+    if await page.locator('a[href^="/accounts/login/"]').count():
+        report_progress(progress, 50, "Finishing AAVSO sign-in")
+        if renew_login:
+            await renew_login()
+        else:
+            await goto_aavso(page, AAVSO_EXOSITE_LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
+            await require_aavso_navigation(page)
+            await finish_exosite_sign_in(page, credentials)
+        if await page.locator('a[href^="/accounts/login/"]').count():
+            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Reconnect AAVSO before withdrawing.")
+    report_progress(progress, 70, "Deleting the AAVSO record")
+    await goto_aavso(page, AAVSO_DELETE_URL.format(int(record)), wait_until="domcontentloaded", timeout=30_000)
+    await require_aavso_navigation(page)
 
 
 async def find_receipt(page: Page) -> str | None:

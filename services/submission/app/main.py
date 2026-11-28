@@ -11,11 +11,11 @@ import shutil
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from playwright.async_api import Error as PlaywrightError
@@ -306,6 +306,88 @@ async def cancel_submission(job_id: UUID, request: SubmissionCancel, _: Auth):
         finally:
             submission_cancellations.discard(cancellation)
         return status(job_id, None)
+
+
+class WithdrawalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    job_id: UUID
+    owner_id: UUID
+    browser_session: str = Field(pattern=r"^[a-zA-Z0-9_-]{40,100}$")
+    observer_code: str = Field(min_length=1, max_length=16)
+    record: int = Field(ge=1, le=9_999_999_999)
+    report_path: str = Field(min_length=1, max_length=512)
+    attempt_id: UUID | None = None
+
+    @field_validator("report_path")
+    @classmethod
+    def validate_report_path(cls, value: str) -> str:
+        return SubmissionRequest._safe_relative_path(value, {".txt"})
+
+
+class WithdrawalResponse(BaseModel):
+    # withdrawn: the record is gone. missing: it was already gone. Every other status deleted nothing
+    # except unconfirmed, where the delete was requested and AAVSO's search could not be read afterwards.
+    status: Literal["withdrawn", "missing", "mismatch", "busy", "reconnect", "failed", "unconfirmed"]
+    message: str
+
+
+@app.post("/withdrawals", response_model=WithdrawalResponse)
+async def withdraw_submission(request: WithdrawalRequest, _: Auth) -> WithdrawalResponse:
+    """Delete this observation's record from AAVSO for its observer, after the person confirmed it."""
+    from .automation import artifact_path, delete_record, MAX_REPORT_BYTES
+    acquired = requested = False
+    session = None
+    record_url = f"https://apps.aavso.org/exosite/g/{request.record}"
+    try:
+        try:
+            async with asyncio.timeout(20):
+                await submission_lock.acquire()
+        except TimeoutError:
+            return WithdrawalResponse(status="busy", message="Another AAVSO submission is running. Nothing was deleted; try again shortly.")
+        acquired = True
+        async with asyncio.timeout(150):
+            work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work")))
+            report = accepted_report(artifact_path(work_root, str(request.job_id), request.report_path, max_bytes=MAX_REPORT_BYTES), request)
+            async with asyncio.timeout(30):
+                session, _ = await browser_sessions.restore(request.browser_session, request.owner_id)
+            async with session.lock:
+                found = await find_matching_record(session.page, report, request.observer_code)
+                if not found:
+                    return WithdrawalResponse(status="missing", message="AAVSO has no record of this report. Nothing was deleted.")
+                if not await downloaded_match(session.page, str(request.record), report.read_bytes(), None):
+                    return WithdrawalResponse(status="mismatch", message="AAVSO lists this report under a different record. Nothing was deleted; check your AAVSO records.")
+                profile = await browser_sessions.submission_profile(session)
+                if profile["observerCode"] != request.observer_code:
+                    return WithdrawalResponse(status="reconnect", message="This AAVSO session belongs to a different observer code. Nothing was deleted.")
+                from .credentials import load as load_credentials
+                saved_login = load_credentials(session.owner_id)
+                if saved_login and saved_login.get("observer_code") != request.observer_code:
+                    saved_login = None
+                requested = True
+                await delete_record(session.page, request.record, credentials=saved_login,
+                                    renew_login=lambda: browser_sessions.renew_exosite_login(session, saved_login))
+                for wait in (0, 3, 6):
+                    await asyncio.sleep(wait)
+                    # A second upload of the same report under another number is a different record.
+                    if await find_matching_record(session.page, report, request.observer_code) != record_url:
+                        logging.getLogger(__name__).warning("AAVSO record %s withdrawn for job %s", request.record, request.job_id)
+                        return WithdrawalResponse(status="withdrawn", message="Removed from AAVSO. Your reduction and downloads are still saved.")
+                return WithdrawalResponse(status="failed", message="AAVSO still lists this record. Delete it from your AAVSO records.")
+    except SubmissionError as exc:
+        if requested:
+            return WithdrawalResponse(status="unconfirmed", message="AAVSO was asked to delete the record but its search could not be read. Check again shortly.")
+        reconnect = exc.status in {SubmissionStatus.INTERACTION_REQUIRED, SubmissionStatus.INVALID_CREDENTIALS}
+        return WithdrawalResponse(status="reconnect" if reconnect else "failed", message=f"{exc.public_message} Nothing was deleted.")
+    except (TimeoutError, PlaywrightError):
+        return WithdrawalResponse(status="unconfirmed" if requested else "failed",
+            message="AAVSO was asked to delete the record but did not confirm it. Check again shortly." if requested
+                    else "AAVSO did not respond. Nothing was deleted; try again.")
+    finally:
+        if acquired:
+            submission_lock.release()
+        from .session_storage import root
+        shutil.rmtree(root().parent / "submission-reports" / str(request.job_id), ignore_errors=True)
 
 
 @app.post("/submissions", status_code=202)

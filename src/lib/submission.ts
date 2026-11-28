@@ -93,6 +93,26 @@ export async function submitAavso(input: SubmissionServiceInput) {
   return payload as SubmissionServiceResult;
 }
 
+export type WithdrawalResult = { status: "withdrawn" | "missing" | "mismatch" | "busy" | "reconnect" | "failed" | "unconfirmed"; message: string };
+
+/** Asks the submission service to delete one AAVSO record that holds this observation's report. */
+export async function withdrawAavso(input: { jobId: string; ownerId: string; browserSession: string; observerCode: string; record: number; reportPath: string }): Promise<WithdrawalResult> {
+  const response = await fetch(`${submissionUrl()}/withdrawals`, {
+    method: "POST",
+    headers: submissionHeaders(),
+    body: JSON.stringify({ job_id: input.jobId, owner_id: input.ownerId, browser_session: input.browserSession,
+      observer_code: input.observerCode, record: input.record, report_path: input.reportPath }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(175_000),
+  });
+  const payload = await response.json().catch(() => null) as Partial<WithdrawalResult> | null;
+  if (!response.ok || !payload || typeof payload.message !== "string"
+    || !["withdrawn", "missing", "mismatch", "busy", "reconnect", "failed", "unconfirmed"].includes(payload.status ?? "")) {
+    throw new Error(`AAVSO submission service returned ${response.status}.`);
+  }
+  return payload as WithdrawalResult;
+}
+
 export async function aavsoConnectionRequest(path: string, init: RequestInit = {}, timeoutMs = 35_000) {
   const response = await fetch(`${submissionUrl()}/connections${path}`, {
     ...init,
