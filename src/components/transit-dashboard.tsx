@@ -1070,7 +1070,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             : <strong><LoaderCircle className="spin" /> Loading observation</strong>}
         </section></div>
       : <Workbench awaitingExecutionChoice={awaitingLocalChoice} inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} waitingForLock={browser.waitingForLock} onTakeControl={() => routeJobId ? browser.takeControl(routeJobId) : Promise.resolve()} awaitingChoice={awaitingLocalChoice} preparation={routeJobId ? browser.preparation[routeJobId] : undefined} onOpenLocal={() => void chooseExecution("browser")} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onClearSubmission={() => void clearUncertainSubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={openImportedObservation} user={user} job={workbenchJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
-    gallery: <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
+    gallery: <Gallery contributions={contributions} ownCode={user?.observerCode} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
     discover: <PrivateWorkspace key={user?.id ?? "signed-out"} title="Discover" userId={user?.id} onSignIn={openSignIn}><DiscoveryWorkspace userId={user?.id} accountLoading={loading && !user} onSignIn={openSignIn} /></PrivateWorkspace>,
     asteroids: <AsteroidsPage userId={user?.id} accountLoading={loading && !user} onSignIn={openSignIn} />,
     settings: <Settings user={user} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onNameSaved={savedName} />,
@@ -1352,7 +1352,7 @@ function ArtifactList({ job }: { job: JobRecord }) {
   return <div className="artifact-strip">{visible.map((artifact) => <a key={artifact.path} href={resolveArtifact?.(job.id, artifact.path) ?? artifactUrl(job, artifact)} target={artifact.kind === "package" ? undefined : "_blank"} rel="noreferrer"><FileArchive /><span><strong>{artifact.name}</strong><small>{formatBytes(artifact.size)}</small></span><Download /></a>)}</div>;
 }
 
-function Gallery({ contributions: loaded, initial, planets: planetIndex, planet, catalog, loading, error, onRetry }: { contributions: GalleryCard[]; initial?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog; loading: boolean; error: string; onRetry: () => void }) {
+function Gallery({ contributions: loaded, initial, planets: planetIndex, planet, catalog, loading, error, onRetry, ownCode }: { ownCode?: string | null; contributions: GalleryCard[]; initial?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog; loading: boolean; error: string; onRetry: () => void }) {
   // Keep the server's cards on screen until the complete list replaces them. A planet
   // page is sent only its own light curves, so a partial list never replaces them.
   const contributions = initial?.length && (!loaded.length || (planet ? loading || Boolean(error) : loading && loaded.length < initial.length)) ? initial : loaded;
@@ -1398,12 +1398,12 @@ function Gallery({ contributions: loaded, initial, planets: planetIndex, planet,
       : !(planetIndex ? listed : filtered).length && !error ? <section className="records-empty records-empty--message"><strong>{planetIndex ? "No planets match your search" : "No observations match your search"}</strong></section>
       : planetIndex ? <PlanetGrid>{listed.map(group => <PlanetCardLink key={group.key} name={group.name} entry={catalog?.[group.key]}
         lightCurves={group.cards.length} href={`/gallery/planets/${group.slug}`} />)}</PlanetGrid>
-      : <section className="gallery-grid">{filtered.map((contribution) => <ContributionCard key={contribution.id} contribution={contribution}
+      : <section className="gallery-grid">{filtered.map((contribution) => <ContributionCard key={contribution.id} contribution={contribution} own={Boolean(ownCode) && contribution.observerCode === ownCode}
         planetHref={planet || !slugs.has(planetKey(contribution.target)) ? undefined : `/gallery/planets/${slugs.get(planetKey(contribution.target))}`} />)}</section>}
   </div>;
 }
 
-function ContributionCard({ contribution, planetHref }: { contribution: GalleryCard; planetHref?: string }) {
+function ContributionCard({ contribution, planetHref, own = false }: { contribution: GalleryCard; planetHref?: string; own?: boolean }) {
   return <article className="gallery-card">
     <GalleryPlots contribution={contribution} planetHref={planetHref} />
     <div className="gallery-card__body">
@@ -1415,6 +1415,7 @@ function ContributionCard({ contribution, planetHref }: { contribution: GalleryC
         <div><dt>Observer</dt><dd>{observerAttribution(contribution)}</dd></div>
       </dl>
       <div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>
+        {own && <Link href={`/observations/${encodeURIComponent(contribution.id)}`}>Open observation <ArrowRight /></Link>}
         {contribution.hasDownload && <a href={`/api/gallery/${encodeURIComponent(contribution.id)}/download`} aria-label={`Download all files for ${contribution.target} as ZIP`}><Download /> Download ZIP</a>}
       </div>
     </div>

@@ -25,5 +25,8 @@ export function submittedObservations(jobs: JobRecord[], history: AavsoObservati
       observedAt: existing?.observedAt ?? job.observedAt ?? undefined,
       receiptUrl: existing?.receiptUrl ?? job.submission?.receiptUrl, job });
   }
-  return [...rows.values()].sort((a, b) => (b.observedAt ?? "").localeCompare(a.observedAt ?? "") || b.id.localeCompare(a.id, undefined, { numeric: true }));
+  // Newest submission first. AAVSO numbers its records in the order it receives them;
+  // a saved submission with no record number yet is the newest there is.
+  const order = (row: SubmittedObservation) => /^\d+$/.test(row.id) ? Number(row.id) : Infinity;
+  return [...rows.values()].sort((a, b) => order(b) - order(a) || (b.job?.createdAt ?? "").localeCompare(a.job?.createdAt ?? "") || b.id.localeCompare(a.id));
 }

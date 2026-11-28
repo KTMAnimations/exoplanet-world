@@ -31,7 +31,7 @@ export function AccountSubmittedObservations({ jobs }: { jobs: JobRecord[] }) {
   }, []);
   const rows = submittedObservations(jobs, history);
   return <>
-    <p className="field-note">Dates are observation dates.</p>
+    <p className="field-note">Newest submission first. Dates are observation dates.</p>
     <div className="submission-history-actions"><button className="text-button" disabled={loading} onClick={refresh}>{loading ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} {loading ? "Checking AAVSO…" : "Refresh submissions"}</button>{searchUrl && <a className="text-button" href={searchUrl} target="_blank" rel="noreferrer">View all on AAVSO <ArrowUpRight size={15} /></a>}</div>
     {error && <p role="status">Could not refresh AAVSO history. Showing saved submissions.</p>}
     {!rows.length ? <section className="records-empty records-empty--message"><strong>{loading ? "Loading AAVSO submissions…" : error ? "AAVSO history is temporarily unavailable" : "No submissions yet."}</strong></section>

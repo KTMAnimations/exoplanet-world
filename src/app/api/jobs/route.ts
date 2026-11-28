@@ -38,7 +38,7 @@ export async function GET(request?: Request) {
   try {
     const user = await requireUser();
     const result = await query<JobRow>(
-      `SELECT * FROM jobs WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT 100`,
+      `SELECT * FROM jobs WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1000`,
       [user.id],
     );
     // Open the saved workspace without waiting for external submission services.

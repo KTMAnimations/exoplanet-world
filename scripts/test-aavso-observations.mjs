@@ -58,6 +58,8 @@ test('account submissions include external history and link saved reductions by 
   assert.equal(rows.find(row=>row.id==='18917').receiptUrl,history[2].url);
   assert.equal(JSON.stringify({jobs,history}),before,'merging cannot reorder or edit stored reductions');
   assert.deepEqual(submittedObservations([saved],[]).map(row=>row.job.id),['saved'],'saved submissions survive an unavailable AAVSO history');
+  assert.deepEqual(rows.map(row=>row.id),['18917','18916','18915'],'newest submission first, by AAVSO record number');
+  assert.equal(submittedObservations([job('pending',undefined), saved],history)[0].id,'job:pending','a submission with no record number yet leads');
 });
 
 const recordPage=(profile,date='2026-10-11')=>`<script>mpld3.draw_figure("fig", {"texts": [{"text": "Star: K2-113, Planet: K2-113 b, observer: RVBA, date: ${date}, equip profile: ${profile}", "position": [0.5, 1.05]}]});</script>`;
