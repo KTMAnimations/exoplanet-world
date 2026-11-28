@@ -40,6 +40,42 @@ class AuthenticationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error.exception.public_message, "Incorrect AAVSO email or password. Check both and try again.")
         self.assertNotIn("private-password", error.exception.public_message)
 
+    async def test_creating_an_account_fills_aavsos_sign_up_form_and_reports_its_refusals(self):
+        with patch("app.automation.asyncio.sleep", new_callable=AsyncMock):
+            self.page.locator("body").inner_text.return_value = "Sign up. Your password must contain: at least 8 characters. The user already exists."
+            with self.assertRaises(SubmissionError) as error:
+                await authenticate(self.page, "new@example.org", "private-password", create_account=True)
+            self.assertEqual(error.exception.public_message, "An AAVSO account already uses this email. Sign in instead.")
+            self.page.get_by_role.assert_any_call("link", name="Sign up", exact=True)
+            self.page.locator("#email").fill.assert_awaited_with("new@example.org")
+            self.page.locator("#username").fill.assert_not_awaited()
+            self.page.locator("#password").fill.assert_awaited_with("private-password")
+            # The password rules shown on every sign-up page are not a refusal; an alert is.
+            self.page.url = "https://auth.aavso.org/u/signup"
+            self.page.locator("body").inner_text.return_value = "Sign up. Your password must contain: at least 8 characters."
+            with self.assertRaises(SubmissionError) as error:
+                await authenticate(self.page, "new@example.org", "short", create_account=True)
+            self.assertEqual(error.exception.status, SubmissionStatus.INTERACTION_REQUIRED)
+            self.assertIn("did not accept this email or password", error.exception.public_message)
+            self.page.locator("#prompt-alert, [role='alert'], .ulp-error-info.ulp-error").all_inner_texts.return_value = ["Password is too weak"]
+            with self.assertRaises(SubmissionError) as error:
+                await authenticate(self.page, "new@example.org", "short", create_account=True)
+            self.assertEqual(error.exception.status, SubmissionStatus.INVALID_CREDENTIALS)
+            self.assertNotIn("short", error.exception.public_message)
+
+    async def test_a_new_account_that_reaches_account_settings_is_signed_in(self):
+        async def return_to_apps():
+            self.page.url = AAVSO_SETTINGS_URL
+        clicks = []
+        async def click():
+            clicks.append(1)
+            if len(clicks) == 2:   # The Sign up link, then Continue.
+                await return_to_apps()
+        self.button.click.side_effect = click
+        with patch("app.automation.asyncio.sleep", new_callable=AsyncMock):
+            await authenticate(self.page, "new@example.org", "password", create_account=True)
+        self.assertEqual(len(clicks), 2)
+
     async def test_an_authenticated_return_completes_login(self):
         async def return_to_apps():
             self.page.url = AAVSO_SETTINGS_URL

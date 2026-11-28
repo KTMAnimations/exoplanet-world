@@ -71,7 +71,7 @@ export async function POST(request: Request) {
     if (!username.includes("@") || /\s/.test(username) || username.length > 320 || !password || password.length > 1024) return NextResponse.json({ error: "Enter your AAVSO email and password." }, { status: 400 });
     const response = await aavsoConnectionRequest("", {
       method: "POST",
-      body: JSON.stringify({ owner_id: user.id, expected_code: user.observerCode, username, password, job_id: jobId, remember_login: body.rememberLogin === true }),
+      body: JSON.stringify({ owner_id: user.id, expected_code: user.observerCode, username, password, job_id: jobId, remember_login: body.rememberLogin === true, create_account: body.createAccount === true && !user.observerCode }),
     });
     const { session, ...status } = await response.json() as ConnectionStatus & { session: string };
     if (!/^[a-zA-Z0-9_-]{40,100}$/.test(session)) throw new Error("Invalid session handle");

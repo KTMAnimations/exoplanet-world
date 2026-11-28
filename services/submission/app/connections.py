@@ -88,7 +88,7 @@ class AavsoConnections:
 
     async def start(self, owner_id: UUID, username: str, password: SecretStr,
                     expected_code: str | None, job_id: UUID | None, *, remember_login: bool = False,
-                    saved_device: bool = False) -> ConnectionAttempt:
+                    saved_device: bool = False, create_account: bool = False) -> ConnectionAttempt:
         async with self.lock:
             now = time.monotonic()
             recent = self.login_times[owner_id]
@@ -106,7 +106,7 @@ class AavsoConnections:
             recent.append(now)
             attempt = ConnectionAttempt(secrets.token_urlsafe(48), owner_id, remember_login=remember_login)
             self.attempts[attempt.token] = attempt
-            attempt.task = asyncio.create_task(self._connect(attempt, username, password, expected_code, job_id, remember_login, saved_device))
+            attempt.task = asyncio.create_task(self._connect(attempt, username, password, expected_code, job_id, remember_login, saved_device, create_account))
             return attempt
 
     async def claim(self, token: str, owner_id: UUID, user_id: UUID, observer_code: str) -> None:
@@ -158,7 +158,7 @@ class AavsoConnections:
 
     async def _connect(self, attempt: ConnectionAttempt, username: str, password: SecretStr,
                        expected_code: str | None, job_id: UUID | None, remember_login: bool = False,
-                       saved_device: bool = False) -> None:
+                       saved_device: bool = False, create_account: bool = False) -> None:
         try:
             async with asyncio.timeout(1200):
                 # Renewing a remembered login starts from AAVSO's saved cookies,
@@ -170,7 +170,8 @@ class AavsoConnections:
                 self._verification(attempt, session)
                 async with session.lock:
                     await authenticate(session.page, username, password.get_secret_value(),
-                                       lambda percent, message: self._progress(attempt, percent, message))
+                                       lambda percent, message: self._progress(attempt, percent, message),
+                                       **({"create_account": True} if create_account else {}))
                 await self._load_profile(attempt, job_id)
                 if remember_login:
                     credentials.save(attempt.owner_id, username, password.get_secret_value(), session.observer_code)

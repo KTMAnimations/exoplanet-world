@@ -188,6 +188,7 @@ async def authenticate(
     username: str,
     password: str,
     progress: ProgressReporter | None = None,
+    *, create_account: bool = False,
 ) -> None:
     report_progress(progress, 22, "Opening AAVSO sign-in")
     # Exosite exposes its upload form to anonymous visitors too. Authenticate
@@ -214,9 +215,15 @@ async def authenticate(
     username_input = page.locator("#username")
     password_input = page.locator("#password")
     await username_input.wait_for(state="visible", timeout=30_000)
+    if create_account:
+        # AAVSO's sign-up form asks for the same two values the person typed here.
+        await page.get_by_role("link", name="Sign up", exact=True).click()
+        username_input = page.locator("#email")
+        await username_input.wait_for(state="visible", timeout=30_000)
+        await require_aavso_navigation(page)
     await username_input.fill(username)
     await password_input.fill(password)
-    report_progress(progress, 40, "Signing in to AAVSO")
+    report_progress(progress, 40, "Creating your AAVSO account" if create_account else "Signing in to AAVSO")
 
     handled = await verify_if_needed(page)
     if not handled and not has_verification_gate(page) and await visible(page.locator("div[data-captcha-sitekey]")):
@@ -243,6 +250,12 @@ async def authenticate(
         # AAVSO's current Auth0 form also renders an unlabelled inline error,
         # without an alert role or the older ulp-error class combination.
         inline_text = (await page.locator("body").inner_text()).lower()
+        if create_account:
+            # The sign-up page always lists its password rules, so only an alert counts as a password refusal.
+            problem = signup_problem(error_text) or signup_problem(inline_text, alerts=False)
+            if problem:
+                raise problem
+            continue
         if any(fragment in error_text for fragment in ("wrong email", "wrong password", "invalid", "incorrect")) or re.search(r"(?:wrong|invalid|incorrect) (?:email|username|password|credentials)", inline_text):
             raise SubmissionError(
                 SubmissionStatus.INVALID_CREDENTIALS,
@@ -250,8 +263,23 @@ async def authenticate(
             )
     raise SubmissionError(
         SubmissionStatus.INTERACTION_REQUIRED,
-        "AAVSO did not finish signing in. Try again.",
+        ("AAVSO did not accept this email or password. Use a longer password that mixes upper and lower case letters, numbers and symbols."
+         if urlparse(page.url).path.startswith("/u/signup") else
+         "AAVSO needs one more step to finish the new account. Check your email for a message from AAVSO, then sign in here.")
+        if create_account else "AAVSO did not finish signing in. Try again.",
     )
+
+
+def signup_problem(text: str, *, alerts: bool = True) -> SubmissionError | None:
+    """AAVSO's refusal of a new account, from lower-cased alert text or, with `alerts` off, the whole page."""
+    if re.search(r"already (?:exists|registered|in use|taken|signed up)|user (?:already )?exists", text):
+        return SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "An AAVSO account already uses this email. Sign in instead.")
+    if re.search(r"email (?:address )?is (?:not valid|invalid)|(?:not a |in)valid email", text):
+        return SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "AAVSO did not accept this email address.")
+    if alerts and re.search(r"password (?:is )?too (?:weak|common|short)|password (?:must|should) |passwords? (?:that )?contains? ", text):
+        return SubmissionError(SubmissionStatus.INVALID_CREDENTIALS,
+                               "AAVSO did not accept this password. Use a longer one that mixes upper and lower case letters, numbers and symbols.")
+    return None
 
 
 async def delete_record(page: Page, record: int, *, credentials: dict[str, str] | None = None,

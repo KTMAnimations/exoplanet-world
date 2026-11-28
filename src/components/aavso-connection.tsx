@@ -11,6 +11,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvanc
   const endpoint = signIn ? "/api/auth/aavso" : "/api/aavso/connection";
   const [username, setUsername] = useState("");
   const [rememberLogin, setRememberLogin] = useState(true);
+  const [creating, setCreating] = useState(false);
   const [password, setPassword] = useState("");
   const [checking, setChecking] = useState(true);
   const [sending, setSending] = useState(false);
@@ -94,7 +95,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvanc
       }
       const request = fetch(endpoint, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password, jobId, rememberLogin }),
+        body: JSON.stringify({ username, password, jobId, rememberLogin, createAccount: creating }),
         signal: AbortSignal.timeout(20_000),
       });
       setPassword("");
@@ -137,16 +138,18 @@ export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvanc
       <div><LoaderCircle className="spin" /><span>{connection.message ?? "Connecting to AAVSO"}{percent !== null && ` · ${percent}%`}</span></div>
       <span className={`submission-progress__track${percent === null ? " run-meter--indeterminate" : ""}`} role="progressbar" aria-label={connection.message ?? "Connecting to AAVSO"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}><i style={percent === null ? undefined : { width: `${percent}%` }} /></span>
     </div> : connection?.state === "connected" ? <div className="aavso-login__connected"><Check />Connected as {connection.observerCode}</div> : <>
-      <label htmlFor="aavso-username">AAVSO email<input id="aavso-username" name="username" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={320} value={username} onChange={(event) => setUsername(event.target.value)} disabled={busy} /></label>
-      <label htmlFor="aavso-password">Password<input id="aavso-password" name="password" type="password" autoComplete="current-password" required maxLength={1024} value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy} /></label>
+      <label htmlFor="aavso-username">{creating ? "Email" : "AAVSO email"}<input id="aavso-username" name="username" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={320} value={username} onChange={(event) => setUsername(event.target.value)} disabled={busy} /></label>
+      <label htmlFor="aavso-password">Password<input id="aavso-password" name="password" type="password" autoComplete={creating ? "new-password" : "current-password"} required minLength={creating ? 8 : undefined} maxLength={1024} value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy} /></label>
       <label className="aavso-login__remember"><input type="checkbox" checked={rememberLogin} disabled={busy} onChange={(event) => setRememberLogin(event.target.checked)} /> Remember my AAVSO login for submissions</label>
+      {creating && <p className="field-note">Creates a free AAVSO account with this email and password.</p>}
+      <button type="button" className="text-button" disabled={busy} onClick={() => { setCreating(value => !value); setError(""); }}>{creating ? "I have an AAVSO account" : "Create an AAVSO account"}</button>
     </>}
     {error && <p className="field-note field-note--error" role="alert">{error}</p>}
     {connection?.errorCode === "setup_mismatch" ? <a className="aavso-login__help" href="https://apps.aavso.org/v2/accounts/settings/" target="_blank" rel="noreferrer">Open AAVSO account settings</a> : null}
     {connection?.state !== "verification" && <div className="modal-actions">
       {connection?.state === "connecting" ? <button type="button" className="secondary-button" disabled={stopping} onClick={() => void disconnect()}>{stopping ? "Cancelling…" : "Cancel"}</button> : <>
         {connection?.state === "connected" && <button type="button" className="secondary-button" disabled={busy} onClick={() => void disconnect()}>Use another account</button>}
-        <button className="primary-button" type="submit" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <LockKeyhole />}{sending ? "Connecting…" : connection?.state === "connected" ? "Continue" : "Connect AAVSO"}</button>
+        <button className="primary-button" type="submit" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <LockKeyhole />}{sending ? "Connecting…" : connection?.state === "connected" ? "Continue" : creating ? "Create account" : "Connect AAVSO"}</button>
       </>}
     </div>}
   </form>;

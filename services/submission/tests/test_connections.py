@@ -76,6 +76,15 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(key, status)
         self.assertNotIn("private-password", repr(attempt))
 
+    async def test_creating_an_account_is_passed_to_sign_in_only_when_asked(self):
+        with patch("app.connections.authenticate", new_callable=AsyncMock) as login:
+            attempt = await self.connections.start(self.owner, "new@example.org", SecretStr("password"), None, None, create_account=True)
+            await attempt.task
+            self.assertEqual(login.call_args.kwargs, {"create_account": True})
+            attempt = await self.connections.start(self.owner, "new@example.org", SecretStr("password"), None, None)
+            await attempt.task
+            self.assertEqual(login.call_args.kwargs, {})
+
     async def test_portal_and_equipment_progress_reaches_the_connection_status(self):
         async def profile(session, **kwargs):
             progress = kwargs["progress"]

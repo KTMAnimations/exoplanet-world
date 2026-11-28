@@ -22,7 +22,7 @@ export async function POST(request: Request) {
     const password = typeof body?.password === "string" ? body.password : "";
     if (!/^\S+@\S+\.\S+$/.test(username) || username.length > 320 || !password || password.length > 1024) return NextResponse.json({ error: "Enter your AAVSO email and password." }, { status: 400, headers });
     const owner = loginOwner(username);
-    const service = await aavsoConnectionRequest("", { method: "POST", body: JSON.stringify({ owner_id: owner, username, password, remember_login: body.rememberLogin === true }) });
+    const service = await aavsoConnectionRequest("", { method: "POST", body: JSON.stringify({ owner_id: owner, username, password, remember_login: body.rememberLogin === true, create_account: body.createAccount === true }) });
     const { session, ...status } = await service.json();
     if (!/^[a-zA-Z0-9_-]{40,100}$/.test(session)) throw new Error("Invalid session handle");
     const response = NextResponse.json(status, { status: 202, headers });

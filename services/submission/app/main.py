@@ -98,6 +98,7 @@ class ConnectionCreate(BaseModel):
     username: str = Field(min_length=1, max_length=320)
     password: SecretStr = Field(min_length=1, max_length=1024, repr=False)
     remember_login: bool = False
+    create_account: bool = False
     job_id: UUID | None = None
 
 
@@ -125,7 +126,7 @@ async def validation_error(_request, _exc):
 @app.post("/connections", status_code=202)
 async def create_connection(request: ConnectionCreate, _: Auth):
     try:
-        attempt = await connections.start(request.owner_id, request.username.strip(), request.password, request.expected_code, request.job_id, remember_login=request.remember_login)
+        attempt = await connections.start(request.owner_id, request.username.strip(), request.password, request.expected_code, request.job_id, remember_login=request.remember_login, create_account=request.create_account)
         return {"session": attempt.token, **attempt.public_status()}
     except SubmissionError as exc:
         raise connection_error(exc) from exc
