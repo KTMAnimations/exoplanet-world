@@ -18,6 +18,7 @@ VERSION = 2
 # ten seconds apart, so indexing stays a light load on a small public archive.
 DAILY_REQUESTS = 1000
 RECHECK = 7 * 86400
+OVERSIZED_RETRY = 30 * 86400   # A night with more frames than one request lists.
 FIELDS = ("id", "provider", "target", "night", "telescope", "site", "camera", "filter", "exposure", "dataset_scope",
           "frames", "darks", "calibrated", "start", "end", "import_error", "query")
 
@@ -207,8 +208,16 @@ class RecentTargets:
                         self.state["queries"].setdefault(search_key(search), {"query": search, "checked": 0, "runs": []})
                     host = self.state["hosts"][key]
                     if truncated and (end - start).days == 1:
-                        raise ValueError("A Liverpool night exceeds the complete-list limit.")
-                    host["windows"].remove(window)
+                        # One night cannot be split further, so the host stays unfinished. Its listed
+                        # frames are saved above. Too many frames is a property of the night, not a
+                        # failed refresh: ask again in a month instead of every hour.
+                        logging.getLogger(__name__).warning("Liverpool night exceeds the complete-list limit: %s %s %s",
+                                                            key, window["instrument"], window["start"])
+                        window["retry_after"] = now + OVERSIZED_RETRY
+                        window["error"] = "Too many frames to list this night."
+                        truncated = None
+                    else:
+                        host["windows"].remove(window)
                     if truncated:
                         if frames:
                             # Isolate a populated night immediately instead of

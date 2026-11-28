@@ -264,13 +264,22 @@ class LiverpoolIndexTests(unittest.TestCase):
 
     def test_single_night_over_limit_remains_unfinished_and_retries_later(self):
         self.window("2019-01-25", "2019-01-26")
-        self.client.scan.return_value = ([], True)
-        with self.assertLogs("app.liverpool_recent", level="ERROR"):
+        self.client.scan.return_value = (self.frames, True)
+        with self.assertLogs("app.liverpool_recent", level="WARNING") as logs:
             self.index.step(self.now)
+        self.assertEqual([record.levelname for record in logs.records], ["WARNING"], "Too many frames is not a failed refresh")
         self.assertEqual(self.client.scan.call_args.kwargs["limit"], 10000)
-        self.assertEqual(len(self.index.state["hosts"]["wasp12"]["windows"]), 1)
+        window, = self.index.state["hosts"]["wasp12"]["windows"]
+        self.assertEqual(window["retry_after"], self.now + 30 * 86400)
+        self.assertIsNone(self.index.state["error"])
+        self.assertTrue(self.index.state["queries"], "The night's listed frames are saved")
         self.assertEqual(self.index.listing(background=False)["searched_hosts"], 0)
-        self.assertFalse(self.index.step(self.now + 1))
+        # The night is asked for again in a month, not every hour.
+        self.client.scan.reset_mock()
+        self.client.listing.return_value = {"runs": [], "truncated": False}
+        while self.index.step(self.now + 2 * 86400):
+            pass
+        self.client.scan.assert_not_called()
 
     def test_background_continues_after_24_requests_without_browser_polling(self):
         self.index.step = Mock(return_value=True)
