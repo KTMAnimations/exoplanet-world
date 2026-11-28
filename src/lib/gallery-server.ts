@@ -63,7 +63,13 @@ async function jobContribution(row: GalleryRow, directCheck = false) {
   if (!record) return null;
   const version = [row.version, record, row.submission?.submittedAt].join("/");
   let saved = summaries.get(row.id);
-  if (!saved || !row.version || saved.version !== version || saved.expires <= Date.now()) {
+  if (saved && row.version && saved.version === version && saved.expires <= Date.now()) {
+    // Same observation, older read: show it now and read the files again behind this visit.
+    const stale = saved, fresh = {version, expires:Date.now() + 5 * 60_000, value:readContribution(row, record)};
+    saved.expires = fresh.expires;
+    void fresh.value.then(value => { if (summaries.get(row.id) === stale) { if (value) summaries.set(row.id, fresh); else summaries.delete(row.id); } },
+      () => { if (summaries.get(row.id) === stale) summaries.delete(row.id); });
+  } else if (!saved || !row.version || saved.version !== version) {
     saved = {version, expires:Date.now() + 5 * 60_000, value:readContribution(row, record)};
     if (row.version) {
       if (summaries.size >= 4096 && !summaries.has(row.id)) summaries.delete(summaries.keys().next().value!);

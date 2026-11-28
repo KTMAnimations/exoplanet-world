@@ -3,7 +3,11 @@ import { aavsoObservations, type AavsoObservation } from "./aavso-observations";
 import { recordExists } from "./aavso-archive";
 
 // Share a complete observer search across all submitted jobs in one account.
-const searches = new Map<string, { expires: number; records: Promise<AavsoObservation[] | null> }>();
+const searches = new Map<string, { expires: number; done: boolean; records: Promise<AavsoObservation[] | null> }>();
+// The last complete list per observer, shown while a newer one is fetched. AAVSO takes
+// about a second per 100 records, which a gallery visit must not wait for every time.
+const lastComplete = new Map<string, { at: number; records: AavsoObservation[] }>();
+const STALE_OK = 5 * 60_000;
 
 export async function aavsoSubmissionPresent(observerCode: string, recordId: string): Promise<boolean | null> {
   const key = observerCode.toUpperCase();
@@ -11,10 +15,19 @@ export async function aavsoSubmissionPresent(observerCode: string, recordId: str
   let search = searches.get(key);
   if (!search || search.expires <= Date.now()) {
     for (const [code, entry] of searches) if (entry.expires <= Date.now()) searches.delete(code);
-    search = { expires: Date.now() + 30_000, records: aavsoObservations(key).catch(() => null) };
+    const records = aavsoObservations(key).then(found => {
+      if (lastComplete.size >= 512 && !lastComplete.has(key)) lastComplete.delete(lastComplete.keys().next().value!);
+      lastComplete.set(key, { at: Date.now(), records: found });
+      return found;
+    }).catch(() => null);
+    const started = search = { expires: Date.now() + 30_000, done: false, records };
+    void records.then(() => { started.done = true; });
     searches.set(key, search);
   }
-  const records = await search.records;
+  const previous = lastComplete.get(key);
+  // A record missing from the earlier list waits for the new one: it may have just been submitted.
+  const records = !search.done && previous && Date.now() - previous.at < STALE_OK && previous.records.some(record => record.id === recordId)
+    ? previous.records : await search.records;
   // Outages, malformed pages and incomplete pagination never imply deletion.
   if (records === null) return null;
   if (records.some(record => record.id === recordId)) return true;
