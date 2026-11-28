@@ -20,8 +20,9 @@ export async function aavsoSubmissionPresent(observerCode: string, recordId: str
       lastComplete.set(key, { at: Date.now(), records: found });
       return found;
     }).catch(() => null);
-    const started = search = { expires: Date.now() + 30_000, done: false, records };
+    const started: NonNullable<typeof search> = { expires: Date.now() + 30_000, done: false, records };
     void records.then(() => { started.done = true; });
+    search = started;
     searches.set(key, search);
   }
   const previous = lastComplete.get(key);
