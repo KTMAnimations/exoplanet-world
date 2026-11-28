@@ -301,5 +301,19 @@ class FinderChartEndpointTests(unittest.TestCase):
             self.assertEqual(response.json()["detail"], str(error))
 
 
+class UndrawableFieldTests(unittest.TestCase):
+    def test_a_header_field_wider_than_the_chart_service_draws_keeps_only_its_orientation(self):
+        # A Liverpool RISE frame of GJ 436 (2010-06-19) carried a pipeline WCS of 19.6 arcsec/pixel.
+        wide = WCS(naxis=2)
+        wide.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+        wide.wcs.crval, wide.wcs.crpix = (158.76, -18.48), [257., 257.]
+        wide.wcs.cd = [[.00209, -.00505], [.0051, .00209]]
+        geometry = image_chart_geometry(wide, 513, 513)
+        self.assertIsNone(geometry["chart_field"])
+        self.assertTrue(geometry["chart_orientation"])
+        wide.wcs.cd = np.array(wide.wcs.cd) / 18
+        self.assertTrue(image_chart_geometry(wide, 513, 513)["chart_field"].startswith("158.76"))
+
+
 if __name__ == "__main__":
     unittest.main()

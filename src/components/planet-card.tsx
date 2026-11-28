@@ -83,7 +83,6 @@ function Artwork({ name, entry, look, id, hero }: { name: string; entry?: Planet
     {image && shown
       ? <img src={shown.url} width={shown.width} height={shown.height} alt={planetImageAlt(name, image, entry?.type)} loading={hero ? "eager" : "lazy"} decoding="async" referrerPolicy="no-referrer" />
       : <PlanetIllustration id={id} look={look} />}
-    {image && <p className={styles.credit}>{image.generic && `${entry?.type ?? "Planet"} rendering. `}Credit: {image.credit}</p>}
   </div>;
 }
 

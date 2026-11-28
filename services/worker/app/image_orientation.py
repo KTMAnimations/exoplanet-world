@@ -63,9 +63,15 @@ def image_chart_geometry(header_or_wcs, width, height):
         if abs(np.linalg.det(matrix)) < 0.01:
             return unavailable
         orientation = ",".join(f"{value + 0.:.3f}" for value in matrix.flat)
-        field = f"{sky[0].ra.deg:.6f},{sky[0].dec.deg:.6f},{span[0]:.4f},{span[1]:.4f}"
-        if not nominal:
-            field += _sip_projection(wcs, width, height)
+        # The chart service draws fields of 0.1 to 60 arcminutes. A wider one, such as a
+        # header WCS left by a failed pipeline fit, keeps its orientation and gets the
+        # target-centred chart instead of no chart.
+        if not (np.isfinite(span).all() and (.1 <= span).all() and (span <= 60).all() and .1 <= span[0] / span[1] <= 10):
+            field = None
+        else:
+            field = f"{sky[0].ra.deg:.6f},{sky[0].dec.deg:.6f},{span[0]:.4f},{span[1]:.4f}"
+            if not nominal:
+                field += _sip_projection(wcs, width, height)
         return {"chart_orientation": orientation, "chart_field": field, "chart_nominal": nominal}
     except (ValueError, TypeError, AttributeError, ArithmeticError, RuntimeError):
         # Missing or unusable astrometry must never block displaying the pixels.
