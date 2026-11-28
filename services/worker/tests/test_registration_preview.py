@@ -29,7 +29,7 @@ class RegistrationPreviewTests(unittest.TestCase):
         self.assertEqual(len(result["points"]), 28)
         hours, flux, error = np.array(result["points"]).T
         self.assertTrue(np.all(np.diff(hours) > 0)); self.assertTrue(np.all(error == 0))
-        self.assertAlmostEqual(np.median(flux), 1); self.assertAlmostEqual(flux.min(), .97)
+        self.assertAlmostEqual(np.median(flux), .5); self.assertAlmostEqual(flux.min(), .485)
         json.dumps(result, allow_nan=False)
         self.assertIsNone(preview(sums(40, target, np.zeros(40)), times, 30, 40), "No usable comparison sums yet")
 

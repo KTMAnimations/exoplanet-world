@@ -32,7 +32,7 @@ export function ReductionRun({ job, execution }: { job: JobRecord; execution?: "
         <i style={progress === null ? undefined : { width: `${progress}%` }} />
       </div>
     </div>
-    {job.state === "running" && !job.sourceName.toLowerCase().endsWith(".txt") && <QuickLookCurve key={job.id} jobId={job.id} />}
+    {job.state === "running" && !job.sourceName.toLowerCase().endsWith(".txt") && <QuickLookCurve key={job.id} jobId={job.id} target={job.target} />}
     <div className="run-log" aria-label="Live EXOTIC output"><div className="run-log__head"><span>EXOTIC 4.3.1</span><span>Overall estimate · {job.progress}%</span></div><pre ref={logRef}>{job.logTail || "Waiting for EXOTIC output…"}</pre></div>
     {runtime !== "browser" && <small className="single-task__note">You can leave this page while the reduction runs.</small>}
   </section>;

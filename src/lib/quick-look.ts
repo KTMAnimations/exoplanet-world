@@ -37,17 +37,23 @@ export function quickLookPlot(data: QuickLook) {
     const sorted = [...allFlux].sort((a, b) => a - b);
     lo = sorted[Math.floor(sorted.length * .02)]; hi = sorted[Math.ceil(sorted.length * .98) - 1];
   }
-  const pad = Math.max((hi - lo) * 0.12, 0.001);
+  const live = data.source === REGISTRATION;
+  const pad = Math.max((hi - lo) * 0.12, live ? Math.abs(hi) * 1e-4 : 0.001);
   const xMin = data.points[0][0], xMax = data.points.at(-1)![0];
   const yMin = lo - pad, yMax = hi + pad;
   const x = (value: number) => 96 + (value - xMin) / (xMax - xMin) * 644;
   const y = (value: number) => 20 + (yMax - value) / (yMax - yMin) * 245;
   const coord = (value: number) => value.toFixed(2);
+  const radius = live ? 4 : 1.6, day = Math.floor(data.startBjd);
+  // Enough digits to tell neighbouring ticks apart whatever the size of the raw ratio.
+  const decimals = live ? Math.min(8, Math.max(3, Math.ceil(-Math.log10((yMax - yMin) / 4)) + 1)) : 3;
   return {
-    points: data.points.map(p => `M${coord(x(p[0]) - 1.6)},${coord(y(p[1]))}a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0`).join(""),
+    points: data.points.map(p => `M${coord(x(p[0]) - radius)},${coord(y(p[1]))}a${radius},${radius} 0 1,0 ${2 * radius},0a${radius},${radius} 0 1,0 ${-2 * radius},0`).join(""),
     errors: data.points.map(p => `M${coord(x(p[0]))},${coord(y(Math.min(yMax, p[1] + p[2])))}V${coord(y(Math.max(yMin, p[1] - p[2])))}`).join(""),
     model: data.model.map((p, i) => `${i ? "L" : "M"}${coord(x(p[0]))},${coord(y(p[1]))}`).join(""),
-    xTicks: Array.from({ length: 5 }, (_, i) => ({ position: 96 + i * 644 / 4, label: (xMin + (xMax - xMin) * i / 4).toFixed(1) })),
-    yTicks: Array.from({ length: 5 }, (_, i) => ({ position: 265 - i * 245 / 4, label: (yMin + (yMax - yMin) * i / 4).toFixed(3) })),
+    // While frames register the axes follow EXOTIC's real-time plot: Julian Date with the whole days set aside.
+    xTicks: Array.from({ length: 5 }, (_, i) => ({ position: 96 + i * 644 / 4, label: live ? (data.startBjd - day + (xMin + (xMax - xMin) * i / 4) / 24).toFixed(3) : (xMin + (xMax - xMin) * i / 4).toFixed(1) })),
+    yTicks: Array.from({ length: 5 }, (_, i) => ({ position: 265 - i * 245 / 4, label: (yMin + (yMax - yMin) * i / 4).toFixed(decimals) })),
+    offset: live ? `+${day}` : null,
   };
 }

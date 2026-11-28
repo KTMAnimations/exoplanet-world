@@ -7,4 +7,8 @@
 .errors { fill: none; stroke: #afb8b3; stroke-width: 1; opacity: .5; }
 .points { fill: #4c5d55; opacity: .65; }
 .model { fill: none; stroke: #318355; stroke-width: 2.5; }
+.live .grid { stroke: #b0b0b0; stroke-dasharray: none; }
+.live .points { fill: #0000ff; opacity: 1; }
+.live .title { fill: #111; font-size: 17px; }
+.frame { fill: none; stroke: #111; }
 @media (max-width: 600px) { .plot text { font-size: 20px; } }

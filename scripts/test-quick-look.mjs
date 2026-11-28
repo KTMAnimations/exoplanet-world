@@ -97,7 +97,7 @@ test("a run still registering frames shows its growing light curve until EXOTIC'
 test("the registration plot follows new frames and keeps a few wild frames from flattening the rest", () => {
   const steady = Array.from({ length: 60 }, (_, i) => [i / 10, 1 + (i % 5) * .001, 0]);
   const short = quickLookPlot({ ...registering, points: steady.slice(0, 30) }), long = quickLookPlot({ ...registering, points: steady });
-  assert.equal(short.xTicks.at(-1).label, "2.9"); assert.equal(long.xTicks.at(-1).label, "5.9");
+  assert.equal(short.xTicks.at(-1).label, "0.621"); assert.equal(long.xTicks.at(-1).label, "0.746"); assert.equal(long.offset, "+2460000");
   const wild = steady.map((point, i) => i === 40 ? [point[0], 9, 0] : point);
   const framed = quickLookPlot({ ...registering, points: wild });
   assert.ok(Number(framed.yTicks.at(-1).label) < 1.1, "The outlier leaves the plot instead of setting its scale");

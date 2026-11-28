@@ -61,7 +61,8 @@ def preview(aper_data, jd_times, done, total):
         times, flux = times[usable][order], target[usable][order]
     if times[-1] <= times[0]:
         return None
-    flux = flux / np.median(flux)
+    if comparison is None:
+        flux = flux / np.median(flux)   # Raw counts mean nothing on their own; the ratio is plotted as measured.
     points = np.column_stack(((times - times[0]) * 24, flux, np.zeros(len(flux))))
     return {"version": 1, "source": SOURCE, "startBjd": float(times[0]), "points": points.tolist(), "model": [],
             "frames": int(done), "total": int(total), "comparison": comparison}
