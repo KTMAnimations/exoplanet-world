@@ -28,7 +28,8 @@ SEARCH = SOURCE + "/cgi-bin/lt_search"
 PUBLIC_HOSTS = {"telescope.ljmu.ac.uk", "telescope.livjm.ac.uk"}
 MANIFEST = "liverpool-source.json"
 NAME = re.compile(r"[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?")
-MAX_FRAMES = 10_000
+# RISE takes one-second exposures: its longest public nights hold about 18,000 frames (an 8 MB results page, 45 s to list).
+MAX_FRAMES = 20_000
 MAX_FILE = 96 * 1024**2
 LOCK = Lock()
 
@@ -260,7 +261,7 @@ class Archive:
                    "co1type": "equ", "co2type": "equ",
                    **{key: "on" for key in ("x_targname", "x_instrum", "x_date", "x_exptime", "x_imfilter", "x_public", "x_redlevel")}}
         try:
-            with requests.post(SEARCH, data=payload, stream=True, timeout=(10, 60), allow_redirects=False) as response:
+            with requests.post(SEARCH, data=payload, stream=True, timeout=(10, 120), allow_redirects=False) as response:
                 html = read_response(response, 16 * 1024**2).decode("utf-8")
         except (requests.RequestException, UnicodeError) as error:
             raise ArchiveUnavailable("Liverpool search is unavailable. Try again later.") from error

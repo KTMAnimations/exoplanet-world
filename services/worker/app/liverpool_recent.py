@@ -9,7 +9,7 @@ import re
 from threading import Event, Lock, Thread
 import time
 
-from .liverpool import ArchiveUnavailable, SEARCH, archive, query
+from .liverpool import ArchiveUnavailable, MAX_FRAMES, SEARCH, archive, query
 from .liverpool_metadata import exposure_error, listing_filter_error
 from .lco_host_catalog import archive_host, archive_target, catalog, source_names
 
@@ -194,7 +194,7 @@ class RecentTargets:
                                        screened=all(run.get("import_error") or "header_error" in run for run in runs))
             else:
                 start, end = date.fromisoformat(window["start"]), date.fromisoformat(window["end"])
-                limit = 10000 if (end - start).days == 1 else 1000
+                limit = MAX_FRAMES if (end - start).days == 1 else 1000
                 frames, truncated = self.client.scan(window["instrument"], window["start"], window["end"],
                     targets=self.state["hosts"][key]["names"], limit=limit)
                 with self.lock:

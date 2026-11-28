@@ -268,7 +268,7 @@ class LiverpoolIndexTests(unittest.TestCase):
         with self.assertLogs("app.liverpool_recent", level="WARNING") as logs:
             self.index.step(self.now)
         self.assertEqual([record.levelname for record in logs.records], ["WARNING"], "Too many frames is not a failed refresh")
-        self.assertEqual(self.client.scan.call_args.kwargs["limit"], 10000)
+        self.assertEqual(self.client.scan.call_args.kwargs["limit"], 20000)
         window, = self.index.state["hosts"]["wasp12"]["windows"]
         self.assertEqual(window["retry_after"], self.now + 30 * 86400)
         self.assertIsNone(self.index.state["error"])
