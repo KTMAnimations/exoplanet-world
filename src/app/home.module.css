@@ -63,6 +63,11 @@
 .share p { margin: 0; font-size: clamp(18px, calc((100vw - 96px) * .0232), 30px); font-weight: 750; line-height: 1.25; letter-spacing: -.03em; }
 .share strong { color: var(--home-green); font-weight: 800; }
 .share u { text-underline-offset: 5px; text-decoration-thickness: 2px; }
+.shareFigure { position: relative; cursor: help; outline-offset: 4px; }
+.shareDetail { position: absolute; left: 0; top: calc(100% + 8px); z-index: 5; display: none; width: max-content; max-width: min(360px, calc(100vw - 40px)); padding: 12px 14px; border: 1px solid #d9e0dc; border-radius: 8px; background: #fff; box-shadow: 0 8px 24px #0b1a1326; color: #1c2a23; font-size: 14px; font-weight: 500; line-height: 1.5; letter-spacing: 0; }
+.shareDetail span { display: block; }
+.shareDetail b { font-weight: 750; }
+.shareFigure:hover .shareDetail, .shareFigure:focus .shareDetail { display: block; }
 @media (max-width: 760px) {
   .share { width: calc(100% - 40px); padding-top: 36px; }
   .share p { font-size: 24px; }

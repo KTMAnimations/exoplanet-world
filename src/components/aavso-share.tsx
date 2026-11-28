@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import styles from "@/app/home.module.css";
 
-type Share = { percent: number; ours: number; records: number };
+type Share = { percent: number; ours: number; records: number; since?: string };
 
 /** Exoplanet World's part of AAVSO's exoplanet records since launch. Hidden until the count loads. */
 export function AavsoShare() {
@@ -17,7 +17,14 @@ export function AavsoShare() {
     return () => abort.abort();
   }, []);
   if (!share) return null;
+  const date = share.since ? new Date(`${share.since}T00:00:00Z`) : null;
+  const since = date && Number.isFinite(date.getTime()) ? date.toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : null;
   return <section className={styles.share} aria-label="Exoplanet World submissions">
-    <p>Since Exoplanet World was founded, we’ve contributed <strong>{share.percent}% of <u>all</u> light curve submissions</strong>.</p>
+    <p>Since Exoplanet World was founded, we’ve contributed <strong className={styles.shareFigure} tabIndex={0} aria-describedby="aavso-share-detail">{share.percent}% of <u>all</u> light curve submissions
+      <span id="aavso-share-detail" role="tooltip" className={styles.shareDetail}>
+        <span><b>{share.ours.toLocaleString("en-US")}</b> from Exoplanet World</span>
+        <span><b>{share.records.toLocaleString("en-US")}</b> received by AAVSO’s Exoplanet Database</span>
+        {since && <span>Since {since}</span>}
+      </span></strong>.</p>
   </section>;
 }
