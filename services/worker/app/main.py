@@ -56,8 +56,6 @@ from .rubin.manager import RubinManager
 from .rubin.api import router as rubin_router
 from .asteroids.manager import AsteroidManager
 from .asteroids.api import router as asteroid_router
-from .moons.manager import Manager as MoonsManager
-from .moons.api import router as moons_router
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -101,7 +99,6 @@ async def lifespan(_app):
         startup = asyncio.create_task(start_discovery())
         await asyncio.to_thread(rubin.start)
         await asyncio.to_thread(asteroids.start)
-        await asyncio.to_thread(moons.start)
     else:
         discovery_ready.set()
     task = asyncio.create_task(maintain())
@@ -118,7 +115,6 @@ async def lifespan(_app):
         discovery_ready.clear()
         await asyncio.to_thread(rubin.stop)
         await asyncio.to_thread(asteroids.stop)
-        await asyncio.to_thread(moons.stop)
         await asyncio.to_thread(discovery.stop)
         task.cancel()
         with suppress(asyncio.CancelledError):
@@ -251,8 +247,6 @@ rubin = RubinManager(lambda: bool(executions.count(executor=executor)))
 app.include_router(rubin_router(rubin, authorize))
 asteroids = AsteroidManager(lambda: bool(executions.count(executor=executor)))
 app.include_router(asteroid_router(asteroids, authorize))
-moons = MoonsManager()
-app.include_router(moons_router(moons, authorize))
 
 
 @app.get("/storage/expired-inputs")

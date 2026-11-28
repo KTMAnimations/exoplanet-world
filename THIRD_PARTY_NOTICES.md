@@ -1,24 +1,5 @@
 # Third-party notices
 
-## Pandora exomoon model
-
-`services/worker/app/moons/vendor/pandoramoon` contains Pandora 1.3 by Michael
-Hippke and contributors, under GPL-3.0. Its complete licence and per-file source
-hashes are included beside the code. `scripts/vendor-moons-pandora.py` reproduces
-the pinned distribution and the local adaptations. Documented corrections use
-floor for negative transit epochs and a converged Kepler solve for eccentric
-moon coordinates; the original occultation bodies are retained.
-`app.moons.acceleration` dispatches their decorators to
-native Numba (without fast-math) or the same Python/NumPy bodies in WebAssembly.
-The Pandora dependency and adaptations retain their GPL terms; the repository's
-MIT notice does not replace the dependency's licence.
-
-Source: https://github.com/hippke/Pandora
-
-Scientific reference: Hippke & Heller (2022), *Pandora: A fast open-source
-exomoon transit detection algorithm*, A&A 662, A37,
-https://doi.org/10.1051/0004-6361/202243129.
-
 ## Astropy BLS
 
 `services/worker/app/discovery/bls.py` embeds a modified Astropy 6.1.7 BLS kernel

@@ -65,20 +65,18 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
     cloud = CloudConnection(root / "private", server, port)
     from .discovery import DiscoveryPool
     discovery_client = DiscoveryPool(cloud, root, lambda: bool(worker.executions.count()), workers=discovery_plan['workers'])
-    from .moons import MoonsPool
     from .asteroids import AsteroidPool
-    reserved = {'moons': 0, 'asteroids': 0}
+    reserved = {'asteroids': 0}
 
     def reserve(kind, count):
         reserved[kind] = count
         for client in discovery_client.clients[:sum(reserved.values())]:
-            # Stop the numerical process before admitting Moons or asteroid
+            # Stop the numerical process before admitting asteroid
             # workers; the discovery heartbeat retains its resumable assignment.
             client.suspend(True)
             if not client.saved:
                 client.terminate()
 
-    moons_client = MoonsPool(cloud, root, lambda: bool(worker.executions.count()), lambda count: reserve('moons', count))
     asteroid_client = AsteroidPool(cloud, root, lambda: bool(worker.executions.count()), lambda count: reserve('asteroids', count))
     for client in discovery_client.clients:
         client.busy = lambda slot=client.slot: bool(worker.executions.count()) or slot < sum(reserved.values())
@@ -139,13 +137,11 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
             task = asyncio.create_task(synchronize())
             try:
                 discovery_client.start()
-                moons_client.start()
                 asteroid_client.start()
                 yield
             finally:
                 try:
                     await asyncio.to_thread(asteroid_client.stop)
-                    await asyncio.to_thread(moons_client.stop)
                     await asyncio.to_thread(discovery_client.stop)
                     task.cancel()
                     with suppress(asyncio.CancelledError):
@@ -158,7 +154,6 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.cloud, app.state.worker = cloud, worker
     app.state.discovery = discovery_client
-    app.state.moons = moons_client
     app.state.asteroids = asteroid_client
 
     @app.get('/api/local/asteroids')
@@ -181,23 +176,6 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
     @app.get('/api/local/discovery')
     async def discovery_status():
         return discovery_client.public_state()
-
-    @app.get('/api/local/moons')
-    async def moons_status():
-        return moons_client.public_state()
-
-    @app.post('/api/local/moons')
-    async def moons_control(request: Request):
-        if not cloud.user or cloud.connection.get('revoked'):
-            raise HTTPException(428, 'Connect this computer first.')
-        body = await json_body(request, 4096)
-        if set(body) - {'enabled', 'workers', 'memory_mib', 'automatic'} or 'enabled' not in body:
-            raise HTTPException(422, 'Choose whether to start or pause Moons.')
-        try:
-            moons_client.configure(**body)
-        except (ValueError, TypeError) as error:
-            raise HTTPException(422, str(error)) from None
-        return moons_client.public_state()
 
     @app.exception_handler(HTTPException)
     async def failure(_request, error):
@@ -227,7 +205,7 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
 
     @app.get("/api/local/account")
     async def account():
-        return {**cloud.public_state(), 'discovery': discovery_client.public_state(), 'moons': moons_client.public_state(),
+        return {**cloud.public_state(), 'discovery': discovery_client.public_state(),
                 'asteroids': asteroid_client.public_state()}
 
     @app.post("/api/local/connect")

@@ -18,7 +18,7 @@ await build({
 await cp("services/worker/app", path.join(staging, "worker/app"), { recursive: true,
   filter: source => !source.includes("__pycache__") && !source.endsWith(".pyc") });
 await cp("services/worker/requirements.txt", path.join(staging, "worker/requirements.txt"));
-for (const name of ["__init__.py", "app.py", "cloud.py", "discovery.py", "discovery_resources.py", "moons.py", "moons_worker.py", "asteroids.py", "asteroids_worker.py", "finder_chart.py", "launch.py", "portable_runtime.py", "node-runtime.json"]) {
+for (const name of ["__init__.py", "app.py", "cloud.py", "discovery.py", "discovery_resources.py", "asteroids.py", "asteroids_worker.py", "finder_chart.py", "launch.py", "portable_runtime.py", "node-runtime.json"]) {
   await cp(`services/local_runner/${name}`, path.join(staging, "local_runner", name));
 }
 await cp("src/app/icon.svg", path.join(staging, "local_runner/static/icon.svg"));

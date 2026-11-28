@@ -12,8 +12,6 @@ import { KeepRunningTasks, type KeepRunningActivity } from "@/components/keep-ru
 import { reductionProgress } from "@/lib/reduction-progress";
 import { AstrometryAccountSettings } from "@/components/astrometry-account-settings";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
-import { moonActivityText, moonTimingText, moonWorkText, type MoonProgress } from "@/lib/moons-progress";
-import { useProgressClock } from "@/components/use-progress-clock";
 import type { JobRecord } from "@/lib/jobs";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 import "@/app/globals.css";
@@ -22,9 +20,6 @@ import "./workspace.css";
 type LocalJob = JobRecord & { synced: boolean; syncError: string; websiteUrl: string };
 type Account = { server: string; user: { id: string; observerCode: string } | null; code: string | null;
   verificationUrl: string | null; revoked: boolean; error: string;
-  moons?: { enabled: boolean; automatic: boolean; workers: number; max_workers: number; memory_mib: number; max_memory_mib: number;
-    running_count: number; message: string; error: string; submitted: number;
-    cache: { stored_bytes: number; limit_bytes: number }; tasks: (MoonProgress & { id: string; target: string; name: string; progress: number | null; message: string })[]; recent: { id: string; target: string; name: string; stage: string }[] };
   asteroids?: { enabled: boolean; workers: number; max_workers: number; running_count: number; error: string; mean_seconds: number | null;
     totals: { fields: number; failed: number; unmatched: number; catalog_match: number };
     slots: { index: number; state: string; message: string; field: { date: string; ra: number; dec: number } | null }[];
@@ -40,7 +35,6 @@ async function post(path: string, body?: unknown) {
 
 function Workspace() {
   const [account, setAccount] = useState<Account | null>(null);
-  const progressNow = useProgressClock(!!account?.moons?.enabled);
   const [jobs, setJobs] = useState<LocalJob[]>([]);
   const [selected, setSelected] = useState<string | null>(requestedJob);
   const [source, setSource] = useState<"upload" | "archive">("upload");
@@ -96,8 +90,6 @@ function Workspace() {
       id: `observation:${item.id}`, title: item.target || item.sourceName, message: item.message, percent: reductionProgress(item.message)?.percent ?? null,
     })),
     ...(uploadProgress !== null ? [{ id: "upload", title: "Opening observation", message: "Reading file", percent: uploadProgress }] : []),
-    ...(account?.moons?.tasks ?? []).map(task => ({ id: `moon:${task.id}`, title: `Exomoons · ${task.name}`, message: moonActivityText(task, progressNow), percent: task.progress, showPercent: false })),
-    ...(account?.moons?.enabled && !account.moons.tasks.length ? [{ id: "moons", title: "Exomoons", message: account.moons.message, percent: null }] : []),
     ...(account?.asteroids?.slots ?? []).filter(slot => slot.field).map(slot => ({ id: `asteroids:${slot.index}`, title: `Asteroids · ${slot.field!.date}`, message: slot.message, percent: null })),
     ...(account?.discovery?.enabled || account?.discovery?.running ? [{ id: "discovery", title: "TESS Discovery", message: account.discovery.message, percent: null }] : []),
   ].map(task => ({ ...task, runtime: "helper", ...(connectionError ? { message: "Helper disconnected. Reconnecting…", percent: null } : {}) }));
@@ -120,37 +112,6 @@ function Workspace() {
         {account.revoked && <p>This computer’s connection expired or was revoked. Reconnect to sync results.</p>}</section>}
       {error && <p className="star-error local-alert" role="alert">{error}</p>}
       {account?.error && <p className="local-alert" role="status">{account.error}</p>}
-      {account?.user && !account.revoked && account.moons && <section className="local-card" id="moons"><h2>Exomoons</h2>
-        <p role="status">{account.moons.message}</p>
-        <div className="local-actions">
-          <button className="primary-button" disabled={busy} onClick={() => void action('/api/local/moons', { enabled: !account.moons!.enabled }).catch(() => {})}>{account.moons.enabled ? 'Pause Exomoons' : 'Start Exomoons'}</button>
-          <a className="secondary-button" href={`${account.server}/moons`} target="_blank" rel="noreferrer">View the survey ↗</a>
-        </div>
-        <p>{account.moons.running_count} of {account.moons.workers} workers active · {account.moons.submitted} contributions accepted</p>
-        {account.moons.tasks.map(task => <div className="local-moons-task" key={task.id}>
-          <a href={`${account.server}/moons/${task.target}`} target="_blank" rel="noreferrer">{task.name} ↗</a>
-          <span>{task.message}</span><progress max={100} value={task.progress ?? undefined} aria-label={`${task.name}: ${task.message}`} />
-          {moonWorkText(task) && <small>{moonWorkText(task)}</small>}
-          {moonTimingText(task, progressNow) && <small>{moonTimingText(task, progressNow)}</small>}
-        </div>)}
-        {account.moons.error && <p className="star-error" role="alert">{account.moons.error}</p>}
-        <details><summary>Resource settings</summary>
-          <label><input type="checkbox" checked={account.moons.automatic} disabled={busy || account.moons.enabled}
-            onChange={event => void action('/api/local/moons', { enabled: false, automatic: event.target.checked }).catch(() => {})} />Automatic CPU and memory</label>
-          {account.moons.automatic ? <p>Up to {account.moons.workers} parallel tasks. Memory adapts to available RAM, with room for other apps. Orbital fits and recovery tests included.</p> : <div className="local-moons-settings">
-            <label>CPU workers<select aria-label="Exomoons CPU workers" disabled={busy || account.moons.enabled}
-              value={account.moons.workers} onChange={event => void action('/api/local/moons', { enabled: false, workers: Number(event.target.value) }).catch(() => {})}>
-              {Array.from({ length: account.moons.max_workers }, (_, i) => i + 1).map(n => <option key={n} value={n} disabled={n * account.moons!.memory_mib > account.moons!.max_memory_mib}>{n}</option>)}
-            </select></label>
-            <label>RAM per worker<select aria-label="Exomoons RAM per worker" disabled={busy || account.moons.enabled}
-              value={account.moons.memory_mib} onChange={event => void action('/api/local/moons', { enabled: false, memory_mib: Number(event.target.value) }).catch(() => {})}>
-              {[256,512,1024,2048,4096,8192,16384,32768].filter(n => n <= account.moons!.max_memory_mib).map(n => <option key={n} value={n} disabled={n * account.moons!.workers > account.moons!.max_memory_mib}>{n < 1024 ? `${n} MiB` : `${n/1024} GiB`}</option>)}
-            </select></label>
-          </div>}
-          <p>Pause to change settings. Observations take priority.</p>
-        </details>
-        {!!account.moons.recent?.length && <details><summary>Completed tasks</summary>{account.moons.recent.map(run => <p key={run.id}><a href={run.stage.includes('control') ? `${account.server}/moons/${run.target}#sensitivity` : `${account.server}/moons/${run.target}/runs/${run.id}#light-curves`} target="_blank" rel="noreferrer">{run.name} · View results ↗</a></p>)}</details>}
-      </section>}
       {account?.user && !account.revoked && account.asteroids && <section className="local-card" id="asteroids"><h2>Asteroids</h2>
         <p role="status">{account.asteroids.enabled ? `${account.asteroids.running_count} of ${account.asteroids.workers} workers searching public DECam fields` : "Paused"}</p>
         <div className="local-actions">

@@ -19,7 +19,6 @@ import { allowListingPreload, galleryPreviewURL, ListingPreloads, whenIdle } fro
 import { ListingPreloadsContext } from "./listing-preloads-context";
 import { PrivateWorkspace } from "@/components/private-workspace-access";
 
-import { MoonsActivity, MoonsWorkspace } from "@/components/moons-workspace";
 import { ComingSoonNav } from "@/components/coming-soon-nav";
 import { setForegroundComputation } from "@/lib/local-compute-budget";
 
@@ -81,7 +80,7 @@ const DiscoveryWorkspace = dynamic(() => import("./discovery-workspace").then(mo
 const AsteroidsPage = dynamic(() => import("./asteroids-workspace").then(module => module.AsteroidsPage), { loading: () => <p role="status">Opening asteroids…</p> });
 const ObservationSelection = dynamic(() => import("./observation-selection").then(module => module.ObservationSelection), { loading: () => <p role="status">Opening frame review…</p> });
 
-type View = "observations" | "workbench" | "gallery" | "settings" | "discover" | "asteroids" | "moons";
+type View = "observations" | "workbench" | "gallery" | "settings" | "discover" | "asteroids";
 // Route pages consume their screen from the persistent layout so account,
 // uploads, and submission polling survive client-side navigation.
 const DashboardPages = createContext<Record<View, React.ReactNode> | null>(null);
@@ -121,7 +120,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const { id: routeJobId } = useParams<{ id?: string }>();
-  const view: View = pathname.startsWith("/asteroids") ? "asteroids" : pathname.startsWith("/moons") ? "moons" : pathname.startsWith("/discover") ? "discover" : pathname === "/settings" ? "settings" : pathname === "/gallery" || pathname.startsWith("/gallery/") ? "gallery" : pathname.startsWith("/observations/") ? "workbench" : "observations";
+  const view: View = pathname.startsWith("/asteroids") ? "asteroids" : pathname.startsWith("/discover") ? "discover" : pathname === "/settings" ? "settings" : pathname === "/gallery" || pathname.startsWith("/gallery/") ? "gallery" : pathname.startsWith("/observations/") ? "workbench" : "observations";
   const [mobileNav, setMobileNav] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const preloads = useMemo(() => new ListingPreloads(user?.id), [user?.id]);
@@ -1065,7 +1064,6 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     gallery: <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
     discover: <PrivateWorkspace key={user?.id ?? "signed-out"} title="Discover" userId={user?.id} onSignIn={openSignIn}><DiscoveryWorkspace userId={user?.id} accountLoading={loading && !user} onSignIn={openSignIn} /></PrivateWorkspace>,
     asteroids: <AsteroidsPage userId={user?.id} accountLoading={loading && !user} onSignIn={openSignIn} />,
-    moons: <PrivateWorkspace key={user?.id ?? "signed-out"} title="Exomoons" userId={user?.id} onSignIn={openSignIn}><MoonsWorkspace /></PrivateWorkspace>,
     settings: <Settings user={user} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onNameSaved={savedName} />,
   };
 
@@ -1080,7 +1078,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           <NavItem active={view === "observations"} href="/observations">Observations</NavItem>
           <NavItem active={view === "workbench"} href="/observations/new" onNavigate={prepareNew}>New reductions</NavItem>
           <NavItem active={view === "gallery"} href="/gallery" onIntent={() => publicPreloads.warm(galleryPreviewURL)}>Gallery</NavItem>
-          <ComingSoonNav active={view} activity={<MoonsActivity />} />
+          <ComingSoonNav active={view} />
           <NavItem active={view === "settings"} href="/settings">Settings</NavItem>
         </nav>
         <div className="header-actions">
