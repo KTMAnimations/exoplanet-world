@@ -4,7 +4,7 @@
 .card sub { font-size: .72em; line-height: 0; }
 
 .art { position: relative; overflow: hidden; background: #070b15; }
-.art img, .illustration { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: cover; }
+.art img, .art iframe, .illustration { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: cover; }
 
 .name { margin: 0; letter-spacing: -.035em; line-height: 1.05; overflow-wrap: anywhere; }
 .kind { margin: 0; color: var(--muted); }
@@ -34,6 +34,7 @@
 .large { margin-bottom: 34px; }
 .top { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); }
 .large .art { min-height: 400px; }
+.art iframe { border: 0; }
 .large .top .body { display: flex; flex-direction: column; gap: 16px; padding: 34px 36px 30px; }
 .large .name { font-size: clamp(32px, 4.2vw, 50px); }
 .large .kind { font-size: 15px; margin-top: -6px; }

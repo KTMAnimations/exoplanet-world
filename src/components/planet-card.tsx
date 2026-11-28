@@ -79,8 +79,12 @@ type CardProps = {
 
 function Artwork({ name, entry, look, id, hero }: { name: string; entry?: PlanetCatalogEntry | null; look: Look; id: string; hero: boolean }) {
   const image = entry?.image, shown = image && (hero ? image.hero : image.grid);
+  // A planet's own page holds NASA's interactive viewer of it. The grid keeps still pictures: one viewer is a 3.7 MB WebGL app.
+  const viewer = hero ? entry?.facts?.eyesUrl : undefined;
   return <div className={styles.art}>
-    {image && shown
+    {viewer ? <iframe src={viewer} title={`${name} in NASA Eyes on Exoplanets`} loading="lazy" allow="fullscreen" referrerPolicy="no-referrer"
+        sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" />
+      : image && shown
       ? <img src={shown.url} width={shown.width} height={shown.height} alt={planetImageAlt(name, image, entry?.type)} loading={hero ? "eager" : "lazy"} decoding="async" referrerPolicy="no-referrer" />
       : <PlanetIllustration id={id} look={look} />}
   </div>;
