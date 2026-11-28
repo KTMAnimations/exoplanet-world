@@ -251,7 +251,7 @@ class QualityMetrics(BaseModel):
     transit_depth_uncertainty_percent: float | None = None
     radius_ratio: float | None = None
     radius_ratio_uncertainty: float | None = None
-    # EXOTIC logged that no predicted mid-transit lies within the frames.
+    # EXOTIC predicted no mid-transit within the frames and its fit did not place one there.
     transit_outside_frames: bool = False
 
 

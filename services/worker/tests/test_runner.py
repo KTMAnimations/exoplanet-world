@@ -372,6 +372,25 @@ class TransitOutsideQualityTests(unittest.TestCase):
             (Path(root) / "exotic.log").write_text("EXOTIC has successfully run!!!\n")
             self.assertFalse(quality_from_output(output).transit_outside_frames)
 
+    def test_a_fit_that_places_the_transit_inside_the_frames_clears_a_wrong_prediction(self):
+        import json
+        from pathlib import Path
+        from app.runner import quality_from_output
+        with tempfile.TemporaryDirectory() as root:
+            output = Path(root) / "output"
+            (output / "temp").mkdir(parents=True)
+            (Path(root) / "exotic.log").write_text("Error: Estimated mid-transit not in observation range (check priors or observation time)\nEXOTIC has successfully run!!!\n")
+            (output / "temp" / "FinalLightCurve_Planet_2020-06-08.csv").write_text(
+                "# FINAL TIMESERIES\n# BJD_TDB,Orbital Phase,Flux,Uncertainty,Model,Airmass\n"
+                + "".join(f"{2459009.50 + i * 0.01}, 0, 1, 0.01, 1, 1\n" for i in range(13)))
+            def fitted(value):
+                (output / "temp" / "FinalParams_Planet_2020-06-08.json").write_text(json.dumps({"FINAL PLANETARY PARAMETERS": {"Mid-Transit Time (Tmid)": value}}))
+                return quality_from_output(output).transit_outside_frames
+            self.assertFalse(fitted("2459009.5612 +/- 0.0005 BJD_TDB"))
+            self.assertTrue(fitted("2459009.56 +/- 0.32 BJD_TDB"), "An unconstrained time leaves the warning")
+            self.assertTrue(fitted("2459009.5012 +/- 0.0005 BJD_TDB"), "A time at the first frame is not a measured transit")
+            self.assertTrue(fitted("2459010.5612 +/- 0.0005 BJD_TDB"))
+
 
 class PartialTransitTests(unittest.TestCase):
     def test_frames_holding_part_of_the_predicted_transit_are_not_called_a_miss(self):

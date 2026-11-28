@@ -224,6 +224,19 @@ def transit_outside_frames(log: Path) -> bool:
     return transit_missed_frames(output, log.parent)
 
 
+def _fit_places_transit(output: Path, midpoint: float | None, uncertainty: float | None) -> bool:
+    """EXOTIC's fitted mid-transit, with three times its uncertainty, lies inside the light curve."""
+    series = _native_output(output, "FinalLightCurve_*.csv", prefer_temp=True)
+    if midpoint is None or uncertainty is None or series is None:
+        return False
+    try:
+        times = [float(line.split(",")[0]) for line in series.read_text(encoding="utf-8").splitlines()
+                 if line.strip() and not line.startswith("#")]
+    except (OSError, ValueError):
+        return False
+    return len(times) > 1 and min(times) <= midpoint - 3 * uncertainty and midpoint + 3 * uncertainty <= max(times)
+
+
 def quality_from_output(output: Path) -> QualityMetrics:
     outside = transit_outside_frames(output.parent / "exotic.log")
     metrics = QualityMetrics(transit_outside_frames=outside)
@@ -251,6 +264,8 @@ def quality_from_output(output: Path) -> QualityMetrics:
     radius, radius_uncertainty = measurement("Ratio of Planet to Stellar Radius (Rp/R*)")
     comparison = str(values.get("Best Comparison Star", "")).strip() or None
     scatter = float(scatter_match.group(1)) if scatter_match else None
+    # A catalogue period and transit time from different papers can put the prediction hours off.
+    outside = outside and not _fit_places_transit(output, *measurement("Mid-Transit Time (Tmid)"))
     return QualityMetrics(
         transit_outside_frames=outside,
         residual_scatter_percent=scatter if scatter is not None and math.isfinite(scatter) else None,

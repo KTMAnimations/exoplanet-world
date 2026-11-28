@@ -16,7 +16,7 @@ export type QualityMetrics = {
   transitDepthUncertaintyPercent: number | null;
   radiusRatio: number | null;
   radiusRatioUncertainty: number | null;
-  // EXOTIC predicted no mid-transit within the frames, yet completed its fit.
+  // EXOTIC predicted no mid-transit within the frames and its fit did not place one there.
   transitOutsideFrames: boolean;
 };
 
