@@ -21,7 +21,7 @@ from astropy.io import fits
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import astap, local_astrometry
-from .astrometry import ACTIVE, plate_solver
+from .astrometry import ACTIVE, HEADER_WCS_KEYS, plate_solver
 from .catalog_targets import resolve_planet_coordinates
 from .models import PlanetName
 
@@ -39,7 +39,7 @@ class BrowserSolveRequest(BaseModel):
     solver: Literal["auto", "astap", "local-astrometry.net"] = "auto"
     request_id: UUID | None = None
     force: bool = False
-    hints: dict[str, float] = Field(default_factory=dict, max_length=8)
+    hints: dict[str, float] = Field(default_factory=dict, max_length=16)
 
 
 def capabilities():
@@ -126,7 +126,7 @@ def start(job_id: UUID, request: BrowserSolveRequest, content: bytes) -> dict:
     if not ready["configured"] or request.solver == "astap" and not ready["astap_configured"] or request.solver == "local-astrometry.net" and not ready["local_astrometry_configured"]:
         raise ValueError("The selected installed plate solver is unavailable on the server. Manual selection remains available.")
     content, width, height = _image(content)
-    allowed = {"center_ra", "center_dec", "radius", "scale_lower", "scale_upper", "scale_est", "scale_err"}
+    allowed = {"center_ra", "center_dec", "radius", "scale_lower", "scale_upper", "scale_est", "scale_err", *HEADER_WCS_KEYS}
     if set(request.hints) - allowed or not all(np.isfinite(value) for value in request.hints.values()):
         raise ValueError("Invalid plate-solving hints.")
     path = solve_path(job_id, request)

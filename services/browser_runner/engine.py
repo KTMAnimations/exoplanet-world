@@ -266,7 +266,7 @@ def _reference_image(root, request):
 
 def export_solve(root, request, *, local_copy=False):
     from astropy.io import fits
-    from app.astrometry import solve_hints
+    from app.astrometry import header_wcs_hints, solve_hints
     _, data, header = _reference_image(root, request)
     if data.ndim != 2 or data.size > MAX_IMAGE_PIXELS:
         raise ValueError("Choose a reference frame up to 16 megapixels for server plate solving.")
@@ -280,7 +280,8 @@ def export_solve(root, request, *, local_copy=False):
     fits.PrimaryHDU(data=np.asarray(data, dtype=np.float32)).writeto(destination, overwrite=True)
     hints = solve_hints(header, data.shape[1], data.shape[0])
     allowed = {"center_ra", "center_dec", "radius", "scale_lower", "scale_upper", "scale_est", "scale_err"}
-    return {"path": str(destination), "hints": {key: value for key, value in hints.items() if key in allowed}}
+    # The header's own position travels as eight numbers for the solver to test against the stars.
+    return {"path": str(destination), "hints": {**{key: value for key, value in hints.items() if key in allowed}, **header_wcs_hints(header)}}
 
 
 def adopt_solve(root, request):

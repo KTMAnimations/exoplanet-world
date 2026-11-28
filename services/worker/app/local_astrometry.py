@@ -79,6 +79,25 @@ def _attempts(hints: dict) -> list[list[str]]:
     return attempts
 
 
+def _candidate_wcs(hints: dict, width: int, height: int) -> fits.Header | None:
+    """A frame's own header position as a WCS for solve-field to verify against the stars, or None."""
+    from .astrometry import HEADER_WCS_KEYS
+    values = [_finite(hints.get(key)) for key in HEADER_WCS_KEYS]
+    if any(value is None for value in values):
+        return None
+    ra, dec, x, y, cd11, cd12, cd21, cd22 = values
+    scale = math.sqrt(abs(cd11 * cd22 - cd12 * cd21)) * 3600
+    if not (0 <= ra < 360 and -90 <= dec <= 90 and abs(x) <= 10 * width and abs(y) <= 10 * height and 0 < scale < 1000):
+        return None
+    header = fits.Header()
+    for key, value in (("WCSAXES", 2), ("CTYPE1", "RA---TAN"), ("CTYPE2", "DEC--TAN"), ("EQUINOX", 2000.0),
+                       ("CRVAL1", ra), ("CRVAL2", dec), ("CRPIX1", x), ("CRPIX2", y),
+                       ("CD1_1", cd11), ("CD1_2", cd12), ("CD2_1", cd21), ("CD2_2", cd22),
+                       ("IMAGEW", width), ("IMAGEH", height)):
+        header[key] = value
+    return header
+
+
 def _validated_wcs(path: Path, width: int, height: int) -> bytes:
     try:
         if not path.is_file() or not 0 < path.stat().st_size <= 262_144:
@@ -209,6 +228,12 @@ def solve(content: bytes, work_root: Path, width: int, height: int,
                 return
 
         attempts = _attempts(hints)
+        candidate = _candidate_wcs(hints, width, height)
+        if candidate is not None:
+            # Test the position the frame's header gives before searching for one. solve-field
+            # accepts it on the same star-match odds as a pattern match; a wrong one scores zero.
+            fits.PrimaryHDU(header=candidate).writeto(directory / "header-position.wcs")
+            attempts[0] = ["--verify", str(directory / "header-position.wcs"), *attempts[0]]
         timed_out = False
         for number, constraints in enumerate(attempts):
             if event.is_set():

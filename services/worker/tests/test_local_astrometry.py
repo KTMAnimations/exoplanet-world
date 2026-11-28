@@ -155,6 +155,29 @@ if '--ra' not in args and '--scale-low' not in args:
         self.assertNotIn("--ra", calls[2]["args"])
         self.assertNotIn("--scale-low", calls[2]["args"])
 
+    def test_the_frames_own_header_position_is_offered_for_star_verification_first(self):
+        self._program("""
+if '--verify' in args:
+    candidate = Path(args[args.index('--verify') + 1]).read_bytes()
+    calls[-1]['candidate'] = {key: key.encode() in candidate for key in ('CRVAL1', 'CD1_2', 'IMAGEW', 'OBSERVER')}
+    records.write_text(json.dumps(calls))
+""")
+        position = {"wcs_crval1": 175.5452, "wcs_crval2": 26.7398, "wcs_crpix1": 257., "wcs_crpix2": 257.,
+                    "wcs_cd11": 3.2e-5, "wcs_cd12": -2.96e-4, "wcs_cd21": -2.95e-4, "wcs_cd22": -3.2e-5}
+        with self.assertRaises(local_astrometry.LocalAstrometryError):
+            self._solve({"scale_lower": .8, "scale_upper": 1.3, "center_ra": 175.5, "center_dec": 26.7, "radius": 2, **position})
+        calls = json.loads(self.records.read_text())
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0]["candidate"], {"CRVAL1": True, "CD1_2": True, "IMAGEW": True, "OBSERVER": False})
+        self.assertTrue(all("--verify" not in call["args"] for call in calls[1:]), "Only the first attempt tests the header position")
+        self.assertTrue(all("--no-verify" in call["args"] for call in calls), "The uploaded image itself never carries a WCS")
+        for bad in ({**position, "wcs_crval2": 120.}, {**position, "wcs_cd11": float("nan")}, {**position, "wcs_cd11": 0., "wcs_cd12": 0.},
+                    {key: value for key, value in position.items() if key != "wcs_crpix2"}):
+            self.records.unlink()
+            with self.assertRaises(local_astrometry.LocalAstrometryError):
+                self._solve(bad)
+            self.assertTrue(all("--verify" not in call["args"] for call in json.loads(self.records.read_text())))
+
     def test_invalid_hints_cannot_poison_the_unconstrained_attempt(self):
         self._solve({"scale_lower": float("nan"), "scale_upper": -1, "center_ra": "private", "center_dec": 99})
         calls = json.loads(self.records.read_text())
@@ -244,6 +267,28 @@ solved.write_bytes(b'\\x01')
         self.assertNotIn("private-credential", logs[-1])
         self.assertNotIn(str(self.indexes), logs[-1])
         self.assertIn("[redacted]", logs[-1])
+
+
+class HeaderPositionTests(unittest.TestCase):
+    def test_a_header_wcs_gives_eight_numbers_and_anything_unusable_gives_none(self):
+        from app.astrometry import HEADER_WCS_KEYS, header_wcs_hints
+        header = fits.Header()
+        header["CTYPE1"], header["CTYPE2"] = "RA---TAN", "DEC--TAN"
+        header["CRVAL1"], header["CRVAL2"], header["CRPIX1"], header["CRPIX2"] = 175.5452, 26.7398, 257., 257.
+        header["CD1_1"], header["CD1_2"], header["CD2_1"], header["CD2_2"] = 3.2e-5, -2.96e-4, -2.95e-4, -3.2e-5
+        found = header_wcs_hints(header)
+        self.assertEqual(tuple(found), HEADER_WCS_KEYS)
+        self.assertAlmostEqual(found["wcs_crval1"], 175.5452)
+        self.assertAlmostEqual(found["wcs_cd12"], -2.96e-4)
+        self.assertTrue(all(type(value) is float for value in found.values()))
+        self.assertEqual(header_wcs_hints(fits.Header()), {})
+        projected = header.copy()
+        projected["CTYPE1"], projected["CTYPE2"] = "RA---SIN", "DEC--SIN"
+        self.assertEqual(header_wcs_hints(projected), {})
+        flat = header.copy()
+        for key in ("CD1_1", "CD1_2", "CD2_1", "CD2_2"):
+            flat[key] = 0.
+        self.assertEqual(header_wcs_hints(flat), {})
 
 
 if __name__ == "__main__":

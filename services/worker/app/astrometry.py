@@ -1,6 +1,7 @@
 """Private, asynchronous local-first plate solving; WCS aids star selection."""
 from __future__ import annotations
 
+import warnings
 import base64
 import hashlib
 import io
@@ -118,6 +119,32 @@ def solve_hints(header: fits.Header, width: int, height: int) -> dict:
         if "center_ra" in hints:
             hints["radius"] = float(radius)
     return hints
+
+
+HEADER_WCS_KEYS = ("wcs_crval1", "wcs_crval2", "wcs_crpix1", "wcs_crpix2", "wcs_cd11", "wcs_cd12", "wcs_cd21", "wcs_cd22")
+
+
+def header_wcs_hints(header: fits.Header) -> dict:
+    """The linear part of a frame's own WCS, for a solver to test against the stars.
+
+    A pipeline's header position is a candidate only: the local solver accepts it when the
+    detected stars match its index at that position, exactly as it accepts its own matches.
+    """
+    if not header.get("CTYPE1") or not header.get("CTYPE2"):
+        return {}
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            wcs = WCS(header).celestial
+        if not wcs.has_celestial or not all(str(kind).split("-SIP")[0].endswith("TAN") for kind in wcs.wcs.ctype):
+            return {}
+        values = [*wcs.wcs.crval, *wcs.wcs.crpix, *np.asarray(wcs.pixel_scale_matrix, dtype=float).flat]
+        scales = np.asarray(proj_plane_pixel_scales(wcs), dtype=float) * 3600
+        if not np.isfinite(values).all() or not np.isfinite(scales).all() or not ((scales > 0) & (scales < 1000)).all():
+            return {}
+        return dict(zip(HEADER_WCS_KEYS, (float(value) for value in values)))
+    except (ValueError, TypeError, AttributeError, ArithmeticError):
+        return {}
 
 
 def _response(response: requests.Response, *, authentication: bool = False) -> dict:
@@ -573,6 +600,8 @@ class PlateSolver:
                    "width": data.shape[1], "height": data.shape[0], "markers": [],
                    "upload_sha256": hashlib.sha256(content).hexdigest(), "started_at": time.time()}
         payload["solve_settings"] = solve_settings
+        # Kept apart from solve_settings: those are also sent to nova.astrometry.net.
+        payload["header_wcs"] = header_wcs_hints(header)
         payload["initial_solve_settings"] = solve_settings.copy()
         if skip_astap:
             payload["message"] = "Starting local Astrometry.net for this small image…"
@@ -693,7 +722,7 @@ class PlateSolver:
                 last_log, last_update = "", 0.
                 try:
                     wcs_bytes = local_astrometry.solve(content, path.parent, payload["width"], payload["height"],
-                        hints, event, local_progress,
+                        {**hints, **payload.get("header_wcs", {})}, event, local_progress,
                         timeout_seconds=min(300, max(0., deadline - time.monotonic())))
                 except local_astrometry.LocalAstrometryError as exc:
                     if payload.get("requested_solver") != "auto" or not api_key:
