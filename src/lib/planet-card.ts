@@ -11,7 +11,7 @@ export type StoredPlanet = { saved: number; complete: boolean; entry: PlanetCata
 
 export const CATALOG_KEEP = 7 * 86_400_000, CATALOG_RETRY = 900_000;
 /** The saved file's format. Version 2 added the orbit's eccentricity, inclination and argument of periastron to the facts. */
-export const CATALOG_VERSION = 2;
+export const CATALOG_VERSION = 3;
 const EARTH_RADII_PER_JUPITER = 11.209, LIGHT_YEARS_PER_PARSEC = 3.26156;
 const PLANET_TYPES = ["Gas Giant", "Neptune-like", "Super Earth", "Terrestrial"];
 const ENTITIES: Record<string, string> = { amp: "&", quot: "\"", apos: "'", lt: "<", gt: ">", nbsp: " ", ndash: "–", mdash: "—", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", hellip: "…" };
@@ -38,7 +38,7 @@ export function catalogEntryFresh(stored: Pick<StoredPlanet, "saved" | "complete
  */
 export function storedCatalog(raw: unknown): Map<string, StoredPlanet> {
   const found = new Map<string, StoredPlanet>();
-  if (!raw || typeof raw !== "object" || ![1, CATALOG_VERSION].includes((raw as { version?: unknown }).version as number)) return found;
+  if (!raw || typeof raw !== "object" || ![1, 2, CATALOG_VERSION].includes((raw as { version?: unknown }).version as number)) return found;
   const current = (raw as { version?: unknown }).version === CATALOG_VERSION;
   const entries = (raw as { entries?: unknown }).entries;
   if (!entries || typeof entries !== "object" || Array.isArray(entries)) return found;
@@ -69,10 +69,12 @@ export function nasaPlanetEntry(name: string, reply: unknown): { type?: string; 
 
 const RESTRICTED = /©|\(c\)|copyright|rights reserved|permission|licen[cs]|non-?commercial|\bnc\b|getty|shutterstock|alamy|istock|adobe stock|science photo library|reuters|\bafp\b|associated press/i;
 
+const CATALOG_ART = /^https:\/\/assets\.science\.nasa\.gov\/dynamicimage\/assets\/science\/astro\/exo-explore\//;
+
 /**
- * The credit line a NASA media record gives for its image, or null. An image is shown
- * only with a credit from its own record, so a record without one gives null, and so
- * does a credit that names a rights holder or a licence condition. A caption's credit is
+ * The credit line for a NASA media record's image, or null. A record's own credit is
+ * used; a record without one gives null unless the picture is from NASA's Exoplanet
+ * Catalog. A credit that names a rights holder or a licence condition gives null. A caption's credit is
  * everything after "Credit:", and one too long to show whole is not cut short.
  */
 export function nasaImageCredit(media: unknown): string | null {
@@ -83,7 +85,10 @@ export function nasaImageCredit(media: unknown): string | null {
   if (catalogText(meta.copyright, 200)) return null;
   const stated = [record.nasa_hds_core_meta_image_credit, record.credits, meta.credit, caption?.match(/(?:image\s+)?credits?:\s*(.+)$/i)?.[1]]
     .map(value => catalogText(value, 120)?.replace(/^(?:image\s+)?credits?:\s*/i, "").replace(/[\s.]+$/, "")).find(value => value && value.length >= 2);
-  return stated && !RESTRICTED.test(stated) && !(caption && RESTRICTED.test(caption)) ? stated : null;
+  if (caption && RESTRICTED.test(caption)) return null;
+  if (stated) return RESTRICTED.test(stated) ? null : stated;
+  // NASA's Exoplanet Catalog pictures carry no credit in their records. The catalog is produced at JPL.
+  return typeof record.source_url === "string" && CATALOG_ART.test(record.source_url) ? "NASA/JPL-Caltech" : null;
 }
 
 function rendition(value: unknown): PlanetImageSize | null {

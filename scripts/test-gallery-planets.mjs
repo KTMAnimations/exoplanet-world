@@ -259,17 +259,26 @@ const card$ = await import("../src/lib/planet-card.ts");
 const { catalogEntryFresh, catalogText, CATALOG_KEEP, CATALOG_RETRY, CATALOG_VERSION, nasaImage, nasaImageCredit, nasaPlanetEntry, planetImageAlt, planetLook, planetStats,
   remainingFactRows, sizeComparison, starColor, storedCatalog, temperatureColor, UNKNOWN_PLANET_COLOR } = card$;
 
-// The media record NASA returned for WASP-12 b on 2026-11-26. It names no credit.
-const wasp12Media = { source_url: "https://assets.science.nasa.gov/dynamicimage/assets/science/astro/exo-explore/2024/03/wasp12b.png", mime_type: "image/png",
+// A media record shaped like NASA's, for a picture outside its Exoplanet Catalog. It names no credit.
+const wasp12Media = { source_url: "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/2024/03/wasp12b.png", mime_type: "image/png",
   caption: { rendered: "" }, credits: "", nasa_hds_core_meta_image_credit: "",
   media_details: { width: 712, height: 450, image_meta: { credit: "", copyright: "" }, sizes: {
-    medium: { width: 300, height: 190, source_url: "https://assets.science.nasa.gov/dynamicimage/assets/science/astro/exo-explore/2024/03/wasp12b.png?w=300&h=300&fit=clip" },
-    "card-sm": { width: 600, height: 379, source_url: "https://assets.science.nasa.gov/dynamicimage/assets/science/astro/exo-explore/2024/03/wasp12b.png?w=600&h=450&fit=clip" },
-    large: { width: 712, height: 450, source_url: "https://assets.science.nasa.gov/dynamicimage/assets/science/astro/exo-explore/2024/03/wasp12b.png?w=712&h=450&fit=clip" } } } };
+    medium: { width: 300, height: 190, source_url: "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/2024/03/wasp12b.png?w=300&h=300&fit=clip" },
+    "card-sm": { width: 600, height: 379, source_url: "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/2024/03/wasp12b.png?w=600&h=450&fit=clip" },
+    large: { width: 712, height: 450, source_url: "https://assets.science.nasa.gov/dynamicimage/assets/science/missions/2024/03/wasp12b.png?w=712&h=450&fit=clip" } } } };
 
-test("a NASA image is used only with a credit from its own record", () => {
+test("a NASA image needs a credit from its own record unless it is Exoplanet Catalog art", () => {
   assert.equal(nasaImageCredit(wasp12Media), null);
   assert.equal(nasaImage(wasp12Media), null);
+  // The record NASA returned for WASP-10 b on 2026-11-27: a catalog rendering with no credit.
+  const catalogArt = { ...wasp12Media, mime_type: "image/jpeg", media_details: { width: 1280, height: 720, image_meta: { credit: "", copyright: "" } },
+    source_url: "https://assets.science.nasa.gov/dynamicimage/assets/science/astro/exo-explore/assets/content/planets/gasgiant-7.jpg" };
+  assert.deepEqual([nasaImage(catalogArt).credit, nasaImage(catalogArt).generic], ["NASA/JPL-Caltech", true]);
+  assert.equal(nasaImageCredit({ ...catalogArt, source_url: catalogArt.source_url.replace("gasgiant-7.jpg", "2024/03/wasp12b.png") }), "NASA/JPL-Caltech");
+  assert.equal(nasaImageCredit({ ...catalogArt, credits: "NASA Ames" }), "NASA Ames");
+  assert.equal(nasaImageCredit({ ...catalogArt, credits: "Getty Images" }), null);
+  assert.equal(nasaImageCredit({ ...catalogArt, caption: { rendered: "All rights reserved." } }), null);
+  assert.equal(nasaImageCredit({ ...catalogArt, source_url: catalogArt.source_url.replace("assets.science.nasa.gov", "assets.science.nasa.gov.example.org") }), null);
   assert.equal(nasaImageCredit({ ...wasp12Media, nasa_hds_core_meta_image_credit: "NASA/JPL-Caltech" }), "NASA/JPL-Caltech");
   assert.equal(nasaImageCredit({ ...wasp12Media, credits: "Credit: NASA, ESA, M. Kornmesser." }), "NASA, ESA, M. Kornmesser");
   assert.equal(nasaImageCredit({ ...wasp12Media, caption: { rendered: "<p>A hot planet. Image credit: NASA/JPL-Caltech/R. Hurt (IPAC).</p>" } }), "NASA/JPL-Caltech/R. Hurt (IPAC)");
@@ -328,12 +337,13 @@ test("a saved entry is used for seven days and a failed one is asked for again a
   assert.deepEqual([...stored.keys()], ["wasp12b", "none"]);
   assert.deepEqual(stored.get("wasp12b").entry, entry);
   assert.equal(stored.get("wasp12b").saved, now);
-  for (const damaged of [null, "text", [], {}, { version: 3, entries: {} }, { version: "2", entries: {} }, { version: 2 }, { version: 2, entries: [] }]) assert.equal(storedCatalog(damaged).size, 0);
+  for (const damaged of [null, "text", [], {}, { version: 4, entries: {} }, { version: "2", entries: {} }, { version: 3 }, { version: 3, entries: [] }]) assert.equal(storedCatalog(damaged).size, 0);
   // A file saved before the orbit values were read still fills the cards, and every entry in it is due a new lookup.
   const older = storedCatalog({ version: 1, entries: { wasp12b: { saved: now, complete: true, entry } } });
   assert.deepEqual(older.get("wasp12b").entry, entry);
   assert.equal(catalogEntryFresh(older.get("wasp12b"), now), false);
-  assert.equal(CATALOG_VERSION, 2);
+  assert.equal(catalogEntryFresh(storedCatalog({ version: 2, entries: { wasp12b: { saved: now, complete: true, entry } } }).get("wasp12b"), now), false);
+  assert.equal(CATALOG_VERSION, 3);
 });
 
 test("a card shows at most four large facts in a fixed order, in units a student reads", () => {
@@ -429,7 +439,7 @@ test("the catalog answers at once from what is saved and fills the rest in the b
   // Each planet was looked up once and the file holds every entry for the next start.
   assert.equal(cold.requests.filter(name => names.includes(name)).length, 5);
   const file = JSON.parse(cold.files.get("/data/planet-catalog.json"));
-  assert.deepEqual([file.version, Object.keys(file.entries).length, file.entries.wasp12b.complete, file.entries["toi9999.01"].complete], [2, 5, true, false]);
+  assert.deepEqual([file.version, Object.keys(file.entries).length, file.entries.wasp12b.complete, file.entries["toi9999.01"].complete], [3, 5, true, false]);
 
   const warm = loadCatalog({ facts: async () => { throw new Error("offline"); }, reply: () => { throw new Error("offline"); }, disk: { "/data/planet-catalog.json": cold.files.get("/data/planet-catalog.json") } });
   assert.equal((await warm.planetCatalogEntry("WASP-12b")).image.credit, "NASA/JPL-Caltech");
