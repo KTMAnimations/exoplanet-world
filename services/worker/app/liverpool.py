@@ -7,6 +7,7 @@ from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
 import hashlib
+import shutil
 import io
 import json
 import math
@@ -376,10 +377,14 @@ def import_archive(root: Path, progress, cancelled):
                 shape, setup = dimensions, signature
                 total += len(data)
                 # Generic staging uses float64 FITS; budget for all private copies.
-                from .storage import require_space
                 resources = check_import_space(root, len(fresh["files"]), *shape, downloaded=index + 1,
                                                total_bytes=total, written_bytes=cache.written_bytes)
-                require_space(root, len(fresh["files"]) * shape[0] * shape[1] * 8 + resources["additional_disk_bytes"])
+                needed = (len(fresh["files"]) * shape[0] * shape[1] * 8 + resources["additional_disk_bytes"]
+                          + resources.get("reserve_bytes", 0))
+                free = shutil.disk_usage(root).free
+                if needed > free:
+                    raise ValueError(f"This night needs about {needed / 1024**3:.1f} GB free to import and reduce; "
+                                     f"{free / 1024**3:.1f} GB is available.")
                 if saved_digest is None:
                     cache.write(frame, data, digest)
                 provenance.append({**{k: v for k, v in frame.items() if k != "url"},
