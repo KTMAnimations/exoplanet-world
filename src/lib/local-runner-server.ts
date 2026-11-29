@@ -330,7 +330,8 @@ export async function handleBrowserRequest(request: Request, action: string[]) {
         || typeof context.revision !== "string" || !SHA.test(context.revision)
         || typeof context.planet_name !== "string" || !catalogHost(context.planet_name)
         || typeof context.calibrated !== "boolean" || !["auto", "astap", "local-astrometry.net"].includes(String(context.solver))) fail("Choose a reference frame and full planet name.");
-      if (request.method === "POST" && job.state !== "ready") fail("Plate solving is available before starting EXOTIC.", 409);
+      // A stopped or failed reduction returns to review in the browser while the account still records how it ended.
+      if (request.method === "POST" && !["ready", "failed", "cancelled"].includes(job.state)) fail("Plate solving is available before starting EXOTIC.", 409);
       let image: Uint8Array | undefined;
       if (request.method === "POST") {
         if (request.headers.get("content-type") !== "application/fits") fail("Send one reference FITS image.", 415);
