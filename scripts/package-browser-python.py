@@ -7,7 +7,6 @@ import tarfile
 from urllib.request import urlopen
 import zipfile
 
-import browser_discovery_sources
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "services/browser_runner"
@@ -46,7 +45,7 @@ name = "pylightcurve/models/exoplanet_lc.py"
 files[name] = files[name].replace(b"from pylightcurve.__databases__ import plc_data", b"# Browser: analytic transit functions do not use catalogue databases.")
 # Barycorrpy's normal __init__ imports its networked sample scripts and tests.
 files["barycorrpy/__init__.py"] = b'__version__ = "0.4.4"\n'
-# Discovery needs the original LightCurve/flatten implementation, without the
+# Ship the original LightCurve/flatten implementation, without the
 # package initializer importing its unrelated S3, notebook and search clients.
 # The class and numerical method bodies remain the hash-pinned upstream source.
 files["lightkurve/__init__.py"] = b'''import os
@@ -82,13 +81,10 @@ for name in list(files):
     if name.startswith("ldtk/") and name.endswith(".py"):
         files[name] = files[name].replace(b"from numba import njit", b"from browser_support import njit")
 
-for name in ("engine.py", "browser_support.py", "browser_storage.py", "discovery_engine.py"):
+for name in ("engine.py", "browser_support.py", "browser_storage.py"):
     files[name] = (SOURCE / name).read_bytes()
 for path in sorted([*(ROOT / "services/worker/app").glob("*.py"), *(ROOT / "services/worker/app").glob("*.mjs")]):
     files[f"app/{path.name}"] = path.read_bytes()
-discovery_sources = browser_discovery_sources.discovery_sources(ROOT / "services/worker/app/discovery")
-for name, content in discovery_sources.items():
-    files[f"app/discovery/{name}"] = content
 for name in ("lco-instruments.json", "lco-filters.json", "planet-parameter-fields.json"):
     files[f"app/{name}"] = (ROOT / "services/worker/app" / name).read_bytes()
 wheel_lock = json.loads((SOURCE / "wheels/manifest.json").read_text())
@@ -147,14 +143,6 @@ def write_bundle(path, members):
             archive.writestr(entry, data, compresslevel=9)
 
 write_bundle(destination, files)
-# Contributions use the original transit search, not the EXOTIC reduction
-# engine or its reference catalogues. Keep the unchanged numerical sources
-# and their licenses in a separate small first-visit download.
-discovery_files = {name: data for name, data in files.items()
-                   if name.startswith(("app/discovery/", "lightkurve/", "tqdm/", "licenses/"))
-                   or name in {"app/__init__.py", "discovery_engine.py"}}
-discovery_destination = destination.with_name("discovery-python.zip")
-write_bundle(discovery_destination, discovery_files)
 asteroid_source = (ROOT / "services/worker/app/asteroids/orbits.py").read_bytes()
 asteroid_destination = destination.with_name("asteroids-python.zip")
 asteroid_files = {"asteroid_orbits.py": asteroid_source, "LICENSE": (ROOT / "LICENSE").read_bytes(), "app/__init__.py": b""}
@@ -168,12 +156,9 @@ write_bundle(asteroid_destination, asteroid_files)
     "workerSha256": worker_digest.hexdigest(),
     "pythonSha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
     "pythonBytes": destination.stat().st_size,
-    "discoveryPythonSha256": hashlib.sha256(discovery_destination.read_bytes()).hexdigest(),
     "dependencies": json.loads((SOURCE / "dependencies.lock.json").read_text()),
     "compiledDependencies": wheel_lock,
-    "discoverySourceSha256": browser_discovery_sources.source_sha256(discovery_sources),
     "asteroidsPythonSha256": hashlib.sha256(asteroid_destination.read_bytes()).hexdigest(),
     "asteroidsSourceSha256": hashlib.sha256(asteroid_source).hexdigest(),
 }, indent=2) + "\n")
 print(f"Browser Python bundle: {destination.stat().st_size:,} bytes")
-print(f"Discovery Python bundle: {discovery_destination.stat().st_size:,} bytes")

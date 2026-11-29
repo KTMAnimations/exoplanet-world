@@ -1,10 +1,9 @@
 "use client";
 
-import { createContext, useContext, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, LoaderCircle, LockKeyhole } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
-import { discoveryRestarting } from "@/lib/discovery-client";
 import styles from "./private-workspace-access.module.css";
 
 async function accessRequest(method = "GET", password?: string, signal?: AbortSignal) {
@@ -38,7 +37,7 @@ export function usePrivateWorkspaceAccess() {
     const locked = () => { revision.current++; setChecking(false); setUnlocked(false); };
     const timer = window.setTimeout(() => void check(), 0);
     window.addEventListener("focus", check, { signal: controller.signal });
-    window.addEventListener("discovery-locked", locked, { signal: controller.signal });
+    window.addEventListener("workspace-locked", locked, { signal: controller.signal });
     return () => { disposed = true; window.clearTimeout(timer); controller.abort(); };
   }, []);
   const unlock = useCallback(async (password: string) => {
@@ -51,33 +50,11 @@ export function usePrivateWorkspaceAccess() {
   const lock = useCallback(async () => {
     revision.current++;
     setBusy(true); setError("");
-    try { await accessRequest("DELETE"); window.dispatchEvent(new Event("discovery-locked")); }
+    try { await accessRequest("DELETE"); window.dispatchEvent(new Event("workspace-locked")); }
     catch (error) { setError(apiErrorMessage(error, "Could not lock")); }
     finally { setBusy(false); }
   }, []);
   return { unlocked, signedIn, checking, busy, error, unlock, lock };
-}
-
-const WorkspaceAccessContext = createContext<ReturnType<typeof usePrivateWorkspaceAccess> | null>(null);
-
-export function PrivateWorkspaceLock() {
-  const access = useContext(WorkspaceAccessContext);
-  if (!access) return null;
-  return <div className={styles.lockControl}><button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock</button>{access.error && <p className={styles.error} role="alert">{access.error}</p>}</div>;
-}
-
-export function PrivateWorkspace({ title, userId, onSignIn, children }: {
-  title: string;
-  userId?: string;
-  onSignIn: () => void;
-  children: ReactNode;
-}) {
-  const access = usePrivateWorkspaceAccess();
-  if (access.checking || !userId || !access.unlocked) return <div className="product-page page-enter">
-    <header className="page-head"><h1>{title}</h1></header>
-    <PrivateWorkspacePrompt access={access} title={title} onSignIn={onSignIn} />
-  </div>;
-  return <WorkspaceAccessContext.Provider value={access}>{children}</WorkspaceAccessContext.Provider>;
 }
 
 export function PrivateWorkspacePrompt({ access, title, onSignIn }: {
@@ -99,12 +76,4 @@ export function PrivateWorkspacePrompt({ access, title, onSignIn }: {
       </form>}
     {access.error && <p className={styles.error} role="alert">{access.error} <Link href="/contact">Contact support</Link></p>}
   </section>;
-}
-
-const onRestart = (update: () => void) => { window.addEventListener("discovery-restarting", update); return () => window.removeEventListener("discovery-restarting", update); };
-
-/** Reads wait out a worker restart instead of failing; say why the page is waiting. */
-export function DiscoveryRestartNotice() {
-  const restarting = useSyncExternalStore(onRestart, discoveryRestarting, () => false);
-  return restarting ? <p className={styles.restarting} role="status"><LoaderCircle className="spin" size={15} /> Discover is restarting after an update. This takes a few minutes; the page will load by itself.</p> : null;
 }

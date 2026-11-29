@@ -67,7 +67,6 @@ function harness({fetcher = async () => Response.json({planet,values:{"Planet Na
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   const mocks = { react, 'react/jsx-runtime': { jsx, jsxs: jsx }, '@/lib/planet-parameters': parameters,
-    './candidate-investigation-link': { CandidateInvestigationLink: 'CandidateInvestigationLink' },
     '@/lib/execution-context': {useObservationFetch:()=>fetcher},
     '@/lib/api-response': {apiErrorMessage,readApiResponse:async response=>{const body=await response.json();if(!response.ok)throw new Error(body.error);return body;}}, './observation-settings.module.css': { default: {} } };
   vm.runInNewContext(source, { exports, require: name => mocks[name], Error, JSON, Number, Set, Object, URLSearchParams, AbortController, AbortSignal, setTimeout, clearTimeout, fetch:fetcher });

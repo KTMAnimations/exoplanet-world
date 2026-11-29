@@ -8,7 +8,4 @@
 .error { color: var(--red); font-size: 12px; line-height: 1.6; }
 .error a { color: inherit; }
 .loading { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 40px; color: var(--muted); font-size: 13px; }
-.restarting { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; color: var(--muted); font-size: 13px; }
-.lockControl { flex-shrink: 0; text-align: right; }
-.lockControl button { white-space: nowrap; }
 @media (max-width: 760px) { .gate { padding: 28px 22px; margin: 26px auto; } }

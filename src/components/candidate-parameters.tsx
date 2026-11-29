@@ -7,11 +7,9 @@ import { candidateParameterDraft, importPlanetParameters, parameterFields, plane
   type CandidateParameterDraft, type PlanetaryParameters, type ParameterSources } from "@/lib/planet-parameters";
 import type { CandidateCatalog } from "@/lib/candidate-catalog";
 import styles from "./observation-settings.module.css";
-import { CandidateInvestigationLink } from "./candidate-investigation-link";
 
-export function CandidateParameters({ planet, observationId, value, draft, disabled, onChange }: {
+export function CandidateParameters({ planet, value, draft, disabled, onChange }: {
   planet: string; value?: PlanetaryParameters | null; draft?: CandidateParameterDraft; disabled: boolean;
-  observationId?: string;
   onChange: (parameters: PlanetaryParameters | null, draft?: CandidateParameterDraft) => void;
 }) {
   const fetch = useObservationFetch();
@@ -78,7 +76,6 @@ export function CandidateParameters({ planet, observationId, value, draft, disab
   };
   return <div className={styles.parameters}>
     <strong>Candidate fit parameters</strong>
-    {/^TOI[ _-]?\d+\.\d{2}$/i.test(planet) && <p><CandidateInvestigationLink name={planet} observationId={observationId} /></p>}
     <p className="review-help" role="status">{loading ? "Loading candidate and stellar catalog values…" : needed ? `${present} required values filled; ${needed} still needed.` : `Fit parameters are ready for ${planet}.`}</p>
     <button type="button" className="secondary-button" disabled={disabled || loading} onClick={() => { void load(); }}>Retry catalog lookup</button>
     {error && <p className="star-error" role="alert">{error}</p>}

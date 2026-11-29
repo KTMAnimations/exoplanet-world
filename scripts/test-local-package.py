@@ -11,8 +11,7 @@ with zipfile.ZipFile(root / "public/downloads/exoplanet-world-local.zip") as arc
                      "local_runner/asteroids.py", "local_runner/asteroids_worker.py", "worker/app/asteroids/browser_pixels.py",
                      "local_runner/static/workspace.js", "local_runner/static/workspace.css",
                      "local_runner/static/index.html", "worker/app/lco-instruments.json", "worker/app/exotic_process.py",
-                     "worker/app/local_results.py", "worker/app/discovery/covariance/pipeline.py",
-                     "worker/app/discovery/covariance/frozen_policy.json",
+                     "worker/app/local_results.py",
                      "requirements.txt", "constraints.txt"):
         assert prefix + required in names, required
     for name in names:

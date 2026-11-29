@@ -16,17 +16,6 @@ const nextConfig: NextConfig = {
   redirects() {
     return [
       {
-        source: "/discover",
-        has: [{ type: "query", key: "source", value: "asteroids" }],
-        destination: "/asteroids",
-        permanent: true,
-      },
-      {
-        source: "/investigations/:path*",
-        destination: "/discover/investigations/:path*",
-        permanent: true,
-      },
-      {
         source: "/:path*",
         has: [{ type: "host", value: "www\\.exoplanet\\.world" }],
         destination: "https://exoplanet.world/:path*",
@@ -36,7 +25,7 @@ const nextConfig: NextConfig = {
   },
   headers() {
     return [
-      ...["index.html", "bootstrap.json", "discovery-bootstrap.json", "runtime.json", "worker.js", "workspace.js", "workspace.css", "python.zip", "discovery-python.zip"].map((asset) => ({
+      ...["index.html", "bootstrap.json", "runtime.json", "worker.js", "workspace.js", "workspace.css", "python.zip"].map((asset) => ({
         source: `/browser/${asset}`,
         headers: [{ key: "Cache-Control", value: "no-store" }],
       })),

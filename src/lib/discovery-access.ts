@@ -20,7 +20,7 @@ export function privateWorkspaceAccess(owner: string, session: string, token: st
   const { hash, secret } = config();
   return { configured: validDiscoveryConfig(hash, secret), unlocked: verifyDiscoveryToken(token, owner, session, hash, secret) };
 }
-export async function requireDiscovery(section = "Discover") {
+export async function requireDiscovery(section: string) {
   const user = await requireUser();
   if (!(await discoveryAccess(user)).unlocked) throw new Response(`Unlock ${section} to continue.`, { status: 403 });
   return user;
@@ -84,7 +84,7 @@ export async function discoveryError(error: unknown) {
   if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status, headers: { "Cache-Control": "private, no-store", ...(error.headers.has("Retry-After") ? { "Retry-After": error.headers.get("Retry-After")! } : {}) } });
   // A refused connection means the worker is restarting, as it does on every release.
   const cause = error instanceof Error ? error.cause as { code?: unknown } | undefined : undefined;
-  if (cause?.code === "ECONNREFUSED") return NextResponse.json({ error: "Discover is restarting. Retry shortly." }, { status: 503, headers: { "Cache-Control": "private, no-store", "Retry-After": "5" } });
-  console.error("Discovery request failed", error instanceof Error ? error.name : "Unknown error");
-  return NextResponse.json({ error: "Discover is temporarily unavailable. Retry or contact support." }, { status: 502, headers: { "Cache-Control": "private, no-store" } });
+  if (cause?.code === "ECONNREFUSED") return NextResponse.json({ error: "The service is restarting. Retry shortly." }, { status: 503, headers: { "Cache-Control": "private, no-store", "Retry-After": "5" } });
+  console.error("Private workspace request failed", error instanceof Error ? error.name : "Unknown error");
+  return NextResponse.json({ error: "The service is temporarily unavailable. Retry or contact support." }, { status: 502, headers: { "Cache-Control": "private, no-store" } });
 }

@@ -27,7 +27,7 @@ from uuid import uuid4
 import httpx
 
 from .cloud import CloudError, read_json, write_json
-from . import discovery_resources as resources
+from . import helper_resources as resources
 
 BASE = '/api/local/asteroids'
 GIB = 1024 ** 3

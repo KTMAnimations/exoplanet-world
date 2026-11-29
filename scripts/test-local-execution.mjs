@@ -21,38 +21,6 @@ function load(path, mocks, globals = {}) {
   return exports;
 }
 
-test("discovery poll preserves exact worker JSON bytes and metadata checksums", async () => {
-  const device = { id: randomUUID(), user_id: randomUUID(), name: "Paired computer" };
-  // Python distinguishes integral floats and large integers; parsing this in
-  // JavaScript would change both their spelling and, for the integer, its value.
-  const snapshot = String.raw`{"id":9007199254740993,"label":"\u03b1 TESS","stellar":{"star":{"teff":3500.0,"teff_error":50.0}},"uncertainty":1e-07}`;
-  const checksum = createHash("sha256").update(snapshot).digest("hex");
-  const metadata = `${snapshot.slice(0, -1)},"sha256":"${checksum}"}`;
-  const upstream = `{"enabled":true,"run":true,"assignment":{"attempt":"${randomUUID()}","job":{"archive_metadata":{"123":${metadata}}}}}`;
-  assert.notEqual(JSON.stringify(JSON.parse(upstream)), upstream, "Fixture must expose JSON reserialization corruption");
-  const discovery = load("../src/lib/discovery-computers.ts", {
-    "@/lib/local-runner-server": { requireLocalDevice: async () => device, localJson: request => request.json() },
-    "@/lib/discovery-access": { discoveryError: error => { throw error; } },
-  }, { process: { env: { EXORELAY_LOCAL_EXECUTION_ENABLED: "true", EXORELAY_WORKER_TOKEN: "test-worker-token" } },
-    Headers, AbortSignal,
-    fetch: async (url, init) => {
-      assert.ok(url.endsWith(`/discovery/${device.user_id}/computers/${device.id}/poll`));
-      assert.equal(init.headers.get("Authorization"), "Bearer test-worker-token");
-      assert.equal(JSON.parse(init.body).name, device.name);
-      return new Response(upstream, { headers: { "Content-Type": "application/json" } });
-    },
-  });
-  const response = await discovery.localDiscovery(new Request("https://example.test/api/local/discovery/poll", {
-    method: "POST", body: JSON.stringify({ name: "Untrusted client name", protocol: {} }),
-  }), ["poll"]);
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get("Cache-Control"), "private, no-store");
-  assert.match(response.headers.get("Content-Type"), /^application\/json\b/);
-  const body = await response.text();
-  assert.equal(body, upstream, "Scientific metadata must survive the web proxy byte-for-byte");
-  assert.equal(JSON.parse(body).assignment.job.archive_metadata["123"].sha256, checksum);
-});
-
 test("local protocol uses real PostgreSQL semantics for pairing, isolation, attempts and publication", async t => {
   const db = new PGlite();
   const root = await mkdtemp(join(tmpdir(), "exorelay-local-api-"));
@@ -119,39 +87,6 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     assert.equal((await call("devices", { body: { code: device.code.slice(0,5) + "–" + device.code.slice(5) } })).status, 200);
     assert.equal((await call("devices", { body: { code: device.code } })).status, 409);
     assert.equal((await call("pair", { method: "GET", token: device.token })).body.user.id, owner);
-    await t.test("discovery devices require authenticated uploads", async () => {
-      const calls = []; let privateUnlocked = true;
-      const discovery = load("../src/lib/discovery-computers.ts", {
-        "@/lib/db": { query: (sql, values) => db.query(sql, values), transaction: callback => db.transaction(tx => callback(tx)) },
-        "@/lib/session": { assertSameOrigin: request => { if (request.headers.get("origin") !== "https://example.test") throw new Response("Cross-origin", { status: 403 }); } },
-        "@/lib/discovery-access": {
-          requireDiscovery: async () => { if (!privateUnlocked) throw new Response("Locked", { status: 403 }); return { id: currentUser }; },
-          discoveryError: async error => Response.json({ error: error instanceof Response ? await error.text() : "Failed" }, { status: error.status ?? 500 }),
-        },
-        "@/lib/local-runner-server": handler,
-      }, { process: environment, Headers, AbortSignal, TransformStream,
-        fetch: async (url, init) => {
-          calls.push({ url, init, body: init.body instanceof ReadableStream ? await new Response(init.body).text() : init.body });
-          return Response.json(init.method === "POST" ? { accepted: true } : { computers: [{ id: device.id, enabled: true, state: "running" }, { id: randomUUID(), name: "Hidden computer" }] });
-        } });
-      const local = (action, body = {}, token = device.token, headers = {}) => discovery.localDiscovery(new Request("https://example.test/api/local/discovery/poll", {
-        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body),
-      }), action.split("/"));
-      assert.equal((await local("poll", {}, "wrong")).status, 401);
-      assert.equal((await local("poll", { name: "Spoofed name", protocol: {} })).status, 200);
-      assert.equal(JSON.parse(calls.at(-1).body).name, "Test computer");
-      assert.ok(calls.at(-1).url.includes(`/discovery/${owner}/computers/${device.id}/poll`));
-      const job = randomUUID(), attempt = randomUUID();
-      const headers = { "Content-Type": "application/zip", "x-local-attempt": attempt, "x-content-sha256": "a".repeat(64) };
-      assert.equal((await local(`jobs/${job}/results`, "evidence", device.token, headers)).status, 200);
-      assert.equal(calls.at(-1).body, "evidence");
-      assert.equal(calls.at(-1).init.headers.get("x-local-attempt"), attempt);
-      await db.query("UPDATE local_devices SET revoked_at=now() WHERE id=$1", [device.id]);
-      const before = calls.length;
-      assert.equal((await local(`jobs/${job}/results`, "evidence", device.token, headers)).status, 401);
-      assert.equal(calls.length, before, "Revoked devices cannot relay results");
-      await db.query("UPDATE local_devices SET revoked_at=NULL WHERE id=$1", [device.id]);
-    });
     assert.equal((await call("access", { method: "GET", token: device.token })).body.unlocked, false);
     assert.equal((await call("access", { token: device.token, body: { password: "incorrect" } })).status, 403);
     const unlocked = await call("access", { token: device.token, body: { password: "test-only-password" } });
@@ -370,63 +305,4 @@ test("device authentication proceeds when publication locks its best-effort hear
   const request = new Request("https://example.test", { headers: { Authorization: `Bearer ${"a".repeat(43)}` } });
   assert.equal(await handler.requireLocalDevice(request), device);
   assert.equal(heartbeatSkipped, true, "A skipped presence update must not revoke an authenticated computer");
-});
-
-test("discovery uploads leave capacity for polls and release admission on success, failure and revocation", async () => {
-  const device = { id: randomUUID(), user_id: randomUUID(), name: "Test computer" };
-  const pending = []; let waiter, transactions = 0, active = 0, maximum = 0, revoked = false;
-  const access = load("../src/lib/discovery-access.ts", {
-    "next/server": { NextResponse: { json: (body, options) => Response.json(body, options) } },
-  }, { console: { error() {} } });
-  const discovery = load("../src/lib/discovery-computers.ts", {
-    "@/lib/db": { transaction: async callback => {
-      transactions++; active++; maximum = Math.max(maximum, active);
-      try { return await callback({ query: async () => ({ rows: revoked ? [] : [device] }) }); }
-      finally { active--; }
-    } },
-    "@/lib/discovery-access": access,
-    "@/lib/local-runner-server": { requireLocalDevice: async () => device, localJson: request => request.json() },
-  }, { process: { env: { EXORELAY_LOCAL_EXECUTION_ENABLED: "true" } }, Headers, AbortSignal, TransformStream,
-    fetch: async url => {
-      if (url.endsWith("/poll")) return Response.json({ heartbeat: true });
-      return new Promise((resolve, reject) => {
-        pending.push({ resolve, reject });
-        if (waiter && pending.length >= waiter.count) { waiter.resolve(); waiter = undefined; }
-      });
-    }, console: { error() {} },
-  });
-  const waitForStarts = count => pending.length >= count ? Promise.resolve() : new Promise(resolve => { waiter = { count, resolve }; });
-  const upload = () => discovery.localDiscovery(new Request("https://example.test", { method: "POST", body: "evidence",
-    headers: { "Content-Type": "application/zip", "x-local-attempt": randomUUID(), "x-content-sha256": "a".repeat(64) },
-  }), ["jobs", randomUUID(), "results"]);
-  try {
-    const first = upload(), second = upload(), third = upload(), fourth = upload();
-    await waitForStarts(4);
-    const busy = await upload();
-    assert.equal(busy.status, 503);
-    assert.equal(busy.headers.get("Retry-After"), "10");
-    assert.equal(transactions, 4, "Excess uploads cannot occupy a database connection while waiting");
-    const poll = await discovery.localDiscovery(new Request("https://example.test", { method: "POST", body: "{}" }), ["poll"]);
-    assert.equal(poll.status, 200, "Slots can renew leases while the upload limit is full");
-    assert.equal(transactions, 4);
-    pending[0].resolve(Response.json({ accepted: true }));
-    assert.equal((await first).status, 200);
-    const failed = upload(); await waitForStarts(5);
-    pending[4].reject(new Error("Worker connection interrupted"));
-    assert.equal((await failed).status, 502);
-    revoked = true;
-    assert.equal((await upload()).status, 401, "Revocation is rechecked inside the publication transaction");
-    revoked = false;
-    const replacement = upload(); await waitForStarts(6);
-    pending[5].resolve(Response.json({ accepted: true }));
-    pending[1].resolve(Response.json({ accepted: true }));
-    pending[2].resolve(Response.json({ accepted: true }));
-    pending[3].resolve(Response.json({ accepted: true }));
-    assert.equal((await replacement).status, 200, "Failed and revoked uploads release their admission slot");
-    assert.equal((await second).status, 200);
-    assert.equal((await third).status, 200);
-    assert.equal((await fourth).status, 200);
-    assert.equal(maximum, 4);
-    assert.equal(active, 0);
-  } finally { for (const entry of pending) entry.resolve(Response.json({ accepted: true })); }
 });

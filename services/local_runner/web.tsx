@@ -3,7 +3,6 @@ import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { NumberInputScrollGuard } from "@/components/number-input-scroll-guard";
 import { ObservationSelection } from "@/components/observation-selection";
-import { InvestigationSiteContext } from "@/components/candidate-investigation-link";
 import { ReportRefit } from "@/components/report-refit";
 import { PublicArchiveBrowser } from "@/components/public-archive-browser";
 import { QuickLookCurve } from "@/components/quick-look-curve";
@@ -23,9 +22,7 @@ type Account = { server: string; user: { id: string; observerCode: string } | nu
   asteroids?: { enabled: boolean; workers: number; max_workers: number; running_count: number; error: string; mean_seconds: number | null;
     totals: { fields: number; failed: number; unmatched: number; catalog_match: number };
     slots: { index: number; state: string; message: string; field: { date: string; ra: number; dec: number } | null }[];
-    recent: { search: { date: string; ra: number; dec: number }; state: string; tracks: Record<string, number>; reason?: string; seconds: number }[] };
-  discovery?: { enabled: boolean; running: boolean; message: string; error: string;
-    worker_count?: number; running_count?: number; synced_count?: number } };
+    recent: { search: { date: string; ra: number; dec: number }; state: string; tracks: Record<string, number>; reason?: string; seconds: number }[] } };
 const requestedJob = () => new URLSearchParams(location.hash.slice(1)).get("job");
 async function post(path: string, body?: unknown) {
   return readApiResponse<{ job?: LocalJob }>(await fetch(path, { method: "POST", ...(body ? {
@@ -91,9 +88,8 @@ function Workspace() {
     })),
     ...(uploadProgress !== null ? [{ id: "upload", title: "Opening observation", message: "Reading file", percent: uploadProgress }] : []),
     ...(account?.asteroids?.slots ?? []).filter(slot => slot.field).map(slot => ({ id: `asteroids:${slot.index}`, title: `Asteroids · ${slot.field!.date}`, message: slot.message, percent: null })),
-    ...(account?.discovery?.enabled || account?.discovery?.running ? [{ id: "discovery", title: "TESS Discovery", message: account.discovery.message, percent: null }] : []),
   ].map(task => ({ ...task, runtime: "helper", ...(connectionError ? { message: "Helper disconnected. Reconnecting…", percent: null } : {}) }));
-  return <InvestigationSiteContext value={account?.server || "https://exoplanet.world"}><div className="local-workspace">
+  return <div className="local-workspace">
     <header className="local-header"><a href="/" onClick={event => { event.preventDefault(); select(null); }}><strong>Exoplanet World</strong><span>On this computer</span></a>
       {account?.user && <span>Observer {account.user.observerCode}</span>}
       <KeepRunningTasks activities={progressTasks} />
@@ -125,13 +121,6 @@ function Workspace() {
           onChange={event => void action('/api/local/asteroids', { enabled: false, workers: Number(event.target.value) }).catch(() => {})}>
           {Array.from({ length: account.asteroids.max_workers }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n}</option>)}</select></label>
         {!!account.asteroids.recent.length && <details><summary>Recent fields</summary>{account.asteroids.recent.map((entry, i) => <p key={i}>{entry.search.date} · RA {entry.search.ra.toFixed(2)}° · {entry.state === 'failed' ? entry.reason : `${entry.tracks.unmatched ?? 0} unmatched, ${entry.tracks.catalog_match ?? 0} known`} · {Math.round(entry.seconds)} s</p>)}</details>}
-      </section>}
-      {account?.user && !account.revoked && <section className="local-card"><h2>Shared discovery survey</h2>
-        <p role="status">{account.discovery?.message || "Connecting to discovery…"}</p>
-        {account.discovery?.worker_count !== undefined && <p>{account.discovery.running_count ?? (account.discovery.running ? 1 : 0)} of {account.discovery.worker_count} {account.discovery.worker_count === 1 ? "worker" : "workers"} searching{account.discovery.synced_count !== undefined ? ` · ${account.discovery.synced_count} ${account.discovery.synced_count === 1 ? "search" : "searches"} synced this session` : ""}</p>}
-        {account.discovery?.error && <p className="star-error">{account.discovery.error}</p>}
-        <p>Discovery runs parallel searches within this computer’s CPU and memory capacity on macOS or Linux, and yields to local observations. Keep the helper running and this computer awake.</p>
-        <a className="secondary-button" href={`${account.server}/discover`} target="_blank" rel="noreferrer">Manage discovery on the website ↗</a>
       </section>}
       {account?.user && !job && !selected && <>
         <section className="local-card"><h2>Choose data</h2><p>Keep the helper running and your computer awake until the reduction finishes.</p>
@@ -172,7 +161,7 @@ function Workspace() {
       </>}
       {account?.user && <section className="local-card" id="astrometry-settings"><h2>Optional image aids</h2><p>An Astrometry.net key entered here is stored only on this computer. Installed ASTAP or Astrometry.net engines can also be configured in the helper’s launch options.</p><AstrometryAccountSettings accountId={account.user.id} /></section>}
     </main>
-  </div></InvestigationSiteContext>;
+  </div>;
 }
 
 createRoot(document.getElementById("root")!).render(<><NumberInputScrollGuard /><Workspace /></>);

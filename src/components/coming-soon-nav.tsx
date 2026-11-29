@@ -7,13 +7,11 @@ import { useEffect, useId, useRef, useState } from "react";
 import styles from "./coming-soon-nav.module.css";
 
 const pages = [
-  { view: "discover", href: "/discover", label: "Discover" },
   { view: "asteroids", href: "/asteroids", label: "Asteroids" },
 ];
 
 function warmWorkspace(view: string) {
   if (!allowListingPreload()) return;
-  if (view === "discover") void import("./discovery-workspace").catch(() => {});
   if (view === "asteroids") void import("./asteroids-workspace").catch(() => {});
 }
 

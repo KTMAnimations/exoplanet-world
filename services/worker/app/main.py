@@ -49,9 +49,6 @@ from .liverpool import MANIFEST as LIVERPOOL_MANIFEST, archive as liverpool, imp
 from .liverpool_recent import recent_targets as liverpool_recent
 from .aavso_records import record_count as aavso_record_count
 from .models import PublishedTransitRequest
-from .discovery.manager import DiscoveryManager
-from .discovery.api import router as discovery_router
-from .discovery.contribution_api import router as contribution_router
 from .rubin.manager import RubinManager
 from .rubin.api import router as rubin_router
 from .asteroids.manager import AsteroidManager
@@ -59,24 +56,6 @@ from .asteroids.api import router as asteroid_router
 
 @asynccontextmanager
 async def lifespan(_app):
-    discovery_ready.clear()
-    stopping = asyncio.Event()
-
-    async def start_discovery():
-        # Rebuilding Discovery's evidence index can take a minute. It must not
-        # keep uploads, reductions and health requests behind a closed port.
-        while not stopping.is_set():
-            try:
-                await asyncio.to_thread(discovery.start)
-                discovery_ready.set()
-                return
-            except Exception:
-                logging.getLogger(__name__).exception("Discovery startup will retry")
-                try:
-                    await asyncio.wait_for(stopping.wait(), timeout=30)
-                except asyncio.TimeoutError:
-                    pass
-
     async def maintain():
         while True:
             try:
@@ -89,33 +68,23 @@ async def lifespan(_app):
             except Exception:
                 logging.getLogger(__name__).exception("Storage maintenance failed")
             await asyncio.sleep(300)
-    startup = None
     catalog_stopping = Event()
     if os.environ.get('EXOPLANET_WORLD_LOCAL_HELPER') != '1':
         from . import nasa_snapshot
         # Reductions fall back to this copy only while NASA is offline.
         Thread(target=nasa_snapshot.maintain, args=(nasa_snapshot.folder(store.path.parent), catalog_stopping),
                name="nasa-catalog-copy", daemon=True).start()
-        startup = asyncio.create_task(start_discovery())
         await asyncio.to_thread(rubin.start)
         await asyncio.to_thread(asteroids.start)
-    else:
-        discovery_ready.set()
     task = asyncio.create_task(maintain())
     try:
         yield
     finally:
-        stopping.set()
         catalog_stopping.set()
         liverpool_recent.close()
         aavso_record_count.close()
-        if startup is not None:
-            # Do not cancel a live to_thread scan and race stop() against it.
-            await startup
-        discovery_ready.clear()
         await asyncio.to_thread(rubin.stop)
         await asyncio.to_thread(asteroids.stop)
-        await asyncio.to_thread(discovery.stop)
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
@@ -237,12 +206,7 @@ def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
 
 Auth = Annotated[None, Depends(authorize)]
 
-# Yield to native EXOTIC reductions/refits. Imports, review aids and a browser's
-# bounded server plate solve run alongside the low-priority discovery workers.
-discovery = DiscoveryManager(lambda: bool(executions.count(executor=executor)))
-discovery_ready = Event()
-app.include_router(discovery_router(discovery, authorize, ready=discovery_ready.is_set))
-app.include_router(contribution_router(discovery, authorize, ready=discovery_ready.is_set))
+# Background surveys yield to native EXOTIC reductions and refits.
 rubin = RubinManager(lambda: bool(executions.count(executor=executor)))
 app.include_router(rubin_router(rubin, authorize))
 asteroids = AsteroidManager(lambda: bool(executions.count(executor=executor)))

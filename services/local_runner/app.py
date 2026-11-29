@@ -53,33 +53,13 @@ def archive_is_bad(flags, user_id, run):
 
 
 def create_app(root: Path, server: str, port: int, *, worker=None, static: Path | None = None):
-    from .discovery_resources import resources, evidence_budget
-    discovery_plan = resources()
-    # Configure the helper's retained-evidence budget before worker imports read it.
-    if not any(key in os.environ for key in ('EXOPLANET_WORLD_DISCOVERY_EVIDENCE_BYTES', 'EXORELAY_DISCOVERY_EVIDENCE_BYTES')):
-        os.environ['EXOPLANET_WORLD_DISCOVERY_EVIDENCE_BYTES'] = str(evidence_budget(discovery_plan['workers']))
     if worker is None:
         from app import main as worker
     from app.storage import require_space
     from app.runner import _safe_child
     cloud = CloudConnection(root / "private", server, port)
-    from .discovery import DiscoveryPool
-    discovery_client = DiscoveryPool(cloud, root, lambda: bool(worker.executions.count()), workers=discovery_plan['workers'])
     from .asteroids import AsteroidPool
-    reserved = {'asteroids': 0}
-
-    def reserve(kind, count):
-        reserved[kind] = count
-        for client in discovery_client.clients[:sum(reserved.values())]:
-            # Stop the numerical process before admitting asteroid
-            # workers; the discovery heartbeat retains its resumable assignment.
-            client.suspend(True)
-            if not client.saved:
-                client.terminate()
-
-    asteroid_client = AsteroidPool(cloud, root, lambda: bool(worker.executions.count()), lambda count: reserve('asteroids', count))
-    for client in discovery_client.clients:
-        client.busy = lambda slot=client.slot: bool(worker.executions.count()) or slot < sum(reserved.values())
+    asteroid_client = AsteroidPool(cloud, root, lambda: bool(worker.executions.count()), lambda count: None)
     session = secrets.token_urlsafe(32)
     static = static or Path(__file__).with_name("static")
     origin = f"http://127.0.0.1:{port}"
@@ -136,13 +116,11 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
         async with worker.lifespan(worker.app):
             task = asyncio.create_task(synchronize())
             try:
-                discovery_client.start()
                 asteroid_client.start()
                 yield
             finally:
                 try:
                     await asyncio.to_thread(asteroid_client.stop)
-                    await asyncio.to_thread(discovery_client.stop)
                     task.cancel()
                     with suppress(asyncio.CancelledError):
                         await task
@@ -153,7 +131,6 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.cloud, app.state.worker = cloud, worker
-    app.state.discovery = discovery_client
     app.state.asteroids = asteroid_client
 
     @app.get('/api/local/asteroids')
@@ -172,10 +149,6 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
         except (ValueError, TypeError) as error:
             raise HTTPException(422, str(error)) from None
         return asteroid_client.public_state()
-
-    @app.get('/api/local/discovery')
-    async def discovery_status():
-        return discovery_client.public_state()
 
     @app.exception_handler(HTTPException)
     async def failure(_request, error):
@@ -205,8 +178,7 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
 
     @app.get("/api/local/account")
     async def account():
-        return {**cloud.public_state(), 'discovery': discovery_client.public_state(),
-                'asteroids': asteroid_client.public_state()}
+        return {**cloud.public_state(), 'asteroids': asteroid_client.public_state()}
 
     @app.post("/api/local/connect")
     async def connect():

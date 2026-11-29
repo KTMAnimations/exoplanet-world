@@ -2054,9 +2054,9 @@ test('regular progress popups handle blocking, reuse, closing and opener navigat
 test('all concurrent tasks stay visible; removing one leaves the others and cleanup clears progress',async()=>{
   const h=progressWindowHarness();
   const asteroids={id:'asteroids',title:'Asteroids',message:'Searching fields',percent:null,runtime:'helper'};
-  const discovery={id:'discovery',title:'Discovery',message:'Checking periods',percent:180};
-  await h.renderTasks([asteroids,discovery]);const page=h.windows[0].document;
-  assert.equal(page.getElementById('title').textContent,'Asteroids');assert.equal(page.getElementById('title-1').textContent,'Discovery');
+  const reduction={id:'reduction',title:'Reduction',message:'Measuring frames',percent:180};
+  await h.renderTasks([asteroids,reduction]);const page=h.windows[0].document;
+  assert.equal(page.getElementById('title').textContent,'Asteroids');assert.equal(page.getElementById('title-1').textContent,'Reduction');
   assert.equal(page.getElementById('bar').style.width,'','Unknown progress never pretends to be zero');
   assert.equal(page.getElementById('bar-1').style.width,'100%');assert.equal(page.getElementById('hint').textContent,'Keep the main tab open.');
   await h.renderTasks([asteroids]);assert.equal(page.getElementById('title-1'),undefined);assert.equal(page.getElementById('hint').textContent,'Local helper');

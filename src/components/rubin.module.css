@@ -8,7 +8,7 @@
 .file { display: grid; gap: 10px; margin: 20px 0; font-size: 12px; }
 .job { display: flex; justify-content: space-between; align-items: center; gap: 20px; border: 0; border-bottom: 1px solid var(--line); padding: 22px 0; width: 100%; text-align: left; background: transparent; color: var(--ink); font: inherit; font-size: 12px; }
 .job strong { font-size: 14px; }
-.job small { display: block; margin-top: 8px; color: var(--discovery-muted); }
-.job:focus-visible { outline: 2px solid var(--discovery-accent); outline-offset: 4px; }
+.job small { display: block; margin-top: 8px; color: var(--muted); }
+.job:focus-visible { outline: 2px solid var(--green-dark); outline-offset: 4px; }
 .hash { overflow-wrap: anywhere; }
 @media (max-width: 640px) { .job { flex-wrap: wrap; gap: 12px; } .job > span:first-child { flex-basis: 100%; } }

@@ -1039,7 +1039,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         {currentPlanetLookup?.state === "unavailable" && <small className={settingStyles.source}>{isCandidate(planetName) ? "Could not verify a confirmed-planet alias. Load and review candidate fit parameters below." : "Could not verify this host. Enter the full planet designation to continue."}</small>}
       </label>
 
-      {isCandidate(planetName) && <CandidateParameters key={planetName} planet={planetName} observationId={job.id} value={settings.planetary_parameters} draft={settings.candidate_parameter_draft} disabled={disabled} onChange={(parameters, draft) => {
+      {isCandidate(planetName) && <CandidateParameters key={planetName} planet={planetName} value={settings.planetary_parameters} draft={settings.candidate_parameter_draft} disabled={disabled} onChange={(parameters, draft) => {
         setSettings(current => current?.planet_name.trim() === planetName ? { ...current, planetary_parameters: parameters, candidate_parameter_draft: draft, planetary_parameter_sources: parameters ? draft?.sources : undefined } : current);
         setError(""); setConfirmed(false);
       }} />}

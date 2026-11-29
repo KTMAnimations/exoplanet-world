@@ -282,7 +282,7 @@ test("LCO workspace duplicates require explicit confirmation before creating ano
 });
 
 
-test("LCO browsing, import and flags need a signed-in account and no Discover unlock", async () => {
+test("LCO browsing, import and flags need a signed-in account and no private unlock", async () => {
   for (const action of [r => r.get(), r => r.get(search, false), r => r.post(),
     r => r.post({ runId: run.id, query: search, confirmImport: true }),
     r => r.flag({ runId: run.id, query: search, bad: true })]) {
@@ -306,7 +306,7 @@ test("the minimum-frame filter uses complete dataset counts, includes its bounda
       return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
     useRef(initial) { const i = cursor++; if (!(i in states)) states[i] = { current: initial }; return states[i]; },
     useEffect() {}, useMemo: fn => fn(),
-  }, '@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, '@/lib/api-response': {}, '@/components/candidate-investigation-link': { CandidateInvestigationLink: 'a' } };
+  }, '@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, '@/lib/api-response': {} };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/lco-recent-targets.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText, { exports, require: name => mocks[name] ?? lcoSessionMocks[name], URLSearchParams });
@@ -425,7 +425,7 @@ test('Show more while a history check runs keeps that check and asks only about 
   const react={useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;dirty=true;}];},
     useRef(initial){const i=cursor++;if(!(i in states))states[i]={current:initial};return states[i];},
     useMemo:fn=>fn(),useEffect(fn,deps){const i=effectCursor++;if(!dependencies[i]||deps.some((value,j)=>value!==dependencies[i][j])){dependencies[i]=deps;effects.push(()=>{cleanups[i]?.();cleanups[i]=fn();});}}};
-  const mocks={react,'@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{default:'a'},'@/components/candidate-investigation-link':{CandidateInvestigationLink:'a'},
+  const mocks={react,'@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{default:'a'},
     '@/lib/api-response':{apiErrorMessage:e=>e.message,readApiResponse:async response=>{const data=await response.json();if(!response.ok)throw Error(data.error);return data;}}};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/lco-recent-targets.tsx',import.meta.url),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX},
@@ -489,7 +489,7 @@ test('editing the LCO target preserves dates and sends them with the next search
     useEffect() {}, useMemo: fn => fn(), useRef: value => ({ current: value }),
   }, '@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': {},
     '@/lib/api-response': { readApiResponse: async response => response.json() },
-    '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': {}, '@/components/lco-recent-targets': {}, '@/components/candidate-investigation-link': {} };
+    '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': {}, '@/components/lco-recent-targets': {} };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports, require: name => mocks[name] ?? lcoSessionMocks[name], AbortController, URLSearchParams,
@@ -544,7 +544,7 @@ test('repeating a cached LCO search reuses the screen and only its explicit arch
     useRef(initial){return refs[refCursor++]??(refs[refCursor-1]={current:initial});},useEffect(){},useMemo:fn=>fn(),
   },'@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{},
     '@/lib/api-response':{readApiResponse:async response=>response.json(),apiErrorMessage:error=>error.message},
-    '@/components/archive-transit-timing':{useArchiveTransitTiming:()=>({})},'@/components/archive-import-confirmation':{},'@/components/lco-recent-targets':{},'@/components/candidate-investigation-link':{}};
+    '@/components/archive-transit-timing':{useArchiveTransitTiming:()=>({})},'@/components/archive-import-confirmation':{},'@/components/lco-recent-targets':{}};
   const source=ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx',import.meta.url),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022},
   }).outputText;
