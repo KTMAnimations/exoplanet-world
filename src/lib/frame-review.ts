@@ -11,7 +11,7 @@ export function canShowReductionImages(review: ObservationReview | null,
 }
 
 export function frameWarnings(frame: ObservationFrame, reference?: ObservationFrame, transit?: string): string[] {
-  const warnings = [frame.error ? `EXOTIC cannot use this frame: ${frame.error}` : null, frame.uploaded_warning, frame.warning, transit];
+  const warnings = [frame.error ? `EXOTIC cannot use this frame: ${frame.error}` : null, frame.uploaded_warning, frame.warning, frame.screening?.star_warning, transit];
   if (!frame.error && reference && !reference.error && (frame.width !== reference.width || frame.height !== reference.height)) {
     warnings.push(`Image dimensions differ from the reference frame (${reference.width} × ${reference.height} px).`);
   }

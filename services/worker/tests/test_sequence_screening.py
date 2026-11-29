@@ -15,6 +15,25 @@ class SequenceScreeningTests(unittest.TestCase):
                         **({"jd": 2459000. + i / 1440} if times else {})}
                 for i, value in enumerate(backgrounds)}
 
+    def test_frames_whose_stars_fade_are_flagged_and_a_gradual_decline_is_not(self):
+        rows = self.rows([100.] * 12)
+        for i, signal in enumerate([1800., 1750., 1900., 1700., 1100., 900., 400., 60., 20., 30., 880., 1600.]):
+            rows[str(i)]["star_signal_adu"] = signal
+        result = screen_sequence(rows)
+        self.assertEqual([int(name) for name, row in result.items() if row["star_warning"]], [6, 7, 8, 9])
+        self.assertIn("99% fainter", result["8"]["star_warning"])
+        self.assertFalse(any(row["sequence_warning"] for row in result.values()))
+        # Frames measured before this check carry no star signal and are left alone.
+        self.assertFalse(any(row["star_warning"] for row in screen_sequence(self.rows([100.] * 12)).values()))
+
+    def test_star_signal_ignores_single_hot_pixels(self):
+        from app.sequence_screening import star_signal
+        image = np.full((200, 200), 100.)
+        image[::7, ::7] = 60000.
+        self.assertEqual(star_signal(image), 0.)
+        image[50:54, 50:54] = 4000.
+        self.assertGreater(star_signal(image), 100.)
+
     def test_conservative_rule_for_odd_even_and_quantized_sequences(self):
         for values in [[100.] * 8 + [150., 300.], [100., 101., 102., 103., 104., 105., 110.],
                        [100.] * 52 + [103., 103.01, 90.], [10., 20., 30., 40., 50., 100.]]:
