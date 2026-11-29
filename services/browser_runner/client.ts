@@ -2090,7 +2090,14 @@ export class BrowserWorkspace {
         return json(cached);
       }
       if (action === "transit-model") {
-        if (this.active) throw new Error("Wait for the current calculation to finish before loading transit parameters.");
+        // The model is read after the running calculation, not refused because of it.
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        while (this.active || this.mounting) {
+          signal?.throwIfAborted();
+          if (this.disposed) throw new Error("This browser's reduction engine has closed. Reload the page.");
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
+        signal?.throwIfAborted();
         await this.mount(job);
         return json(await this.rpc("transit-model", job, parameters));
       }
