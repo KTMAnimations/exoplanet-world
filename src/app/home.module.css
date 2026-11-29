@@ -56,7 +56,6 @@
 .nasa { width: 110px; }
 .aavso { width: 215px; }
 .lco { width: 230px; }
-.caltech { width: 160px; }
 .ucsb { width: 240px; }
 .support h2 { margin: 0; font-size: 36px; font-weight: 800; line-height: 1.15; letter-spacing: -.035em; text-transform: uppercase; }
 .share { width: min(1280px, calc(100% - 96px)); margin: 0 auto; padding: 56px 0 0; }
