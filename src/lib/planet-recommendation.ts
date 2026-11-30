@@ -60,7 +60,7 @@ function timingEvidence(name: string, rows: TransitRow[], windows: [number, numb
   if (forecast) {
     const gap = distance(forecast.midpoint, windows);
     return { distance: gap, overlaps: positive(duration) && gap <= duration / 48 + 3 * forecast.uncertainty + CLOCK_ALLOWANCE_DAYS,
-      ttv, nontransiting, forecast: true, durationKnown: positive(duration), informative: true, source: forecast.source };
+      ttv, nontransiting, forecast: true, durationKnown: positive(duration), informative: true, source: forecast.source, midpoint: forecast.midpoint };
   }
   const midpoint = (windows[0][0] + windows.at(-1)![1]) / 2;
   const estimates = records.flatMap(row => {
@@ -85,6 +85,9 @@ function timingEvidence(name: string, rows: TransitRow[], windows: [number, numb
     ttv, nontransiting, forecast: false, durationKnown: positive(best?.duration), informative: !!best };
 }
 
+// A barycentric mid-transit differs from UTC by minutes at most; the label says "about".
+const about = (midpoint: number | undefined) => positive(midpoint)
+  ? `, about ${new Date((midpoint - 2440587.5) * 86400000).toISOString().slice(11, 16)} UT` : "";
 /** A recommendation is an identity aid, never a transit detection or fit prior. */
 export function recommendPlanet(planets: PlanetIdentity[], metadata: TargetMetadata[], rows: TransitRow[], times: string[], strict?: TransitWindowMatch, events: TransitEvent[] = []): PlanetRecommendation | null {
   if (!planets.length) return null;
@@ -99,7 +102,11 @@ export function recommendPlanet(planets: PlanetIdentity[], metadata: TargetMetad
   const best = ranked[0], second = ranked[1];
   const tied = !!second && Math.abs(best.score - second.score) < 1e-6;
   const conflictingMetadata = ranked.some(other => other !== best && other.identity.score > 0);
-  const competingTiming = ranked.some(other => other !== best && (other.timing.overlaps || other.certain));
+  const competitors = ranked.filter(other => other !== best && (other.timing.overlaps || other.certain));
+  const competingTiming = competitors.length > 0;
+  // One fit models one planet, so the reviewer needs to know whose dips share the frames and when.
+  const shared = `${competitors.map(other => `${other.planet.name}${about(other.timing.midpoint)}`).join("; ")}`;
+  const sharedNote = `${positive(best.timing.midpoint) ? ` Mid-transit${about(best.timing.midpoint).slice(1)}.` : ""} Also in these frames: ${shared}.`;
   const allForecast = ranked.every(other => other.timing.forecast || other.timing.nontransiting);
   const outside = best.strictMatch?.status === "outside" || best.timing.forecast && best.timing.durationKnown && !best.timing.overlaps;
   let confidence: PlanetRecommendation["confidence"] = "low";
@@ -110,13 +117,13 @@ export function recommendPlanet(planets: PlanetIdentity[], metadata: TargetMetad
     if (best.identity.score < 100 && !competingTiming && (best.certain || best.timing.forecast && best.timing.overlaps && allForecast)) {
       confidence = "high"; reason += " Transit timing also overlaps.";
     }
-    if (competingTiming && best.timing.overlaps) reason += " Another planet’s timing window may touch these frames.";
+    if (competingTiming && best.timing.overlaps) reason += sharedNote;
     if (conflictingMetadata) { confidence = "low"; reason += " Metadata names more than one planet."; }
     else if (outside || best.timing.nontransiting) { confidence = "low"; reason += " The transit timing does not support it."; }
   } else if (best.certain || best.timing.forecast && best.timing.overlaps) {
     confidence = !competingTiming && (best.certain || allForecast) ? "high" : "medium";
     reason = best.timing.forecast ? "Published TTV forecast overlaps these frames." : "Published transit timing overlaps these frames.";
-    if (competingTiming) reason += " Another planet may also transit.";
+    if (competingTiming) reason += sharedNote;
   } else if (best.timing.overlaps) {
     confidence = best.timing.ttv ? "low" : "medium";
     reason = best.timing.ttv ? "Nearest nominal transit overlaps; timing variations are not bounded." : "Approximate transit timing overlaps these frames.";
