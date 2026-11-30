@@ -60,7 +60,9 @@ function timingEvidence(name: string, rows: TransitRow[], windows: [number, numb
   if (forecast) {
     const gap = distance(forecast.midpoint, windows);
     return { distance: gap, overlaps: positive(duration) && gap <= duration / 48 + 3 * forecast.uncertainty + CLOCK_ALLOWANCE_DAYS,
-      ttv, nontransiting, forecast: true, durationKnown: positive(duration), informative: true, source: forecast.source, midpoint: forecast.midpoint };
+      ttv, nontransiting, forecast: true, durationKnown: positive(duration), informative: true, source: forecast.source, midpoint: forecast.midpoint,
+      // Time between the mid-transit and the nearer end of the frames: the baseline a fit gets on its short side.
+      margin: Math.max(...windows.map(([a, b]) => Math.min(forecast.midpoint - a, b - forecast.midpoint))) };
   }
   const midpoint = (windows[0][0] + windows.at(-1)![1]) / 2;
   const estimates = records.flatMap(row => {
@@ -98,7 +100,8 @@ export function recommendPlanet(planets: PlanetIdentity[], metadata: TargetMetad
     const certain = strict?.planet === planet.name && strictMatch?.status === "overlap";
     const timingScore = timing.nontransiting ? -100 : certain ? 50 : timing.overlaps ? timing.forecast ? 50 : 25 : timing.informative ? 10 / (1 + timing.distance * 24) : 0;
     return { planet, identity, timing, strictMatch, certain, score: identity.score * 10 + timingScore };
-  }).sort((a, b) => b.score - a.score || a.planet.name.localeCompare(b.planet.name));
+  // Equal evidence: prefer the transit the frames cover best, then the name for a stable order.
+  }).sort((a, b) => b.score - a.score || (b.timing.margin ?? -Infinity) - (a.timing.margin ?? -Infinity) || a.planet.name.localeCompare(b.planet.name));
   const best = ranked[0], second = ranked[1];
   const tied = !!second && Math.abs(best.score - second.score) < 1e-6;
   const conflictingMetadata = ranked.some(other => other !== best && other.identity.score > 0);
@@ -124,6 +127,7 @@ export function recommendPlanet(planets: PlanetIdentity[], metadata: TargetMetad
     confidence = !competingTiming && (best.certain || allForecast) ? "high" : "medium";
     reason = best.timing.forecast ? "Published TTV forecast overlaps these frames." : "Published transit timing overlaps these frames.";
     if (competingTiming) reason += sharedNote;
+    if (tied && positive(best.timing.margin)) reason += ` ${best.planet.name} has the most frames on both sides of its transit.`;
   } else if (best.timing.overlaps) {
     confidence = best.timing.ttv ? "low" : "medium";
     reason = best.timing.ttv ? "Nearest nominal transit overlaps; timing variations are not bounded." : "Approximate transit timing overlaps these frames.";

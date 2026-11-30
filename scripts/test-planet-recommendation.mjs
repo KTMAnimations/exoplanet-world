@@ -64,8 +64,8 @@ test('an individual TTV event can differ from a linear forecast, without extrapo
  const night=Array.from({length:384},(_,i)=>new Date(Date.UTC(2017,9,3,20,35+i)).toISOString());
  const two=identities('TRAPPIST-1','bcdefgh').flatMap(p=>data.planets[p.name].map(([m,u])=>({name:p.name,midpoint:m+data.offset,uncertainty:u,source:data.source})));
  const shared=suggest(identities('TRAPPIST-1','bcdefgh'),[],identities('TRAPPIST-1','bcdefgh').map(p=>row(p.name,jd+1,1)),night,two);
- assert.equal(shared.name,'TRAPPIST-1 d');assert.equal(shared.confidence,'low');assert.deepEqual(shared.alternatives[0],'TRAPPIST-1 f');
- assert.match(shared.reason,/Mid-transit about 01:5\d UT\. Also in these frames: TRAPPIST-1 f, about 22:5\d UT\./);
+ assert.equal(shared.name,'TRAPPIST-1 f');assert.equal(shared.confidence,'low');assert.deepEqual(shared.alternatives[0],'TRAPPIST-1 d');
+ assert.match(shared.reason,/Mid-transit about 22:5\d UT\. Also in these frames: TRAPPIST-1 d, about 01:5\d UT\. TRAPPIST-1 f has the most frames on both sides of its transit\./);
 });
 
 test('missing data gives a deterministic, visibly ambiguous fallback and preserves manual choices',()=>{
