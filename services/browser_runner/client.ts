@@ -71,6 +71,10 @@ type Reply = { id?: number; event?: string; error?: string; fatal?: boolean; sou
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const randomKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const detail = (error: unknown) => apiErrorMessage(error, "Local computation failed");
+// A finished fit that could not be stored or uploaded is a save problem, not a failed calculation.
+const saveDetail = (error: unknown) => apiErrorMessage(error, "Could not save the results");
+// Waits between automatic attempts to save a finished fit: about half an hour in total.
+const SAVE_RETRY_SECONDS = [10, 20, 40, 80, 160, 300, 300, 300, 300, 300];
 const originalsReleasedMessage = "AAVSO confirmed this submission, so its original frames were removed from this browser. Results and plots are saved to your account.";
 // Saved results, reports and review choices do not read the original frames.
 const releasedActions = new Set(["cancel", "stop-and-edit", "transit-model", "report", "quick-look"]);
@@ -1629,8 +1633,27 @@ export class BrowserWorkspace {
       this.changed(job, { synced: true, syncError: "" }); await this.save(job);
     } catch (error) {
       if (!current()) return;
-      this.changed(job, { syncError: detail(error) }); await this.save(job).catch(() => {});
+      this.changed(job, { syncError: saveDetail(error) }); await this.save(job).catch(() => {});
       await this.syncStatus(job);
+    }
+  }
+
+  /** Store a finished fit in this browser and the account, retrying while storage or the account is busy. */
+  private async saveFinished(job: BrowserJob) {
+    const attempt = job.attempt;
+    const current = () => !this.disposed && job.attempt === attempt && this.jobs.get(job.id) === job && job.state === "succeeded";
+    for (let round = 0; current(); round++) {
+      try {
+        await this.save(job);
+        await this.syncResults(job);
+      } catch (error) {
+        if (current()) this.changed(job, { syncError: saveDetail(error) });
+      }
+      // Previews load after the first save attempt, so a slow image never delays the upload.
+      if (round === 0) await this.loadArtifacts(job).catch(() => {});
+      if (!current() || job.synced || job.accountResults || round >= SAVE_RETRY_SECONDS.length) return;
+      this.onChange();
+      await new Promise(resolve => setTimeout(resolve, SAVE_RETRY_SECONDS[round] * 1000));
     }
   }
 
@@ -1694,13 +1717,12 @@ export class BrowserWorkspace {
         this.changed(job, { state: "succeeded", progress: 100, message: "EXOTIC completed" });
         // Publishing the finished fit must not depend on displaying every
         // preview. A missing diagnostic image can be retried independently.
-        await this.save(job); await this.syncResults(job);
-        await this.loadArtifacts(job).catch(() => {});
+        await this.saveFinished(job);
       } catch (error) { if (operation === this.operation) {
         // Saving/displaying a finished fit can fail independently of the fit.
         // Retain its result in memory and offer result-sync retry, not a rerun.
         if (job.state === "succeeded") {
-          this.changed(job, { syncError: `EXOTIC completed, but saving its results needs retry: ${detail(error)}` });
+          this.changed(job, { syncError: `EXOTIC completed, but saving its results needs retry: ${saveDetail(error)}` });
           await this.loadArtifacts(job).catch(() => {});
           await this.save(job).catch(() => {});
         } else {

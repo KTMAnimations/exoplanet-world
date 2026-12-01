@@ -1299,7 +1299,7 @@ function FailureStep({ job, disabled = false, onRetry, onReset }: { job: JobReco
   if (job.execution?.kind === "local" && job.execution.phase === "syncing" && job.execution.syncError) {
     return <section className="single-task single-task--failure"><span className="micro-label">ACCOUNT SAVE FAILED</span>
       <h2>Results need saving</h2><p>{job.execution.syncError}</p>
-      <p>EXOTIC finished in your browser. Open the browser where it finished and choose “Save results to account”.</p>
+      <p>EXOTIC finished in your browser. The tab where it finished retries the save for about 30 minutes; you can also choose “Save results to account” there.</p>
       <SupportLink jobId={job.id} stage="reduction" /></section>;
   }
   const failure = reductionFailure(job);
