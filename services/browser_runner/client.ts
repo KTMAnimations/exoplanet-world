@@ -232,10 +232,11 @@ async function releaseOriginals(userId: string, id: string): Promise<boolean> {
 const releasing = new Map<string, Promise<void>>();
 const released = new Set<string>();
 
-/** Once the account holds a finished result, this browser keeps no copy of its frames or working files. */
-export function releaseSubmittedOriginals(userId: string, jobs: readonly Pick<JobRecord, "id" | "state">[]): Promise<void> {
+/** Once the account holds a finished result, or the observation moved to the server, this browser keeps no copy of it. */
+export function releaseSubmittedOriginals(userId: string, jobs: readonly Pick<JobRecord, "id" | "state" | "execution">[]): Promise<void> {
   if (!browserDiskAvailable() || !navigator.locks || !globalThis.indexedDB) return Promise.resolve();
-  return Promise.allSettled(jobs.filter(job => job.state === "succeeded")
+  // An observation the account no longer assigns to a browser is checked too: its local copy is left over.
+  return Promise.allSettled(jobs.filter(job => job.state === "succeeded" || !job.execution && ["ready", "failed", "cancelled"].includes(job.state))
     .map(job => {
       const key = `${userId}:${job.id}`;
       if (released.has(key)) return;

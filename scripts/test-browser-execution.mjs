@@ -1787,6 +1787,16 @@ test('a finished result the account holds keeps no local files, submitted or not
   assert.deepEqual(h.removed, []);
 });
 
+test('an observation moved to the server leaves no copy in this browser, while one still owned by a browser is untouched', async () => {
+  const h = releaseHarness();
+  h.local('moved', { serverMode: true, state: 'ready' }); h.local('reviewing', { state: 'ready', synced: false });
+  h.local('owned', { serverMode: true, state: 'ready' });
+  await h.release('owner', [{ id: 'moved', state: 'ready', execution: null }, { id: 'reviewing', state: 'ready', execution: null },
+    { id: 'owned', state: 'ready', execution: { kind: 'local', runtime: 'browser' } }]);
+  assert.deepEqual(h.removed, [h.key('moved')]); assert.deepEqual(h.sourcesOnly, []);
+  assert.ok(h.records.reviewing.directory); assert.ok(h.records.owned.directory);
+});
+
 test('a submitted result still uploading keeps its working files until the account has it', async () => {
   const h = releaseHarness();
   h.local('uploading', { synced: false });
