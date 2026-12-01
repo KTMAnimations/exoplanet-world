@@ -284,7 +284,13 @@ async function execute(message) {
     if (diskRoot) throw new Error('Reopen the worker before opening another local filesystem.');
     send({ event: 'progress', message: 'Opening local disk storage…' });
     diskStore = await storage.mountDisk(python, root, message.storageKey, globalThis.browserDiskWasmURL, error => {
-      diskFailure = `Local disk storage failed. Free space or reopen this observation to recover its last saved state. ${error?.message || ''}`;
+      // The first failure is the cause. A full disk makes SQLite roll back, and
+      // later reads of the files it discarded would otherwise replace the message.
+      if (diskFailure) return;
+      const reason = String(error?.message || '');
+      diskFailure = /SQLITE_FULL|disk is full|QuotaExceeded|quota/i.test(reason)
+        ? 'This computer or browser is out of storage space. Free disk space or remove finished observations from this browser, then reopen this observation; it resumes from its last saved state.'
+        : `Local disk storage failed. Free space or reopen this observation to recover its last saved state. ${reason}`;
     }, storage.sqlite);
     diskRoot = root;
     python.runPython('engine.disk_backed = True');
