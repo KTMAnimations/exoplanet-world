@@ -1,7 +1,7 @@
 import { liverpoolTiming } from "@/lib/archive-candidates";
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
-import { discoveryBody } from "@/lib/discovery-access";
+import { jsonBody } from "@/lib/request-body";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { query } from "@/lib/db";
 import { serializeJob, type JobRow } from "@/lib/jobs";
@@ -52,7 +52,7 @@ export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
     const user = await requireUser();
-    const body = await discoveryBody(request, 1024);
+    const body = await jsonBody(request, 1024);
     const search = liverpoolQuery(body?.query);
     if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId))
       throw new Response("Choose a Liverpool sequence from the results.", { status: 422 });
@@ -88,7 +88,7 @@ export async function PUT(request: Request) {
   try {
     assertSameOrigin(request);
     const user = await requireUser();
-    const body = await discoveryBody(request, 1024);
+    const body = await jsonBody(request, 1024);
     const search = liverpoolQuery(body?.query);
     if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId) || typeof body?.bad !== "boolean")
       throw new Response("Choose a Liverpool dataset to flag.", { status: 422 });

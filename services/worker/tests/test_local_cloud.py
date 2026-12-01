@@ -173,7 +173,7 @@ class LocalCloudTests(unittest.TestCase):
                 cloud.request('POST', '/poll')
             factory.assert_not_called()
 
-    def test_app_lifespan_closes_cloud_after_stopping_workers_even_if_start_fails(self):
+    def test_app_lifespan_closes_cloud_on_shutdown(self):
         from fastapi.testclient import TestClient
         from local_runner.app import create_app
         @asynccontextmanager
@@ -181,26 +181,13 @@ class LocalCloudTests(unittest.TestCase):
             yield
         worker = SimpleNamespace(app=object(), store=object(), lifespan=lifespan,
                                  executions=SimpleNamespace(count=lambda: 0, jobs={}))
-        for start_fails in (False, True):
-            with self.subTest(start_fails=start_fails), \
-                    patch.dict(os.environ, {'EXOPLANET_WORLD_WORKER_TOKEN': 'test-token'}), \
-                    patch('local_runner.asteroids.AsteroidPool') as pool:
-                if start_fails:
-                    pool.return_value.start.side_effect = RuntimeError('Cannot start workers')
-                app = create_app(Path(self.temp.name), 'https://example.test', 8765, worker=worker)
-                cloud = app.state.cloud
-                with patch.object(cloud, 'sync_once'), patch.object(cloud, 'close', wraps=cloud.close) as close:
-                    if start_fails:
-                        with self.assertRaisesRegex(RuntimeError, 'Cannot start workers'):
-                            with TestClient(app):
-                                pass
-                    else:
-                        with TestClient(app):
-                            close.assert_not_called()
-                    pool.return_value.stop.assert_called_once()
-                    close.assert_called_once()
-                    self.assertTrue(cloud._closed)
-
+        with patch.dict(os.environ, {'EXOPLANET_WORLD_WORKER_TOKEN': 'test-token'}):
+            app = create_app(Path(self.temp.name), 'https://example.test', 8765, worker=worker)
+            cloud = app.state.cloud
+            with patch.object(cloud, 'sync_once'), patch.object(cloud, 'close', wraps=cloud.close) as close:
+                with TestClient(app):
+                    close.assert_not_called()
+                close.assert_called_once()
 
 if __name__ == '__main__':
     unittest.main()

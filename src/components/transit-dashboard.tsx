@@ -19,7 +19,6 @@ import { allowListingPreload, galleryPreviewURL, ListingPreloads, whenIdle } fro
 import { ListingPreloadsContext } from "./listing-preloads-context";
 
 import { JOB_UPDATED, WithdrawSubmission } from "@/components/withdraw-submission";
-import { ComingSoonNav } from "@/components/coming-soon-nav";
 import { setForegroundComputation } from "@/lib/local-compute-budget";
 
 import { clearObservationDrafts } from "@/lib/observation-review-draft";
@@ -76,10 +75,9 @@ import { GalleryPlots } from "@/components/gallery-plots";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 
-const AsteroidsPage = dynamic(() => import("./asteroids-workspace").then(module => module.AsteroidsPage), { loading: () => <p role="status">Opening asteroids…</p> });
 const ObservationSelection = dynamic(() => import("./observation-selection").then(module => module.ObservationSelection), { loading: () => <p role="status">Opening frame review…</p> });
 
-type View = "observations" | "workbench" | "gallery" | "settings" | "asteroids";
+type View = "observations" | "workbench" | "gallery" | "settings";
 // Route pages consume their screen from the persistent layout so account,
 // uploads, and submission polling survive client-side navigation.
 const DashboardPages = createContext<Record<View, React.ReactNode> | null>(null);
@@ -119,7 +117,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const { id: routeJobId } = useParams<{ id?: string }>();
-  const view: View = pathname.startsWith("/asteroids") ? "asteroids" : pathname === "/settings" ? "settings" : pathname === "/gallery" || pathname.startsWith("/gallery/") ? "gallery" : pathname.startsWith("/observations/") ? "workbench" : "observations";
+  const view: View = pathname === "/settings" ? "settings" : pathname === "/gallery" || pathname.startsWith("/gallery/") ? "gallery" : pathname.startsWith("/observations/") ? "workbench" : "observations";
   const [mobileNav, setMobileNav] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const preloads = useMemo(() => new ListingPreloads(user?.id), [user?.id]);
@@ -1069,7 +1067,6 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         </section></div>
       : <Workbench awaitingExecutionChoice={awaitingLocalChoice} inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} waitingForLock={browser.waitingForLock} onTakeControl={() => routeJobId ? browser.takeControl(routeJobId) : Promise.resolve()} awaitingChoice={awaitingLocalChoice} preparation={routeJobId ? browser.preparation[routeJobId] : undefined} onOpenLocal={() => void chooseExecution("browser")} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onClearSubmission={() => void clearUncertainSubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={openImportedObservation} user={user} job={workbenchJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
     gallery: <Gallery contributions={contributions} ownCode={user?.observerCode} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
-    asteroids: <AsteroidsPage userId={user?.id} accountLoading={loading && !user} onSignIn={openSignIn} />,
     settings: <Settings user={user} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onNameSaved={savedName} />,
   };
 
@@ -1084,7 +1081,6 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           <NavItem active={view === "observations"} href="/observations">Observations</NavItem>
           <NavItem active={view === "workbench"} href="/observations/new" onNavigate={prepareNew}>New reductions</NavItem>
           <NavItem active={view === "gallery"} href="/gallery" onIntent={() => publicPreloads.warm(galleryPreviewURL)}>Gallery</NavItem>
-          <ComingSoonNav active={view} />
           <NavItem active={view === "settings"} href="/settings">Settings</NavItem>
         </nav>
         <div className="header-actions">
@@ -1102,7 +1098,6 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             <Link href="/observations" onNavigate={() => setMobileNav(false)}>Observations</Link>
             <Link href="/observations/new" onNavigate={prepareNew}>New reductions</Link>
             <Link href="/gallery" onFocus={() => publicPreloads.warm(galleryPreviewURL)} onPointerEnter={() => publicPreloads.warm(galleryPreviewURL)} onNavigate={() => setMobileNav(false)}>Gallery</Link>
-            <ComingSoonNav active={view} mobile onNavigate={() => setMobileNav(false)} />
             <Link href="/settings" onNavigate={() => setMobileNav(false)}>Settings</Link>
           </nav>
           {user ? <Link className="mobile-account" href="/settings" onNavigate={() => setMobileNav(false)}>Account</Link>

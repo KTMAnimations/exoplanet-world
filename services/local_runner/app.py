@@ -58,8 +58,6 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
     from app.storage import require_space
     from app.runner import _safe_child
     cloud = CloudConnection(root / "private", server, port)
-    from .asteroids import AsteroidPool
-    asteroid_client = AsteroidPool(cloud, root, lambda: bool(worker.executions.count()), lambda count: None)
     session = secrets.token_urlsafe(32)
     static = static or Path(__file__).with_name("static")
     origin = f"http://127.0.0.1:{port}"
@@ -116,11 +114,9 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
         async with worker.lifespan(worker.app):
             task = asyncio.create_task(synchronize())
             try:
-                asteroid_client.start()
                 yield
             finally:
                 try:
-                    await asyncio.to_thread(asteroid_client.stop)
                     task.cancel()
                     with suppress(asyncio.CancelledError):
                         await task
@@ -131,25 +127,6 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.cloud, app.state.worker = cloud, worker
-    app.state.asteroids = asteroid_client
-
-    @app.get('/api/local/asteroids')
-    async def asteroids_status():
-        return asteroid_client.public_state()
-
-    @app.post('/api/local/asteroids')
-    async def asteroids_control(request: Request):
-        if not cloud.user or cloud.connection.get('revoked'):
-            raise HTTPException(428, 'Connect this computer first.')
-        body = await json_body(request, 4096)
-        if set(body) - {'enabled', 'workers'} or 'enabled' not in body:
-            raise HTTPException(422, 'Choose whether to start or pause asteroid search.')
-        try:
-            await asyncio.to_thread(asteroid_client.configure, **body)
-        except (ValueError, TypeError) as error:
-            raise HTTPException(422, str(error)) from None
-        return asteroid_client.public_state()
-
     @app.exception_handler(HTTPException)
     async def failure(_request, error):
         return JSONResponse({"error": error.detail}, status_code=error.status_code)
@@ -178,7 +155,7 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
 
     @app.get("/api/local/account")
     async def account():
-        return {**cloud.public_state(), 'asteroids': asteroid_client.public_state()}
+        return cloud.public_state()
 
     @app.post("/api/local/connect")
     async def connect():
@@ -188,16 +165,6 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
     async def synchronize_now():
         await asyncio.to_thread(cloud.sync_once, worker.store, force=True)
         return cloud.public_state()
-
-    @app.api_route("/api/discovery/access", methods=["GET", "POST", "DELETE"])
-    async def private_access(request: Request):
-        password = None
-        if request.method == "POST":
-            body = await json_body(request, 4096)
-            password = body.get("password")
-            if not isinstance(password, str) or len(password) > 256:
-                raise HTTPException(400, "Enter the password.")
-        return await asyncio.to_thread(cloud.private_access, request.method, password)
 
     @app.get("/api/jobs")
     async def jobs():

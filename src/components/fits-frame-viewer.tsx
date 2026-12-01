@@ -155,7 +155,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
   </div>;
 }
 
-/** Levels, intensity scale and inversion; the asteroid viewers mount the same bar above their frames. */
+/** Levels, intensity scale and inversion. */
 export function FitsDisplayToolbar({ display, onChange, black, white, disabled, levelsDisabled = false, onManual, children }: {
   display: Pick<FitsDisplaySettings, "mode" | "stretch" | "inverted">; onChange: (changes: Partial<FitsDisplaySettings>) => void;
   black: number; white: number; disabled: boolean; levelsDisabled?: boolean; onManual: () => void; children?: ReactNode;
@@ -172,7 +172,7 @@ export function FitsDisplayToolbar({ display, onChange, black, white, disabled, 
   </div>;
 }
 
-/** Histogram with black and white cutoffs; also used by asteroid field frames. */
+/** Histogram with black and white cutoffs. */
 export function FitsContrast({ minimum, maximum, counts, constant = false, mean, black, white, inverted, disabled, onEdit, error }: {
   minimum: number; maximum: number; counts: number[]; constant?: boolean; mean: number; black: number; white: number; inverted: boolean;
   disabled: boolean; onEdit: (limits: [number, number]) => boolean; error: string;

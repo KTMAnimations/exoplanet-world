@@ -19,8 +19,6 @@ persist separately from those source trees. Only the two newest dependency cache
 The builder never loads the production environment or uses its application tree.
 Git source archives and packaged frontends omit `docs/reports`, whose index links
 historical evidence preserved in a pinned research archive tag.
-Discovery benchmark JSON receipts and replay archives under `docs/discovery-*`
-also stay in Git and are excluded from releases; they are not runtime inputs.
 They also omit service test programs and `scripts/test-*`; run these checks
 from the Git checkout before release. Runtime sources, build scripts and the
 instrument inventory fixtures used by the release audit remain. Other worker test

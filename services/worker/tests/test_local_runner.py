@@ -238,28 +238,6 @@ class LocalRunnerTests(unittest.TestCase):
             recent.assert_called_once()
             request.assert_not_called()
 
-    def test_private_access_grants_stay_out_of_local_state_and_responses(self):
-        def request(method, path, **kwargs):
-            self.assertEqual(path, "/api/local/access")
-            if method == "POST":
-                if kwargs["json"]["password"] != "test-only-password":
-                    raise CloudError("Incorrect password.", 403)
-                return {"unlocked": True, "token": "test-only-private-grant"}
-            return {"signed_in": True, "unlocked": kwargs["headers"]["x-private-workspace-token"] == "test-only-private-grant"}
-        with patch.object(self.cloud, "request", side_effect=request):
-            self.assertFalse(self.client.get("/api/discovery/access").json()["unlocked"])
-            self.assertEqual(self.client.post("/api/discovery/access", json={"password": "incorrect"}).status_code, 403)
-            unlocked = self.client.post("/api/discovery/access", json={"password": "test-only-password"})
-            self.assertEqual(unlocked.status_code, 200, unlocked.text)
-            self.assertNotIn("token", unlocked.json())
-            self.assertNotIn("test-only-password", self.cloud.path.read_text())
-            self.assertNotIn("private_access_token", self.client.get("/api/local/account").json())
-            self.assertTrue(self.client.get("/api/discovery/access").json()["unlocked"])
-            with patch.object(self.cloud, "request", side_effect=CloudError("Offline")):
-                self.assertEqual(self.client.delete("/api/discovery/access").status_code, 200)
-            self.assertNotIn("private_access_token", self.cloud.connection)
-            self.assertFalse(self.client.get("/api/discovery/access").json()["unlocked"])
-
     def test_complete_bundle_is_retained_and_retried_after_a_lost_upload_response(self):
         from app.local_results import validate_bundle
         job_id, _ = self.upload()

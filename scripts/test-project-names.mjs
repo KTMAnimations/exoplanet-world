@@ -5,7 +5,6 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
-import * as security from "../src/lib/discovery-security.ts";
 
 const realRequire = createRequire(import.meta.url);
 function load(name, env, mocks = {}, extra = {}) {
@@ -102,36 +101,4 @@ test("logins do not expire: no expiry filter, far-future rows, and a long refres
   assert.ok(maxAges.some(age => age > 60 * 60 * 24 * 365), "the login cookie outlives a year");
   await api.refreshSession(response);
   assert.ok(maxAges.filter(age => age > 60 * 60 * 24 * 365).length >= 2, "an active visit slides the cookie forward");
-});
-
-test("workspace unlock survives cookie naming changes and stays bound to the same account and session", async () => {
-  const hash = await security.hashDiscoveryPassword("test-only-password");
-  const token = security.discoveryToken("owner", "same-session", hash, secret);
-  for (const [values, env] of [
-    [{ exorelay_session: "same-session", exorelay_discovery: token },
-      { EXORELAY_DISCOVERY_PASSWORD_HASH: hash, EXORELAY_SESSION_SECRET: secret }],
-    [{ exoplanet_world_session: "same-session", exoplanet_world_discovery: token },
-      { EXOPLANET_WORLD_DISCOVERY_PASSWORD_HASH: hash, EXOPLANET_WORLD_SESSION_SECRET: secret }],
-    [{ exorelay_session: "same-session", exoplanet_world_discovery: token },
-      { EXOPLANET_WORLD_DISCOVERY_PASSWORD_HASH: hash, EXOPLANET_WORLD_SESSION_SECRET: secret }],
-  ]) {
-    const api = load("discovery-access", env, {
-      "next/headers": { cookies: async () => jar(values) }, "@/lib/session": {}, "@/lib/discovery-security": security,
-    });
-    assert.equal((await api.discoveryAccess({ id: "owner" })).unlocked, true);
-    assert.equal((await api.discoveryAccess({ id: "another-owner" })).unlocked, false);
-    values.exoplanet_world_session = "another-session";
-    assert.equal((await api.discoveryAccess({ id: "owner" })).unlocked, false);
-  }
-});
-
-test("workspace unlock writes the current cookie and clears the old one", () => {
-  const api = load("discovery-access", {}, { "next/headers": {}, "@/lib/session": {}, "@/lib/discovery-security": security });
-  const values = { exorelay_discovery: "old-token" };
-  const response = { cookies: { set(name, value, options) { if (options.maxAge === 0) delete values[name]; else values[name] = value; } } };
-  api.discoveryCookie(response, "current-token");
-  assert.deepEqual(values, { exoplanet_world_discovery: "current-token" });
-  values.exorelay_discovery = "old-token";
-  api.discoveryCookie(response, "");
-  assert.deepEqual(values, {});
 });

@@ -18,11 +18,7 @@ import "./workspace.css";
 
 type LocalJob = JobRecord & { synced: boolean; syncError: string; websiteUrl: string };
 type Account = { server: string; user: { id: string; observerCode: string } | null; code: string | null;
-  verificationUrl: string | null; revoked: boolean; error: string;
-  asteroids?: { enabled: boolean; workers: number; max_workers: number; running_count: number; error: string; mean_seconds: number | null;
-    totals: { fields: number; failed: number; unmatched: number; catalog_match: number };
-    slots: { index: number; state: string; message: string; field: { date: string; ra: number; dec: number } | null }[];
-    recent: { search: { date: string; ra: number; dec: number }; state: string; tracks: Record<string, number>; reason?: string; seconds: number }[] } };
+  verificationUrl: string | null; revoked: boolean; error: string };
 const requestedJob = () => new URLSearchParams(location.hash.slice(1)).get("job");
 async function post(path: string, body?: unknown) {
   return readApiResponse<{ job?: LocalJob }>(await fetch(path, { method: "POST", ...(body ? {
@@ -87,7 +83,6 @@ function Workspace() {
       id: `observation:${item.id}`, title: item.target || item.sourceName, message: item.message, percent: reductionProgress(item.message)?.percent ?? null,
     })),
     ...(uploadProgress !== null ? [{ id: "upload", title: "Opening observation", message: "Reading file", percent: uploadProgress }] : []),
-    ...(account?.asteroids?.slots ?? []).filter(slot => slot.field).map(slot => ({ id: `asteroids:${slot.index}`, title: `Asteroids · ${slot.field!.date}`, message: slot.message, percent: null })),
   ].map(task => ({ ...task, runtime: "helper", ...(connectionError ? { message: "Helper disconnected. Reconnecting…", percent: null } : {}) }));
   return <div className="local-workspace">
     <header className="local-header"><a href="/" onClick={event => { event.preventDefault(); select(null); }}><strong>Exoplanet World</strong><span>On this computer</span></a>
@@ -108,20 +103,6 @@ function Workspace() {
         {account.revoked && <p>This computer’s connection expired or was revoked. Reconnect to sync results.</p>}</section>}
       {error && <p className="star-error local-alert" role="alert">{error}</p>}
       {account?.error && <p className="local-alert" role="status">{account.error}</p>}
-      {account?.user && !account.revoked && account.asteroids && <section className="local-card" id="asteroids"><h2>Asteroids</h2>
-        <p role="status">{account.asteroids.enabled ? `${account.asteroids.running_count} of ${account.asteroids.workers} workers searching public DECam fields` : "Paused"}</p>
-        <div className="local-actions">
-          <button className="primary-button" disabled={busy} onClick={() => void action('/api/local/asteroids', { enabled: !account.asteroids!.enabled }).catch(() => {})}>{account.asteroids.enabled ? 'Pause asteroid search' : 'Start asteroid search'}</button>
-          <a className="secondary-button" href={`${account.server}/asteroids`} target="_blank" rel="noreferrer">Review candidates ↗</a>
-        </div>
-        {account.asteroids.totals.fields + account.asteroids.totals.failed > 0 && <p>{account.asteroids.totals.fields} fields searched this session · {account.asteroids.totals.unmatched} unmatched · {account.asteroids.totals.catalog_match} known{account.asteroids.totals.failed ? ` · ${account.asteroids.totals.failed} unusable` : ""}{account.asteroids.mean_seconds ? ` · ${(account.asteroids.mean_seconds / 60).toFixed(1)} min per field` : ""}</p>}
-        {account.asteroids.slots.filter(slot => slot.field).map(slot => <p key={slot.index}>{slot.field!.date} · RA {slot.field!.ra.toFixed(2)}° · Dec {slot.field!.dec.toFixed(2)}° · {slot.message}</p>)}
-        {account.asteroids.error && <p className="star-error" role="alert">{account.asteroids.error}</p>}
-        <label>Workers <select aria-label="Asteroid workers" disabled={busy || account.asteroids.enabled} value={account.asteroids.workers}
-          onChange={event => void action('/api/local/asteroids', { enabled: false, workers: Number(event.target.value) }).catch(() => {})}>
-          {Array.from({ length: account.asteroids.max_workers }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n}</option>)}</select></label>
-        {!!account.asteroids.recent.length && <details><summary>Recent fields</summary>{account.asteroids.recent.map((entry, i) => <p key={i}>{entry.search.date} · RA {entry.search.ra.toFixed(2)}° · {entry.state === 'failed' ? entry.reason : `${entry.tracks.unmatched ?? 0} unmatched, ${entry.tracks.catalog_match ?? 0} known`} · {Math.round(entry.seconds)} s</p>)}</details>}
-      </section>}
       {account?.user && !job && !selected && <>
         <section className="local-card"><h2>Choose data</h2><p>Keep the helper running and your computer awake until the reduction finishes.</p>
           <div className="record-tabs" role="group" aria-label="Observation source"><button className={source === "upload" ? "active" : ""} onClick={() => setSource("upload")}>ZIP or report</button><button className={source === "archive" ? "active" : ""} onClick={() => setSource("archive")}>Public archive</button></div>

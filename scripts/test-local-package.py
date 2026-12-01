@@ -8,7 +8,6 @@ with zipfile.ZipFile(root / "public/downloads/exoplanet-world-local.zip") as arc
     names = set(archive.namelist())
     for required in ("launch.py", "run-local.command", "run-local.bat", "LICENSE", "THIRD_PARTY_NOTICES.md",
                      "local_runner/app.py",
-                     "local_runner/asteroids.py", "local_runner/asteroids_worker.py", "worker/app/asteroids/browser_pixels.py",
                      "local_runner/static/workspace.js", "local_runner/static/workspace.css",
                      "local_runner/static/index.html", "worker/app/lco-instruments.json", "worker/app/exotic_process.py",
                      "worker/app/local_results.py",

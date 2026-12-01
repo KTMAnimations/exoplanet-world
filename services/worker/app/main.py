@@ -49,10 +49,6 @@ from .liverpool import MANIFEST as LIVERPOOL_MANIFEST, archive as liverpool, imp
 from .liverpool_recent import recent_targets as liverpool_recent
 from .aavso_records import record_count as aavso_record_count
 from .models import PublishedTransitRequest
-from .rubin.manager import RubinManager
-from .rubin.api import router as rubin_router
-from .asteroids.manager import AsteroidManager
-from .asteroids.api import router as asteroid_router
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -74,8 +70,6 @@ async def lifespan(_app):
         # Reductions fall back to this copy only while NASA is offline.
         Thread(target=nasa_snapshot.maintain, args=(nasa_snapshot.folder(store.path.parent), catalog_stopping),
                name="nasa-catalog-copy", daemon=True).start()
-        await asyncio.to_thread(rubin.start)
-        await asyncio.to_thread(asteroids.start)
     task = asyncio.create_task(maintain())
     try:
         yield
@@ -83,8 +77,6 @@ async def lifespan(_app):
         catalog_stopping.set()
         liverpool_recent.close()
         aavso_record_count.close()
-        await asyncio.to_thread(rubin.stop)
-        await asyncio.to_thread(asteroids.stop)
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
@@ -206,11 +198,6 @@ def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
 
 Auth = Annotated[None, Depends(authorize)]
 
-# Background surveys yield to native EXOTIC reductions and refits.
-rubin = RubinManager(lambda: bool(executions.count(executor=executor)))
-app.include_router(rubin_router(rubin, authorize))
-asteroids = AsteroidManager(lambda: bool(executions.count(executor=executor)))
-app.include_router(asteroid_router(asteroids, authorize))
 
 
 @app.get("/storage/expired-inputs")

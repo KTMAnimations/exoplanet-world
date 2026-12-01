@@ -87,8 +87,8 @@ class ManualReleaseTests(unittest.TestCase):
 
     def test_public_assets_ship_once_and_only_after_exact_verification(self):
         root = self.root/'release'; frontend = root/'.native/web'
-        source = root/'public/asteroids/guide.gif'
-        target = frontend/'public/asteroids/guide.gif'
+        source = root/'public/gallery/guide.gif'
+        target = frontend/'public/gallery/guide.gif'
         source.parent.mkdir(parents=True); source.write_bytes(b'original-public-pixels')
         with self.assertRaisesRegex(ValueError, 'missing or changed'):
             release.omit_duplicate_public_assets(root, frontend)

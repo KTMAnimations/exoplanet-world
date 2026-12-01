@@ -143,14 +143,6 @@ def write_bundle(path, members):
             archive.writestr(entry, data, compresslevel=9)
 
 write_bundle(destination, files)
-asteroid_source = (ROOT / "services/worker/app/asteroids/orbits.py").read_bytes()
-asteroid_destination = destination.with_name("asteroids-python.zip")
-asteroid_files = {"asteroid_orbits.py": asteroid_source, "LICENSE": (ROOT / "LICENSE").read_bytes(), "app/__init__.py": b""}
-for name in ("__init__.py", "archive.py", "fields.py", "storage.py", "pixels.py", "known.py", "linker.py", "images.py", "browser_pixels.py", "manual_pixels.py"):
-    asteroid_files[f"app/asteroids/{name}"] = (ROOT / "services/worker/app/asteroids" / name).read_bytes()
-for name in ("__init__.py", "storage.py"):
-    asteroid_files[f"app/rubin/{name}"] = (ROOT / "services/worker/app/rubin" / name).read_bytes()
-write_bundle(asteroid_destination, asteroid_files)
 (destination.parent / "runtime.json").write_text(json.dumps({
     "version": 1, "pyodide": "0.26.4", "exotic": "4.3.1", "sampler": "ultranest 3.6.5",
     "workerSha256": worker_digest.hexdigest(),
@@ -158,7 +150,5 @@ write_bundle(asteroid_destination, asteroid_files)
     "pythonBytes": destination.stat().st_size,
     "dependencies": json.loads((SOURCE / "dependencies.lock.json").read_text()),
     "compiledDependencies": wheel_lock,
-    "asteroidsPythonSha256": hashlib.sha256(asteroid_destination.read_bytes()).hexdigest(),
-    "asteroidsSourceSha256": hashlib.sha256(asteroid_source).hexdigest(),
 }, indent=2) + "\n")
 print(f"Browser Python bundle: {destination.stat().st_size:,} bytes")

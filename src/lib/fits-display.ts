@@ -17,7 +17,7 @@ export function displayLimits(display: Pick<FitsDisplaySettings, "mode" | "limit
   return display.mode === "full" ? [frame.minimum, frame.maximum] : display.mode === "fixed" && display.limits ? display.limits : frame.auto_limits;
 }
 
-/** What the frame viewer needs from a frame; reduction previews and asteroid field exposures both satisfy it. */
+/** What the frame viewer needs from a frame. */
 export type ViewerFrame = {
   index: number; width: number; height: number; minimum: number; maximum: number; mean: number; constant?: boolean; unit?: string;
   auto_limits: [number, number]; histogram: { counts: number[] };

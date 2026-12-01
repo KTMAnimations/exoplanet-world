@@ -6,7 +6,7 @@
 .execution-choice label:has(input:disabled) { color: var(--muted); cursor: default; }
 :root {
   --ink: #15191d;
-  /* The blue marking pointer, shared by frame canvases and the asteroid marking surfaces. */
+  /* The blue marking pointer, used by frame canvases. */
   --mark-cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='33' height='33' viewBox='0 0 33 33' fill='none' stroke='%233295ff' stroke-width='.5'%3E%3Ccircle cx='16.5' cy='16.5' r='11'/%3E%3Cpath d='M .5 16.5 H 32.5 M 16.5 .5 V 32.5'/%3E%3C/svg%3E") 16 16, crosshair;
   --muted: #77818a;
   --line: #dfe4e2;

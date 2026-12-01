@@ -22,7 +22,7 @@ function routes({ signedIn = true, sameOrigin = true, active = false, truncated 
     "@/lib/archive-candidates": { liverpoolTiming },
     "@/lib/microobservatory": { archivePriority },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
-    "@/lib/discovery-access": { discoveryBody: async request => request.json() },
+    "@/lib/request-body": { jsonBody: async request => request.json() },
     "@/lib/session": { requireUser: async () => { calls.push({ signIn: true }); if (!signedIn) throw new Response("Authentication required.", { status: 401 }); return { id: "owner", observerCode: "TEST" }; },
       assertSameOrigin: () => { if (!sameOrigin) throw new Response("Wrong origin", { status: 403 }); } },
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? Array.from({ length: 10 }, (_, i) => ({ id: String(i) })) : [] : [{ id: "new-job" }] }; } },

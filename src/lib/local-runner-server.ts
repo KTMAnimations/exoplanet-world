@@ -8,7 +8,6 @@ import { serializeJob, type JobRow } from "@/lib/jobs";
 import type { LocalExecution } from "@/lib/local-execution";
 import { requireStorageSpace } from "@/lib/storage";
 import { browserPlateSolve, importLocalResult } from "@/lib/worker";
-import { privateWorkspaceAccess, unlockPrivateWorkspace } from "@/lib/discovery-access";
 import { verifyBrowserSourceReceipt } from "@/lib/browser-source";
 import { catalogHost } from "@/lib/reference-aids";
 
@@ -115,19 +114,6 @@ async function ownedJob(device: Device, id: string) {
   const job = result.rows[0];
   if (!job || job.execution?.kind !== "local" || job.execution.deviceId !== device.id) fail("Local observation not found.", 404);
   return job;
-}
-
-async function privateAccess(request: Request, device: Device) {
-  const session = `local-device:${device.id}`;
-  if (request.method === "GET") {
-    return NextResponse.json({ signed_in: true, ...privateWorkspaceAccess(device.user_id!, session,
-      request.headers.get("x-private-workspace-token") ?? "") }, { headers: noStore });
-  }
-  if (request.method === "DELETE") return NextResponse.json({ unlocked: false }, { headers: noStore });
-  const body = await localJson(request, 4096);
-  if (typeof body.password !== "string") fail("Enter the password.", 400);
-  const token = await unlockPrivateWorkspace(device.user_id!, session, body.password);
-  return NextResponse.json({ unlocked: true, token }, { headers: noStore });
 }
 
 async function register(request: Request, device: Device) {
@@ -280,7 +266,6 @@ export async function handleLocalRequest(request: Request, action: string[]) {
     if (action.join("/") === "devices" && ["POST", "DELETE"].includes(request.method)) return await devices(request);
     if (action.join("/") === "pair" && ["POST", "GET"].includes(request.method)) return await pair(request);
     const device = await requireLocalDevice(request);
-    if (action.join("/") === "access" && ["GET", "POST", "DELETE"].includes(request.method)) return await privateAccess(request, device);
     if (action.join("/") === "jobs" && request.method === "POST") return await register(request, device);
     if (action.length === 3 && action[0] === "jobs" && request.method === "POST") {
       const id = uuid(action[1]);

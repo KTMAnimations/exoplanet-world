@@ -27,7 +27,7 @@ test("returning to a loaded frame reuses its decoded pixels", () => {
 });
 
 test("field exposure steps are decoded into FITS row order so the viewer draws them upright", () => {
-  // Top row first, as the asteroid worker emits them: 0 marks no data, 1 is the minimum, 65535 the maximum.
+  // Top row first, as the pixel worker emits them: 0 marks no data, 1 is the minimum, 65535 the maximum.
   const frame = { width: 2, height: 2, steps: { values: new Uint16Array([1, 65535, 0, 32768]), minimum: 10, maximum: 20 } };
   const pixels = pixelsForFrame(frame);
   assert.ok(pixels instanceof Float64Array);
