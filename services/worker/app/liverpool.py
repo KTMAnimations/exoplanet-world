@@ -7,7 +7,6 @@ from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
 import hashlib
-import shutil
 import io
 import json
 import math
@@ -376,15 +375,10 @@ def import_archive(root: Path, progress, cancelled):
                     raise ValueError("Liverpool sequence mixes detector configurations. No frames were skipped.")
                 shape, setup = dimensions, signature
                 total += len(data)
-                # Generic staging uses float64 FITS; budget for all private copies.
-                resources = check_import_space(root, len(fresh["files"]), *shape, downloaded=index + 1,
-                                               total_bytes=total, written_bytes=cache.written_bytes)
-                needed = (len(fresh["files"]) * shape[0] * shape[1] * 8 + resources["additional_disk_bytes"]
-                          + resources.get("reserve_bytes", 0))
-                free = shutil.disk_usage(root).free
-                if needed > free:
-                    raise ValueError(f"This night needs about {needed / 1024**3:.1f} GB free to import and reduce; "
-                                     f"{free / 1024**3:.1f} GB is available.")
+                # Reductions run in the browser by default. A server reduction checks
+                # space for each frame it stages, so the import budgets the download only.
+                check_import_space(root, len(fresh["files"]), *shape, downloaded=index + 1,
+                                   total_bytes=total, written_bytes=cache.written_bytes)
                 if saved_digest is None:
                     cache.write(frame, data, digest)
                 provenance.append({**{k: v for k, v in frame.items() if k != "url"},
