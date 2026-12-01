@@ -1754,7 +1754,7 @@ function releaseHarness() {
   return { release: exports.releaseSubmittedOriginals, removed, sourcesOnly, messages, blocked, failRemoval, records, states, key, local };
 }
 
-test('confirmed AAVSO receipts remove every local file of a result the account holds, and spare reports and open observations', async () => {
+test('a finished result the account holds keeps no local files, submitted or not; reports, unfinished and open observations are spared', async () => {
   const h = releaseHarness();
   for (const id of ['submitted', 'uncertain', 'foreign', 'open', 'busy']) h.local(id);
   h.local('report', { sourceName: 'report.txt' }); h.local('local-ready', { state: 'ready' }); h.local('server', { serverMode: true, state: 'ready' });
@@ -1765,7 +1765,7 @@ test('confirmed AAVSO receipts remove every local file of a result the account h
     { id: 'foreign', state: 'succeeded', submission: { state: 'submitted', receiptUrl: 'https://example.com/exosite/g/123/' } },
     confirmed('report'), confirmed('local-ready'), confirmed('server'), confirmed('open'), confirmed('busy'), confirmed('server-only')];
   await h.release('owner', jobs);
-  assert.deepEqual(h.removed.sort(), [h.key('submitted'), h.key('server')].sort());
+  assert.deepEqual(h.removed.sort(), [h.key('submitted'), h.key('server'), h.key('uncertain'), h.key('foreign')].sort());
   const saved = h.records.submitted;
   assert.equal(saved.directory, undefined); assert.equal(saved.snapshot, 'snapshot');
   assert.ok(Date.parse(saved.job.originalsReleased)); assert.deepEqual(saved.job.artifacts, [{ kind: 'plot', path: 'output/plot.png' }]);
@@ -1773,11 +1773,11 @@ test('confirmed AAVSO receipts remove every local file of a result the account h
   assert.equal(h.records.server.job.accountResults, undefined); assert.deepEqual(h.sourcesOnly, []);
   assert.equal(h.states.submitted.job.originalsReleased, saved.job.originalsReleased); assert.equal(h.states.submitted.snapshot, 'snapshot');
   assert.equal(h.states['download:owner:submitted'], undefined, 'An unfinished frame transfer is released with its originals');
-  for (const id of ['uncertain', 'foreign', 'report', 'local-ready', 'open']) {
+  for (const id of ['report', 'local-ready', 'open']) {
     assert.ok(h.records[id].directory, id); assert.equal(h.states[id].job.originalsReleased, undefined, id);
   }
   assert.ok(h.states.busy.job.originalsReleased, 'The reference is released before its files');
-  assert.deepEqual(h.messages.map(message => message.id).sort(), ['server', 'submitted']);
+  assert.deepEqual(h.messages.map(message => message.id).sort(), ['foreign', 'server', 'submitted', 'uncertain']);
   assert.ok(h.messages.every(message => message.channel === 'exoplanet-browser-control:owner' && message.type === 'changed'));
   // A closed tab or a busy file system is retried; finished observations are not revisited.
   h.blocked.clear(); h.removed.length = 0;

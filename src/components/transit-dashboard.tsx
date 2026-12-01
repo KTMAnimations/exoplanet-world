@@ -11,7 +11,7 @@ import { ObservationInputRecovery, useObservationInputs } from "@/components/obs
 import { inputExpiryLabel } from "@/lib/observation-inputs";
 import { archiveImportNeedsServer, canPrefetchArchive, defaultAccountExecution, DEFAULT_REDUCTION_EXECUTION, requestedExecution, runningExecution, saveExecutionChoice, storedExecutionChoice, type ReductionExecution } from "@/lib/reduction-execution";
 import { BrowserObservationWorkspace, useBrowserWorkspace } from "@/components/browser-observation-workspace";
-import { releaseSubmittedOriginals, stageBrowserUpload } from "../../services/browser_runner/client";
+import { releaseSubmittedOriginals, removeUnreferencedStorage, stageBrowserUpload } from "../../services/browser_runner/client";
 import { checkBrowserArchive } from "@/lib/browser-archive-limit";
 import { SupportLink } from "@/components/support-link";
 import dynamic from "next/dynamic";
@@ -357,8 +357,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 
   const userId = user?.id;
   useEffect(() => {
-    // Confirmed AAVSO submissions no longer need this browser's original frames.
-    if (userId) void releaseSubmittedOriginals(userId, jobs).catch(() => {});
+    // A finished result the account holds needs no copy in this browser, and neither do deleted observations.
+    if (userId) void releaseSubmittedOriginals(userId, jobs).catch(() => {}).then(() => removeUnreferencedStorage()).catch(() => {});
   }, [userId, jobs]);
   const hasSubmittedJobs = jobs.some(job => job.submission?.state === "submitted");
   // A browser result may not have registered with the account yet. Keep

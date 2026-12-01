@@ -4,12 +4,11 @@ import { browserReferenceImage } from "@/lib/browser-reference-image";
 import { seedReviewSession } from "@/lib/observation-review-draft";
 import { checkBrowserArchive, browserArchiveSize } from "@/lib/browser-archive-limit";
 import { browserDiskAvailable, browserStorageBudget, localStorageKey, readLocalSource, writeLocalSource, removeLocalSource, removeLocalObservation,
-  removeLocalSources, type LocalSource, type LocalDirectory, type LocalDirectoryDescriptor } from "@/lib/browser-disk-storage";
+  removeLocalSources, removeUnreferencedObservations, type LocalSource, type LocalDirectory, type LocalDirectoryDescriptor } from "@/lib/browser-disk-storage";
 import { downloadDirectoryFrames } from "@/lib/browser-directory-transfer";
 import { prefetchArchive, type ArchivePrefetch, type ArchivePrefetchStatus } from "@/lib/browser-import-prefetch";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { claimBackgroundComputation, watchForegroundComputation } from "@/lib/local-compute-budget";
-import { receiptUrl } from "@/lib/aavso-receipt";
 import type { FramePreparation, ObservationReview } from "@/lib/reduction-selection";
 import { BrowserFramePreparation } from "./frame-preparation";
 
@@ -233,10 +232,10 @@ async function releaseOriginals(userId: string, id: string): Promise<boolean> {
 const releasing = new Map<string, Promise<void>>();
 const released = new Set<string>();
 
-/** Match the server: once AAVSO confirms a receipt, remove the browser's original frames. */
-export function releaseSubmittedOriginals(userId: string, jobs: readonly Pick<JobRecord, "id" | "state" | "submission">[]): Promise<void> {
+/** Once the account holds a finished result, this browser keeps no copy of its frames or working files. */
+export function releaseSubmittedOriginals(userId: string, jobs: readonly Pick<JobRecord, "id" | "state">[]): Promise<void> {
   if (!browserDiskAvailable() || !navigator.locks || !globalThis.indexedDB) return Promise.resolve();
-  return Promise.allSettled(jobs.filter(job => job.state === "succeeded" && job.submission?.state === "submitted" && receiptUrl(job.submission.receiptUrl))
+  return Promise.allSettled(jobs.filter(job => job.state === "succeeded")
     .map(job => {
       const key = `${userId}:${job.id}`;
       if (released.has(key)) return;
@@ -255,6 +254,26 @@ async function checkBrowserStorage(size: number, expanded = size) {
   if (available !== null && available < size + expanded * 4 + 256 * 1024**2) {
     throw new Error("There is not enough browser storage. Free site storage or choose Server.");
   }
+}
+
+let unreferencedSwept = false;
+/** Once per page load, remove observation folders left behind by deleted observations and replaced copies. */
+export async function removeUnreferencedStorage(): Promise<string[]> {
+  if (unreferencedSwept || !browserDiskAvailable() || !globalThis.indexedDB) return [];
+  unreferencedSwept = true;
+  // Every account on this browser, every saved observation, transfer and prefetch: any of them may hold files.
+  const records = [...await stored<unknown[]>("readonly", store => store.getAll()),
+    ...await stored<unknown[]>("readonly", store => store.getAll(), "observation-state")];
+  const known = new Set<string>();
+  const collect = (value: unknown, depth = 0) => {
+    if (!value || typeof value !== "object" || depth > 6 || value instanceof Blob) return;
+    for (const [name, item] of Object.entries(value)) {
+      if ((name === "key" || name === "storageKey") && typeof item === "string" && /^[a-f0-9]{64}$/.test(item)) known.add(item);
+      else collect(item, depth + 1);
+    }
+  };
+  records.forEach(record => collect(record));
+  return removeUnreferencedObservations(known);
 }
 
 export async function savedBrowserJobs(userId: string): Promise<BrowserJob[]> {

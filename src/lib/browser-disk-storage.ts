@@ -93,3 +93,31 @@ export async function removeLocalSources(key: string) {
   } catch (error) { if (error instanceof DOMException && error.name === 'NotFoundError') return; throw error; }
   await removeEntry(observation, "sources");
 }
+
+async function newestFile(directory: FileSystemDirectoryHandle): Promise<number> {
+  let newest = 0;
+  for await (const entry of (directory as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
+    newest = Math.max(newest, entry.kind === "directory" ? await newestFile(entry as FileSystemDirectoryHandle)
+      : (await (entry as FileSystemFileHandle).getFile()).lastModified);
+  }
+  return newest;
+}
+
+/** Remove observation folders that no saved record refers to and nothing has written to for a day. */
+export async function removeUnreferencedObservations(known: ReadonlySet<string>, idleMilliseconds = 24 * 60 * 60_000): Promise<string[]> {
+  let local: FileSystemDirectoryHandle;
+  try { local = await (await navigator.storage.getDirectory()).getDirectoryHandle("exoplanet-local-v1"); }
+  catch (error) { if (error instanceof DOMException && error.name === "NotFoundError") return []; throw error; }
+  const removed: string[] = [];
+  for await (const entry of (local as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
+    if (entry.kind !== "directory" || !/^[a-f0-9]{64}$/.test(entry.name) || known.has(entry.name)) continue;
+    try {
+      // A file that cannot be read is open in a worker. An empty folder may be about to receive its first file.
+      const newest = await newestFile(entry as FileSystemDirectoryHandle);
+      if (!newest || Date.now() - newest < idleMilliseconds) continue;
+      await local.removeEntry(entry.name, { recursive: true });
+      removed.push(entry.name);
+    } catch { /* In use or changing; the next visit checks again. */ }
+  }
+  return removed;
+}
