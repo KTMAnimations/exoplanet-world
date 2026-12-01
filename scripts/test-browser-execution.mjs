@@ -1809,7 +1809,7 @@ test('a released browser result opens its saved outputs without original frames 
   assert.equal(mount.file, undefined); assert.equal(mount.directoryFiles, undefined);
   for (const path of ['/api/jobs/job/frames/0', '/api/jobs/job/chart?planet_name=b', '/api/jobs/job/selection/solve', '/api/jobs/job/retry']) {
     const response = await h.workspace.fetch(path, path.endsWith('retry') ? { method: 'POST' } : undefined);
-    assert.equal(response.status, 410, path); assert.match((await response.json()).error, /AAVSO confirmed this submission/);
+    assert.equal(response.status, 410, path); assert.match((await response.json()).error, /saved to your account, so its original frames were removed/);
   }
   assert.equal((await h.workspace.fetch('/api/jobs/job/review')).status, 200);
   await assert.rejects(h.workspace.mount(h.job, true), /original frames were removed/);

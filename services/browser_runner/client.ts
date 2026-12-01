@@ -74,7 +74,7 @@ const detail = (error: unknown) => apiErrorMessage(error, "Local computation fai
 const saveDetail = (error: unknown) => apiErrorMessage(error, "Could not save the results");
 // Waits between automatic attempts to save a finished fit: about half an hour in total.
 const SAVE_RETRY_SECONDS = [10, 20, 40, 80, 160, 300, 300, 300, 300, 300];
-const originalsReleasedMessage = "AAVSO confirmed this submission, so its original frames were removed from this browser. Results and plots are saved to your account.";
+const originalsReleasedMessage = "This result is saved to your account, so its original frames were removed from this browser. Results and plots are read from your account.";
 // Saved results, reports and review choices do not read the original frames.
 const releasedActions = new Set(["cancel", "stop-and-edit", "transit-model", "report", "quick-look"]);
 
