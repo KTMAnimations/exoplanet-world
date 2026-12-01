@@ -15,6 +15,19 @@ type Suggestions = { state: "idle" | "queued" | "solving" | "succeeded" | "faile
   target: Pixel; filter_name: string; calibrated: boolean; method: string; message: string;
   completed_frames?: number; total_frames?: number; started_at?: number;
   stars: SuggestedStar[]; warnings?: string[]; rejected?: { label: string; reason: string; pixel?: Pixel }[] };
+/** The catalog or image source, unless the label already says it. */
+const starName = (star: SuggestedStar) => !star.source || star.label.toLowerCase().startsWith(star.source.toLowerCase().split(" ")[0]) ? star.label : `${star.source} ${star.label}`;
+/** One line per star: measured signal, catalog magnitude, then any caveat. */
+function starDetail(star: SuggestedStar) {
+  const reasons = (star.reasons ?? []).filter(reason => reason !== "Passes preview checks")
+    .map(reason => reason.replace(/^Preview measurement unavailable: /, "Unmeasured: "));
+  return [
+    typeof star.snr === "number" ? `SNR ${Math.round(star.snr)}${typeof star.fwhm === "number" ? ` · FWHM ${star.fwhm.toFixed(1)} px` : ""}`
+      : reasons.some(reason => reason.startsWith("Unmeasured")) ? null : "Signal unmeasured",
+    typeof star.magnitude === "number" ? `${star.magnitude_band} ${star.magnitude.toFixed(1)}` : null,
+    ...reasons,
+  ].filter(Boolean).join(" · ");
+}
 type Reference = { reference_file: string; frame_review_revision: string; width: number; height: number };
 export type SuggestedMarker = { pixel: Pixel; label: string; kind: "suggested-comparison" };
 export type SuggestionRequest = Pick<Reference, "reference_file" | "frame_review_revision"> & {
@@ -142,6 +155,11 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
   }, [onActivity, active, activityMessage, completed, total, startedAt]);
   useEffect(() => () => onActivity?.(null), [onActivity]);
 
+  // A star's own caveat is already on its row; the rest are collapsed.
+  const notes = (current?.warnings ?? []).filter(warning => ![
+    "This filter has no exact catalog-band mapping. Catalog magnitudes will not be treated as measurements in your filter.",
+    "Observation date is missing; Gaia proper-motion correction was skipped.",
+  ].includes(warning) && !(current?.stars ?? []).some(star => warning.startsWith(`${star.label}: `)));
   return <div className="comparison-suggestions">
     <div className="reference-aid-buttons">
       <label>Suggestions <select value={method} disabled={disabled || active} onChange={(event) => setMethod(event.target.value)}>
@@ -154,16 +172,13 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     {current?.state === "succeeded" && current.stars.length > 0 && <>
       <p className="reference-aid-note">Suggested comparisons · purple circles before selection, yellow after selection</p>
       <ul className="review-star-list" aria-label="Suggested comparison stars">{current.stars.map((star, index) => <li key={`${star.pixel[0]}-${star.pixel[1]}`}>
-        <span><span className="comparison-star-name"><strong className={`comparison-star-id${isSelected(star.pixel) ? "" : " comparison-star-id--suggested"}`}>{selectedLabel(star.pixel) ?? `S${index + 1}`}</strong><span>{star.label}</span></span><small>{star.source} · X {star.pixel[0]} · Y {star.pixel[1]}</small><small>{star.snr !== null ? `Estimated SNR ${star.snr} · FWHM ${star.fwhm}px` : "Preview signal unmeasured"}{star.magnitude !== null && ` · ${star.magnitude_band} ${star.magnitude.toFixed(2)}`}</small>{(star.reasons ?? []).filter(reason => reason !== "Passes preview checks").map(reason => <small key={reason}>{reason}</small>)}
+        <span><span className="comparison-star-name"><strong className={`comparison-star-id${isSelected(star.pixel) ? "" : " comparison-star-id--suggested"}`}>{selectedLabel(star.pixel) ?? `S${index + 1}`}</strong><span>{starName(star)}</span></span><small>{starDetail(star)}</small>
           </span>
         <button className="secondary-button" aria-pressed={isSelected(star.pixel)} aria-label={isSelected(star.pixel) ? `Remove comparison star ${selectedLabel(star.pixel)}: ${star.label}` : `Add suggested star S${index + 1}: ${star.label}`} disabled={disabled || (isSelected(star.pixel) ? !onRemove : selectedComparisons.length >= 10)} onClick={() => toggle(star.pixel)}>{isSelected(star.pixel) ? `Remove ${selectedLabel(star.pixel)}` : "Add"}</button>
       </li>)}</ul>
       <button className="secondary-button" disabled={disabled || !remaining.length} onClick={() => onApply(remaining.map((star) => star.pixel))}>{remaining.length ? "Add suggested stars" : "Suggested stars added"}</button>
     </>}
-    {current?.warnings?.filter((warning) => ![
-      "This filter has no exact catalog-band mapping. Catalog magnitudes will not be treated as measurements in your filter.",
-      "Observation date is missing; Gaia proper-motion correction was skipped.",
-    ].includes(warning)).map((warning) => <p className="reference-aid-note" key={warning}>{warning}</p>)}
+    {notes.length > 0 && <details><summary>Notes ({notes.length})</summary>{notes.map(warning => <p className="reference-aid-note" key={warning}>{warning}</p>)}</details>}
     {!!current?.rejected?.length && <details className="comparison-rejected"><summary>Other candidates ({current.rejected.length})</summary><p className="reference-aid-note">Additional candidates and coordinate checks. EXOTIC accepts up to ten comparisons.</p><ul className="review-star-list" aria-label="Other catalog candidates">{current.rejected.map((star, index) => <li key={index}><span><span className="comparison-star-name">{star.pixel && selectedLabel(star.pixel) && <strong className="comparison-star-id">{selectedLabel(star.pixel)}</strong>}<span>{star.label}</span></span><small>{star.reason}</small>{star.pixel && <small>X {star.pixel[0]} · Y {star.pixel[1]}</small>}</span>{star.pixel && <button className="secondary-button" aria-pressed={isSelected(star.pixel)} aria-label={isSelected(star.pixel) ? `Remove comparison star ${selectedLabel(star.pixel)}: ${star.label}` : `Add alternative: ${star.label}`} disabled={disabled || (isSelected(star.pixel) ? !onRemove : selectedComparisons.length >= 10)} onClick={() => toggle(star.pixel!)}>{isSelected(star.pixel) ? `Remove ${selectedLabel(star.pixel)}` : "Add alternative"}</button>}</li>)}</ul></details>}
     {error && <p className="star-error" role="alert">{error}</p>}
   </div>;

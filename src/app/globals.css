@@ -609,6 +609,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .reference-aid-buttons select { max-width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: inherit; }
 .comparison-suggestions { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .comparison-suggestions .review-star-list { font-size: 12px; }
+.comparison-suggestions .review-star-list { margin: 8px 0; }
+.comparison-suggestions .review-star-list li { padding: 6px 0; }
+.comparison-suggestions .review-star-list .secondary-button { min-height: 30px; padding: 4px 10px; }
 .comparison-suggestions details { margin-top: 8px; font-size: 12px; }
 .comparison-rejected summary { padding: 10px 0; color: #59636f; cursor: pointer; }
 .comparison-rejected .review-star-list { max-height: 420px; overflow-y: auto; padding-right: 8px; }
