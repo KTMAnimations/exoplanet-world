@@ -188,16 +188,23 @@ async def authenticate(
     username: str,
     password: str,
     progress: ProgressReporter | None = None,
-    *, create_account: bool = False,
+    *, create_account: bool = False, account_rounds: int = 0,
 ) -> None:
     report_progress(progress, 22, "Opening AAVSO sign-in")
     # Exosite exposes its upload form to anonymous visitors too. Authenticate
     # through the protected account portal; its API then verifies ownership.
     response = await goto_aavso(page, AAVSO_SETTINGS_URL, wait_until="domcontentloaded", timeout=30_000)
     await require_aavso_navigation(page)
-    from .verification import has_verification_gate, verify_if_needed
+    from .verification import account_step, has_verification_gate, verify_if_needed
     if await account_settings_ready(page):
         return
+
+    async def owner_finishes_account() -> bool:
+        """The emailed link and AAVSO's own profile form are the person's to complete; then sign in from the same browser."""
+        if account_rounds >= 3 or not await account_step(page):
+            return False
+        await authenticate(page, username, password, progress, account_rounds=account_rounds + 1)
+        return True
     if not response or (response.status >= 400 and not await page.locator('a[href^="/accounts/login/"]').count()):
         raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO did not accept the browser session.")
     sign_in = page.locator('a[href^="/accounts/login/"]')
@@ -233,6 +240,7 @@ async def authenticate(
 
     await page.get_by_role("button", name="Continue", exact=True).click()
     report_progress(progress, 48, "Waiting for AAVSO sign-in")
+    waiting_elsewhere = 0
     for _ in range(90):
         await asyncio.sleep(0.5)
         await require_aavso_navigation(page)
@@ -244,6 +252,17 @@ async def authenticate(
             continue
         if not has_verification_gate(page) and await visible(page.locator('input[autocomplete="one-time-code"], input[name="code"]')):
             raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "AAVSO requires an additional verification step.")
+        # AAVSO has moved past its sign-in forms without reaching the account: it is waiting for
+        # the emailed link, or showing a new member its profile form. An ordinary sign-in gets
+        # longer, so a slow redirect is not mistaken for one.
+        location = urlparse(page.url)
+        waiting_elsewhere = waiting_elsewhere + 1 if not (
+            location.hostname == "auth.aavso.org" and location.path.startswith(("/u/signup", "/u/login"))
+            or location.path.startswith(("/accounts/login", "/v2/accounts/login")) or at_account_settings(page.url)) else 0
+        if waiting_elsewhere >= (8 if create_account or account_rounds else 24):
+            if await owner_finishes_account():
+                return
+            waiting_elsewhere = 0
         error_text = " ".join(
             await page.locator("#prompt-alert, [role='alert'], .ulp-error-info.ulp-error").all_inner_texts()
         ).lower()
@@ -261,6 +280,8 @@ async def authenticate(
                 SubmissionStatus.INVALID_CREDENTIALS,
                 "Incorrect AAVSO email or password. Check both and try again.",
             )
+    if create_account and not urlparse(page.url).path.startswith("/u/signup") and await owner_finishes_account():
+        return
     raise SubmissionError(
         SubmissionStatus.INTERACTION_REQUIRED,
         ("AAVSO did not accept this email or password. Use a longer password that mixes upper and lower case letters, numbers and symbols."

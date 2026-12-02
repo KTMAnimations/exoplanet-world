@@ -5,7 +5,7 @@ import { Check, LoaderCircle, LockKeyhole } from "lucide-react";
 import { apiErrorMessage, readApiPayload, readApiResponse } from "@/lib/api-response";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
-type Connection = { state: "disconnected" | "connecting" | "verification" | "connected" | "failed"; connected: boolean; percent?: number; message?: string; observerCode?: string; errorCode?: string; error?: string };
+type Connection = { state: "disconnected" | "connecting" | "verification" | "connected" | "failed"; connected: boolean; account?: boolean; percent?: number; message?: string; observerCode?: string; errorCode?: string; error?: string };
 
 export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvance = true }: { jobId?: string; onConnected: () => Promise<void>; signIn?: boolean; autoAdvance?: boolean }) {
   const endpoint = signIn ? "/api/auth/aavso" : "/api/aavso/connection";
@@ -134,7 +134,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvanc
   };
 
   return <form className="aavso-login" onSubmit={(event) => void connect(event)}>
-    {checking ? <div className="aavso-login__checking"><LoaderCircle className="spin" />Checking connection</div> : connection?.state === "verification" ? <AavsoVerification endpoint={`${endpoint}/verification`} /> : connection?.state === "connecting" ? <div className="aavso-login__progress" aria-live="polite">
+    {checking ? <div className="aavso-login__checking"><LoaderCircle className="spin" />Checking connection</div> : connection?.state === "verification" ? <AavsoVerification endpoint={`${endpoint}/verification`} account={connection.account === true} /> : connection?.state === "connecting" ? <div className="aavso-login__progress" aria-live="polite">
       <div><LoaderCircle className="spin" /><span>{connection.message ?? "Connecting to AAVSO"}{percent !== null && ` · ${percent}%`}</span></div>
       <span className={`submission-progress__track${percent === null ? " run-meter--indeterminate" : ""}`} role="progressbar" aria-label={connection.message ?? "Connecting to AAVSO"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}><i style={percent === null ? undefined : { width: `${percent}%` }} /></span>
     </div> : connection?.state === "connected" ? <div className="aavso-login__connected"><Check />Connected as {connection.observerCode}</div> : <>

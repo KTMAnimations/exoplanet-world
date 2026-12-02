@@ -151,10 +151,10 @@ class AavsoConnections:
     def _verification(self, attempt, session):
         def change(active):
             attempt.state = "verification" if active else "connecting"
-            attempt.message = "Complete AAVSO verification below" if active else "Continuing your AAVSO connection"
+            attempt.message = ("Finish your AAVSO account below" if gate.account else "Complete AAVSO verification below") if active else "Continuing your AAVSO connection"
         if session.verification:
             session.verification.close()
-        session.verification = VerificationGate(session.page, change)
+        gate = session.verification = VerificationGate(session.page, change)
 
     async def _connect(self, attempt: ConnectionAttempt, username: str, password: SecretStr,
                        expected_code: str | None, job_id: UUID | None, remember_login: bool = False,

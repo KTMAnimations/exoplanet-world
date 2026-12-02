@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 from playwright.async_api import Page
 
+from urllib.parse import urlparse
+
 from .automation import SubmissionError, require_aavso_navigation
 from .models import SubmissionStatus
 
@@ -19,7 +21,8 @@ _gates: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 class VerificationAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["click", "drag", "key", "text", "scroll", "continue", "cancel"]
+    action: Literal["click", "drag", "key", "text", "scroll", "continue", "cancel", "open"]
+    url: str = Field(default="", max_length=2048)
     x: float = Field(default=0, ge=0, lt=1280)
     y: float = Field(default=0, ge=0, lt=800)
     end_x: float = Field(default=0, ge=0, lt=1280)
@@ -52,14 +55,17 @@ class VerificationGate:
         self.deadline = 0.0
         self.event = asyncio.Event()
         self.cancelled = False
+        # A new account's own steps (the emailed link, AAVSO's profile form) rather than a security check.
+        self.account = False
         self.input_lock = asyncio.Lock()
         _gates[page] = self
 
-    async def wait(self) -> None:
+    async def wait(self, *, account: bool = False) -> None:
         if self.active:
             raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "AAVSO verification is already open.")
         self.event.clear()
         self.cancelled = False
+        self.account = account
         self.active = True
         self.deadline = time.monotonic() + HUMAN_TIMEOUT_SECONDS
         self.on_change(True)
@@ -103,7 +109,15 @@ class VerificationGate:
                 if await challenge_present(self.page):
                     raise SubmissionError(SubmissionStatus.REJECTED, "Complete the AAVSO check in the screen below before continuing.")
                 self.event.set()
-            elif not await challenge_present(self.page):
+            elif command.action == "open":
+                # Only AAVSO's own emailed link, opened in the browser that created the account.
+                target = urlparse(command.url.strip())
+                host = (target.hostname or "").lower()
+                if not self.account or target.scheme != "https" or not (host == "aavso.org" or host.endswith((".aavso.org", ".auth0.com"))):
+                    raise SubmissionError(SubmissionStatus.REJECTED, "Paste the link from AAVSO's email, or open it in your own browser and choose Continue.")
+                await self.page.goto(command.url.strip(), wait_until="domcontentloaded", timeout=30_000)
+                await require_aavso_navigation(self.page)
+            elif not self.account and not await challenge_present(self.page):
                 raise SubmissionError(SubmissionStatus.REJECTED, "The check has finished. Choose Continue to resume the workflow.")
             elif command.action == "click":
                 await self.page.mouse.click(command.x, command.y)
@@ -139,3 +153,12 @@ async def verify_if_needed(page: Page) -> bool:
         await gate.wait()
         return True
     return False
+
+
+async def account_step(page: Page) -> bool:
+    """Hand a new account's own steps to its owner; False when no one is watching this browser."""
+    gate = _gates.get(page)
+    if not gate:
+        return False
+    await gate.wait(account=True)
+    return True

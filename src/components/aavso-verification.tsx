@@ -5,7 +5,9 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 import { LoaderCircle, ShieldCheck } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 
-export function AavsoVerification({ endpoint }: { endpoint: string }) {
+/** `account`: a new member's own steps (the emailed link, then AAVSO's form), not a security check. */
+export function AavsoVerification({ endpoint, account = false }: { endpoint: string; account?: boolean }) {
+  const [link, setLink] = useState("");
   const [frame, setFrame] = useState("");
   const [error, setError] = useState("");
   const [text, setText] = useState("");
@@ -81,13 +83,18 @@ export function AavsoVerification({ endpoint }: { endpoint: string }) {
   };
 
   return <section className="aavso-verification" aria-label="AAVSO human verification">
-    <div className="aavso-verification__heading"><ShieldCheck /><strong>AAVSO needs your verification</strong><button type="button" className="secondary-button" onClick={() => { const next = !zoomed; setZoomed(next); if (next) requestAnimationFrame(() => { if (viewport.current) { viewport.current.scrollLeft = Math.max(0, (1280 - viewport.current.clientWidth) / 2); viewport.current.scrollTop = Math.max(0, (800 - viewport.current.clientHeight) / 2); } }); }}>{zoomed ? "Fit screen" : "Zoom in"}</button></div>
-    <p>Complete the check below, then choose Continue.</p>
+    <div className="aavso-verification__heading"><ShieldCheck /><strong>{account ? "Finish your AAVSO account" : "AAVSO needs your verification"}</strong><button type="button" className="secondary-button" onClick={() => { const next = !zoomed; setZoomed(next); if (next) requestAnimationFrame(() => { if (viewport.current) { viewport.current.scrollLeft = Math.max(0, (1280 - viewport.current.clientWidth) / 2); viewport.current.scrollTop = Math.max(0, (800 - viewport.current.clientHeight) / 2); } }); }}>{zoomed ? "Fit screen" : "Zoom in"}</button></div>
+    {account ? <>
+      <p>AAVSO emailed you a link. Paste it here, complete any details AAVSO asks for on its screen below, then choose Continue.</p>
+      <div className="aavso-verification__text"><label>Link from AAVSO’s email<input value={link} onChange={event => setLink(event.target.value)} maxLength={2048} inputMode="url" autoComplete="off" placeholder="https://"
+        onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); if (link.trim()) void act({ action: "open", url: link.trim() }).then(() => setLink("")); } }} /></label>
+        <button className="secondary-button" type="button" disabled={sending || !link.trim()} onClick={() => void act({ action: "open", url: link.trim() }).then(() => setLink(""))}>Open link</button></div>
+    </> : <p>Complete the check below, then choose Continue.</p>}
     <div ref={viewport} className="aavso-verification__scroll"><div ref={screen} className={`aavso-verification__screen${zoomed ? " aavso-verification__screen--zoomed" : ""}`} role="group" aria-label="Live AAVSO screen. Click or drag to interact. Use the text field below for codes. Escape leaves the screen controls." tabIndex={0} onKeyDown={key} onPointerDown={event => { if (event.button !== 0 || sending) return; pointer.current = point(event); event.currentTarget.setPointerCapture(event.pointerId); event.currentTarget.focus({ preventScroll: true }); }} onPointerUp={release} onPointerCancel={() => { pointer.current = null; }}>
       {frame ? <img src={frame} alt="Current AAVSO verification challenge" draggable={false} width={1280} height={800} /> : <div className="aavso-verification__loading"><LoaderCircle className="spin" />Loading AAVSO screen</div>}
     </div></div>
     {zoomed && <div className="aavso-verification__controls" aria-label="Move zoomed view"><button className="text-button" type="button" onClick={() => viewport.current?.scrollBy({ left: -220 })}>View left</button><button className="text-button" type="button" onClick={() => viewport.current?.scrollBy({ left: 220 })}>View right</button><button className="text-button" type="button" onClick={() => viewport.current?.scrollBy({ top: -180 })}>View up</button><button className="text-button" type="button" onClick={() => viewport.current?.scrollBy({ top: 180 })}>View down</button></div>}
-    <div className="aavso-verification__text"><label>Verification text or code<input value={text} onChange={event => setText(event.target.value)} maxLength={1024} autoComplete="off" onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void act({ action: "text", text }); setText(""); } }} /></label><button className="secondary-button" type="button" disabled={sending || !text} onClick={() => { void act({ action: "text", text }); setText(""); }}>Type into selected field</button></div>
+    <div className="aavso-verification__text"><label>{account ? "Text to type into AAVSO’s form" : "Verification text or code"}<input value={text} onChange={event => setText(event.target.value)} maxLength={1024} autoComplete="off" onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void act({ action: "text", text }); setText(""); } }} /></label><button className="secondary-button" type="button" disabled={sending || !text} onClick={() => { void act({ action: "text", text }); setText(""); }}>Type into selected field</button></div>
     <div className="aavso-verification__controls"><button className="text-button" type="button" disabled={sending} onClick={() => void act({ action: "key", key: "Tab" })}>Tab</button><button className="text-button" type="button" disabled={sending} onClick={() => void act({ action: "key", key: "Enter" })}>Enter</button><button className="text-button" type="button" disabled={sending} onClick={() => void act({ action: "scroll", x: 1100, y: 600, delta: 500 })}>Scroll down</button><button className="text-button" type="button" disabled={sending} onClick={() => void act({ action: "scroll", x: 1100, y: 200, delta: -500 })}>Scroll up</button></div>
     {error && <p className="field-note field-note--error" role="alert">{error}</p>}
     <div className="modal-actions"><button className="secondary-button" type="button" disabled={sending} onClick={() => void act({ action: "cancel" })}>Cancel verification</button><button className="primary-button" type="button" disabled={sending} onClick={() => void act({ action: "continue" })}>{sending && <LoaderCircle className="spin" />}Continue</button></div>

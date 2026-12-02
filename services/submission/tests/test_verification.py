@@ -64,6 +64,34 @@ class VerificationTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(.01)
         self.fail("The challenge was not exposed")
 
+    async def test_a_new_account_step_opens_only_aavsos_emailed_link_and_lets_its_owner_use_the_page(self):
+        await self.page.goto("https://auth.aavso.org/u/email-verification")
+        task = asyncio.create_task(self.gate.wait(account=True))
+        await self.paused(task)
+        self.assertTrue(self.gate.account)
+        for url in ("https://example.com/verify?ticket=1", "http://auth.aavso.org/u/email-verification?ticket=1", "https://aavso.org.example.com/x", "javascript:alert(1)"):
+            with self.assertRaises(SubmissionError, msg=url):
+                await self.gate.act(VerificationAction(action="open", url=url))
+        await self.gate.act(VerificationAction(action="open", url="https://auth.aavso.org/u/email-verification?ticket=abc"))
+        self.assertEqual(self.page.url, "https://auth.aavso.org/u/email-verification?ticket=abc")
+        # AAVSO's own form has no security check on it; its owner can still type into it.
+        await self.page.locator("#username").focus()
+        await self.gate.act(VerificationAction(action="text", text="Jane"))
+        self.assertEqual(await self.page.locator("#username").input_value(), "Jane")
+        await self.gate.act(VerificationAction(action="continue"))
+        await task
+        self.assertFalse(self.gate.active)
+
+    async def test_a_security_check_never_opens_a_pasted_link(self):
+        task = asyncio.create_task(authenticate(self.page, "person@example.org", "secret"))
+        await self.paused(task)
+        self.assertFalse(self.gate.account)
+        with self.assertRaises(SubmissionError):
+            await self.gate.act(VerificationAction(action="open", url="https://auth.aavso.org/u/email-verification?ticket=abc"))
+        self.gate.cancel()
+        with self.assertRaises(SubmissionError):
+            await task
+
     async def test_same_browser_pauses_login_until_user_completes_mfa(self):
         task = asyncio.create_task(authenticate(self.page, "person@example.org", "secret"))
         await self.paused(task)

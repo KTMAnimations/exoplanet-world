@@ -148,7 +148,9 @@ async def connection_status(token: str, owner_id: UUID, _: Auth, preload: bool =
     try:
         session = browser_sessions.sessions.get(token)
         if session and session.owner_id == owner_id and session.verification and session.verification.active:
-            return {"state": "verification", "connected": False, "percent": 65, "message": "Complete AAVSO verification below", "profile": None}
+            account = session.verification.account
+            return {"state": "verification", "connected": False, "percent": 65, "account": account,
+                    "message": "Finish your AAVSO account below" if account else "Complete AAVSO verification below", "profile": None}
         attempt = await connections.restore(token, owner_id)
         if attempt.state == "connected":
             session = browser_sessions.get(token, owner_id)
