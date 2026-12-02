@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { Check, LoaderCircle, X } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
 import { fitSnr } from "@/lib/fit-snr";
-import { submittable, submittedSameNight, tickedByDefault } from "@/lib/submit-all";
+import { submittable, submitByDefault } from "@/lib/submit-all";
 import type { SubmissionServiceProgress } from "@/lib/submission";
 import { supportUrl } from "@/lib/support";
 
@@ -42,7 +42,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, onReconnect }: {
   if (!candidates.length && !open && !running) return null;
 
   const begin = () => {
-    setQueue(candidates); setChosen(tickedByDefault(candidates, jobs));
+    setQueue(candidates); setChosen(new Set(candidates.filter(submitByDefault).map(job => job.id)));
     setOutcomes({}); setNotice(""); setOpen(true);
   };
   const read = async (id: string) => {
@@ -149,7 +149,6 @@ export function SubmitAll({ jobs, observerCode, onUpdated, onReconnect }: {
             <label><input type="checkbox" checked={chosen.has(job.id)} disabled={running || started}
               onChange={() => setChosen(current => { const next = new Set(current); if (!next.delete(job.id)) next.add(job.id); return next; })} />
               <span><strong>{job.target ?? job.sourceName}</strong><small>{detail(job)}</small>
-                {!outcome && submittedSameNight(job, jobs) && <small className="star-error">AAVSO already has a run of this night from your account. Sending this adds a second record.</small>}
                 {(step?.completed ?? outcome?.steps)?.map(done => <small key={done}><Check aria-hidden="true" /> {done}</small>)}
                 {outcome?.message && <small className={problem ? "star-error" : undefined}>{outcome.message}</small>}
                 {problem && <small className="submit-all-links"><a href={observationPath(job.id)}>Open observation</a>
