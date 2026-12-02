@@ -7,7 +7,7 @@ import type { ListingPreloads } from "@/lib/listing-preloads";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ArrowUpRight, Download, Flag, LoaderCircle, Search } from "lucide-react";
-import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
+import { ApiResponseError, apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { compareLiverpoolRuns, liverpoolSpanMinutes } from "@/lib/liverpool";
 import type { LiverpoolQuery, LiverpoolRun, LiverpoolListing } from "@/lib/liverpool";
 import type { JobRecord } from "@/lib/jobs";
@@ -36,12 +36,15 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
     if (!active || mode !== "recent" || busy) return;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let retried = false;
     async function refresh() {
+      let refreshDelay = 30_000;
       try {
         const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]);
         const response = await (preloads ? preloads.read("/api/liverpool", signal) : fetch("/api/liverpool", { cache: "no-store", signal }));
         const result = await readApiResponse<LiverpoolListing>(response, "Could not load Liverpool observations.");
         if (abort.signal.aborted) return;
+        retried = false;
         setListing(previous => {
           if (!previous || !result.historyPending) return result;
           const verified = new Map(previous.runs.map(run => [run.id, run.submissions]));
@@ -64,9 +67,16 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
           if (!abort.signal.aborted) setCheckingSubmissions(false);
         }
       } catch (error) {
-        if (!abort.signal.aborted) setError(apiErrorMessage(error, "Could not refresh Liverpool observations. Try again."));
+        if (!abort.signal.aborted) {
+          const transient = error instanceof ApiResponseError ? error.status >= 500
+            : error instanceof Error && (error.name === "TypeError" || error.name === "TimeoutError");
+          if (transient && !retried) {
+            retried = true;
+            refreshDelay = 2000;
+          } else setError(apiErrorMessage(error, "Could not refresh Liverpool observations. Try again."));
+        }
       } finally {
-        if (!abort.signal.aborted) timer = setTimeout(() => void refresh(), 30_000);
+        if (!abort.signal.aborted) timer = setTimeout(() => void refresh(), refreshDelay);
       }
     }
     const remaining = nextRefresh.current - Date.now();

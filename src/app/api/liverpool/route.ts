@@ -5,7 +5,7 @@ import { jsonBody } from "@/lib/request-body";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { query } from "@/lib/db";
 import { serializeJob, type JobRow } from "@/lib/jobs";
-import { compareLiverpoolRuns, liverpoolQuery } from "@/lib/liverpool";
+import { compareLiverpoolRuns, liverpoolQuery, type LiverpoolListing } from "@/lib/liverpool";
 import { browseLiverpool, browseRecentLiverpool, createWorkerJob } from "@/lib/worker";
 import { archiveDatasetKey, flagArchiveDataset, rememberArchiveImport, badArchiveDatasets, isBadArchiveDataset, knownSubmittedDatasets, rememberSubmittedDatasets } from "@/lib/archive-flags";
 import { aavsoObservations, recentAavsoObservations } from "@/lib/aavso-observations";
@@ -14,6 +14,35 @@ import { archiveImportHistory } from "@/lib/observation-history";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const headers = { "Cache-Control": "private, no-store" };
+
+// Cache only the worker's public index. Each request still reads the signed-in observer's history and flags.
+let snapshot: { listing: LiverpoolListing; savedAt: number } | undefined;
+let refreshing: Promise<LiverpoolListing> | undefined;
+let nextRefresh = 0;
+
+async function recentIndex() {
+  const now = Date.now();
+  const usable = snapshot && now - snapshot.savedAt < 5 * 60_000 ? snapshot.listing : undefined;
+  if (usable && now < nextRefresh) return usable;
+  if (!refreshing) {
+    nextRefresh = now + 30_000;
+    refreshing = browseRecentLiverpool().then(listing => {
+      snapshot = { listing, savedAt: Date.now() };
+      nextRefresh = snapshot.savedAt + 30_000;
+      return listing;
+    }).finally(() => { refreshing = undefined; });
+    if (usable) void refreshing.catch(error => console.warn("Liverpool index refresh failed", error instanceof Response ? error.status : error));
+  }
+  if (usable) return usable;
+  // Multiple cold requests can share a rejection. Give each caller its own response body.
+  try { return await refreshing; }
+  catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new Response("The Liverpool index took too long to load. Try again.", { status: 504 });
+    }
+    throw error instanceof Response ? error.clone() : error;
+  }
+}
 
 async function failure(error: unknown, fallback: string) {
   if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status, headers });
@@ -28,7 +57,7 @@ export async function GET(request: Request) {
     const params = new URL(request.url).searchParams;
     const checks = params.get("checks") === "1" && params.size === 1;
     const recent = !params.size;
-    const listingRequest = checks || recent ? browseRecentLiverpool() : browseLiverpool(liverpoolQuery(Object.fromEntries(params)));
+    const listingRequest = checks || recent ? recentIndex() : browseLiverpool(liverpoolQuery(Object.fromEntries(params)));
     const [listing, history, bad, known] = await Promise.all([listingRequest, archiveImportHistory(user.id), badArchiveDatasets(user.id), knownSubmittedDatasets(user.id)]);
     const hasReceipts = listing.runs.some(run => history.get(archiveDatasetKey(run))?.some(item => item.receiptId));
     const saved = recentAavsoObservations(user.observerCode, 60_000);

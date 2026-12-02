@@ -14,7 +14,7 @@ const run = { id: "a".repeat(64), provider: "liverpool", target: "WASP-12", nigh
   dataset_scope: "PL19A22:44", frames: 286, query: search, files: [{ url: "private transport" }], science_files: ["original.fits.gz"] };
 
 function routes({ signedIn = true, sameOrigin = true, active = false, truncated = false, importError = null,
-  history = [], submissions = [], workerFailure = false, known = new Map(), remembered = [] } = {}) {
+  history = [], submissions = [], workerFailure = false, recentRead, clock = Date, known = new Map(), remembered = [] } = {}) {
   const calls = [];
   const bad = new Set();
   const mocks = {
@@ -29,7 +29,7 @@ function routes({ signedIn = true, sameOrigin = true, active = false, truncated 
     "@/lib/jobs": { serializeJob: job => job },
     "@/lib/liverpool": { compareLiverpoolRuns, liverpoolQuery },
     "@/lib/worker": { browseLiverpool: async query => { calls.push({ browse: query }); return { runs: [{ ...run, import_error: importError }], truncated }; },
-      browseRecentLiverpool: async () => { calls.push({ recent: true }); return { runs: [{ ...run, host: "WASP-12", host_status: "confirmed" }], truncated: false, updating: true, searched_hosts: 42, catalogue_hosts: 8717, catalogue_date: "2026-10-29", next_search_at: null }; },
+      browseRecentLiverpool: async () => { calls.push({ recent: true }); if (recentRead) return recentRead(); return { runs: [{ ...run, host: "WASP-12", host_status: "confirmed" }], truncated: false, updating: true, searched_hosts: 42, catalogue_hosts: 8717, catalogue_date: "2026-10-29", next_search_at: null }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerFailure) throw new Response("Liverpool unavailable", { status: 502 }); } },
     "@/lib/archive-flags": { knownSubmittedDatasets: async () => known, rememberSubmittedDatasets: async (owner, results) => { remembered.push({ owner, results }); }, archiveDatasetKey, flagArchiveDataset: async (owner, dataset, value) => {
       calls.push({ flag: { owner, dataset, bad: value } });
@@ -41,7 +41,7 @@ function routes({ signedIn = true, sameOrigin = true, active = false, truncated 
   };
   const exports = {};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/app/api/liverpool/route.ts", import.meta.url), "utf8"),
-    { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports, require: key => mocks[key], Response, URL, Set, console });
+    { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports, require: key => mocks[key], Response, URL, Set, console, Date: clock, Error });
   return { calls, flag: body => exports.PUT(new Request("https://example.test/api/liverpool", { method: "PUT", body: JSON.stringify(body) })), get: (recent = false) => exports.GET(new Request("https://example.test/api/liverpool" + (recent === "checks" ? "?checks=1" : recent ? "" : "?" + new URLSearchParams(search)))),
     post: (body = { runId: run.id, query: search }) => exports.POST(new Request("https://example.test/api/liverpool", { method: "POST", body: JSON.stringify(body) })) };
 }
@@ -149,6 +149,43 @@ test("Cached Liverpool listing loads without a target, retains exact import quer
   assert.equal(r.calls.some(c => c.browse || c.worker || c.observer), false);
 });
 
+
+test("Liverpool shares a cold index read and serves a recent snapshot while refreshing", async () => {
+  let now = 1000;
+  let complete;
+  const read = () => new Promise(resolve => { complete = resolve; });
+  const r = routes({ clock: class extends Date { static now() { return now; } }, recentRead: read });
+  const first = r.get(true), second = r.get(true);
+  await new Promise(setImmediate);
+  assert.equal(r.calls.filter(call => call.recent).length, 1);
+  complete({ runs: [run], truncated: false });
+  assert.deepEqual((await Promise.all([first, second])).map(result => result.body.runs.length), [1, 1]);
+  now += 31_000;
+  assert.equal((await r.get(true)).body.runs.length, 1);
+  assert.equal((await r.get(true)).body.runs.length, 1);
+  assert.equal(r.calls.filter(call => call.recent).length, 2);
+  complete({ runs: [], truncated: false });
+  await new Promise(setImmediate);
+  assert.equal((await r.get(true)).body.runs.length, 0);
+});
+
+test("Liverpool keeps the saved index through a brief failure and reports a timeout when that copy expires", async () => {
+  let now = 1000, fail = false;
+  const r = routes({ clock: class extends Date { static now() { return now; } }, recentRead: async () => {
+    if (fail) throw new DOMException("Timed out", "TimeoutError");
+    return { runs: [run], truncated: false };
+  } });
+  await r.get(true);
+  fail = true;
+  now += 31_000;
+  assert.equal((await r.get(true)).body.runs.length, 1);
+  await new Promise(setImmediate);
+  now += 5 * 60_000;
+  const expired = await r.get(true);
+  assert.equal(expired.status, 504);
+  fail = false;
+  assert.equal((await r.get(true)).body.runs.length, 1);
+});
 
 test("Liverpool checks submission receipts separately from the cached list", async () => {
   const r = routes({ history: [{ id: "mine", receiptId: "42" }], submissions: [{ id: "42" }, { id: "43" }] });
