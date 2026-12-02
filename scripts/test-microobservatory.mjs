@@ -97,7 +97,7 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
     "@/lib/observation-history": { archiveImportHistory: async () => new Map(), observationHistory: async userId => { calls.push({ historyOwner: userId }); return history; } },
     "@/lib/microobservatory": { archiveHistory, archivePriority },
     "@/lib/archive-submission-matches": { archiveSubmissionMatches: async (run, records) => ({ matches: matchingAavsoObservations(run, records), error: null }) },
-    "@/lib/archive-flags": {
+    "@/lib/archive-flags": { knownSubmittedDatasets: async () => new Map(), rememberSubmittedDatasets: async () => {}, 
       archiveDatasetKey,
       badArchiveDatasets: async userId => { calls.push({ flagsOwner: userId }); if (flagsError) throw flagsError; return new Set(bad); },
       rememberArchiveImport: async (userId, jobId, dataset) => { calls.push({ importOwner: userId, jobId, dataset }); if (receiptError) throw receiptError; },

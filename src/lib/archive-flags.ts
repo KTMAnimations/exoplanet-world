@@ -90,3 +90,36 @@ export async function importedArchiveDataset(userId: string, jobId: string): Pro
 export async function forgetArchiveImport(userId: string, jobId: string) {
   await rm(importPath(userId, jobId), { force: true });
 }
+
+// What the last full AAVSO check found for each dataset. A listing shows this at once while the
+// next check runs, so submitted datasets do not sit among new ones until AAVSO answers.
+type SubmittedRecord = { id: string; target: string; star: string; observedAt: string; observerCode: string; url: string };
+const submitted = new Map<string, Promise<Map<string, SubmittedRecord[]>>>();
+const submittedPath = (userId: string) => join(accountDirectory(userId), "submitted.json");
+
+export function knownSubmittedDatasets(userId: string): Promise<Map<string, SubmittedRecord[]>> {
+  let saved = submitted.get(userId);
+  if (!saved) {
+    saved = readFile(submittedPath(userId), "utf8").then(text => {
+      const entries = Object.entries(JSON.parse(text) as Record<string, SubmittedRecord[]>)
+        .filter(([key, records]) => /^[a-f0-9]{64}$/.test(key) && Array.isArray(records) && records.length > 0 && records.length <= 50);
+      return new Map(entries);
+    }).catch(() => new Map<string, SubmittedRecord[]>());
+    submitted.set(userId, saved);
+  }
+  return saved;
+}
+
+/** Record one completed check: datasets with AAVSO records are remembered, the others forgotten. */
+export async function rememberSubmittedDatasets(userId: string, results: readonly (readonly [string, readonly SubmittedRecord[]])[]) {
+  const known = await knownSubmittedDatasets(userId);
+  let changed = false;
+  for (const [key, records] of results) {
+    if (records.length) {
+      if (JSON.stringify(known.get(key)) !== JSON.stringify(records)) { known.set(key, [...records]); changed = true; }
+    } else if (known.delete(key)) changed = true;
+  }
+  if (!changed) return;
+  await mkdir(accountDirectory(userId), { recursive: true, mode: 0o700 });
+  await writeFile(submittedPath(userId), JSON.stringify(Object.fromEntries([...known].slice(-2000))), { mode: 0o600 });
+}

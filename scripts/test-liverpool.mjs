@@ -31,7 +31,7 @@ function routes({ signedIn = true, sameOrigin = true, active = false, truncated 
     "@/lib/worker": { browseLiverpool: async query => { calls.push({ browse: query }); return { runs: [{ ...run, import_error: importError }], truncated }; },
       browseRecentLiverpool: async () => { calls.push({ recent: true }); return { runs: [{ ...run, host: "WASP-12", host_status: "confirmed" }], truncated: false, updating: true, searched_hosts: 42, catalogue_hosts: 8717, catalogue_date: "2026-10-29", next_search_at: null }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerFailure) throw new Response("Liverpool unavailable", { status: 502 }); } },
-    "@/lib/archive-flags": { archiveDatasetKey, flagArchiveDataset: async (owner, dataset, value) => {
+    "@/lib/archive-flags": { knownSubmittedDatasets: async () => new Map(), rememberSubmittedDatasets: async () => {},  archiveDatasetKey, flagArchiveDataset: async (owner, dataset, value) => {
       calls.push({ flag: { owner, dataset, bad: value } });
       if (value) bad.add(archiveDatasetKey(dataset)); else bad.delete(archiveDatasetKey(dataset));
     }, rememberArchiveImport: async (owner, id, run) => calls.push({ receipt: { owner, id, run } }),

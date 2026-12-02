@@ -10,7 +10,7 @@ import { browseLco, createWorkerJob } from "@/lib/worker";
 import { archiveImportHistory, observationHistory } from "@/lib/observation-history";
 import { archiveHistory } from "@/lib/microobservatory";
 import { aavsoObservations } from "@/lib/aavso-observations";
-import { archiveDatasetKey, isBadArchiveDataset, badArchiveDatasets, rememberArchiveImport } from "@/lib/archive-flags";
+import { archiveDatasetKey, isBadArchiveDataset, badArchiveDatasets, knownSubmittedDatasets, rememberArchiveImport, rememberSubmittedDatasets } from "@/lib/archive-flags";
 import { lcoQuery } from "@/lib/lco";
 
 export const runtime = "nodejs";
@@ -23,22 +23,25 @@ export async function GET(request: Request) {
     const search = lcoQuery(Object.fromEntries(new URL(request.url).searchParams));
     const cached = new URL(request.url).searchParams.get("live") !== "1";
     if (new URL(request.url).searchParams.get("checks") !== "1") {
-      const [listing, bad, imports] = await Promise.all([browseLco(search, cached, !cached), badArchiveDatasets(user.id), archiveImportHistory(user.id)]);
+      const [listing, bad, imports, known] = await Promise.all([browseLco(search, cached, !cached), badArchiveDatasets(user.id), archiveImportHistory(user.id), knownSubmittedDatasets(user.id)]);
       return NextResponse.json({ ...listing, cached, historyPending: true, runs: listing.runs.map(run => {
         const { science_files: _files, ...visible } = run;
         void _files;
-        return { ...visible, history: (imports.get(archiveDatasetKey(run)) ?? []).map(item => ({ ...item, submitted: Boolean(item.receiptId && item.datasetKey === archiveDatasetKey(run)) })), timing: archiveTiming(run), badData: isBadArchiveDataset(run, bad) };
+        // The last completed AAVSO check, shown until this visit's check replaces it.
+        return { ...visible, ...(known.has(archiveDatasetKey(run)) ? { submissions: known.get(archiveDatasetKey(run)) } : {}), history: (imports.get(archiveDatasetKey(run)) ?? []).map(item => ({ ...item, submitted: Boolean(item.receiptId && item.datasetKey === archiveDatasetKey(run)) })), timing: archiveTiming(run), badData: isBadArchiveDataset(run, bad) };
       }).sort((a,b) => archivePriority(a) - archivePriority(b)) }, { headers });
     }
     const [listing, history, bad, submissions] = await Promise.all([browseLco(search, cached, !cached), observationHistory(user.id), badArchiveDatasets(user.id),
       aavsoObservations(user.observerCode, 60_000).then(records => ({ records, error: null })).catch(() => ({ records: [], error: "Could not check your AAVSO submissions. Import will check again." }))]);
     const imports = await archiveImportHistory(user.id, history);
-    return NextResponse.json({ ...listing, cached, runs: (await Promise.all(listing.runs.map(async run => {
+    const checked = await Promise.all(listing.runs.map(async run => {
       const { science_files: _files, ...visible } = run;
       void _files;
       return { ...visible, timing: archiveTiming(run), badData: isBadArchiveDataset(run, bad), history: archiveHistory(run, history).map(match => ({ ...match, submitted: false })),
         submissions: (await archiveSubmissionMatches(run, submissions.records, imports)).matches };
-    }))).sort((a,b) => archivePriority(a) - archivePriority(b)), submissionCheckError: submissions.error }, { headers });
+    }));
+    if (!submissions.error) await rememberSubmittedDatasets(user.id, listing.runs.map((run, index) => [archiveDatasetKey(run), checked[index].submissions] as const)).catch(() => {});
+    return NextResponse.json({ ...listing, cached, runs: checked.sort((a,b) => archivePriority(a) - archivePriority(b)), submissionCheckError: submissions.error }, { headers });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status, headers });
     return NextResponse.json({ error: "Could not search LCO. Try again." }, { status: 502, headers });

@@ -7,7 +7,7 @@ import { query } from "@/lib/db";
 import { serializeJob, type JobRow } from "@/lib/jobs";
 import { compareLiverpoolRuns, liverpoolQuery } from "@/lib/liverpool";
 import { browseLiverpool, browseRecentLiverpool, createWorkerJob } from "@/lib/worker";
-import { archiveDatasetKey, flagArchiveDataset, rememberArchiveImport, badArchiveDatasets, isBadArchiveDataset } from "@/lib/archive-flags";
+import { archiveDatasetKey, flagArchiveDataset, rememberArchiveImport, badArchiveDatasets, isBadArchiveDataset, knownSubmittedDatasets, rememberSubmittedDatasets } from "@/lib/archive-flags";
 import { aavsoObservations, recentAavsoObservations } from "@/lib/aavso-observations";
 import { archiveImportHistory } from "@/lib/observation-history";
 
@@ -29,7 +29,7 @@ export async function GET(request: Request) {
     const checks = params.get("checks") === "1" && params.size === 1;
     const recent = !params.size;
     const listingRequest = checks || recent ? browseRecentLiverpool() : browseLiverpool(liverpoolQuery(Object.fromEntries(params)));
-    const [listing, history, bad] = await Promise.all([listingRequest, archiveImportHistory(user.id), badArchiveDatasets(user.id)]);
+    const [listing, history, bad, known] = await Promise.all([listingRequest, archiveImportHistory(user.id), badArchiveDatasets(user.id), knownSubmittedDatasets(user.id)]);
     const hasReceipts = listing.runs.some(run => history.get(archiveDatasetKey(run))?.some(item => item.receiptId));
     const saved = recentAavsoObservations(user.observerCode, 60_000);
     const submissions = saved ?? (hasReceipts && !recent ? await aavsoObservations(user.observerCode, 60_000).catch(() => null) : []);
@@ -40,8 +40,10 @@ export async function GET(request: Request) {
       const receipts = new Set(owned.map(item => item.receiptId).filter(Boolean));
       return { ...visible, timing: liverpoolTiming(run), badData: isBadArchiveDataset(run, bad),
         history: owned.map(item => ({ ...item, submitted: Boolean(item.receiptId) })),
-        submissions: submissions?.filter(item => receipts.has(item.id)) ?? [] };
+        // Without a fresh AAVSO list, show what the last completed check found for this dataset.
+        submissions: !saved && !checks ? known.get(archiveDatasetKey(run)) ?? [] : submissions?.filter(item => receipts.has(item.id)) ?? [] };
     });
+    if (checks && submissions !== null) await rememberSubmittedDatasets(user.id, listing.runs.map((run, index) => [archiveDatasetKey(run), runs[index].submissions] as const)).catch(() => {});
     if (checks) return NextResponse.json({ runs: runs.map(({id,history,submissions}) => ({id,history,submissions})),
       submissionCheckError: submissions === null ? "Could not check AAVSO submissions." : null }, { headers });
     return NextResponse.json({ ...listing, historyPending: recent && hasReceipts && !saved, runs: runs.sort(compareLiverpoolRuns) }, { headers });

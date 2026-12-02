@@ -38,7 +38,7 @@ function routes({ signedIn = true, origin = true, active = false, bad = false, r
     "@/lib/aavso-observations": { recentAavsoObservations: () => undefined, aavsoObservations: async code => { calls.push({ observer: code }); if (submissionError) throw Error("Unavailable"); return submissions; }, matchingAavsoObservations,
       sameInstrumentObservations: async (run, records, aliases) => { if (profiles === "unavailable") throw Error("Unavailable");
         return matchingAavsoObservations(run, records, aliases).filter(record => `${profiles[record.id] ?? ""} `.toLowerCase().startsWith(`${run.telescope} ${run.camera} `.toLowerCase())); } },
-    "@/lib/archive-flags": { archiveDatasetKey, archiveDatasetFlagKeys, isBadArchiveDataset: (run, bad) => bad.has("key"), badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key", ...runs.map(archiveDatasetKey)] : []); },
+    "@/lib/archive-flags": { knownSubmittedDatasets: async () => new Map(), rememberSubmittedDatasets: async () => {},  archiveDatasetKey, archiveDatasetFlagKeys, isBadArchiveDataset: (run, bad) => bad.has("key"), badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key", ...runs.map(archiveDatasetKey)] : []); },
       rememberArchiveImport: async (owner, jobId, run) => { calls.push({ receiptOwner: owner, jobId, run }); if (receiptError) throw receiptError; },
       flagArchiveDataset: async (owner, run, bad) => calls.push({ flagOwner: owner, run, bad }) },
   };

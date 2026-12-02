@@ -10,7 +10,7 @@ import { browseMicroObservatory, createWorkerJob } from "@/lib/worker";
 import { archiveImportHistory, observationHistory } from "@/lib/observation-history";
 import { archiveHistory } from "@/lib/microobservatory";
 import { aavsoObservations, matchingAavsoObservations, recentAavsoObservations } from "@/lib/aavso-observations";
-import { archiveDatasetKey, badArchiveDatasets, rememberArchiveImport } from "@/lib/archive-flags";
+import { archiveDatasetKey, badArchiveDatasets, knownSubmittedDatasets, rememberArchiveImport, rememberSubmittedDatasets } from "@/lib/archive-flags";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,25 +23,28 @@ export async function GET(request: Request) {
     if (listing.available === false) return NextResponse.json({ available: false, runs: [], fetched_at: null,
       source_url: listing.source_url, unavailable_reason: listing.unavailable_reason }, { headers });
     if (new URL(request.url).searchParams.get("checks") !== "1") {
-      const [imports, bad] = await Promise.all([archiveImportHistory(user.id), badArchiveDatasets(user.id)]);
-      const records = recentAavsoObservations(user.observerCode, 60_000) ?? [];
+      const [imports, bad, known] = await Promise.all([archiveImportHistory(user.id), badArchiveDatasets(user.id), knownSubmittedDatasets(user.id)]);
+      const recent = recentAavsoObservations(user.observerCode, 60_000), records = recent ?? [];
       const runs = listing.runs.map(run => {
         const {science_files: _files, ...visible} = run;
         void _files;
         const key = archiveDatasetKey(run);
         const history = (imports.get(key) ?? []).map(item => ({ ...item, submitted: item.datasetKey === key && Boolean(item.receiptId) }));
-        return { ...visible, timing: archiveTiming(run), badData: bad.has(key), history, submissions: matchingAavsoObservations(run, records) };
+        // Without a fresh AAVSO list, show what the last completed check found for this dataset.
+        return { ...visible, timing: archiveTiming(run), badData: bad.has(key), history, submissions: recent ? matchingAavsoObservations(run, records) : known.get(key) ?? [] };
       });
       return NextResponse.json({ ...listing, historyPending: runs.length > 0, runs: runs.sort((a,b) => archivePriority(a) - archivePriority(b)) }, { headers });
     }
     const [history, bad, submissions] = await Promise.all([observationHistory(user.id), badArchiveDatasets(user.id),
       aavsoObservations(user.observerCode, 60_000).then(observations=>({observations,error:null})).catch(()=>({observations:[],error:"Could not check your AAVSO submissions. Import will check again."}))]);
-    return NextResponse.json({ ...listing, runs: (await Promise.all(listing.runs.map(async run => {
+    const checked = await Promise.all(listing.runs.map(async run => {
       const matches = archiveHistory(run, history);
       const { science_files: _files, ...visible } = run;
       void _files;
       return { ...visible, timing: archiveTiming(run), badData: bad.has(archiveDatasetKey(run)), history: matches.map(item=>({...item,submitted:false})), submissions: (await archiveSubmissionMatches(run, submissions.observations)).matches };
-    }))).sort((a,b) => archivePriority(a) - archivePriority(b)), submissionCheckError:submissions.error }, { headers });
+    }));
+    if (!submissions.error) await rememberSubmittedDatasets(user.id, listing.runs.map((run, index) => [archiveDatasetKey(run), checked[index].submissions] as const)).catch(() => {});
+    return NextResponse.json({ ...listing, runs: checked.sort((a,b) => archivePriority(a) - archivePriority(b)), submissionCheckError:submissions.error }, { headers });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status, headers });
     console.error("Could not load MicroObservatory archive", error);
