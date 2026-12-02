@@ -295,8 +295,8 @@ test("LCO browsing, import and flags need a signed-in account and no private unl
   }
 });
 
-test("the minimum-frame filter uses complete dataset counts, includes its boundary and clears back to five", () => {
-  const listing = { targets: [], runs: [4, 5, 99, 100, 101].map(frames => ({ ...run, id: String(frames), frames, query: search, start: '2026-10-21' })) };
+test("frame limits default to 25 and unbounded, and include both endpoints for complete datasets", () => {
+  const listing = { targets: [], runs: [4, 5, 25, 100, 101].map(frames => ({ ...run, id: String(frames), frames, query: search, start: '2026-10-21' })) };
   listing.runs.push({ ...listing.runs[4], id: 'partial', frames: 200, incomplete: true },
     { ...listing.runs[4], id: 'bad', frames: 200, badData: true });
   const states = []; let cursor = 0;
@@ -312,7 +312,8 @@ test("the minimum-frame filter uses complete dataset counts, includes its bounda
   }).outputText, { exports, require: name => mocks[name] ?? lcoSessionMocks[name], URLSearchParams });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
   const text = tree => Array.isArray(tree) ? tree.map(text).join('') : tree && typeof tree === 'object' ? text(tree.props?.children) : typeof tree === 'string' || typeof tree === 'number' ? String(tree) : '';
-  const render = () => { cursor = 0; return exports.LcoRecentTargets({ onChoose() {}, onImport() {}, onFlag() {}, disabled: false }); };
+  const props = { range: lcoSessionMocks["./archive-frame-filter"].defaultFrameRange, onRangeChange(value) { props.range = value; } };
+  const render = () => { cursor = 0; return exports.LcoRecentTargets({ ...props, onChoose() {}, onImport() {}, onFlag() {}, disabled: false }); };
   const rows = () => nodes(render()).filter(node => node.type === 'li' && node.props.className !== 'lco-session').map(node => text(node));
   const change = value => nodes(render()).find(node => node.type === 'input' && node.props.type === 'number').props.onChange({ target: { value } });
   const systems=()=>nodes(render()).find(node=>node.props['aria-label']==='Filter LCO host status');
@@ -320,11 +321,11 @@ test("the minimum-frame filter uses complete dataset counts, includes its bounda
   nodes(render()).find(node => node.type === 'details').props.onToggle({ currentTarget: { open: true } });
   assert.equal(systems().props.value,'confirmed');
   listing.runs.push({...run,id:'candidate',frames:999,query:search,start:'2026-10-21',status:'candidate',target:'TOI-9999'});
-  assert.equal(rows().length,5,'Candidates stay hidden by default');
+  assert.equal(rows().length,4,'Candidates stay hidden by default');
   systems().props.onChange({target:{value:'all'}});
-  assert.equal(rows().length,6,'Candidates remain available through the Systems selector');
+  assert.equal(rows().length,5,'Candidates remain available through the Systems selector');
   systems().props.onChange({target:{value:'confirmed'}});
-  assert.equal(rows().length, 5);
+  assert.equal(rows().length, 4);
   const flagged = nodes(render()).find(node => node.props.className === 'archive-run--bad');
   assert.ok(flagged, 'Flagged datasets stay visible alongside unflagged datasets');
   assert.equal(nodes(flagged).find(node => node.props['aria-label']?.startsWith('Import ')).props.disabled, true);
@@ -332,6 +333,14 @@ test("the minimum-frame filter uses complete dataset counts, includes its bounda
   assert.equal(rows().length, 3);
   assert.ok(rows().some(row => row.includes('100 frames')), 'Exactly the requested minimum qualifies');
   assert.match(text(render()), /3 datasets across 1 host/);
+  const max = () => nodes(render()).find(node => node.props?.placeholder === 'No limit');
+  max().props.onChange({target: {value:'100'}});
+  assert.equal(rows().length, 1);
+  assert.ok(rows()[0].includes('100 frames'));
+  max().props.onChange({target: {value:'99'}});
+  assert.equal(rows().length, 0);
+  assert.match(text(render()), /Maximum frames must be at least 100/);
+  max().props.onChange({target: {value:''}});
   change('201');
   assert.equal(rows().length, 0);
   assert.match(text(render()), /No verified datasets match these filters/);
@@ -396,7 +405,7 @@ test('recent LCO rows stay importable while loading personal labels, then link t
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX},
   }).outputText,{exports,require:name=>mocks[name] ?? lcoSessionMocks[name],AbortController,URLSearchParams,window:{dispatchEvent(){}},
     setTimeout:()=>0,clearTimeout(){},fetch:async url=>{requests.push(url);return url.includes('checks=1')?pending:Response.json({targets:[],runs:rows});}});
-  const props={onChoose(){},onImport(){},onFlag(){},disabled:false};
+  const props={range:lcoSessionMocks["./archive-frame-filter"].defaultFrameRange,onRangeChange(){},onChoose(){},onImport(){},onFlag(){},disabled:false};
   const nodes=tree=>Array.isArray(tree)?tree.flatMap(nodes):tree&&typeof tree==='object'?[tree,...nodes(tree.props?.children)]:[];
   async function settle(){let tree;for(let i=0;i<20;i++){dirty=false;cursor=effectCursor=0;tree=exports.LcoRecentTargets(props);while(effects.length)effects.shift()();await new Promise(setImmediate);if(!dirty&&!effects.length)return tree;}throw Error('UI did not settle');}
   const loading=await settle();
@@ -432,7 +441,7 @@ test('Show more while a history check runs keeps that check and asks only about 
   }).outputText,{exports,require:name=>mocks[name] ?? lcoSessionMocks[name],AbortController,URLSearchParams,window:{dispatchEvent(){}},
     setTimeout:()=>0,clearTimeout(){},fetch:async (url,options)=>{if(!url.includes('checks=1'))return Response.json({targets:[],runs:rows});
       let answer;const reply=new Promise(resolve=>{answer=resolve;});checks.push({ids:new URL(url,'https://x').searchParams.get('ids').split(','),answer,signal:options?.signal});return reply;}});
-  const props={onChoose(){},onImport(){},onFlag(){},disabled:false};
+  const props={range:lcoSessionMocks["./archive-frame-filter"].defaultFrameRange,onRangeChange(){},onChoose(){},onImport(){},onFlag(){},disabled:false};
   const nodes=tree=>Array.isArray(tree)?tree.flatMap(nodes):tree&&typeof tree==='object'?[tree,...nodes(tree.props?.children)]:[];
   async function settle(){let tree;for(let i=0;i<20;i++){dirty=false;cursor=effectCursor=0;tree=exports.LcoRecentTargets(props);while(effects.length)effects.shift()();await new Promise(setImmediate);if(!dirty&&!effects.length)return tree;}throw Error('UI did not settle');}
   const first=await settle();
@@ -514,8 +523,8 @@ test('editing the LCO target preserves dates and sends them with the next search
 
  test('paged recent reads and history checks pass only supported filters to the worker', async () => {
  const r=routes();
- await r.recent(false, undefined, {limit:'12',status:'confirmed',search:'WASP',sort:'name',minimum_frames:'100',view:'datasets',owner:'other'});
- assert.deepEqual({...r.calls.find(c=>c.recent).filters},{limit:'12',view:'datasets',status:'confirmed',search:'WASP',sort:'name',minimum_frames:'100'});
+ await r.recent(false, undefined, {limit:'12',status:'confirmed',search:'WASP',sort:'name',minimum_frames:'100',maximum_frames:'150',view:'datasets',owner:'other'});
+ assert.deepEqual({...r.calls.find(c=>c.recent).filters},{limit:'12',view:'datasets',status:'confirmed',search:'WASP',sort:'name',minimum_frames:'100',maximum_frames:'150'});
  const checks=routes();await checks.recent(false,[run.id]);
  assert.deepEqual({...checks.calls.find(c=>c.recent).filters},{ids:run.id,cached_only:'true'});
  });

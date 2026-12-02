@@ -1053,10 +1053,12 @@ def browse_lco(_: Auth, target: str, start: str = "", end: str = "", request_id:
 
 @app.get("/lco/recent")
 def browse_recent_lco(_: Auth, refresh: bool = False, limit: int | None = None, view: str = "datasets",
-                      status: str = "all", search: str = "", sort: str = "newest", minimum_frames: int = 5, ids: str | None = None, cached_only: bool = False):
+                      status: str = "all", search: str = "", sort: str = "newest", minimum_frames: int = 5,
+                      maximum_frames: int | None = None, ids: str | None = None, cached_only: bool = False):
     try:
         return recent_targets.listing(refresh=refresh, limit=limit, view=view, status=status, search=search,
-                                      sort=sort, minimum_frames=minimum_frames, ids=ids.split(",") if ids is not None else None, cached_only=cached_only)
+                                      sort=sort, minimum_frames=minimum_frames, maximum_frames=maximum_frames,
+                                      ids=ids.split(",") if ids is not None else None, cached_only=cached_only)
     except ValueError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

@@ -28,7 +28,7 @@ export async function GET(request: Request) {
     if ((best || sessions) && (!Number.isInteger(limit) || limit < 1 || limit > 50000)) throw new Response("Invalid dataset limit.", { status: 422 });
     const [listing, bad, imports] = await Promise.all([
       browseRecentLco(params.get("refresh") === "true", {...(checks ? { ids: ids.join(",") } :
-        Object.fromEntries(["limit", "view", "status", "search", "sort", "minimum_frames"].flatMap(key => params.has(key) ? [[key, params.get(key)!]] : []))),
+        Object.fromEntries(["limit", "view", "status", "search", "sort", "minimum_frames", "maximum_frames"].flatMap(key => params.has(key) ? [[key, params.get(key)!]] : []))),
         ...(sessions ? { sort: params.get("sort") === "name" ? "name" : "newest" } : best ? {limit:"50000",sort:"newest"} : {}),
         ...(params.get("refresh") !== "true" && (checks || params.get("cached") === "true") ? {cached_only:"true"} : {})}), badArchiveDatasets(user.id),
       !checks && params.get("view") !== "hosts" ? archiveImportHistory(user.id) : null,

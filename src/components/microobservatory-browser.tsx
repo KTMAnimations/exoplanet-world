@@ -1,6 +1,8 @@
 "use client";
 
 import { lcoBandLabel, lcoSessions } from "@/lib/lco-sessions";
+import { ArchiveSearchField } from "./archive-search-field";
+import { ArchiveFrameFilter, defaultFrameRange, frameBounds } from "./archive-frame-filter";
 import { LcoSessionList } from "./lco-session-list";
 import type { ListingPreloads } from "@/lib/listing-preloads";
 
@@ -94,8 +96,14 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     return () => controller.abort();
   }, [microHistoryPending, historyQuery]);
   const nights = useMemo(() => [...new Set(listing?.runs.map(run => run.night) ?? [])].sort().reverse(), [listing]);
-  const matches = useMemo(() => listing?.runs.filter(run => (!night || run.night === night)
-    && (isLco || `${run.target} ${run.telescope}`.toLowerCase().includes(search.toLowerCase().trim()))).sort((a,b) => archivePriority(a) - archivePriority(b)) ?? [], [listing, night, search, isLco]);
+  const [range, setRange] = useState(defaultFrameRange);
+  const { minimum, maximum } = frameBounds(range);
+  const matches = useMemo(() => (listing?.runs ?? []).filter(run => {
+    if (night && run.night !== night) return false;
+    if (!isLco) return `${run.target} ${run.telescope}`.toLowerCase().includes(search.toLowerCase().trim());
+    // A partial LCO page gives only a lower bound until the full sequence is loaded.
+    return minimum <= maximum && run.frames <= maximum && (run.incomplete || run.frames >= minimum);
+  }).sort((a,b) => archivePriority(a) - archivePriority(b)), [listing, night, search, isLco, minimum, maximum]);
   const sessions = useMemo(() => isLco ? lcoSessions(matches) : [], [matches, isLco]);
   const [expanded, setExpanded] = useState(new Set<string>());
   // Declared after the other state so their order is unchanged.
@@ -205,7 +213,8 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
   return <section className="archive-browser" aria-label={isLco ? "LCO data browser" : "MicroObservatory data browser"} aria-busy={loading}>
     <header className="archive-browser__head">{isLco && (listing || loading || error) && <button type="button" className="text-button archive-back" disabled={importing !== null || flagging !== null} onClick={() => showRecentTargets()}><ArrowLeft size={16} aria-hidden="true" />Back to datasets</button>}<h2>{isLco ? "Choose an LCO observation" : "Choose a recent night"}</h2><p>{isLco ? "Choose an observing dataset below, or search by planet or host name." : "Import original MicroObservatory FITS and the available matching darks directly into your workspace."}</p></header>
     <form className="archive-browser__filters" onSubmit={event => { event.preventDefault(); if (isLco) reload(); }}>
-      <label className="archive-search"><Search size={16} /><span className="sr-only">{isLco ? "Planet or host star" : "Search target or telescope"}</span><input type="search" required={isLco} maxLength={isLco ? 80 : undefined} value={search} placeholder={isLco ? "Planet or host star, e.g. HAT-P-32" : "Search target or telescope"} onChange={event => { setSearch(event.target.value); setCount(6); if (isLco && !event.target.value.trim()) showRecentTargets(false); }} /></label>
+      <ArchiveSearchField label={isLco ? undefined : "Search target or telescope"} placeholder={isLco ? undefined : "Search target or telescope"}
+        required={isLco} maxLength={isLco ? 80 : undefined} value={search} onChange={event => { setSearch(event.target.value); setCount(6); if (isLco && !event.target.value.trim()) showRecentTargets(false); }} />
       {(!isLco || nights.length > 1) && <label><span className="sr-only">Observing night</span><select aria-label="Observing night" value={night} onChange={event => { setNight(event.target.value); setCount(6); }}><option value="">{isLco ? "All observing nights" : "All recent nights"}</option>{nights.map(night => <option key={night} value={night}>{night}</option>)}</select></label>}
       {isLco ? <button type="submit" className="secondary-button archive-find" disabled={loading || importing !== null || flagging !== null || !search.trim()}>{loading ? <LoaderCircle className="spin" /> : <Search />}Find data</button> : <button type="button" className="archive-refresh" title="Reload archive listing" aria-label="Reload archive listing" disabled={loading || importing !== null || flagging !== null} onClick={() => reload()}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button>}
       {isLco && <div className="archive-lco-dates"><label>From night<input type="date" aria-label="LCO first observing night" value={start} min="2000-01-01" max={end || "2100-12-31"} onChange={event => setStart(event.target.value)} /></label><label>To night<input type="date" aria-label="LCO last observing night" value={end} min={start || "2000-01-01"} max="2100-12-31" onChange={event => setEnd(event.target.value)} /></label></div>}
@@ -215,15 +224,16 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     {listing?.submissionCheckError && <p className="archive-browser__error" role="status">{listing.submissionCheckError}</p>}
     {listing?.truncated && <p className="archive-browser__error" role="status">More observations match this search.</p>}
     {loading && !listing ? <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading recent observations…</p></div> : listing && <>
+      {isLco && <div className="lco-host-controls"><ArchiveFrameFilter range={range} onChange={value => { setRange(value); setCount(6); }} /></div>}
       <div className="archive-browser__caption"><span>{matches.length} observation{matches.length === 1 ? "" : "s"}{listing.query ? ` · ${listing.query.target}` : ""}</span>{listing.historyPending && <span role="status">Checking your previous observations…</span>}</div>
       {isLco ? <LcoSessionList sessions={sessions.slice(0, count)} expanded={expanded} setExpanded={setExpanded} renderRun={renderRun} />
         : <ul className="archive-runs" aria-label="Available observations">{visibleRuns.map(run => renderRun(run, false))}</ul>}
-      {!matches.length && <p className="archive-browser__empty">{listing.runs.length ? "No observations match these filters." : isLco ? listing.cached ? "No cached observations match. Search the LCO archive for more data." : "No public sequences found. Try another planet name or date range." : "No recent observations are available. Try again later or request data from NASA."}</p>}
+      {!matches.length && <p className="archive-browser__empty">{listing.runs.length ? isLco && (listing.next_query || listing.previous_query) ? "No observations on this page match these filters." : "No observations match these filters." : isLco ? listing.cached ? "No cached observations match. Search the LCO archive for more data." : "No public sequences found. Try another planet name or date range." : "No recent observations are available. Try again later or request data from NASA."}</p>}
       {(isLco ? sessions.length : matches.length) > count && <button className="text-button archive-more" onClick={() => setCount(count + 12)}>{isLco ? "Show more sessions" : "Show more observations"}</button>}
       {listing.previous_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.previous_query!, listing.cached === false)}>Newer observations</button>}
       {listing.next_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.next_query!, listing.cached === false)}>{loading ? "Loading…" : "Older observations"}</button>}
     </>}
-    {isLco && !listing && <LcoRecentTargets preloads={preloads} active={active} onChoose={chooseRecentTarget} onImport={run => void importRun(run)} importError={rowError}
+    {isLco && !listing && <LcoRecentTargets range={range} onRangeChange={setRange} preloads={preloads} active={active} onChoose={chooseRecentTarget} onImport={run => void importRun(run)} importError={rowError}
       onFlag={flagRun} importing={importing} flagging={flagging}
       disabled={loading || importing !== null || flagging !== null} />}
     <footer className="archive-browser__foot"><a href={isLco ? "https://archive.lco.global/" : "https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php?SortBy=Date&SortPos=DESC&SearchFor=ExoPlanets&Type=Object&SortRange=30"} target="_blank" rel="noreferrer">Open source directory <ArrowUpRight size={12} /></a>{listing?.fetched_at && <small>Listing checked {new Date(listing.fetched_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>}</footer>

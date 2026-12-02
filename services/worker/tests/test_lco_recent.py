@@ -57,6 +57,12 @@ class LcoRecentTests(unittest.TestCase):
         self.assertEqual(sessions["targets"], [])
         self.assertEqual(archive.listing(limit=36, minimum_frames=20)["runs"], expected)
         self.assertEqual(archive.listing(limit=12, status="candidate")["matching_datasets"], 0)
+        bounded = [run for run in full if 25 <= run["frames"] <= 30]
+        page = archive.listing(limit=2, minimum_frames=25, maximum_frames=30)
+        self.assertEqual(page["runs"], bounded[:2])
+        self.assertEqual(page["matching_datasets"], 6)
+        self.assertEqual(archive.listing(limit=1, view="sessions", minimum_frames=25, maximum_frames=30)["runs"], bounded)
+        self.assertEqual(archive.listing(limit=1, minimum_frames=25, maximum_frames=24)["matching_datasets"], 0)
         ids = [full[1]["id"], full[35]["id"]]
         checked = archive.listing(ids=ids)
         self.assertEqual([run["id"] for run in checked["runs"]], ids)

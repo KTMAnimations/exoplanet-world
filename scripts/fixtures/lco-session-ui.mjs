@@ -3,10 +3,22 @@ import vm from "node:vm";
 import ts from "typescript";
 import { lcoBandLabel, lcoSessions } from "../../src/lib/lco-sessions.ts";
 
-// Render the disclosure inside the existing lightweight component harnesses.
-const component = {};
-export const archiveJsx = (type, props) => type === component.LcoSessionList ? type(props) : { type, props };
-const source = readFileSync(new URL("../../src/components/lco-session-list.tsx", import.meta.url), "utf8");
-vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
-  { exports: component, require: () => ({ jsx: archiveJsx, jsxs: archiveJsx }) });
-export const lcoSessionMocks = { "@/lib/lco-sessions": { lcoBandLabel, lcoSessions }, "./lco-session-list": component };
+// Expand the shared stateless controls and session list inside the component harnesses.
+const components = new Set();
+export const archiveJsx = (type, props) => components.has(type) ? type(props) : { type, props };
+function renderModule(name) {
+  const source = readFileSync(new URL(`../../src/components/${name}.tsx`, import.meta.url), "utf8");
+  const exports = {};
+  const jsx = { jsx: archiveJsx, jsxs: archiveJsx };
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
+    { exports, require: id => id === "react/jsx-runtime" ? jsx : {} });
+  return exports;
+}
+const sessions = renderModule("lco-session-list");
+const frames = renderModule("archive-frame-filter");
+const search = renderModule("archive-search-field");
+for (const view of [sessions.LcoSessionList, frames.ArchiveFrameFilter, search.ArchiveSearchField]) components.add(view);
+export const lcoSessionMocks = {
+  "@/lib/lco-sessions": { lcoBandLabel, lcoSessions },
+  "./lco-session-list": sessions, "./archive-frame-filter": frames, "./archive-search-field": search,
+};

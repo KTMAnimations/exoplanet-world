@@ -582,7 +582,8 @@ class RecentTargets:
                 self.thread = None
                 self.next_refresh = time.monotonic() + (FAILURE_COOLDOWN if self.error else REFRESH_SECONDS)
 
-    def listing(self, refresh=False, *, limit=None, view="datasets", status="all", search="", sort="newest", minimum_frames=5, ids=None, cached_only=False):
+    def listing(self, refresh=False, *, limit=None, view="datasets", status="all", search="", sort="newest", minimum_frames=5,
+                maximum_frames=None, ids=None, cached_only=False):
         if (limit is not None and not 1 <= limit <= 50000 or view not in ("datasets", "hosts", "sessions")
                 or status not in ("all", "confirmed", "candidate") or sort not in ("newest", "name")
                 or len(search) > 100 or minimum_frames < 5
@@ -629,7 +630,8 @@ class RecentTargets:
                 runs = [run for run in runs if run["id"] in requested]
                 records = []
             elif limit is not None:
-                runs = [run for run in runs if run["frames"] >= minimum_frames and matches(
+                runs = [run for run in runs if run["frames"] >= minimum_frames
+                        and (maximum_frames is None or run["frames"] <= maximum_frames) and matches(
                     " ".join(str(run.get(field, "")) for field in ("host", "target", "night", "telescope")), run.get("status"))]
                 records = [record for record in records if matches(record["target"], record.get("status"))]
                 if sort == "name":

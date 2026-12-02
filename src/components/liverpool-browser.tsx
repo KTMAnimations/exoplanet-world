@@ -1,10 +1,12 @@
 "use client";
 
+import { ArchiveSearchField } from "./archive-search-field";
+import { ArchiveFrameFilter, defaultFrameRange, frameBounds } from "./archive-frame-filter";
 import type { ListingPreloads } from "@/lib/listing-preloads";
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Download, Flag, LoaderCircle, Search } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Download, Flag, LoaderCircle, Search } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { compareLiverpoolRuns, liverpoolSpanMinutes } from "@/lib/liverpool";
 import type { LiverpoolQuery, LiverpoolRun, LiverpoolListing } from "@/lib/liverpool";
@@ -18,7 +20,7 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
   const [target, setTarget] = useState("");
   const [instrument, setInstrument] = useState("");
   const [systems, setSystems] = useState("confirmed");
-  const [minimumFrames, setMinimumFrames] = useState("5");
+  const [range, setRange] = useState(defaultFrameRange);
   const [sort, setSort] = useState("coverage");
   const [limit, setLimit] = useState(50);
   const [busy, setBusy] = useState("");
@@ -128,28 +130,38 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
     } catch (error) { if (!abort.signal.aborted) setError(apiErrorMessage(error, "Could not save your flag.")); }
     finally { if (!abort.signal.aborted) setBusy(""); }
   }
-  const frameThreshold = Math.max(5, Math.ceil(Number(minimumFrames) || 5));
-  const runs = (listing?.runs ?? []).filter(run => mode === "manual" || (
-    run.frames >= frameThreshold && (!instrument || run.camera === instrument) && (!systems || run.host_status === systems)
-    && (!target || `${run.host ?? ""} ${run.target}`.toLowerCase().includes(target.trim().toLowerCase())))).sort((a, b) => compareLiverpoolRuns(a, b, mode === "recent" ? sort : "coverage"));
+  const { minimum, maximum } = frameBounds(range);
+  const hostFilter = target.trim().toLowerCase();
+  const runs = (listing?.runs ?? []).filter(run => {
+    if (run.frames < minimum || run.frames > maximum) return false;
+    return mode === "manual" || ((!instrument || run.camera === instrument) && (!systems || run.host_status === systems)
+      && `${run.host ?? ""} ${run.target}`.toLowerCase().includes(hostFilter));
+  }).sort((a, b) => compareLiverpoolRuns(a, b, mode === "recent" ? sort : "coverage"));
   const transitNotes = useArchiveTransitTiming(runs.slice(0, limit).filter(run => !run.timing || run.timing.label === "Transit timing unavailable"));
   return <section className="archive-browser archive-browser--liverpool" aria-label="Liverpool data browser" aria-busy={Boolean(busy)}>
-    <div className="archive-browser__filters">
-      {mode === "recent" && <>
-        <label className="archive-search"><Search size={16} /><span className="sr-only">Filter by host star</span><input value={target} placeholder="Host star" onChange={event => { setTarget(event.target.value); setLimit(50); }} /></label>
-        <label>Sort by<select value={sort} onChange={event => { setSort(event.target.value); setLimit(50); }}><option value="coverage">Best transit coverage</option><option value="newest">Newest observation first</option><option value="name">Host name A–Z</option></select></label>
-        <label className="lco-minimum-frames">Minimum frames<input type="number" min="5" step="1" placeholder="5" value={minimumFrames} onChange={event => { setMinimumFrames(event.target.value); setLimit(50); }} /></label>
-        <label><span className="sr-only">Systems</span><select aria-label="Systems" value={systems} onChange={event => { setSystems(event.target.value); setLimit(50); }}><option value="confirmed">Confirmed hosts</option><option value="candidate">Candidate hosts</option><option value="">All hosts</option></select></label>
-        <label><span className="sr-only">Instrument</span><select aria-label="Liverpool instrument" value={instrument} onChange={event => { setInstrument(event.target.value); setLimit(50); }}><option value="">All instruments</option><option>IO:O</option><option>RISE</option></select></label>
-      </>}
-      <button className="secondary-button" disabled={Boolean(busy)} onClick={changeMode}>{mode === "recent" ? "Search by night" : "Browse cached"}</button>
-    </div>
-    {mode === "manual" && <form className="archive-browser__filters" onSubmit={event => { event.preventDefault(); void find(); }}>
-      <label className="archive-search"><Search size={16} /><span className="sr-only">Planet or host star</span><input required maxLength={80} value={search.target} placeholder="Planet or host star" onChange={event => setSearch({ ...search, target: event.target.value })} /></label>
-      <label><span className="sr-only">Instrument</span><select aria-label="Liverpool instrument" value={search.instrument} onChange={event => setSearch({ ...search, instrument: event.target.value as LiverpoolQuery["instrument"] })}><option>IO:O</option><option>RISE</option></select></label>
-      <label>Night<input type="date" required min="2004-01-01" max="2100-12-31" value={search.night} onChange={event => setSearch({ ...search, night: event.target.value })} /></label>
-      <button className="secondary-button" disabled={Boolean(busy)}>{busy === "search" ? <LoaderCircle className="spin" /> : <Search />}Find data</button>
+    <header className="archive-browser__head">
+      {mode === "manual" && <button type="button" className="text-button archive-back" disabled={Boolean(busy)} onClick={changeMode}><ArrowLeft size={16} />Browse cached</button>}
+      <h2>Choose a Liverpool observation</h2>
+    </header>
+    {mode === "recent" ? <div className="archive-browser__filters">
+      <ArchiveSearchField value={target} onChange={event => { setTarget(event.target.value); setLimit(50); }} />
+      <button type="button" className="secondary-button archive-find" disabled={Boolean(busy)} onClick={changeMode}>Search by night</button>
+    </div> : <form className="archive-browser__filters" onSubmit={event => { event.preventDefault(); void find(); }}>
+      <ArchiveSearchField required maxLength={80} value={search.target} onChange={event => setSearch({ ...search, target: event.target.value })} />
+      <button className="secondary-button archive-find" disabled={Boolean(busy)}>{busy === "search" ? <LoaderCircle className="spin" /> : <Search />}Find data</button>
+      <div className="archive-lco-dates">
+        <label>Night<input type="date" required min="2004-01-01" max="2100-12-31" value={search.night} onChange={event => setSearch({ ...search, night: event.target.value })} /></label>
+        <label>Instrument<select aria-label="Liverpool instrument" value={search.instrument} onChange={event => setSearch({ ...search, instrument: event.target.value as LiverpoolQuery["instrument"] })}><option>IO:O</option><option>RISE</option></select></label>
+      </div>
     </form>}
+    <div className="lco-host-controls">
+      {mode === "recent" && <>
+        <label>Sort by<select value={sort} onChange={event => { setSort(event.target.value); setLimit(50); }}><option value="coverage">Best transit coverage</option><option value="newest">Newest observation first</option><option value="name">Host name A–Z</option></select></label>
+        <label>Systems<select aria-label="Systems" value={systems} onChange={event => { setSystems(event.target.value); setLimit(50); }}><option value="confirmed">Confirmed hosts</option><option value="candidate">Candidate hosts</option><option value="">All hosts</option></select></label>
+        <label>Instrument<select aria-label="Liverpool instrument" value={instrument} onChange={event => { setInstrument(event.target.value); setLimit(50); }}><option value="">All instruments</option><option>IO:O</option><option>RISE</option></select></label>
+      </>}
+      <ArchiveFrameFilter range={range} onChange={value => { setRange(value); setLimit(50); }} />
+    </div>
     {error && <p className="archive-browser__error" role="alert">{error}</p>}
     {confirmation && <div className="archive-browser__error" role="alert"><p>This dataset is already in your workspace. Import again?</p><button className="secondary-button" disabled={Boolean(busy)} onClick={() => setConfirmation(null)}>Cancel</button> <button className="primary-button" disabled={Boolean(busy)} onClick={() => void importRun(confirmation, true)}>Import again</button></div>}
     {mode === "recent" && !listing && !error && <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" size={16} /><p>Loading observations…</p></div>}
@@ -162,7 +174,7 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
       <div className="archive-run__frames"><strong>{run.frames.toLocaleString()} frames</strong><span>Liverpool calibrated</span><small>{run.exposure}s · {run.filter}</small>{run.import_error && <small className="archive-no-darks">{run.import_error}</small>}{rowError?.id === run.id && <small className="archive-no-darks" role="alert">{rowError.message}</small>}</div>
       <div className="archive-run__actions"><button aria-label={`Import ${run.target}, ${run.filter}, ${run.night}`} className="secondary-button" disabled={Boolean(busy) || Boolean(run.import_error) || run.badData} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => void importRun(run)}>{busy === run.id ? <LoaderCircle className="spin" /> : <Download />}{run.history?.length ? "Import again" : "Import"}</button><button className="archive-run__flag" aria-label={`${run.badData ? "Undo bad-data flag for" : "Mark as bad data:"} ${run.target}, ${run.filter}, ${run.night}`} aria-pressed={Boolean(run.badData)} title={run.badData ? "Undo your flag for this dataset" : "Flag only this observing dataset for your account"} disabled={Boolean(busy)} onClick={() => void flag(run)}>{busy === "flag:" + run.id ? <LoaderCircle className="spin" /> : <Flag fill={run.badData ? "currentColor" : "none"} />}</button></div>
     </li>)}</ul>
-    {listing && !runs.length && <p className="archive-browser__empty">{mode === "recent" ? "No cached observations match these filters." : "No public calibrated images match this search."}</p>}
+    {listing && !runs.length && <p className="archive-browser__empty">{mode === "recent" ? "No cached observations match these filters." : listing.runs.length ? "No observations match the frame limits." : "No public calibrated images match this search."}</p>}
     {runs.length > limit && <button className="secondary-button" onClick={() => setLimit(previous => previous + 50)}>Show more</button>}
     <footer className="archive-browser__foot">
       {mode === "recent" && listing && <div role="status">
