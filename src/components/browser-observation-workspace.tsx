@@ -243,7 +243,10 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, waitingForLock, preparation, takeControl, open, prepare, prefetch, cancelPrefetch, cancelOpening, stop, discard };
 }
 
-export function BrowserObservationWorkspace({ workspace, job, error, requiresServer = false, openingMessage, waitingForLock = false, onTakeControl, awaitingChoice = false, preparation, onOpenLocal, onRetry, onServer, onSynced, renderStage }: {
+// The account refuses a download while it still assigns the observation to a browser copy.
+const HELD_ELSEWHERE = "Only an observation waiting for review can move to this browser.";
+
+export function BrowserObservationWorkspace({ workspace, jobId: routeJobId, job, error, requiresServer = false, openingMessage, waitingForLock = false, onTakeControl, awaitingChoice = false, preparation, onOpenLocal, onRetry, onServer, onSynced, renderStage }: {
   workspace: BrowserWorkspace | null; jobId?: string; job: BrowserJob | undefined; error: string; openingMessage?: string; onRetry: () => void; onSynced: () => void;
   requiresServer?: boolean; onServer?: () => void;
   waitingForLock?: boolean; onTakeControl?: () => Promise<void>;
@@ -254,6 +257,20 @@ export function BrowserObservationWorkspace({ workspace, job, error, requiresSer
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [, refresh] = useState(0);
+  // Release the account's assignment to a copy this browser does not have, then download the observation here.
+  const downloadHere = async () => {
+    if (!routeJobId) return;
+    setBusy(true); setActionError("");
+    try {
+      const { job: account } = await readApiResponse<{ job: JobRecord }>(await fetch(`/api/jobs/${routeJobId}`, { cache: "no-store" }), "Could not check this observation");
+      if (account.execution?.runtime === "browser") {
+        await readApiResponse(await fetch(`/api/jobs/${routeJobId}/execution`, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ execution: "server", attempt: account.execution.attempt }) }), "Could not move this observation to this browser");
+      }
+      onRetry();
+    } catch (reason) { setActionError(apiErrorMessage(reason, "Could not move this observation to this browser")); }
+    finally { setBusy(false); }
+  };
   const active = Boolean(job && ["running", "queued"].includes(job.state));
   const openingProgress = reductionProgress(openingMessage ?? "");
   const jobId = job?.id, jobState = job?.state;
@@ -302,8 +319,9 @@ export function BrowserObservationWorkspace({ workspace, job, error, requiresSer
     </div>
     <p className="execution-note">Use Server for large datasets or overnight runs.</p>
   </section>;
-  if (!workspace || !job || !workspace.jobs.has(job.id)) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : waitingForLock ? "Open this observation" : "Opening observation"}</h2>{error ? <><p role="alert">{requiresServer ? "Dataset too large for Local. Use Server." : error}</p>{requiresServer && onServer
+  if (!workspace || !job || !workspace.jobs.has(job.id)) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : waitingForLock ? "Open this observation" : "Opening observation"}</h2>{error ? <><p role="alert">{requiresServer ? "Dataset too large for Local. Use Server." : error === HELD_ELSEWHERE ? "Its files are in another browser, or were removed from this one." : error}</p>{actionError && <p className="star-error" role="alert">{actionError}</p>}{requiresServer && onServer
     ? <button className="secondary-button" onClick={onServer}>Use Server</button>
+    : error === HELD_ELSEWHERE && routeJobId ? <><button className="primary-button" disabled={busy} onClick={() => void downloadHere()}>{busy ? "Downloading…" : "Download it to this browser"}</button><p className="execution-note">Review choices saved only in the other copy are not carried over.</p></>
     : scienceRuntimeNeedsReload(error) ? <button className="secondary-button" onClick={() => window.location.reload()}>Reload page</button>
     : <button className="secondary-button" onClick={onRetry}>Try again</button>}</> : <>{(!waitingForLock || busy) && <LoaderCircle className="spin" />}{openingProgress?.label !== "Original input copy" && <p>{openingMessage ?? "Opening browser storage…"}</p>}{!waitingForLock && openingProgress && <div className="run-progress"><div className="run-progress__label"><span>{openingProgress.label}</span><span>{openingProgress.percent}%</span></div><div className="run-meter" role="progressbar" aria-label={openingProgress.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={openingProgress.percent}><i style={{width:`${openingProgress.percent}%`}} /></div></div>}{waitingForLock && onTakeControl && <>
       <button className="primary-button" disabled={busy} onClick={() => void takeControl()}>{busy ? "Taking control…" : "Use this tab"}</button>
