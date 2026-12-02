@@ -501,21 +501,6 @@ def accept_workspace(job_id: UUID, _: Auth, payload: dict = Body(...)):
     job = str(job_id)
     root = store.path.parent / job
     if input_retention.status(root)['expired'] and input_retention.status(root)['restore'] == 'archive':
-        if payload.get('defer') is True:
-            # A browser is releasing an idle copy. Keep its review for the next restore
-            # and leave the night in the public archive until someone opens it.
-            workspace = payload.get('workspace')
-            if workspace is not None and not (isinstance(workspace, dict) and workspace.get('version') == 1):
-                raise HTTPException(status_code=422, detail='Invalid transferred workspace.')
-            with job_lock:
-                current = store.get(job)
-                if workspace_busy(job, include_frame_preparation=False) or current and current.state in (JobState.RUNNING, JobState.QUEUED):
-                    raise HTTPException(status_code=409, detail="Wait for the active operation to finish before switching execution.")
-                if workspace is not None:
-                    write_json(root / 'execution-handoff.json', workspace)
-                if current and current.state in (JobState.FAILED, JobState.CANCELLED):
-                    current = store.return_to_review(job)
-                return {'status': (current or ReductionStatus(job_id=job, state=JobState.READY, progress=18, message='Ready for review')).model_dump(mode='json')}
         # Restoring originals is inspection, not a reduction. Keep the browser's
         # latest review pending until all restored file hashes are verified.
         status = queue_input_restore(job, payload.get('observer_code'), payload.get('workspace'))

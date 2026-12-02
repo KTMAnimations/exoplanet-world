@@ -42,9 +42,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       AND (submission IS NULL OR submission->>'state' IN ('failed', 'removed')) RETURNING id`, [id, user.id, job.state, body.attempt]);
     if (!claim.rows.length) throw new Response("The observation changed. Retry switching execution.", { status: 409 });
     claimed = { job, owner: user.id };
-    // A browser releasing an idle copy asks the server not to download the night again just to receive its review.
-    const transferred = await workerWorkspace(id, { workspace: body.workspace ?? null, observer_code: user.observerCode ?? "UNSET",
-      ...(body.defer === true ? { defer: true } : {}) });
+    const transferred = await workerWorkspace(id, { workspace: body.workspace ?? null, observer_code: user.observerCode ?? "UNSET" });
     const state = transferred.status;
     if (!state) throw new Response("The server did not accept this workspace.", { status: 502 });
     const updated = await query<JobRow>(`UPDATE jobs SET execution = NULL, state = $3, progress = $4, message = $5,

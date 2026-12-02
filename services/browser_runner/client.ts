@@ -1421,7 +1421,7 @@ export class BrowserWorkspace {
     return job;
   }
 
-  async returnToServer(job: BrowserJob, { defer = false }: { defer?: boolean } = {}): Promise<JobRecord> {
+  async returnToServer(job: BrowserJob): Promise<JobRecord> {
     if (job.preparedOnly) {
       await this.cancel(job.id, {preserveReview:true});
       return (await readApiResponse<{job:JobRecord}>(await this.network(`/api/jobs/${job.id}`), "Could not open this observation on the server")).job;
@@ -1451,7 +1451,7 @@ export class BrowserWorkspace {
       }
       if (job.state === "ready") await this.checkpoint(job);
       const transfer = () => this.network(`/api/jobs/${job.id}/execution`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ execution: "server", attempt: job.attempt, workspace, ...(defer ? { defer: true } : {}) }),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ execution: "server", attempt: job.attempt, workspace }),
       });
       let response = await transfer();
       const payload = await response.clone().json().catch(() => null);
@@ -2242,8 +2242,6 @@ export function idleBrowserObservations(saved: readonly BrowserJob[], account: r
 }
 
 let idleExpiryRunning = false;
-// One attempt per observation per page load: a copy that cannot be handed back is not retried on every refresh.
-const idleExpiryAttempted = new Set<string>();
 /** The server's 24-hour rule, in the browser: hand an idle unfinished observation back to the account
  * with its review, then remove its copy here. Reopening it downloads the frames again. */
 export async function expireIdleObservations(user: BrowserUser, account: readonly Pick<JobRecord, "id" | "state" | "execution">[], limit = 1): Promise<string[]> {
@@ -2251,16 +2249,14 @@ export async function expireIdleObservations(user: BrowserUser, account: readonl
   idleExpiryRunning = true;
   const expired: string[] = [];
   try {
-    for (const job of idleBrowserObservations(await savedBrowserJobs(user.id), account).filter(job => !idleExpiryAttempted.has(job.id)).slice(0, limit)) {
-      idleExpiryAttempted.add(job.id);
+    for (const job of idleBrowserObservations(await savedBrowserJobs(user.id), account).slice(0, limit)) {
       const client = new BrowserWorkspace(user, job.id);
       try {
         // Open in another tab, offline or not transferable: it stays exactly as it is.
         await client.initialize({ waitForLock: false });
         const local = client.jobs.get(job.id);
         if (!local) continue;
-        // Deferred: the account keeps the review and does not download the night again to receive it.
-        await client.returnToServer(local, { defer: true });
+        await client.returnToServer(local);
         expired.push(job.id);
       } catch { /* Left for the next visit. */ }
       finally { client.dispose(); }
