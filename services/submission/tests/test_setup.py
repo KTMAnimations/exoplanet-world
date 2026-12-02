@@ -3,11 +3,12 @@ import json
 from unittest.mock import AsyncMock, MagicMock, patch
 import tempfile
 import unittest
+from playwright.async_api import Error as PlaywrightError
 from pathlib import Path
 from uuid import uuid4
 
 from app.automation import SubmissionError
-from app.setup import existing_entries, open_create, open_settings, save_form, settle_form_change, matching_site, matching_equipment, form_option, SetupField, equipment_fields, match_field, numeric_match, saved_entry_id, setup_for_job, confirm_saved_entry
+from app.setup import _signing_in, existing_entries, open_create, open_settings, save_form, settle_form_change, matching_site, matching_equipment, form_option, SetupField, equipment_fields, match_field, numeric_match, saved_entry_id, setup_for_job, confirm_saved_entry
 
 
 class SetupTests(unittest.TestCase):
@@ -293,10 +294,32 @@ class SetupNavigationTests(unittest.IsolatedAsyncioTestCase):
         page = MagicMock()
         page.url = "https://apps.aavso.org/v2/accounts/auth0/login/?next=sites"
         page.goto = AsyncMock()
+        page.wait_for_url = AsyncMock(side_effect=PlaywrightError("Timeout 12000ms exceeded."))
         with patch("app.setup.require_aavso_navigation", new_callable=AsyncMock):
             with self.assertRaises(SubmissionError) as error:
                 await open_settings(page, "sites")
         self.assertIn("session expired", str(error.exception))
+        page.wait_for_url.assert_awaited_once()
+
+    async def test_a_sign_in_redirect_that_finishes_at_the_settings_page_is_not_an_expired_session(self):
+        page = MagicMock()
+        page.url = "https://apps.aavso.org/v2/accounts/auth0/login/?next=sites"
+        page.goto = AsyncMock()
+        async def settle(settled, **_):
+            self.assertTrue(_signing_in(page.url))
+            page.url = "https://apps.aavso.org/v2/accounts/settings/sites/"
+            self.assertTrue(settled(page.url))
+        page.wait_for_url = AsyncMock(side_effect=settle)
+        with patch("app.setup.require_aavso_navigation", new_callable=AsyncMock):
+            await open_settings(page, "sites")
+        page.wait_for_url.assert_awaited_once()
+        # A page that opens directly never waits.
+        page.wait_for_url.reset_mock()
+        await_free = MagicMock(); await_free.url = "https://apps.aavso.org/v2/accounts/settings/equipment/"; await_free.goto = AsyncMock()
+        await_free.wait_for_url = AsyncMock()
+        with patch("app.setup.require_aavso_navigation", new_callable=AsyncMock):
+            await open_settings(await_free, "equipment")
+        await_free.wait_for_url.assert_not_awaited()
 
 
 if __name__ == "__main__":

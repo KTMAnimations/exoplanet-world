@@ -245,8 +245,23 @@ async def fill_form(page: Page, specs: list[SetupField], on_field: Callable[[str
     return applied
 
 
+SIGN_IN_SETTLE_MS = 12_000
+
+
+def _signing_in(url: str) -> bool:
+    path = urlparse(url).path
+    return "/accounts/auth0/" in path or "/login" in path
+
+
 async def open_settings(page: Page, kind: str) -> None:
     await goto_aavso(page, f"{SETTINGS}{kind}/", wait_until="domcontentloaded")
+    if _signing_in(page.url):
+        # A signed-in account passes through AAVSO's sign-in address on the way to its settings.
+        # Give that redirect time to finish before reading it as an expired session.
+        try:
+            await page.wait_for_url(lambda url: not _signing_in(url), timeout=SIGN_IN_SETTLE_MS, wait_until="domcontentloaded")
+        except PlaywrightError:
+            pass
     await require_aavso_navigation(page)
     location = urlparse(page.url)
     if location.hostname != "apps.aavso.org" or "/accounts/auth0/" in location.path or "/login" in location.path:
