@@ -3,7 +3,7 @@ import { archivePriority } from "@/lib/microobservatory";
 import { archiveTiming } from "@/lib/archive-candidates";
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/session";
-import { badArchiveDatasets, archiveDatasetFlagKeys } from "@/lib/archive-flags";
+import { archiveDatasetKey, badArchiveDatasets, archiveDatasetFlagKeys, knownSubmittedDatasets, rememberSubmittedDatasets } from "@/lib/archive-flags";
 import { archiveImportHistory } from "@/lib/observation-history";
 import { aavsoObservations, recentAavsoObservations } from "@/lib/aavso-observations";
 import { archiveSubmissionMatches } from "@/lib/archive-submission-matches";
@@ -26,12 +26,14 @@ export async function GET(request: Request) {
     const best = !checks && params.get("sort") === "coverage" && params.get("view") !== "hosts";
     const limit = Number(params.get("limit") ?? 12);
     if ((best || sessions) && (!Number.isInteger(limit) || limit < 1 || limit > 50000)) throw new Response("Invalid dataset limit.", { status: 422 });
-    const [listing, bad, imports] = await Promise.all([
+    const [listing, bad, imports, known] = await Promise.all([
       browseRecentLco(params.get("refresh") === "true", {...(checks ? { ids: ids.join(",") } :
         Object.fromEntries(["limit", "view", "status", "search", "sort", "minimum_frames", "maximum_frames"].flatMap(key => params.has(key) ? [[key, params.get(key)!]] : []))),
         ...(sessions ? { sort: params.get("sort") === "name" ? "name" : "newest" } : best ? {limit:"50000",sort:"newest"} : {}),
         ...(params.get("refresh") !== "true" && (checks || params.get("cached") === "true") ? {cached_only:"true"} : {})}), badArchiveDatasets(user.id),
       !checks && params.get("view") !== "hosts" ? archiveImportHistory(user.id) : null,
+      // What earlier checks found in AAVSO, so submitted nights rank last before the list is cut to its limit.
+      !checks && params.get("view") !== "hosts" ? knownSubmittedDatasets(user.id).catch(() => null) : null,
     ]);
     if (checks) {
       // Datasets the index dropped since the page loaded are left out, not a failed batch:
@@ -48,6 +50,7 @@ export async function GET(request: Request) {
         const owned = archiveDatasetFlagKeys(run).flatMap(key => history.get(key) ?? []);
         return { id: run.id, history: Array.from(new Map(owned.map(item => [item.id, item])).values()), submissions: identity.matches };
       }));
+      if (!checkError) await rememberSubmittedDatasets(user.id, selected.map((run, index) => [archiveDatasetKey(run), runs[index].submissions] as const)).catch(() => {});
       return NextResponse.json({ runs, submissionCheckError: checkError }, { headers });
     }
     const records = new Map(recentAavsoObservations(user.observerCode, 60_000)?.map(record => [record.id, record]));
@@ -58,7 +61,8 @@ export async function GET(request: Request) {
       const datasetKey = keys[0];
       const owned = imports?.get(datasetKey) ?? [];
       const receipts = new Set(owned.filter(item => item.datasetKey === datasetKey).map(item => item.receiptId));
-      const submissions = [...receipts].flatMap(id => id && records.get(id) || []);
+      const live = [...receipts].flatMap(id => id && records.get(id) || []);
+      const submissions = live.length ? live : known?.get(datasetKey) ?? [];
       return { ...visible, submissions, timing: archiveTiming(run), badData: keys.some(key => bad.has(key)),
         history: owned.map(item => ({ ...item, submitted: Boolean(item.receiptId && item.datasetKey === datasetKey) })) };
     });

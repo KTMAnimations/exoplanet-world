@@ -15,7 +15,7 @@ import { jobStatusLabel } from "../src/lib/jobs.ts";
 
 const search = { target: "HAT-P-32", start: "2020-11-13", end: "2020-11-13" };
 const run = { id: "a".repeat(64), provider: "lco", dataset_scope: "123", target: "HAT-P-32", night: "2020-11-13", telescope: "LCO ELP 0m4a", site: "elp", camera: "kb92", exposure: 20, filter: "V", frames: 120, darks: 0, calibrated: true, status: "confirmed", science_files: ["a.fits.fz"] };
-function routes({ signedIn = true, origin = true, active = false, bad = false, runs = [run], truncated = false, submissions = [], history = [], workerError = false, receiptError = null, submissionError = false, profiles = {} } = {}) {
+function routes({ signedIn = true, origin = true, active = false, bad = false, runs = [run], truncated = false, submissions = [], history = [], workerError = false, receiptError = null, submissionError = false, profiles = {}, known = new Map() } = {}) {
   const calls = [];
   const mocks = {
     "node:fs/promises": {},
@@ -38,7 +38,7 @@ function routes({ signedIn = true, origin = true, active = false, bad = false, r
     "@/lib/aavso-observations": { recentAavsoObservations: () => undefined, aavsoObservations: async code => { calls.push({ observer: code }); if (submissionError) throw Error("Unavailable"); return submissions; }, matchingAavsoObservations,
       sameInstrumentObservations: async (run, records, aliases) => { if (profiles === "unavailable") throw Error("Unavailable");
         return matchingAavsoObservations(run, records, aliases).filter(record => `${profiles[record.id] ?? ""} `.toLowerCase().startsWith(`${run.telescope} ${run.camera} `.toLowerCase())); } },
-    "@/lib/archive-flags": { knownSubmittedDatasets: async () => new Map(), rememberSubmittedDatasets: async () => {},  archiveDatasetKey, archiveDatasetFlagKeys, isBadArchiveDataset: (run, bad) => bad.has("key"), badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key", ...runs.map(archiveDatasetKey)] : []); },
+    "@/lib/archive-flags": { knownSubmittedDatasets: async () => known, rememberSubmittedDatasets: async (owner, results) => { for (const [key, records] of results) { if (records.length) known.set(key, records); else known.delete(key); } },  archiveDatasetKey, archiveDatasetFlagKeys, isBadArchiveDataset: (run, bad) => bad.has("key"), badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key", ...runs.map(archiveDatasetKey)] : []); },
       rememberArchiveImport: async (owner, jobId, run) => { calls.push({ receiptOwner: owner, jobId, run }); if (receiptError) throw receiptError; },
       flagArchiveDataset: async (owner, run, bad) => calls.push({ flagOwner: owner, run, bad }) },
   };
@@ -657,4 +657,29 @@ test("dashboard listings hand off in-flight or ready reads once and retry failed
   const recovered = one.read(url); await new Promise(setImmediate);
   requests[7].resolve(Response.json({fresh:true}));
   assert.equal((await (await recovered).json()).fresh,true);
+});
+
+test("the LCO list ranks a night an earlier check found in AAVSO last, before it is cut to its limit", async () => {
+  const night = (id, date) => ({ ...run, id: id.repeat(64), night: date, start: `${date}T03:00:00Z`, end: `${date}T07:00:00Z`, dataset_scope: id });
+  const sent = night("b", "2020-11-20"), fresh = night("c", "2020-11-10");
+  const record = { id: "7", target: "HAT-P-32 b", star: "HAT-P-32", observedAt: "2020-11-20", observerCode: "REAL", url: "https://apps.aavso.org/exosite/g/7/" };
+  const first = routes({ runs: [sent, fresh] });
+  const listed = filters => first.recent(false, undefined, { view: "sessions", sort: "coverage", limit: "1", ...filters });
+  // Nothing known yet: the newer night leads and takes the only place.
+  assert.equal(JSON.stringify((await listed()).body.runs.map(item => item.id)), JSON.stringify([sent.id]));
+  // A check finds the newer night in AAVSO and saves that.
+  const known = new Map();
+  const checked = routes({ runs: [sent, fresh], known, submissions: [record], profiles: { 7: "LCO ELP 0m4a kb92 V" } });
+  const result = (await checked.recent(false, [sent.id, fresh.id])).body.runs;
+  assert.equal(JSON.stringify(result.map(item => item.submissions.length)), JSON.stringify([1, 0]));
+  assert.equal(known.size, 1);
+  // The next list uses it: the unsubmitted night takes the place, and the submitted one keeps its mark.
+  const later = routes({ runs: [sent, fresh], known });
+  assert.equal(JSON.stringify((await later.recent(false, undefined, { view: "sessions", sort: "coverage", limit: "1" })).body.runs.map(item => item.id)), JSON.stringify([fresh.id]));
+  const both = (await later.recent(false, undefined, { view: "sessions", sort: "coverage", limit: "2" })).body.runs;
+  assert.equal(JSON.stringify(both.map(item => [item.id, item.submissions.length])), JSON.stringify([[fresh.id, 0], [sent.id, 1]]));
+  // A failed AAVSO check saves nothing.
+  const kept = new Map(known);
+  await routes({ runs: [sent, fresh], known, submissionError: true }).recent(false, [sent.id, fresh.id]);
+  assert.equal(JSON.stringify([...known.keys()]), JSON.stringify([...kept.keys()]));
 });
