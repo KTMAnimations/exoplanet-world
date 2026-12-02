@@ -489,6 +489,9 @@ class Log(io.TextIOBase):
         self.quick_look_sent = False
         self.registration_path = path.parent / "quick-look.registration.json"
         self.registration_sent = None
+        # The final fit prints its own percentage; earlier trial fits belong to the photometry count.
+        self.sampling = False
+        self.sampled = None
 
     def write(self, text):
         self.file.write(text)
@@ -497,7 +500,19 @@ class Log(io.TextIOBase):
             for match in re.finditer(r"(?:EXOPLANET_WORLD|EXORELAY)_STAGE: (\d+)\t([^\r\n]+)", text):
                 emit(progress=int(match[1]), message=match[2])
             if "Fitting a Light Curve Model to Your Data" in text:
-                emit(progress=84, message="Sampling the EXOTIC transit fit")
+                self.sampling, self.sampled = True, None
+                emit(progress=84, message="EXOTIC posterior fit · current pass 0%")
+            if "FINAL PLANETARY PARAMETERS" in text:
+                self.sampling = False
+            if self.sampling:
+                # The same sampler line the server reads: "Z=-297.8(96.16%) | Like=...".
+                values = re.findall(r"Z=[^()\r\n]*\(([0-9]+(?:\.[0-9]+)?)%\)", text)
+                percent = int(float(values[-1])) if values else None
+                if percent is not None and 0 <= percent <= 100 and percent != self.sampled:
+                    self.sampled = percent
+                    # A later pass starts again from a low percentage; the overall bar never moves back.
+                    self.fit_progress = max(getattr(self, "fit_progress", 84), min(92, 84 + round(8 * percent / 100)))
+                    emit(progress=self.fit_progress, message=f"EXOTIC posterior fit · current pass {percent}%")
             if not self.quick_look_sent and self.quick_look_path.is_file():
                 self.quick_look_sent = True
                 emit(quickLook=read_json(self.quick_look_path))
