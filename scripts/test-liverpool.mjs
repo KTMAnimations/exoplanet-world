@@ -14,7 +14,7 @@ const run = { id: "a".repeat(64), provider: "liverpool", target: "WASP-12", nigh
   dataset_scope: "PL19A22:44", frames: 286, query: search, files: [{ url: "private transport" }], science_files: ["original.fits.gz"] };
 
 function routes({ signedIn = true, sameOrigin = true, active = false, truncated = false, importError = null,
-  history = [], submissions = [], workerFailure = false } = {}) {
+  history = [], submissions = [], workerFailure = false, known = new Map(), remembered = [] } = {}) {
   const calls = [];
   const bad = new Set();
   const mocks = {
@@ -31,7 +31,7 @@ function routes({ signedIn = true, sameOrigin = true, active = false, truncated 
     "@/lib/worker": { browseLiverpool: async query => { calls.push({ browse: query }); return { runs: [{ ...run, import_error: importError }], truncated }; },
       browseRecentLiverpool: async () => { calls.push({ recent: true }); return { runs: [{ ...run, host: "WASP-12", host_status: "confirmed" }], truncated: false, updating: true, searched_hosts: 42, catalogue_hosts: 8717, catalogue_date: "2026-10-29", next_search_at: null }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerFailure) throw new Response("Liverpool unavailable", { status: 502 }); } },
-    "@/lib/archive-flags": { knownSubmittedDatasets: async () => new Map(), rememberSubmittedDatasets: async () => {},  archiveDatasetKey, flagArchiveDataset: async (owner, dataset, value) => {
+    "@/lib/archive-flags": { knownSubmittedDatasets: async () => known, rememberSubmittedDatasets: async (owner, results) => { remembered.push({ owner, results }); }, archiveDatasetKey, flagArchiveDataset: async (owner, dataset, value) => {
       calls.push({ flag: { owner, dataset, bad: value } });
       if (value) bad.add(archiveDatasetKey(dataset)); else bad.delete(archiveDatasetKey(dataset));
     }, rememberArchiveImport: async (owner, id, run) => calls.push({ receipt: { owner, id, run } }),
@@ -75,6 +75,17 @@ test("Liverpool history is account-specific and submissions require that exact d
   assert.equal(r.calls.find(c => c.observer).observer, "TEST");
   for (const change of [{ filter: "clear,sdss-r" }, { camera: "RISE" }, { dataset_scope: "OTHER:44" }, { exposure: 20 }, { provider: "lco" }])
     assert.notEqual(archiveDatasetKey(run), archiveDatasetKey({ ...run, ...change }));
+});
+
+test("the recent Liverpool list shows the last completed AAVSO check until a live list arrives", async () => {
+  const known = new Map([[archiveDatasetKey(run), [{ id: "42" }]]]);
+  // No live AAVSO list has been read on this visit: the saved check is shown at once.
+  const first = routes({ history: [{ id: "mine", receiptId: "42" }], submissions: [{ id: "42" }], known });
+  assert.deepEqual((await first.get(true)).body.runs[0].submissions, [{ id: "42" }]);
+  assert.equal(first.calls.some(c => c.observer), false, "the first list does not wait for AAVSO");
+  // A search reads AAVSO live; the live list decides even when the saved check disagrees.
+  const withdrawn = routes({ history: [{ id: "mine", receiptId: "42" }], submissions: [], known });
+  assert.deepEqual((await withdrawn.get()).body.runs[0].submissions, []);
 });
 
 test("Incomplete, unverified, active and duplicate imports do not queue work", async () => {

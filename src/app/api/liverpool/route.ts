@@ -33,6 +33,7 @@ export async function GET(request: Request) {
     const hasReceipts = listing.runs.some(run => history.get(archiveDatasetKey(run))?.some(item => item.receiptId));
     const saved = recentAavsoObservations(user.observerCode, 60_000);
     const submissions = saved ?? (hasReceipts && !recent ? await aavsoObservations(user.observerCode, 60_000).catch(() => null) : []);
+    const live = saved ?? (checks || hasReceipts && !recent ? submissions : null);
     const runs = listing.runs.map(run => {
       const { files: _files, science_files: _names, ...visible } = run;
       void _files; void _names;
@@ -40,8 +41,8 @@ export async function GET(request: Request) {
       const receipts = new Set(owned.map(item => item.receiptId).filter(Boolean));
       return { ...visible, timing: liverpoolTiming(run), badData: isBadArchiveDataset(run, bad),
         history: owned.map(item => ({ ...item, submitted: Boolean(item.receiptId) })),
-        // Without a fresh AAVSO list, show what the last completed check found for this dataset.
-        submissions: !saved && !checks ? known.get(archiveDatasetKey(run)) ?? [] : submissions?.filter(item => receipts.has(item.id)) ?? [] };
+        // A live AAVSO list decides. Without one (not asked for yet, or AAVSO did not answer), show the last completed check.
+        submissions: live ? live.filter(item => receipts.has(item.id)) : known.get(archiveDatasetKey(run)) ?? [] };
     });
     if (checks && submissions !== null) await rememberSubmittedDatasets(user.id, listing.runs.map((run, index) => [archiveDatasetKey(run), runs[index].submissions] as const)).catch(() => {});
     if (checks) return NextResponse.json({ runs: runs.map(({id,history,submissions}) => ({id,history,submissions})),
