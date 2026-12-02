@@ -680,6 +680,33 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     router.push("/observations/new");
   };
 
+  // A run deleted from the account in another tab or browser can leave its saved copy here.
+  // Ask the account which of this browser's unlisted copies it deleted, and remove those.
+  const deletedCopiesChecked = useRef(new Set<string>());
+  const browserDiscard = browser.discard;
+  const unlistedCopies = loading || !user ? "" : browser.jobs.filter(local => !local.serverMode && !jobs.some(job => job.id === local.id))
+    .map(local => local.id).sort().join(",");
+  useEffect(() => {
+    const ids = unlistedCopies.split(",").filter(id => id && !deletedCopiesChecked.current.has(id));
+    if (!ids.length) return;
+    for (const id of ids) deletedCopiesChecked.current.add(id);
+    const abort = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch("/api/jobs/deleted", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids }), signal: AbortSignal.any([abort.signal, AbortSignal.timeout(20_000)]) });
+        if (!response.ok) throw new Error("unavailable");
+        const { deleted = [] } = await response.json() as { deleted?: string[] };
+        for (const id of deleted) {
+          if (!ids.includes(id)) continue;
+          await browserDiscard(id).catch(() => false);
+          clearObservationDrafts(id);
+        }
+      } catch { for (const id of ids) deletedCopiesChecked.current.delete(id); }
+    })();
+    return () => abort.abort();
+  }, [unlistedCopies, browserDiscard]);
+
   const requestDeletion = (job: JobRecord) => { setDeleteError(""); setDeleteCandidate(job); };
 
   const stopObservation = async (job: JobRecord, remove: boolean, markBadData = false) => {
