@@ -275,18 +275,66 @@ class LiverpoolTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / liverpool.MANIFEST).write_text(json.dumps(run))
-            with patch.object(liverpool.archive, "select", return_value=run), patch.object(liverpool, "DOWNLOAD_ATTEMPTS", 1), patch.object(liverpool.requests, "Session", Session), \
+            with patch.object(liverpool.archive, "select", side_effect=AssertionError("Unexpected archive search")), patch.object(liverpool, "DOWNLOAD_ATTEMPTS", 1), patch.object(liverpool.requests, "Session", Session), \
                     patch.object(liverpool, "read_response", return_value=b"verified original"), \
                     patch.object(liverpool, "validate_image", return_value=HEADER), \
                     patch("app.lco_resources.check_import_space", return_value={"additional_disk_bytes": 0}), \
                     patch("app.storage.require_space"), patch("app.archive_downloads.download_workers", return_value=1):
-                with self.assertRaisesRegex(ValueError, "completed frames are saved"):
+                with self.assertRaisesRegex(ValueError, "Verified 3 of 12 frames"):
                     liverpool.import_archive(root, lambda *_: None, Event())
                 self.assertFalse((root / "dataset").exists())
                 self.assertEqual(len(list(root.glob(".liverpool-downloading-*/science/*"))), 3)
                 liverpool.import_archive(root, lambda *_: None, Event())
                 self.assertEqual(len(fetched), 13)  # 12 originals plus one failed request, no repeated successes.
                 self.assertTrue(directory_members(root / "dataset/liverpool-provenance.json", root / "dataset"))
+
+    def test_expired_links_are_renewed_once_for_parallel_downloads(self):
+        from threading import Barrier
+        run = liverpool.group_runs(liverpool.parse_listing(listing(), SEARCH)[0], SEARCH)[0]
+        fresh = liverpool.group_runs(liverpool.parse_listing(listing(token="5678"), SEARCH)[0], SEARCH)[0]
+        expired = Barrier(4)
+        first = run["files"][0]["url"]
+
+        class Session:
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def get(self, url, **_):
+                if "/1234/" in url and url != first:
+                    expired.wait(timeout=5)
+                    raise liverpool.requests.HTTPError(response=SimpleNamespace(status_code=404))
+                return self
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            original = json.dumps(run)
+            (root / liverpool.MANIFEST).write_text(original)
+            with patch.object(liverpool.archive, "select", return_value=fresh) as select, \
+                    patch.object(liverpool.requests, "Session", Session), \
+                    patch.object(liverpool, "read_response", return_value=b"original"), \
+                    patch.object(liverpool, "validate_image", return_value=HEADER), \
+                    patch("app.lco_resources.check_import_space"), patch("app.storage.require_space"), \
+                    patch("app.archive_downloads.download_workers", return_value=4):
+                liverpool.import_archive(root, lambda *_: None, Event())
+            select.assert_called_once_with(run["id"], run["query"], fresh=True)
+            self.assertEqual((root / liverpool.MANIFEST).read_text(), original)
+            self.assertTrue(directory_members(root / "dataset/liverpool-provenance.json", root / "dataset"))
+
+    def test_expired_link_cannot_switch_to_another_sequence_or_frame(self):
+        files, _ = liverpool.parse_listing(listing(), SEARCH)
+        run = liverpool.group_runs(files, SEARCH)[0]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / liverpool.MANIFEST).write_text(json.dumps(run))
+            changed = {**run, "files": files[1:]}
+            wrong_link = {**run, "files": [{**files[0], "url": files[1]["url"]}, *files[1:]]}
+            for fresh, message in [(changed, "selected sequence"), (wrong_link, "selected frame"),
+                                   (liverpool.ArchiveUnavailable("Liverpool search is unavailable."), "Verified 0 of 12")]:
+                with self.subTest(message=message), \
+                        patch.object(liverpool.requests.Session, "get", side_effect=liverpool.requests.HTTPError(response=SimpleNamespace(status_code=410))), \
+                        patch.object(liverpool.archive, "select", side_effect=[fresh]), \
+                        self.assertRaisesRegex(ValueError, message):
+                    liverpool.import_archive(root, lambda *_: None, Event())
+                self.assertFalse((root / "dataset").exists())
 
     def test_a_dropped_connection_is_retried_within_the_same_import(self):
         frames, _ = liverpool.parse_listing(listing(), SEARCH)

@@ -1,7 +1,7 @@
 """Public, final-calibrated Liverpool imaging sequences; no private credentials.
 
 Archive interface: https://telescope.livjm.ac.uk/archive/searchformhelp.html
-Membership is rechecked before download. Scratch URLs are never dataset IDs.
+The selected frame list pins membership across downloads and link renewals.
 """
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
@@ -127,6 +127,11 @@ def parse_listing(html, search, *, limit=MAX_FRAMES):
     return frames, len(parser.rows) >= limit
 
 
+def sequence_id(files):
+    stable = [{k: v for k, v in frame.items() if k != "url"} for frame in files]
+    return hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest()
+
+
 def group_runs(frames, search, truncated=False):
     groups = {}
     for frame in frames:
@@ -138,8 +143,7 @@ def group_runs(frames, search, truncated=False):
     runs = []
     for (target, night, camera, band, exposure, scope), files in groups.items():
         files.sort(key=lambda f: (f["observed_at"], f["filename"]))
-        stable = [{k: v for k, v in f.items() if k != "url"} for f in files]
-        identity = hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest()
+        identity = sequence_id(files)
         from .liverpool_metadata import exposure_error, listing_filter_error
         error = "Too many frames. Use the source archive for this night." if truncated else listing_filter_error(camera, band, night)
         error = error or exposure_error(camera, files[0]["observed_at"][:10], exposure)
@@ -324,6 +328,18 @@ def validate_image(data, expected):
 DOWNLOAD_ATTEMPTS, DOWNLOAD_WAITS = 4, (2, 5, 15)
 
 
+def download_links(files, expected_id):
+    if not files or sequence_id(files) != expected_id:
+        raise ValueError("The Liverpool frame list does not match the selected sequence.")
+    links = []
+    for frame in files:
+        url, proposal, filename = public_url(frame["url"])
+        if (proposal, filename) != (frame["proposal"], frame["filename"]):
+            raise ValueError("A Liverpool download link does not match the selected frame.")
+        links.append(url)
+    return links
+
+
 def import_archive(root: Path, progress, cancelled):
     if not (root / MANIFEST).is_file() or (root / "dataset/liverpool-provenance.json").is_file():
         return
@@ -332,41 +348,70 @@ def import_archive(root: Path, progress, cancelled):
         progress(3, "Waiting for another Liverpool import")
     try:
         manifest = json.loads((root / MANIFEST).read_text())
-        progress(3, "Checking the complete Liverpool sequence")
-        fresh = archive.select(manifest["id"], manifest["query"], fresh=True)
+        files = manifest["files"]
+        links = download_links(files, manifest["id"])
+        renew_lock, renew_failure = Lock(), None
         from .lco_downloads import DownloadCache
         from .lco_resources import check_import_space
         cache = DownloadCache(root, manifest, provider="liverpool")
         provenance, total, shape, setup = [], 0, None, None
         from .archive_downloads import ordered_downloads
+        progress_lock = Lock()
+
+        def report(action):
+            with progress_lock:
+                count = len(provenance)
+                progress(3 + 12 * count // len(files), f"{action} Liverpool FITS {count} of {len(files)}")
+
+        def renew(expired, stopped):
+            nonlocal links, renew_failure
+            with renew_lock:
+                check_cancelled(stopped)
+                if renew_failure:
+                    raise renew_failure
+                if links is expired:
+                    try:
+                        fresh = archive.select(manifest["id"], manifest["query"], fresh=True)
+                        renewed = download_links(fresh["files"], manifest["id"])
+                    except ValueError as error:
+                        renew_failure = error
+                        raise
+                    links = renewed
+                return links
 
         def fetch(index, session, stopped):
             check_cancelled(stopped)
-            frame = fresh["files"][index]
+            frame = files[index]
             saved = cache.read_verified(frame, MAX_FILE)
             if saved:
                 return saved
-            url, _, _ = public_url(frame["url"])
+            current, renewed, attempt = links, False, 0
             # One dropped connection in a thousand-frame night must not end the import.
-            for attempt in range(DOWNLOAD_ATTEMPTS):
+            while True:
                 try:
-                    with session.get(url, stream=True, timeout=(10, 30), allow_redirects=False) as response:
+                    with session.get(current[index], stream=True, timeout=(10, 30), allow_redirects=False) as response:
                         data = read_response(response, MAX_FILE, stopped)
                     return data, None
                 except requests.RequestException as error:
                     status = getattr(getattr(error, "response", None), "status_code", None)
+                    if status in (403, 404, 410) and not renewed:
+                        report("Retrying")
+                        current = renew(current, stopped)
+                        renewed = True
+                        continue
                     refused = status is not None and 400 <= status < 500 and status not in (408, 429)
                     if refused or attempt == DOWNLOAD_ATTEMPTS - 1:
-                        raise ValueError("Liverpool download failed. Retry; completed frames are saved.") from error
-                for _ in range(4 * DOWNLOAD_WAITS[attempt]):
+                        raise ArchiveUnavailable("Liverpool could not deliver the next FITS frame.") from error
+                report("Retrying")
+                if stopped.wait(DOWNLOAD_WAITS[attempt]):
                     check_cancelled(stopped)
-                    time.sleep(.25)
+                attempt += 1
 
-        with ordered_downloads(len(fresh["files"]), fetch, requests.Session, cancelled) as downloads:
+        report("Downloading")
+        with ordered_downloads(len(files), fetch, requests.Session, cancelled) as downloads:
             for index, (data, saved_digest) in enumerate(downloads):
                 check_cancelled(cancelled)
-                frame = fresh["files"][index]
-                progress(3 + int(12 * index / len(fresh["files"])), f"Downloading Liverpool FITS {index + 1} of {len(fresh['files'])}")
+                frame = files[index]
                 digest = saved_digest or hashlib.sha256(data).hexdigest()
                 header = validate_image(data, frame)
                 dimensions = (header["NAXIS1"], header["NAXIS2"])
@@ -377,14 +422,17 @@ def import_archive(root: Path, progress, cancelled):
                 total += len(data)
                 # Reductions run in the browser by default. A server reduction checks
                 # space for each frame it stages, so the import budgets the download only.
-                check_import_space(root, len(fresh["files"]), *shape, downloaded=index + 1,
+                check_import_space(root, len(files), *shape, downloaded=index + 1,
                                    total_bytes=total, written_bytes=cache.written_bytes)
                 if saved_digest is None:
                     cache.write(frame, data, digest)
                 provenance.append({**{k: v for k, v in frame.items() if k != "url"},
                                    "path": "science/" + frame["filename"], "bytes": len(data), "sha256": digest})
+                report("Checking saved" if saved_digest else "Downloading")
         check_cancelled(cancelled)
         cache.publish({**{k: v for k, v in manifest.items() if k != "files"}, "files": provenance,
                        "imported_at": datetime.now(timezone.utc).isoformat()})
+    except ArchiveUnavailable as error:
+        raise ValueError(f"{error} Verified {len(provenance):,} of {len(files):,} frames. Retry; completed frames are saved.") from error
     finally:
         LOCK.release()
