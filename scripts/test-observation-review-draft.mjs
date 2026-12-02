@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { importPlanetParameters } from '../src/lib/planet-parameters.ts';
 import { targetCheckIdentity } from '../src/lib/target-check.ts';
-import { loadReviewDraft, saveReviewDraft, reviewDraftKey, clearObservationDrafts, assignComparisonLabels, saveReviewSession, restoreReviewSession, seedReviewSession } from '../src/lib/observation-review-draft.ts';
+import { draftFromSelection, loadReviewDraft, saveReviewDraft, reviewDraftKey, clearObservationDrafts, assignComparisonLabels, saveReviewSession, restoreReviewSession, seedReviewSession } from '../src/lib/observation-review-draft.ts';
 
 test('comparison labels survive removal, re-addition and reloading without renumbering other stars', () => {
   const original = assignComparisonLabels([[20, 30], [40, 50]]);
@@ -1595,4 +1595,23 @@ test('a selection below the fitter minimum is explained before starting EXOTIC',
   assert.equal(ui.button('Start EXOTIC').props.disabled,true);
   assert.ok(ui.nodes().some(node => typeof node.props.children === 'string' && node.props.children.includes('3 selected')));
   ui.cleanup();
+});
+
+test('an observation opened again starts from the stars and settings of its last run', () => {
+  const frames = ['a', 'b', 'c'].map(path => ({ path, width: 200, height: 100, error: null }));
+  const settings = { planet_name: '', pixel_binning: '1x1', filter_name: 'CV', latitude: null, longitude: null, elevation: null, filter_min_nm: null, filter_max_nm: null, pixel_scale: null };
+  const previous_selection = { reference_frame: 'b', target: [50, 40], comparisons: [[10, 20], [150, 90]], excluded_frames: [], planet_name: 'TRAPPIST-1 f',
+    pixel_binning: '2x2', filter_name: 'SDSS z', latitude: 28.76, longitude: -17.88, elevation: 2363, filter_min_nm: 834.7, filter_max_nm: 938.4, pixel_scale: 0.3,
+    planetary_parameters: null, mid_transit: 2457634.5777, mid_transit_uncertainty: 0.0004, mid_transit_source: 'x' };
+  const draft = draftFromSelection({ frames, settings, previous_selection }, []);
+  assert.deepEqual([draft.step, draft.reference, draft.index, draft.targetInputs, draft.comparisons], ['stars', 'b', 1, ['50', '40'], [[10, 20], [150, 90]]]);
+  assert.deepEqual(draft.settings, { planet_name: 'TRAPPIST-1 f', pixel_binning: '2x2', filter_name: 'SDSS z', latitude: 28.76, longitude: -17.88, elevation: 2363,
+    filter_min_nm: 834.7, filter_max_nm: 938.4, pixel_scale: 0.3 });
+  assert.deepEqual(draft.planetChoice, { name: 'TRAPPIST-1 f', source: 'confirmed' });
+  // A chosen starting time belongs to one run and is chosen again, never carried over.
+  assert.equal('mid_transit' in draft.settings, false);
+  assert.equal(draftFromSelection({ frames, settings }, []), null);
+  assert.equal(draftFromSelection({ frames, settings, previous_selection }, ['b']), null, 'the reference frame was excluded since');
+  assert.equal(draftFromSelection({ frames, settings, previous_selection: { ...previous_selection, comparisons: [[500, 20]] } }, []), null);
+  assert.equal(draftFromSelection({ frames: frames.slice(0, 1), settings, previous_selection }, []), null);
 });

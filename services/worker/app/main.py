@@ -539,6 +539,27 @@ def accept_workspace(job_id: UUID, _: Auth, payload: dict = Body(...)):
             raise HTTPException(status_code=422, detail=str(error)) from None
 
 
+@app.post("/jobs/{job_id}/reopen", response_model=ReductionStatus)
+def reopen_job(job_id: UUID, _: Auth) -> ReductionStatus:
+    """Open a finished observation for another run with its saved frames, settings and stars."""
+    job = str(job_id)
+    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job)
+    with job_lock:
+        current = store.get(job)
+        if current is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        if current.state != JobState.SUCCEEDED or workspace_busy(job):
+            raise HTTPException(status_code=409, detail="Only a finished observation can be run again.")
+        if not (root / "observation-review.json").is_file():
+            raise HTTPException(status_code=409, detail="This observation has no frames to run again.")
+        if input_retention.status(root)["expired"]:
+            raise HTTPException(status_code=410, detail="The frames for this observation are no longer stored. Import the night again.")
+        status = store.reopen(job)
+        if status.state != JobState.READY:
+            raise HTTPException(status_code=409, detail="Only a finished observation can be run again.")
+        return status
+
+
 @app.get("/jobs/{job_id}/review")
 def get_review(job_id: UUID, _: Auth, prepare: bool = True) -> dict:
     review = observation_review(str(job_id))
@@ -558,6 +579,13 @@ def get_review(job_id: UUID, _: Auth, prepare: bool = True) -> dict:
     review["calibrations"] = {kind: count > 0 for kind, count in review["calibration_review"]["counts"].items()}
     review["minimum_fit_frames"] = MINIMUM_FIT_FRAMES
     review["revision"] = revision
+    # The choices of this observation's last run, offered when the browser holds no newer draft.
+    try:
+        previous = json.loads((root / "reduction-selection.json").read_text())
+        if isinstance(previous, dict):
+            review["previous_selection"] = previous
+    except (OSError, ValueError):
+        pass
     review["filters"] = standard_filters()
     from .reduction_filters import standard_passbands
     review["filter_passbands"] = standard_passbands()

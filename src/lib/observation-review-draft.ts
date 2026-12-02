@@ -34,6 +34,29 @@ export function loadReviewDraft(key: string, review: ObservationReview, excluded
   try { return validateReviewDraft(JSON.parse(localStorage.getItem(key) ?? "null"), review, excluded); }
   catch { return null; }
 }
+/** The choices of this observation's last run as a review draft, for a run that is opened again without a saved draft. */
+export function draftFromSelection(review: ObservationReview, excluded: string[]): ReviewDraft | null {
+  try {
+    const previous = review.previous_selection;
+    if (!previous || !Array.isArray(previous.target) || !Array.isArray(previous.comparisons) || typeof previous.reference_frame !== "string") return null;
+    const index = review.frames.findIndex(frame => frame.path === previous.reference_frame);
+    if (index < 0) return null;
+    const settings = { ...review.settings } as ObservationSettings & Record<string, unknown>;
+    for (const name of Object.keys(review.settings)) {
+      const value = (previous as Record<string, unknown>)[name];
+      if (["planetary_parameters", "planetary_parameter_sources", "candidate_parameter_draft"].includes(name) || value === undefined) continue;
+      settings[name] = value;
+    }
+    if (previous.planetary_parameters) {
+      settings.planetary_parameters = previous.planetary_parameters;
+      if (previous.planetary_parameter_sources) settings.planetary_parameter_sources = previous.planetary_parameter_sources;
+    }
+    return validateReviewDraft({ step: "stars", mode: "comparison", framesReviewed: true, reference: previous.reference_frame, index,
+      targetInputs: [String(previous.target[0]), String(previous.target[1])], comparisonInputs: ["", ""],
+      comparisons: previous.comparisons.map(point => [point[0], point[1]] as Pixel), settings,
+      planetChoice: { name: settings.planet_name, source: "confirmed" } }, review, excluded);
+  } catch { return null; }
+}
 function validateReviewDraft(draft: ReviewDraft | null, review: ObservationReview, excluded: string[]): ReviewDraft | null {
   try {
     if (!draft || !["frames", "stars"].includes(draft.step) || !Number.isInteger(draft.index)

@@ -34,7 +34,7 @@ import finderStyles from "@/components/finder-chart.module.css";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import settingStyles from "./observation-settings.module.css";
 import { ExclusionSaver, readExclusionDraft, writeExclusionDraft } from "@/lib/frame-exclusion-draft";
-import { assignComparisonLabels, comparisonKey, loadReviewDraft, restoreReviewSession, saveReviewSession, reviewDraftKey } from "@/lib/observation-review-draft";
+import { assignComparisonLabels, comparisonKey, loadReviewDraft, draftFromSelection, restoreReviewSession, saveReviewSession, reviewDraftKey } from "@/lib/observation-review-draft";
 import { canShowReductionImages, frameReviewIndices, frameWarnings } from "@/lib/frame-review";
 import { CandidateParameters } from "@/components/candidate-parameters";
 import { candidateParametersRequired, isCandidate, validatePlanetParameters } from "@/lib/planet-parameters";
@@ -554,7 +554,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           const draft = session?.excluded ?? pending;
           const restoredExclusions = draft ?? payload.excluded_frames ?? [];
           setExcluded(restoredExclusions);
-          const savedReview = session?.draft ?? loadReviewDraft(reviewDraftKey(job.id, payload.revision), payload, restoredExclusions);
+          const savedReview = session?.draft ?? loadReviewDraft(reviewDraftKey(job.id, payload.revision), payload, restoredExclusions)
+            ?? draftFromSelection(payload, restoredExclusions);
           const retainedFrames = payload.frames.filter(frame => !restoredExclusions.includes(frame.path));
           const canRestoreStars = savedReview?.step === "stars" && retainedFrames.length > 0
             && retainedFrames.every(frame => !frame.error && frame.width === retainedFrames[0].width && frame.height === retainedFrames[0].height);

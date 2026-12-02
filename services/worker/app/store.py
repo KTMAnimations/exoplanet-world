@@ -142,6 +142,21 @@ class JobStore:
             raise KeyError(job_id)
         return status
 
+    def reopen(self, job_id: str) -> ReductionStatus:
+        """Return a finished observation to its review. Its files stay until a new run archives them."""
+        with self.lock, self._connect() as connection:
+            connection.execute(
+                """UPDATE jobs SET state = 'ready', progress = 19,
+                          message = 'Ready to edit observation', error = NULL,
+                          artifacts = '[]', quality = NULL, updated_at = CURRENT_TIMESTAMP
+                     WHERE job_id = ? AND state = 'succeeded'""",
+                (job_id,),
+            )
+        status = self.get(job_id)
+        if status is None:
+            raise KeyError(job_id)
+        return status
+
     def queue_input_restore(self, job_id: str) -> ReductionStatus:
         with self.lock, self._connect() as connection:
             connection.execute("""UPDATE jobs SET state='queued', progress=0,

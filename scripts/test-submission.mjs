@@ -1444,6 +1444,22 @@ test('execution choice becomes available after inspection or an early failure, l
   }
 });
 
+test('a finished run offers Edit and run again unless it was submitted, is a report or is not on the account',()=>{
+  const d=dashboard({loading:false},async()=>Response.json({}));
+  let reopened=null;
+  const offered=(job,held=true)=>{
+    const nodes=d.nodes(d.exports.workbench({job:{id:'job',progress:100,sourceName:'night.zip',artifacts:[],...job},user:{id:'owner'},browserView:false,
+      operationBusy:false,onActivity(){},browserSwitchBusy:false,execution:'server',onExecution(){},jobAction:null,onDelete(){},onReopen:value=>{reopened=value;},canReopen:()=>held}));
+    return nodes.find(node=>node.type==='button'&&[].concat(node.props.children).includes('Edit and run again'));
+  };
+  const button=offered({state:'succeeded'});
+  assert.ok(button);button.props.onClick();assert.equal(reopened.id,'job');
+  assert.ok(offered({state:'succeeded',submission:{state:'failed'}}));
+  for(const job of [{state:'succeeded',submission:{state:'submitted'}},{state:'succeeded',submission:{state:'submitting'}},
+    {state:'succeeded',sourceName:'AAVSO_report.txt'},{state:'failed'},{state:'ready'},{state:'running'}]) assert.equal(offered(job),undefined,JSON.stringify(job));
+  assert.equal(offered({state:'succeeded'},false),undefined);
+});
+
 test('dashboard polls coalesce submitted cleanup and back off on both success and outages', async () => {
   let now = 1_000_000, released = 0, removed = 0, fail = true, release;
   const gate = new Promise(resolve => { release = resolve; });

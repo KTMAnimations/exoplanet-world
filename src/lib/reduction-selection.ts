@@ -38,6 +38,8 @@ export type FramePreparation = {
 };
 
 export type ObservationReview = {
+  /** The selection this observation last ran with, when it has run before. */
+  previous_selection?: Partial<ReductionSelection>;
   minimum_fit_frames?: number;
   target_metadata?: import("./planet-recommendation").TargetMetadata[];
   submission_setup?: { status: "automatic" | "manual"; camera?: string; message?: string };
