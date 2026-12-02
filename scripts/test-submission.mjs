@@ -563,9 +563,10 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     'next/navigation': { useRouter: () => router, usePathname: () => pathname, useParams: () => ({ id: pathname.startsWith('/observations/') && pathname !== '/observations/new' ? pathname.split('/')[2] : undefined }) },
     '@/lib/api-response': api,
     '@/lib/local-compute-budget': { setForegroundComputation: windowMocks.setForegroundComputation ?? (() => {}) },
-    '@/lib/jobs': {},
+    '@/lib/jobs': { jobStatusLabel: job => job.state },
     '@/lib/observation-inputs': { inputExpiryLabel },
     '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },
+    '@/components/submit-all': { SubmitAll: 'SubmitAll' },
     '@/components/account-name': { AccountNameForm: 'AccountNameForm' },
     '@/components/result-plot': { ResultPlot: 'ResultPlot' },
     '@/components/observation-inputs': { useObservationInputs: () => windowMocks.inputs ?? ({ checking: false }), ObservationInputRecovery: 'ObservationInputRecovery' },
@@ -1458,6 +1459,14 @@ test('a finished run offers Edit and run again unless it was submitted, is a rep
   for(const job of [{state:'succeeded',submission:{state:'submitted'}},{state:'succeeded',submission:{state:'submitting'}},
     {state:'succeeded',sourceName:'AAVSO_report.txt'},{state:'failed'},{state:'ready'},{state:'running'}]) assert.equal(offered(job),undefined,JSON.stringify(job));
   assert.equal(offered({state:'succeeded'},false),undefined);
+});
+
+test('Submit all offers only runs held by the account, not a copy left in this browser', () => {
+  const run = id => ({ id, state: 'succeeded', progress: 100, sourceName: `${id}.zip`, artifacts: [{ kind: 'report' }], quality: {} });
+  const offered = (accountJobIds, d = dashboard({ loading: false }, async () => Response.json({}))) => d.nodes(d.exports.index({ loading: false, user: { id: 'owner', observerCode: 'ABC' }, jobs: [run('account'), run('browser-only')],
+    accountJobIds, onNew() {}, onSignIn() {}, onJobUpdated() {}, onReconnect() {} })).find(node => node.type === 'SubmitAll').props.jobs.map(job => job.id);
+  assert.deepEqual(offered(['account']), ['account']);
+  assert.deepEqual(offered([]), []);
 });
 
 test('dashboard polls coalesce submitted cleanup and back off on both success and outages', async () => {
