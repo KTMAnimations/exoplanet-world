@@ -238,6 +238,14 @@ export function exoticMidpoint(times: string[], ephemeris: ExoticEphemeris | nul
   return { inside: false, nearest: after ? upcoming : previous, distance: after ? next : before, after, before, next, partial };
 }
 
+/** Minutes from the linear-ephemeris prediction nearest a published transit time to that time;
+ * negative when the prediction is earlier. Null without a usable ephemeris or time. */
+export function predictionOffsetMinutes(ephemeris: ExoticEphemeris | null | undefined, published: number | null | undefined): number | null {
+  if (!ephemeris || !positive(ephemeris.period) || !positive(ephemeris.tranmid) || !positive(published)) return null;
+  const predicted = ephemeris.tranmid + Math.round((published - ephemeris.tranmid) / ephemeris.period) * ephemeris.period;
+  return (predicted - published) * 1440;
+}
+
 // Archive listings give only each observation's first and last frame time.
 // `late-start`/`early-end`/`middle`: a predicted midpoint lies in the frames but
 // the transit begins before them, ends after them, or both, leaving no baseline.

@@ -13,7 +13,7 @@ import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from
 import type { JobRecord } from "@/lib/jobs";
 import type { FramePreparation, ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
 import type { FramePreview } from "@/lib/frames";
-import { exoticMidpoint, siblingSummary, siblingTransits, siblingWarning, type TransitWindowMatch } from "@/lib/transit-window";
+import { exoticMidpoint, predictionOffsetMinutes, siblingSummary, siblingTransits, siblingWarning, type TransitWindowMatch } from "@/lib/transit-window";
 import { mayPrefillPlanet, recommendPlanet, restoredPlanetChoice, type PlanetChoice, type PlanetRecommendation } from "@/lib/planet-recommendation";
 import type { PlanetIdentity } from "@/lib/planet-identity";
 import { planetCatalogKey } from "@/lib/finder-chart";
@@ -287,6 +287,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       : `No predicted mid-transit of ${planetName} falls in these frames; the nearest is about ${gap(transitTiming.distance)} ${transitTiming.after ? "after" : "before"} them. EXOTIC fits a transit near its predicted midpoint, so check the planet and its mid-transit time and period, or use an observation taken during a transit.`;
   const transitWarningKey = transitWarning ? JSON.stringify([planetName, transitEphemeris, keptTimes[0], keptTimes.at(-1)]) : null;
   const transitWarningUnaccepted = Boolean(transitWarningKey && acceptedTransitWarning !== transitWarningKey);
+  // How far NASA's prediction sits from the published time, stated beside the published-time choice.
+  const forecastOffset = predictionOffsetMinutes(transitEphemeris, forecastTransit?.midpoint);
 
   useLayoutEffect(() => { preparationSnapshot.current = framePreparation; }, [framePreparation]);
   useLayoutEffect(() => { displayedSnapshot.current = { preview, view: previewView }; }, [preview, previewView]);
@@ -964,6 +966,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           onChange={event => setSettings(current => current && (event.target.checked
             ? { ...current, mid_transit: forecastTransit.midpoint, mid_transit_uncertainty: forecastTransit.uncertainty, mid_transit_source: `Published TTV forecast, ${forecastTransit.source}` }
             : { ...current, mid_transit: undefined, mid_transit_uncertainty: undefined, mid_transit_source: undefined }))} /> Start EXOTIC’s search at the published time for this transit: {new Date((forecastTransit.midpoint - 2440587.5) * 86400000).toISOString().slice(11, 16)} UT ({forecastTransit.midpoint.toFixed(4)} ± {forecastTransit.uncertainty.toFixed(4)} BJD_TDB)</label>
+        {forecastOffset !== null && Math.abs(forecastOffset) >= 5 && settings.mid_transit !== forecastTransit.midpoint
+          && <p><strong>NASA’s entry predicts this transit {Math.round(Math.abs(forecastOffset))} minutes {forecastOffset < 0 ? "earlier" : "later"} than the published time.</strong> EXOTIC searches around NASA’s time unless this is ticked.</p>}
         <p>For a planet with timing variations, NASA’s entry can put EXOTIC’s search outside the transit. EXOTIC still fits the time, every other parameter stays NASA’s, and the result records this choice. <a href={forecastTransit.source} target="_blank" rel="noreferrer">Source</a></p>
       </div>}
       {transitWarning && <p className="field-note field-note--error" role="status">{transitWarning}</p>}

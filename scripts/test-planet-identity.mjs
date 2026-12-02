@@ -158,7 +158,7 @@ test('every confirmed NASA planet resolves from LCO-style names with live verifi
   }
 });
 
-const {matchTransitWindow,observationWindows,siblingTransits,siblingSummary,exoticEphemeris,exoticMidpoint,archiveTransitCoverage,archiveTransitNotes}=await import('../src/lib/transit-window.ts');
+const {matchTransitWindow,observationWindows,siblingTransits,siblingSummary,exoticEphemeris,exoticMidpoint,predictionOffsetMinutes,archiveTransitCoverage,archiveTransitNotes}=await import('../src/lib/transit-window.ts');
 const observingEpoch=Date.parse('2026-09-06T04:00:00Z')/86400000+2440587.5;
 const frameTimes=Array.from({length:121},(_,i)=>new Date(Date.parse('2026-09-06T02:00:00Z')+i*120000).toISOString());
 const timingRow=(name,epoch=observingEpoch)=>({pl_name:name,tran_flag:1,ttv_flag:0,pl_tsystemref:'BJD-TDB',pl_orbper:4,pl_orbpererr1:0.000001,pl_orbpererr2:-0.000001,pl_orbperlim:0,pl_tranmid:epoch,pl_tranmiderr1:0.0001,pl_tranmiderr2:-0.0001,pl_tranmidlim:0,pl_trandur:2,pl_trandurerr1:0.01,pl_trandurerr2:-0.01,pl_trandurlim:0});
@@ -463,3 +463,13 @@ test('archive timing endpoint checks sign-in, validates runs and keeps lookups f
   assert.deepEqual([...new Set(looked)].sort(),['Host','System','Unknown']);
 });
 
+
+test("the note beside the published-time choice states how far NASA's prediction is from it", () => {
+  // TRAPPIST-1 f, 2016-09-02: NASA's entry counted back four orbits lands 49 minutes before the published time.
+  const nasa = { period: 9.20754, tranmid: 2457671.3737299, duration: null };
+  const offset = predictionOffsetMinutes(nasa, 2457634.577744);
+  assert.ok(offset < -48 && offset > -50, String(offset));
+  assert.ok(Math.abs(predictionOffsetMinutes({ ...nasa, tranmid: 2457634.5777 }, 2457634.577744)) < 0.1);
+  assert.ok(predictionOffsetMinutes({ ...nasa, tranmid: 2457634.5877 }, 2457634.577744) > 14);
+  for (const [ephemeris, time] of [[null, 2457634.5], [nasa, null], [{ ...nasa, period: 0 }, 2457634.5], [{ ...nasa, tranmid: NaN }, 2457634.5]]) assert.equal(predictionOffsetMinutes(ephemeris, time), null);
+});
