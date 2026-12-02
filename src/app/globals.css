@@ -140,9 +140,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .archive-back { display: inline-flex; margin: 14px 0 18px; }
 .task-skip { align-self: center; display: inline-flex; align-items: center; gap: 5px; text-decoration: none; }
 .task-skip svg { width: 11px; height: 11px; }
-.task-controls { display: flex; justify-content: center; margin-top: 12px; }
+.task-controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 24px; margin-top: 12px; }
 .task-controls .text-button { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
-.task-controls .text-button:hover { color: var(--red); }
+.task-controls .text-button:hover { color: var(--ink); }
+.task-controls .run-delete:hover { color: var(--red); }
 .task-controls svg { width: 13px; height: 13px; }
 .single-task--upload { min-height: 540px; justify-content: flex-start; }
 .archive-browser { border: 1px solid var(--line); border-radius: 14px; background: white; overflow: hidden; }
