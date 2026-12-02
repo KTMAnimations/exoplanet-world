@@ -70,6 +70,11 @@ type Reply = { id?: number; event?: string; error?: string; fatal?: boolean; sou
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const randomKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const detail = (error: unknown) => apiErrorMessage(error, "Local computation failed");
+// The reduction keeps running here when the account cannot be reached; only the progress shown on other devices lags.
+const syncDetail = (error: unknown) => {
+  const text = apiErrorMessage(error, "Could not reach your account");
+  return /timed out/i.test(text) ? "Your account did not answer in time. Work in this browser continues, and progress syncs when it responds." : text;
+};
 // A finished fit that could not be stored or uploaded is a save problem, not a failed calculation.
 const saveDetail = (error: unknown) => apiErrorMessage(error, "Could not save the results");
 // Waits between automatic attempts to save a finished fit: about half an hour in total.
@@ -1510,7 +1515,7 @@ export class BrowserWorkspace {
       // Publish a later sequence even if an older progress request is in flight.
       // Immediate deletion must see the stopped state, not stale "running".
       try { await readApiResponse(await this.server(`jobs/${id}/status`, this.statusBody(job)), "Could not save stopped status"); }
-      catch (error) { this.changed(job, { syncError: detail(error) }); }
+      catch (error) { this.changed(job, { syncError: syncDetail(error) }); }
     }
   }
 
@@ -1594,7 +1599,7 @@ export class BrowserWorkspace {
         delete job.preparedAt;
         this.changed(job, { registered: true, ...(job.state !== "succeeded" ? { syncError: "" } : {}) }); await this.save(job);
       } catch (error) {
-        if (!job.synced && (job.state !== "succeeded" || !job.syncError)) this.changed(job, { syncError: detail(error) });
+        if (!job.synced && (job.state !== "succeeded" || !job.syncError)) this.changed(job, { syncError: syncDetail(error) });
         throw error;
       }
       finally { this.registering.delete(job.id); }
@@ -1613,7 +1618,7 @@ export class BrowserWorkspace {
         this.changed(job, { syncError: "" }); await this.save(job);
       }
     } catch (error) {
-      if (!job.synced && (job.state !== "succeeded" || !job.syncError)) this.changed(job, { syncError: detail(error) });
+      if (!job.synced && (job.state !== "succeeded" || !job.syncError)) this.changed(job, { syncError: syncDetail(error) });
     }
     finally { this.syncing.delete(job.id); }
   }
