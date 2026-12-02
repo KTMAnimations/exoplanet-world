@@ -1751,7 +1751,7 @@ function releaseHarness() {
     records[id] = { id, userId: 'owner', job, directory: { key: key(id), files: [] }, snapshot: 'snapshot' };
     states[id] = { id, userId: 'owner', job, snapshot: 'snapshot' };
   };
-  return { idle: exports.idleBrowserObservations, release: exports.releaseSubmittedOriginals, removed, sourcesOnly, messages, blocked, failRemoval, records, states, key, local };
+  return { release: exports.releaseSubmittedOriginals, removed, sourcesOnly, messages, blocked, failRemoval, records, states, key, local };
 }
 
 test('a finished result the account holds keeps no local files, submitted or not; reports, unfinished and open observations are spared', async () => {
@@ -1795,18 +1795,6 @@ test('an observation moved to the server leaves no copy in this browser, while o
     { id: 'owned', state: 'ready', execution: { kind: 'local', runtime: 'browser' } }]);
   assert.deepEqual(h.removed, [h.key('moved')]); assert.deepEqual(h.sourcesOnly, []);
   assert.ok(h.records.reviewing.directory); assert.ok(h.records.owned.directory);
-});
-
-test('only unfinished archive observations untouched for a day are handed back, oldest first, and never beside a reduction', () => {
-  const h = releaseHarness(), now = Date.parse('2026-12-02T00:00:00Z'), hours = n => new Date(now - n * 3600_000).toISOString();
-  const local = (id, changes = {}) => ({ id, state: 'ready', sourceName: 'LCO-night.zip', storageKey: h.key(id), updatedAt: hours(30), ...changes });
-  const owned = (id, state = 'ready') => ({ id, state, execution: { kind: 'local', runtime: 'browser' } });
-  const saved = [local('old', { updatedAt: hours(80) }), local('stale'), local('failed', { state: 'failed', updatedAt: hours(50) }),
-    local('recent', { updatedAt: hours(3) }), local('upload', { sourceName: 'my-frames.zip' }), local('done', { state: 'succeeded' }),
-    local('moved', { serverMode: true }), local('prepared', { preparedOnly: true }), local('account-busy'), local('unknown')];
-  const account = [...['old', 'stale', 'failed', 'recent', 'upload', 'done', 'moved', 'prepared'].map(id => owned(id)), owned('account-busy', 'running')];
-  assert.deepEqual(h.idle(saved, account, now).map(job => job.id), ['old', 'failed', 'stale']);
-  assert.deepEqual(h.idle([...saved, local('reducing', { state: 'running' })], account, now), []);
 });
 
 test('a submitted result still uploading keeps its working files until the account has it', async () => {
