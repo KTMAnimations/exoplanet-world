@@ -1,7 +1,9 @@
 export type Pixel = [number, number];
 
 export type RefitSelection = { revision: string; latitude: number; longitude: number; elevation: number;
-  telescope: string; observatory: string; width: number; height: number; exposure: number; omega: number; stellar: Record<string, number> };
+  telescope: string; observatory: string; width: number; height: number; exposure: number; omega: number; stellar: Record<string, number>;
+  /** An observer-chosen mid-transit prior (BJD_TDB) replacing the report's fitted value. */
+  mid_transit?: number; mid_transit_uncertainty?: number; mid_transit_source?: string };
 
 export type ObservationSettings = {
   planetary_parameters?: import("./planet-parameters").PlanetaryParameters | null;

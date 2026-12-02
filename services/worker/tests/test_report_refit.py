@@ -51,6 +51,27 @@ class ReportRefitTests(unittest.TestCase):
         self.assertEqual(inits["optional_info"]["Comparison Star used in Photometry (leave blank if none)"], {})
         self.assertEqual(json.loads((self.root / "observing-setup.json").read_text())["instrument"], "micro")
 
+    def test_an_observer_mid_transit_inside_the_light_curve_replaces_only_that_prior_and_is_recorded(self):
+        chosen = self.settings().model_copy(update={"mid_transit": 2459000.06, "mid_transit_uncertainty": 0.0004, "mid_transit_source": "Published forecast (doi:10.1/example)"})
+        inits = json.loads(Path(prepare_refit(self.file, self.root, "TEST", chosen).initialization_path).read_text())
+        parameters = inits["planetary_parameters"]
+        self.assertEqual((parameters["Published Mid-Transit Time (BJD-UTC)"], parameters["Mid-Transit Time Uncertainty"]), (2459000.06, 0.0004))
+        self.assertEqual((parameters["Orbital Period (days)"], parameters["Orbital Inclination (deg)"]), (2, 89))
+        self.assertIn("Mid-transit prior set by the observer to 2459000.060000 +/- 0.000400 BJD_TDB (Published forecast (doi:10.1/example))", inits["user_info"]["Observing Notes"])
+        self.assertIn("observer-supplied mid-transit prior", (self.root / "refit-manifest.json").read_text())
+        # A time outside the measurements cannot be the transit they contain.
+        outside = chosen.model_copy(update={"mid_transit": 2459001.0})
+        with self.assertRaisesRegex(ValueError, "within this light curve"):
+            prepare_refit(self.file, self.root, "TEST", outside)
+        # The time, its uncertainty and its source travel together.
+        base = self.settings().model_dump()
+        with self.assertRaises(ValueError):
+            RefitSettings(**{**base, "mid_transit": 2459000.06})
+        # Without a chosen time the report's fitted value starts the fit, as before.
+        unchanged = json.loads(Path(prepare_refit(self.file, self.root, "TEST", self.settings()).initialization_path).read_text())
+        self.assertEqual(unchanged["planetary_parameters"]["Published Mid-Transit Time (BJD-UTC)"], 2459000.1)
+        self.assertNotIn("Mid-transit prior", unchanged["user_info"]["Observing Notes"])
+
     def test_foreign_observer_or_stale_report_never_creates_new_fit(self):
         for observer, settings in (("OTHER", self.settings()), ("TEST", self.settings().model_copy(update={"revision": "a"*64}))):
             with self.assertRaises(ValueError):

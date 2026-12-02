@@ -209,6 +209,17 @@ class RefitSettings(BaseModel):
     exposure: float = Field(gt=0, le=86400, allow_inf_nan=False)
     omega: float = Field(ge=0, le=360, allow_inf_nan=False)
     stellar: dict[str, float]
+    # An observer-chosen mid-transit prior, in BJD_TDB, replacing the report's fitted value. EXOTIC still fits it.
+    mid_transit: float | None = Field(default=None, gt=2400000, lt=2500000, allow_inf_nan=False)
+    mid_transit_uncertainty: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
+    mid_transit_source: str | None = Field(default=None, min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$")
+
+    @model_validator(mode="after")
+    def complete_mid_transit(self):
+        supplied = [self.mid_transit is not None, self.mid_transit_uncertainty is not None, self.mid_transit_source is not None]
+        if any(supplied) and not all(supplied):
+            raise ValueError("Give the mid-transit time, its uncertainty and its source together")
+        return self
 
     @field_validator("stellar")
     @classmethod

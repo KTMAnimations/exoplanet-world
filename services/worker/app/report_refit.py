@@ -156,6 +156,8 @@ def inspect_report(path, root, refresh=False):
         stellar_source = "NASA lookup unavailable; enter verified stellar parameters"
         warnings.append(stellar_source)
     review = {key: value for key, value in parsed.items() if key not in {"rows", "comp_star"}}
+    times = [row[0] for row in parsed["rows"]]
+    review.update(start_bjd=min(times), end_bjd=max(times))
     review.update(stellar=stellar, stellar_source=stellar_source, points=len(parsed["rows"]), warnings=warnings,
                   omega=0 if parsed["orbital"]["ecc"]["value"] == 0 else None)
     cached.write_text(json.dumps(review, allow_nan=False))
@@ -184,6 +186,16 @@ def prepare_refit(path, root, observer_code, settings: RefitSettings):
                             ("inc", "Orbital Inclination (deg)", "Orbital Inclination (deg) Uncertainty"),
                             ("Tc", "Published Mid-Transit Time (BJD-UTC)", "Mid-Transit Time Uncertainty")):
         pp[label], pp[unc] = orbital[key]["value"], orbital[key]["uncertainty"]
+    notes = ""
+    if settings.mid_transit is not None:
+        # EXOTIC searches around its mid-transit prior. An observer may start that search from a published
+        # time inside these measurements; the fit, and every other prior, is unchanged.
+        times = [row[0] for row in parsed["rows"]]
+        if not min(times) <= settings.mid_transit <= max(times):
+            raise ValueError("The mid-transit time must fall within this light curve.")
+        pp["Published Mid-Transit Time (BJD-UTC)"], pp["Mid-Transit Time Uncertainty"] = settings.mid_transit, settings.mid_transit_uncertainty
+        notes = (f" Mid-transit prior set by the observer to {settings.mid_transit:.6f} +/- {settings.mid_transit_uncertainty:.6f} BJD_TDB"
+                 f" ({settings.mid_transit_source}); all other priors as in the original report.")
     for key, label in (("st_teff", "Star Effective Temperature (K)"), ("st_met", "Star Metallicity ([FE/H])"), ("st_logg", "Star Surface Gravity (log(g))")):
         pp[label] = settings.stellar[key]
         for suffix, sign in (("err1", "+"), ("err2", "-")):
@@ -192,7 +204,7 @@ def prepare_refit(path, root, observer_code, settings: RefitSettings):
         "AAVSO Observer Code (blank if none)": observer_code, "Secondary Observer Codes (blank if none)": parsed["secondary_observer_codes"],
         "Observation date": parsed["observed_at"], "Obs. Latitude": f"{settings.latitude:+.6f}", "Obs. Longitude": f"{settings.longitude:+.6f}",
         "Obs. Elevation (meters)": settings.elevation, "Camera Type (CCD or DSLR)": parsed["camera"], "Pixel Binning": parsed["pixel_binning"],
-        "Filter Name (aavso.org/filters)": "Custom", "Observing Notes": f"Refit of an existing EXOTIC report with Exoplanet World; photometry not repeated. Original filter: {parsed['filter_name']}; original measured wavelength bounds retained.",
+        "Filter Name (aavso.org/filters)": "Custom", "Observing Notes": f"Refit of an existing EXOTIC report with Exoplanet World; photometry not repeated. Original filter: {parsed['filter_name']}; original measured wavelength bounds retained." + notes,
         "Add Comparison Stars from AAVSO? (y/n)": "n"}, "planetary_parameters": pp,
         "optional_info": {"Pre-reduced File:": str(curve), "Pre-reduced File Time Format (BJD_TDB, JD_UTC, MJD_UTC)": "BJD_TDB",
         "Pre-reduced File Units of Flux (flux, magnitude, millimagnitude)": "flux", "Exposure Time (s)": settings.exposure,
@@ -207,5 +219,5 @@ def prepare_refit(path, root, observer_code, settings: RefitSettings):
              "filter": parsed["filter_name"], "width": settings.width, "height": settings.height}
     (root / "observing-setup.json").write_text(json.dumps(setup))
     (root / "refit-manifest.json").write_text(json.dumps({"source_sha256": parsed["revision"], "source_observer_code": parsed["observer_code"], "source_filter": parsed["filter_name"], "source_filter_bounds_nm": [parsed["filter_min_nm"], parsed["filter_max_nm"]], "settings": settings.model_dump(),
-        "mode": "EXOTIC -pre -ov", "time_scale": "BJD_TDB", "orbital_source": "report priors; fitted Tc initializes the new fit", "stellar_source": "reviewed parameters; limb darkening recomputed"}))
+        "mode": "EXOTIC -pre -ov", "time_scale": "BJD_TDB", "orbital_source": "report priors; observer-supplied mid-transit prior" if settings.mid_transit is not None else "report priors; fitted Tc initializes the new fit", "stellar_source": "reviewed parameters; limb darkening recomputed"}))
     return ObservationMetadata(target=parsed["planet_name"], telescope=settings.telescope, observed_at=parsed["observed_at"], frame_count=len(parsed["rows"]), initialization_path=str(inits))
