@@ -99,11 +99,11 @@ test('normal playback preloads while paused, holds each frame and stops at the l
   assert.equal(harness.speed('Fast').props['aria-pressed'], false);
   assert.deepEqual(harness.fetched, [1, 2, 0]); assert.equal(harness.advances.length, 0);
   harness.button().props.onClick(); await harness.settle();
-  await harness.tick(249); assert.equal(harness.advances.length, 0);
+  await harness.tick(124); assert.equal(harness.advances.length, 0);
   await harness.tick(1); assert.equal(harness.advances[0].index, 1);
   assert.equal(harness.advances[0].frame.file, 'frame-1');
   assert.deepEqual(harness.fetched, [1, 2, 0]);
-  await harness.tick(250); assert.equal(harness.advances[1].index, 2);
+  await harness.tick(125); assert.equal(harness.advances[1].index, 2);
   assert.equal(harness.button().props['aria-pressed'], false);
   await harness.tick(10000); assert.equal(harness.advances.length, 2);
   harness.button().props.onClick(); await harness.settle(); await harness.tick(0);
