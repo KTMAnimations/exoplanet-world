@@ -228,6 +228,14 @@ test("four native graphs select the submitted series, not comparison-star or hig
   assert.equal(outputs.length, 8, "Other scientific outputs remain downloadable");
 });
 
+test("the field of view shows EXOTIC's squared stretch, then linear, then square-root", () => {
+  const field = names => publicGraphs(publicOutputs("job", names.map(name => artifact(`output/temp/FOV_target_date_${name}Stretch.png`, "image")))).find(graph => graph.key === "field").url;
+  assert.match(field(["Linear", "Log", "Sqrt", "Squared"]), /SquaredStretch/);
+  assert.match(field(["Sqrt", "Linear", "Log"]), /LinearStretch/);
+  assert.match(field(["Log", "Sqrt"]), /SqrtStretch/);
+  assert.equal(field(["Log"]), null);
+});
+
 test("legacy manifests still attribute the target report, not comparison diagnostics", () => {
   const diagnostic = artifact("output/Diagnostics/comp1/AAVSO_target.txt", "report");
   const target = artifact("output/AAVSO_target.txt", "report");

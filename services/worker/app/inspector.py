@@ -475,6 +475,16 @@ def prepare_observation(
                 "Exposure Time (s)": _number(reference, ("EXPTIME", "EXPOSURE", "EXP")),
             },
         }
+        if selection.mid_transit is not None:
+            # The transit the observer points EXOTIC at must be in these frames (frame times are UTC; allow the barycentric offset).
+            times = [frame["jd"] for frame in included if frame.get("jd")]
+            if not times or not min(times) - .01 <= selection.mid_transit <= max(times) + .01:
+                raise ValueError("The chosen mid-transit time is outside the retained frames.")
+            initialization["exoplanet_world_mid_transit"] = {"bjd_tdb": selection.mid_transit,
+                "uncertainty": selection.mid_transit_uncertainty, "source": selection.mid_transit_source}
+            initialization["user_info"]["Observing Notes"] += (
+                f" Mid-transit prior set by the observer to {selection.mid_transit:.6f} +/- {selection.mid_transit_uncertainty:.6f} BJD_TDB"
+                f" ({selection.mid_transit_source}); all other planet parameters are NASA's.")
         if planetary_parameters:
             initialization["exoplanet_world_parameter_source"] = "observer"
             initialization["user_info"]["Observing Notes"] += " Candidate fit parameters supplied by the observer after reviewing catalog values, manual entries or an EXOTIC initialization JSON."

@@ -87,6 +87,11 @@ def original_parameters(root: Path, parsed: dict) -> dict:
     # uncertainty calculations), without constructing a client or querying NASA.
     archive = object.__new__(NASAExoplanetArchive)
     archive._get_params(dict(rows[0]))
+    return labelled_parameters(archive.pl_dict)
+
+
+def labelled_parameters(values: dict) -> dict:
+    """EXOTIC's catalog values under the names its initialization file uses, by its own mapping."""
     source = Path(importlib.util.find_spec("exotic.inputs").origin)
     tables = [node.value for node in ast.walk(ast.parse(source.read_text()))
               if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict)
@@ -96,7 +101,7 @@ def original_parameters(root: Path, parsed: dict) -> dict:
     labels = ast.literal_eval(tables[0])
     result = {}
     for key, label in labels.items():
-        value = archive.pl_dict[key]
+        value = values[key]
         if key not in {"pName", "sName"} and not np.isfinite(value):
             if key not in {"dist", "pm_ra", "pm_dec"}:
                 raise ValueError("The saved stellar/orbital parameters are incomplete; review them before refitting.")

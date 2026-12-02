@@ -18,6 +18,8 @@ export type ObservationSettings = {
   elevation: number | null;
   filter_min_nm: number | null;
   filter_max_nm: number | null;
+  /** An observer-chosen mid-transit prior (BJD_TDB) for a confirmed planet; the other parameters stay NASA's. */
+  mid_transit?: number; mid_transit_uncertainty?: number; mid_transit_source?: string;
 };
 
 export type ReductionSelection = ObservationSettings & {

@@ -156,6 +156,34 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   }), [review?.frames]);
   const planetTimingTimes = useMemo(() => timedFrames.map(frame => frame.time), [timedFrames]);
   const manualParameters = Boolean(settings?.planetary_parameters && !Object.keys(settings.planetary_parameter_sources ?? {}).length);
+  // A published time for this planet's transit inside the retained frames. EXOTIC's search can start there
+  // when the observer chooses; it is never applied without that choice.
+  const retainedSpan = useMemo(() => {
+    const times = timedFrames.filter(frame => !excluded.includes(frame.path)).map(frame => Date.parse(frame.time) / 86400000 + 2440587.5).filter(Number.isFinite);
+    return times.length > 1 ? [Math.min(...times), Math.max(...times)] as const : null;
+  }, [timedFrames, excluded]);
+  const spanStart = retainedSpan?.[0], spanEnd = retainedSpan?.[1];
+  const [publishedTransit, setPublishedTransit] = useState<{ key: string; event: { midpoint: number; uncertainty: number; source: string } | null } | null>(null);
+  const publishedKey = planetName && !isCandidate(planetName) && spanStart !== undefined && spanEnd !== undefined ? `${planetName}\n${spanStart}\n${spanEnd}` : "";
+  useEffect(() => {
+    if (!publishedKey || spanStart === undefined || spanEnd === undefined) return;
+    const abort = new AbortController();
+    void globalThis.fetch(`/api/published-transit?${new URLSearchParams({ planet: planetName, start: String(spanStart), end: String(spanEnd) })}`, { cache: "no-store", signal: abort.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then((data: { events?: { midpoint: number; uncertainty: number }[]; source?: string } | null) => {
+        const found = data?.events?.length === 1 && data.source ? { ...data.events[0], source: data.source } : null;
+        setPublishedTransit({ key: publishedKey, event: found });
+      }).catch(() => {});
+    return () => abort.abort();
+  }, [publishedKey, planetName, spanStart, spanEnd]);
+  const forecastTransit = publishedTransit?.key === publishedKey ? publishedTransit.event : null;
+  const forecastChecked = publishedTransit?.key === publishedKey;
+  // A saved choice belongs to one transit: drop it when the planet or the retained frames no longer contain that time.
+  useEffect(() => {
+    if (!forecastChecked) return;
+    setSettings(current => current && current.mid_transit !== undefined && current.mid_transit !== forecastTransit?.midpoint
+      ? { ...current, mid_transit: undefined, mid_transit_uncertainty: undefined, mid_transit_source: undefined } : current);
+  }, [forecastChecked, forecastTransit?.midpoint]);
   useLayoutEffect(() => { observationPlanet.current = job.target; }, [job.target]);
 
   const lookupName = planetChoice?.source === "manual" ? catalogHost(planetName) || planetName
@@ -930,6 +958,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       </div>}
       {siblingNote && <p className="review-help" role="status">{siblingNote}</p>}
       {transitNote && <p className="review-help" role="status">{transitNote}</p>}
+      {forecastTransit && settings && <div className="review-help">
+        <label><input type="checkbox" disabled={disabled} checked={settings.mid_transit === forecastTransit.midpoint}
+          onChange={event => setSettings(current => current && (event.target.checked
+            ? { ...current, mid_transit: forecastTransit.midpoint, mid_transit_uncertainty: forecastTransit.uncertainty, mid_transit_source: `Published TTV forecast, ${forecastTransit.source}` }
+            : { ...current, mid_transit: undefined, mid_transit_uncertainty: undefined, mid_transit_source: undefined }))} /> Start EXOTIC’s search at the published time for this transit: {new Date((forecastTransit.midpoint - 2440587.5) * 86400000).toISOString().slice(11, 16)} UT ({forecastTransit.midpoint.toFixed(4)} ± {forecastTransit.uncertainty.toFixed(4)} BJD_TDB)</label>
+        <p>For a planet with timing variations, NASA’s entry can put EXOTIC’s search outside the transit. EXOTIC still fits the time, every other parameter stays NASA’s, and the result records this choice. <a href={forecastTransit.source} target="_blank" rel="noreferrer">Source</a></p>
+      </div>}
       {transitWarning && <p className="field-note field-note--error" role="status">{transitWarning}</p>}
       {(exclusionError || exclusionSaving) && <p className={`field-note${exclusionError ? " field-note--error" : ""}`} role="status">
         {exclusionError ? <>{exclusionError} <button className="secondary-button" onClick={() => exclusionSaver.current?.save(excluded)}>Retry save</button></>

@@ -476,6 +476,11 @@ def reduction_main():
     try:
         job_root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))
         with reproducible_sampling(job_root, portable=True), native_lco_inputs(job_root), noninteractive_input():
+            try:
+                from .mid_transit_choice import apply as apply_mid_transit
+            except ImportError:
+                from mid_transit_choice import apply as apply_mid_transit
+            apply_mid_transit(sys.argv)
             run_exotic()
     except NasaCatalogError as error:
         print(CATALOG_ERROR_PREFIX + str(error), flush=True)

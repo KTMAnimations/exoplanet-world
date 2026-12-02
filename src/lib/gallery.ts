@@ -182,7 +182,7 @@ export function primaryReport(artifacts: Artifact[]) {
 export function publicGraphs(outputs: PublicOutput[], archivedCurveUrl?: string): PublicGraph[] {
   const definitions: [PublicGraph["key"], string, RegExp][] = [
     ["lightcurve", "Light curve", /^FinalLightCurve_(?!.*HighRes).*\.png$/i],
-    ["field", "Field of view", /^FOV_.*(?:Linear|Sqrt)Stretch.*\.png$/i],
+    ["field", "Field of view", /^FOV_.*(?:Squared|Linear|Sqrt)Stretch.*\.png$/i],
     ["corner", "Corner plot", /^(?:Final)?Triangle_.*(?<!HighRes)\.png$/i],
     ["quality", "Quality", /^KTMF_QC_.*\.png$/i],
   ];
@@ -192,7 +192,8 @@ export function publicGraphs(outputs: PublicOutput[], archivedCurveUrl?: string)
     candidates.sort((a, b) => {
       const score = (output: PublicOutput) =>
         (output.path.startsWith("output/AAVSO_Files/") ? 0 : output.path.startsWith("output/Diagnostics/") ? 2 : 1)
-        + (key === "field" && !output.name.includes("LinearStretch") ? 0.1 : 0);
+        // EXOTIC draws the field in several stretches. Show the squared one, then linear, then square-root.
+        + (key !== "field" || output.name.includes("SquaredStretch") ? 0 : output.name.includes("LinearStretch") ? 0.1 : 0.2);
       return score(a) - score(b) || a.path.localeCompare(b.path);
     });
     const native = candidates[0];

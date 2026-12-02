@@ -43,6 +43,10 @@ class ReductionSelection(BaseModel):
     filter_min_nm: float | None = Field(default=None, ge=200, le=4000, allow_inf_nan=False)
     filter_max_nm: float | None = Field(default=None, ge=200, le=4000, allow_inf_nan=False)
     green_channel_confirmed: bool = False
+    # An observer-chosen mid-transit prior (BJD_TDB) for a confirmed planet; every other parameter stays NASA's.
+    mid_transit: float | None = Field(default=None, gt=2400000, lt=2500000, allow_inf_nan=False)
+    mid_transit_uncertainty: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
+    mid_transit_source: str | None = Field(default=None, min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$")
 
     @field_validator("planet_name", "filter_name", mode="before")
     @classmethod
@@ -59,6 +63,9 @@ class ReductionSelection(BaseModel):
             allowed = {field["name"] for field in FIELDS}
             if not self.planetary_parameters or any(key not in allowed or self.planetary_parameters.get(key) is None for key in self.planetary_parameter_sources):
                 raise ValueError("Catalog sources must describe the supplied fit parameters.")
+        chosen = [self.mid_transit is not None, self.mid_transit_uncertainty is not None, self.mid_transit_source is not None]
+        if any(chosen) and (not all(chosen) or self.planetary_parameters is not None):
+            raise ValueError("A chosen mid-transit time needs its uncertainty and source, and a confirmed planet.")
         coordinates = [self.target, *self.comparisons]
         if len(set(coordinates)) != len(coordinates):
             raise ValueError("Select distinct target and comparison stars.")
