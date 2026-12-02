@@ -17,6 +17,7 @@ from .observing_setup import refresh_lco_setup
 from .lco_filters import filter_profile
 from .report_refit import parse_report
 from .runner import _native_output, _artifacts, _create_submission_package, run_initialized
+from .mid_transit_choice import labelled_parameters
 
 
 def copy_field_of_view(source: Path, output: Path) -> bool:
@@ -88,26 +89,6 @@ def original_parameters(root: Path, parsed: dict) -> dict:
     archive = object.__new__(NASAExoplanetArchive)
     archive._get_params(dict(rows[0]))
     return labelled_parameters(archive.pl_dict)
-
-
-def labelled_parameters(values: dict) -> dict:
-    """EXOTIC's catalog values under the names its initialization file uses, by its own mapping."""
-    source = Path(importlib.util.find_spec("exotic.inputs").origin)
-    tables = [node.value for node in ast.walk(ast.parse(source.read_text()))
-              if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict)
-              and any(isinstance(target, ast.Name) and target.id == "planet_params" for target in node.targets)]
-    if len(tables) != 1:
-        raise ValueError("The pinned EXOTIC parameter mapping could not be verified.")
-    labels = ast.literal_eval(tables[0])
-    result = {}
-    for key, label in labels.items():
-        value = values[key]
-        if key not in {"pName", "sName"} and not np.isfinite(value):
-            if key not in {"dist", "pm_ra", "pm_dec"}:
-                raise ValueError("The saved stellar/orbital parameters are incomplete; review them before refitting.")
-            value = 0  # Same optional-field handling as the pinned CLI.
-        result[label[0] if isinstance(label, tuple) else label] = value
-    return result
 
 
 def review_filter_refit(root: Path, observer_code: str) -> dict:

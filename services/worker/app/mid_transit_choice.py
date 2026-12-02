@@ -6,11 +6,35 @@ transit by more than the search range. EXOTIC lets any user supply planet
 parameters instead of the catalog's (-ov). This passes EXOTIC's own catalog
 values with one of them replaced: the published time the observer chose.
 """
+import ast
+import importlib.util
 import json
 import math
 from pathlib import Path
 
+import numpy as np
+
 KEY = "exoplanet_world_mid_transit"
+
+
+def labelled_parameters(values: dict) -> dict:
+    """EXOTIC's catalog values under the names its initialization file uses, by its own mapping."""
+    source = Path(importlib.util.find_spec("exotic.inputs").origin)
+    tables = [node.value for node in ast.walk(ast.parse(source.read_text()))
+              if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict)
+              and any(isinstance(target, ast.Name) and target.id == "planet_params" for target in node.targets)]
+    if len(tables) != 1:
+        raise ValueError("The pinned EXOTIC parameter mapping could not be verified.")
+    labels = ast.literal_eval(tables[0])
+    result = {}
+    for key, label in labels.items():
+        value = values[key]
+        if key not in {"pName", "sName"} and not np.isfinite(value):
+            if key not in {"dist", "pm_ra", "pm_dec"}:
+                raise ValueError("The saved stellar/orbital parameters are incomplete; review them before refitting.")
+            value = 0  # Same optional-field handling as the pinned CLI.
+        result[label[0] if isinstance(label, tuple) else label] = value
+    return result
 
 
 def valid(choice) -> bool:
@@ -32,7 +56,6 @@ def apply(argv) -> bool:
     if not valid(choice):
         raise ValueError("The chosen mid-transit time is invalid.")
     from exotic.api.nea import NASAExoplanetArchive
-    from .filter_refit import labelled_parameters
     # The same lookup, selection and conversions EXOTIC performs for a catalog run.
     name, candidate, values = NASAExoplanetArchive(planet=data["planetary_parameters"]["Planet Name"]).planet_info()
     if candidate:
