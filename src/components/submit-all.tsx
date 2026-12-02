@@ -5,8 +5,14 @@ import { Check, LoaderCircle, X } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
 import { fitSnr } from "@/lib/fit-snr";
 import { submittable, submitByDefault } from "@/lib/submit-all";
+import type { SubmissionServiceProgress } from "@/lib/submission";
+import { supportUrl } from "@/lib/support";
 
-type Outcome = { state: "waiting" | "submitting" | "submitted" | "failed" | "uncertain"; message?: string };
+const observationPath = (id: string) => `/observations/${encodeURIComponent(id)}`;
+
+type Outcome = { state: "waiting" | "submitting" | "submitted" | "failed" | "uncertain"; message?: string;
+  /** The steps AAVSO's upload finished before it stopped, shown with a failure. */
+  steps?: string[] };
 
 function detail(job: JobRecord) {
   const quality = job.quality, snr = fitSnr(quality);
@@ -28,8 +34,12 @@ export function SubmitAll({ jobs, observerCode, onUpdated, onReconnect }: {
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
   const [running, setRunning] = useState(false);
   const [notice, setNotice] = useState("");
+  // The step AAVSO's upload is on for the run being sent, as the single-run window shows it.
+  const [progress, setProgress] = useState<{ id: string; attemptId?: string; detail: SubmissionServiceProgress } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [stopped, setStopped] = useState(false);
   const stopping = useRef(false);
-  if (!candidates.length && !open) return null;
+  if (!candidates.length && !open && !running) return null;
 
   const begin = () => {
     setQueue(candidates); setChosen(new Set(candidates.filter(submitByDefault).map(job => job.id)));
@@ -50,6 +60,25 @@ export function SubmitAll({ jobs, observerCode, onUpdated, onReconnect }: {
   };
   const submitOne = async (job: JobRecord): Promise<Outcome & { reconnect?: boolean }> => {
     let updated: JobRecord | null = null, error: string | undefined, reconnect = false;
+    let watching = true, steps: string[] = [];
+    const watch = async () => {
+      while (watching) {
+        await pause(1500);
+        if (!watching) break;
+        try {
+          const response = await fetch(`/api/jobs/${job.id}/submit`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+          const payload = response.ok ? await response.json() as { job?: JobRecord; progress?: SubmissionServiceProgress } : null;
+          if (payload?.progress?.completed?.length) steps = payload.progress.completed;
+          if (watching && payload?.progress) setProgress({ id: job.id, attemptId: payload.job?.submission?.attemptId, detail: payload.progress });
+        } catch { /* The next check reads it again. */ }
+      }
+    };
+    void watch();
+    try {
+      const outcome = await send();
+      return outcome.state === "submitted" || !steps.length ? outcome : { ...outcome, steps };
+    } finally { watching = false; setProgress(null); }
+    async function send(): Promise<Outcome & { reconnect?: boolean }> {
     try {
       const response = await fetch(`/api/jobs/${job.id}/submit`, {
         method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(200_000),
@@ -62,14 +91,30 @@ export function SubmitAll({ jobs, observerCode, onUpdated, onReconnect }: {
     } catch { /* The request timed out or the connection dropped; the server records the outcome. */ }
     if (!updated || updated.submission?.state === "submitting") updated = await settle(job.id);
     const state = updated?.submission?.state;
-    if (state === "submitted") return { state: "submitted" };
+    if (state === "submitted") return { state: "submitted", message: updated?.submission?.message };
     if (state === "uncertain" || !updated || state === "submitting") return { state: "uncertain", message: updated?.submission?.message ?? "Outcome unconfirmed. Check AAVSO before retrying." };
     return { state: "failed", message: updated.submission?.message ?? error ?? "Not submitted.", reconnect };
+    }
+  };
+  // Cancel stops the queue. The run being sent is cancelled too while AAVSO has not received it; after that it finishes.
+  const cancellable = Boolean(progress?.detail.cancellable && progress.attemptId && progress.detail.attempt_id === progress.attemptId);
+  const cancel = async () => {
+    stopping.current = true; setStopped(true);
+    if (!progress || !cancellable) { setNotice("The upload in progress can no longer be cancelled. The rest will not be sent."); return; }
+    setCancelling(true); setNotice("");
+    try {
+      const response = await fetch(`/api/jobs/${progress.id}/submit`, { method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ attemptId: progress.attemptId }), signal: AbortSignal.timeout(20_000) });
+      const payload = await response.json().catch(() => ({})) as { job?: JobRecord; error?: string };
+      if (payload.job) onUpdated(payload.job);
+      setNotice(response.ok ? "Cancelled. The rest were not sent." : payload.error ?? "Cancellation could not be confirmed. The rest will not be sent.");
+    } catch { setNotice("Cancellation could not be confirmed. The rest will not be sent."); }
+    finally { setCancelling(false); }
   };
   const run = async () => {
     const selected = queue.filter(job => chosen.has(job.id));
     if (!selected.length) return;
-    stopping.current = false; setRunning(true); setNotice("");
+    stopping.current = false; setStopped(false); setRunning(true); setNotice("");
     setOutcomes(Object.fromEntries(selected.map(job => [job.id, { state: "waiting" } as Outcome])));
     for (const job of selected) {
       if (stopping.current) break;
@@ -83,31 +128,39 @@ export function SubmitAll({ jobs, observerCode, onUpdated, onReconnect }: {
     }
     setRunning(false);
   };
-  const close = () => { if (!running) setOpen(false); };
+  // Closing only hides the window; the queue keeps sending and the button reopens it.
+  const close = () => setOpen(false);
   const sent = Object.values(outcomes).filter(outcome => outcome.state === "submitted").length;
   const started = Object.keys(outcomes).length > 0;
 
   return <>
-    <button className="secondary-button" onClick={begin}>Submit all ({candidates.length})</button>
+    {running ? <button className="secondary-button" onClick={() => setOpen(true)}><LoaderCircle className="spin" aria-hidden="true" />Submitting {Math.min(Object.values(outcomes).filter(outcome => outcome.state !== "waiting").length, Object.keys(outcomes).length)} of {Object.keys(outcomes).length}</button>
+      : <button className="secondary-button" onClick={begin}>Submit all ({candidates.length})</button>}
     {open && <div className="modal-layer" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) close(); }}>
       <section className="modal submit-all" role="dialog" aria-modal="true" aria-label="Submit observations to AAVSO">
-        <button className="modal-close" onClick={close} disabled={running} aria-label="Close"><X /></button>
+        <button className="modal-close" onClick={close} aria-label="Close"><X /></button>
         <h2>Submit to AAVSO</h2>
-        <p>Observer {observerCode} · sent one at a time{started ? ` · ${sent} submitted` : ""}</p>
+        <p>Observer {observerCode}{started ? ` · ${sent} submitted` : ""}</p>
         <ul className="submit-all-list">{queue.map(job => {
           const outcome = outcomes[job.id];
+          const problem = outcome?.state === "failed" || outcome?.state === "uncertain";
+          const step = outcome?.state === "submitting" && progress?.id === job.id ? progress.detail : null;
           return <li key={job.id}>
             <label><input type="checkbox" checked={chosen.has(job.id)} disabled={running || started}
               onChange={() => setChosen(current => { const next = new Set(current); if (!next.delete(job.id)) next.add(job.id); return next; })} />
               <span><strong>{job.target ?? job.sourceName}</strong><small>{detail(job)}</small>
-                {outcome?.message && <small className={outcome.state === "failed" || outcome.state === "uncertain" ? "star-error" : undefined}>{outcome.message}</small>}</span></label>
-            {outcome && <span className="submit-all-state" role="status">{outcome.state === "submitting" ? <><LoaderCircle className="spin" aria-hidden="true" />Submitting</>
+                {(step?.completed ?? outcome?.steps)?.map(done => <small key={done}><Check aria-hidden="true" /> {done}</small>)}
+                {outcome?.message && <small className={problem ? "star-error" : undefined}>{outcome.message}</small>}
+                {problem && <small className="submit-all-links"><a href={observationPath(job.id)}>Open observation</a>
+                  {/site|equipment|observing setup|account settings/i.test(outcome?.message ?? "") && <a href="https://apps.aavso.org/v2/accounts/settings/sites/" target="_blank" rel="noreferrer">Review AAVSO setup</a>}
+                  <a href={supportUrl(job.id, "submission")}>Contact support</a></small>}</span></label>
+            {outcome && <span className="submit-all-state" role="status">{outcome.state === "submitting" ? <><LoaderCircle className="spin" aria-hidden="true" />{step?.message ?? "Submitting"}</>
               : outcome.state === "submitted" ? <><Check aria-hidden="true" />Submitted</> : outcome.state === "waiting" ? "Waiting" : outcome.state === "uncertain" ? "Unconfirmed" : "Not submitted"}</span>}
           </li>;
         })}</ul>
         {notice && <p className="field-note field-note--error" role="alert">{notice}</p>}
         <div className="modal-actions">
-          {running ? <button className="secondary-button" onClick={() => { stopping.current = true; setNotice("Stopping after the current observation."); }}>Stop after this one</button>
+          {running ? <button className="secondary-button" disabled={cancelling || stopped && !cancellable} onClick={() => void cancel()}>{cancelling ? "Cancelling…" : "Cancel"}</button>
             : <button className="secondary-button" onClick={close}>{started ? "Close" : "Cancel"}</button>}
           {!started && <button className="primary-button" disabled={!chosen.size} onClick={() => void run()}>Submit {chosen.size} to AAVSO</button>}
         </div>

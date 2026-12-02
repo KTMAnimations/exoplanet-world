@@ -369,7 +369,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .submit-all-list label { display: flex; align-items: flex-start; gap: 9px; min-width: 0; cursor: pointer; }
 .submit-all-list label > span { min-width: 0; overflow-wrap: anywhere; }
 .submit-all-list small { display: block; margin-top: 2px; color: #59636f; font-size: 11px; }
-.submit-all-state { display: inline-flex; align-items: center; gap: 5px; color: #59636f; font-size: 11px; white-space: nowrap; }
+.submit-all-state { display: inline-flex; align-items: center; gap: 5px; max-width: 220px; color: #59636f; font-size: 11px; text-align: right; }
+.submit-all-state svg { flex: none; }
+.submit-all-links { display: flex !important; flex-wrap: wrap; gap: 2px 12px; }
+.submit-all-links a { color: var(--ink); text-decoration: underline; }
+.submit-all-list small svg { width: 11px; height: 11px; vertical-align: -1px; }
 .submit-all-state svg { width: 13px; height: 13px; }
 .submission-consent { margin-top: 17px; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; color: #59636f; font-size: 10px; line-height: 1.45; cursor: pointer; }
 .submission-consent input { width: 15px; height: 15px; margin: 0; accent-color: var(--green); }
