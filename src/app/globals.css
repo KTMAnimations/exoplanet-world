@@ -495,6 +495,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .review-start > strong { font-size: 13px; }
 .review-start label { font-size: 12px; line-height: 1.6; }
 .review-start .primary-button { width: 100%; }
+.review-start__note { margin: -12px 0 0 21px; font-size: 12px; line-height: 1.6; }
 .review-stars .record-tabs { margin: 0; }
 .review-stars .record-tabs button { font-size: 11px; }
 .review-frame-nav button:disabled { opacity: .4; }

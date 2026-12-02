@@ -961,15 +961,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       </div>}
       {siblingNote && <p className="review-help" role="status">{siblingNote}</p>}
       {transitNote && <p className="review-help" role="status">{transitNote}</p>}
-      {forecastTransit && settings && <div className="review-help">
-        <label><input type="checkbox" disabled={disabled} checked={settings.mid_transit === forecastTransit.midpoint}
-          onChange={event => setSettings(current => current && (event.target.checked
-            ? { ...current, mid_transit: forecastTransit.midpoint, mid_transit_uncertainty: forecastTransit.uncertainty, mid_transit_source: `Published TTV forecast, ${forecastTransit.source}` }
-            : { ...current, mid_transit: undefined, mid_transit_uncertainty: undefined, mid_transit_source: undefined }))} /> Start EXOTIC’s search at the published time for this transit: {new Date((forecastTransit.midpoint - 2440587.5) * 86400000).toISOString().slice(11, 16)} UT ({forecastTransit.midpoint.toFixed(4)} ± {forecastTransit.uncertainty.toFixed(4)} BJD_TDB)</label>
-        {forecastOffset !== null && Math.abs(forecastOffset) >= 5 && settings.mid_transit !== forecastTransit.midpoint
-          && <p><strong>NASA’s entry predicts this transit {Math.round(Math.abs(forecastOffset))} minutes {forecastOffset < 0 ? "earlier" : "later"} than the published time.</strong> EXOTIC searches around NASA’s time unless this is ticked.</p>}
-        <p>For a planet with timing variations, NASA’s entry can put EXOTIC’s search outside the transit. EXOTIC still fits the time, every other parameter stays NASA’s, and the result records this choice. <a href={forecastTransit.source} target="_blank" rel="noreferrer">Source</a></p>
-      </div>}
       {transitWarning && <p className="field-note field-note--error" role="status">{transitWarning}</p>}
       {(exclusionError || exclusionSaving) && <p className={`field-note${exclusionError ? " field-note--error" : ""}`} role="status">
         {exclusionError ? <>{exclusionError} <button className="secondary-button" onClick={() => exclusionSaver.current?.save(excluded)}>Retry save</button></>
@@ -1104,6 +1095,15 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           {targetWarning.state === "error" ? "Run without a completed target check." : "Run despite this target warning."}</label>}
         {transitWarning && <label><input type="checkbox" checked={!transitWarningUnaccepted} disabled={disabled}
           onChange={event => setAcceptedTransitWarning(event.target.checked ? transitWarningKey : null)} /> Run despite this timing warning.</label>}
+        {forecastTransit && <>
+          <label><input type="checkbox" disabled={disabled} checked={settings.mid_transit === forecastTransit.midpoint}
+          onChange={event => setSettings(current => current && (event.target.checked
+            ? { ...current, mid_transit: forecastTransit.midpoint, mid_transit_uncertainty: forecastTransit.uncertainty, mid_transit_source: `Published TTV forecast, ${forecastTransit.source}` }
+            : { ...current, mid_transit: undefined, mid_transit_uncertainty: undefined, mid_transit_source: undefined }))} /> Start EXOTIC’s search at the published time for this transit: {new Date((forecastTransit.midpoint - 2440587.5) * 86400000).toISOString().slice(11, 16)} UT ({forecastTransit.midpoint.toFixed(4)} ± {forecastTransit.uncertainty.toFixed(4)} BJD_TDB)</label>
+          <p className="field-note review-start__note">{forecastOffset !== null && Math.abs(forecastOffset) >= 5 && settings.mid_transit !== forecastTransit.midpoint
+            && <><strong>NASA’s entry predicts this transit {Math.round(Math.abs(forecastOffset))} minutes {forecastOffset < 0 ? "earlier" : "later"} than the published time,</strong> and EXOTIC searches around NASA’s time unless this is ticked. </>}
+            EXOTIC still fits the time, every other parameter stays NASA’s, and the result records this choice. <a href={forecastTransit.source} target="_blank" rel="noreferrer">Source</a></p>
+        </>}
         <label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> Confirm the selected target, comparison stars, and observation settings{retained.some((frame) => !!frame.bayer_pattern) ? ", including green-channel processing and its filter" : ""}.</label>
         {error && <p role="alert" className="field-note field-note--error">{error}</p>}
         {connected && startBlockedReason && <p className="field-note" role="status">{startBlockedReason}</p>}
