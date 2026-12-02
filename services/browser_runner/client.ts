@@ -429,6 +429,8 @@ export class BrowserWorkspace {
   private resultUploads = new Map<string, Promise<void>>();
   private deviceId = "";
   private checkpointing: Promise<void> = Promise.resolve();
+  // Observations being deleted here: a save still queued for one must not write it back.
+  private deleting = new Set<string>();
   private releaseLocks: (() => void)[] = [];
   private lockAbort = new AbortController();
   private controlChannel: BroadcastChannel | null = null;
@@ -745,7 +747,7 @@ export class BrowserWorkspace {
     // Legacy records stay readable without a destructive data migration.
     const record: SavedState = { id: job.id, userId: this.user.id, job: structuredClone(job), snapshot: this.snapshots.get(job.id) };
     this.checkpointing = this.checkpointing.catch(() => {}).then(async () => {
-      if (this.hasControl() && this.jobs.has(job.id)) {
+      if (this.hasControl() && this.jobs.has(job.id) && !this.deleting.has(job.id)) {
         await stored("readwrite", store => store.put(record), "observation-state");
         this.controlChannel?.postMessage({ type: "changed", id: job.id });
       }
@@ -2070,10 +2072,14 @@ export class BrowserWorkspace {
       }
       if (!action && method === "DELETE") {
         if (this.active === id) throw new Error("Stop this observation before deleting browser files.");
-        await this.checkpointing.catch(() => {});
-        if (this.mounted === id) this.stopWorker();
-        if (job.storageKey) await removeLocalObservation(job.storageKey);
-        await deleteStored(job.localGeneration ?? id);
+        // Saves queued behind other tabs can take minutes. Deleting needs none of them: wait briefly, then go on.
+        this.deleting.add(id);
+        try {
+          await Promise.race([this.checkpointing.catch(() => {}), new Promise(resolve => setTimeout(resolve, 5000))]);
+          if (this.mounted === id) this.stopWorker();
+          if (job.storageKey) await removeLocalObservation(job.storageKey);
+          await deleteStored(job.localGeneration ?? id);
+        } catch (error) { this.deleting.delete(id); throw error; }
         this.sources.delete(id);
         this.directories.delete(id);
         this.jobs.delete(id); this.files.delete(id); this.snapshots.delete(id);

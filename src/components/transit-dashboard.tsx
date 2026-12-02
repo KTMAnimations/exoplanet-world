@@ -706,12 +706,17 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           if (response.status === 404) await response.body?.cancel();
           else if (!(await readApiResponse<{ removed?: boolean }>(response, "Could not delete this observation"))?.removed) throw new Error("The worker did not confirm this action.");
         }
-        const localRemoved = local ? await browser.discard(job.id) : true;
+        // The account has already deleted the run. Removing this browser's copy can queue behind other
+        // tabs' storage work, so it finishes in the background instead of holding this dialog open.
+        const discarding = local ? browser.discard(job.id) : Promise.resolve(true);
+        discarding.catch(() => {});
+        const localRemoved = await Promise.race([discarding, new Promise<"pending">(resolve => setTimeout(() => resolve("pending"), 15_000))]).catch(() => false);
         clearObservationDrafts(job.id);
         setJobs(current => current.filter(item => item.id !== job.id));
         setDeleteCandidate(null); setCheckoutOpened(true);
         if (window.location.pathname === observationPath(job.id)) router.replace("/observations");
-        setToast(!localRemoved ? "Run deleted. Close its other tab to remove this browser's copy."
+        setToast(localRemoved === "pending" ? "Run deleted. This browser is still removing its copy."
+          : !localRemoved ? "Run deleted. Close its other tab to remove this browser's copy."
           : markBadData && serverJob ? "Run removed. Dataset marked as bad for your account." : "Run deleted.");
         return;
       }
