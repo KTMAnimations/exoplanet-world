@@ -1806,7 +1806,7 @@ test('only unfinished archive observations untouched for a day are handed back, 
     local('moved', { serverMode: true }), local('prepared', { preparedOnly: true }), local('account-busy'), local('unknown')];
   const account = [...['old', 'stale', 'failed', 'recent', 'upload', 'done', 'moved', 'prepared'].map(id => owned(id)), owned('account-busy', 'running')];
   assert.deepEqual(h.idle(saved, account, now).map(job => job.id), ['old', 'failed', 'stale']);
-  assert.equal(h.idle([...saved, local('reducing', { state: 'running' })], account, now).length, 0);
+  assert.deepEqual(h.idle([...saved, local('reducing', { state: 'running' })], account, now), []);
 });
 
 test('a submitted result still uploading keeps its working files until the account has it', async () => {
