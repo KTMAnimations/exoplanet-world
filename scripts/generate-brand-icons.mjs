@@ -2,12 +2,11 @@ import { readFile, writeFile } from "node:fs/promises";
 import sharp from "sharp";
 
 // Render the code-native SVGs; keep all app icons planet-only.
-const planet = await readFile(new URL("../src/app/icon.svg", import.meta.url));
 const appIcon = await readFile(new URL("../public/brand/app-icon.svg", import.meta.url));
 const frames = await Promise.all(
-  [16, 32, 48].map(async (size) => ({
+  [16, 32, 48, 96].map(async (size) => ({
     size,
-    png: await sharp(planet).resize(size, size).png().toBuffer(),
+    png: await sharp(appIcon).resize(size, size).png().toBuffer(),
   })),
 );
 const header = Buffer.alloc(6 + frames.length * 16);
@@ -25,8 +24,11 @@ frames.forEach(({ size, png }, index) => {
   offset += png.length;
 });
 await writeFile(
-  new URL("../src/app/favicon.ico", import.meta.url),
+  new URL("../public/favicon.ico", import.meta.url),
   Buffer.concat([header, ...frames.map(({ png }) => png)]),
+);
+await sharp(appIcon).resize(192, 192).png().toFile(
+  new URL("../public/brand/favicon.png", import.meta.url).pathname,
 );
 await sharp(appIcon).resize(180, 180).png().toFile(
   new URL("../src/app/apple-icon.png", import.meta.url).pathname,

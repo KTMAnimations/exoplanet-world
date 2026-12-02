@@ -4,9 +4,8 @@ export type ResearchGuide = {
   description: string;
   published?: string;
   updated: string;
-  sections: { id: string; title: string; paragraphs: string[] }[];
+  sections: { id: string; title: string; paragraphs: string[]; examplePlot?: boolean }[];
   sources: { title: string; url: string }[];
-  examplePlot?: boolean;
   action?: { href: string; label: string };
   next: string;
 };
@@ -127,10 +126,9 @@ export const researchGuides: ResearchGuide[] = [
     title: "Exoplanet light curve activity for high school astronomy",
     description: "Read a transit of WASP-39 b with your class or astronomy club. Use 558 measurements from one night to estimate how much starlight the planet blocked.",
     updated: "2026-11-17",
-    examplePlot: true,
     action: { href: "/contact#educators", label: "Ask about a school or club project" },
     sections: [
-      { id: "read-the-curve", title: "Estimate the transit depth", paragraphs: [
+      { id: "read-the-curve", examplePlot: true, title: "Estimate the transit depth", paragraphs: [
         "Start with the upper panel of the plot. Each point is a brightness measurement. Find a stretch before or after the dip and estimate the usual brightness there. Then estimate the brightness near the bottom of the dip. Use several points for each estimate.",
         "Subtract the in-transit brightness from the out-of-transit brightness. Divide the difference by the out-of-transit brightness and multiply by 100. Report the percentage of starlight blocked during this observation.",
       ] },
@@ -180,7 +178,7 @@ export const researchGuides: ResearchGuide[] = [
     title: "Astronomy science fair project: measure an exoplanet transit",
     description: "A high school astronomy science fair project from home: measure an exoplanet’s transit depth in public telescope images and compare it with the published value.",
     published: "2026-11-26",
-    updated: "2026-11-26",
+    updated: "2026-12-01",
     sections: [
       { id: "question", title: "Question and hypothesis", paragraphs: [
         "During a transit a planet crosses its star and the star dims by a fixed fraction, the transit depth. A hot Jupiter dims its star by about 1%. You measure that depth from one night of public telescope images.",
@@ -191,9 +189,9 @@ export const researchGuides: ResearchGuide[] = [
         "Play the frames and exclude those with clouds or satellite trails, noting the reason for each. Confirm the target star, then pick comparison stars that are unsaturated and stay in the image all night. Run EXOTIC, the NASA Exoplanet Watch analysis software. It measures each star in each frame and fits a transit model.",
         "For the comparison-star question, run the same night twice and change one comparison star. Keep every other setting identical.",
       ] },
-      { id: "result", title: "Result", paragraphs: [
-        "EXOTIC produces a light curve: brightness against time, the fitted model through the points, and the residuals below. It reports the transit depth and the mid-transit time, each with an uncertainty.",
-        "Look up the published depth in the NASA Exoplanet Archive. The two agree when their difference is smaller than the combined uncertainty.",
+      { id: "result", examplePlot: true, title: "Compare your transit depth with a published value", paragraphs: [
+        "The legend gives the fitted planet-to-star area ratio for WASP-39 b. Multiply 0.0249 ± 0.0015 by 100 to get a transit depth of 2.49% with an uncertainty of 0.15 percentage points. Use the fitted value for this comparison. The deepest part of the red curve also depends on how bright the star is near its center.",
+        "Table 4 of the discovery paper by Faedi and colleagues gives 2.11% (+0.03/−0.04 percentage points) for the same area ratio. Our night comes out 0.38 percentage points deeper. Combining the independent uncertainties in the direction of the difference gives √(0.15² + 0.03²) ≈ 0.15 percentage points. The gap is about 2.5 times that uncertainty. Would a second observing night give the same result?",
       ] },
       { id: "board", title: "Display board", paragraphs: [
         "Show the question and hypothesis, one telescope image with the target and comparison stars marked, the light curve with residuals, and a table of measured and published values with uncertainties.",
@@ -205,6 +203,7 @@ export const researchGuides: ResearchGuide[] = [
       ] },
     ],
     sources: [
+      { title: "Faedi et al. (2011), WASP-39 b discovery paper, Table 4", url: "https://doi.org/10.1051/0004-6361/201116671" },
       { title: "NASA Exoplanet Watch: how to contribute", url: "https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/" },
       { title: "NASA: what is a transit?", url: "https://science.nasa.gov/exoplanets/whats-a-transit/" },
       { title: "NASA Exoplanet Archive", url: "https://exoplanetarchive.ipac.caltech.edu/" },
@@ -254,9 +253,9 @@ export const researchGuides: ResearchGuide[] = [
     title: "How to detect an exoplanet at home with the transit method",
     description: "How the transit method works, and how to detect a known planet’s transit at home by measuring a star’s brightness in public telescope images.",
     published: "2026-11-26",
-    updated: "2026-11-26",
+    updated: "2026-12-01",
     sections: [
-      { id: "transit-method", title: "The transit method", paragraphs: [
+      { id: "transit-method", examplePlot: true, title: "Read the dip in a transit light curve", paragraphs: [
         "A transiting planet passes between its star and us once per orbit and blocks part of the star’s light for a few hours. The fraction blocked equals the planet’s disk area divided by the star’s. A Jupiter-size planet crossing a Sun-size star blocks 1%. An Earth-size planet blocks 0.008%.",
         "Kepler and TESS found most known exoplanets this way: they monitor many stars at once and flag dips that repeat at a fixed period.",
       ] },
@@ -266,7 +265,7 @@ export const researchGuides: ResearchGuide[] = [
       ] },
       { id: "measure", title: "Measure a transit from public images", paragraphs: [
         "Sign in to Exoplanet World with an AAVSO account and open New reduction. Request a dataset from NASA Exoplanet Watch or import a night from the public archive. The data guide lists each source.",
-        "A night is a few hundred images of one star field. EXOTIC measures the target star in each image and divides by comparison stars in the same image. Clouds and haze dim all stars equally, so the ratio cancels them and keeps the transit.",
+        "A night is a few hundred images of one star field. EXOTIC measures the target star in each image and divides by comparison stars in the same image. That ratio helps correct for changes in transparency shared by the stars.",
         "Review the frames, confirm the target and comparison stars, and run EXOTIC. It fits a transit model and reports the depth and mid-transit time with uncertainties.",
       ] },
       { id: "check", title: "Check the dip", paragraphs: [

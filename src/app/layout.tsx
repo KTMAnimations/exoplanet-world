@@ -13,6 +13,10 @@ const body = Manrope({
 export const metadata: Metadata = {
   metadataBase: new URL("https://exoplanet.world"),
   title: "Exoplanet World",
+  icons: {
+    icon: { url: "/brand/favicon.png", type: "image/png", sizes: "192x192" },
+    apple: { url: "/apple-icon.png", sizes: "180x180" },
+  },
   description:
     "Measure exoplanet transits in public telescope images and contribute the light curves to research.",
 };

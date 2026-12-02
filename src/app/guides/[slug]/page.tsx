@@ -41,11 +41,14 @@ export default async function GuidePage({ params }: Props) {
       <div className={styles.articleLayout}>
         <nav className={styles.contents} aria-label="On this page"><p className={styles.eyebrow}>On this page</p>{guide.sections.map(section => <a key={section.id} href={`#${section.id}`}>{section.title}</a>)}</nav>
         <article className={styles.prose} aria-label={guide.title}>
-          {guide.examplePlot && <figure className={styles.example}>
-            <Image src="/contributions/exotic-wasp-39b-2024-06-07-submitted.png" width={611} height={429} sizes="(max-width: 700px) 92vw, 611px" alt="Brightness measurements dip during the transit of WASP-39 b. The lower panel shows the residuals from the fit." />
-            <figcaption>WASP-39 b, 7 June 2024. LCO OGG 2m0a telescope. <a href="https://apps.aavso.org/exosite/g/18957/">Observation 18957 at AAVSO</a>.</figcaption>
-          </figure>}
-          {guide.sections.map(section => <section id={section.id} key={section.id}><h2>{section.title}</h2>{section.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}</section>)}
+          {guide.sections.map(section => <section id={section.id} key={section.id}>
+            <h2>{section.title}</h2>
+            {section.examplePlot && <figure className={styles.example}>
+              <Image src="/contributions/exotic-wasp-39b-2024-06-07-submitted.png" width={611} height={429} sizes="(max-width: 700px) 92vw, 611px" alt="WASP-39 b light curve. The red fit dips from 1.00 to about 0.97 near phase zero. The lower panel shows residuals." />
+              <figcaption>WASP-39 b, 7 June 2024. 558 measurements from the LCO OGG 2m0a telescope. Submitted by RVBA. <a href="https://apps.aavso.org/exosite/g/18957/">View the observation at AAVSO</a>.</figcaption>
+            </figure>}
+            {section.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
+          </section>)}
           <section className={styles.references} aria-labelledby="sources-heading"><details><summary id="sources-heading">Sources</summary><ul>{guide.sources.map(source => <li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title} <ArrowUpRight size={14} aria-hidden="true" /></a></li>)}</ul></details></section>
           <div className={styles.next}><Link href={`/guides/${next.slug}`}>{next.title}<ArrowRight size={18} aria-hidden="true" /></Link></div>
           <Link className={styles.workspace} href={guide.action?.href ?? "/observations/new"}>{guide.action?.label ?? "Analyze an observation"} <ArrowRight size={17} aria-hidden="true" /></Link>
