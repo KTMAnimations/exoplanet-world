@@ -67,8 +67,11 @@ export async function POST(request: Request) {
     if (body.confirmImport !== true) {
       const submissions = await aavsoObservations(user.observerCode).then(records => ({ records, error: null })).catch(() => ({ records: [], error: "Could not check your current AAVSO submissions." }));
       const observations = await observationHistory(user.id);
-      const history = archiveHistory(run, observations).map(item => ({ ...item, submitted: false }));
+      const inspected = archiveHistory(run, observations).map(item => ({ ...item, submitted: false }));
       const imports = await archiveImportHistory(user.id, observations);
+      // An import still downloading has no frame list yet; its import receipt identifies the same dataset.
+      const history = [...inspected, ...(imports.get(archiveDatasetKey(run)) ?? []).filter(item => !inspected.some(known => known.id === item.id))
+        .map(item => ({ id: item.id, submitted: false, overlap: item.overlap, sameFrames: item.sameFrames }))];
       const identity = await archiveSubmissionMatches(run, submissions.records, imports);
       const matches = identity.matches;
       if ((matches.length || history.length || submissions.error || identity.error)) return NextResponse.json({ confirmationRequired: true, matches, history, submissionCheckError: submissions.error ?? identity.error,

@@ -73,7 +73,13 @@ export async function POST(request: Request) {
     }, { status: 409, headers: { "Cache-Control": "private, no-store" } });
     if (body.confirmImport !== true) {
       const submissions = await aavsoObservations(user.observerCode).then(records=>({records,error:null})).catch(()=>({records:[],error:"Could not check your current AAVSO submissions."}));
-      const history = archiveHistory(run, await observationHistory(user.id)).map(item => ({ ...item, submitted: false }));
+      const observations = await observationHistory(user.id);
+      const inspected = archiveHistory(run, observations).map(item => ({ ...item, submitted: false }));
+      // An import still downloading has no frame list yet; its import receipt identifies the same night.
+      const importing = ((await archiveImportHistory(user.id, observations)).get(archiveDatasetKey(run)) ?? [])
+        .filter(item => !inspected.some(known => known.id === item.id))
+        .map(item => ({ id: item.id, submitted: false, overlap: item.overlap, sameFrames: item.sameFrames }));
+      const history = [...inspected, ...importing];
       const identity = await archiveSubmissionMatches(run, submissions.records);
       const matches = identity.matches;
       if ((matches.length || history.length || submissions.error || identity.error)) return NextResponse.json({
