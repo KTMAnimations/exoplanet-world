@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Manrope } from "next/font/google";
 import { NumberInputScrollGuard } from "@/components/number-input-scroll-guard";
-import { SITE_URL, structuredJson } from "@/lib/public-seo";
+import { PROJECT_DESCRIPTION, SITE_URL, structuredJson } from "@/lib/public-seo";
 import "./globals.css";
 
 const body = Manrope({
@@ -26,7 +26,15 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en" className={body.variable}>
       <body><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredJson({
         "@context": "https://schema.org", "@graph": [
-          { "@type": "Organization", "@id": `${SITE_URL}/#organization`, name: "Exoplanet World", url: SITE_URL },
+          {
+            "@type": "Organization",
+            "@id": `${SITE_URL}/#organization`,
+            name: "Exoplanet World",
+            url: SITE_URL,
+            description: PROJECT_DESCRIPTION,
+            logo: `${SITE_URL}/brand/exoplanet-world.svg`,
+            sameAs: ["https://www.linkedin.com/company/exoplanet-world/"],
+          },
           { "@type": "WebSite", "@id": `${SITE_URL}/#website`, name: "Exoplanet World", url: SITE_URL,
             description: "Exoplanet research for students using public telescope observations.", publisher: { "@id": `${SITE_URL}/#organization` } },
         ],

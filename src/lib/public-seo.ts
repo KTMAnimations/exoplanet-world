@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 export const SITE_URL = "https://exoplanet.world";
+export const PROJECT_DESCRIPTION = "Exoplanet World is a free online research project where anyone, including high school students, can use NASA’s EXOTIC software to measure exoplanet transits and submit their results to the AAVSO.";
 
 export function publicMetadata(title: string, description: string, path: string, article = false): Metadata {
   return {

@@ -23,7 +23,7 @@ async function planetEntries(): Promise<MetadataRoute.Sitemap> {
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const planets = await planetEntries();
   return [
-    { url: `${SITE_URL}/`, lastModified: "2026-11-17" },
+    { url: `${SITE_URL}/`, lastModified: "2026-12-02" },
     { url: `${SITE_URL}/contact`, lastModified: "2026-11-17" },
     { url: "https://exoplanet.world/gallery" },
     { url: `${SITE_URL}/gallery/planets`, ...(planets.some(planet => planet.lastModified) ? { lastModified: planets.map(planet => String(planet.lastModified ?? "")).sort().at(-1) } : {}) },

@@ -7,12 +7,12 @@ import { ExampleCurves } from "@/components/example-curves";
 import { HeroHeading } from "@/components/hero-heading";
 import { PublicSiteShell } from "@/components/public-site-shell";
 import { HCB_DONATION_URL } from "@/lib/nonprofit";
+import { PROJECT_DESCRIPTION } from "@/lib/public-seo";
 import styles from "./home.module.css";
 
 export const metadata: Metadata = {
   title: "Exoplanet Research with Public Telescope Data | Exoplanet World",
-  description:
-    "Study planets outside our solar system on your own schedule. Use public telescope images to measure a transit and share the result with astronomers.",
+  description: PROJECT_DESCRIPTION,
   alternates: { canonical: "/" },
   openGraph: {
     title: "Exoplanet Research with Public Telescope Data | Exoplanet World",
@@ -30,7 +30,7 @@ export default function Home() {
         <section className={styles.hero} aria-labelledby="hero-heading">
           <div className={styles.heroCopy}>
             <HeroHeading id="hero-heading" />
-            <p className={styles.heroIntro}>Use telescope images to measure when a planet crosses its star. Work online on your own schedule, or bring a research project to your astronomy club.</p>
+            <p className={styles.heroIntro}>{PROJECT_DESCRIPTION}</p>
             <Link className={styles.primaryLink} href="/guides/exoplanet-research-without-a-telescope">Start your first project <ArrowRight size={18} aria-hidden="true" /></Link>
             <Link className={styles.heroMore} href="/contact#educators">Start a school or club project</Link>
           </div>
@@ -62,7 +62,7 @@ export default function Home() {
             <h2 id="support-heading">Support our work</h2>
           </div>
           <div className={styles.supportBody}>
-            <p>Donations support access to astronomy and exoplanet research for high-school students.</p>
+            <p>Donations support access to astronomy and exoplanet research for high school students. Exoplanet World is <a href={HCB_DONATION_URL}>fiscally sponsored by Hack Club</a>, a 501(c)(3) nonprofit.</p>
             <a className={styles.primaryLink} href={HCB_DONATION_URL}>Donate <ArrowUpRight size={18} aria-hidden="true" /></a>
           </div>
         </section>
