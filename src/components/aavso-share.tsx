@@ -22,11 +22,12 @@ export function AavsoShare() {
   const date = share.since ? new Date(`${share.since}T00:00:00Z`) : null;
   const since = date && Number.isFinite(date.getTime()) ? date.toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : null;
   return <section className={styles.share} aria-label="Exoplanet World submissions">
-    <p>{liveShare ? "Since launch, Exoplanet World has contributed" : "From launch through December 3, 2026, Exoplanet World contributed"} <strong className={styles.shareFigure} tabIndex={0} aria-describedby="aavso-share-detail">{share.percent}% of <u>global</u> light curve submissions
+    <p>Since Exoplanet World was founded, we’ve contributed <strong className={styles.shareFigure} tabIndex={0} aria-describedby="aavso-share-detail">{share.percent}% of <u>global</u> light curve submissions
       <span id="aavso-share-detail" role="tooltip" className={styles.shareDetail}>
         <span><b>{share.ours.toLocaleString("en-US")}</b> from Exoplanet World</span>
         <span><b>{share.records.toLocaleString("en-US")}</b> received by AAVSO’s Exoplanet Database</span>
         {since && <span>Since {since}</span>}
-      </span></strong> to AAVSO’s Exoplanet Database.</p>
+        {!liveShare && <span>Count as of December 3, 2026</span>}
+      </span></strong>.</p>
   </section>;
 }
