@@ -1996,7 +1996,7 @@ function progressWindowHarness({ active = true, supported = true, deferred = fal
     removeEventListener:(name,callback)=>parentListeners.set(name,(parentListeners.get(name)??[]).filter(other=>other!==callback))};
   const exports={};
   const source=ts.transpileModule(readFileSync(new URL('../src/components/keep-running.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
-  vm.runInNewContext(source,{exports,navigator:{userActivation:activation},window:parent,...(clock?fakeTimers:{setTimeout,clearTimeout}),...(channels?{BroadcastChannel:channels}:{}),require:name=>name==='react'?{
+  vm.runInNewContext(source,{exports,Date:{now:()=>Date.now()},navigator:{userActivation:activation},window:parent,...(clock?fakeTimers:{setTimeout,clearTimeout}),...(channels?{BroadcastChannel:channels}:{}),require:name=>name==='react'?{
     useRef(value){const index=cursor++;return slots[index]??(slots[index]={current:value});},
     useSyncExternalStore(_subscribe,snapshot){cursor++;return snapshot();},
     useEffect(callback,deps){const index=cursor++,old=slots[index];if(!old||deps.some((value,i)=>!Object.is(value,old.deps[i])))pendingEffects.push(()=>{old?.cleanup?.();slots[index]={deps,cleanup:callback()};});},
@@ -2078,6 +2078,27 @@ test('task registration keeps dismissal through progress ticks and reopens for a
   await h.renderTasks([task]);h.windows[0].close();await h.renderTasks([{...task,percent:50}]);assert.equal(h.requests(),1);
   await h.renderTasks([{...task,id:'two'}]);assert.equal(h.requests(),2);
   await h.renderTasks([]);assert.equal(h.windows[1].document.getElementById('hint').textContent,'No active tasks.');
+});
+
+test('moving bars in one progress window start at the same point of a shared sweep',async()=>{
+  const h=progressWindowHarness(), real=Date.now;
+  try {
+    Date.now=()=>10_250;
+    await h.renderTasks([{id:'one',title:'One',message:'Loading',percent:null}]);
+    const page=h.windows[0].document, first=page.getElementById('bar');
+    assert.equal(first.style.animationDelay,'-1250ms');
+    // A second bar that starts 700 ms later joins the sweep where the first has reached, not at its beginning.
+    Date.now=()=>10_950;
+    await h.renderTasks([{id:'one',title:'One',message:'Loading',percent:null},{id:'two',title:'Two',message:'Inspecting',percent:null}]);
+    assert.equal(page.getElementById('bar-1').style.animationDelay,'-1950ms');
+    assert.equal(first.style.animationDelay,'-1250ms','A bar that did not restart keeps its start');
+    // A bar that turns into a measured one drops the offset; turning back picks the shared point again.
+    await h.renderTasks([{id:'one',title:'One',message:'Fitting',percent:40},{id:'two',title:'Two',message:'Inspecting',percent:null}]);
+    assert.equal(first.style.animationDelay,'');
+    Date.now=()=>13_100;
+    await h.renderTasks([{id:'one',title:'One',message:'Loading',percent:null},{id:'two',title:'Two',message:'Inspecting',percent:null}]);
+    assert.equal(first.style.animationDelay,'-1100ms');
+  } finally { Date.now=real; }
 });
 
 test('adding and updating a second task preserves the first progress animation and scroll position',async()=>{

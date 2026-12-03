@@ -176,7 +176,8 @@ function draw() {
     const { row, title, message, track, bar } = nodes;
     // Keep live nodes and animations intact when another task reports progress.
     const before = view.tasks.children[index];
-    if (before !== row) view.tasks.insertBefore(row, before ?? null);
+    const moved = before !== row;
+    if (moved) view.tasks.insertBefore(row, before ?? null);
     title.id = index ? `title-${index}` : "title";
     if (title.textContent !== activity.title) title.textContent = activity.title;
     const percent = activity.percent !== null && Number.isFinite(activity.percent) ? Math.min(100, Math.max(0, activity.percent)) : null;
@@ -184,7 +185,12 @@ function draw() {
     const text = activity.message + (percent === null || activity.showPercent === false ? "" : ` · ${Math.round(percent)}%`);
     if (message.textContent !== text) message.textContent = text;
     const className = `track${percent === null ? " indeterminate" : ""}`;
-    if (track.className !== className) track.className = className;
+    const restyled = track.className !== className;
+    if (restyled) track.className = className;
+    // A moving bar restarts whenever its row is added or moved. Start each one at the point a shared
+    // clock has reached in the 3-second sweep, so every moving bar in the window travels together.
+    if (percent === null && (moved || restyled)) bar.style.animationDelay = `-${Date.now() % 3000}ms`;
+    else if (percent !== null && bar.style.animationDelay) bar.style.animationDelay = "";
     track.setAttribute("aria-label", activity.title); track.setAttribute("aria-valuetext", text);
     if (percent !== null) { track.setAttribute("aria-valuemin", "0"); track.setAttribute("aria-valuemax", "100"); track.setAttribute("aria-valuenow", String(Math.round(percent))); }
     else for (const attribute of ["aria-valuemin", "aria-valuemax", "aria-valuenow"]) track.removeAttribute(attribute);
