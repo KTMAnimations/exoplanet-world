@@ -377,16 +377,20 @@ warm_archive_frame(Path(_warm_root), _runtime_digest, _warm_path, _warm_sha, Pat
     return globalThis.postMessage({ id, result: data }, [data.buffer]);
   }
   // Binary inputs travel as transferable arrays/Blobs, never JSON byte lists.
-  if (command === "reduce" && !fitReady) {
+  // What EXOTIC needs before its first frame. The review asks for it while the reviewer is choosing
+  // stars, without messages, so pressing Start goes straight to EXOTIC.
+  if ((command === "reduce" || command === "prepare-reduce") && !fitReady) {
+    const announce = command === "reduce";
     if (needsPlotting) {
-      send({ event: "progress", message: "Loading EXOTIC plotting tools" });
+      if (announce) send({ event: "progress", message: "Loading EXOTIC plotting tools" });
       await python.loadPackage(["bokeh"], { checkIntegrity: true });
       needsPlotting = false;
     }
-    send({ event: "progress", message: "Loading EXOTIC photometry and spectral library" });
+    if (announce) send({ event: "progress", message: "Loading EXOTIC photometry and spectral library" });
     python.runPython("from browser_support import install_reduction_adapters, install_phoenix_transport\ninstall_reduction_adapters()\ninstall_phoenix_transport()");
     fitReady = true;
   }
+  if (command === "prepare-reduce") return send({ id, result: true });
   const request = {...message};
   if (command === 'solve-copy-match') {
     if (diskStore || !(message.image instanceof Uint8Array)) throw new Error('Expected an isolated reference image.');

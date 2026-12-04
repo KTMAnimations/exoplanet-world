@@ -1548,6 +1548,29 @@ test('a stalled startup is terminated, while a ready worker has no startup deadl
   ready.workspace.dispose();
 });
 
+test('an open, idle review loads what EXOTIC needs before Start, once, and never ahead of other work', async () => {
+  const scheduled = new Map(); let next = 0;
+  const timers = { setTimeout: (callback, delay) => { scheduled.set(++next, { callback, delay }); return next; }, clearTimeout: id => scheduled.delete(id) };
+  const idle = () => [...scheduled.entries()].filter(([, timer]) => timer.delay === 6000);
+  const h = browserAdapter({ timers });
+  const sent = () => h.commands.filter(message => message.command === 'prepare-reduce').length;
+  await h.workspace.mount(h.job);
+  await Promise.resolve();
+  assert.equal(idle().length, 1, 'Opening the review schedules the load for when it is quiet');
+  // Something else is using the interpreter: wait and ask again.
+  h.workspace.active = h.job.id;
+  let [id, timer] = idle()[0]; scheduled.delete(id); timer.callback();
+  assert.equal(sent(), 0); assert.equal(idle().length, 1);
+  h.workspace.active = null;
+  [id, timer] = idle()[0]; scheduled.delete(id); timer.callback();
+  assert.equal(sent(), 1);
+  // Mounting again does not ask a second time for the same interpreter.
+  await h.workspace.mount(h.job); await Promise.resolve();
+  for (const [key, pending] of idle()) { scheduled.delete(key); pending.callback(); }
+  assert.equal(sent(), 1);
+  h.workspace.dispose();
+});
+
 test('a storage failure after an acknowledged handoff cannot return execution to the browser', async () => {
   const serverJob = { id: 'job', execution: null, state: 'ready' };
   const h = browserAdapter({ networkOverride: async url => url.endsWith('/execution') ? Response.json({ job: serverJob }) : undefined });

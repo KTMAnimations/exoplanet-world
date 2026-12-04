@@ -90,6 +90,7 @@ function restoredBrowserJob(job: BrowserJob): BrowserJob {
 }
 
 const PROGRESS_NOTICE_MS = 250;
+const REDUCTION_PREPARATION_IDLE_MS = 6000;
 const STORAGE_OPEN_ATTEMPTS = 4;
 const STORAGE_SILENT = "Browser storage did not respond. Reload and retry.";
 
@@ -788,6 +789,8 @@ export class BrowserWorkspace {
     if (this.startupTimer) clearTimeout(this.startupTimer);
     this.startupTimer = null;
     if (this.progressNotice) { clearTimeout(this.progressNotice); this.progressNotice = null; }
+    if (this.reductionPreparation) { clearTimeout(this.reductionPreparation); this.reductionPreparation = null; }
+    this.reductionPrepared = null;
     this.worker?.terminate(); this.worker = null; this.mounted = null; this.inspected = null;
     for (const promise of this.pending.values()) promise.reject(error);
     this.pending.clear();
@@ -932,7 +935,27 @@ export class BrowserWorkspace {
       }
     })().finally(() => { if (this.mounting?.promise === promise) { this.mounting = null; this.onChange(); } });
     this.mounting = { id: job.id, promise }; this.onChange();
+    void promise.then(() => this.prepareReductionWhenIdle(job), () => {});
     return promise;
+  }
+
+  // EXOTIC's plotting and photometry tools take tens of seconds to load. Load them while the review is
+  // open and the interpreter has nothing to do, so Start does not begin with that wait.
+  private reductionPrepared: Worker | null = null;
+  private reductionPreparation: ReturnType<typeof setTimeout> | null = null;
+  private prepareReductionWhenIdle(job: BrowserJob, checks = 0) {
+    if (this.reductionPreparation) clearTimeout(this.reductionPreparation);
+    this.reductionPreparation = null;
+    if (job.state !== "ready" || job.preparedOnly || job.sourceName.toLowerCase().endsWith(".txt") || checks > 40) return;
+    this.reductionPreparation = setTimeout(() => {
+      this.reductionPreparation = null;
+      const worker = this.worker;
+      if (!worker || this.mounted !== job.id || job.state !== "ready" || this.reductionPrepared === worker || !this.hasControl()) return;
+      // Viewing frames, plate solving and the comparison check come first; ask again once they are quiet.
+      if (this.active || this.pending.size || this.mounting || this.backgroundAnalysis || this.preparation) { this.prepareReductionWhenIdle(job, checks + 1); return; }
+      this.reductionPrepared = worker;
+      void this.rpc("prepare-reduce", job).catch(() => { if (this.reductionPrepared === worker) this.reductionPrepared = null; });
+    }, REDUCTION_PREPARATION_IDLE_MS);
   }
 
   private async checkpoint(job: BrowserJob) {
@@ -1716,6 +1739,7 @@ export class BrowserWorkspace {
     await this.stopAnalysis(job.id);
     if (this.active) throw new Error("Wait for comparison analysis to finish, or stop it before starting EXOTIC.");
     await this.mount(job);
+    if (this.reductionPreparation) { clearTimeout(this.reductionPreparation); this.reductionPreparation = null; }
     if (!job.sourceName.toLowerCase().endsWith(".txt")) {
       const selection = body.selection as Json | undefined;
       const selectedScale = selection?.pixel_scale;
