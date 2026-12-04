@@ -92,6 +92,8 @@ function restoredBrowserJob(job: BrowserJob): BrowserJob {
 const PROGRESS_NOTICE_MS = 250;
 const REDUCTION_PREPARATION_IDLE_MS = 15_000;
 const STORAGE_OPEN_ATTEMPTS = 4;
+const STORAGE_READ_ATTEMPTS = 4;
+const STORAGE_BUSY = "Browser storage is busy. Close other Exoplanet World tabs and retry.";
 const STORAGE_SILENT = "Browser storage did not respond. Reload and retry.";
 
 // One connection per tab, reused by every read and save. Opening a connection
@@ -152,7 +154,7 @@ async function openDatabase(onBlocked?: () => void): Promise<IDBDatabase> {
 function transactionResult<T>(transaction: IDBTransaction, result: () => T, message: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
-      reject(new Error("Browser storage is busy. Close other Exoplanet World tabs and retry."));
+      reject(new Error(STORAGE_BUSY));
       try { transaction.abort(); } catch { /* The transaction may have just ended. */ }
     }, 30_000);
     transaction.oncomplete = () => { clearTimeout(timeout); resolve(result()); };
@@ -164,13 +166,19 @@ function transactionResult<T>(transaction: IDBTransaction, result: () => T, mess
 }
 
 async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>, name = "observations", onBlocked?: () => void): Promise<T> {
-  const db = await database(onBlocked);
-  try {
-    const transaction = db.transaction(name, mode);
-    const request = operation(observationStore(transaction.objectStore(name)));
-    return await transactionResult(transaction, () => currentRecord(request.result),
-      mode === "readonly" ? "Could not read browser data. Try again." : "Could not save browser data. Try again.");
-  } catch (error) { discardDatabase(db); throw error; }
+  // Another tab's long save can hold a read past one wait. Reading again changes nothing, so ask again before reporting it.
+  for (let attempt = 1; ; attempt++) {
+    const db = await database(onBlocked);
+    try {
+      const transaction = db.transaction(name, mode);
+      const request = operation(observationStore(transaction.objectStore(name)));
+      return await transactionResult(transaction, () => currentRecord(request.result),
+        mode === "readonly" ? "Could not read browser data. Try again." : "Could not save browser data. Try again.");
+    } catch (error) {
+      discardDatabase(db);
+      if (mode !== "readonly" || attempt >= STORAGE_READ_ATTEMPTS || !(error instanceof Error) || error.message !== STORAGE_BUSY) throw error;
+    }
+  }
 }
 
 async function deleteStored(id: string) {

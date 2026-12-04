@@ -1920,7 +1920,7 @@ function storageWaits() {
   const source=ts.transpileModule(readFileSync(new URL('../services/browser_runner/client.ts',import.meta.url),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
   }).outputText;
-  vm.runInNewContext(source+'\nexports.testStorage={database,deleteStored};',{
+  vm.runInNewContext(source+'\nexports.testStorage={database,deleteStored,stored};',{
     exports,require:()=>({}),indexedDB:{open:()=>open},
     setTimeout:(callback,delay)=>{scheduled.set(++serial,{callback,delay});return serial;},clearTimeout:id=>scheduled.delete(id),
   });
@@ -1950,6 +1950,18 @@ test('stalled browser deletion aborts its transaction and releases the database 
   assert.equal(aborted,1);assert.equal(closed,1);assert.equal(h.scheduled.size,0);
   const retried=h.deleteStored('only-this-job');h.open.onsuccess();await new Promise(resolve=>setImmediate(resolve));
   transaction.oncomplete();await retried;assert.equal(closed,1,'A working connection stays open for reuse');assert.equal(h.scheduled.size,0);
+});
+
+test('a read held up by another tab is asked again; a stalled save is reported at once',async()=>{
+  const h=storageWaits();let opened=0;
+  const make=()=>{const transaction={objectStore:()=>({get:()=>({result:{id:'a'}}),put:()=>({result:undefined})}),abort:()=>transaction.onabort()};return transaction;};
+  let current;h.open.result={close(){},transaction:()=>{opened++;return current=make();}};
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const read=h.stored('readonly',store=>store.get('a'));h.open.onsuccess();await tick();
+  h.fire(30000);await tick();h.open.onsuccess();await tick();
+  assert.equal(opened,2);current.oncomplete();assert.deepEqual(await read,{id:'a'});
+  const save=h.stored('readwrite',store=>store.put({id:'a'}));h.open.onsuccess();await tick();
+  h.fire(30000);await assert.rejects(save,/storage is busy/);assert.equal(opened,3);
 });
 
 test('deletion finishes local cleanup when its account copy is already gone',async()=>{
