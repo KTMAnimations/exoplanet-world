@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import logging
 import re
 import zipfile
 import zlib
@@ -20,6 +21,8 @@ from .models import SubmissionStatus
 SEARCH_URL = "https://apps.aavso.org/exosite/"
 MAX_PAGES = 5
 MAX_RECORDS = 40
+SEARCH_RETRY_WAITS = (2, 5, 10, 20, 30)
+log = logging.getLogger(__name__)
 
 
 def fingerprint(data: bytes) -> str:
@@ -103,18 +106,21 @@ async def downloaded_match(page, record, expected, progress):
 
 
 async def search_page(page, url, progress):
-    for attempt in range(3):
+    # A search is a GET and sends nothing, so it can wait out a short AAVSO outage.
+    for attempt in range(len(SEARCH_RETRY_WAITS) + 1):
         try:
             response = await goto_aavso(page, url, wait_until="domcontentloaded", timeout=30_000)
             if response and response.ok:
                 return
-            if response and response.status not in {408, 429} and response.status < 500:
+            status = response.status if response else None
+            log.warning("AAVSO report search answered %s (try %d)", status, attempt + 1)
+            if response and status not in {408, 429} and status < 500:
                 raise incomplete_search()
-        except PlaywrightError:
-            pass
-        if attempt < 2:
-            report_progress(progress, 92, "AAVSO is responding slowly; retrying the search")
-            await asyncio.sleep(attempt + 1)
+        except PlaywrightError as exc:
+            log.warning("AAVSO report search did not load (try %d): %s", attempt + 1, str(exc).splitlines()[0][:200])
+        if attempt < len(SEARCH_RETRY_WAITS):
+            report_progress(progress, 92, f"AAVSO is responding slowly; retrying the search ({attempt + 2} of {len(SEARCH_RETRY_WAITS) + 1})")
+            await asyncio.sleep(SEARCH_RETRY_WAITS[attempt])
     raise incomplete_search()
 
 

@@ -161,3 +161,19 @@ class ReceiptBrowserTests(unittest.IsolatedAsyncioTestCase):
         with patch('app.receipts.goto_aavso', side_effect=navigate), patch('app.receipts.asyncio.sleep', new=AsyncMock()):
             self.assertEqual(await find_matching_record(self.page, self.report, 'TEST'), 'https://apps.aavso.org/exosite/g/18650')
         self.assertEqual(len(attempts), 3)
+
+    async def test_search_waits_out_a_longer_outage_before_giving_up(self):
+        from app.automation import goto_aavso
+        from app.receipts import SEARCH_RETRY_WAITS
+        attempts = []
+        async def navigate(page, url, **kwargs):
+            attempts.append(url)
+            if len(attempts) <= len(SEARCH_RETRY_WAITS):
+                response = AsyncMock()
+                response.ok, response.status = False, 503
+                return response
+            return await goto_aavso(page, url, **kwargs)
+        sleep = AsyncMock()
+        with patch('app.receipts.goto_aavso', side_effect=navigate), patch('app.receipts.asyncio.sleep', new=sleep):
+            self.assertEqual(await find_matching_record(self.page, self.report, 'TEST'), 'https://apps.aavso.org/exosite/g/18650')
+        self.assertEqual([call.args[0] for call in sleep.await_args_list if call.args[0]], list(SEARCH_RETRY_WAITS))
