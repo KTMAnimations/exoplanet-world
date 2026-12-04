@@ -30,9 +30,13 @@ def filter_profile(header):
         return None
     code = str(header.get("FILTER", "")).strip()
     site, camera, telescope = (str(header.get(key, "")).strip().lower() for key in ("SITEID", "INSTRUME", "TELID"))
-    channel = (INSTRUMENTS["muscat_cameras"].get(site, {}).get(camera)
-               # A camera the archive shows in one MuSCAT channel only: its passband is known, its detector is not.
-               or INSTRUMENTS["muscat_passband_only"].get(site, {}).get(camera)) if telescope == "2m0a" else None
+    channel = INSTRUMENTS["muscat_cameras"].get(site, {}).get(camera) if telescope == "2m0a" else None
+    if channel is None and telescope == "2m0a" and re.fullmatch(INSTRUMENTS["muscat_camera_pattern"], camera):
+        # LCO replaces MuSCAT cameras and gives the replacement a new epNN ID. Each MuSCAT filter sits in
+        # one channel, so the filter names the passband on a camera this table has not caught up with.
+        # A listed camera stays strict: there, a filter from another channel is a contradiction.
+        plain = code.removesuffix("*diffuser")
+        channel = (INSTRUMENTS["muscat_narrowband"].get(plain) or {}).get("channel") or {"gp": "g", "rp": "r", "ip": "i", "zs": "zs"}.get(plain)
     # The pre-March-2021 OGG z-short camera is documented in the MuSCAT3
     # release notes. This identifies its passband, not an equipment profile.
     legacy_z = site == "ogg" and telescope == "2m0a" and camera == "ep01"

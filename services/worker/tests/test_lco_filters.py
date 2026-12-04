@@ -80,18 +80,23 @@ class LcoFilterAuditTests(unittest.TestCase):
                             self.assertEqual(diffused["bounds_nm"], filter_profile(h)["bounds_nm"])
         self.assertIsNotNone(filter_profile({"ORIGIN": "LCOGT", "SITEID": "ogg", "TELID": "2m0a", "INSTRUME": "ep01", "FILTER": "zs*diffuser"}))
 
-    def test_a_camera_the_archive_shows_in_one_channel_gets_that_channels_passbands_only(self):
-        base = {"ORIGIN": "LCOGT", "SITEID": "coj", "TELID": "2m0a", "INSTRUME": "ep10"}
-        self.assertEqual(tuple(filter_profile({**base, "FILTER": "z_narrow"})["bounds_nm"]), NARROW["z_narrow"])
-        self.assertEqual(tuple(filter_profile({**base, "FILTER": "zs"})["bounds_nm"]), EXPECTED["zs"])
-        self.assertEqual(filter_profile({**base, "FILTER": "zs*diffuser"})["bounds_nm"], filter_profile({**base, "FILTER": "zs"})["bounds_nm"])
-        for other in ("g_narrow", "Na_D", "i_narrow", "gp", "rp", "ip"):
-            self.assertIsNone(filter_profile({**base, "FILTER": other}), other)
-        # The same camera ID elsewhere, or on another telescope, is not assumed to be this one.
-        self.assertIsNone(filter_profile({**base, "SITEID": "ogg", "FILTER": "z_narrow"}))
-        self.assertIsNone(filter_profile({**base, "TELID": "1m0a", "FILTER": "z_narrow"}))
-        # Its detector is undocumented, so it is not an equipment profile.
-        self.assertNotIn("ep10", INSTRUMENTS["muscat_cameras"]["coj"])
+    def test_a_muscat_camera_the_table_does_not_list_takes_its_passband_from_its_filter(self):
+        # coj ep10 stood in for ep09 in 2024-25; a future replacement gets another new ID.
+        for site, camera in (("coj", "ep10"), ("ogg", "ep11"), ("coj", "ep42")):
+            base = {"ORIGIN": "LCOGT", "SITEID": site, "TELID": "2m0a", "INSTRUME": camera}
+            for code, bounds in (EXPECTED | NARROW).items():
+                if code not in {"gp", "rp", "ip", "zs", *NARROW}:
+                    continue
+                with self.subTest(camera=camera, filter=code):
+                    self.assertEqual(tuple(filter_profile({**base, "FILTER": code})["bounds_nm"]), bounds)
+            self.assertEqual(filter_profile({**base, "FILTER": "zs*diffuser"})["bounds_nm"], filter_profile({**base, "FILTER": "zs"})["bounds_nm"])
+            # A filter name nobody documents stays unassigned.
+            self.assertIsNone(filter_profile({**base, "FILTER": "made-up"}))
+            self.assertNotIn(camera, INSTRUMENTS["muscat_cameras"][site])
+        # A listed camera stays strict, and the rule does not reach other telescopes or camera families.
+        self.assertIsNone(filter_profile({"ORIGIN": "LCOGT", "SITEID": "coj", "TELID": "2m0a", "INSTRUME": "ep09", "FILTER": "g_narrow"}))
+        self.assertIsNone(filter_profile({"ORIGIN": "LCOGT", "SITEID": "coj", "TELID": "1m0a", "INSTRUME": "ep10", "FILTER": "z_narrow"}))
+        self.assertIsNone(filter_profile({"ORIGIN": "LCOGT", "SITEID": "coj", "TELID": "2m0a", "INSTRUME": "fa12", "FILTER": "z_narrow"}))
 
     def test_unknown_and_ambiguous_elements_never_inherit_a_similar_standard(self):
         for code in ("v", "b", "u", "zp", "clear", "gp*R", "unknown", *NARROW):

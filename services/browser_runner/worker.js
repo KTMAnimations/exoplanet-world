@@ -204,19 +204,26 @@ _source_checksum
 }
 
 async function loadDiskRuntime() {
-  let timer;
   const wasm = globalThis.browserDiskWasmURL;
-  const diskModule = Promise.race([import(globalThis.browserDiskRuntimeURL), new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error('Local storage download timed out. Retry opening this observation.')), 60_000);
-  })]).finally(() => clearTimeout(timer));
-  try {
-    const [storage, bytes] = await Promise.all([diskModule, download(wasm, 60_000, undefined, 'force-cache')]);
-    return { mountDisk: storage.mountDisk, sqlite: await storage.prepareSqlite(wasm, bytes) };
-  } catch (error) {
-    if (error instanceof TypeError) throw new Error('Could not load local disk storage. Check your connection and retry.');
-    throw error;
+  // The site restarts for a few seconds on each release and a connection can drop. Ask again before
+  // reporting it; a retried module gets a fresh address because a browser remembers a failed import.
+  for (let attempt = 0; ; attempt++) {
+    let timer;
+    const address = attempt ? `${globalThis.browserDiskRuntimeURL}${globalThis.browserDiskRuntimeURL.includes('?') ? '&' : '?'}retry=${attempt}` : globalThis.browserDiskRuntimeURL;
+    const diskModule = Promise.race([import(address), new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Local storage download timed out. Retry opening this observation.')), 60_000);
+    })]).finally(() => clearTimeout(timer));
+    try {
+      const [storage, bytes] = await Promise.all([diskModule, download(wasm, 60_000, undefined, attempt ? 'reload' : 'force-cache')]);
+      return { mountDisk: storage.mountDisk, sqlite: await storage.prepareSqlite(wasm, bytes) };
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      if (attempt >= DISK_RUNTIME_WAITS.length) throw new Error('Could not load local disk storage. Check your connection and retry.');
+      await new Promise(resolve => setTimeout(resolve, DISK_RUNTIME_WAITS[attempt] * 1000));
+    }
   }
 }
+const DISK_RUNTIME_WAITS = [2, 5, 10, 20];
 
 async function execute(message) {
   const { id, command, jobId } = message;
