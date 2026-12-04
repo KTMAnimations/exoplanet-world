@@ -609,6 +609,28 @@ test('saved result plots and downloads replace image URLs from before account pu
   assert.ok(links.every(link => new URL(link.props.href, 'https://example.test').searchParams.get('v') === saved.updatedAt));
 });
 
+test('a refresh that returns the list the page already holds leaves the page alone', async () => {
+  const callbacks = new Map(), requests = [];
+  const job = { id: 'job', state: 'succeeded', sourceName: 'frames.zip', artifacts: [], submission: { state: 'submitted' } };
+  const listed = { ...job, message: 'first' };
+  const d = dashboard({ loading: false, activeJob: job, user: { id: 'owner' } }, async url => {
+    requests.push(url);
+    return Response.json((url === '/api/jobs' || url === '/api/jobs?snapshot=1') ? { jobs: [listed] } : { contributions: [] });
+  }, { setInterval: (callback, delay) => { callbacks.set(delay, callback); return delay; }, clearInterval() {}, addEventListener() {}, removeEventListener() {} });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  // Each render lets the page note the list it now holds, as React does after a state change.
+  const settle = async () => { await flush(); await flush(); d.render(); d.flushEffects(); await flush(); await flush(); };
+  d.render(); d.flushEffects(); await flush();
+  d.states.jobs = [job]; d.render();
+  callbacks.get(30_000)(); await settle();
+  const applied = d.states.jobs;
+  assert.equal(applied[0].message, 'first');
+  const asked = requests.filter(url => url === '/api/jobs').length;
+  callbacks.get(30_000)(); await settle();
+  assert.ok(requests.filter(url => url === '/api/jobs').length > asked, 'The list is still asked for');
+  assert.equal(d.states.jobs, applied, 'The same list does not replace the page state');
+});
+
 test('submitted observations refresh on the 30-second timer and returning to the tab', async () => {
   const callbacks = new Map(), listeners = new Map(), requests = [];
   const job = { id: 'job', state: 'succeeded', sourceName: 'frames.zip', artifacts: [], submission: { state: 'submitted' } };

@@ -357,11 +357,15 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   }, [routeJobId, browserView, awaitingLocalChoice, openBrowser]);
 
   const userId = user?.id;
+  const storageFacts = jobs.map(job => `${job.id}:${job.state}:${job.execution?.kind ?? ""}`).join("|");
   useEffect(() => {
     // A finished result the account holds needs no copy in this browser, and neither do deleted observations.
-    if (userId) void releaseSubmittedOriginals(userId, jobs).catch(() => {}).then(() => removeUnreferencedStorage()).catch(() => {});
-  }, [userId, jobs]);
+    // The list is refreshed every few seconds. The clean-up reads this browser's storage, so it runs
+    // only when a run appears, leaves, finishes or changes hands, not on every refresh.
+    if (userId) void releaseSubmittedOriginals(userId, latestJobs.current).catch(() => {}).then(() => removeUnreferencedStorage()).catch(() => {});
+  }, [userId, storageFacts]);
   const hasSubmittedJobs = jobs.some(job => job.submission?.state === "submitted");
+  const lastListing = useRef<{ text: string; at: number; jobs: JobRecord[] | null }>({ text: "", at: 0, jobs: null });
   // A browser result may not have registered with the account yet. Keep
   // checking while another tab owns it so its uploaded copy can open here.
   const hasLocalJobs = jobs.some(job => job.execution?.kind === "local" && (
@@ -375,15 +379,27 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     let checking = false;
     const refresh = async () => {
       if (checking || !hasLocalJobs && window.document?.hidden) return;
+      // A tab nobody is looking at keeps its list current, but six times less often.
+      if (window.document?.hidden && Date.now() - lastListing.current.at < 30_000) return;
       checking = true;
       const snapshot = latestJobs.current;
       try {
         const response = await fetch("/api/jobs", { cache: "no-store", signal: controller.signal });
-        const payload = await readApiResponse<{ jobs: JobRecord[] }>(response, "Could not check AAVSO submissions");
+        if (!response.ok) { await readApiResponse(response, "Could not check AAVSO submissions"); return; }
+        const text = await response.text();
         if (controller.signal.aborted) return;
-        setJobs(current => [...payload.jobs.filter(job => !snapshot.some(old => old.id === job.id) && !current.some(old => old.id === job.id)),
-          ...current.map(job => snapshot.includes(job) && mutatingJob.current !== job.id
-            ? payload.jobs.find(updated => updated.id === job.id) ?? job : job)]);
+        // Most refreshes return a list the page has already applied and not changed since. Leave the page alone then.
+        const applied = text === lastListing.current.text && snapshot === lastListing.current.jobs;
+        lastListing.current = { ...lastListing.current, text, at: Date.now() };
+        if (applied) return;
+        const payload = JSON.parse(text) as { jobs: JobRecord[] };
+        setJobs(current => {
+          const next = [...payload.jobs.filter(job => !snapshot.some(old => old.id === job.id) && !current.some(old => old.id === job.id)),
+            ...current.map(job => snapshot.includes(job) && mutatingJob.current !== job.id
+              ? payload.jobs.find(updated => updated.id === job.id) ?? job : job)];
+          lastListing.current.jobs = next;
+          return next;
+        });
         if (payload.jobs.some(job => job.submission?.state === "removed" && snapshot.find(old => old.id === job.id)?.submission?.state === "submitted")) void loadGallery();
       } catch { /* Keep the saved status until AAVSO can be checked. */ }
       finally { checking = false; }
