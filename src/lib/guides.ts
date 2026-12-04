@@ -4,7 +4,7 @@ export type ResearchGuide = {
   description: string;
   published?: string;
   updated: string;
-  sections: { id: string; title: string; paragraphs: string[]; examplePlot?: boolean }[];
+  sections: { id: string; title: string; paragraphs: string[]; examplePlot?: "wasp39" | "wasp10" }[];
   sources: { title: string; url: string }[];
   action?: { href: string; label: string };
   next: string;
@@ -128,7 +128,7 @@ export const researchGuides: ResearchGuide[] = [
     updated: "2026-11-17",
     action: { href: "/contact#educators", label: "Ask about a school or club project" },
     sections: [
-      { id: "read-the-curve", examplePlot: true, title: "Estimate the transit depth", paragraphs: [
+      { id: "read-the-curve", examplePlot: "wasp39", title: "Estimate the transit depth", paragraphs: [
         "Start with the upper panel of the plot. Each point is a brightness measurement. Find a stretch before or after the dip and estimate the usual brightness there. Then estimate the brightness near the bottom of the dip. Use several points for each estimate.",
         "Subtract the in-transit brightness from the out-of-transit brightness. Divide the difference by the out-of-transit brightness and multiply by 100. Report the percentage of starlight blocked during this observation.",
       ] },
@@ -189,7 +189,7 @@ export const researchGuides: ResearchGuide[] = [
         "Play the frames and exclude those with clouds or satellite trails, noting the reason for each. Confirm the target star, then pick comparison stars that are unsaturated and stay in the image all night. Run EXOTIC, the NASA Exoplanet Watch analysis software. It measures each star in each frame and fits a transit model.",
         "For the comparison-star question, run the same night twice and change one comparison star. Keep every other setting identical.",
       ] },
-      { id: "result", examplePlot: true, title: "Compare your transit depth with a published value", paragraphs: [
+      { id: "result", examplePlot: "wasp39", title: "Compare your transit depth with a published value", paragraphs: [
         "The legend gives the fitted planet-to-star area ratio for WASP-39 b. Multiply 0.0249 ± 0.0015 by 100 to get a transit depth of 2.49% with an uncertainty of 0.15 percentage points. Use the fitted value for this comparison. The deepest part of the red curve also depends on how bright the star is near its center.",
         "Table 4 of the discovery paper by Faedi and colleagues gives 2.11% (+0.03/−0.04 percentage points) for the same area ratio. Our night comes out 0.38 percentage points deeper. Combining the independent uncertainties in the direction of the difference gives √(0.15² + 0.03²) ≈ 0.15 percentage points. The gap is about 2.5 times that uncertainty. Would a second observing night give the same result?",
       ] },
@@ -253,9 +253,9 @@ export const researchGuides: ResearchGuide[] = [
     title: "How to detect an exoplanet at home with the transit method",
     description: "How the transit method works, and how to detect a known planet’s transit at home by measuring a star’s brightness in public telescope images.",
     published: "2026-11-26",
-    updated: "2026-12-01",
+    updated: "2026-12-03",
     sections: [
-      { id: "transit-method", examplePlot: true, title: "Read the dip in a transit light curve", paragraphs: [
+      { id: "transit-method", title: "Read the dip in a transit light curve", paragraphs: [
         "A transiting planet passes between its star and us once per orbit and blocks part of the star’s light for a few hours. The fraction blocked equals the planet’s disk area divided by the star’s. A Jupiter-size planet crossing a Sun-size star blocks 1%. An Earth-size planet blocks 0.008%.",
         "Kepler and TESS found most known exoplanets this way: they monitor many stars at once and flag dips that repeat at a fixed period.",
       ] },
@@ -268,12 +268,17 @@ export const researchGuides: ResearchGuide[] = [
         "A night is a few hundred images of one star field. EXOTIC measures the target star in each image and divides by comparison stars in the same image. That ratio helps correct for changes in transparency shared by the stars.",
         "Review the frames, confirm the target and comparison stars, and run EXOTIC. It fits a transit model and reports the depth and mid-transit time with uncertainties.",
       ] },
+      { id: "wasp-10-b", examplePlot: "wasp10", title: "Measure the dip in WASP-10 b’s light curve", paragraphs: [
+        "Start at the left of the upper plot. Before the transit, the relative brightness is 1.000. Follow the red fit to the middle of the dip, where it reaches about 0.967. Subtracting 0.967 from 1.000 gives 0.033. At mid-transit the star appeared about 3.3% dimmer.",
+        "The lower panel shows how far each measurement falls above or below the fit. The scatter is 0.26%, much smaller than the dip. Look at both panels when you check your own transit.",
+      ] },
       { id: "check", title: "Check the dip", paragraphs: [
         "A sound detection has flat brightness before and after the dip, a dip centered near the predicted time, and comparison stars that stay constant.",
         "The residuals, the points minus the model, scatter evenly around zero. A slope or wave in them means something besides the transit changed the brightness. Compare your curve with the submitted light curves in the gallery.",
       ] },
     ],
     sources: [
+      { title: "AAVSO record 20134: WASP-10 b", url: "https://apps.aavso.org/exosite/g/20134/" },
       { title: "NASA: what is a transit?", url: "https://science.nasa.gov/exoplanets/whats-a-transit/" },
       { title: "NASA: how we find and characterize exoplanets", url: "https://science.nasa.gov/exoplanets/how-we-find-and-characterize/" },
       { title: "NASA Exoplanet Watch", url: "https://science.nasa.gov/citizen-science/exoplanet-watch/" },

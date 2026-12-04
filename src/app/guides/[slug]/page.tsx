@@ -17,6 +17,22 @@ export async function generateMetadata({ params }: Props) {
   return publicMetadata(guide.title, guide.description, `/guides/${guide.slug}`, true);
 }
 
+const guidePlots = {
+  wasp39: { file: "exotic-wasp-39b-2024-06-07-submitted.png", width: 611, record: 18957,
+    alt: "WASP-39 b light curve. The red fit dips from 1.00 to about 0.97 near phase zero. The lower panel shows residuals.",
+    caption: "WASP-39 b, 7 June 2024. 558 measurements from the LCO OGG 2m0a telescope. Submitted by RVBA." },
+  wasp10: { file: "exotic-wasp-10b-2010-10-14-submitted.png", width: 619, record: 20134,
+    alt: "WASP-10 b transit fit dropping from 1.000 to 0.967 in relative brightness. Residual scatter is 0.26%.",
+    caption: "WASP-10 b, 14 October 2010. 1,188 measurements from the Liverpool Telescope." },
+};
+
+function GuidePlot({ plot }: { plot: typeof guidePlots[keyof typeof guidePlots] }) {
+  return <figure className={styles.example}>
+    <Image src={`/contributions/${plot.file}`} width={plot.width} height={429} sizes="(max-width: 700px) 92vw, 619px" alt={plot.alt} />
+    <figcaption>{plot.caption} <a href={`https://apps.aavso.org/exosite/g/${plot.record}/`}>View the observation at AAVSO</a>.</figcaption>
+  </figure>;
+}
+
 export default async function GuidePage({ params }: Props) {
   const guide = researchGuide((await params).slug);
   if (!guide) notFound();
@@ -43,10 +59,7 @@ export default async function GuidePage({ params }: Props) {
         <article className={styles.prose} aria-label={guide.title}>
           {guide.sections.map(section => <section id={section.id} key={section.id}>
             <h2>{section.title}</h2>
-            {section.examplePlot && <figure className={styles.example}>
-              <Image src="/contributions/exotic-wasp-39b-2024-06-07-submitted.png" width={611} height={429} sizes="(max-width: 700px) 92vw, 611px" alt="WASP-39 b light curve. The red fit dips from 1.00 to about 0.97 near phase zero. The lower panel shows residuals." />
-              <figcaption>WASP-39 b, 7 June 2024. 558 measurements from the LCO OGG 2m0a telescope. Submitted by RVBA. <a href="https://apps.aavso.org/exosite/g/18957/">View the observation at AAVSO</a>.</figcaption>
-            </figure>}
+            {section.examplePlot && <GuidePlot plot={guidePlots[section.examplePlot]} />}
             {section.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
           </section>)}
           <section className={styles.references} aria-labelledby="sources-heading"><details><summary id="sources-heading">Sources</summary><ul>{guide.sources.map(source => <li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title} <ArrowUpRight size={14} aria-hidden="true" /></a></li>)}</ul></details></section>
