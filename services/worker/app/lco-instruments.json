@@ -3,6 +3,10 @@
     "ogg": {"ep02": "r", "ep03": "i", "ep04": "g", "ep05": "zs"},
     "coj": {"ep06": "g", "ep07": "r", "ep08": "i", "ep09": "zs"}
   },
+  "muscat_passband_only": {
+    "coj": {"ep10": "zs"}
+  },
+  "muscat_passband_only_basis": "LCO archive records: every coj 2m0a ep10 dataset (144 between 2024-08-03 and 2025-03-21) was taken in zs or z_narrow, filters that exist only in MuSCAT4's z channel. No LCO document names its detector, so it identifies a passband and not an equipment profile.",
   "sinistro_camera_pattern": "fa[0-9]{2}",
   "sinistro_identity_source": "https://lco.global/documentation/archive-documentation/",
   "qhy_camera_pattern": "sq[0-9]{2}",
