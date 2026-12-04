@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, LoaderCircle, X } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
 import { fitSnr } from "@/lib/fit-snr";
-import { submittable, submitByDefault } from "@/lib/submit-all";
+import { resultsUnsaved, submittable, submitByDefault } from "@/lib/submit-all";
 import type { SubmissionServiceProgress } from "@/lib/submission";
 import { supportUrl } from "@/lib/support";
 
@@ -57,7 +57,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
   if (!candidates.length && !open && !running) return null;
 
   const begin = () => {
-    setQueue(candidates); setChosen(new Set(candidates.filter(submitByDefault).map(job => job.id)));
+    setQueue(candidates); setChosen(new Set(candidates.filter(job => submitByDefault(job) && !resultsUnsaved(job)).map(job => job.id)));
     setOutcomes({}); setNotice(""); setOpen(true);
   };
   const idle = async (limit: number) => {
@@ -144,9 +144,10 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
           const problem = outcome?.state === "failed" || outcome?.state === "uncertain";
           const step = outcome?.state === "submitting" && sending === job.id ? progress : null;
           return <li key={job.id}>
-            <label><input type="checkbox" checked={chosen.has(job.id)} disabled={running || started}
+            <label><input type="checkbox" checked={chosen.has(job.id)} disabled={running || started || resultsUnsaved(job)}
               onChange={() => setChosen(current => { const next = new Set(current); if (!next.delete(job.id)) next.add(job.id); return next; })} />
               <span><strong>{job.target ?? job.sourceName}</strong><small>{detail(job)}</small>
+                {!outcome && resultsUnsaved(job) && <small className="star-error">Its results are not saved to your account yet. <a href={observationPath(job.id)}>Open the observation</a> to save them, then submit.</small>}
                 {(step?.completed ?? outcome?.steps)?.map(done => <small key={done}><Check aria-hidden="true" /> {done}</small>)}
                 {outcome?.message && <small className={problem ? "star-error" : undefined}>{outcome.message}</small>}
                 {problem && <small className="submit-all-links"><a href={observationPath(job.id)}>Open observation</a>

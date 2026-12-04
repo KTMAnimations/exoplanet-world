@@ -636,6 +636,9 @@ export class BrowserWorkspace {
         // A new run gets a new attempt and clears registered. Retry its initial
         // registration as well as later heartbeats, including after an outage.
         if (!job.synced && (job.registered || job.checksumSha256)) void this.syncStatus(job);
+        // A finished result that never reached the account (a long outage, a full disk) is offered again
+        // for as long as this tab is open, not only for the first half hour.
+        if (job.state === "succeeded" && !job.synced && !job.accountResults && !this.finishing.has(job.id) && !this.active) void this.saveFinished(job);
         // A solve can finish after its review tab unmounts. Keep activity current
         // so the execution choice unlocks without returning to the star tab.
         for (const [key, value] of this.cache) {
@@ -1660,7 +1663,9 @@ export class BrowserWorkspace {
     this.syncing.add(job.id);
     try {
       await this.register(job);
-      await readApiResponse(await this.server(`jobs/${job.id}/status`, this.statusBody(job)), "Could not sync browser progress");
+      const reply = await readApiResponse<{ accepted?: boolean; sequence?: number }>(await this.server(`jobs/${job.id}/status`, this.statusBody(job)), "Could not sync browser progress");
+      // The account has seen later reports than this browser remembers sending. Continue from its count.
+      if (reply?.accepted === false && Number.isSafeInteger(reply.sequence) && reply.sequence! >= job.sequence) job.sequence = reply.sequence!;
       if (job.attempt === attempt && this.jobs.get(job.id) === job && job.state !== "succeeded" && job.syncError) {
         this.changed(job, { syncError: "" }); await this.save(job);
       }
@@ -1711,7 +1716,13 @@ export class BrowserWorkspace {
   }
 
   /** Store a finished fit in this browser and the account, retrying while storage or the account is busy. */
+  private finishing = new Set<string>();
   private async saveFinished(job: BrowserJob) {
+    if (this.finishing.has(job.id)) return;
+    this.finishing.add(job.id);
+    try { await this.saveFinishedRounds(job); } finally { this.finishing.delete(job.id); }
+  }
+  private async saveFinishedRounds(job: BrowserJob) {
     const attempt = job.attempt;
     const current = () => !this.disposed && job.attempt === attempt && this.jobs.get(job.id) === job && job.state === "succeeded";
     for (let round = 0; current(); round++) {

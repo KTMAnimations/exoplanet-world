@@ -179,7 +179,9 @@ async function status(request: Request, device: Device, id: string) {
       || !["ready", "queued", "running", "failed", "cancelled", "succeeded"].includes(String(body.state))) fail("Invalid local progress.");
   const job = await ownedJob(device, id);
   if (job.execution!.attempt !== attempt) fail("This attempt was superseded.", 409);
-  if (["cancelled", "deleting", "uploading"].includes(job.state) || job.execution!.phase === "complete" || job.execution!.sequence >= Number(sequence)) return NextResponse.json({ accepted: false }, { headers: noStore });
+  // A browser whose saved count fell behind (a reload after a failed save) is told the account's count,
+  // so its next report is accepted instead of every report being ignored until it catches up.
+  if (["cancelled", "deleting", "uploading"].includes(job.state) || job.execution!.phase === "complete" || job.execution!.sequence >= Number(sequence)) return NextResponse.json({ accepted: false, sequence: job.execution!.sequence }, { headers: noStore });
   const syncing = body.state === "succeeded";
   const syncError = syncing ? job.execution!.syncError || text(body.syncError, 2000) : "";
   const execution = { ...job.execution, sequence, phase: syncing ? "syncing" : "computing", lastSeenAt: new Date().toISOString(),
