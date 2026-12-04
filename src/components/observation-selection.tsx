@@ -191,8 +191,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   useEffect(() => {
     if (disabled || !review || !lookupName || manualParameters || lookupName.length > 80 || /[\u0000-\u001f\u007f/\\]/.test(lookupName)) return;
     const controller = new AbortController();
-    const timer = setTimeout(() => {
-      setPlanetLookup({ query: lookupName, state: "loading" });
+    // A lookup that fails (the site restarting, NASA slow) is asked again, so the planet is still chosen
+    // without the person doing anything. The waits grow; a manual choice ends them.
+    let retry: ReturnType<typeof setTimeout> | undefined, attempt = 0;
+    const lookup = () => {
       void (async () => {
         try {
           const response = await fetch(`/api/planet-identity?${new URLSearchParams({ name: lookupName })}`, {
@@ -231,11 +233,15 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           }
           setPlanetLookup({ query: lookupName, state: "resolved", planet: recommendation.name, choices, recommendation });
         } catch {
-          if (!controller.signal.aborted) setPlanetLookup({ query: lookupName, state: "unavailable" });
+          if (controller.signal.aborted) return;
+          setPlanetLookup({ query: lookupName, state: "unavailable" });
+          const wait = [5, 15, 30, 60, 120][attempt++];
+          if (wait && choiceRef.current?.source !== "manual" && choiceRef.current?.source !== "confirmed") retry = setTimeout(lookup, wait * 1000);
         }
       })();
-    }, 250);
-    return () => { controller.abort(); clearTimeout(timer); };
+    };
+    const timer = setTimeout(() => { setPlanetLookup({ query: lookupName, state: "loading" }); lookup(); }, 250);
+    return () => { controller.abort(); clearTimeout(timer); clearTimeout(retry); };
     // An automatic prefill must not restart this lookup with its own guess.
     // Manual edits are fenced by choiceRef before either result is applied.
     // eslint-disable-next-line react-hooks/exhaustive-deps
