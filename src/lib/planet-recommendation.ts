@@ -8,6 +8,8 @@ export type TransitEvent = { name: string; midpoint: number; uncertainty: number
 export type PlanetRecommendation = {
   name: string; confidence: "high" | "medium" | "low"; reason: string;
   alternatives: string[];
+  /** Published times for every planet of the system put no transit in these frames: nothing is suggested. */
+  noTransit?: boolean;
 };
 export const targetMetadataKeys = new Set(["OBJECT", "OBJNAME", "TARGET", "TARGNAME", "GROUPID", "OBSID", "REQNAME"]);
 const targetKeys = new Set(["OBJECT", "OBJNAME", "TARGET", "TARGNAME"]);
@@ -140,7 +142,16 @@ export function recommendPlanet(planets: PlanetIdentity[], metadata: TargetMetad
     if (best.timing.ttv && !best.timing.forecast) reason += " TTV timing is uncertain.";
   }
   if (tied) confidence = "low";
-  return { name: best.planet.name, confidence, reason, alternatives: ranked.slice(1).map(entry => entry.planet.name) };
+  const alternatives = ranked.slice(1).map(entry => entry.planet.name);
+  // A published time exists for every planet and none reaches these frames, and nothing in the file names a
+  // planet. Naming the nearest one would read as a suggestion to reduce a transit that is not there.
+  if (planets.length > 1 && !best.identity.score && ranked.every(other => other.timing.nontransiting
+      || other.timing.forecast && other.timing.durationKnown && !other.timing.overlaps)) {
+    const nearest = finite(best.timing.distance) ? ` The nearest is ${best.planet.name}${about(best.timing.midpoint)}, about ${(best.timing.distance * 24).toFixed(1)} h outside them.` : "";
+    return { name: best.planet.name, confidence: "low", alternatives, noTransit: true,
+      reason: `No published transit of a ${best.planet.name.replace(/ [b-z]$/, "")} planet falls in these frames.${nearest}` };
+  }
+  return { name: best.planet.name, confidence, reason, alternatives };
 }
 
 export function mayPrefillPlanet(choice: PlanetChoice | undefined, current: string, expected: string) {

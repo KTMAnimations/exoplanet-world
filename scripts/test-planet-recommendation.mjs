@@ -59,7 +59,7 @@ test('an individual TTV event can differ from a linear forecast, without extrapo
  const actual=exports.publishedTransitEvents(identities('TRAPPIST-1','bcdefgh').map(p=>p.name),times);
  const records=identities('TRAPPIST-1','bcdefgh').map(p=>row(p.name,jd+1,1));
  const result=suggest(identities('TRAPPIST-1','bcdefgh'),metadata('TRAPPIST-1_monitoring'),records,times,actual);
- assert.equal(result.name,'TRAPPIST-1 d');assert.equal(result.confidence,'low');assert.match(result.reason,/No predicted transit overlaps/);
+ assert.equal(result.noTransit,true);assert.equal(result.confidence,'low');assert.match(result.reason,/^No published transit of a TRAPPIST-1 planet falls in these frames\. The nearest is TRAPPIST-1 d, about \d\d:\d\d UT, about \d+\.\d h outside them\.$/);
  // 2017-10-03 at the Liverpool Telescope: the forecast puts d and f in the same frames.
  const night=Array.from({length:384},(_,i)=>new Date(Date.UTC(2017,9,3,20,35+i)).toISOString());
  const two=identities('TRAPPIST-1','bcdefgh').flatMap(p=>data.planets[p.name].map(([m,u])=>({name:p.name,midpoint:m+data.offset,uncertainty:u,source:data.source})));
@@ -87,7 +87,21 @@ test('both reported observations use their actual headers, frame times and catal
   const result=suggest(planets,o.metadata,fixture.rows,o.times,events);
   assert.equal(result.name,i===0?'TRAPPIST-1 e':'TRAPPIST-1 d');
   assert.equal(result.confidence,i===0?'medium':'low');
-  assert.match(result.reason,i===0?/GROUPID=06-26_T1e/:/No predicted transit overlaps/);
+  assert.match(result.reason,i===0?/GROUPID=06-26_T1e/:/No published transit of a TRAPPIST-1 planet falls in these frames/);
+  assert.equal(Boolean(result.noTransit),i!==0,'A file that names its planet still gets that planet');
   console.log(o.id,result);
  }
+});
+
+test('nothing is suggested only when every planet has a published time and none reaches the frames',()=>{
+ const planets=identities('System');
+ const away=planets.map(p=>({name:p.name,midpoint:jd+1,uncertainty:.001,source:'published'}));
+ const none=suggest(planets,[],planets.map(p=>row(p.name,jd+2,1)),times,away);
+ assert.equal(none.noTransit,true);
+ // One planet has no published time: it cannot be ruled out, so the nearest is still named, at low confidence.
+ const partial=suggest(planets,[],planets.map(p=>row(p.name,jd+2,1)),times,away.slice(1));
+ assert.equal(Boolean(partial.noTransit),false);assert.equal(partial.confidence,'low');
+ // A single-planet system always names its planet; the timing warning covers the rest.
+ const single=suggest(planets.slice(0,1),[],planets.slice(0,1).map(p=>row(p.name,jd+2,1)),times,away.slice(0,1));
+ assert.equal(Boolean(single.noTransit),false);
 });

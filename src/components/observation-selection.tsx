@@ -229,7 +229,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           const savedMatch = !choiceRef.current && savedName && catalogHost(savedName) ? planets.find(planet =>
             [planet.name, ...(planet.aliases ?? [])].some(alias => planetCatalogKey(alias) === planetCatalogKey(savedName))) : undefined;
           const proposed = savedMatch?.name ?? recommendation.name;
-          if (mayPrefillPlanet(choiceRef.current, planetName, planetName)) {
+          if (!recommendation.noTransit && mayPrefillPlanet(choiceRef.current, planetName, planetName)) {
             setSettings(current => {
               if (!current || current.planet_name.trim() !== planetName) return current;
               return { ...current, planet_name: proposed,
@@ -974,7 +974,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <span>{retained.length.toLocaleString()} {retained.length === 1 ? "frame" : "frames"} selected</span>
       </p>
       {suggestedPlanet && <div className="review-help" role="status">
-        <p><strong>{suggestedPlanet.name} · {suggestedPlanet.confidence} confidence.</strong> {suggestedPlanet.reason}
+        <p>{!suggestedPlanet.noTransit && <strong>{suggestedPlanet.name} · {suggestedPlanet.confidence} confidence.</strong>} {suggestedPlanet.reason}
           {planetChoice && planetChoice.source !== "suggested" && planetName !== suggestedPlanet.name && <> Your selection is kept.</>}</p>
       </div>}
       {siblingNote && <p className="review-help" role="status">{siblingNote}</p>}
