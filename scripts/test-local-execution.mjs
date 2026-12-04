@@ -209,8 +209,15 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
           }), ["jobs", browserJob, "solve"]);
           return response;
         }
-        assert.equal((await solveCall("POST")).status, 409, "Queued observations cannot use server assistance");
-        await db.query("UPDATE jobs SET state='ready' WHERE id=$1", [browserJob]);
+        // The account's state can trail the browser's review, so it does not gate a solve. A run being
+        // deleted, or one AAVSO holds or is being sent, is refused.
+        await db.query("UPDATE jobs SET state='deleting' WHERE id=$1", [browserJob]);
+        assert.equal((await solveCall("POST")).status, 409, "A run being deleted cannot be solved");
+        for (const state of ["submitted", "submitting", "uncertain"]) {
+          await db.query("UPDATE jobs SET state='succeeded', submission=$2::jsonb WHERE id=$1", [browserJob, JSON.stringify({ state, message: "", attemptedAt: "2026-12-04T00:00:00Z" })]);
+          assert.equal((await solveCall("POST")).status, 409, state);
+        }
+        await db.query("UPDATE jobs SET state='ready', submission=NULL WHERE id=$1", [browserJob]);
         assert.equal((await solveCall("POST", {}, { Origin: "https://attacker.test" })).status, 403);
         assert.equal((await solveCall("POST", { attempt: randomUUID() })).status, 409);
         assert.equal((await solveCall("POST", {}, { "Content-Type": "application/zip" })).status, 415);
