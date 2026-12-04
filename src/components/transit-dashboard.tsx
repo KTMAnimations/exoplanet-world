@@ -68,7 +68,7 @@ import { AavsoConnection } from "@/components/aavso-connection";
 import { AccountSubmittedObservations } from "@/components/account-submitted-observations";
 import { aavsoSearchUrl as aavsoSubmissionsUrl } from "@/lib/aavso-observations";
 import { SubmittedObservationHistory } from "@/components/submitted-observation-history";
-import { SubmitAll } from "@/components/submit-all";
+import { SubmitAll, type SubmissionPipeline } from "@/components/submit-all";
 import { PublicArchiveBrowser } from "@/components/public-archive-browser";
 import { DeleteObservationOptions } from "@/components/delete-observation-options";
 import { ReportRefit } from "@/components/report-refit";
@@ -1132,7 +1132,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     ? { ...displayedJob, submission: { ...displayedJob.submission, message: "AAVSO accepted the upload. Confirming the receipt…" } }
     : displayedJob;
   const pages: Record<View, React.ReactNode> = {
-    observations: <ObservationsIndex loading={loading} user={user} jobs={visibleJobs} accountJobIds={jobs.map(job => job.id)} browserJobIds={browser.jobs.filter(job => !job.serverMode).map(job => job.id)} onNew={beginNew} onSignIn={openSignIn}
+    observations: <ObservationsIndex loading={loading} user={user} jobs={visibleJobs} accountJobIds={jobs.map(job => job.id)}
+      submission={{ submit: openSubmission, busy: submissionBusy || submissionPreparation === "connecting", progress: submissionProgress, error: submissionError, connectOpen }} browserJobIds={browser.jobs.filter(job => !job.serverMode).map(job => job.id)} onNew={beginNew} onSignIn={openSignIn}
       onJobUpdated={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); if (job.submission?.state === "submitted") void loadGallery(); }} onReconnect={() => setConnectOpen(true)} />,
     workbench: routeJobId && (loading || (user && !activeJob))
       ? <div className="product-page page-enter"><header className="page-head"><h1>Observation</h1></header><section className="records-empty records-empty--message" aria-live="polite">
@@ -1240,7 +1241,7 @@ function NavItem({ children, active, href, onNavigate, onIntent }: { children: R
   return <Link className={active ? "nav-item nav-item--active" : "nav-item"} href={href} onFocus={onIntent} onPointerEnter={onIntent} aria-current={active ? "page" : undefined} onNavigate={onNavigate}>{children}</Link>;
 }
 
-function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds = [], onNew, onSignIn, onJobUpdated, onReconnect }: { loading: boolean; user: User | null; jobs: JobRecord[]; accountJobIds?: string[]; browserJobIds?: string[]; onNew: () => void; onSignIn: () => void;
+function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds = [], onNew, onSignIn, onJobUpdated, submission = { submit: async () => {}, busy: false, progress: null, error: "", connectOpen: false } }: { submission?: SubmissionPipeline; loading: boolean; user: User | null; jobs: JobRecord[]; accountJobIds?: string[]; browserJobIds?: string[]; onNew: () => void; onSignIn: () => void;
   onJobUpdated: (job: JobRecord) => void; onReconnect: () => void }) {
   const [section, setSection] = useState<"archive" | "activity">("activity");
   const [expiryNow, setExpiryNow] = useState(() => Date.now());
@@ -1251,7 +1252,7 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
   const visible = jobs.filter((job) => job.submission?.state !== "submitted")
     .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id));
   return <div className="product-page page-enter">
-    <header className="page-head"><h1>Observations</h1><div className="page-head-actions">{user?.observerCode && section === "activity" && <SubmitAll jobs={accountJobIds ? jobs.filter(job => accountJobIds.includes(job.id)) : jobs} observerCode={user.observerCode} onUpdated={onJobUpdated} onReconnect={onReconnect} />}{user?.observerCode && <AavsoSubmissionsLink observerCode={user.observerCode} />}</div></header>
+    <header className="page-head"><h1>Observations</h1><div className="page-head-actions">{user?.observerCode && section === "activity" && <SubmitAll jobs={accountJobIds ? jobs.filter(job => accountJobIds.includes(job.id)) : jobs} observerCode={user.observerCode} onUpdated={onJobUpdated} pipeline={submission} />}{user?.observerCode && <AavsoSubmissionsLink observerCode={user.observerCode} />}</div></header>
     {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button></div>}
     {loading ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading observations</strong></section>
       : !user ? <section className="records-empty records-empty--message"><strong>Sign in with AAVSO to see your observations</strong><button className="secondary-button" onClick={onSignIn}>Sign in</button></section>

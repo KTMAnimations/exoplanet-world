@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, LoaderCircle, X } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
 import { fitSnr } from "@/lib/fit-snr";
@@ -24,8 +24,20 @@ function detail(job: JobRecord) {
 
 const pause = (milliseconds: number) => new Promise(resolve => setTimeout(resolve, milliseconds));
 
-export function SubmitAll({ jobs, observerCode, onUpdated, onReconnect }: {
-  jobs: readonly JobRecord[]; observerCode: string; onUpdated: (job: JobRecord) => void; onReconnect: () => void;
+/** The page's single-submission pipeline: the same connection check, upload, progress and outcome handling
+ * as pressing Submit on one observation. Submit all only chains it. */
+export type SubmissionPipeline = {
+  submit: (job: JobRecord) => Promise<void>;
+  /** A submission or its connection check is under way. */
+  busy: boolean;
+  progress: SubmissionServiceProgress | null;
+  error: string;
+  /** The sign-in window is open: the saved login could not reconnect by itself. */
+  connectOpen: boolean;
+};
+
+export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
+  jobs: readonly JobRecord[]; observerCode: string; onUpdated: (job: JobRecord) => void; pipeline: SubmissionPipeline;
 }) {
   const candidates = submittable(jobs);
   const [open, setOpen] = useState(false);
@@ -34,97 +46,66 @@ export function SubmitAll({ jobs, observerCode, onUpdated, onReconnect }: {
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
   const [running, setRunning] = useState(false);
   const [notice, setNotice] = useState("");
-  // The step AAVSO's upload is on for the run being sent, as the single-run window shows it.
-  const [progress, setProgress] = useState<{ id: string; attemptId?: string; detail: SubmissionServiceProgress } | null>(null);
+  const [sending, setSending] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [stopped, setStopped] = useState(false);
   const stopping = useRef(false);
+  // The queue outlives many renders. It reads the page's current jobs and pipeline, never a stale copy.
+  const live = useRef({ jobs, pipeline });
+  useEffect(() => { live.current = { jobs, pipeline }; });
+  useEffect(() => () => { stopping.current = true; }, []);
   if (!candidates.length && !open && !running) return null;
 
   const begin = () => {
     setQueue(candidates); setChosen(new Set(candidates.filter(submitByDefault).map(job => job.id)));
     setOutcomes({}); setNotice(""); setOpen(true);
   };
-  const read = async (id: string) => {
-    const response = await fetch(`/api/jobs/${id}`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
-    return response.ok ? (await response.json() as { job: JobRecord }).job : null;
-  };
-  // A submission the request did not see finish keeps running on the server; wait for its recorded outcome.
-  const settle = async (id: string) => {
-    for (let checks = 0; checks < 72; checks++) {
-      const job = await read(id).catch(() => null);
-      if (job) { onUpdated(job); if (job.submission?.state !== "submitting") return job; }
-      await pause(5000);
+  const idle = async (limit: number) => {
+    for (let waited = 0, quiet = 0; waited < limit; waited += 500) {
+      quiet = live.current.pipeline.busy ? 0 : quiet + 1;
+      if (quiet >= 2) return true;
+      await pause(500);
     }
-    return null;
+    return false;
   };
   const submitOne = async (job: JobRecord): Promise<Outcome & { reconnect?: boolean }> => {
-    let updated: JobRecord | null = null, error: string | undefined, reconnect = false;
-    let watching = true, steps: string[] = [];
-    const watch = async () => {
-      while (watching) {
-        await pause(1500);
-        if (!watching) break;
-        try {
-          const response = await fetch(`/api/jobs/${job.id}/submit`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
-          const payload = response.ok ? await response.json() as { job?: JobRecord; progress?: SubmissionServiceProgress } : null;
-          if (payload?.progress?.completed?.length) steps = payload.progress.completed;
-          if (watching && payload?.progress) setProgress({ id: job.id, attemptId: payload.job?.submission?.attemptId, detail: payload.progress });
-        } catch { /* The next check reads it again. */ }
-      }
-    };
-    void watch();
-    try {
-      const outcome = await send();
-      return outcome.state === "submitted" || !steps.length ? outcome : { ...outcome, steps };
-    } finally { watching = false; setProgress(null); }
-    async function send(): Promise<Outcome & { reconnect?: boolean }> {
-    try {
-      const response = await fetch(`/api/jobs/${job.id}/submit`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(200_000),
-        body: JSON.stringify({ consent: true, check: false, reportSha256: job.artifacts.find(artifact => artifact.kind === "report")?.sha256 }),
-      });
-      const payload = await response.json().catch(() => ({})) as { job?: JobRecord; error?: string; reconnect?: boolean };
-      error = payload.error; reconnect = payload.reconnect === true;
-      if (payload.job) { updated = payload.job; onUpdated(payload.job); }
-      if (!payload.job && !response.ok) return { state: "failed", message: error ?? "AAVSO did not accept the request.", reconnect };
-    } catch { /* The request timed out or the connection dropped; the server records the outcome. */ }
-    if (!updated || updated.submission?.state === "submitting") updated = await settle(job.id);
-    const state = updated?.submission?.state;
-    if (state === "submitted") return { state: "submitted", message: updated?.submission?.message };
-    if (state === "uncertain" || !updated || state === "submitting") return { state: "uncertain", message: updated?.submission?.message ?? "Outcome unconfirmed. Check AAVSO before retrying." };
-    return { state: "failed", message: updated.submission?.message ?? error ?? "Not submitted.", reconnect };
+    const before = live.current.jobs.find(item => item.id === job.id)?.submission?.attemptedAt ?? "";
+    let steps: string[] = [];
+    if (!await idle(120_000)) return { state: "failed", message: "Another submission is still running. Not sent." };
+    await live.current.pipeline.submit(live.current.jobs.find(item => item.id === job.id) ?? job);
+    // The pipeline records the outcome on the observation. Wait for it as the single window does.
+    for (let waited = 0, quiet = 0; waited < 420_000; waited += 500) {
+      await pause(500);
+      const { jobs: now, pipeline: current } = live.current;
+      if (current.progress?.completed?.length) steps = current.progress.completed;
+      const submission = now.find(item => item.id === job.id)?.submission;
+      const fresh = Boolean(submission && (submission.attemptedAt ?? "") !== before);
+      if (fresh && submission!.state === "submitted") return { state: "submitted", message: submission!.message };
+      quiet = current.busy || submission?.state === "submitting" ? 0 : quiet + 1;
+      if (quiet < 2) continue;
+      const detail = steps.length ? { steps } : {};
+      if (fresh && submission!.state === "uncertain") return { state: "uncertain", message: submission!.message, ...detail };
+      if (fresh && submission!.state === "failed") return { state: "failed", message: submission!.message, reconnect: current.connectOpen, ...detail };
+      return { state: "failed", message: current.connectOpen ? "AAVSO needs you to sign in." : current.error || "Not submitted.", reconnect: current.connectOpen, ...detail };
     }
+    return { state: "uncertain", message: "Outcome unconfirmed. Check AAVSO before retrying.", ...(steps.length ? { steps } : {}) };
   };
+  const progress = sending ? pipeline.progress : null;
+  const attemptId = sending ? jobs.find(job => job.id === sending)?.submission?.attemptId : undefined;
   // Cancel stops the queue. The run being sent is cancelled too while AAVSO has not received it; after that it finishes.
-  const cancellable = Boolean(progress?.detail.cancellable && progress.attemptId && progress.detail.attempt_id === progress.attemptId);
+  const cancellable = Boolean(progress?.cancellable && attemptId && progress.attempt_id === attemptId);
   const cancel = async () => {
     stopping.current = true; setStopped(true);
-    if (!progress || !cancellable) { setNotice("The upload in progress can no longer be cancelled. The rest will not be sent."); return; }
+    if (!sending || !cancellable) { setNotice("The upload in progress can no longer be cancelled. The rest will not be sent."); return; }
     setCancelling(true); setNotice("");
     try {
-      const response = await fetch(`/api/jobs/${progress.id}/submit`, { method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ attemptId: progress.attemptId }), signal: AbortSignal.timeout(20_000) });
+      const response = await fetch(`/api/jobs/${sending}/submit`, { method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ attemptId }), signal: AbortSignal.timeout(20_000) });
       const payload = await response.json().catch(() => ({})) as { job?: JobRecord; error?: string };
       if (payload.job) onUpdated(payload.job);
       setNotice(response.ok ? "Cancelled. The rest were not sent." : payload.error ?? "Cancellation could not be confirmed. The rest will not be sent.");
     } catch { setNotice("Cancellation could not be confirmed. The rest will not be sent."); }
     finally { setCancelling(false); }
-  };
-  // The saved AAVSO login reconnects by itself, as it does before a single submission. Only a login
-  // that needs the person (a password change, a verification step) stops the queue.
-  const connect = async (jobId: string): Promise<boolean> => {
-    for (let attempt = 0; attempt < 70 && !stopping.current; attempt++) {
-      try {
-        const response = await fetch("/api/aavso/connection", { cache: "no-store", signal: AbortSignal.timeout(15_000) });
-        const connection = await response.json().catch(() => ({})) as { connected?: boolean; state?: string; percent?: number; message?: string };
-        if (response.ok && connection.connected) return true;
-        if (!response.ok || connection.state !== "connecting") return false;
-        setProgress({ id: jobId, detail: { percent: connection.percent ?? 5, message: connection.message ?? "Reconnecting your saved AAVSO login…", active: true } });
-      } catch { /* A dropped check is asked again. */ }
-      await pause(3000);
-    }
-    return false;
   };
   const run = async () => {
     const selected = queue.filter(job => chosen.has(job.id));
@@ -134,17 +115,16 @@ export function SubmitAll({ jobs, observerCode, onUpdated, onReconnect }: {
     for (const job of selected) {
       if (stopping.current) break;
       setOutcomes(current => ({ ...current, [job.id]: { state: "submitting" } }));
-      let outcome = await submitOne(job);
-      // Nothing was sent when AAVSO asks for a sign-in. Reconnect the saved login and send this one again, once.
-      if (outcome.reconnect && outcome.state === "failed" && await connect(job.id)) { setProgress(null); outcome = await submitOne(job); }
-      setProgress(null);
+      setSending(job.id);
+      const outcome = await submitOne(job);
+      setSending(null);
       setOutcomes(current => ({ ...current, [job.id]: outcome }));
-      if (outcome.reconnect) { setNotice("AAVSO needs you to sign in again. The remaining observations were not sent."); onReconnect(); break; }
+      if (outcome.reconnect) { setNotice("AAVSO needs you to sign in again. The remaining observations were not sent."); break; }
       // An unconfirmed upload must be checked before anything else is sent under the same account.
       if (outcome.state === "uncertain") { setNotice("Stopped: one outcome is unconfirmed. Check it on AAVSO before sending the rest."); break; }
-      await pause(2000);
+      await pause(1000);
     }
-    setRunning(false);
+    setSending(null); setRunning(false);
   };
   // Closing only hides the window; the queue keeps sending and the button reopens it.
   const close = () => setOpen(false);
@@ -162,7 +142,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, onReconnect }: {
         <ul className="submit-all-list">{queue.map(job => {
           const outcome = outcomes[job.id];
           const problem = outcome?.state === "failed" || outcome?.state === "uncertain";
-          const step = outcome?.state === "submitting" && progress?.id === job.id ? progress.detail : null;
+          const step = outcome?.state === "submitting" && sending === job.id ? progress : null;
           return <li key={job.id}>
             <label><input type="checkbox" checked={chosen.has(job.id)} disabled={running || started}
               onChange={() => setChosen(current => { const next = new Set(current); if (!next.delete(job.id)) next.add(job.id); return next; })} />
