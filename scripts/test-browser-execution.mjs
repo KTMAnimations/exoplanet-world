@@ -1505,6 +1505,25 @@ test('science downloads retry temporary failures but reject missing assets and s
   await assert.rejects(stalled.download('/asset', 5), /timed out waiting for data/); assert.equal(calls, 2);
 });
 
+test('a burst of progress lines updates the run at once but refreshes the page once, then once more', async () => {
+  const scheduled = new Map(); let next = 0;
+  const timers = { setTimeout: (callback, delay) => { scheduled.set(++next, { callback, delay }); return next; },
+    clearTimeout: id => scheduled.delete(id) };
+  const h = browserAdapter({ timers, holdMount: true });
+  void h.workspace.mount(h.job, false).catch(() => {});
+  h.workspace.active = h.job.id;
+  let refreshes = 0; h.workspace.onChange = () => { refreshes++; };
+  for (let line = 1; line <= 40; line++) h.workers[0].onmessage({ data: { event: "progress", message: `Measuring frame ${line}`, progress: 30, log: `line ${line}` } });
+  assert.equal(h.job.message, 'Measuring frame 40', 'Every line reaches the saved state');
+  assert.match(h.job.logTail, /line 1\n[^]*line 40\n$/);
+  assert.equal(refreshes, 1, 'Forty lines in one instant refresh the page once');
+  const pending = [...scheduled.values()].filter(timer => timer.delay <= 250);
+  assert.equal(pending.length, 1, 'One trailing refresh shows the last line');
+  pending[0].callback();
+  assert.equal(refreshes, 2);
+  h.workspace.dispose();
+});
+
 test('a stalled startup is terminated, while a ready worker has no startup deadline during fitting', async () => {
   const scheduled = new Map(); let next = 0;
   const timers = { setTimeout: (callback, delay) => { scheduled.set(++next, { callback, delay }); return next; },

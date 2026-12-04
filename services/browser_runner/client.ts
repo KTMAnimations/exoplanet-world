@@ -89,13 +89,23 @@ function restoredBrowserJob(job: BrowserJob): BrowserJob {
   return { ...job, quality: serializeQuality(job.quality) };
 }
 
+const PROGRESS_NOTICE_MS = 250;
+const STORAGE_OPEN_ATTEMPTS = 4;
+const STORAGE_SILENT = "Browser storage did not respond. Reload and retry.";
+
 // One connection per tab, reused by every read and save. Opening a connection
 // for each operation left Chrome's browser process with thousands of them
 // during a long reduction, and it crashed.
 let sharedDatabase: Promise<IDBDatabase> | null = null;
 function database(onBlocked?: () => void): Promise<IDBDatabase> {
   if (sharedDatabase) return sharedDatabase;
-  const opening = openDatabase(onBlocked);
+  // A busy computer can take longer than one wait to open the store. Ask again before reporting it.
+  const opening = (async () => {
+    for (let attempt = 1; ; attempt++) {
+      try { return await openDatabase(onBlocked); }
+      catch (error) { if (attempt >= STORAGE_OPEN_ATTEMPTS || !(error instanceof Error) || error.message !== STORAGE_SILENT) throw error; }
+    }
+  })();
   const forget = () => { if (sharedDatabase === opening) sharedDatabase = null; };
   sharedDatabase = opening;
   opening.then(db => {
@@ -120,7 +130,7 @@ async function openDatabase(onBlocked?: () => void): Promise<IDBDatabase> {
     const timeout = setTimeout(() => {
       expired = true;
       reject(new Error(blocked ? "Browser storage is blocked. Close other Exoplanet World tabs and retry."
-        : "Browser storage did not respond. Reload and retry."));
+        : STORAGE_SILENT));
     }, 15_000);
     request.onupgradeneeded = () => {
       if (expired) { request.transaction?.abort(); return; }
@@ -755,6 +765,17 @@ export class BrowserWorkspace {
     return this.checkpointing;
   }
 
+  // EXOTIC prints many lines a second while it measures and fits. Each one updates the saved state at
+  // once, but the page, the other tabs and the progress window are told at most four times a second.
+  private progressNotice: ReturnType<typeof setTimeout> | null = null;
+  private progressNotified = 0;
+  private progressChanged() {
+    if (this.progressNotice) return;
+    const wait = PROGRESS_NOTICE_MS - (Date.now() - this.progressNotified);
+    if (wait <= 0) { this.progressNotified = Date.now(); this.onChange(); return; }
+    this.progressNotice = setTimeout(() => { this.progressNotice = null; this.progressNotified = Date.now(); this.onChange(); }, wait);
+  }
+
   private changed(job: BrowserJob, changes: Partial<BrowserJob>) {
     if (changes.message) this.message = changes.message;
     Object.assign(job, changes, { updatedAt: new Date().toISOString() }); this.onChange();
@@ -766,6 +787,7 @@ export class BrowserWorkspace {
     this.preparation?.runner.cancel(); this.preparation = null;
     if (this.startupTimer) clearTimeout(this.startupTimer);
     this.startupTimer = null;
+    if (this.progressNotice) { clearTimeout(this.progressNotice); this.progressNotice = null; }
     this.worker?.terminate(); this.worker = null; this.mounted = null; this.inspected = null;
     for (const promise of this.pending.values()) promise.reject(error);
     this.pending.clear();
@@ -848,10 +870,10 @@ export class BrowserWorkspace {
             }
           }
           if (current && data.quickLook) this.quickLooks.set(current.id, data.quickLook);
-          if (current) this.changed(current, { ...(data.message ? { message: data.message } : {}),
+          if (current) Object.assign(current, { ...(data.message ? { message: data.message } : {}),
             ...(data.progress !== undefined ? { progress: data.progress } : {}),
-            ...(data.log ? { logTail: ((current.logTail || "") + data.log + "\n").slice(-16000) } : {}) });
-          this.onChange(); return;
+            ...(data.log ? { logTail: ((current.logTail || "") + data.log + "\n").slice(-16000) } : {}), updatedAt: new Date().toISOString() });
+          this.progressChanged(); return;
         }
         const pending = data.id === undefined ? null : this.pending.get(data.id);
         if (!pending) return;
@@ -1745,6 +1767,10 @@ export class BrowserWorkspace {
         // Publishing the finished fit must not depend on displaying every
         // preview. A missing diagnostic image can be retried independently.
         await this.saveFinished(job);
+        // The interpreter's memory only grows while it works, to gigabytes on a long night. Once the
+        // result is on the account nothing needs it; anything later mounts the observation again.
+        if (operation === this.operation && job.synced && !this.active && !this.pending.size && !this.mounting
+            && !this.backgroundAnalysis && this.mounted === job.id) this.stopWorker();
       } catch (error) { if (operation === this.operation) {
         // Saving/displaying a finished fit can fail independently of the fit.
         // Retain its result in memory and offer result-sync retry, not a rerun.
