@@ -111,6 +111,21 @@ export function SubmitAll({ jobs, observerCode, onUpdated, onReconnect }: {
     } catch { setNotice("Cancellation could not be confirmed. The rest will not be sent."); }
     finally { setCancelling(false); }
   };
+  // The saved AAVSO login reconnects by itself, as it does before a single submission. Only a login
+  // that needs the person (a password change, a verification step) stops the queue.
+  const connect = async (jobId: string): Promise<boolean> => {
+    for (let attempt = 0; attempt < 70 && !stopping.current; attempt++) {
+      try {
+        const response = await fetch("/api/aavso/connection", { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+        const connection = await response.json().catch(() => ({})) as { connected?: boolean; state?: string; percent?: number; message?: string };
+        if (response.ok && connection.connected) return true;
+        if (!response.ok || connection.state !== "connecting") return false;
+        setProgress({ id: jobId, detail: { percent: connection.percent ?? 5, message: connection.message ?? "Reconnecting your saved AAVSO login…", active: true } });
+      } catch { /* A dropped check is asked again. */ }
+      await pause(3000);
+    }
+    return false;
+  };
   const run = async () => {
     const selected = queue.filter(job => chosen.has(job.id));
     if (!selected.length) return;
@@ -119,7 +134,10 @@ export function SubmitAll({ jobs, observerCode, onUpdated, onReconnect }: {
     for (const job of selected) {
       if (stopping.current) break;
       setOutcomes(current => ({ ...current, [job.id]: { state: "submitting" } }));
-      const outcome = await submitOne(job);
+      let outcome = await submitOne(job);
+      // Nothing was sent when AAVSO asks for a sign-in. Reconnect the saved login and send this one again, once.
+      if (outcome.reconnect && outcome.state === "failed" && await connect(job.id)) { setProgress(null); outcome = await submitOne(job); }
+      setProgress(null);
       setOutcomes(current => ({ ...current, [job.id]: outcome }));
       if (outcome.reconnect) { setNotice("AAVSO needs you to sign in again. The remaining observations were not sent."); onReconnect(); break; }
       // An unconfirmed upload must be checked before anything else is sent under the same account.
