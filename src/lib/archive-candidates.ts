@@ -30,6 +30,8 @@ const VERDICT: Record<ArchiveTransitCoverage["kind"], string> = {
   egress: "transit end only", ingress: "transit start only", none: "no predicted transit",
   "duration-unknown": "no predicted midpoint in window, duration unknown",
 };
+/** Below "no predicted transit" (4), above a night already submitted (7). */
+export const TOO_SHORT_RANK = 5;
 const span = (days: number) => days * 24 >= 1 ? `${(days * 24).toFixed(1)} h` : `${Math.round(days * 1440)} min`;
 
 /** One planet's verdict for a listed window. The verdict is EXOTIC's own rule
@@ -42,6 +44,12 @@ function timing(row: Planet, run: Window, start: number, end: number): ArchiveTi
   if (!period || !epoch) return unknown;
   const coverage = archiveTransitCoverage(run.start, run.end, { period, tranmid: epoch, duration: hours });
   if (!coverage) return unknown;
+  // A sequence much shorter than the transit cannot show the dip against the star's normal brightness,
+  // wherever it falls. Archives hold many of these (acquisition and test sequences); they rank below
+  // every night that could give a light curve.
+  if (hours && end - start < hours / 48) {
+    return { rank: TOO_SHORT_RANK, label: `${name} · only ${span(end - start)} of data; the transit lasts ${hours.toFixed(1)} h` };
+  }
   const previous = epoch + Math.floor((start - CLOCK_ALLOWANCE_DAYS - epoch) / period) * period, upcoming = previous + period;
   const inside = upcoming <= end + CLOCK_ALLOWANCE_DAYS;
   const mid = inside || upcoming - end < start - previous ? upcoming : previous;

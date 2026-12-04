@@ -231,3 +231,21 @@ test("LT uses the LCO session sort order for coverage, date, and host name", () 
   const names = [{...short,host:"WASP-10"}, {...base,host:"WASP-2"}];
   assert.equal(names.sort((a,b) => compareLiverpoolRuns(a,b,"name"))[0].host, "WASP-2");
 });
+
+test("a sequence far shorter than the transit ranks below every night that could give a light curve", () => {
+  const at = (start, end, frames = 80) => archiveTiming({ target: "HAT-P-12 b", start, end, frames });
+  // Two real Liverpool RISE sequences: minutes of data against a transit of about 2.3 hours.
+  const inside = at("2012-06-01T21:11:15Z", "2012-06-01T21:13:48Z", 39), away = at("2013-05-08T02:40:03Z", "2013-05-08T02:45:22Z");
+  for (const short of [inside, away]) {
+    assert.equal(short.rank, 5);
+    assert.match(short.label, /^HAT-P-12 b · only \d+ min of data; the transit lasts 2\.\d h$/);
+  }
+  // A night-long window keeps its ordinary verdict, whether or not a transit falls in it.
+  const night = at("2012-06-01T20:00:00Z", "2012-06-02T02:00:00Z", 3000);
+  assert.ok(night.rank < 5, String(night.rank));
+  assert.doesNotMatch(night.label, /only .* of data/);
+  // Just over half the transit is still judged by where the transit falls.
+  assert.doesNotMatch(at("2012-06-01T20:00:00Z", "2012-06-01T21:15:00Z", 900).label, /only .* of data/);
+  // Too few frames stays the stronger reason.
+  assert.equal(at("2012-06-01T21:11:15Z", "2012-06-01T21:11:30Z", 3).rank, 8);
+});
