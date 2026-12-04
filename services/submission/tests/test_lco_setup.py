@@ -184,7 +184,11 @@ class LcoSetupTests(unittest.TestCase):
             setup_from_metadata(m)
 
     def test_unknown_cameras_and_inconsistent_geometry_fail_before_creating_equipment(self):
-        for change in ({"INSTRUME": "ep99"}, {"SITEID": "elp"}, {"TELID": "1m0a"}, {"PIXSCALE": 5.21},
+        # A replacement camera at a MuSCAT site is described by instrument and channel, naming no detector model.
+        replaced = metadata()
+        replaced["lco"].update(INSTRUME="ep99")
+        self.assertRegex(setup_from_metadata(replaced)["camera"], r"^MuSCAT[34] \w+-channel camera \(ep99\)$")
+        for change in ({"INSTRUME": "xx99"}, {"SITEID": "elp"}, {"TELID": "1m0a"}, {"PIXSCALE": 5.21},
                        {"CCDSUM": "1 2"}, {"CCDSUM": "bad"}, {"GAIN": "nan"}, {"RDNOISE": None}, {"FILTER": "g_narrow"}):
             m = metadata()
             m["lco"].update(change)

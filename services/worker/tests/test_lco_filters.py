@@ -97,6 +97,29 @@ class LcoFilterAuditTests(unittest.TestCase):
         self.assertIsNone(filter_profile({"ORIGIN": "LCOGT", "SITEID": "coj", "TELID": "2m0a", "INSTRUME": "ep09", "FILTER": "g_narrow"}))
         self.assertIsNone(filter_profile({"ORIGIN": "LCOGT", "SITEID": "coj", "TELID": "1m0a", "INSTRUME": "ep10", "FILTER": "z_narrow"}))
         self.assertIsNone(filter_profile({"ORIGIN": "LCOGT", "SITEID": "coj", "TELID": "2m0a", "INSTRUME": "fa12", "FILTER": "z_narrow"}))
+        self.assertIsNone(filter_profile({"ORIGIN": "LCOGT", "SITEID": "elp", "TELID": "2m0a", "INSTRUME": "ep10", "FILTER": "z_narrow"}))
+
+    def test_a_replacement_muscat_camera_gets_an_equipment_profile_that_names_no_detector_model(self):
+        from app.lco_equipment import setup_from_metadata
+        header = {"ORIGIN": "LCOGT", "SITEID": "coj", "TELID": "2m0a", "INSTRUME": "ep10", "FILTER": "z_narrow", "CCDSUM": "1 1",
+                  "PIXSCALE": 0.267, "GAIN": 1.0, "RDNOISE": 18.0, "CONFMODE": "MUSCAT_FAST"}
+        metadata = {"instrument": "lco", "lco": header, "latitude": -31.27, "longitude": 149.07, "elevation": 1130, "width": 2048, "height": 2048, "filter": "z_narrow"}
+        setup = setup_from_metadata(metadata)
+        self.assertEqual(setup["camera"], "MuSCAT4 zs-channel camera (ep10)")
+        self.assertLessEqual(len(setup["camera"]), 45)
+        self.assertEqual((setup["aperture"], setup["width"], setup["height"], setup["pixel_width"]), ("2000", "2048", "2048", "13.5"))
+        self.assertIn("publishes no detector model for ep10", setup["extra_comments"])
+        # The listed z camera keeps its documented model and gets no such note.
+        listed = setup_from_metadata({**metadata, "lco": {**header, "INSTRUME": "ep09"}})
+        self.assertEqual(listed["camera"], "Princeton Instruments Sophia 2048BR")
+        self.assertNotIn("publishes no detector model", listed["extra_comments"])
+        self.assertEqual(listed["focal_length"], setup["focal_length"])
+        # The inference rests on the unchanged image scale: a different scale is refused.
+        with self.assertRaises(ValueError):
+            setup_from_metadata({**metadata, "lco": {**header, "PIXSCALE": 0.4}})
+        # No MuSCAT filter, no channel, no profile.
+        with self.assertRaises(ValueError):
+            setup_from_metadata({**metadata, "filter": "V", "lco": {**header, "FILTER": "V"}})
 
     def test_unknown_and_ambiguous_elements_never_inherit_a_similar_standard(self):
         for code in ("v", "b", "u", "zp", "clear", "gp*R", "unknown", *NARROW):

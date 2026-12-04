@@ -25,18 +25,33 @@ def is_qhy_camera(header):
             and re.fullmatch(r"0m4[a-c]", telescope) is not None)
 
 
+def muscat_channel(header):
+    """A MuSCAT camera's colour channel and whether this table lists the camera.
+
+    LCO replaces MuSCAT cameras and gives the replacement a new epNN ID. Each MuSCAT filter sits in one
+    channel, so on a camera the table has not caught up with, the filter names the channel.
+    """
+    site, camera, telescope = (str(header.get(key, "")).strip().lower() for key in ("SITEID", "INSTRUME", "TELID"))
+    # Only the 2 m telescopes that carry a MuSCAT: an epNN ID anywhere else is not one of its cameras.
+    if telescope != "2m0a" or site not in INSTRUMENTS["muscat_cameras"]:
+        return None, False
+    listed = INSTRUMENTS["muscat_cameras"][site].get(camera)
+    if listed:
+        return listed, True
+    if not re.fullmatch(INSTRUMENTS["muscat_camera_pattern"], camera):
+        return None, False
+    plain = str(header.get("FILTER", "")).strip().removesuffix("*diffuser")
+    return ((INSTRUMENTS["muscat_narrowband"].get(plain) or {}).get("channel")
+            or {"gp": "g", "rp": "r", "ip": "i", "zs": "zs"}.get(plain)), False
+
+
 def filter_profile(header):
     if str(header.get("ORIGIN", "")).strip().upper() != "LCOGT":
         return None
     code = str(header.get("FILTER", "")).strip()
     site, camera, telescope = (str(header.get(key, "")).strip().lower() for key in ("SITEID", "INSTRUME", "TELID"))
-    channel = INSTRUMENTS["muscat_cameras"].get(site, {}).get(camera) if telescope == "2m0a" else None
-    if channel is None and telescope == "2m0a" and re.fullmatch(INSTRUMENTS["muscat_camera_pattern"], camera):
-        # LCO replaces MuSCAT cameras and gives the replacement a new epNN ID. Each MuSCAT filter sits in
-        # one channel, so the filter names the passband on a camera this table has not caught up with.
-        # A listed camera stays strict: there, a filter from another channel is a contradiction.
-        plain = code.removesuffix("*diffuser")
-        channel = (INSTRUMENTS["muscat_narrowband"].get(plain) or {}).get("channel") or {"gp": "g", "rp": "r", "ip": "i", "zs": "zs"}.get(plain)
+    # A listed camera stays strict: there, a filter from another channel is a contradiction.
+    channel, _ = muscat_channel(header)
     # The pre-March-2021 OGG z-short camera is documented in the MuSCAT3
     # release notes. This identifies its passband, not an equipment profile.
     legacy_z = site == "ogg" and telescope == "2m0a" and camera == "ep01"

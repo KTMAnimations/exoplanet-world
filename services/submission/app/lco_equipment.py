@@ -12,7 +12,7 @@ import json
 import hashlib
 from pathlib import Path
 
-from .lco_filters import is_qhy_camera
+from .lco_filters import is_qhy_camera, muscat_channel
 
 MUSCAT_SOURCE = "https://lco.global/observatory/instruments/muscat/"
 SINISTRO_SOURCE = "https://lco.global/observatory/instruments/sinistro/"
@@ -48,11 +48,15 @@ def setup_from_metadata(metadata):
                                 ("longitude", "site longitude", -180, 180),
                                 ("elevation", "site elevation", -500, 10000)):
         number(metadata.get(key), name, low, high)
-    channel = MUSCAT.get(site, {}).get(camera)
+    channel, listed = muscat_channel(header)
     qhy = is_qhy_camera(header)
     if channel and telescope == "2m0a":
         family, aperture, width, height, pitch = "MuSCAT3" if site == "ogg" else "MuSCAT4", 2000, 2048, 2048, 13.5
-        detector = "Sophia 2048BR" if channel == "zs" else "Pixis 2048B" if channel == "r" else "Pixis 2048_eX"
+        # LCO documents the detector of each original camera. A replacement camera (a new epNN ID) has no
+        # published model, so it is described by its instrument and channel. Its pixel size is not assumed
+        # from a model: the instrument's optics are fixed, so the same image scale means the same pixel size,
+        # and the scale check below refuses a camera whose scale differs.
+        detector = ("Sophia 2048BR" if channel == "zs" else "Pixis 2048B" if channel == "r" else "Pixis 2048_eX") if listed else None
         source = MUSCAT_SOURCE
         # The imager's reducer changes the effective focal length. Derive it
         # from documented physical pixel pitch and the original nominal scale,
@@ -93,6 +97,8 @@ def setup_from_metadata(metadata):
     mode = str(header.get("CONFMODE", "")).strip()
     if not filter_name or not re.fullmatch(r"[\w '+.-]{1,80}", filter_name) or (mode and not re.fullmatch(r"[\w -]{1,40}", mode)):
         raise ValueError("The LCO filter or readout mode could not be verified.")
+    replacement_note = (f"LCO publishes no detector model for {camera}: it took over this {family} channel, and its pixel size "
+                        "follows from the instrument's fixed optics and the unchanged image scale; ") if channel and not qhy else ""
     identity = f"LCO {site.upper()} {telescope} {camera} {filter_name} {bx}x{by}" + (f" {mode}" if mode else "")
     equipment = equipment_label(identity)
     return {
@@ -102,7 +108,7 @@ def setup_from_metadata(metadata):
         "aperture": str(aperture), "focal_length": str(focal),
         # AAVSO enforces a 45-character camera model limit on the server.
         # The instrument ID already appears in the equipment name and FITS notes.
-        "camera": f"QHY600 CMOS ({detector})" if qhy else f"Princeton Instruments {detector}" if channel else f"Sinistro {detector} ({camera})",
+        "camera": f"QHY600 CMOS ({detector})" if qhy else (f"Princeton Instruments {detector}" if detector else f"{family} {channel}-channel camera ({camera})") if channel else f"Sinistro {detector} ({camera})",
         "gain": str(number(header.get("GAIN"), "processed-image gain", .001, 1000)),
         "readout_noise": str(number(header.get("RDNOISE"), "read noise", 0, 1000)),
         "dark_current": "", "linearity": "", "width": str(width), "height": str(height),
@@ -112,6 +118,7 @@ def setup_from_metadata(metadata):
                           f"FITS SITEID/TELID/INSTRUME: {site}/{telescope}/{camera}; {bx}x{by} binning; "
                           f"image {actual_width:g} x {actual_height:g}; readout {mode or 'not recorded'}; "
                           f"effective focal length derived from {pitch:g} micron pixels and FITS PIXSCALE {scale:g} arcsec/pixel; "
+                          + (replacement_note if not qhy and channel and not detector else "") +
                           f"gain/read noise describe the BANZAI image, not raw detector counts. Specifications: {source}",
         # Used only when the description above exceeds Exosite's equipment comment limit.
         "full_name": identity,
