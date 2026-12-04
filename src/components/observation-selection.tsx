@@ -21,7 +21,13 @@ import { catalogHost, plateSolveActive, type PlateSolution, type ReferenceActivi
 import { FramePreviewCache, framePreviewKey } from "@/lib/frame-preview-cache";
 import { FramePreviewDiskStorage } from "@/lib/frame-preview-storage";
 import { backgroundTimeout } from "@/lib/background-timer";
-import { KeepRunningAction } from "@/components/keep-running";
+import { KeepRunningAction, useKeepRunning, type KeepRunningActivity } from "@/components/keep-running";
+
+/** Keeps a step that runs ahead of the reviewer in the progress window, so a tab left in the background keeps working. */
+function BackgroundStep({ activity }: { activity: KeepRunningActivity | null }) {
+  useKeepRunning(activity);
+  return null;
+}
 import { pixelsForFrame, type FitsDisplaySettings } from "@/lib/fits-display";
 import { FitsFrameViewer } from "@/components/fits-frame-viewer";
 import { FramePlayback } from "@/components/frame-playback";
@@ -926,7 +932,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const playback = step === "frames" ? <FramePlayback frames={review.frames} frameIndices={navigationIndices} index={index} ready={Boolean(rawPreview)} disabled={disabled}
     preloadable={effectiveFrameView === "calibrated" ? framePreparation?.frames ?? {} : undefined} pauseKey={playbackPauseKey} loadFrame={loadPlaybackFrame} onAdvance={advancePlayback} onFrame={moveToFrame} onPlayingChange={setPlaybackActive} onPreloadSettled={setPlaybackPreloaded} /> : null;
 
+  // Plate solving and the comparison-star check start during frame review and show no banner there.
+  const aheadActivity = !activity && step === "frames" && (execution === "browser" || localHelper) ? referenceActivity ?? diagnosticActivity : null;
   return <section className="observation-review">
+    <BackgroundStep activity={aheadActivity ? { title: job.target || job.sourceName, message: aheadActivity.message, percent: null, runtime: localHelper ? "helper" : "browser" } : null} />
     {activity && createPortal(<div className="star-preparation" role="status" aria-live="polite">
       <LoaderCircle className="spin" aria-hidden="true" /><span>{activity.message}{progressSummary && <> {progressSummary}</>}</span>
       <ActivityElapsed key={`${job.id}:${activity.startedAt ?? activityLabel}`} startedAt={activity.startedAt} label="Elapsed" className="star-preparation__elapsed" />

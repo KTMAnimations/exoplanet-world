@@ -20,6 +20,7 @@ let opening: Promise<void> | null = null;
 let leaving = false;
 // An idle window closes itself after this delay; that is not the user opting out.
 const IDLE_CLOSE_MS = 3000;
+const HIDDEN_IDLE_CLOSE_MS = 90_000;
 let idleClose: ReturnType<typeof setTimeout> | null = null;
 let autoClosed: Window | null = null;
 const attempted = new Set<symbol>();
@@ -218,7 +219,9 @@ function closeWhenIdle(idle: boolean) {
     if (!hosting() || currentActivities().current.size) return;
     autoClosed = progressWindow;
     progressWindow!.close();
-  }, IDLE_CLOSE_MS);
+  // A tab in the background gets its timers slowed, so the gap between two automatic steps can outlast
+  // the short grace. Closing then would let the browser slow the tab further and stall the next step.
+  }, typeof document !== "undefined" && document.hidden ? HIDDEN_IDLE_CLOSE_MS : IDLE_CLOSE_MS);
 }
 
 // Resizing needs user activation in this tab or the window, so a task from
