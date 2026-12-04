@@ -321,6 +321,8 @@ warm_archive_frame(Path(_warm_root), _runtime_digest, _warm_path, _warm_sha, Pat
   }
   if (command === "mount") {
     mountedZip = false;
+    // The interpreter is ready; what follows can take a while on a large night, so each part is named.
+    send({ event: "progress", message: "Opening this observation's saved files" });
     if (message.resultsOnly) {
       // AAVSO confirmed this result and its original frames were released.
       // Outputs, review choices and settings remain on the disk-backed filesystem.
@@ -354,9 +356,11 @@ warm_archive_frame(Path(_warm_root), _runtime_digest, _warm_path, _warm_sha, Pat
     if (message.snapshot && (!diskStore || !python.FS.analyzePath(diskMarker).exists)) {
       // Snapshots originate only from this app; never load arbitrary user ZIPs
       // as interpreter source or as a persisted session.
+      send({ event: "progress", message: "Restoring the saved review" });
       python.unpackArchive(new Uint8Array(await message.snapshot.arrayBuffer()), "zip", { extractDir: root });
     }
     if (message.directory) {
+      send({ event: "progress", message: `Checking ${message.directory.files.length.toLocaleString()} original frames` });
       python.globals.set('_directory_root', root);
       python.globals.set('_directory_provider', message.directory.kind === 'liverpool-directory' ? 'liverpool' : 'lco');
       const checksum = python.runPython("from app.browser_lco_inputs import directory_source\ndirectory_source(__import__('pathlib').Path(_directory_root), check_files=False, provider=_directory_provider)['source_sha256']");

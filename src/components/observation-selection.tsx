@@ -911,8 +911,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       : solvedReferenceReady || referenceActivity?.blocking === false ? null : referenceActivity : null);
   const frameActivity: ReferenceActivity | null = step === "frames" && preparingFrames && framePreparation
     ? { message: framePreparation.message ?? "Preparing calibrated frames…", completed: framePreparation.completed, total: framePreparation.total, blocking: false } : null;
-  const activity = preparation ?? (step === "stars" ? referenceActivity ?? diagnosticActivity : frameActivity);
-  const activityLabel = preparation ? "Star-selection preparation" : frameActivity ? "Frame preparation" : "Comparison-star check";
+  // On the frame step the bar follows whatever is running ahead: frame checks, then plate solving,
+  // then the comparison-star check, so the reviewer sees each one start as the last finishes.
+  const activity = preparation ?? (step === "stars" ? referenceActivity ?? diagnosticActivity : frameActivity ?? referenceActivity ?? diagnosticActivity);
+  const activityLabel = preparation ? "Star-selection preparation" : frameActivity ? "Frame preparation"
+    : step === "frames" && referenceActivity ? "Reference-frame preparation" : "Comparison-star check";
   const startBlockedReason = disabled ? "Starting EXOTIC…" : (frameReviewError || preparation?.message)
     ?? (planetCheckPending ? "Checking the observed planet…" : exclusionError ? "Retry saving frame exclusions before starting EXOTIC."
       : !framesReviewed ? "Return to Exclude frames and continue to star selection to confirm the frame selection."

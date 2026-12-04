@@ -90,7 +90,7 @@ function restoredBrowserJob(job: BrowserJob): BrowserJob {
 }
 
 const PROGRESS_NOTICE_MS = 250;
-const REDUCTION_PREPARATION_IDLE_MS = 6000;
+const REDUCTION_PREPARATION_IDLE_MS = 15_000;
 const STORAGE_OPEN_ATTEMPTS = 4;
 const STORAGE_SILENT = "Browser storage did not respond. Reload and retry.";
 
@@ -918,6 +918,7 @@ export class BrowserWorkspace {
         } else {
           if (this.sources.has(job.id)) this.files.set(job.id, await readLocalSource(this.sources.get(job.id)!));
           const directory = this.directories.get(job.id);
+          if (directory) { this.message = `Reading ${directory.files.length.toLocaleString()} saved frames`; this.onChange(); }
           const directoryFiles = directory ? await Promise.all(directory.files.map(readLocalSource)) : undefined;
           signal?.throwIfAborted();
           const mounted = await this.rpc<true | { inspected: true }>("mount", job, { file: this.files.get(job.id), storageKey: job.storageKey,
@@ -938,7 +939,6 @@ export class BrowserWorkspace {
       }
     })().finally(() => { if (this.mounting?.promise === promise) { this.mounting = null; this.onChange(); } });
     this.mounting = { id: job.id, promise }; this.onChange();
-    void promise.then(() => this.prepareReductionWhenIdle(job), () => {});
     return promise;
   }
 
@@ -2279,6 +2279,9 @@ export class BrowserWorkspace {
       const result = await this.rpc(command, job, { ...parameters, ...body,
         ...(command === "frame" ? { index: Number(parts[1]) } : {}),
         ...(command === "solve" ? { calibrated: body.calibrated ?? parameters.calibrated === "true" } : {}) });
+      // The review is open and has just been served. Load EXOTIC's tools once it has been quiet for a while;
+      // never during opening, where they would hold up the first screen.
+      this.prepareReductionWhenIdle(job);
       if (method === "PATCH") { this.cache.clear(); await this.checkpoint(job); }
       else if (command !== "frame") this.cache.set(key, result);
       else if (!job.preparedOnly && parameters.resolution === "preview") {

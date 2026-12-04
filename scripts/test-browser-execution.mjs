@@ -1548,15 +1548,17 @@ test('a stalled startup is terminated, while a ready worker has no startup deadl
   ready.workspace.dispose();
 });
 
-test('an open, idle review loads what EXOTIC needs before Start, once, and never ahead of other work', async () => {
+test('an open, idle review loads what EXOTIC needs before Start, once, never during opening or ahead of other work', async () => {
   const scheduled = new Map(); let next = 0;
   const timers = { setTimeout: (callback, delay) => { scheduled.set(++next, { callback, delay }); return next; }, clearTimeout: id => scheduled.delete(id) };
-  const idle = () => [...scheduled.entries()].filter(([, timer]) => timer.delay === 6000);
+  const idle = () => [...scheduled.entries()].filter(([, timer]) => timer.delay === 15_000);
   const h = browserAdapter({ timers });
   const sent = () => h.commands.filter(message => message.command === 'prepare-reduce').length;
-  await h.workspace.mount(h.job);
-  await Promise.resolve();
-  assert.equal(idle().length, 1, 'Opening the review schedules the load for when it is quiet');
+  await h.workspace.mount(h.job); await Promise.resolve();
+  assert.equal(idle().length, 0, 'Opening an observation schedules nothing');
+  // The review asks for something: once that is served, the load is scheduled for when it is quiet.
+  await h.workspace.fetch(`/api/jobs/${h.job.id}/review`);
+  assert.equal(idle().length, 1);
   // Something else is using the interpreter: wait and ask again.
   h.workspace.active = h.job.id;
   let [id, timer] = idle()[0]; scheduled.delete(id); timer.callback();
@@ -1564,8 +1566,8 @@ test('an open, idle review loads what EXOTIC needs before Start, once, and never
   h.workspace.active = null;
   [id, timer] = idle()[0]; scheduled.delete(id); timer.callback();
   assert.equal(sent(), 1);
-  // Mounting again does not ask a second time for the same interpreter.
-  await h.workspace.mount(h.job); await Promise.resolve();
+  // Later requests do not ask a second time for the same interpreter.
+  await h.workspace.fetch(`/api/jobs/${h.job.id}/review`);
   for (const [key, pending] of idle()) { scheduled.delete(key); pending.callback(); }
   assert.equal(sent(), 1);
   h.workspace.dispose();
@@ -1880,7 +1882,9 @@ test('the browser worker mounts released results from disk storage without origi
   const jobId = '00000000-0000-4000-8000-000000000001', root = `/observations/${jobId}`;
   scope.testDisk({ checkpoint: () => checkpoints.push(true) }, root);
   await scope.testExecute({ id: 1, command: 'mount', jobId, storageKey: 'b'.repeat(64), resultsOnly: true });
-  assert.equal(JSON.stringify(posted), JSON.stringify([{ id: 1, result: true }])); assert.equal(mounts.length, 0); assert.equal(checkpoints.length, 1);
+  assert.equal(JSON.stringify(posted.filter(message => !message.event)), JSON.stringify([{ id: 1, result: true }]));
+  assert.ok(posted.some(message => message.event === 'progress' && /saved files/.test(message.message)), 'Opening names what it is doing');
+  assert.equal(mounts.length, 0); assert.equal(checkpoints.length, 1);
   scope.testDisk(null, null);
   await assert.rejects(scope.testExecute({ id: 2, command: 'mount', jobId, resultsOnly: true }), /Saved browser results need local disk storage/);
 });
@@ -2314,7 +2318,8 @@ test('browser mounting verifies Liverpool metadata with its own provider and pre
       directory: { version: 1, kind: `${provider}-directory`, source_sha256: checksum, manifest_json: 'manifest', provenance_json: 'provenance',
         files: [{ index: 0, path: `science/${name}`, bytes: blob.size }] }, directoryFiles: [blob] };
     await scope.testExecute(message);
-    assert.equal(posted[0].result, true);
+    assert.equal(posted.find(message => !message.event).result, true);
+    assert.ok(posted.some(message => message.event === 'progress' && /original frames/.test(message.message)));
     assert.equal(mounts[0][1].blobs[0].name, name);
     assert.equal(mounts[0][1].blobs[0].data, blob);
     await assert.rejects(scope.testExecute({ ...message, expectedSha256: 'd'.repeat(64) }), /does not match this observation/);
