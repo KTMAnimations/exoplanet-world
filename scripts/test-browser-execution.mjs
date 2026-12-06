@@ -1915,17 +1915,17 @@ test('Local diagnostics reuse the saved suggestion measurements without launchin
 });
 
 function storageWaits() {
-  const exports={},scheduled=new Map();let serial=0;
+  const exports={},scheduled=new Map();let serial=0,clock=()=>0;
   const open={};
   const source=ts.transpileModule(readFileSync(new URL('../services/browser_runner/client.ts',import.meta.url),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
   }).outputText;
   vm.runInNewContext(source+'\nexports.testStorage={database,deleteStored,stored};',{
-    exports,require:()=>({}),indexedDB:{open:()=>open},
+    exports,require:()=>({}),indexedDB:{open:()=>open},Date:{now:()=>clock()},
     setTimeout:(callback,delay)=>{scheduled.set(++serial,{callback,delay});return serial;},clearTimeout:id=>scheduled.delete(id),
   });
   const fire=delay=>{const [id,timer]=[...scheduled].find(([,timer])=>timer.delay===delay);scheduled.delete(id);timer.callback();};
-  return{...exports.testStorage,open,scheduled,fire};
+  return{...exports.testStorage,open,scheduled,fire,setNow:value=>{clock=value;}};
 }
 
 test('blocked browser storage fails clearly and closes a connection that opens after the deadline',async()=>{
@@ -1939,20 +1939,22 @@ test('blocked browser storage fails clearly and closes a connection that opens a
   assert.equal(h.scheduled.size,0);
 });
 
-test('stalled browser deletion aborts its transaction and releases the database for a retry',async()=>{
-  const h=storageWaits();let closed=0,aborted=0;const queued=[];
+test('stalled browser deletion aborts its transaction and repeats on a fresh connection',async()=>{
+  const h=storageWaits();let closed=0,aborted=0,committed=0;const queued=[];
   const transaction={objectStoreNames:['observations','observation-state'],objectStore:name=>({delete:id=>queued.push({name,id})}),
-    abort:()=>{aborted++;transaction.onabort();}};
+    commit:()=>committed++,abort:()=>{aborted++;transaction.onabort();}};
   h.open.result={close:()=>closed++,transaction:()=>transaction};
-  const pending=h.deleteStored('only-this-job');h.open.onsuccess();await new Promise(resolve=>setImmediate(resolve));
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const pending=h.deleteStored('only-this-job');h.open.onsuccess();await tick();
   assert.equal(queued.length,2);assert.ok(queued.every(item=>item.id==='only-this-job'));
-  h.fire(30000);await assert.rejects(pending,/storage is busy.*Close other Exoplanet World tabs/);
-  assert.equal(aborted,1);assert.equal(closed,1);assert.equal(h.scheduled.size,0);
-  const retried=h.deleteStored('only-this-job');h.open.onsuccess();await new Promise(resolve=>setImmediate(resolve));
-  transaction.oncomplete();await retried;assert.equal(closed,1,'A working connection stays open for reuse');assert.equal(h.scheduled.size,0);
+  assert.equal(committed,1,'The transaction finishes without waiting for this tab');
+  h.fire(30000);await tick();
+  assert.equal(aborted,1);assert.equal(closed,1);
+  h.open.onsuccess();await tick();assert.equal(queued.length,4);
+  transaction.oncomplete();await pending;assert.equal(closed,1,'A working connection stays open for reuse');assert.equal(h.scheduled.size,0);
 });
 
-test('a read held up by another tab is asked again; a stalled save is reported at once',async()=>{
+test('a read or save held up by another tab is asked again, and reported only after every try stalls',async()=>{
   const h=storageWaits();let opened=0;
   const make=()=>{const transaction={objectStore:()=>({get:()=>({result:{id:'a'}}),put:()=>({result:undefined})}),abort:()=>transaction.onabort()};return transaction;};
   let current;h.open.result={close(){},transaction:()=>{opened++;return current=make();}};
@@ -1961,7 +1963,23 @@ test('a read held up by another tab is asked again; a stalled save is reported a
   h.fire(30000);await tick();h.open.onsuccess();await tick();
   assert.equal(opened,2);current.oncomplete();assert.deepEqual(await read,{id:'a'});
   const save=h.stored('readwrite',store=>store.put({id:'a'}));h.open.onsuccess();await tick();
-  h.fire(30000);await assert.rejects(save,/storage is busy/);assert.equal(opened,3);
+  h.fire(30000);await tick();h.open.onsuccess();await tick();
+  assert.equal(opened,4);current.oncomplete();await save;
+  const stuck=h.stored('readwrite',store=>store.put({id:'a'}));const outcome=assert.rejects(stuck,/storage is busy/);
+  for(let attempt=0;attempt<3;attempt++){h.open.onsuccess();await tick();h.fire(30000);await tick();}
+  await outcome;assert.equal(opened,7);
+});
+
+test('a storage timer that fires late waits again, because this tab was paused',async()=>{
+  const h=storageWaits();const realNow=Date.now;let now=1000;
+  h.setNow(()=>now);
+  const transaction={objectStore:()=>({get:()=>({result:{id:'a'}})}),abort:()=>transaction.onabort()};
+  h.open.result={close(){},transaction:()=>transaction};
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const read=h.stored('readonly',store=>store.get('a'));h.open.onsuccess();await tick();
+  now+=90000;h.fire(30000);await tick();
+  assert.equal([...h.scheduled.values()].filter(timer=>timer.delay===30000).length,1,'The same transaction is still awaited');
+  transaction.oncomplete();assert.deepEqual(await read,{id:'a'});
 });
 
 test('deletion finishes local cleanup when its account copy is already gone',async()=>{

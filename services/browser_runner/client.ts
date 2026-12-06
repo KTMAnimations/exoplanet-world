@@ -91,7 +91,34 @@ function restoredBrowserJob(job: BrowserJob): BrowserJob {
 
 const PROGRESS_NOTICE_MS = 250;
 const REDUCTION_PREPARATION_IDLE_MS = 15_000;
-const STORAGE_OPEN_ATTEMPTS = 4;
+const STORAGE_OPEN_ATTEMPTS = 6;
+const STORAGE_WRITE_ATTEMPTS = 3;
+const STORAGE_LATE_MS = 2_000;
+const STORAGE_LATE_WAITS = 3;
+
+/**
+ * A deadline for browser storage. A timer that fires late means this tab was paused: the computer slept,
+ * or the page was too busy to run. The answer from storage may be waiting behind that pause, so wait again
+ * instead of reporting a failure storage never had.
+ */
+function storageDeadline(ms: number, expire: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout>, waits = 0;
+  const arm = () => {
+    const started = Date.now();
+    timer = setTimeout(() => {
+      if (Date.now() - started > ms + STORAGE_LATE_MS && waits++ < STORAGE_LATE_WAITS) arm();
+      else expire();
+    }, ms);
+  };
+  arm();
+  return () => clearTimeout(timer);
+}
+
+/** Finish a transaction without waiting for this tab to answer each request, so a busy tab never holds storage other tabs need. */
+function commitNow(transaction: IDBTransaction) {
+  try { transaction.commit?.(); } catch { /* Already finished or aborted. */ }
+}
+
 const STORAGE_READ_ATTEMPTS = 4;
 const STORAGE_BUSY = "Browser storage is busy. Close other Exoplanet World tabs and retry.";
 const STORAGE_SILENT = "Browser storage did not respond. Reload and retry.";
@@ -130,11 +157,11 @@ async function openDatabase(onBlocked?: () => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("exoplanet-browser-workspace", 3);
     let expired = false, blocked = false;
-    const timeout = setTimeout(() => {
+    const cancel = storageDeadline(15_000, () => {
       expired = true;
       reject(new Error(blocked ? "Browser storage is blocked. Close other Exoplanet World tabs and retry."
         : STORAGE_SILENT));
-    }, 15_000);
+    });
     request.onupgradeneeded = () => {
       if (expired) { request.transaction?.abort(); return; }
       const store = request.result.objectStoreNames.contains("observations") ? request.transaction!.objectStore("observations") : request.result.createObjectStore("observations", { keyPath: "id" });
@@ -143,81 +170,85 @@ async function openDatabase(onBlocked?: () => void): Promise<IDBDatabase> {
     };
     request.onblocked = () => { blocked = true; onBlocked?.(); };
     request.onsuccess = () => {
-      clearTimeout(timeout);
+      cancel();
       if (expired) { request.result.close(); return; }
       resolve(request.result);
     };
-    request.onerror = () => { clearTimeout(timeout); reject(new Error("Browser storage unavailable. Allow site storage or choose Server.", { cause: request.error })); };
+    request.onerror = () => { cancel(); reject(new Error("Browser storage unavailable. Allow site storage or choose Server.", { cause: request.error })); };
   });
 }
 
 function transactionResult<T>(transaction: IDBTransaction, result: () => T, message: string): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => {
+    const cancel = storageDeadline(30_000, () => {
       reject(new Error(STORAGE_BUSY));
       try { transaction.abort(); } catch { /* The transaction may have just ended. */ }
-    }, 30_000);
-    transaction.oncomplete = () => { clearTimeout(timeout); resolve(result()); };
+    });
+    transaction.oncomplete = () => { cancel(); resolve(result()); };
     transaction.onerror = transaction.onabort = () => {
-      clearTimeout(timeout);
+      cancel();
       reject(new Error(transaction.error?.name === "QuotaExceededError" ? "Browser storage is full. Free some space." : message, { cause: transaction.error }));
     };
   });
 }
 
 async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>, name = "observations", onBlocked?: () => void): Promise<T> {
-  // Another tab's long save can hold a read past one wait. Reading again changes nothing, so ask again before reporting it.
+  // Another tab's long save can hold this past one wait. The stalled attempt is aborted, so asking again repeats nothing.
+  const attempts = mode === "readonly" ? STORAGE_READ_ATTEMPTS : STORAGE_WRITE_ATTEMPTS;
   for (let attempt = 1; ; attempt++) {
     const db = await database(onBlocked);
     try {
       const transaction = db.transaction(name, mode);
       const request = operation(observationStore(transaction.objectStore(name)));
+      commitNow(transaction);
       return await transactionResult(transaction, () => currentRecord(request.result),
         mode === "readonly" ? "Could not read browser data. Try again." : "Could not save browser data. Try again.");
     } catch (error) {
+      // A new record refused as already present on a second try was stored by the first.
+      if (attempt > 1 && error instanceof Error && (error.cause as { name?: string } | undefined)?.name === "ConstraintError") return undefined as T;
       discardDatabase(db);
-      if (mode !== "readonly" || attempt >= STORAGE_READ_ATTEMPTS || !(error instanceof Error) || error.message !== STORAGE_BUSY) throw error;
+      if (attempt >= attempts || !(error instanceof Error) || error.message !== STORAGE_BUSY) throw error;
     }
   }
 }
 
-async function deleteStored(id: string) {
-  const db = await database();
-  try {
-    const transaction = db.transaction(["observations", "observation-state"], "readwrite");
-    // The caller captures its physical record before awaiting cleanup. Never
-    // redirect a superseded tab's delayed deletion into the new generation.
-    for (const name of transaction.objectStoreNames) transaction.objectStore(name).delete(id);
-    await transactionResult(transaction, () => undefined, "Could not delete browser data. Try again.");
-  } catch (error) { discardDatabase(db); throw error; }
+/** Run one write across both stores with the same deadline, early commit and retry as every other save. */
+async function storedTogether(write: (transaction: IDBTransaction) => void, message: string) {
+  for (let attempt = 1; ; attempt++) {
+    const db = await database();
+    try {
+      const transaction = db.transaction(["observations", "observation-state"], "readwrite");
+      write(transaction);
+      commitNow(transaction);
+      return await transactionResult(transaction, () => undefined, message);
+    } catch (error) {
+      discardDatabase(db);
+      if (attempt >= STORAGE_WRITE_ATTEMPTS || !(error instanceof Error) || error.message !== STORAGE_BUSY) throw error;
+    }
+  }
 }
 
-async function replaceOriginal(record: Saved) {
-  const db = await database();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(["observations", "observation-state"], "readwrite");
-      observationStore(transaction.objectStore("observations")).put(record);
-      observationStore(transaction.objectStore("observation-state")).put({ id: record.id, userId: record.userId, job: record.job, snapshot: record.snapshot } satisfies SavedState);
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = transaction.onabort = () => reject(new Error("Could not save the original input reference. Your previous copy is preserved.", { cause: transaction.error }));
-    });
-  } catch (error) { discardDatabase(db); throw error; }
+function deleteStored(id: string) {
+  // The caller captures its physical record before awaiting cleanup. Never
+  // redirect a superseded tab's delayed deletion into the new generation.
+  return storedTogether(transaction => { for (const name of transaction.objectStoreNames) transaction.objectStore(name).delete(id); },
+    "Could not delete browser data. Try again.");
 }
 
-async function releaseOriginalRecord(record: Saved, state: SavedState | undefined, job: BrowserJob) {
-  const db = await database();
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(["observations", "observation-state"], "readwrite");
-      const snapshot = state?.snapshot ?? record.snapshot;
-      observationStore(transaction.objectStore("observations")).put({ id: record.id, userId: record.userId, job, ...(snapshot ? { snapshot } : {}) } satisfies Saved);
-      observationStore(transaction.objectStore("observation-state")).put({ id: record.id, userId: record.userId, job, snapshot } satisfies SavedState);
-      transaction.objectStore("observation-state").delete(`download:${record.userId}:${job.localGeneration ?? record.id}`);
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = transaction.onabort = () => reject(new Error("Could not update browser data. Try again.", { cause: transaction.error }));
-    });
-  } catch (error) { discardDatabase(db); throw error; }
+function replaceOriginal(record: Saved) {
+  return storedTogether(transaction => {
+    observationStore(transaction.objectStore("observations")).put(record);
+    observationStore(transaction.objectStore("observation-state")).put({ id: record.id, userId: record.userId, job: record.job, snapshot: record.snapshot } satisfies SavedState);
+  }, "Could not save the original input reference. Your previous copy is preserved.");
+}
+
+function releaseOriginalRecord(record: Saved, state: SavedState | undefined, job: BrowserJob) {
+  return storedTogether(transaction => {
+    const snapshot = state?.snapshot ?? record.snapshot;
+    observationStore(transaction.objectStore("observations")).put({ id: record.id, userId: record.userId, job, ...(snapshot ? { snapshot } : {}) } satisfies Saved);
+    observationStore(transaction.objectStore("observation-state")).put({ id: record.id, userId: record.userId, job, snapshot } satisfies SavedState);
+    transaction.objectStore("observation-state").delete(`download:${record.userId}:${job.localGeneration ?? record.id}`);
+  }, "Could not update browser data. Try again.");
 }
 
 async function releaseOriginals(userId: string, id: string): Promise<boolean> {
@@ -302,11 +333,11 @@ export async function removeUnreferencedStorage(): Promise<string[]> {
 }
 
 export async function savedBrowserJobs(userId: string): Promise<BrowserJob[]> {
+  // Two reads for the whole list, not one per observation.
   const records = await stored<Saved[]>("readonly", store => store.index("userId").getAll(userId));
-  return Promise.all(records.filter(record => record.userId === userId).map(async record => {
-    const state = await stored<SavedState | undefined>("readonly", store => store.get(record.id), "observation-state");
-    return restoredBrowserJob(state?.userId === userId ? state.job : record.job);
-  }));
+  const states = new Map((await stored<SavedState[]>("readonly", store => store.getAll(), "observation-state"))
+    .filter(state => state?.job && state.userId === userId).map(state => [state.id, state]));
+  return records.filter(record => record.userId === userId).map(record => restoredBrowserJob(states.get(record.id)?.job ?? record.job));
 }
 
 /** Save the selected File before navigating away from the website. No upload or science request. */

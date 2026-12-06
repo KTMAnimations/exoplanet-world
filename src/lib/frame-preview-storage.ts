@@ -19,11 +19,20 @@ function database() {
       db.onversionchange = () => { db.close(); connection = undefined; };
       // Review close removes its own cache. Clean abandoned/crashed tabs too.
       const transaction = db.transaction("frames", "readwrite");
-      const expired = transaction.objectStore("frames").index("expires").openCursor(IDBKeyRange.upperBound(Date.now()));
-      expired.onsuccess = () => { const cursor = expired.result; if (cursor) { cursor.delete(); cursor.continue(); } };
+      removeMatching(transaction, "expires", IDBKeyRange.upperBound(Date.now()));
       resolve(db);
     };
   });
+}
+
+/** Delete every match in one step. A cursor needs this tab to answer once per row, and holds the store until it has. */
+function removeMatching(transaction: IDBTransaction, index: string, range: IDBKeyRange) {
+  const store = transaction.objectStore("frames");
+  const keys = store.index(index).getAllKeys(range);
+  keys.onsuccess = () => {
+    for (const key of keys.result) store.delete(key);
+    try { transaction.commit?.(); } catch { /* Already finished. */ }
+  };
 }
 
 /** Session-scoped, lossless previews; originals and saved observations are separate. */
@@ -55,6 +64,7 @@ export class FramePreviewDiskStorage implements FramePreviewStorage {
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction("frames", "readwrite");
       transaction.objectStore("frames").put({id:`${session}:${key}`, session, data, compressed, expires:Date.now() + 24 * 60 * 60 * 1000} satisfies StoredPreview);
+      try { transaction.commit?.(); } catch { /* Already finished. */ }
       transaction.oncomplete = () => {
         if (session === this.session) this.savedKeys.add(key);
         resolve();
@@ -71,8 +81,7 @@ export class FramePreviewDiskStorage implements FramePreviewStorage {
     const db = await database();
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction("frames", "readwrite");
-      const request = transaction.objectStore("frames").index("session").openCursor(IDBKeyRange.only(session));
-      request.onsuccess = () => { const cursor = request.result; if (cursor) { cursor.delete(); cursor.continue(); } };
+      removeMatching(transaction, "session", IDBKeyRange.only(session));
       transaction.oncomplete = () => resolve();
       transaction.onerror = transaction.onabort = () => reject(transaction.error);
     });
