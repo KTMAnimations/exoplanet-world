@@ -137,6 +137,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .single-task__note { width: 100%; margin-top: 11px; color: var(--muted); font-size: 9px; text-align: center; }
 .single-task__note .text-button { padding: 0; font-size: inherit; text-decoration: underline; }
 .request-archive { width: 100%; min-height: 44px; margin-top: 10px; }
+.request-archive > svg:last-child:not(:first-child) { margin-left: auto; }
 .archive-back { display: inline-flex; margin: 14px 0 18px; }
 .task-skip { align-self: center; display: inline-flex; align-items: center; gap: 5px; text-decoration: none; }
 .task-skip svg { width: 11px; height: 11px; }

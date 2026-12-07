@@ -1309,7 +1309,7 @@ function RequestStep({ onCheckout, onHaveData, onBrowse }: { onCheckout: () => v
   const preloads = useContext(ListingPreloadsContext);
   const warm = useCallback(() => preloads?.warm("/api/microobservatory"), [preloads]);
   useEffect(() => whenIdle(warm), [warm]);
-  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><h2>Request a dataset</h2><a className="primary-button single-task__action" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></a><Link className="secondary-button request-archive" href={PUBLIC_ARCHIVE_PATH} onPointerEnter={warm} onFocus={warm} onClick={onBrowse}><FileArchive /> Browse public archive</Link><button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button><SubmittedObservationHistory /></section>;
+  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><h2>Request a dataset</h2><Link className="primary-button single-task__action" href={PUBLIC_ARCHIVE_PATH} onPointerEnter={warm} onFocus={warm} onClick={onBrowse}><FileArchive /> Browse public archive</Link><a className="secondary-button request-archive" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></a><button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button><SubmittedObservationHistory /></section>;
 }
 
 function UploadStep({ execution, progress, onUpload, onCheckout, onBrowse }: { execution: ReductionExecution; progress: number | null; onUpload: (file: File) => void; onCheckout: () => void; onBrowse: () => void }) {
