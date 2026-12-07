@@ -267,6 +267,7 @@ function browserAdapter({ storage, diagnosticsStatus = { state: "idle" }, timers
     '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async response => {
       const data = await response.json(); if (!response.ok) throw new ApiResponseError(response.status,data.error); return data;
     }, ApiResponseError, scienceRuntimeNeedsReload }, '@/lib/browser-reference-image': { browserReferenceImage }, '@/lib/observation-review-draft': { seedReviewSession() {} },
+    '@/lib/client-log': { reportClientProblem(problem) { (globalThis.clientProblems ??= []).push(problem); }, watchUncaughtProblems() {}, reloadForUpdateOnce() { globalThis.pageReloads = (globalThis.pageReloads ?? 0) + 1; return true; } },
     '@/lib/draft-storage': { setStoredItem: (key, value) => (storage ?? { setItem() {} }).setItem(key, value) },
     '@/lib/browser-archive-limit': { checkBrowserArchive: async () => 'fits', browserArchiveSize: async file => file.size },
     '@/lib/browser-disk-storage': { browserDiskAvailable: () => false },
@@ -477,6 +478,21 @@ test('an initialization failure is retried with a new worker instead of reusing 
   for (let i = 0; i < 30 && h.job.state !== 'ready'; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(h.workers.length, 2); assert.equal(h.workspace.mounted, h.job.id);
   h.workspace.dispose();
+});
+
+test('a worker file replaced by a site update asks for a reload and reports it; any other silent stop asks for a retry', async () => {
+  for (const [status, expected] of [[404, /Scientific files unavailable\. Reload this page\.$/], [200, /could not start\. Retry to restore/]]) {
+    globalThis.clientProblems = [];
+    const h = browserAdapter({ networkOverride: (url, init) => init?.method === 'HEAD' ? new Response(null, { status }) : null });
+    await h.workspace.mount(h.job, false); h.workspace.stopWorker();
+    const pending = h.workspace.rpc('image-scale', h.job); const outcome = assert.rejects(pending, expected);
+    const worker = h.workers.at(-1); worker.onmessage = () => {};
+    worker.onerror({ message: '' });
+    await outcome;
+    assert.equal(h.job.state, 'failed'); assert.match(h.job.error, expected);
+    assert.ok(globalThis.clientProblems.some(problem => problem.kind === 'worker-stopped' && problem.context.answered === false));
+    h.workspace.dispose();
+  }
 });
 
 test('an unreadable source during review exposes recovery and retains the last healthy checkpoint', async () => {
@@ -1778,7 +1794,7 @@ function releaseHarness() {
   vm.runInNewContext(source + '\nexports.useStorage = (read, open) => { stored = read; database = open; };', { exports, require: name => ({
     '@/lib/jobs': { serializeQuality },
     '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async () => ({}), ApiResponseError },
-    '@/lib/browser-reference-image': {}, '@/lib/observation-review-draft': {}, '@/lib/browser-archive-limit': {},
+    '@/lib/browser-reference-image': {}, '@/lib/observation-review-draft': {}, '@/lib/browser-archive-limit': {}, '@/lib/client-log': { reportClientProblem(problem) { (globalThis.clientProblems ??= []).push(problem); }, watchUncaughtProblems() {}, reloadForUpdateOnce() { globalThis.pageReloads = (globalThis.pageReloads ?? 0) + 1; return true; } },
     '@/lib/browser-disk-storage': { browserDiskAvailable: () => true,
       localStorageKey: async (user, job) => createHash('sha256').update(`${user}:${job}`).digest('hex'),
       removeLocalSources: async storageKey => { sourcesOnly.push(storageKey); },
@@ -1922,7 +1938,7 @@ function storageWaits() {
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
   }).outputText;
   vm.runInNewContext(source+'\nexports.testStorage={database,deleteStored,stored};',{
-    exports,require:()=>({}),indexedDB:{open:()=>open},Date:{now:()=>clock()},
+    exports,require:()=>({reportClientProblem(){},watchUncaughtProblems(){}}),indexedDB:{open:()=>open},Date:{now:()=>clock()},
     setTimeout:(callback,delay)=>{scheduled.set(++serial,{callback,delay});return serial;},clearTimeout:id=>scheduled.delete(id),
   });
   const fire=delay=>{const [id,timer]=[...scheduled].find(([,timer])=>timer.delay===delay);scheduled.delete(id);timer.callback();};

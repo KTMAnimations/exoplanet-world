@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { reloadForUpdateOnce, reportClientProblem } from "@/lib/client-log";
 import { LoaderCircle } from "lucide-react";
 import { BrowserWorkspace, BrowserControlUnavailable, requestBrowserStop, savedBrowserJobs, type BrowserJob, type BrowserUser } from "../../services/browser_runner/client";
 import { ExecutionContext, ObservationFetchContext, ObservationArtifactContext, ObservationLoadingContext } from "@/lib/execution-context";
@@ -17,6 +18,11 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   const [owner, setOwner] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<BrowserWorkspace | null>(null);
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (!error) return;
+    reportClientProblem({ kind: "open-failed", message: error, jobId: owner ?? undefined });
+    if (scienceRuntimeNeedsReload(error)) reloadForUpdateOnce();
+  }, [error, owner]);
   const [requiresServer, setRequiresServer] = useState(false);
   const [openingMessage, setOpeningMessage] = useState("Opening browser storage…");
   const [waitingForLock, setWaitingForLock] = useState(false);

@@ -3,6 +3,7 @@ import { apiErrorMessage, readApiResponse, ApiResponseError, scienceRuntimeNeeds
 import { browserReferenceImage } from "@/lib/browser-reference-image";
 import { seedReviewSession } from "@/lib/observation-review-draft";
 import { setStoredItem } from "@/lib/draft-storage";
+import { reloadForUpdateOnce, reportClientProblem, watchUncaughtProblems } from "@/lib/client-log";
 import { checkBrowserArchive, browserArchiveSize } from "@/lib/browser-archive-limit";
 import { browserDiskAvailable, browserStorageBudget, localStorageKey, readLocalSource, writeLocalSource, removeLocalSource, removeLocalObservation,
   removeLocalSources, removeUnreferencedObservations, type LocalSource, type LocalDirectory, type LocalDirectoryDescriptor } from "@/lib/browser-disk-storage";
@@ -91,6 +92,8 @@ function restoredBrowserJob(job: BrowserJob): BrowserJob {
 }
 
 const PROGRESS_NOTICE_MS = 250;
+// Matched by scienceRuntimeNeedsReload, which offers a reload instead of a retry.
+const WORKER_REPLACED = "Scientific files unavailable. Reload this page.";
 const REDUCTION_PREPARATION_IDLE_MS = 15_000;
 const STORAGE_OPEN_ATTEMPTS = 6;
 const STORAGE_WRITE_ATTEMPTS = 3;
@@ -134,7 +137,12 @@ function database(onBlocked?: () => void): Promise<IDBDatabase> {
   const opening = (async () => {
     for (let attempt = 1; ; attempt++) {
       try { return await openDatabase(onBlocked); }
-      catch (error) { if (attempt >= STORAGE_OPEN_ATTEMPTS || !(error instanceof Error) || error.message !== STORAGE_SILENT) throw error; }
+      catch (error) {
+        if (attempt >= STORAGE_OPEN_ATTEMPTS || !(error instanceof Error) || error.message !== STORAGE_SILENT) {
+          reportClientProblem({ kind: "storage-open", message: error instanceof Error ? error.message : String(error), context: { attempt } });
+          throw error;
+        }
+      }
     }
   })();
   const forget = () => { if (sharedDatabase === opening) sharedDatabase = null; };
@@ -216,7 +224,11 @@ async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectS
       // A new record refused as already present on a second try was stored by the first.
       if (attempt > 1 && error instanceof Error && (error.cause as { name?: string } | undefined)?.name === "ConstraintError") return undefined as T;
       discardDatabase(db);
-      if (attempt >= attempts || !(error instanceof Error) || error.message !== STORAGE_BUSY) throw error;
+      if (attempt >= attempts || !(error instanceof Error) || error.message !== STORAGE_BUSY) {
+        reportClientProblem({ kind: "storage", message: error instanceof Error ? error.message : String(error),
+          detail: String((error as { cause?: unknown })?.cause ?? ""), context: { mode, store: name, attempt } });
+        throw error;
+      }
     }
   }
 }
@@ -516,7 +528,7 @@ export class BrowserWorkspace {
       key.startsWith(`${id}/plate:`) && ["queued", "uploading", "solving"].includes(String((value as Json)?.state)));
   }
 
-  constructor(readonly user: BrowserUser, readonly observationId?: string) {}
+  constructor(readonly user: BrowserUser, readonly observationId?: string) { watchUncaughtProblems(); }
 
   private hasControl() {
     if (!this.disposed && this.observationId && this.generation !== null && currentGeneration(this.observationId) !== this.generation) {
@@ -651,6 +663,11 @@ export class BrowserWorkspace {
         && !job.artifacts?.length && !job.originalsReleased && scienceRuntimeNeedsReload(job.error ?? "")
         && (record.file || record.source || record.directory)) {
         Object.assign(job, { state: "queued", pendingInspection: true, error: null, progress: 0, message: "Loading scientific libraries…" });
+      }
+      // This page now has the current files. A failure that only asked for a reload must offer the retry that restores the observation.
+      if (job.state === "failed" && scienceRuntimeNeedsReload(job.error ?? "")) {
+        job.message = "Browser science stopped";
+        job.error = "The site was updated while this observation was open. Try again to restore it.";
       }
       if (job.preparedOnly && ["running", "queued"].includes(job.state)) {
         job.state = "queued"; job.pendingInspection = true;
@@ -830,6 +847,11 @@ export class BrowserWorkspace {
   }
 
   private changed(job: BrowserJob, changes: Partial<BrowserJob>) {
+    if (changes.state === "failed" && job.state !== "failed") {
+      reportClientProblem({ kind: "local-failed", jobId: job.id, message: changes.message ?? job.message ?? "", detail: changes.error ?? job.error ?? "",
+        log: (job.logTail ?? "").slice(-4000), build: this.workerURL,
+        context: { progress: job.progress, previousState: job.state, source: job.sourceName, worker: Boolean(this.worker), pending: this.pending.size, mounted: this.mounted === job.id } });
+    }
     if (changes.message) this.message = changes.message;
     Object.assign(job, changes, { updatedAt: new Date().toISOString() }); this.onChange();
   }
@@ -846,6 +868,11 @@ export class BrowserWorkspace {
     this.worker?.terminate(); this.worker = null; this.mounted = null; this.inspected = null;
     for (const promise of this.pending.values()) promise.reject(error);
     this.pending.clear();
+  }
+
+  /** This page is older than the site's files. Once the failure is saved, reload; opening again then continues with the current files. */
+  private reloadOutdatedPage() {
+    setTimeout(() => { if (!this.disposed) reloadForUpdateOnce(); }, 1500);
   }
 
   private recordFailure(jobId: string, error: string, stopped = false, sourceUnavailable = false) {
@@ -875,13 +902,26 @@ export class BrowserWorkspace {
     if (!this.worker) {
       const worker = new Worker(this.workerURL);
       this.worker = worker;
-      const stopped = (message: string) => {
+      let answered = false;
+      const stopped = (message: string, advice = " Retry to restore the observation.") => {
         if (this.worker !== worker) return;
-        const error = new Error(`${message} Retry to restore the observation.`);
+        reportClientProblem({ kind: "worker-stopped", message, build: this.workerURL, jobId: this.active ?? undefined,
+          context: { answered, pending: this.pending.size, active: Boolean(this.active) } });
+        const error = new Error(`${message}${advice}`);
         for (const id of new Set([...this.pending.values()].map(pending => pending.jobId))) this.recordFailure(id, error.message, true);
         this.stopWorker(error);
       };
-      worker.onerror = event => stopped(`The browser science worker stopped${event.message ? `: ${event.message}.` : "."}`);
+      worker.onerror = event => {
+        if (event.message || answered) { stopped(`The browser science worker stopped${event.message ? `: ${event.message}.` : "."}`); return; }
+        // A worker that never answered and gives no reason usually could not be loaded. After a site update this
+        // page still names the previous version's file, which is gone: only a reload can continue.
+        void fetch(this.workerURL, { method: "HEAD", cache: "no-store" }).then(response => response.status === 404 || response.status === 410, () => false)
+          .then(missing => {
+            if (!missing) { stopped("The browser science worker could not start."); return; }
+            stopped(WORKER_REPLACED, "");
+            this.reloadOutdatedPage();
+          });
+      };
       worker.onmessageerror = () => stopped("The scientific runtime response could not be read.");
       // Only bound initialization. Long photometry/fitting operations have their
       // own progress and explicit Stop control; they must not be killed by this.
@@ -891,6 +931,7 @@ export class BrowserWorkspace {
       };
       startupProgress();
       worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+        answered = true;
         if (this.worker !== worker) return;
         if (data.event === "startup-activity") {
           if (this.startupTimer) startupProgress();
@@ -935,6 +976,7 @@ export class BrowserWorkspace {
         if (data.error) {
           this.recordFailure(pending.jobId, data.error, data.fatal || data.sourceUnavailable, data.sourceUnavailable);
           const error = new Error(data.error);
+          if (scienceRuntimeNeedsReload(data.error)) this.reloadOutdatedPage();
           if (data.fatal || data.sourceUnavailable) { this.stopWorker(error); return; }
         }
         this.pending.delete(data.id!);
