@@ -1014,17 +1014,17 @@ test('a saved name is tidied, bounded and stored only for the signed-in account'
   const put = body => route.PUT(new Request('https://exoplanet.world/api/account/name', { method: 'PUT', body: typeof body === 'string' ? body : JSON.stringify(body) }));
   const response = await put({ name: '  Jane \n  Doe ' });
   assert.equal(response.status, 200);
-  // Stored AAVSO-style: given names become initials, the surname stays whole.
-  assert.deepEqual(await response.json(), { name: 'J Doe' });
-  assert.equal(JSON.stringify(writes), JSON.stringify([['owner', 'J Doe']]));
-  assert.deepEqual(await (await put({ name: 'Alex Blake Smith' })).json(), { name: 'A B Smith' });
+  assert.deepEqual(await response.json(), { name: 'Jane Doe' });
+  assert.equal(JSON.stringify(writes), JSON.stringify([['owner', 'Jane Doe']]));
+  assert.deepEqual(await (await put({ name: 'Alex Blake Smith' })).json(), { name: 'Alex Blake Smith' });
+  assert.equal(writes.at(-1)[1], 'Alex Blake Smith');
   assert.deepEqual(await (await put({ name: 'Vaid' })).json(), { name: 'Vaid' });
   for (const name of ['', '   ', 'x'.repeat(81), 'Jane\u202eDoe', 42, null]) assert.equal((await put({ name })).status, 422, String(name));
   assert.equal((await put('{broken')).status, 400);
   assert.equal(writes.length, 3, 'only the three valid names write; rejected inputs never do');
 });
 
-test('the name field previews the AAVSO initial form so the format is clear', () => {
+test('the name field opens with the complete saved name for editing', () => {
   const accountName = compile('../src/lib/account-name.ts', {});
   const source = ts.transpileModule(readFileSync(new URL('../src/components/account-name.tsx', import.meta.url), 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
@@ -1040,9 +1040,9 @@ test('the name field previews the AAVSO initial form so the format is clear', ()
     })[moduleName] });
     return flatten(exports.AccountNameForm({ name, onSaved() {} }));
   };
-  const note = tree => tree.find(node => node.props?.className === 'field-note');
-  assert.equal(note(render('Alex Blake Smith')).props.children, 'Shown as A B Smith');
-  assert.equal(note(render(null)).props.children, 'First and middle names become initials, e.g. A B Smith');
+  const input = tree => tree.find(node => node.type === 'input');
+  assert.equal(input(render('Alex Blake Smith')).props.value, 'Alex Blake Smith');
+  assert.equal(input(render(null)).props.value, '');
 });
 
 test('settings shows the observer code and direct contact links without service or equipment clutter', () => {
