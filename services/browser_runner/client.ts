@@ -185,7 +185,11 @@ function transactionResult<T>(transaction: IDBTransaction, result: () => T, mess
       reject(new Error(STORAGE_BUSY));
       try { transaction.abort(); } catch { /* The transaction may have just ended. */ }
     });
-    transaction.oncomplete = () => { cancel(); resolve(result()); };
+    transaction.oncomplete = () => {
+      cancel();
+      // A result that cannot be read must fail the call, never leave it waiting for ever.
+      try { resolve(result()); } catch (error) { reject(new Error(message, { cause: error })); }
+    };
     transaction.onerror = transaction.onabort = () => {
       cancel();
       reject(new Error(transaction.error?.name === "QuotaExceededError" ? "Browser storage is full. Free some space." : message, { cause: transaction.error }));
@@ -201,8 +205,12 @@ async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectS
     try {
       const transaction = db.transaction(name, mode);
       const request = operation(observationStore(transaction.objectStore(name)));
-      commitNow(transaction);
-      return await transactionResult(transaction, () => currentRecord(request.result),
+      // Only a write is finished early. Chrome can complete an early-finished read before it has
+      // delivered a large record, and the record is then unreadable.
+      if (mode !== "readonly") commitNow(transaction);
+      let value: T | undefined, delivered = false;
+      request.onsuccess = () => { value = request.result; delivered = true; };
+      return await transactionResult(transaction, () => currentRecord(delivered ? value as T : mode === "readonly" ? request.result : undefined as T),
         mode === "readonly" ? "Could not read browser data. Try again." : "Could not save browser data. Try again.");
     } catch (error) {
       // A new record refused as already present on a second try was stored by the first.

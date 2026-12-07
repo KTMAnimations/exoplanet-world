@@ -1971,6 +1971,18 @@ test('a read or save held up by another tab is asked again, and reported only af
   await outcome;assert.equal(opened,7);
 });
 
+test('a read is never finished early, and a result that cannot be read fails the call instead of hanging',async()=>{
+  const h=storageWaits();let committed=0;
+  const request={get result(){throw new Error('The request has not finished.');}};
+  const transaction={objectStore:()=>({get:()=>request,put:()=>({result:undefined})}),commit:()=>committed++,abort(){}};
+  h.open.result={close(){},transaction:()=>transaction};
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const read=h.stored('readonly',store=>store.get('a'));const failed=assert.rejects(read,/Could not read browser data/);
+  h.open.onsuccess();await tick();assert.equal(committed,0);transaction.oncomplete();await failed;
+  const save=h.stored('readwrite',store=>store.put({id:'a'}));h.open.onsuccess();await tick();
+  assert.equal(committed,1);transaction.oncomplete();await save;
+});
+
 test('a storage timer that fires late waits again, because this tab was paused',async()=>{
   const h=storageWaits();const realNow=Date.now;let now=1000;
   h.setNow(()=>now);
