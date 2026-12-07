@@ -92,6 +92,9 @@ function restoredBrowserJob(job: BrowserJob): BrowserJob {
 }
 
 const PROGRESS_NOTICE_MS = 250;
+// A worker that stopped without a reason. Pages older than the reload check saved this for a worker file a site update
+// had replaced, so a freshly loaded page opens the observation again instead of showing the old failure.
+const WORKER_STOPPED = /^The browser science worker (?:stopped|could not start)\. Retry to restore the observation\.$/;
 // Matched by scienceRuntimeNeedsReload, which offers a reload instead of a retry.
 const WORKER_REPLACED = "Scientific files unavailable. Reload this page.";
 const REDUCTION_PREPARATION_IDLE_MS = 15_000;
@@ -660,7 +663,7 @@ export class BrowserWorkspace {
       // Reloading obtains the current worker URL. Retry only a runtime failure
       // before inspection; never restart a fit or replace any saved results.
       if (this.observationId === job.id && !job.serverMode && job.state === "failed" && job.progress < 18
-        && !job.artifacts?.length && !job.originalsReleased && scienceRuntimeNeedsReload(job.error ?? "")
+        && !job.artifacts?.length && !job.originalsReleased && (scienceRuntimeNeedsReload(job.error ?? "") || WORKER_STOPPED.test(job.error ?? ""))
         && (record.file || record.source || record.directory)) {
         Object.assign(job, { state: "queued", pendingInspection: true, error: null, progress: 0, message: "Loading scientific libraries…" });
       }
@@ -675,6 +678,8 @@ export class BrowserWorkspace {
         job.state = "failed"; job.message = "Browser run interrupted";
         job.error = "The tab closed during computation. Retry to restore the observation.";
       }
+      if (job.state === "failed" && this.observationId === job.id) reportClientProblem({ kind: "restored-failed", message: job.message,
+        detail: job.error ?? "", jobId: job.id, build: this.workerURL, log: (job.logTail ?? "").slice(-2000), context: { progress: job.progress } });
       this.jobs.set(job.id, job);
       if (record.file) this.files.set(job.id, record.file);
       if (record.source) this.sources.set(job.id, record.source);

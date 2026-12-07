@@ -1638,7 +1638,8 @@ test('the heartbeat retries an unregistered running attempt after an account out
 });
 
 test('reloading a retired runtime resumes only the selected unfinished inspection from saved originals', async () => {
-  for (const changes of [{}, { progress: 25 }, { artifacts: [{ kind: 'plot', path: 'output/plot.png' }] },
+  const silentStop = { error: 'The browser science worker stopped. Retry to restore the observation.' };
+  for (const changes of [{}, silentStop, { progress: 25 }, { artifacts: [{ kind: 'plot', path: 'output/plot.png' }] },
     { serverMode: true }, { originalsReleased: '2026-10-30' }, { error: 'Invalid FITS header' }, { id: 'another-observation' }]) {
     const h = browserAdapter({ timers: { setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {} } });
     h.workspace.observationId = 'job';
@@ -1648,7 +1649,7 @@ test('reloading a retired runtime resumes only the selected unfinished inspectio
     await h.workspace.initialize();
     if (saved.id === 'job') {
       const restored = h.workspace.jobs.get('job');
-      const recover = Object.keys(changes).length === 0;
+      const recover = Object.keys(changes).length === 0 || changes === silentStop;
       assert.equal(restored.state, recover ? 'queued' : 'failed');
       assert.equal(restored.pendingInspection, recover ? true : undefined);
       assert.equal(h.workspace.directories.get('job'), directory);

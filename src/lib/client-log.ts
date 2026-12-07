@@ -30,7 +30,7 @@ export function reportClientProblem(problem: ClientProblem): void {
     if (now - (sent.get(key) ?? 0) < 60_000) return;
     sent.set(key, now);
     if (sent.size > 200) sent.clear();
-    void environment().then(facts => fetch("/api/client-log", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
+    void environment().then(facts => fetch("/api/browser/problems", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...problem, page: location.pathname, context: { ...facts, ...problem.context } }) })).catch(() => {});
   } catch { /* Reporting is best effort. */ }
 }
