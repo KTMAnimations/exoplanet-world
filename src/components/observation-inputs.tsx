@@ -4,7 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, LoaderCircle, Upload } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
 import type { ObservationInputs } from "@/lib/observation-inputs";
-import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
+import { ApiResponseError, apiErrorMessage, readApiResponse } from "@/lib/api-response";
+
+const RETRY_WAITS = [2_000, 5_000, 10_000, 20_000];
+const temporary = (error: unknown) => error instanceof ApiResponseError ? error.status >= 500 : error instanceof TypeError;
 
 export function useObservationInputs(job: JobRecord | undefined, browserOwns: boolean) {
   const enabled = Boolean(job && !browserOwns && ["ready", "failed", "cancelled"].includes(job.state)
@@ -16,14 +19,27 @@ export function useObservationInputs(job: JobRecord | undefined, browserOwns: bo
   useEffect(() => { current.current = key; }, [key]);
   const refresh = useCallback(async (touch = false) => {
     if (!id) return;
-    try {
-      let inputs = await readApiResponse<ObservationInputs>(await fetch(`/api/jobs/${id}/inputs`, { cache: "no-store" }), "Could not check observation data");
-      if (touch && !inputs.expired) inputs = await readApiResponse<ObservationInputs>(await fetch(`/api/jobs/${id}/inputs`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "touch" }),
-      }), "Could not update observation activity");
-      if (current.current === key) setChecked({ key, inputs });
-    } catch (error) {
-      if (current.current === key) setChecked({ key, error: apiErrorMessage(error, "Could not check observation data.") });
+    // A restart during a site update answers 502/503 for a few seconds. Wait it out, and never replace
+    // data already checked with an error from a background refresh.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        let inputs = await readApiResponse<ObservationInputs>(await fetch(`/api/jobs/${id}/inputs`, { cache: "no-store" }), "Could not check observation data");
+        if (touch && !inputs.expired) {
+          try {
+            inputs = await readApiResponse<ObservationInputs>(await fetch(`/api/jobs/${id}/inputs`, {
+              method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "touch" }),
+            }), "Could not update observation activity");
+          } catch (error) { if (!temporary(error)) throw error; }
+        }
+        if (current.current === key) setChecked({ key, inputs });
+        return;
+      } catch (error) {
+        if (current.current !== key) return;
+        if (temporary(error) && attempt < RETRY_WAITS.length) { await new Promise(resolve => setTimeout(resolve, RETRY_WAITS[attempt])); continue; }
+        setChecked(previous => previous?.key === key && previous.inputs && temporary(error) ? previous
+          : { key, error: apiErrorMessage(error, "Could not check observation data.") });
+        return;
+      }
     }
   }, [id, key]);
   useEffect(() => {
