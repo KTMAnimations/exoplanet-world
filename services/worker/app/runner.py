@@ -29,6 +29,7 @@ EXOTIC_ERROR_PREFIX = "EXOTIC reduction failed: "
 # EXOTIC 4.3.1 logs this when no predicted mid-transit falls inside the frames,
 # then still runs its fit. Whatever stops that fit, this is the reason to show.
 TRANSIT_OUTSIDE_FRAMES = "Error: Estimated mid-transit not in observation range"
+NO_USABLE_FIT_MARK = "No usable light-curve fit remained"
 TRANSIT_OUTSIDE_MESSAGE = ("EXOTIC's predicted mid-transit is outside these frames, so it could not fit a transit. "
                            "Check the planet, or correct its mid-transit time and period.")
 
@@ -89,6 +90,11 @@ def exotic_failure_message(output: str, root: Path | None = None) -> str | None:
                 if line.startswith((CATALOG_ERROR_PREFIX, EXOTIC_ERROR_PREFIX))]
     if failures and failures[-1].startswith(EXOTIC_ERROR_PREFIX) and transit_missed_frames(output, root):
         return EXOTIC_ERROR_PREFIX + TRANSIT_OUTSIDE_MESSAGE
+    if failures and root is not None and NO_USABLE_FIT_MARK in failures[-1]:
+        from .target_saturation import saturation_explanation
+        explanation = saturation_explanation(root)
+        if explanation:
+            return EXOTIC_ERROR_PREFIX + explanation
     return failures[-1] if failures else None
 
 
