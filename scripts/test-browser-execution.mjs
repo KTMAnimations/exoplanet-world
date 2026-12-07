@@ -267,6 +267,7 @@ function browserAdapter({ storage, diagnosticsStatus = { state: "idle" }, timers
     '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async response => {
       const data = await response.json(); if (!response.ok) throw new ApiResponseError(response.status,data.error); return data;
     }, ApiResponseError, scienceRuntimeNeedsReload }, '@/lib/browser-reference-image': { browserReferenceImage }, '@/lib/observation-review-draft': { seedReviewSession() {} },
+    '@/lib/draft-storage': { setStoredItem: (key, value) => (storage ?? { setItem() {} }).setItem(key, value) },
     '@/lib/browser-archive-limit': { checkBrowserArchive: async () => 'fits', browserArchiveSize: async file => file.size },
     '@/lib/browser-disk-storage': { browserDiskAvailable: () => false },
   })[name], fetch: network, Worker, Response, URL, Request, URLSearchParams, location: { origin: 'https://example.test' },

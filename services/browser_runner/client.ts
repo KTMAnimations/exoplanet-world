@@ -2,6 +2,7 @@ import { serializeQuality, type JobRecord, type JobRow } from "@/lib/jobs";
 import { apiErrorMessage, readApiResponse, ApiResponseError, scienceRuntimeNeedsReload } from "@/lib/api-response";
 import { browserReferenceImage } from "@/lib/browser-reference-image";
 import { seedReviewSession } from "@/lib/observation-review-draft";
+import { setStoredItem } from "@/lib/draft-storage";
 import { checkBrowserArchive, browserArchiveSize } from "@/lib/browser-archive-limit";
 import { browserDiskAvailable, browserStorageBudget, localStorageKey, readLocalSource, writeLocalSource, removeLocalSource, removeLocalObservation,
   removeLocalSources, removeUnreferencedObservations, type LocalSource, type LocalDirectory, type LocalDirectoryDescriptor } from "@/lib/browser-disk-storage";
@@ -522,7 +523,7 @@ export class BrowserWorkspace {
     this.message = "Recovering saved observation…"; this.onChange();
     const generation = `recovered:${id}:${crypto.randomUUID()}`;
     const recoveryTicket = `exoplanet-browser-recovery:${id}`;
-    localStorage.setItem(recoveryTicket, generation);
+    setStoredItem(recoveryTicket, generation, id);
     const record = await stored<Saved | undefined>("readonly", store => store.get(id));
     if (record?.userId !== this.user.id) {
       // A frozen tab may own only an early archive transfer. There is no
@@ -530,7 +531,7 @@ export class BrowserWorkspace {
       // a fresh namespace instead of waiting for that tab's pending copy.
       this.lockAbort.signal.throwIfAborted();
       if (localStorage.getItem(recoveryTicket) !== generation) throw new Error("Control moved to another tab.");
-      localStorage.setItem(generationKey(id),generation);
+      setStoredItem(generationKey(id), generation, id);
       return;
     }
     const state = await stored<SavedState | undefined>("readonly", store => store.get(id), "observation-state");
@@ -560,7 +561,7 @@ export class BrowserWorkspace {
       await replaceOriginal(recovered);
       this.lockAbort.signal.throwIfAborted();
       if (localStorage.getItem(recoveryTicket) !== generation) throw new Error("Control moved to another tab.");
-      localStorage.setItem(generationKey(id), generation);
+      setStoredItem(generationKey(id), generation, id);
     } catch (error) {
       if (storageKey) await removeLocalObservation(storageKey).catch(() => {});
       throw error;
@@ -658,8 +659,9 @@ export class BrowserWorkspace {
     const key = `exoplanet-browser-device:${this.user.id}`;
     if (this.disposed) throw new Error("Browser workspace closed");
     const identify = () => {
-      this.deviceId = localStorage.getItem(key) || crypto.randomUUID();
-      localStorage.setItem(key, this.deviceId);
+      const saved = localStorage.getItem(key);
+      this.deviceId = saved || crypto.randomUUID();
+      if (!saved) setStoredItem(key, this.deviceId, this.observationId ?? undefined);
     };
     // Two different observations can be the browser's first runs simultaneously.
     if (navigator.locks) await navigator.locks.request(key, identify); else identify();

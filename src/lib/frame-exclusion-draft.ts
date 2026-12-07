@@ -1,3 +1,4 @@
+import { removeOlderRevisions, setStoredItem } from "./draft-storage.ts";
 // A synchronous backup protects changes when a reload interrupts the network save.
 export function readExclusionDraft(key: string, known: string[]): string[] | null {
   try {
@@ -9,7 +10,7 @@ export function readExclusionDraft(key: string, known: string[]): string[] | nul
 }
 
 export function writeExclusionDraft(key: string, paths: string[]) {
-  try { localStorage.setItem(key, JSON.stringify(paths)); } catch { /* Server save remains available. */ }
+  try { setStoredItem(key, JSON.stringify(paths)); removeOlderRevisions(key); } catch { /* Server save remains available. */ }
 }
 
 export class ExclusionSaver {

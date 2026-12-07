@@ -1,4 +1,5 @@
 import type { ObservationReview, ObservationSettings, Pixel } from "./reduction-selection";
+import { removeOlderRevisions, setStoredItem } from "./draft-storage.ts";
 import { candidateParameterDraft, parameterSources, validatePlanetParameters } from "./planet-parameters.ts";
 
 export type ReviewDraft = {
@@ -28,7 +29,7 @@ export function assignComparisonLabels(pixels: Pixel[], labels: Record<string, s
 }
 export const reviewDraftKey = (jobId: string, revision: string) => `observation-review:${jobId}:${revision}`;
 export function saveReviewDraft(key: string, draft: ReviewDraft) {
-  try { localStorage.setItem(key, JSON.stringify(draft)); } catch { /* Review remains usable without browser storage. */ }
+  try { setStoredItem(key, JSON.stringify(draft)); removeOlderRevisions(key); } catch { /* Review remains usable without browser storage. */ }
 }
 export function loadReviewDraft(key: string, review: ObservationReview, excluded: string[]): ReviewDraft | null {
   try { return validateReviewDraft(JSON.parse(localStorage.getItem(key) ?? "null"), review, excluded); }
@@ -125,7 +126,7 @@ const sessionKey = (jobId: string) => `observation-session:${jobId}`;
 export function saveReviewSession(jobId: string, review: ObservationReview, draft: ReviewDraft, excluded: string[], source: "server" | "browser" = "server") {
   saveReviewDraft(reviewDraftKey(jobId, review.revision), draft);
   try {
-    localStorage.setItem(sessionKey(jobId), JSON.stringify({
+    setStoredItem(sessionKey(jobId), JSON.stringify({
       frames: review.frames.map(({ path, width, height, observed_at }) => ({ path, width, height, observed_at })), draft, excluded, source,
     } satisfies ReviewSession));
   } catch { /* Revision-specific and server saves remain available. */ }
@@ -178,7 +179,8 @@ export function restoreReviewSession(jobId: string, review: ObservationReview, s
 export function clearObservationDrafts(jobId: string) {
   try {
     localStorage.removeItem(sessionKey(jobId));
-    const prefixes = [`observation-review:${jobId}:`, `frame-exclusions:${jobId}:`, `observation-preview:${jobId}:`];
+    const prefixes = [`observation-review:${jobId}:`, `frame-exclusions:${jobId}:`, `observation-preview:${jobId}:`,
+      `transit-exclusions:${jobId}:`, `exoplanet-report-refit:${jobId}:`];
     const keys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);

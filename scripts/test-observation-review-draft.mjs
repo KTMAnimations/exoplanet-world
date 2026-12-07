@@ -221,7 +221,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     return exports;
   };
   mocks['../../services/worker/app/planet-parameter-fields.json'] = { default: JSON.parse(readFileSync(new URL('../services/worker/app/planet-parameter-fields.json', import.meta.url))) };
-  for (const name of ['api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'frame-review', 'reference-aids', 'finder-chart', 'planet-parameters', 'observation-review-draft', 'target-check', 'transit-window', 'planet-recommendation']) {
+  for (const name of ['draft-storage', 'api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'frame-review', 'reference-aids', 'finder-chart', 'planet-parameters', 'observation-review-draft', 'target-check', 'transit-window', 'planet-recommendation']) {
     mocks[`@/lib/${name}`] = load(`../src/lib/${name}.ts`);
     mocks[`./${name}.ts`] = mocks[`@/lib/${name}`];
   }
@@ -1614,4 +1614,27 @@ test('an observation opened again starts from the stars and settings of its last
   assert.equal(draftFromSelection({ frames, settings, previous_selection }, ['b']), null, 'the reference frame was excluded since');
   assert.equal(draftFromSelection({ frames, settings, previous_selection: { ...previous_selection, comparisons: [[500, 20]] } }, []), null);
   assert.equal(draftFromSelection({ frames: frames.slice(0, 1), settings, previous_selection }, []), null);
+});
+
+test('a full key-value store gives up other observations\' drafts, never this one\'s or the browser workspace keys', async () => {
+  const { setStoredItem, freeDraftStorage, removeOlderRevisions, draftOwner } = await import('../src/lib/draft-storage.ts');
+  const mine = '11111111-1111-4111-8111-111111111111', other = '22222222-2222-4222-8222-222222222222';
+  const values = new Map([
+    [`observation-session:${other}`, 'x'.repeat(80)], [`frame-exclusions:${other}:rev`, 'x'.repeat(10)],
+    [`observation-review:${mine}:old`, 'old'], [`observation-review:${mine}:now`, 'now'],
+    [`exoplanet-browser-generation:${other}`, 'recovered'], [`exoplanet-browser-device:user`, 'device'],
+  ]);
+  const used = () => [...values].reduce((total, [key, value]) => total + key.length + value.length, 0);
+  globalThis.localStorage = { get length() { return values.size; }, key: index => [...values.keys()][index] ?? null,
+    getItem: key => values.get(key) ?? null, removeItem: key => values.delete(key),
+    setItem: (key, value) => { if (used() + key.length + value.length > 420) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' }); values.set(key, value); } };
+  assert.equal(draftOwner(`exoplanet-browser-generation:${other}`), null);
+  setStoredItem(`exoplanet-browser-recovery:${mine}`, 'ticket'.repeat(10), mine);
+  assert.equal(values.get(`exoplanet-browser-recovery:${mine}`), 'ticket'.repeat(10));
+  assert.ok(!values.has(`observation-session:${other}`) && !values.has(`frame-exclusions:${other}:rev`));
+  assert.ok(values.has(`observation-review:${mine}:now`) && values.has(`exoplanet-browser-generation:${other}`) && values.has('exoplanet-browser-device:user'));
+  removeOlderRevisions(`observation-review:${mine}:now`);
+  assert.ok(!values.has(`observation-review:${mine}:old`) && values.has(`observation-review:${mine}:now`));
+  assert.equal(freeDraftStorage(mine), 0);
+  assert.throws(() => setStoredItem('exoplanet-browser-device:x', 'y'.repeat(500), mine), /full/);
 });
