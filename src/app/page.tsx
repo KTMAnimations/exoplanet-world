@@ -62,7 +62,7 @@ export default function Home() {
             <h2 id="support-heading">Support our work</h2>
           </div>
           <div className={styles.supportBody}>
-            <p>Donations support access to astronomy and exoplanet research for high school students. Exoplanet World is <a href={HCB_DONATION_URL}>fiscally sponsored by Hack Club</a>, a 501(c)(3) nonprofit.</p>
+            <p>Donations support access to astronomy and exoplanet research for high school students. Exoplanet World operates under 501(c)(3) nonprofit status.</p>
             <a className={styles.primaryLink} href={HCB_DONATION_URL}>Donate <ArrowUpRight size={18} aria-hidden="true" /></a>
           </div>
         </section>
