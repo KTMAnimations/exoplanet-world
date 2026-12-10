@@ -302,7 +302,9 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const activityBlocking = Boolean(calibrating || starting || active || headerSolvePending);
   const completed = activityMessage === suggestionActivity?.message ? suggestionActivity.completed : undefined;
   const total = activityMessage === suggestionActivity?.message ? suggestionActivity.total : undefined;
-  const startedAt = activityMessage === suggestionActivity?.message ? suggestionActivity.startedAt : undefined;
+  // The solve keeps running from frame review into star selection; its clock must not restart there.
+  const startedAt = activityMessage === suggestionActivity?.message ? suggestionActivity.startedAt
+    : active && !calibrating && currentSolution?.started_at ? Math.round(currentSolution.started_at * 1000) : undefined;
   useEffect(() => { onActivity?.(activityMessage ? { message: activityMessage, blocking: activityBlocking, completed, total, startedAt } : null); }, [onActivity, activityMessage, activityBlocking, completed, total, startedAt]);
   useEffect(() => () => onActivity?.(null), [onActivity]);
   // Warm the same result Select stars will request. Keep the review draft untouched.

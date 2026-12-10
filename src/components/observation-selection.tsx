@@ -287,7 +287,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     : catalogEphemeris ? { period: catalogEphemeris.period, tranmid: catalogEphemeris.tranmid, duration: catalogEphemeris.duration ?? null } : null,
   [ownPeriod, ownTranmid, catalogEphemeris]);
   const keptTimes = useMemo(() => timedFrames.filter(frame => !excluded.includes(frame.path)).map(frame => frame.time), [timedFrames, excluded]);
-  const transitTiming = useMemo(() => exoticMidpoint(keptTimes, transitEphemeris), [keptTimes, transitEphemeris]);
+  // A chosen published time replaces the predicted one as the centre of EXOTIC's search, so judge the frames against it.
+  const chosenMidTransit = settings?.mid_transit;
+  const searchEphemeris = useMemo(() => transitEphemeris && chosenMidTransit ? { ...transitEphemeris, tranmid: chosenMidTransit } : transitEphemeris,
+    [transitEphemeris, chosenMidTransit]);
+  const transitTiming = useMemo(() => exoticMidpoint(keptTimes, searchEphemeris), [keptTimes, searchEphemeris]);
   const gap = (days: number) => days < 2 ? `${(days * 24).toFixed(1)} hours` : `${days.toFixed(1)} days`;
   // Frames after the predicted midpoint still hold the transit's end, which
   // EXOTIC fits; the start of a later transit is a full orbit from its fit.
@@ -297,7 +301,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     : transitTiming.partial === "ingress"
       ? `These frames end about ${gap(transitTiming.next)} before the predicted mid-transit of ${planetName}, so they cover only the start of the transit. EXOTIC fits around the previous predicted transit, a full orbit earlier, so it cannot fit this one; use an observation that includes the mid-transit.`
       : `No predicted mid-transit of ${planetName} falls in these frames; the nearest is about ${gap(transitTiming.distance)} ${transitTiming.after ? "after" : "before"} them. EXOTIC fits a transit near its predicted midpoint, so check the planet and its mid-transit time and period, or use an observation taken during a transit.`;
-  const transitWarningKey = transitWarning ? JSON.stringify([planetName, transitEphemeris, keptTimes[0], keptTimes.at(-1)]) : null;
+  const transitWarningKey = transitWarning ? JSON.stringify([planetName, searchEphemeris, keptTimes[0], keptTimes.at(-1)]) : null;
   const transitWarningUnaccepted = Boolean(transitWarningKey && acceptedTransitWarning !== transitWarningKey);
   // How far NASA's prediction sits from the published time, stated beside the published-time choice.
   const forecastOffset = predictionOffsetMinutes(transitEphemeris, forecastTransit?.midpoint);
