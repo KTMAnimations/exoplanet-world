@@ -1,3 +1,4 @@
+import { ArchiveTiming } from "../src/lib/archive-timing.ts";
 import { archiveJsx, lcoSessionMocks } from "./fixtures/lco-session-ui.mjs";
 import { lcoSessions } from "../src/lib/lco-sessions.ts";
 import { archiveTiming } from "../src/lib/archive-candidates.ts";
@@ -18,6 +19,7 @@ const run = { id: "a".repeat(64), provider: "lco", dataset_scope: "123", target:
 function routes({ signedIn = true, origin = true, active = false, bad = false, runs = [run], truncated = false, submissions = [], history = [], workerError = false, receiptError = null, submissionError = false, profiles = {}, known = new Map() } = {}) {
   const calls = [];
   const mocks = {
+    "@/lib/archive-timing": { ArchiveTiming },
     "node:fs/promises": {},
     "node:path": {},
     "node:crypto": { randomUUID: () => "new-job" },
@@ -480,7 +482,8 @@ test('compact archive history checks only owned import metadata and never scans 
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/observation-history.ts',import.meta.url),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
   }).outputText,{exports,require:name=>mocks[name]});
-  const result=await exports.archiveImportHistory('owner');
+  const [result,other]=await Promise.all([exports.archiveImportHistory('owner'),exports.archiveImportHistory('owner')]);
+  assert.equal(result,other,'simultaneous provider reads share one history scan');
   assert.equal(result.get(archiveDatasetKey(dataset))[0].id,'owned');
   assert.equal(result.get(archiveDatasetKey({...run,dataset_scope:'124'}))[0].id,'owned');
   assert.equal(result.get(archiveDatasetKey(dataset))[0].submitted,false,'A saved job alone does not confirm AAVSO submission');
@@ -657,6 +660,18 @@ test("dashboard listings hand off in-flight or ready reads once and retry failed
   const recovered = one.read(url); await new Promise(setImmediate);
   requests[7].resolve(Response.json({fresh:true}));
   assert.equal((await (await recovered).json()).fresh,true);
+  one.warmArchives();
+  one.warmArchives();
+  assert.deepEqual(requests.slice(8).map(item=>item.url),['/api/microobservatory',url,'/api/liverpool']);
+  const controller = new AbortController();
+  const firstRead = one.read(url, controller.signal);
+  controller.abort();
+  const returned = one.read(url);
+  requests[9].resolve(Response.json({provider:'lco'}));
+  await assert.rejects(firstRead,{name:'AbortError'});
+  assert.equal((await (await returned).json()).provider,'lco');
+  assert.equal(requests.length,11,'aborting a tab does not discard the in-flight handoff');
+  requests[8].resolve(Response.json({})); requests[10].resolve(Response.json({}));
 });
 
 test("the LCO list ranks a night an earlier check found in AAVSO last, before it is cut to its limit", async () => {
@@ -682,4 +697,21 @@ test("the LCO list ranks a night an earlier check found in AAVSO last, before it
   const kept = new Map(known);
   await routes({ runs: [sent, fresh], known, submissionError: true }).recent(false, [sent.id, fresh.id]);
   assert.equal(JSON.stringify([...known.keys()]), JSON.stringify([...kept.keys()]));
+});
+
+test("slow archive imports log only phase durations and provider, including failed phases", async () => {
+  const logs = [], exports = {};
+  let now = 0;
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/archive-timing.ts',import.meta.url),'utf8'), {
+    compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS},
+  }).outputText, {exports, performance: {now: () => now}, console: {info: (_, json) => logs.push(JSON.parse(json))}});
+  const timer = new exports.ArchiveTiming("lco");
+  now = 4999;
+  timer.finish();
+  assert.equal(logs.length, 0);
+  const error = timer.measure("listing", Promise.reject(Error("private details")));
+  now = 5010;
+  await assert.rejects(error);
+  timer.finish();
+  assert.deepEqual(logs, [{provider:"lco", elapsedMs:5010, phasesMs:{listing:11}}]);
 });

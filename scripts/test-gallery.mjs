@@ -441,6 +441,13 @@ test('the newest verified cards can render while the full index loads and cannot
     await new Promise(setImmediate);
     assert.deepEqual(cards,['latest','all']);
     assert.equal(error,''); assert.equal(loading,false);
+    let extra = 0;
+    scope.fetch = scope.publicPreloads.read = () => { extra++; return Promise.resolve(Response.json({})); };
+    await scope.load(true, ['server']);
+    assert.deepEqual(cards, ['server']);
+    await scope.load(true, []);
+    assert.deepEqual(cards, []);
+    assert.equal(extra, 0, 'complete server data, including an empty gallery, needs no second request');
   }
 });
 

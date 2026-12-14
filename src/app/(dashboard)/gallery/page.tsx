@@ -12,5 +12,6 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 export default async function GalleryPage() {
-  return <DashboardPage view="gallery" gallery={(await firstGallery()).cards} />;
+  const { cards, complete } = await firstGallery();
+  return <DashboardPage view="gallery" gallery={cards} complete={complete} />;
 }

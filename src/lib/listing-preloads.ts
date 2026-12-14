@@ -24,6 +24,13 @@ export class ListingPreloads {
   private readonly userId?: string;
   constructor(userId?: string) { this.userId = userId; }
 
+  warmArchives() {
+    // Independent requests. A slow or unavailable provider must never gate another.
+    void this.warm("/api/microobservatory");
+    void this.warm(firstLcoSessions);
+    void this.warm("/api/liverpool");
+  }
+
   async warm(url: string) {
     if (!listingURLs.has(url) || (!this.userId && url !== galleryPreviewURL) || !allowListingPreload()) return;
     const existing = this.entries.get(url);
@@ -41,11 +48,13 @@ export class ListingPreloads {
 
   async read(url: string, signal?: AbortSignal) {
     const entry = this.entries.get(url);
-    this.entries.delete(url);
     if (entry && entry.until > Date.now()) {
       const response = await entry.response;
       signal?.throwIfAborted();
-      if (response) return response;
+      // A quick tab switch may have aborted the first consumer. Keep its
+      // handoff available and let simultaneous consumers read separate bodies.
+      if (this.entries.get(url) === entry) this.entries.delete(url);
+      if (response) return response.clone();
     }
     return fetch(url, { cache: "no-store", signal });
   }

@@ -102,6 +102,26 @@ class LiverpoolTests(unittest.TestCase):
         self.assertNotEqual(first["id"], liverpool.group_runs(a[:-1], SEARCH)[0]["id"])
         self.assertTrue(liverpool.group_runs(a, SEARCH, truncated=True)[0]["import_error"])
 
+    def test_select_screens_only_the_requested_sequence_without_poisoning_full_search(self):
+        first, _ = liverpool.parse_listing(listing(), SEARCH)
+        second, _ = liverpool.parse_listing(listing(band="clear,sdss-r").replace("_44_", "_45_"), SEARCH)
+        selected = liverpool.group_runs(first, SEARCH)[0]["id"]
+        archive = liverpool.Archive()
+        with patch.object(archive, "scan", return_value=(first + second, False)) as scan, \
+                patch("app.liverpool.header_error", return_value=(True, None)) as header, \
+                patch.object(archive, "on_listing") as learn:
+            listing_result = archive.listing(**SEARCH, selected=selected)
+            self.assertEqual([run["id"] for run in listing_result["runs"]], [selected])
+            self.assertEqual(archive.select(selected, SEARCH)["id"], selected)
+            self.assertEqual(scan.call_count, 1)
+            self.assertEqual(header.call_count, 1)
+            learn.assert_not_called()
+            self.assertEqual(len(archive.listing(**SEARCH)["runs"]), 2)
+            learn.assert_called_once()
+            self.assertEqual(archive.select(selected, SEARCH)["id"], selected)
+            self.assertEqual(scan.call_count, 1)
+            self.assertEqual(header.call_count, 2)
+
     def test_incomplete_duplicate_private_or_wrong_night_lists_fail(self):
         self.assertEqual(liverpool.parse_listing("The search criteria provided did not match any LT observations.", SEARCH), ([], False))
         for html in [listing().replace("12 frames", "13 frames"), listing().replace("_2_1_1", "_1_1_1"),

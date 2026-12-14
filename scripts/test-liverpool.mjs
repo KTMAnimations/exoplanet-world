@@ -1,3 +1,4 @@
+import { ArchiveTiming } from "../src/lib/archive-timing.ts";
 import { archiveTiming, liverpoolTiming } from "../src/lib/archive-candidates.ts";
 import { archivePriority } from "../src/lib/microobservatory.ts";
 import test from "node:test";
@@ -18,6 +19,7 @@ function routes({ signedIn = true, sameOrigin = true, active = false, truncated 
   const calls = [];
   const bad = new Set();
   const mocks = {
+    "@/lib/archive-timing": { ArchiveTiming },
     "node:crypto": { randomUUID: () => "new-job" },
     "@/lib/archive-candidates": { liverpoolTiming },
     "@/lib/microobservatory": { archivePriority },

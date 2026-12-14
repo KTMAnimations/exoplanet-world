@@ -4,7 +4,6 @@ import { ReductionRun } from "@/components/reduction-run";
 import { QuickLookCurve } from "@/components/quick-look-curve";
 import { KeepRunningNote } from "@/components/keep-running";
 import { ResultPlot } from "@/components/result-plot";
-import { LcoFilterRefit } from "@/components/lco-filter-refit";
 import { ExecutionContext, ObservationActivityContext, ObservationArtifactContext } from "@/lib/execution-context";
 import { ExecutionChoice } from "@/components/execution-choice";
 import { ObservationInputRecovery, useObservationInputs } from "@/components/observation-inputs";
@@ -23,9 +22,9 @@ import { setForegroundComputation } from "@/lib/local-compute-budget";
 
 import { clearObservationDrafts } from "@/lib/observation-review-draft";
 import Link from "next/link";
+import { NavigationProgress } from "@/components/navigation-progress";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { apiErrorMessage, readApiPayload, readApiResponse } from "@/lib/api-response";
-import { AstrometryAccountSettings } from "@/components/astrometry-account-settings";
 import { AccountNameForm } from "@/components/account-name";
 import {
   ArrowRight,
@@ -54,7 +53,6 @@ import {
 import { ChangeEvent, DragEvent, cloneElement, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { fitSnr } from "@/lib/fit-snr";
 import { PlanetCard, PlanetCardLink, PlanetGrid, PlanetSectionHeading } from "@/components/planet-card";
-import { PlanetOrbit } from "@/components/planet-orbit";
 import type { PlanetCatalogEntry } from "@/lib/planet-card";
 import { galleryPlanets, matchesGallerySearch, observerAttribution, planetBySlug, planetKey, publicGraphs, type GalleryCard } from "@/lib/gallery";
 import { jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
@@ -67,15 +65,18 @@ import { AavsoConnection } from "@/components/aavso-connection";
 
 import { AccountSubmittedObservations } from "@/components/account-submitted-observations";
 import { aavsoSearchUrl as aavsoSubmissionsUrl } from "@/lib/aavso-observations";
+import { PublicArchiveBrowser } from "@/components/public-archive-browser";
 import { SubmittedObservationHistory } from "@/components/submitted-observation-history";
 import { SubmitAll, type SubmissionPipeline } from "@/components/submit-all";
-import { PublicArchiveBrowser } from "@/components/public-archive-browser";
 import { DeleteObservationOptions } from "@/components/delete-observation-options";
-import { ReportRefit } from "@/components/report-refit";
 import { GalleryPlots } from "@/components/gallery-plots";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 
+const ReportRefit = dynamic(() => import("./report-refit").then(module => module.ReportRefit), { loading: () => <p role="status">Opening report…</p> });
+const LcoFilterRefit = dynamic(() => import("./lco-filter-refit").then(module => module.LcoFilterRefit), { loading: () => <p role="status">Loading filters…</p> });
+const AstrometryAccountSettings = dynamic(() => import("./astrometry-account-settings").then(module => module.AstrometryAccountSettings), { loading: () => <p role="status">Loading settings…</p> });
+const PlanetOrbit = dynamic(() => import("./planet-orbit").then(module => module.PlanetOrbit), { loading: () => <p role="status">Loading orbit…</p> });
 const ObservationSelection = dynamic(() => import("./observation-selection").then(module => module.ObservationSelection), { loading: () => <p role="status">Opening frame review…</p> });
 
 type View = "observations" | "workbench" | "gallery" | "settings";
@@ -87,13 +88,13 @@ const DashboardPages = createContext<Record<View, React.ReactNode> | null>(null)
 export type GalleryPlanetRef = { slug: string; key?: string; name?: string };
 /** Catalog data for planet cards, keyed by the gallery's planet key. */
 export type GalleryCatalog = Record<string, PlanetCatalogEntry>;
-type GalleryServerProps = { initial?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog };
+type GalleryServerProps = { initial?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog };
 
-export function DashboardPage({ view, gallery, planets, planet, catalog }: { view: View; gallery?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog }) {
+export function DashboardPage({ view, gallery, complete, planets, planet, catalog }: { view: View; gallery?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog }) {
   const pages = useContext(DashboardPages);
   if (!pages) throw new Error("DashboardPage requires the dashboard layout.");
   // The gallery page passes the cards it rendered on the server, so they are in the first HTML.
-  if (view === "gallery" && (gallery?.length || planets || planet)) return cloneElement(pages.gallery as React.ReactElement<GalleryServerProps>, { initial: gallery, planets, planet, catalog });
+  if (view === "gallery" && (gallery || planets || planet)) return cloneElement(pages.gallery as React.ReactElement<GalleryServerProps>, { initial: gallery, complete, planets, planet, catalog });
   return pages[view];
 }
 
@@ -122,6 +123,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const [mobileNav, setMobileNav] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const preloads = useMemo(() => new ListingPreloads(user?.id), [user?.id]);
+  const prepareArchive = () => { if (user) preloads.warmArchives(); };
   const publicPreloads = useMemo(() => new ListingPreloads(), []);
   const [jobs, setJobs] = useState<JobRecord[]>([]);
   const [contributions, setContributions] = useState<GalleryCard[]>([]);
@@ -129,10 +131,16 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const [galleryError, setGalleryError] = useState("");
   const [galleryLoading, setGalleryLoading] = useState(true);
   const browser = useBrowserWorkspace(user);
-  const visibleJobs = [...jobs.map(job => {
-    const local = browser.jobs.find(item => item.id === job.id && !item.serverMode);
-    return local && job.state !== "succeeded" && !(!job.execution && ["uploading", "queued", "running", "deleting"].includes(job.state)) ? local : job;
-  }), ...browser.jobs.filter(local => !local.serverMode && !jobs.some(job => job.id === local.id))];
+  const visibleJobs = useMemo(() => {
+    const local = new Map(browser.jobs.filter(item => !item.serverMode).map(item => [item.id, item]));
+    if (!local.size) return jobs;
+    const combined = jobs.map(job => {
+      const saved = local.get(job.id);
+      local.delete(job.id);
+      return saved && job.state !== "succeeded" && !(!job.execution && ["uploading", "queued", "running", "deleting"].includes(job.state)) ? saved : job;
+    });
+    return combined.concat(Array.from(local.values()));
+  }, [jobs, browser.jobs]);
   const activeJob = visibleJobs.find(job => job.id === routeJobId) ?? null;
   const browserJob = browser.jobs.find(job => job.id === routeJobId && !job.serverMode);
   const [observationError, setObservationError] = useState<{ id: string; message: string } | null>(null);
@@ -288,8 +296,14 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const loadGallery = useCallback(async (navigation = false) => {
+  const loadGallery = useCallback(async (navigation = false, serverCards?: GalleryCard[]) => {
     const request = ++galleryRequest.current;
+    if (serverCards) {
+      setContributions(serverCards);
+      setGalleryLoading(false);
+      setGalleryError("");
+      return;
+    }
     let complete = false;
     if (navigation) {
       void publicPreloads.read(galleryPreviewURL)
@@ -331,12 +345,6 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     void initialize();
     return () => { active = false; };
   }, [loadAccount]);
-
-  useEffect(() => {
-    if (view !== "gallery") return;
-    const timer = window.setTimeout(() => void loadGallery(true), 0);
-    return () => window.clearTimeout(timer);
-  }, [view, loadGallery]);
 
   useEffect(() => {
     const openKeySettings = () => {
@@ -393,14 +401,17 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         lastListing.current = { ...lastListing.current, text, at: Date.now() };
         if (applied) return;
         const payload = JSON.parse(text) as { jobs: JobRecord[] };
+        const previous = new Map(snapshot.map(job => [job.id, job]));
+        const updates = new Map(payload.jobs.map(job => [job.id, job]));
         setJobs(current => {
-          const next = [...payload.jobs.filter(job => !snapshot.some(old => old.id === job.id) && !current.some(old => old.id === job.id)),
-            ...current.map(job => snapshot.includes(job) && mutatingJob.current !== job.id
-              ? payload.jobs.find(updated => updated.id === job.id) ?? job : job)];
+          const currentIds = new Set(current.map(job => job.id));
+          const next = [...payload.jobs.filter(job => !previous.has(job.id) && !currentIds.has(job.id)),
+            ...current.map(job => previous.get(job.id) === job && mutatingJob.current !== job.id
+              ? updates.get(job.id) ?? job : job)];
           lastListing.current.jobs = next;
           return next;
         });
-        if (payload.jobs.some(job => job.submission?.state === "removed" && snapshot.find(old => old.id === job.id)?.submission?.state === "submitted")) void loadGallery();
+        if (payload.jobs.some(job => job.submission?.state === "removed" && previous.get(job.id)?.submission?.state === "submitted")) void loadGallery();
       } catch { /* Keep the saved status until AAVSO can be checked. */ }
       finally { checking = false; }
     };
@@ -418,6 +429,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     if (!routeJobId || loading || !userId) return;
     const controller = new AbortController();
     const snapshot = latestJobs.current.find(job => job.id === routeJobId);
+    // The pending-job poll already reads this endpoint immediately on import.
+    if (snapshot && ["queued", "running", "uploading"].includes(snapshot.state)) return;
     const load = async () => {
       await Promise.resolve();
       if (controller.signal.aborted) return;
@@ -447,6 +460,10 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 
   // Poll every pending run so a queued import cannot block the other pills.
   const pollingJobIds = JSON.stringify(jobs.filter(job => ["queued", "running", "uploading"].includes(job.state)).map(job => job.id).sort());
+  const openingId = activeJob && activeJob.progress < 19 && ["queued", "running", "uploading"].includes(activeJob.state)
+    ? activeJob.id : null;
+  const foregroundImport = useRef<string | null>(null);
+  useEffect(() => { foregroundImport.current = openingId; }, [openingId]);
   const pendingSubmissionId = reloadCheckJobId ?? (activeJob?.submission?.state === "submitting" ? activeJob.id : jobs.find(job => job.submission?.state === "submitting")?.id);
   const confirmedSubmission = jobs.find(job => job.id === pendingSubmissionId && job.submission?.state === "submitted");
   const canCancelSubmission = submissionBusy && submissionProgress?.cancellable === true && Boolean(activeJob?.submission?.attemptId) && submissionProgress.attempt_id === activeJob?.submission?.attemptId;
@@ -462,6 +479,11 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       const snapshot = latestJobs.current.find(job => job.id === id);
       try {
         const response = await fetch(`/api/jobs/${encodeURIComponent(id)}`, { cache: "no-store", signal: controller.signal });
+        if (response.status === 404 && snapshot && !snapshot.execution && !controller.signal.aborted && mutatingJob.current !== id) {
+          setJobs(current => current.filter(job => job !== snapshot));
+          setObservationError({ id, message: "Observation not found." });
+          return;
+        }
         if (!response.ok) return;
         const payload = (await response.json()) as { job: JobRecord };
         if (!payload.job || controller.signal.aborted || mutatingJob.current === id) return;
@@ -472,12 +494,21 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         polling.delete(id);
       }
     };
-    const poll = () => { for (const id of ids) void pollJob(id); };
-    poll();
+    // Report the first download promptly. Keep the usual cadence for
+    // reductions, hidden tabs and all other jobs in this account.
+    const poll = () => {
+      for (const id of ids) if (id !== foregroundImport.current || window.document?.hidden) void pollJob(id);
+    };
+    for (const id of ids) void pollJob(id);
     const interval = window.setInterval(poll, 3500);
+    const opening = window.setInterval(() => {
+      const id = foregroundImport.current;
+      if (id && ids.includes(id) && !window.document?.hidden) void pollJob(id);
+    }, 1250);
     return () => {
       controller.abort();
       window.clearInterval(interval);
+      window.clearInterval(opening);
     };
   }, [pollingJobIds]);
 
@@ -1140,11 +1171,11 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     workbench: routeJobId && (loading || (user && !activeJob))
       ? <div className="product-page page-enter"><header className="page-head"><h1>Observation</h1></header><section className="records-empty records-empty--message" aria-live="polite">
           {observationError?.id === routeJobId && !loading
-            ? <><div><strong>Observation unavailable</strong><p>{observationError.message}</p><Link className="text-button" href="/observations">Back to observations</Link></div><button className="secondary-button" onClick={() => setObservationAttempt(attempt => attempt + 1)}>Try again</button></>
+            ? <><div><strong>Observation unavailable</strong><p>{observationError.message}</p><Link className="text-button" href="/observations">Back to observations<NavigationProgress /></Link></div><button className="secondary-button" onClick={() => setObservationAttempt(attempt => attempt + 1)}>Try again</button></>
             : <strong><LoaderCircle className="spin" /> Loading observation</strong>}
         </section></div>
       : <Workbench awaitingExecutionChoice={awaitingLocalChoice} inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} waitingForLock={browser.waitingForLock} onTakeControl={() => routeJobId ? browser.takeControl(routeJobId) : Promise.resolve()} awaitingChoice={awaitingLocalChoice} preparation={routeJobId ? browser.preparation[routeJobId] : undefined} onOpenLocal={() => void chooseExecution("browser")} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onClearSubmission={() => void clearUncertainSubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={openImportedObservation} user={user} job={workbenchJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onReopen={job => void reopenObservation(job)} canReopen={job => jobs.some(item => item.id === job.id)} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
-    gallery: <Gallery contributions={contributions} ownCode={user?.observerCode} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
+    gallery: <Gallery open={loadGallery} contributions={contributions} ownCode={user?.observerCode} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
     settings: <Settings user={user} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onNameSaved={savedName} />,
   };
 
@@ -1152,20 +1183,20 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     <div className="app-shell">
       <header className="site-header">
         <div className="workspace-brand">
-          <Link className="brand-button" href="/" aria-label="Exoplanet World home"><Wordmark /></Link>
+          <Link className="brand-button" href="/" aria-label="Exoplanet World home"><Wordmark /><NavigationProgress /></Link>
         </div>
         <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
         <nav className="site-nav" aria-label="Main navigation">
           <NavItem active={view === "observations"} href="/observations">Observations</NavItem>
-          <NavItem active={view === "workbench"} href="/observations/new" onNavigate={prepareNew}>New reductions</NavItem>
-          <NavItem active={view === "gallery"} href="/gallery" onIntent={() => publicPreloads.warm(galleryPreviewURL)}>Gallery</NavItem>
+          <NavItem active={view === "workbench"} href="/observations/new" onIntent={prepareArchive} onNavigate={prepareNew}>New reductions</NavItem>
+          <NavItem active={view === "gallery"} href="/gallery">Gallery</NavItem>
           <NavItem active={view === "settings"} href="/settings">Settings</NavItem>
         </nav>
         <div className="header-actions">
           <a className="icon-button" href="https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/" target="_blank" rel="noreferrer" aria-label="NASA Exoplanet Watch help"><CircleHelp /></a>
-          {user ? <Link className="account-button account-button--active" href="/settings">{user.observerCode ?? "Account"}</Link>
+          {user ? <Link className="account-button account-button--active" href="/settings">{user.observerCode ?? "Account"}<NavigationProgress /></Link>
             : <button className="account-button" onClick={openSignIn}>Sign in</button>}
-          <Link className="primary-button primary-button--compact header-new" href="/observations/new" aria-label="New reduction" onNavigate={prepareNew}><Plus aria-hidden="true" /><span>New reduction</span></Link>
+          <Link className="primary-button primary-button--compact header-new" href="/observations/new" aria-label="New reduction" onFocus={prepareArchive} onPointerEnter={prepareArchive} onTouchStart={prepareArchive} onNavigate={prepareNew}><Plus aria-hidden="true" /><span>New reduction</span><NavigationProgress /></Link>
         </div>
       </header>
 
@@ -1173,12 +1204,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         <div className="mobile-drawer">
           <div className="mobile-drawer__head"><Wordmark /><button onClick={() => setMobileNav(false)} aria-label="Close navigation"><X /></button></div>
           <nav aria-label="Mobile navigation">
-            <Link href="/observations" onNavigate={() => setMobileNav(false)}>Observations</Link>
-            <Link href="/observations/new" onNavigate={prepareNew}>New reductions</Link>
-            <Link href="/gallery" onFocus={() => publicPreloads.warm(galleryPreviewURL)} onPointerEnter={() => publicPreloads.warm(galleryPreviewURL)} onNavigate={() => setMobileNav(false)}>Gallery</Link>
-            <Link href="/settings" onNavigate={() => setMobileNav(false)}>Settings</Link>
+            <Link href="/observations" onNavigate={() => setMobileNav(false)}>Observations<NavigationProgress /></Link>
+            <Link href="/observations/new" onFocus={prepareArchive} onPointerEnter={prepareArchive} onNavigate={prepareNew}>New reductions<NavigationProgress /></Link>
+            <Link href="/gallery" onNavigate={() => setMobileNav(false)}>Gallery<NavigationProgress /></Link>
+            <Link href="/settings" onNavigate={() => setMobileNav(false)}>Settings<NavigationProgress /></Link>
           </nav>
-          {user ? <Link className="mobile-account" href="/settings" onNavigate={() => setMobileNav(false)}>Account</Link>
+          {user ? <Link className="mobile-account" href="/settings" onNavigate={() => setMobileNav(false)}>Account<NavigationProgress /></Link>
             : <button className="mobile-account" onClick={() => { setMobileNav(false); openSignIn(); }}>Sign in</button>}
         </div>
       )}
@@ -1239,7 +1270,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 }
 
 function NavItem({ children, active, href, onNavigate, onIntent }: { children: React.ReactNode; active: boolean; href: string; onNavigate?: () => void; onIntent?: () => void }) {
-  return <Link className={active ? "nav-item nav-item--active" : "nav-item"} href={href} onFocus={onIntent} onPointerEnter={onIntent} aria-current={active ? "page" : undefined} onNavigate={onNavigate}>{children}</Link>;
+  return <Link className={active ? "nav-item nav-item--active" : "nav-item"} href={href} onFocus={onIntent} onPointerEnter={onIntent} aria-current={active ? "page" : undefined} onNavigate={onNavigate}>{children}<NavigationProgress /></Link>;
 }
 
 function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds = [], onNew, onSignIn, onJobUpdated, submission = { submit: async () => {}, busy: false, progress: null, error: "", connectOpen: false } }: { submission?: SubmissionPipeline; loading: boolean; user: User | null; jobs: JobRecord[]; accountJobIds?: string[]; browserJobIds?: string[]; onNew: () => void; onSignIn: () => void;
@@ -1262,7 +1293,7 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
       : <section className="observation-list">{visible.map((job) => {
         const expiry = inputExpiryLabel(job, expiryNow, browserJobIds.includes(job.id));
         const warmReview = () => { if (job.state === "ready" && allowListingPreload()) void import("./observation-selection").catch(() => {}); };
-        return <Link key={job.id} onFocus={warmReview} onPointerEnter={warmReview} className="observation-row" href={observationPath(job.id)}><span className={`job-state job-state--${job.state}`}>{jobStatusLabel(job)}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></Link>; })}</section>}
+        return <Link key={job.id} onFocus={warmReview} onPointerEnter={warmReview} className="observation-row" href={observationPath(job.id)}><span className={`job-state job-state--${job.state}`}>{jobStatusLabel(job)}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /><NavigationProgress /></Link>; })}</section>}
   </div>;
 }
 
@@ -1295,7 +1326,7 @@ function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedEx
       {executionControl}
       {reductionStep > 0 && job?.state !== "cancelled" && <div className="task-progress" aria-label={`Step ${reductionStep} of 4`}><i style={{ width: `${(reductionStep / 4) * 100}%` }} /></div>}
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your AAVSO account</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
-      {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data</Link><PublicArchiveBrowser key={user?.id} onImported={onImported} /></> : <RequestStep key={user?.id} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
+      {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data<NavigationProgress /></Link><PublicArchiveBrowser key={user?.id} onImported={onImported} /></> : <RequestStep key={user?.id} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
       {!browserView && step === 3 && !job && <UploadStep execution={execution} progress={uploadProgress} onUpload={onUpload} onCheckout={onCheckout} onBrowse={onBrowse} />}
       <ObservationActivityContext value={onActivity}>{browserView && browserContent}</ObservationActivityContext>
       <ObservationActivityContext value={onActivity}>{!browserView && job && <ObservationStage job={job} observerCode={user?.observerCode ?? null} disabled={jobActionBusy} onConnect={onConnect} onStart={selection => onStart(job, selection)} onRetry={() => onRetry(job)} onEdit={() => onStop(job, false)} onReset={onReset} onSubmit={() => void onSubmit(job)} onClearSubmission={() => void onClearSubmission(job)} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} submissionJobId={submissionJobId} />}</ObservationActivityContext>
@@ -1308,9 +1339,9 @@ function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedEx
 
 function RequestStep({ onCheckout, onHaveData, onBrowse }: { onCheckout: () => void; onHaveData: () => void; onBrowse: () => void }) {
   const preloads = useContext(ListingPreloadsContext);
-  const warm = useCallback(() => preloads?.warm("/api/microobservatory"), [preloads]);
+  const warm = useCallback(() => preloads?.warmArchives(), [preloads]);
   useEffect(() => whenIdle(warm), [warm]);
-  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><h2>Request a dataset</h2><Link className="primary-button single-task__action" href={PUBLIC_ARCHIVE_PATH} onPointerEnter={warm} onFocus={warm} onClick={onBrowse}><FileArchive /> Browse public archive</Link><a className="secondary-button request-archive" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></a><button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button><SubmittedObservationHistory /></section>;
+  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><h2>Request a dataset</h2><Link className="primary-button single-task__action" href={PUBLIC_ARCHIVE_PATH} onTouchStart={warm} onPointerEnter={warm} onFocus={warm} onClick={onBrowse}><FileArchive /> Browse public archive<NavigationProgress /></Link><a className="secondary-button request-archive" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></a><button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button><SubmittedObservationHistory /></section>;
 }
 
 function UploadStep({ execution, progress, onUpload, onCheckout, onBrowse }: { execution: ReductionExecution; progress: number | null; onUpload: (file: File) => void; onCheckout: () => void; onBrowse: () => void }) {
@@ -1385,7 +1416,7 @@ function FailureStep({ job, disabled = false, onRetry, onReset }: { job: JobReco
   const preliminary = Boolean(job.error?.includes("predicted mid-transit is outside these frames"));
   const details = <section className="single-task single-task--failure"><span className="single-task__icon"><X /></span><span className="micro-label">{failure.needsArchive ? "IMPORT STOPPED" : failure.needsParameters ? "FIT PARAMETERS NEEDED" : job.progress < 19 ? "INSPECTION STOPPED" : "REDUCTION STOPPED"}</span><h2>{failure.title}</h2><p>{failure.message}</p>
     <button className="primary-button single-task__action" disabled={disabled} onClick={failure.needsUpload ? onReset : failure.needsReload ? () => window.location.reload() : onRetry}>{failure.needsUpload ? <CloudUpload /> : <RefreshCw />} {failure.action}</button>
-    {failure.needsArchive && <Link className="text-button" href={PUBLIC_ARCHIVE_PATH}>Open archive</Link>}
+    {failure.needsArchive && <Link className="text-button" href={PUBLIC_ARCHIVE_PATH}>Open archive<NavigationProgress /></Link>}
     <SupportLink jobId={job.id} stage="reduction" />{!failure.needsUpload && <button className="text-button" disabled={disabled} onClick={onReset}>Use another upload</button>}</section>;
   return preliminary ? <><QuickLookCurve key={job.id} jobId={job.id} stopped />{details}</> : details;
 }
@@ -1422,7 +1453,12 @@ function ArtifactList({ job }: { job: JobRecord }) {
   return <div className="artifact-strip">{visible.map((artifact) => <a key={artifact.path} href={resolveArtifact?.(job.id, artifact.path) ?? artifactUrl(job, artifact)} target={artifact.kind === "package" ? undefined : "_blank"} rel="noreferrer"><FileArchive /><span><strong>{artifact.name}</strong><small>{formatBytes(artifact.size)}</small></span><Download /></a>)}</div>;
 }
 
-function Gallery({ contributions: loaded, initial, planets: planetIndex, planet, catalog, loading, error, onRetry, ownCode }: { ownCode?: string | null; contributions: GalleryCard[]; initial?: GalleryCard[]; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog; loading: boolean; error: string; onRetry: () => void }) {
+function Gallery({ open, complete, contributions: loaded, initial, planets: planetIndex, planet, catalog, loading, error, onRetry, ownCode }: { open: (navigation: boolean, serverCards?: GalleryCard[]) => void; ownCode?: string | null; contributions: GalleryCard[]; initial?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog; loading: boolean; error: string; onRetry: () => void }) {
+  useEffect(() => {
+    // Only the index routes supply the complete set. A single planet has a subset.
+    const timer = window.setTimeout(() => open(true, complete && !planet ? initial : undefined), 0);
+    return () => window.clearTimeout(timer);
+  }, [open, initial, complete, planet]);
   // Keep the server's cards on screen until the complete list replaces them. A planet
   // page is sent only its own light curves, so a partial list never replaces them.
   const contributions = initial?.length && (!loaded.length || (planet ? loading || Boolean(error) : loading && loaded.length < initial.length)) ? initial : loaded;
@@ -1441,18 +1477,25 @@ function Gallery({ contributions: loaded, initial, planets: planetIndex, planet,
     }, 400);
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [search]);
-  const matches = (item: GalleryCard) => matchesGallerySearch(item,search,resolvedSearch?.search === search ? resolvedSearch.aliases : []);
-  const groups = galleryPlanets(contributions), slugs = new Map(groups.map(group => [group.key, group.slug]));
+  const matches = useCallback((item: GalleryCard) =>
+    matchesGallerySearch(item, search, resolvedSearch?.search === search ? resolvedSearch.aliases : []), [search, resolvedSearch]);
+  const groups = useMemo(() => galleryPlanets(contributions), [contributions]);
+  const slugs = useMemo(() => new Map(groups.map(group => [group.key, group.slug])), [groups]);
   const shown = planet && (planet.key ? groups.find(group => group.key === planet.key) : planetBySlug(groups, planet.slug));
-  const filtered = planet ? shown?.cards ?? [] : contributions.filter(matches);
+  const filtered = useMemo(() => planet ? shown?.cards ?? [] : search ? contributions.filter(matches) : contributions,
+    [planet, shown, search, contributions, matches]);
   // A search by observer lists the planets they observed, each with all of its light curves.
-  const listed = planetIndex ? groups.filter(group => group.cards.some(matches)) : [];
+  const listed = useMemo(() => planetIndex ? search ? groups.filter(group => group.cards.some(matches)) : groups : [],
+    [planetIndex, search, groups, matches]);
+  const cards = useMemo(() => planetIndex ? null : filtered.map((contribution) => <ContributionCard key={contribution.id} contribution={contribution} own={Boolean(ownCode) && contribution.observerCode === ownCode}
+        planetHref={planet || !slugs.has(planetKey(contribution.target)) ? undefined : `/gallery/planets/${slugs.get(planetKey(contribution.target))}`} />),
+    [planetIndex, filtered, ownCode, planet, slugs]);
   const planetSection = Boolean(planetIndex || planet);
   // A planet's card carries the page heading, so the plain heading shows only without the card.
   return <div className="product-page page-enter">{!(planet && shown) && <header className="page-head"><h1>{planet ? `${planet.name ?? "Planet"} light curves` : planetIndex ? "Planets" : "Light curve gallery"}</h1></header>}
     <nav className="record-tabs gallery-tabs" aria-label="Gallery sections">
-      <Link href="/gallery" className={planetSection ? undefined : "active"} aria-current={planetSection ? undefined : "page"}>Light curves</Link>
-      <Link href="/gallery/planets" className={planetSection ? "active" : undefined} aria-current={planetIndex ? "page" : undefined}>Planets</Link>
+      <Link href="/gallery" className={planetSection ? undefined : "active"} aria-current={planetSection ? undefined : "page"}>Light curves<NavigationProgress /></Link>
+      <Link href="/gallery/planets" className={planetSection ? "active" : undefined} aria-current={planetIndex ? "page" : undefined}>Planets<NavigationProgress /></Link>
     </nav>
     {planet ? shown && <><PlanetCard name={planet.name ?? shown.name} entry={catalog?.[shown.key]} lightCurves={shown.cards.length} observers={shown.observers}
         firstObserved={shown.firstObserved} lastObserved={shown.lastObserved} /><PlanetOrbit name={planet.name ?? shown.name} facts={catalog?.[shown.key]?.facts} /><PlanetSectionHeading>Light curves</PlanetSectionHeading></>
@@ -1463,13 +1506,12 @@ function Gallery({ contributions: loaded, initial, planets: planetIndex, planet,
       {Array.from({length:6}, (_, index) => <div key={index} className="gallery-card gallery-card--loading" aria-hidden="true">
         <div className="gallery-card__head"><i /><i /></div><div className="gallery-card__plots" data-loading="" /><div className="gallery-card__body"><i /><i /></div>
       </div>)}</section>
-      : planet && !shown ? !error && <section className="records-empty records-empty--message"><strong>No light curves for this planet</strong><Link className="secondary-button" href="/gallery/planets">All planets</Link></section>
+      : planet && !shown ? !error && <section className="records-empty records-empty--message"><strong>No light curves for this planet</strong><Link className="secondary-button" href="/gallery/planets">All planets<NavigationProgress /></Link></section>
       : !error && !contributions.length ? <section className="records-empty records-empty--message"><strong>No submitted observations yet</strong></section>
       : !(planetIndex ? listed : filtered).length && !error ? <section className="records-empty records-empty--message"><strong>{planetIndex ? "No planets match your search" : "No observations match your search"}</strong></section>
       : planetIndex ? <PlanetGrid>{listed.map(group => <PlanetCardLink key={group.key} name={group.name} entry={catalog?.[group.key]}
         lightCurves={group.cards.length} href={`/gallery/planets/${group.slug}`} />)}</PlanetGrid>
-      : <section className="gallery-grid">{filtered.map((contribution) => <ContributionCard key={contribution.id} contribution={contribution} own={Boolean(ownCode) && contribution.observerCode === ownCode}
-        planetHref={planet || !slugs.has(planetKey(contribution.target)) ? undefined : `/gallery/planets/${slugs.get(planetKey(contribution.target))}`} />)}</section>}
+      : <section className="gallery-grid">{cards}</section>}
   </div>;
 }
 
@@ -1485,7 +1527,7 @@ function ContributionCard({ contribution, planetHref, own = false }: { contribut
         <div><dt>Observer</dt><dd>{observerAttribution(contribution)}</dd></div>
       </dl>
       <div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>
-        {own && <Link href={`/observations/${encodeURIComponent(contribution.id)}`}>Open observation <ArrowRight /></Link>}
+        {own && <Link href={`/observations/${encodeURIComponent(contribution.id)}`}>Open observation <ArrowRight /><NavigationProgress /></Link>}
         {contribution.hasDownload && <a href={`/api/gallery/${encodeURIComponent(contribution.id)}/download`} aria-label={`Download all files for ${contribution.target} as ZIP`}><Download /> Download ZIP</a>}
       </div>
     </div>

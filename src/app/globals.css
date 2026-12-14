@@ -797,3 +797,29 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .lco-session > details > summary::after { content: "›"; font-size: 1.25rem; text-align: center; }
 .lco-session > details[open] > summary::after { transform: rotate(90deg); }
 .lco-session > details > ul { margin-inline-start: clamp(12px, 3vw, 24px); border-inline-start: 2px solid var(--line); }
+
+/* Keep the pressed link in place, even inside clipped or transformed cards. */
+a:has(> .navigation-progress) { cursor: progress; opacity: .68; }
+body:has(.navigation-progress)::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 10000;
+  height: 3px;
+  pointer-events: none;
+  background: #48a978;
+  transform-origin: left;
+  animation: route-progress 5s cubic-bezier(.12,.65,.18,1) forwards;
+}
+@keyframes route-progress { from { transform: scaleX(.16); } to { transform: scaleX(.94); } }
+@media (prefers-reduced-motion: reduce) {
+  body:has(.navigation-progress)::before { animation: none; }
+}
+
+.archive-run__actions .secondary-button:disabled:has([role="status"]) {
+  opacity: 1;
+  color: #246343;
+  background: #eff9f3;
+  border-color: #b9ddc7;
+  cursor: progress;
+}

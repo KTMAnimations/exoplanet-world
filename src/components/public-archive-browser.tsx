@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { MicroObservatoryBrowser } from "@/components/microobservatory-browser";
 import { LiverpoolBrowser } from "./liverpool-browser";
 import type { JobRecord } from "@/lib/jobs";
@@ -14,19 +14,13 @@ export function PublicArchiveBrowser(props: { onImported: (job: JobRecord) => vo
   const [provider, setProvider] = useState<Provider>("microobservatory");
   const [visited, setVisited] = useState<Provider[]>(["microobservatory"]);
   const preloads = useContext(ListingPreloadsContext);
-  const [listed, setListed] = useState(false);
-  const onInitialListing = useCallback(() => setListed(true), []);
   useEffect(() => {
-    if (!listed || !preloads || provider !== "microobservatory") return;
-    let cancelled = false;
-    const cancelIdle = whenIdle(() => {
-      void (async () => {
-        if (!visited.includes("lco")) await preloads.warm(firstLcoSessions);
-        if (!cancelled && !visited.includes("liverpool")) await preloads.warm("/api/liverpool");
-      })();
+    if (!preloads) return;
+    return whenIdle(() => {
+      if (!visited.includes("lco")) void preloads.warm(firstLcoSessions);
+      if (!visited.includes("liverpool")) void preloads.warm("/api/liverpool");
     });
-    return () => { cancelled = true; cancelIdle(); };
-  }, [listed, preloads, provider, visited]);
+  }, [preloads, visited]);
   const warm = (tab: Provider, url: string) => { if (!visited.includes(tab)) preloads?.warm(url); };
   const choose = (next: Provider) => {
     setProvider(next);
@@ -38,7 +32,7 @@ export function PublicArchiveBrowser(props: { onImported: (job: JobRecord) => vo
       <button className={provider === "lco" ? "active" : ""} aria-pressed={provider === "lco"} onPointerEnter={() => warm("lco", firstLcoSessions)} onFocus={() => warm("lco", firstLcoSessions)} onTouchStart={() => warm("lco", firstLcoSessions)} onClick={() => choose("lco")}>Las Cumbres Observatory</button>
       <button className={provider === "liverpool" ? "active" : ""} aria-pressed={provider === "liverpool"} onPointerEnter={() => warm("liverpool", "/api/liverpool")} onFocus={() => warm("liverpool", "/api/liverpool")} onTouchStart={() => warm("liverpool", "/api/liverpool")} onClick={() => choose("liverpool")}>Liverpool Telescope</button>
     </div>
-    <div hidden={provider !== "microobservatory"}><MicroObservatoryBrowser {...props} preloads={preloads ?? undefined} onInitialListing={onInitialListing} onChooseLco={() => choose("lco")} /></div>
+    <div hidden={provider !== "microobservatory"}><MicroObservatoryBrowser {...props} preloads={preloads ?? undefined} onChooseLco={() => choose("lco")} /></div>
     {visited.includes("lco") && <div hidden={provider !== "lco"}><MicroObservatoryBrowser {...props} preloads={preloads ?? undefined} provider="lco" active={provider === "lco"} /></div>}
     {visited.includes("liverpool") && <div hidden={provider !== "liverpool"}><LiverpoolBrowser {...props} preloads={preloads ?? undefined} active={provider === "liverpool"} /></div>}
   </>;

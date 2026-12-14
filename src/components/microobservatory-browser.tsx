@@ -28,10 +28,10 @@ async function fetchListing(signal?: AbortSignal, search?: LcoQuery, checks = fa
   return readApiResponse<ArchiveListing>(response, "Could not load the archive");
 }
 
-export function MicroObservatoryBrowser({ onImported, provider = "microobservatory", onChooseLco, onInitialListing, preloads, active = true }: {
+export function MicroObservatoryBrowser({ onImported, provider = "microobservatory", onChooseLco, preloads, active = true }: {
   onImported: (job: JobRecord) => void;
   provider?: "microobservatory" | "lco";
-  onChooseLco?: () => void; onInitialListing?: () => void;
+  onChooseLco?: () => void;
   active?: boolean; preloads?: ListingPreloads;
 }) {
   const isLco = provider === "lco";
@@ -73,11 +73,11 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     if (isLco) return;
     const controller = new AbortController();
     const initial = preloads ? preloads.read("/api/microobservatory", controller.signal).then(response => readApiResponse<ArchiveListing>(response, "Could not load the archive")) : fetchListing(controller.signal);
-    void initial.then(payload => { if (!controller.signal.aborted) { listingLoadedAt.current = Date.now(); setListing(payload); onInitialListing?.(); } })
+    void initial.then(payload => { if (!controller.signal.aborted) { listingLoadedAt.current = Date.now(); setListing(payload); } })
       .catch(error => { if (!controller.signal.aborted) setError(apiErrorMessage(error, "Could not load the archive")); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [isLco, preloads, onInitialListing]);
+  }, [isLco, preloads]);
   const historyQuery = listing?.historyPending ? listing.query : undefined;
   const microHistoryPending = !isLco && Boolean(listing?.historyPending);
   useEffect(() => {
@@ -196,7 +196,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
         <div className="archive-run__frames"><strong>{run.frames} frames{isLco && run.incomplete ? " found" : ""}</strong><span className={!run.calibrated && !run.darks ? "archive-no-darks" : undefined}>{run.calibrated ? "LCO calibrated" : run.darks ? `${run.darks} matching darks` : "No matching darks"}</span><small>{run.exposure}s · {run.filter} · {run.camera}</small>{rowError?.id === run.id && <small className="archive-no-darks" role="alert">{rowError.message}</small>}{run.import_error && <small className="archive-no-darks">{isLco && run.refine_query ? "Partial sequence" : run.import_error}</small>}</div>
         <div className="archive-run__actions">
           {isLco && run.refine_query ? <button className="secondary-button" aria-label={`Load full sequence for ${run.target}, night ${run.night}`} disabled={loading || importing !== null || flagging !== null || run.badData} onClick={() => void refineRun(run)}>{refining === run.id ? <LoaderCircle className="spin" /> : <Search />}{refining === run.id ? "Loading…" : "Load full sequence"}</button>
-            : <button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}${isLco ? `, ${run.filter}, ${run.camera}, ${run.exposure}s` : ""}${(run.history?.length || run.submissions?.length) ? " again" : ""}`} disabled={loading || importing !== null || flagging !== null || run.badData || Boolean(run.import_error) || (!isLco && run.frames + run.darks > 599)} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => void importRun(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? "Starting…" : (run.history?.length || run.submissions?.length) ? "Import again" : "Import"}</button>}
+            : <button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}${isLco ? `, ${run.filter}, ${run.camera}, ${run.exposure}s` : ""}${(run.history?.length || run.submissions?.length) ? " again" : ""}`} disabled={loading || importing !== null || flagging !== null || run.badData || Boolean(run.import_error) || (!isLco && run.frames + run.darks > 599)} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => void importRun(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? <span role="status">Checking import…</span> : (run.history?.length || run.submissions?.length) ? "Import again" : "Import"}</button>}
           <button className="archive-run__flag" aria-label={`${run.badData ? "Undo bad-data flag for" : "Mark as bad data:"} ${run.target}, night ${run.night}`} aria-pressed={Boolean(run.badData)} title={run.badData ? "Undo your flag for this dataset" : "Flag only this observing dataset for your account"} disabled={loading || importing !== null || flagging !== null} onClick={() => void flagRun(run)}>{flagging === run.id ? <LoaderCircle className="spin" /> : <Flag fill={run.badData ? "currentColor" : "none"} />}</button>
         </div>
       </li>;

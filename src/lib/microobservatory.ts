@@ -47,13 +47,24 @@ export function originalFrameName(name: string) {
     .replace(/^MOBS_.+_[a-f0-9]{32}_/i, "").toLowerCase();
 }
 
+// A listing checks many runs against the same immutable history snapshot.
+// Reuse the normalized filenames only for the lifetime of each snapshot.
+const frameNames = new WeakMap<string[], Set<string>>();
+
 export function archiveHistory(run: ArchiveRun, history: ObservationHistory[]): ArchiveHistoryMatch[] {
   const files = new Set(run.science_files?.map(originalFrameName));
   if (!files.size) return [];
+  const telescope = run.telescope.trim().toLowerCase();
   return history.flatMap(item => {
-    if (item.telescope?.trim().toLowerCase() !== run.telescope.trim().toLowerCase()) return [];
-    const previous = new Set(item.files.map(originalFrameName));
-    const overlap = [...files].filter(file => previous.has(file)).length;
+    if (!item.files?.length || item.telescope?.trim().toLowerCase() !== telescope) return [];
+    let previous = frameNames.get(item.files);
+    if (!previous) {
+      previous = new Set(item.files.map(originalFrameName));
+      frameNames.set(item.files, previous);
+    }
+    const [smaller, larger] = previous.size < files.size ? [previous, files] : [files, previous];
+    let overlap = 0;
+    smaller.forEach(file => { if (larger.has(file)) overlap++; });
     return overlap ? [{ id: item.id, submitted: item.submitted, overlap, sameFrames: overlap === files.size && overlap === previous.size }] : [];
   }).sort((a, b) => Number(b.submitted) - Number(a.submitted) || b.overlap - a.overlap);
 }

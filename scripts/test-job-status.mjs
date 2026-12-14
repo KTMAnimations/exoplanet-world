@@ -108,7 +108,7 @@ test("live polling updates all pending pills independently and preserves local a
   let releaseQueue;
   let releaseEdit;
   vm.runInNewContext(effect, {
-    jobs, latestJobs, activeJob: { id: "selected", state: "succeeded" }, reloadCheckJobId: null,
+    jobs, latestJobs, useRef: current => ({ current }), activeJob: { id: "selected", state: "succeeded" }, reloadCheckJobId: null,
     submissionBusy: false, submissionProgress: null,
     mutatingJob: { current: null }, AbortController,
     useEffect: callback => { cleanup = callback(); },
@@ -312,4 +312,19 @@ test('Local opening progress uses transferred frames and bytes instead of an unb
   assert.equal(reductionProgress('Copying original input · 100%').percent,100);
   for(const message of ['Copying original input · 101%','Copying original input · -5%','Downloaded 13 of 12 original frames…','Downloaded 0 of 0 original frames…'])
     assert.equal(reductionProgress(message),null);
+});
+
+test("waiting import status preserves log changes without writing an identical job", async () => {
+  const row = { id: "import", state: "queued", progress: 1, message: "Waiting", target: null,
+    telescope: null, observed_at: null, frame_count: null, error: null, artifacts: [], quality: null };
+  let updates = 0;
+  const status = load("../src/lib/job-status.ts", {
+    "@/lib/db": { query: async () => { updates++; return { rows: [{ ...row, progress: 2 }] }; } },
+    "@/lib/worker": { getWorkerJob: async () => ({ ...row, log_tail: "New log" }) },
+  });
+  const same = await status.refreshWorkerJob(row);
+  assert.equal(same.logTail, "New log");
+  assert.equal(updates, 0);
+  assert.equal((await status.refreshWorkerJob({ ...row, progress: 0 })).refreshed, true);
+  assert.equal(updates, 1);
 });

@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { NavigationProgress } from "@/components/navigation-progress";
 import { ArrowUpRight } from "lucide-react";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import type { GalleryCard } from "@/lib/gallery";
@@ -54,7 +55,7 @@ export function GalleryPlots({ contribution, planetHref }: { contribution: Galle
   const current = graphs.find(graph => graph.key === selected);
   const pending = selected !== "geometry" && current?.source === "exotic" && !ready.includes(selected);
   return <>
-    <div className="gallery-card__head" onPointerEnter={() => setEngaged(true)} onFocus={() => setEngaged(true)}><h2>{planetHref ? <Link href={planetHref} prefetch={false}>{contribution.target}</Link> : contribution.target}</h2>
+    <div className="gallery-card__head" onPointerEnter={() => setEngaged(true)} onFocus={() => setEngaged(true)}><h2>{planetHref ? <Link href={planetHref} prefetch={false}>{contribution.target}<NavigationProgress /></Link> : contribution.target}</h2>
       <div className="record-tabs" role="group" aria-label={`Scientific output for ${contribution.target}`}>
         {graphs.map(graph => <button type="button" key={graph.key} aria-pressed={selected === graph.key} className={selected === graph.key ? "active" : ""}
           onPointerEnter={() => preload(graph.key)} onFocus={() => preload(graph.key)} onClick={() => choose(graph.key)}>{graph.label}</button>)}

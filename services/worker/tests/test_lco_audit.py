@@ -47,7 +47,10 @@ class LcoAuditTests(unittest.TestCase):
         Image.new("RGB", (30, 20)).save(output / "FOV_WASP52_LinearStretch.png")
         (output / "temp").mkdir()
         (output / "temp/FinalParams_WASP52.json").write_text('{"fitted":"native values"}')
-        (output / "temp/FinalLightCurve_WASP52.csv").write_text('time,flux\n2461320.1,1\n')
+        # The saved EXOTIC curve must match both measurements in REPORT.
+        (output / "temp/FinalLightCurve_WASP52.csv").write_text(
+            "# time,phase,flux,uncertainty,transit,correction\n"
+            "2461320.1,-0.05,1,0.01,1,1\n2461320.2,0,0.99,0.01,0.99,1\n")
         (self.root / "observing-setup.json").write_text(json.dumps(self.cpt))
         (self.root / "dataset").mkdir()
         (self.root / "dataset/lco-provenance.json").write_text(json.dumps({"id":"a"*64,"files":[

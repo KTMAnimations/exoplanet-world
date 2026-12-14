@@ -25,11 +25,13 @@ export async function GET(_request: Request, context: Context) {
 
     if (existing.rows[0].state === "deleting") return NextResponse.json({ error: "This run is being deleted." }, { status: 409 });
 
-    const { logTail } = await refreshWorkerJob(existing.rows[0]);
-
-    const refreshed = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
-    if (!refreshed.rows[0]) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
-    const job = await reconcileAavsoSubmission(refreshed.rows[0], user.id, undefined, user.observerCode);
+    const { job: updated, logTail, refreshed } = await refreshWorkerJob(existing.rows[0]);
+    // UPDATE ... RETURNING already read this owned row. Without a successful
+    // write, recheck for actions (including deletion) during the worker call.
+    const current = refreshed ? updated : (await query<JobRow>(
+      "SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id])).rows[0];
+    if (!current) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
+    const job = await reconcileAavsoSubmission(current, user.id, undefined, user.observerCode);
     const serialized = serializeJob(await withImportQueuePosition(job));
     // Opening/polling a run replaces its list entry. Return the same read-only
     // expiry status so that replacement cannot discard a valid countdown.

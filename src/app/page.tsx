@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
+import { NavigationProgress } from "@/components/navigation-progress";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { AavsoShare } from "@/components/aavso-share";
 import { ExampleCurves } from "@/components/example-curves";
@@ -32,8 +33,8 @@ export default function Home() {
           <div className={styles.heroCopy}>
             <HeroHeading id="hero-heading" />
             <p className={styles.heroIntro}>{PROJECT_DESCRIPTION}</p>
-            <Link className={styles.primaryLink} href="/observations/new">Start your first project <ArrowRight size={18} aria-hidden="true" /></Link>
-            <Link className={styles.heroMore} href="/contact#educators">Start a school or club project</Link>
+            <Link className={styles.primaryLink} href="/observations/new">Start your first project <ArrowRight size={18} aria-hidden="true" /><NavigationProgress /></Link>
+            <Link className={styles.heroMore} href="/contact#educators">Start a school or club project<NavigationProgress /></Link>
             <HomeFilm />
           </div>
           <figure className={styles.heroFigure}>

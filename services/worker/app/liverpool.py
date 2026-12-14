@@ -219,26 +219,47 @@ class Archive:
         self.cache, self.lock = OrderedDict(), Lock()
         self.on_listing = None  # The saved index keeps what a live read found.
 
-    def listing(self, target, night, instrument, *, fresh=False):
+    def listing(self, target, night, instrument, *, fresh=False, selected=""):
         search = query(target, night, instrument)
         key = tuple(search.values())
+        if selected and not re.fullmatch(r"[a-f0-9]{64}", selected):
+            raise ValueError("Choose a Liverpool sequence from the results.")
+        # Keep one complete night in memory. A direct import needs only one
+        # header. A later search can screen the remaining filters without
+        # scanning the archive again or publishing a partial night to the index.
         with self.lock:
             saved = self.cache.get(key)
-            if not fresh and saved and time.monotonic() - saved[0] < 120:
-                return saved[1]
-        frames, truncated = self.scan(instrument, night, (date.fromisoformat(night) + timedelta(days=1)).isoformat(), target=target, limit=MAX_FRAMES)
-        runs = group_runs(frames, search, truncated)
-        for run in runs:
-            if not run["import_error"] and run["files"]:
-                screened, message = header_error(run)
-                if screened:
-                    run["header_error"] = run["import_error"] = message
-        result = {"runs": runs, "truncated": truncated, "query": search,
-                  "source_url": SOURCE + "/DataProd/", "fetched_at": datetime.now(timezone.utc).isoformat()}
+        if not fresh and saved and time.monotonic() - saved[0] < 120:
+            fetched, result, checked = saved
+            if not selected and all(run["id"] in checked for run in result["runs"]):
+                return result
+        else:
+            frames, truncated = self.scan(instrument, night, (date.fromisoformat(night) + timedelta(days=1)).isoformat(),
+                                          target=target, limit=MAX_FRAMES)
+            result = {"runs": group_runs(frames, search, truncated), "truncated": truncated, "query": search,
+                      "source_url": SOURCE + "/DataProd/", "fetched_at": datetime.now(timezone.utc).isoformat()}
+            fetched, checked = time.monotonic(), set()
+        # Copy on write so other readers cannot see half-checked rows.
+        checked = checked.copy()
+        runs = []
+        for original in result["runs"]:
+            run = original
+            if (not selected or run["id"] == selected) and run["id"] not in checked:
+                if not run["import_error"] and run["files"]:
+                    screened, message = header_error(run)
+                    if screened:
+                        run = {**run, "header_error": message, "import_error": message}
+                checked.add(run["id"])
+            runs.append(run)
+        result = {**result, "runs": runs}
         with self.lock:
-            self.cache[key] = (time.monotonic(), result)
-            while len(self.cache) > 8:
-                self.cache.popitem(last=False)
+            current = self.cache.get(key)
+            if not current or current is saved or current[0] < fetched:
+                self.cache[key] = (fetched, result, checked)
+                while len(self.cache) > 8:
+                    self.cache.popitem(last=False)
+        if selected:
+            return {**result, "runs": [run for run in runs if run["id"] == selected]}
         if self.on_listing:
             try:
                 self.on_listing(result)
@@ -272,7 +293,7 @@ class Archive:
         return parse_listing(html, {"instrument": instrument, "start": start, "end": end, "target": target}, limit=limit)
 
     def select(self, run_id, search, *, fresh=False):
-        run = next((r for r in self.listing(**search, fresh=fresh)["runs"] if r["id"] == run_id), None)
+        run = next((r for r in self.listing(**search, fresh=fresh, selected=run_id)["runs"] if r["id"] == run_id), None)
         if not run:
             raise ValueError("This Liverpool sequence changed. Search again.")
         if run["import_error"]:

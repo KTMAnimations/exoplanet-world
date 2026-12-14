@@ -322,6 +322,51 @@ class LcoTests(unittest.TestCase):
         session.get.side_effect = get
         return session
 
+    def test_live_scoped_lookup_hands_off_one_complete_sequence_without_repeating_pages(self):
+        search = query("HAT-P-32", "2020-11-13", "2020-11-13", camera="kb92", filter="V",
+                       site="elp", telescope_id="0m4a", grouping="night")
+        calls = []
+
+        def page(params):
+            calls.append(params["offset"])
+            return {"results": self.raw[params["offset"]:params["offset"] + 3]}
+
+        archive = Archive(api=page, remember=False, page_size=3)
+        listing = archive.listing(**search)
+        self.run = archive.select(listing["runs"][0]["id"], search)
+        self.assertEqual(calls, [0, 3, 6])  # A full last page still needs its short terminator.
+        self.assertNotIn("X-Amz", json.dumps([listing, self.run]))
+        session = self.import_run()
+        with patch("app.lco.archive", archive), patch("app.lco.api_json", side_effect=AssertionError("duplicate scan")), \
+                patch("app.lco.requests.Session", return_value=session), \
+                patch("app.lco_resources.shutil.disk_usage", return_value=shutil._ntuple_diskusage(20*1024**3, 0, 20*1024**3)):
+            import_archive(self.root, lambda *_: None, Event())
+        self.assertEqual(len(list((self.root / "dataset/science").iterdir())), 6)
+        self.assertIsNone(archive.take_verified_links(self.run))
+        self.assertNotIn("X-Amz", (self.root / "dataset/lco-provenance.json").read_text())
+
+    def test_scoped_handoff_rejects_old_changed_unscoped_or_ambiguous_pages(self):
+        search = query("HAT-P-32", "2020-11-13", "2020-11-13", "123", camera="kb92", filter="V",
+                       site="elp", telescope_id="0m4a")
+
+        def lookup(params, raw):
+            archive = Archive(api=lambda **_: {"results": raw}, remember=False)
+            listing = archive.listing(**params)
+            manifest = archive.select(listing["runs"][0]["id"], params)
+            return archive, manifest
+
+        archive, manifest = lookup(search, self.raw)
+        manifest["files"] = manifest["files"][:-1]
+        self.assertIsNone(archive.take_verified_links(manifest))
+        with patch("app.lco.time.monotonic", return_value=10):
+            archive, manifest = lookup(search, self.raw)
+        with patch("app.lco.time.monotonic", return_value=30):
+            self.assertIsNone(archive.take_verified_links(manifest))
+        for params, raw in [(self.search, self.raw), (search, self.raw + [self.raw[-1]]),
+                            (search, [dict(self.raw[0], url=""), *self.raw[1:]])]:
+            archive, manifest = lookup(params, raw)
+            self.assertIsNone(archive.take_verified_links(manifest))
+
     def test_import_refreshes_metadata_in_bulk_and_publishes_a_complete_original_archive(self):
         session = self.import_run()
         with patch("app.lco.api_json", return_value={"results": self.raw}), patch("app.lco.requests.Session", return_value=session), \

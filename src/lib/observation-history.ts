@@ -7,7 +7,7 @@ import type { ArchiveHistoryMatch, ObservationHistory } from "@/lib/microobserva
 type HistoryRow = { id: string; target: string | null; telescope: string | null; observed_at: string | null;
   state: string; submitted: boolean; receipt_url: string | null };
 
-export async function observationHistory(userId: string, includeFrames = true): Promise<ObservationHistory[]> {
+export async function observationHistory(userId: string, includeFrames = true, telescope?: string): Promise<ObservationHistory[]> {
   // Ownership is established before reading private source metadata. No public
   // gallery or other observer's reductions participate in this check.
   const { rows } = await query<HistoryRow>(`SELECT id, target, telescope, observed_at, state,
@@ -19,7 +19,10 @@ export async function observationHistory(userId: string, includeFrames = true): 
   for (let offset = 0; offset < rows.length; offset += 12) {
     const batch = await Promise.all(rows.slice(offset, offset + 12).map(async row => {
       let files: string[] = [];
-      if (work && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.id)) {
+      // archiveHistory only compares frames from the same telescope. Preserve
+      // every owned row for receipt matches, including jobs still importing.
+      const compare = telescope === undefined || row.telescope?.trim().toLowerCase() === telescope.trim().toLowerCase();
+      if (work && compare && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.id)) {
         try {
           const path = await realpath(/* turbopackIgnore: true */ join(work, row.id, "observation-review.json"));
           if (!path.startsWith(`${work}${sep}${row.id}${sep}`) || (await stat(/* turbopackIgnore: true */ path)).size > 16 * 1024 * 1024) throw new Error("Invalid review");
@@ -41,7 +44,22 @@ export async function observationHistory(userId: string, includeFrames = true): 
 // downloading archive metadata or reading every observation's frame review.
 export type ArchiveImportMatch = ArchiveHistoryMatch & { datasetKey: string; receiptId?: string };
 
+// The three first-page listings often arrive together. Share only the work
+// currently underway for this owner. Never cache a completed history or reuse
+// a listing's snapshot when the caller supplies its own set of observations.
+const readingImports = new Map<string, Promise<Map<string, ArchiveImportMatch[]>>>();
+
 export async function archiveImportHistory(userId: string, observations?: ObservationHistory[]): Promise<Map<string, ArchiveImportMatch[]>> {
+  if (observations) return readImports(userId, observations);
+  const pending = readingImports.get(userId);
+  if (pending) return pending;
+  const read = readImports(userId);
+  readingImports.set(userId, read);
+  try { return await read; }
+  finally { readingImports.delete(userId); }
+}
+
+async function readImports(userId: string, observations?: ObservationHistory[]) {
   observations ??= await observationHistory(userId, false);
   const matches = new Map<string, ArchiveImportMatch[]>();
   for (let offset = 0; offset < observations.length; offset += 12) {

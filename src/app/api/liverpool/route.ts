@@ -1,3 +1,4 @@
+import { ArchiveTiming } from "@/lib/archive-timing";
 import { liverpoolTiming } from "@/lib/archive-candidates";
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
@@ -81,9 +82,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const timing = new ArchiveTiming("liverpool");
   try {
     assertSameOrigin(request);
-    const user = await requireUser();
+    const user = await timing.measure("access", requireUser());
     const body = await jsonBody(request, 1024);
     const search = liverpoolQuery(body?.query);
     if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId))
@@ -91,12 +93,15 @@ export async function POST(request: Request) {
     // Imports wait their turn on the worker. Ten unopened ones per account keeps one person from filling the queue.
     const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 10", [user.id]);
     if (active.rows.length >= 10) throw new Response("Ten of your observations are still opening. Wait for one to finish, or remove one from Observations.", { status: 409 });
-    const listing = await browseLiverpool(search);
+    const [listing, bad, imports] = await Promise.all([
+      timing.measure("listing", browseLiverpool(search, body.runId)), timing.measure("flags", badArchiveDatasets(user.id)),
+      body.confirmImport === true ? null : timing.measure("receipts", archiveImportHistory(user.id)),
+    ]);
     const run = listing.runs.find(item => item.id === body.runId);
     if (!run) throw new Response("This Liverpool sequence changed. Search again.", { status: 409 });
     if (listing.truncated || run.import_error) throw new Response(run.import_error || "The complete sequence could not be verified.", { status: 422 });
-    if (isBadArchiveDataset(run, await badArchiveDatasets(user.id))) throw new Response("You marked this dataset as bad. Undo its flag before importing.", { status: 409 });
-    if (body.confirmImport !== true && (await archiveImportHistory(user.id)).get(archiveDatasetKey(run))?.length)
+    if (isBadArchiveDataset(run, bad)) throw new Response("You marked this dataset as bad. Undo its flag before importing.", { status: 409 });
+    if (imports?.get(archiveDatasetKey(run))?.length)
       return NextResponse.json({ confirmationRequired: true }, { status: 409, headers });
     const id = randomUUID();
     await query(`INSERT INTO jobs (id, user_id, source_name, state, progress, message, target, telescope, frame_count)
@@ -104,8 +109,8 @@ export async function POST(request: Request) {
     [id, user.id, `Liverpool-${run.target}-${run.night}.zip`, run.target, run.telescope, run.frames]);
     try {
       await rememberArchiveImport(user.id, id, run);
-      await createWorkerJob({ jobId: id, archivePath: `${id}/input.zip`, observerCode: user.observerCode,
-        inspectOnly: true, liverpoolRun: run.id, liverpoolQuery: search });
+      await timing.measure("worker", createWorkerJob({ jobId: id, archivePath: `${id}/input.zip`, observerCode: user.observerCode,
+        inspectOnly: true, liverpoolRun: run.id, liverpoolQuery: search }));
     } catch (error) {
       const message = error instanceof Response ? await error.text() : "Could not start the Liverpool import. Try again.";
       await query("UPDATE jobs SET state = 'failed', error = $2, message = 'Import could not start' WHERE id = $1", [id, message]);
@@ -113,7 +118,9 @@ export async function POST(request: Request) {
     }
     const saved = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     return NextResponse.json({ job: serializeJob(saved.rows[0]) }, { status: 202, headers });
-  } catch (error) { return failure(error, "Could not import this Liverpool sequence. Try again."); }
+  } catch (error) { return failure(error, "Could not import this Liverpool sequence. Try again."); } finally {
+    timing.finish();
+  }
 }
 
 export async function PUT(request: Request) {

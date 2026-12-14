@@ -1,3 +1,4 @@
+import { ArchiveTiming } from "@/lib/archive-timing";
 import { archivePriority } from "@/lib/microobservatory";
 import { archiveTiming } from "@/lib/archive-candidates";
 import { archiveSubmissionMatches } from "@/lib/archive-submission-matches";
@@ -55,9 +56,10 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   let jobId: string | undefined;
+  const timing = new ArchiveTiming("microobservatory");
   try {
     assertSameOrigin(request);
-    const user = await requireUser();
+    const user = await timing.measure("access", requireUser());
     if (Number(request.headers.get("content-length") ?? 0) > 1024) throw new Response("Import request is too large.", { status: 413 });
     const body = await request.json().catch(() => null);
     if (!body || typeof body.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId)) {
@@ -66,24 +68,31 @@ export async function POST(request: Request) {
     // Imports wait their turn on the worker. Ten unopened ones per account keeps one person from filling the queue.
     const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 10", [user.id]);
     if (active.rows.length >= 10) throw new Response("Ten of your observations are still opening. Wait for one to finish, or remove one from Observations.", { status: 409 });
-    const listing = await browseMicroObservatory();
+    const [listing, bad] = await Promise.all([timing.measure("listing", browseMicroObservatory()), timing.measure("flags", badArchiveDatasets(user.id))]);
     if (listing.available === false) throw new Response(listing.unavailable_reason ?? "MicroObservatory is temporarily unavailable. Check again later.", { status: 503 });
     const run = listing.runs.find(run => run.id === body.runId);
     if (!run) throw new Response("This observation changed or expired. Refresh the archive and choose it again.", { status: 409 });
     if (run.import_error) throw new Response(run.import_error, {status:422});
-    if ((await badArchiveDatasets(user.id)).has(archiveDatasetKey(run))) return NextResponse.json({
+    if (bad.has(archiveDatasetKey(run))) return NextResponse.json({
       badData: true, error: "You marked this dataset as bad. Undo the flag before importing it.",
     }, { status: 409, headers: { "Cache-Control": "private, no-store" } });
     if (body.confirmImport !== true) {
-      const submissions = await aavsoObservations(user.observerCode).then(records=>({records,error:null})).catch(()=>({records:[],error:"Could not check your current AAVSO submissions."}));
-      const observations = await observationHistory(user.id);
+      // A just-completed successful AAVSO search can serve this click.
+      // Check workspace ownership and active imports afresh on every attempt.
+      const [submissions, { observations, imports }] = await Promise.all([
+        timing.measure("aavso", aavsoObservations(user.observerCode, 15_000)).then(records => ({ records, error: null }))
+          .catch(() => ({ records: [], error: "Could not check your current AAVSO submissions." })),
+        timing.measure("reviews", observationHistory(user.id, true, run.telescope)).then(async observations => ({
+          observations, imports: await timing.measure("receipts", archiveImportHistory(user.id, observations)),
+        })),
+      ]);
       const inspected = archiveHistory(run, observations).map(item => ({ ...item, submitted: false }));
       // An import still downloading has no frame list yet; its import receipt identifies the same night.
-      const importing = ((await archiveImportHistory(user.id, observations)).get(archiveDatasetKey(run)) ?? [])
+      const importing = (imports.get(archiveDatasetKey(run)) ?? [])
         .filter(item => !inspected.some(known => known.id === item.id))
         .map(item => ({ id: item.id, submitted: false, overlap: item.overlap, sameFrames: item.sameFrames }));
       const history = [...inspected, ...importing];
-      const identity = await archiveSubmissionMatches(run, submissions.records);
+      const identity = await timing.measure("identity", archiveSubmissionMatches(run, submissions.records));
       const matches = identity.matches;
       if ((matches.length || history.length || submissions.error || identity.error)) return NextResponse.json({
         confirmationRequired: true, matches, history, submissionCheckError: submissions.error ?? identity.error,
@@ -97,8 +106,8 @@ export async function POST(request: Request) {
     [jobId, user.id, `MicroObservatory-${run.target}-${run.night}.zip`, run.target, run.telescope, run.frames]);
     try {
       await rememberArchiveImport(user.id, jobId, run);
-      await createWorkerJob({ jobId, archivePath: `${jobId}/input.zip`, observerCode: user.observerCode,
-        inspectOnly: true, microObservatoryRun: run.id });
+      await timing.measure("worker", createWorkerJob({ jobId, archivePath: `${jobId}/input.zip`, observerCode: user.observerCode,
+        inspectOnly: true, microObservatoryRun: run.id }));
     } catch (error) {
       console.error("Could not start the archive import", error);
       const cannotSave = ["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException)?.code ?? "");
@@ -113,5 +122,7 @@ export async function POST(request: Request) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
     console.error("Could not import this observation", error);
     return NextResponse.json({ error: "Could not import this observation. Try again." }, { status: 502 });
+  } finally {
+    timing.finish();
   }
 }

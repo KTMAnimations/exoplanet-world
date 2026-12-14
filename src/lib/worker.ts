@@ -378,8 +378,8 @@ export async function workerWorkspace(jobId: string, body?: Record<string, unkno
   return payload as { busy: boolean; source_available: boolean; source_restore?: "archive" | "upload" | null; workspace: Record<string, unknown> | null; status?: WorkerStatus };
 }
 
-export async function browseLiverpool(search: import("@/lib/liverpool").LiverpoolQuery) {
-  const response = await workerFetch(`/liverpool?${new URLSearchParams(search)}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
+export async function browseLiverpool(search: import("@/lib/liverpool").LiverpoolQuery, selected?: string) {
+  const response = await workerFetch(`/liverpool?${new URLSearchParams({ ...search, ...(selected ? { selected } : {}) })}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
   const payload = await workerPayload(response, "Could not read Liverpool search results.");
   if (!response.ok) throw new Response(payload.detail ?? "Could not search Liverpool.", { status: response.status < 500 ? response.status : 502 });
   return payload as import("@/lib/liverpool").LiverpoolListing;

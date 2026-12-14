@@ -186,6 +186,8 @@ class Archive:
         self.page_size = page_size
         self.lock = Lock()
         self.cache = OrderedDict()
+        # Signed links stay out of the listing, manifest, provenance and logs.
+        self._links = {}
 
     def cached_listing(self, **search):
         """Read the last search result without refreshing it or its aliases."""
@@ -223,6 +225,11 @@ class Archive:
             params["start"] = (date.fromisoformat(start) - timedelta(days=1)).isoformat()
         if end:
             params["end"] = (date.fromisoformat(end) + timedelta(days=2)).isoformat()
+        # Only a live search with the very same scope as the import can
+        # replace its first metadata scan. The public index never qualifies.
+        exact = (not page and start and start == end and all(scope.values())
+                 and (grouping == "night" or request_id))
+        links = {}
         frames, seen, has_more, boundary, leading = [], set(), False, None, None
         started = time.monotonic()
         page_limit = 1 if page else MAX_SEQUENCE_PAGES if all(scope.values()) else MAX_PAGES
@@ -242,6 +249,13 @@ class Archive:
                     if frame and frame["id"] not in seen:
                         seen.add(frame["id"])
                         frames.append(frame)
+                        if exact and len(links) < 2000:
+                            url = raw.get("url")
+                            if isinstance(url, str) and len(url) < 4096 and safe_download(url, frame["filename"]):
+                                links[frame["id"]] = {"url": url}
+                    elif frame:
+                        # Repeated IDs can indicate moving page boundaries.
+                        exact = False
                     boundary = raw.get("observation_day")
                 # LCO's estimated count can undercount and produce next=null even
                 # for a full page. Keep paging until an actually short page.
@@ -287,10 +301,14 @@ class Archive:
             if current:
                 result["previous_query"] = {**search, "page": str(current - 1)}
         with self.lock:
+            self._links.pop(key, None)
+            if exact and frames and not has_more and len(links) == len(frames):
+                self._links[key] = (started, links)
             self.cache[key] = (time.monotonic(), result)
             self.cache.move_to_end(key)
             while len(self.cache) > 12:
-                self.cache.popitem(last=False)
+                old_key, _ = self.cache.popitem(last=False)
+                self._links.pop(old_key, None)
         return self.visible(result)
 
     @staticmethod
@@ -316,11 +334,29 @@ class Archive:
             runs.append(visible)
         return {**listing, "runs": runs}
 
+    def take_verified_links(self, manifest):
+        """One handoff for an identical complete sequence, measured from the first page."""
+        key = json.dumps(manifest["query"], sort_keys=True)
+        with self.lock:
+            batch = self._links.pop(key, None)
+            cached = self.cache.get(key)
+            if not batch or not cached or time.monotonic() - batch[0] >= 20:
+                return None
+            for run in cached[1]["runs"]:
+                if (run["id"] == manifest["id"] and not run["import_error"]
+                        and run["files"] == manifest["files"] and run["night"] == manifest["query"]["start"]):
+                    return batch[1]
+        return None
+
     def select(self, run_id: str, search: dict):
         clean = query(**search)
-        self.listing(**clean)
+        key = json.dumps(clean, sort_keys=True)
         with self.lock:
-            cached = self.cache.get(json.dumps(clean, sort_keys=True))
+            cached = self.cache.get(key)
+        if not cached or time.monotonic() - cached[0] >= 300:
+            self.listing(**clean)
+        with self.lock:
+            cached = self.cache.get(key)
             for run in cached[1]["runs"] if cached else []:
                 if run["id"] == run_id:
                     if run["import_error"]:
@@ -404,31 +440,10 @@ def import_archive(root: Path, progress, cancelled: Event) -> None:
         IMPORT_LOCK.release()
 
 
-def _import_archive(root: Path, progress, cancelled: Event) -> None:
-    source, destination = root / MANIFEST, root / "dataset"
-    if not source.is_file() or (root / "lco.zip").is_file() or (destination / "lco-provenance.json").is_file():
-        return
-    manifest = json.loads(source.read_text())
-    files = manifest["files"]
-    if destination.exists():
-        raise ValueError("This import already has a dataset. Start a new import to preserve it.")
-    # A hard-stopped download can leave unpublished temporary files. This job
-    # has one execution; reclaim only its server-named import scratch folders.
-    for previous in root.glob(".lco-downloading-*"):
-        if re.fullmatch(r"\.lco-downloading-[a-z0-9_]{8}", previous.name) and previous.is_dir() and not previous.is_symlink():
-            shutil.rmtree(previous)
-    from .lco_downloads import DownloadCache
-    # Keep completed originals private across failures and worker restarts.
-    # The whole sequence must still pass the fresh archive check before use.
-    cache = DownloadCache(root, manifest)
-    total, provenance, shape = 0, [], None
-    from .lco_resources import check_import_space, memory_required
-    from .lco_prefetch import prefetch_images
-    resources = {}
-    started = time.monotonic()
-    progress(3, "Checking the complete LCO sequence")
+def _refresh_sequence(manifest, started, cancelled):
     # Refresh the selected request in pages, instead of spending one of
     # LCO's daily API requests for every image in the sequence.
+    files = manifest["files"]
     first = files[0]
     combine_requests = manifest["query"].get("grouping") == "night"
     size = archive_page_size()
@@ -462,6 +477,36 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
                   if run["id"] == manifest["id"]), None)
     if not fresh or fresh["files"] != files:
         raise ValueError("This LCO sequence changed or is no longer public. Search again; no frames were skipped.")
+    return raw_by_id
+
+
+def _import_archive(root: Path, progress, cancelled: Event) -> None:
+    source, destination = root / MANIFEST, root / "dataset"
+    if not source.is_file() or (root / "lco.zip").is_file() or (destination / "lco-provenance.json").is_file():
+        return
+    manifest = json.loads(source.read_text())
+    files = manifest["files"]
+    if destination.exists():
+        raise ValueError("This import already has a dataset. Start a new import to preserve it.")
+    # A hard-stopped download can leave unpublished temporary files. This job
+    # has one execution; reclaim only its server-named import scratch folders.
+    for previous in root.glob(".lco-downloading-*"):
+        if re.fullmatch(r"\.lco-downloading-[a-z0-9_]{8}", previous.name) and previous.is_dir() and not previous.is_symlink():
+            shutil.rmtree(previous)
+    from .lco_downloads import DownloadCache
+    # Keep completed originals private across failures and worker restarts.
+    # The whole sequence must still pass the fresh archive check before use.
+    cache = DownloadCache(root, manifest)
+    total, provenance, shape = 0, [], None
+    from .lco_resources import check_import_space, memory_required
+    from .lco_prefetch import prefetch_images
+    resources = {}
+    started = time.monotonic()
+    progress(3, "Checking the complete LCO sequence")
+    check_cancelled(cancelled)
+    raw_by_id = archive.take_verified_links(manifest)
+    if raw_by_id is None:
+        raw_by_id = _refresh_sequence(manifest, started, cancelled)
     with prefetch_images(files, raw_by_id, cache, root, cancelled, progress) as downloads:
         for index, (data, saved_digest) in enumerate(downloads):
             check_cancelled(cancelled)

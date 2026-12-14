@@ -995,9 +995,9 @@ def browse_microobservatory(_: Auth):
 
 
 @app.get("/liverpool")
-def browse_liverpool(_: Auth, target: str, night: str, instrument: str):
+def browse_liverpool(_: Auth, target: str, night: str, instrument: str, selected: str = ""):
     try:
-        return liverpool.listing(target, night, instrument)
+        return liverpool.listing(target, night, instrument, selected=selected)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 

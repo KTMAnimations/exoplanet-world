@@ -10,6 +10,14 @@ export async function refreshWorkerJob(job: JobRow) {
     const status = await getWorkerJob(job.id);
     if (status) {
       logTail = status.log_tail ?? "";
+      // Most checks on a waiting import have no new status. Do not churn
+      // updated_at or invalidate the list and its cached assets for a log tick.
+      if (["queued", "running"].includes(job.state) && status.state === job.state &&
+          status.progress === job.progress && status.message === job.message &&
+          (status.target ?? null) === job.target && (status.telescope ?? null) === job.telescope &&
+          (status.observed_at ?? null) === job.observed_at && (status.frame_count ?? null) === job.frame_count &&
+          (status.error ?? null) === job.error && !job.quality && !status.quality &&
+          !job.artifacts?.length && !status.artifacts?.length) return { job, logTail };
       // pg returns timestamps as JavaScript Dates, which retain milliseconds only.
       const updated = await query<JobRow>(
         `UPDATE jobs SET
@@ -27,7 +35,7 @@ export async function refreshWorkerJob(job: JobRow) {
           status.quality ? JSON.stringify(status.quality) : null, status.error ?? null,
           job.updated_at, status.state === "succeeded" && status.message === "Filter refit complete" && job.message !== "Filter refit complete"],
       );
-      if (updated.rows[0]) return { job: updated.rows[0], logTail };
+      if (updated.rows[0]) return { job: updated.rows[0], logTail, refreshed: true };
       // A concurrent action won. Return its current state instead of this snapshot.
       const current = await query<JobRow>("SELECT * FROM jobs WHERE id = $1", [job.id]);
       return { job: current.rows[0] ?? job, logTail };

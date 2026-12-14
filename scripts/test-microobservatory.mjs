@@ -1,3 +1,4 @@
+import { ArchiveTiming } from "../src/lib/archive-timing.ts";
 import { archiveJsx, lcoSessionMocks } from "./fixtures/lco-session-ui.mjs";
 import { archiveTiming } from "../src/lib/archive-candidates.ts";
 import { archivePriority } from "../src/lib/microobservatory.ts";
@@ -86,6 +87,7 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
   const calls = [];
   const exports = {};
   const mocks = {
+    "@/lib/archive-timing": { ArchiveTiming },
     "node:crypto": { randomUUID: () => "new-job-id" },
     "@/lib/archive-candidates": { archiveTiming },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },

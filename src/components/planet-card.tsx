@@ -1,6 +1,7 @@
 /* eslint-disable @next/next/no-img-element -- NASA images are hot-linked at the sizes NASA serves, not re-hosted. */
 import { Fragment } from "react";
 import Link from "next/link";
+import { NavigationProgress } from "@/components/navigation-progress";
 import { planetFactLinks, unitParts } from "@/lib/planet-fact-text";
 import { contributionLine, counted, mixColor, planetImageAlt, planetLook, planetSky, planetStats, remainingFactRows, sizeComparison, type PlanetCatalogEntry } from "@/lib/planet-card";
 import styles from "./planet-card.module.css";
@@ -111,7 +112,7 @@ export function PlanetCardLink({ name, entry, lightCurves, href }: Pick<CardProp
       {stats.length > 0 && <dl className={styles.stats}>{stats.map(stat => <div key={stat.key}><dt>{stat.label}</dt><dd>{stat.value} <small><Units text={stat.unit} /></small></dd></div>)}</dl>}
       <p className={styles.ours}>{counted(lightCurves, "light curve")}</p>
     </div>
-  </Link>;
+  <NavigationProgress /></Link>;
 }
 
 /** The large card that opens a planet's page: picture, identity, a few facts, a size comparison, NASA's description and the remaining archive data. */

@@ -21,11 +21,11 @@ export default async function GalleryPlanetsPage() {
     { "@type": "ListItem", position: 2, name: "Gallery", item: `${SITE_URL}/gallery` },
     { "@type": "ListItem", position: 3, name: "Planets", item: `${SITE_URL}/gallery/planets` },
   ] };
-  const { cards } = await firstGallery(PLANET_PAGE_WAIT);
+  const { cards, complete } = await firstGallery(PLANET_PAGE_WAIT);
   // Saved catalog data only. Planets without it are looked up in the background and show their name, counts and a generated picture until then.
   const catalog = await planetCatalog(galleryPlanets(cards).map(planet => planet.name));
   return <>
     <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredJson(schema) }} />
-    <DashboardPage view="gallery" gallery={cards} planets catalog={catalog} />
+    <DashboardPage view="gallery" gallery={cards} complete={complete} planets catalog={catalog} />
   </>;
 }
