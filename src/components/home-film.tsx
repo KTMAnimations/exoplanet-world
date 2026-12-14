@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Play, X } from "lucide-react";
 import { film, filmPath } from "@/lib/transit-film";
 import styles from "@/app/home.module.css";
@@ -8,11 +9,27 @@ import styles from "@/app/home.module.css";
 export function HomeFilm() {
   const dialog = useRef<HTMLDialogElement>(null);
   const player = useRef<HTMLVideoElement>(null);
+  const resumeAt = useRef(0);
+  const [showPlayer, setShowPlayer] = useState(false);
 
   function openFilm() {
+    // Mount only on demand and keep play() in the original click gesture.
+    flushSync(() => setShowPlayer(true));
     dialog.current?.showModal();
+    const video = player.current;
+    if (!video) return;
+    if (resumeAt.current) video.currentTime = resumeAt.current;
     // The native controls remain available if the browser blocks playback.
-    player.current?.play().catch(() => {});
+    video.play().catch(() => {});
+  }
+
+  function closeFilm() {
+    const video = player.current;
+    if (video) {
+      video.pause();
+      resumeAt.current = video.ended ? 0 : video.currentTime;
+    }
+    setShowPlayer(false);
   }
 
   return (
@@ -22,17 +39,19 @@ export function HomeFilm() {
         Watch the film <span>1:00</span>
       </button>
       <dialog className={styles.film} ref={dialog} aria-label="Exoplanet World film"
-        onClose={() => player.current?.pause()}
+        onClose={closeFilm}
         onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
         <div className={styles.filmBar}>
           <a href={filmPath}>Film and chapters</a>
           <a href="/home/film.txt" target="_blank" rel="noreferrer">Transcript and credits</a>
           <button type="button" aria-label="Close film" onClick={() => dialog.current?.close()}><X size={22} /></button>
         </div>
-        <video ref={player} aria-label="Measuring the transit of WASP-39 b" controls playsInline
-          width="1920" height="1080" preload="none" poster={film.thumbnailUrl} src={film.contentUrl}>
-          <a href={film.contentUrl}>Watch the film</a>
-        </video>
+        {showPlayer && (
+          <video ref={player} aria-label="Measuring the transit of WASP-39 b" controls playsInline
+            width="1920" height="1080" preload="none" poster={film.thumbnailUrl} src={film.contentUrl}>
+            <a href={film.contentUrl}>Watch the film</a>
+          </video>
+        )}
       </dialog>
     </>
   );
