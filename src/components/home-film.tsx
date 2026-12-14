@@ -2,9 +2,8 @@
 
 import { useRef } from "react";
 import { Play, X } from "lucide-react";
+import { film, filmPath } from "@/lib/transit-film";
 import styles from "@/app/home.module.css";
-
-const film = "https://royvaid.com/exoplanet-world/wasp-39b.mp4";
 
 export function HomeFilm() {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -26,12 +25,13 @@ export function HomeFilm() {
         onClose={() => player.current?.pause()}
         onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
         <div className={styles.filmBar}>
+          <a href={filmPath}>Film and chapters</a>
           <a href="/home/film.txt" target="_blank" rel="noreferrer">Transcript and credits</a>
           <button type="button" aria-label="Close film" onClick={() => dialog.current?.close()}><X size={22} /></button>
         </div>
         <video ref={player} aria-label="Measuring the transit of WASP-39 b" controls playsInline
-          width="1920" height="1080" preload="none" poster="/home/transit.webp" src={film}>
-          <a href={film}>Watch the film</a>
+          width="1920" height="1080" preload="none" poster={film.thumbnailUrl} src={film.contentUrl}>
+          <a href={film.contentUrl}>Watch the film</a>
         </video>
       </dialog>
     </>
