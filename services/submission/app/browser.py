@@ -14,6 +14,7 @@ from playwright.async_api import BrowserContext, Page, TimeoutError as Playwrigh
 from .automation import goto_aavso, ProgressReporter, SubmissionError, launch_browser, report_progress, require_aavso_navigation, restrict_browser_network, authenticate, finish_exosite_sign_in, AAVSO_EXOSITE_LOGIN_URL, AAVSO_SUBMIT_URL, AAVSO_SETTINGS_URL, account_settings_ready
 from .models import SubmissionStatus
 from .portal_queue import portal_idle
+from .timing import stage
 from . import session_storage
 from .verification import VerificationGate, verify_if_needed
 
@@ -113,7 +114,7 @@ class BrowserSessions:
                     await self.delete(token, session.owner_id)
 
     async def create(self, owner_id: UUID, expected_code: str | None, *, token: str | None = None, navigate: bool = True, storage_state: dict | None = None) -> ConnectedBrowser:
-        async with self.creation_lock:
+        async with stage("browser_start"), self.creation_lock:
             for session in list(self.sessions.values()):
                 if session.owner_id == owner_id:
                     await self.delete(session.token, owner_id)
@@ -223,7 +224,7 @@ class BrowserSessions:
             report_progress(progress, percent, "Waiting for another AAVSO request to finish")
         # API pacing is independent of portal work. Drop the API lock
         # before rejoining the portal queue so the two locks cannot cycle.
-        async with portal_idle(), self.api_lock:
+        async with portal_idle(), stage("api_queue"), self.api_lock, stage("api_spacing"):
             delay = self.next_api_at - time.monotonic()
             while progress and delay > 0:
                 report_progress(progress, percent, f"{message} in {math.ceil(delay)}s (AAVSO requires a pause between requests)")
@@ -233,8 +234,12 @@ class BrowserSessions:
                 await asyncio.sleep(delay)
             report_progress(progress, percent, message)
             self.next_api_at = time.monotonic() + 10
-            return await session.context.request.fetch(url, method=method, timeout=20_000, **kwargs)
+            request_stage = "api_token" if url.endswith("/token/") else (
+                "api_code_create" if method == "POST" else "api_code_read" if url.endswith("/obscode") else "api_other")
+            async with stage(request_stage):
+                return await session.context.request.fetch(url, method=method, timeout=20_000, **kwargs)
 
+    @stage("exosite_login")
     async def renew_exosite_login(self, session: ConnectedBrowser, credentials: dict | None, *, progress=None) -> None:
         # Stale Auth0/portal state can send Exosite login into /v2/error/.
         # Complete app1's login in an isolated context, then bring back cookies.
@@ -286,6 +291,7 @@ class BrowserSessions:
             await self.persist(session, profile)
             return profile
 
+    @stage("portal_account")
     async def profile(self, session: ConnectedBrowser, *, include_equipment: bool = True, after_login: bool = False,
                       progress: ProgressReporter | None = None) -> dict:
         # Exosite uses app1_session; the v2 portal/API uses app2_session.

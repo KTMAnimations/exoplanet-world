@@ -781,6 +781,57 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('AAVSO has not listed the new record yet. Checking again in 2s', messages)
         self.assertIn('AAVSO has not listed the new record yet. Checking again in 1s', messages)
 
+    async def test_fast_empty_receipt_check_splits_first_pause_and_preserves_all_retries(self):
+        from types import SimpleNamespace
+        now = 0
+        checks = []
+
+        async def sleep(seconds):
+            nonlocal now
+            now += seconds
+
+        async def listing(*_args):
+            checks.append(now)
+            return self.receipt if now >= 120 else None
+
+        with patch.object(self.main, "time", SimpleNamespace(monotonic=lambda: now)), \
+                patch.object(self.main.asyncio, "sleep", side_effect=sleep), \
+                patch.object(self.main, "CONFIRM_DELAYS", (0, 20, 40, 60)), \
+                patch.object(self.main, "find_matching_record", side_effect=listing):
+            result = await self.main.confirm_upload(self.session.page, self.report, "REAL", None, MagicMock(),
+                                                    set(), acknowledged=True)
+        self.assertEqual(result, self.receipt)
+        self.assertEqual(checks, [0, 4, 20, 60, 120])
+
+    async def test_no_extra_search_after_failure_unclear_upload_slow_response_or_old_reports(self):
+        from types import SimpleNamespace
+        for mode in ("failed", "slow", "uncertain", "old"):
+            now = 0
+            checks = []
+
+            async def advance(seconds):
+                nonlocal now
+                now += seconds
+
+            async def listing(*_args):
+                checks.append(now)
+                if len(checks) > 1:
+                    return self.receipt
+                if mode == "failed":
+                    raise SubmissionError(SubmissionStatus.UNCERTAIN, "Incomplete")
+                if mode == "slow":
+                    await advance(3)
+                return None
+
+            with self.subTest(mode=mode), patch.object(self.main, "time", SimpleNamespace(monotonic=lambda: now)), \
+                    patch.object(self.main.asyncio, "sleep", side_effect=advance), \
+                    patch.object(self.main, "CONFIRM_DELAYS", (0, 20, 40, 60)), \
+                    patch.object(self.main, "find_matching_record", side_effect=listing):
+                result = await self.main.confirm_upload(self.session.page, self.report, "REAL", None, MagicMock(),
+                                                        {"42"} if mode == "old" else set(), acknowledged=mode != "uncertain")
+                self.assertEqual(result, self.receipt)
+                self.assertEqual(checks, [0, 23 if mode == "slow" else 20])
+
     async def test_an_incomplete_duplicate_check_before_upload_is_retryable(self):
         incomplete = SubmissionError(SubmissionStatus.UNCERTAIN, "AAVSO's matching-report search did not finish.")
         result, _ = await self.run_flow(find=[incomplete])

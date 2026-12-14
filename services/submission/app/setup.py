@@ -17,19 +17,28 @@ from playwright.async_api import Error as PlaywrightError, Page
 from .automation import ProgressReporter, SubmissionError, goto_aavso, invalid_field_labels, report_progress, require_aavso_navigation, validation_reason
 from .models import SubmissionStatus
 from .portal_queue import portal_idle
+from .timing import stage
 
 SETTINGS = "https://apps.aavso.org/v2/accounts/settings/"
 SPEC_SOURCE = "https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/how-to-submit-your-data/"
 # A hint only, scoped to the signed-in browser page. Always read the live
 # inventory and verify the selected record's current fields before using it.
-_last_matches: WeakKeyDictionary[Page, dict[tuple, str]] = WeakKeyDictionary()
+_last_matches: WeakKeyDictionary[Page, dict[tuple, tuple[str, bool]]] = WeakKeyDictionary()
+
+
+def match_key(setup: dict, site_id: str | None = None) -> tuple:
+    if site_id is None:
+        return ("sites", normalized(setup["site_name"]), setup["latitude"], setup["longitude"], setup["altitude"])
+    return ("equipment", site_id, normalized(setup["equipment_name"]), setup.get("aperture"),
+            setup.get("focal_length"), setup.get("filters"))
 
 
 def remember_match(page: Page, key: tuple, entry_id: str) -> None:
     hints = _last_matches.setdefault(page, {})
     if len(hints) >= 64 and key not in hints:
         del hints[next(iter(hints))]
-    hints[key] = entry_id
+    # Only reuse a canonical detail route this browser actually visited.
+    hints[key] = (entry_id, page.url == f"{SETTINGS}{key[0]}/{entry_id}/")
 
 
 @dataclass(frozen=True)
@@ -324,6 +333,34 @@ async def select_entry(page: Page, kind: str, entry_id: str, option_value: str |
     await settle_form_change(page, lambda: entry_selector(page, kind).select_option(value), kind, value)
 
 
+async def open_inventory(page: Page, key: tuple) -> str | None:
+    """A v2 detail page includes the live inventory and the selected record."""
+    kind = key[0]
+    entry_id, direct = _last_matches.get(page, {}).get(key, (None, False))
+    if direct:
+        url = f"{SETTINGS}{kind}/{entry_id}/"
+        option = urlparse(url).path
+
+        class StaleSelection(Exception):
+            pass
+
+        async def load():
+            response = await goto_aavso(page, url, wait_until="domcontentloaded")
+            await require_aavso_navigation(page)
+            selector = entry_selector(page, kind)
+            if (not response or not response.ok or page.url != url or await selector.count() != 1
+                    or await selector.input_value() != option):
+                raise StaleSelection
+
+        try:
+            await settle_form_change(page, load, kind, option)
+            return entry_id
+        except StaleSelection:
+            _last_matches[page].pop(key, None)
+    await open_settings(page, kind)
+    return None
+
+
 async def settle_form_change(page: Page, action, kind: str | None = None, entry_id: str | None = None) -> None:
     """Wait for change/save requests and stable values, including in-place AJAX forms.
 
@@ -435,17 +472,19 @@ def numeric_match(value: str, expected: str, tolerance: float) -> bool:
         return False
 
 
-async def matching_site(page: Page, setup: dict, progress: ProgressReporter | None = None) -> str | None:
+async def matching_site(page: Page, setup: dict, progress: ProgressReporter | None = None, *,
+                        selected: str | None = None) -> str | None:
     candidates = await existing_entries(page, "sites")
     # A label is a search hint. The coordinates and elevation decide the match.
     expected_name = normalized(setup["site_name"])
-    key = ("sites", expected_name, setup["latitude"], setup["longitude"], setup["altitude"])
-    preferred = _last_matches.get(page, {}).get(key)
+    key = match_key(setup)
+    preferred, _ = _last_matches.get(page, {}).get(key, (None, False))
     candidates.sort(key=lambda entry: (entry[0] != preferred, normalized(entry[1]) != expected_name))
     for index, (entry_id, name, option_value) in enumerate(candidates):
         report_progress(progress, 26 + 8 * index // len(candidates),
                         f"Checking coordinates and elevation for {name} · site {index + 1} of {len(candidates)}")
-        await select_entry(page, "sites", entry_id, option_value)
+        if index or entry_id != selected:
+            await select_entry(page, "sites", entry_id, option_value)
         fields = await read_form_fields(page)
         lat = match_field(fields, site_fields(setup)[1], set())
         lon = match_field(fields, site_fields(setup)[2], set())
@@ -461,19 +500,20 @@ async def matching_site(page: Page, setup: dict, progress: ProgressReporter | No
 
 async def matching_equipment(page: Page, setup: dict, site_id: str,
                              outdated: list[tuple[str, str]] | None = None,
-                             progress: ProgressReporter | None = None) -> str | None:
+                             progress: ProgressReporter | None = None, *, selected: str | None = None) -> str | None:
     """A saved equipment entry for this setup. Entries that differ only by the app's
     earlier over-long description are collected in `outdated` for repair."""
     candidates = await existing_entries(page, "equipment")
     expected_name = normalized(setup["equipment_name"])
     matches_by_name = [entry for entry in candidates if normalized(entry[1]) == expected_name]
-    key = ("equipment", site_id, expected_name, setup.get("aperture"), setup.get("focal_length"), setup.get("filters"))
-    preferred = _last_matches.get(page, {}).get(key)
+    key = match_key(setup, site_id)
+    preferred, _ = _last_matches.get(page, {}).get(key, (None, False))
     matches_by_name.sort(key=lambda entry: entry[0] != preferred)
     for index, (entry_id, _name, option_value) in enumerate(matches_by_name):
         report_progress(progress, 41 + 8 * index // len(matches_by_name),
                         f"Checking telescope and camera settings for {setup['equipment_name']} · record {index + 1} of {len(matches_by_name)}")
-        await select_entry(page, "equipment", entry_id, option_value)
+        if index or entry_id != selected:
+            await select_entry(page, "equipment", entry_id, option_value)
         fields = await read_form_fields(page)
         specs = equipment_fields(setup, site_id)
         by_key = {spec.key: spec for spec in specs}
@@ -537,10 +577,10 @@ async def confirm_saved_entry(page: Page, kind: str, setup: dict, site_id: str |
     return None
 
 
-async def ensure_observing_setup(page: Page, setup: dict, progress: ProgressReporter | None = None,
-                                 on_complete: Callable[[str], None] | None = None) -> dict:
-    await open_settings(page, "sites")
-    site_id = await matching_site(page, setup, progress)
+@stage("site")
+async def ensure_site(page: Page, setup: dict, progress: ProgressReporter | None) -> str:
+    selected = await open_inventory(page, match_key(setup))
+    site_id = await matching_site(page, setup, progress, selected=selected)
     if site_id is None:
         report_progress(progress, 34, "Preparing a new observing site in AAVSO")
         await open_create(page, "sites")
@@ -552,12 +592,19 @@ async def ensure_observing_setup(page: Page, setup: dict, progress: ProgressRepo
         if site_id is None:
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO site location could not be verified. Review account settings. No results were submitted.")
 
+    return site_id
+
+
+@stage("equipment")
+async def ensure_observing_setup(page: Page, setup: dict, progress: ProgressReporter | None = None,
+                                 on_complete: Callable[[str], None] | None = None) -> dict:
+    site_id = await ensure_site(page, setup, progress)
     if on_complete:
         on_complete(f"Verified observing site: {setup['site_name']}")
     report_progress(progress, 40, "Loading saved equipment from AAVSO")
-    await open_settings(page, "equipment")
+    selected = await open_inventory(page, match_key(setup, site_id))
     outdated: list[tuple[str, str]] = []
-    equipment_id = await matching_equipment(page, setup, site_id, outdated, progress)
+    equipment_id = await matching_equipment(page, setup, site_id, outdated, progress, selected=selected)
     if equipment_id is None and outdated:
         # Earlier releases saved descriptions longer than Exosite accepts with a
         # submission. Shorten that description instead of adding a duplicate; AAVSO

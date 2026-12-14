@@ -7,6 +7,8 @@ from contextvars import ContextVar
 from uuid import UUID
 from weakref import WeakValueDictionary
 
+from .timing import stage
+
 
 # Waiters keep a strong reference. Idle accounts leave no queue behind.
 _accounts: WeakValueDictionary[UUID | str, asyncio.Lock] = WeakValueDictionary()
@@ -28,6 +30,7 @@ class PortalTurn:
     def busy(self) -> bool:
         return self.slot.locked() or any(lock.locked() for lock in self.locks)
 
+    @stage("queue")
     async def acquire(self) -> None:
         for lock in self.locks:
             await lock.acquire()
@@ -68,9 +71,11 @@ async def portal_idle():
         raise
     except BaseException:
         # A caught error can lead to further portal work, including retries.
-        await turn.slot.acquire()
+        async with stage("queue"):
+            await turn.slot.acquire()
         turn.active = True
         raise
     else:
-        await turn.slot.acquire()
+        async with stage("queue"):
+            await turn.slot.acquire()
         turn.active = True

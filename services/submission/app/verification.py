@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 from .automation import SubmissionError, require_aavso_navigation
 from .models import SubmissionStatus
 from .portal_queue import portal_idle
+from .timing import stage
 
 HUMAN_TIMEOUT_SECONDS = 15 * 60
 _gates: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
@@ -61,6 +62,7 @@ class VerificationGate:
         self.input_lock = asyncio.Lock()
         _gates[page] = self
 
+    @stage("person")
     async def wait(self, *, account: bool = False) -> None:
         if self.active:
             raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "AAVSO verification is already open.")

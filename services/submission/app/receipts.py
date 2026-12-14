@@ -17,6 +17,7 @@ from playwright.async_api import Error as PlaywrightError
 
 from .automation import MAX_REPORT_BYTES, MAX_TOTAL_BYTES, goto_aavso, report_progress, SubmissionError
 from .models import SubmissionStatus
+from .timing import stage
 
 SEARCH_URL = "https://apps.aavso.org/exosite/"
 MAX_PAGES = 5
@@ -101,7 +102,8 @@ async def downloaded_match(page, record, expected, progress):
                 await response.dispose()
         if attempt < 2:
             report_progress(progress, 92, "AAVSO is responding slowly; retrying the report check")
-            await asyncio.sleep(attempt + 1)
+            async with stage("retry_wait"):
+                await asyncio.sleep(attempt + 1)
     raise incomplete_search()
 
 
@@ -120,7 +122,8 @@ async def search_page(page, url, progress):
             log.warning("AAVSO report search did not load (try %d): %s", attempt + 1, str(exc).splitlines()[0][:200])
         if attempt < len(SEARCH_RETRY_WAITS):
             report_progress(progress, 92, f"AAVSO is responding slowly; retrying the search ({attempt + 2} of {len(SEARCH_RETRY_WAITS) + 1})")
-            await asyncio.sleep(SEARCH_RETRY_WAITS[attempt])
+            async with stage("retry_wait"):
+                await asyncio.sleep(SEARCH_RETRY_WAITS[attempt])
     raise incomplete_search()
 
 

@@ -81,6 +81,24 @@ Sign-in starts at the protected v2 account settings portal and completes its Aut
 
 Sign-in verifies the account without creating or preparing observing setups. When the user submits a completed reduction, the same authenticated browser checks the observer code, prepares the observing setup once using the final observation settings, attaches the real EXOTIC report and images, accepts the user-approved disclosure, and submits. Exoplanet World records AAVSO's result and receipt. No AAVSO password, API token, or AAVSO cookie is saved in Postgres, logs, or traces. Private session and credential files live under the submitter’s runtime cache, outside release archives. A browser session expires after four hours idle or twelve hours total; saved credentials can renew it without prompting. Renewing a login re-verifies the expected observer code before submission. Sign-out closes the browser and deletes the account’s saved cookies and credentials. CAPTCHA, MFA and invalid passwords still require user interaction.
 
+### Measuring AAVSO delays
+
+Run `python3 scripts/aavso-timing-report.py --live --days 7` from the operator checkout.
+The command reads only timing events from the submission service journal.
+It groups each flow by outcome and counts stages taking over five seconds.
+Each stage includes all of its visits within one operation. Nested waits are
+charged only to the innermost stage. The 90th percentile is shown for at
+least ten samples. These are server times and exclude web polling and initial
+file transfer. An empty window means no measurements were found.
+
+The service records durations, flow and outcome without identifiers, URLs,
+page content or credentials. `api_queue` measures contention, `api_spacing`
+measures the delay between API calls described in the
+[AAVSO API overview](https://docs.aavso.org/overview-1), and `person` covers
+the owner's interactive steps. `upload_response` includes the final form
+submission and navigation. `receipt_wait` counts time between searches and
+`receipt_check` covers finding and matching the original report.
+
 ## Trust boundaries
 
 - ZIP/FITS inputs are untrusted and are unpacked only by the isolated worker with path, entry-count, and byte limits.

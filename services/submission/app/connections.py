@@ -14,6 +14,7 @@ from pydantic import SecretStr
 from .automation import SubmissionError, authenticate
 from .browser import BrowserSessions, MAX_SECONDS
 from .models import SubmissionStatus
+from .timing import measure
 from .verification import VerificationGate
 from . import credentials
 
@@ -159,8 +160,9 @@ class AavsoConnections:
     async def _connect(self, attempt: ConnectionAttempt, username: str, password: SecretStr,
                        expected_code: str | None, remember_login: bool = False,
                        saved_device: bool = False, create_account: bool = False) -> None:
+        flow = "registration" if create_account else "reconnect" if saved_device else "login"
         try:
-            async with asyncio.timeout(1200):
+            async with measure(flow), asyncio.timeout(1200):
                 # Renewing a remembered login starts from AAVSO's saved cookies,
                 # so AAVSO sees a known browser instead of asking for a new
                 # code. A typed password always signs in from a clean browser.
@@ -186,7 +188,7 @@ class AavsoConnections:
 
     async def _prepare(self, attempt: ConnectionAttempt) -> None:
         try:
-            async with asyncio.timeout(1200):
+            async with measure("prepare"), asyncio.timeout(1200):
                 await self._load_profile(attempt)
         except asyncio.CancelledError:
             raise

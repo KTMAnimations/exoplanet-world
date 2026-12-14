@@ -12,6 +12,7 @@ from playwright.async_api import Browser, BrowserContext, Error as PlaywrightErr
 
 from .models import SubmissionRequest, SubmissionResponse, SubmissionStatus
 from .selection import SelectOption, choose_option
+from .timing import stage
 
 AAVSO_SUBMIT_URL = "https://apps.aavso.org/exosite/submit"
 AAVSO_SETTINGS_URL = "https://apps.aavso.org/v2/accounts/settings/"
@@ -183,6 +184,7 @@ async def account_settings_ready(page: Page) -> bool:
     return at_account_settings(page.url) and bool(await page.locator('a[href$="/v2/accounts/settings/sites/"]').count())
 
 
+@stage("sign_in")
 async def authenticate(
     page: Page,
     username: str,
@@ -396,6 +398,7 @@ async def finish_exosite_sign_in(page: Page, credentials: dict[str, str] | None 
                           "AAVSO did not finish submission sign-in. Reconnect AAVSO and try again.")
 
 
+@stage("form")
 async def submit_form(
     page: Page,
     request: SubmissionRequest,
@@ -464,7 +467,7 @@ async def submit_form(
     status = None
     try:
         report_progress(progress, 88, "Waiting for AAVSO receipt")
-        async with page.expect_navigation(wait_until="domcontentloaded", timeout=60_000) as navigation:
+        async with stage("upload_response"), page.expect_navigation(wait_until="domcontentloaded", timeout=60_000) as navigation:
             await form.get_by_role("button", name="Submit", exact=True).click()
         response = await navigation.value
         status = response.status if response else None

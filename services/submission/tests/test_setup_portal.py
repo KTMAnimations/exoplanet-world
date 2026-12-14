@@ -187,16 +187,30 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         self.equipment["84"] = self.saved_equipment()
         reads = []
         self.page.on("request", lambda r: reads.append(r.url))
-        for expected_reads in (6, 4):
+        for expected_reads in (6, 2):
             reads.clear()
             result = await ensure_observing_setup(self.page, self.setup)
             self.assertEqual((result["siteId"], result["equipmentId"]), ("42", "84"))
             self.assertEqual(len(reads), expected_reads)
+        self.assertEqual(reads, [SETTINGS + "sites/42/", SETTINGS + "equipment/84/"])
         # The user changes two same-name entries in the portal between observations.
         self.sites["41"], self.sites["42"] = self.sites["42"], self.sites["41"]
         self.equipment["83"], self.equipment["84"] = self.equipment["84"], self.equipment["83"]
         result = await ensure_observing_setup(self.page, self.setup)
         self.assertEqual((result["siteId"], result["equipmentId"]), ("41", "83"))
+        self.assertEqual(self.posts, [])
+
+    async def test_removed_detail_url_falls_back_to_live_inventory(self):
+        self.sites["42"] = self.saved_site()
+        self.equipment["84"] = self.saved_equipment()
+        await ensure_observing_setup(self.page, self.setup)
+        self.equipment["85"] = self.equipment.pop("84")
+        await self.page.route(SETTINGS + "equipment/84/", lambda route: route.fulfill(status=404))
+        reads = []
+        self.page.on("request", lambda req: reads.append(req.url))
+        result = await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual(result["equipmentId"], "85")
+        self.assertIn(SETTINGS + "equipment/", reads)
         self.assertEqual(self.posts, [])
 
     async def test_new_records_survive_reload_and_are_reused_on_retry(self):
