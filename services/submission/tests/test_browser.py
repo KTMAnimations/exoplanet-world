@@ -45,6 +45,7 @@ class PortalSessionTests(unittest.IsolatedAsyncioTestCase):
         self.page.url = "https://apps.aavso.org/v2/accounts/settings/"
         self.page.goto = AsyncMock()
         self.page.wait_for_url = AsyncMock()
+        self.page.locator.return_value.count = AsyncMock(return_value=1)
         self.session = ConnectedBrowser("test-session", uuid4(), MagicMock(), self.page, None)
 
     def response(self, payload, status=200):
@@ -74,6 +75,23 @@ class PortalSessionTests(unittest.IsolatedAsyncioTestCase):
         self.page.goto.assert_awaited_once_with("https://apps.aavso.org/v2/accounts/settings/", wait_until="domcontentloaded", timeout=30_000)
         self.assertEqual(profile["observerCode"], "RVBA")
         self.assertNotIn("private-api-token", str(profile))
+
+    async def test_fresh_login_reuses_ready_portal_but_still_verifies_the_live_identity(self):
+        self.sessions.api_request = AsyncMock(side_effect=self.observer_api())
+        with patch("app.browser.verify_if_needed", new_callable=AsyncMock) as check:
+            profile = await self.sessions.profile(self.session, after_login=True, include_equipment=False)
+        check.assert_awaited_once_with(self.page)
+        self.page.goto.assert_not_awaited()
+        self.page.wait_for_url.assert_awaited_once()
+        self.assertEqual(profile["observerCode"], "RVBA")
+        self.assertEqual([call.args[1].split("/api/")[1] for call in self.sessions.api_request.await_args_list],
+                         ["token/", "accounts/obscode"])
+
+    async def test_incomplete_settings_after_sign_in_still_requires_portal_navigation(self):
+        self.page.locator.return_value.count.return_value = 0
+        self.sessions.api_request = AsyncMock(side_effect=self.observer_api())
+        await self.sessions.profile(self.session, after_login=True, include_equipment=False)
+        self.page.goto.assert_awaited_once_with("https://apps.aavso.org/v2/accounts/settings/", wait_until="domcontentloaded", timeout=30_000)
 
     async def test_stalled_portal_does_not_invent_a_verification_requirement(self):
         from playwright.async_api import TimeoutError

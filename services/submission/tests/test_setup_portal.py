@@ -181,7 +181,12 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.posts, [])
 
     async def test_new_records_survive_reload_and_are_reused_on_retry(self):
+        reads = []
+        self.page.on("request", lambda r: reads.append(r.url) if r.method == "GET" else None)
         result = await ensure_observing_setup(self.page, self.setup)
+        for kind in ("sites", "equipment"):
+            # Open inventory, explicitly select New, then re-open to verify the save.
+            self.assertEqual(reads.count(f"{SETTINGS}{kind}/"), 3)
         self.assertEqual((result["siteId"], result["equipmentId"]), ("42", "84"))
         self.assertEqual([(kind, entry_id) for kind, entry_id, _fields in self.posts], [("sites", ""), ("equipment", "")])
         self.assertEqual(self.sites["42"], self.saved_site())

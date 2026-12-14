@@ -11,10 +11,10 @@ from uuid import UUID
 
 from playwright.async_api import BrowserContext, Page, TimeoutError as PlaywrightTimeoutError, async_playwright
 
-from .automation import goto_aavso, ProgressReporter, SubmissionError, launch_browser, report_progress, require_aavso_navigation, restrict_browser_network, authenticate, finish_exosite_sign_in, AAVSO_EXOSITE_LOGIN_URL, AAVSO_SUBMIT_URL
+from .automation import goto_aavso, ProgressReporter, SubmissionError, launch_browser, report_progress, require_aavso_navigation, restrict_browser_network, authenticate, finish_exosite_sign_in, AAVSO_EXOSITE_LOGIN_URL, AAVSO_SUBMIT_URL, AAVSO_SETTINGS_URL, account_settings_ready
 from .models import SubmissionStatus
 from . import session_storage
-from .verification import VerificationGate
+from .verification import VerificationGate, verify_if_needed
 
 VIEWPORT = {"width": 1280, "height": 800}
 IDLE_SECONDS = 4 * 60 * 60
@@ -270,17 +270,22 @@ class BrowserSessions:
             session.observer_identity = None
             report_progress(progress, 12, "Renewing your saved AAVSO login")
             await authenticate(session.page, saved["username"], saved["password"], progress)
-            profile = await self.profile(session, include_equipment=False, progress=progress)
+            profile = await self.profile(session, include_equipment=False, progress=progress, after_login=True)
             await self.persist(session, profile)
             return profile
 
-    async def profile(self, session: ConnectedBrowser, *, include_equipment: bool = True,
+    async def profile(self, session: ConnectedBrowser, *, include_equipment: bool = True, after_login: bool = False,
                       progress: ProgressReporter | None = None) -> dict:
         # Exosite uses app1_session; the v2 portal/API uses app2_session.
         # Following the normal portal SSO flow establishes its cookie in this
         # context before we ask the API for a token. Exosite login alone cannot.
-        report_progress(progress, 65, "Opening your AAVSO account portal")
-        await goto_aavso(session.page, "https://apps.aavso.org/v2/accounts/settings/", wait_until="domcontentloaded", timeout=30_000)
+        # authenticate() already navigated here. Reuse only that immediate
+        # return, with the settings controls present and a fresh token check below.
+        if after_login and await account_settings_ready(session.page):
+            await verify_if_needed(session.page)
+        else:
+            report_progress(progress, 65, "Opening your AAVSO account portal")
+            await goto_aavso(session.page, AAVSO_SETTINGS_URL, wait_until="domcontentloaded", timeout=30_000)
         await require_aavso_navigation(session.page)
         try:
             await session.page.wait_for_url(

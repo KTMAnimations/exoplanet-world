@@ -125,8 +125,10 @@ class SetupNavigationTests(unittest.IsolatedAsyncioTestCase):
             page.get_by_role.return_value.click = AsyncMock()
             async def perform(_page, action, *_args):
                 await action()
-            with patch("app.setup.settle_form_change", side_effect=perform):
+            with patch("app.setup.settle_form_change", side_effect=perform), \
+                    patch("app.setup.open_settings", new_callable=AsyncMock) as reopen:
                 await open_create(page, kind)
+            reopen.assert_awaited_once_with(page, kind)
             selector.select_option.assert_awaited_once_with(label=label)
             page.get_by_role.assert_called_once_with("button", name=button, exact=True)
             page.get_by_role.return_value.click.assert_not_awaited()

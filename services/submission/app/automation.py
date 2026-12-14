@@ -241,8 +241,10 @@ async def authenticate(
     await page.get_by_role("button", name="Continue", exact=True).click()
     report_progress(progress, 48, "Waiting for AAVSO sign-in")
     waiting_elsewhere = 0
-    for _ in range(90):
-        await asyncio.sleep(0.5)
+    for step in range(90):
+        # Continue can finish the redirect before click() returns.
+        if step or not at_account_settings(page.url):
+            await asyncio.sleep(0.5)
         await require_aavso_navigation(page)
         if await account_settings_ready(page):
             await page.wait_for_load_state("domcontentloaded")

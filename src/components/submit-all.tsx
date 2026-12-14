@@ -62,6 +62,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
   };
   const idle = async (limit: number) => {
     for (let waited = 0, quiet = 0; waited < limit; waited += 500) {
+      if (stopping.current) return false;
       quiet = live.current.pipeline.busy ? 0 : quiet + 1;
       if (quiet >= 2) return true;
       await pause(500);
@@ -71,7 +72,9 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
   const submitOne = async (job: JobRecord): Promise<Outcome & { reconnect?: boolean }> => {
     const before = live.current.jobs.find(item => item.id === job.id)?.submission?.attemptedAt ?? "";
     let steps: string[] = [];
-    if (!await idle(120_000)) return { state: "failed", message: "Another submission is still running. Not sent." };
+    const ready = await idle(120_000);
+    if (stopping.current) return { state: "failed", message: "Cancelled before submitting." };
+    if (!ready) return { state: "failed", message: "Another submission is still running. Not sent." };
     await live.current.pipeline.submit(live.current.jobs.find(item => item.id === job.id) ?? job);
     // The pipeline records the outcome on the observation. Wait for it as the single window does.
     for (let waited = 0, quiet = 0; waited < 420_000; waited += 500) {
@@ -122,7 +125,8 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
       if (outcome.reconnect) { setNotice("AAVSO needs you to sign in again. The remaining observations were not sent."); break; }
       // An unconfirmed upload must be checked before anything else is sent under the same account.
       if (outcome.state === "uncertain") { setNotice("Stopped: one outcome is unconfirmed. Check it on AAVSO before sending the rest."); break; }
-      await pause(1000);
+      // Confirmed receipts already pass through the next job's idle check.
+      if (outcome.state === "failed" && !stopping.current && job !== selected.at(-1)) await pause(1000);
     }
     setSending(null); setRunning(false);
   };

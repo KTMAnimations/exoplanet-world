@@ -81,8 +81,9 @@ class AuthenticationTests(unittest.IsolatedAsyncioTestCase):
             self.page.url = AAVSO_SETTINGS_URL
         self.button.click.side_effect = return_to_apps
         progress = MagicMock()
-        with patch("app.automation.asyncio.sleep", new_callable=AsyncMock):
+        with patch("app.automation.asyncio.sleep", new_callable=AsyncMock) as delay:
             await authenticate(self.page, "observer@example.org", "password", progress)
+        delay.assert_not_awaited()
         progress.assert_any_call(55, "AAVSO sign-in complete")
 
     async def test_callback_url_is_not_treated_as_completed_login(self):

@@ -389,6 +389,11 @@ async def open_create(page: Page, kind: str) -> None:
     if kind not in {"sites", "equipment"}:
         raise ValueError("Unknown AAVSO settings section")
     selector = entry_selector(page, kind)
+    # An empty inventory leaves the new-entry form open. Only reuse it
+    # when both the document and the selector point at that exact form.
+    base = f"{SETTINGS}{kind}/"
+    if page.url != base or await selector.input_value() != urlparse(base).path:
+        await open_settings(page, kind)
     await selector.wait_for(state="visible")
     label = "-- New Site --" if kind == "sites" else "-- New Equipment --"
     # Explicitly select the new-entry option so a previously selected record
@@ -518,7 +523,6 @@ async def ensure_observing_setup(page: Page, setup: dict, progress: ProgressRepo
     site_id = await matching_site(page, setup, progress)
     if site_id is None:
         report_progress(progress, 34, "Preparing a new observing site in AAVSO")
-        await open_settings(page, "sites")
         await open_create(page, "sites")
         await fill_form(page, site_fields(setup), lambda field, count: report_progress(
             progress, 35, f"Setting site {field} · {count} fields filled"))
@@ -550,7 +554,6 @@ async def ensure_observing_setup(page: Page, setup: dict, progress: ProgressRepo
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "Could not verify the shortened equipment description. Retry to check it again.")
     if equipment_id is None:
         report_progress(progress, 50, "Preparing new equipment in AAVSO")
-        await open_settings(page, "equipment")
         await open_create(page, "equipment")
         await fill_form(page, equipment_fields(setup, site_id), lambda field, count: report_progress(
             progress, 51, f"Setting equipment {field} · {count} fields filled"))

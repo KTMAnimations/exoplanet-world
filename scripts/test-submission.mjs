@@ -579,7 +579,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '../../services/browser_runner/client': { stageBrowserUpload: windowMocks.stageBrowserUpload, releaseSubmittedOriginals: async () => {} },
   };
   vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.settings = Settings; exports.result = ResultStep; exports.artifacts = ArtifactList; exports.workbench = Workbench;', {
-    exports, require: name => mocks[name] ?? {}, Error, AbortSignal, AbortController, URL, URLSearchParams, XMLHttpRequest: windowMocks.XMLHttpRequest, fetch: fetcher, setTimeout:callback=>{timers.push(callback);return timers.length;},
+    exports, require: name => mocks[name] ?? {}, Error, AbortSignal, AbortController, URL, URLSearchParams, XMLHttpRequest: windowMocks.XMLHttpRequest, fetch: fetcher, setTimeout:(callback,delay)=>{timers.push({callback,delay});return timers.length;},
     window: { location, addEventListener() {}, removeEventListener() {}, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {}, ...windowMocks },
   });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
@@ -590,7 +590,11 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     previous?.cleanup?.();
     previousEffects[index] = { ...effect, cleanup: effect.callback() };
   });
-  return { states, render, flushEffects, nodes, exports, navigate, pathname: () => pathname, advanceTimer:()=>timers.shift()?.() };
+  return { states, render, flushEffects, nodes, exports, navigate, pathname: () => pathname, advanceTimer:()=>{
+    const timer = timers.shift();
+    timer?.callback();
+    return timer?.delay;
+  } };
 }
 
 test('saved result plots and downloads replace image URLs from before account publication', () => {
@@ -677,7 +681,8 @@ test('one Submit click reuses the AAVSO connection and sends the report without 
   release();await new Promise(resolve=>setImmediate(resolve));
   assert.match(d.states.submissionProgress.message,/Reading your observer code in 6s/);
   assert.equal(d.states.toast,'');assert.equal(requests.some(request=>request.method==='POST'),false);
-  d.advanceTimer();await flow;
+  assert.equal(d.advanceTimer(),1200,'reconnection follows the same status interval as sign-in');
+  await flow;
   assert.equal(d.states.submissionPreparation,'idle');assert.equal(d.states.submissionOpen,'job');
   assert.equal(d.states.submissionBusy,true);
   assert.equal(requests.filter(request=>request.method==='POST').length,1);

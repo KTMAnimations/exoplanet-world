@@ -106,7 +106,7 @@ class AavsoConnections:
             recent.append(now)
             attempt = ConnectionAttempt(secrets.token_urlsafe(48), owner_id, remember_login=remember_login)
             self.attempts[attempt.token] = attempt
-            attempt.task = asyncio.create_task(self._connect(attempt, username, password, expected_code, job_id, remember_login, saved_device, create_account))
+            attempt.task = asyncio.create_task(self._connect(attempt, username, password, expected_code, remember_login, saved_device, create_account))
             return attempt
 
     async def claim(self, token: str, owner_id: UUID, user_id: UUID, observer_code: str) -> None:
@@ -141,7 +141,7 @@ class AavsoConnections:
                 raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Sign in to AAVSO again.")
             attempt.state, attempt.percent, attempt.message = "connecting", 65, "Checking your AAVSO account"
             attempt.error_code = None
-            attempt.task = asyncio.create_task(self._prepare(attempt, job_id))
+            attempt.task = asyncio.create_task(self._prepare(attempt))
             return attempt
 
     def _progress(self, attempt: ConnectionAttempt, percent: int, message: str) -> None:
@@ -157,7 +157,7 @@ class AavsoConnections:
         gate = session.verification = VerificationGate(session.page, change)
 
     async def _connect(self, attempt: ConnectionAttempt, username: str, password: SecretStr,
-                       expected_code: str | None, job_id: UUID | None, remember_login: bool = False,
+                       expected_code: str | None, remember_login: bool = False,
                        saved_device: bool = False, create_account: bool = False) -> None:
         try:
             async with asyncio.timeout(1200):
@@ -172,7 +172,7 @@ class AavsoConnections:
                     await authenticate(session.page, username, password.get_secret_value(),
                                        lambda percent, message: self._progress(attempt, percent, message),
                                        **({"create_account": True} if create_account else {}))
-                await self._load_profile(attempt, job_id)
+                await self._load_profile(attempt, after_login=True)
                 if remember_login:
                     credentials.save(attempt.owner_id, username, password.get_secret_value(), session.observer_code)
                 else:
@@ -184,23 +184,23 @@ class AavsoConnections:
         except Exception as exc:
             await self._failed(attempt, exc)
 
-    async def _prepare(self, attempt: ConnectionAttempt, job_id: UUID | None) -> None:
+    async def _prepare(self, attempt: ConnectionAttempt) -> None:
         try:
             async with asyncio.timeout(1200):
-                await self._load_profile(attempt, job_id)
+                await self._load_profile(attempt)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             await self._failed(attempt, exc)
 
-    async def _load_profile(self, attempt: ConnectionAttempt, job_id: UUID | None) -> None:
+    async def _load_profile(self, attempt: ConnectionAttempt, *, after_login: bool = False) -> None:
         session = self.browsers.get(attempt.token, attempt.owner_id)
         self._verification(attempt, session)
         async with session.lock:
-            profile = await self.browsers.profile(session, include_equipment=job_id is None,
+            # Submission verifies the final observation's site and equipment
+            # directly in the portal. The inventory costs an extra API slot.
+            profile = await self.browsers.profile(session, include_equipment=False, after_login=after_login,
                                                  progress=lambda percent, message: self._progress(attempt, percent, message))
-            # Sign-in verifies identity only. Submission prepares the final
-            # observation's site/equipment once, after settings and reduction.
             attempt.profile = {**profile, "setup": None}
             attempt.state, attempt.percent, attempt.message = "connected", 100, "AAVSO connected"
             await self.browsers.persist(session, attempt.profile)

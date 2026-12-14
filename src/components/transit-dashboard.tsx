@@ -945,14 +945,16 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       const key = JSON.stringify([user?.id, connectedObserverCode ?? user?.observerCode, job.id]);
       let connected = warmed?.key === key && !warmed.freshness.aborted ? await warmed.result : false;
       if (controller.signal.aborted) return;
-      for (let attempt = 0; !connected && attempt < 70; attempt++) {
+      // Match the sign-in dialog's local status poll, keeping the same retry window.
+      const pollMs = 1200;
+      for (let waited = 0; !connected && waited < 210_000; waited += pollMs) {
         const response = await fetch("/api/aavso/connection", { cache: "no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15_000)]) });
         const connection = await readApiPayload<{ connected?: boolean; state?: string; percent?:number; message?: string; error?: string }>(response, "Could not check the AAVSO connection");
         if(controller.signal.aborted)return;
         if (response.ok && connection.connected) { connected = true; break; }
         if (response.ok && connection.state === "connecting") {
           setSubmissionProgress({percent:connection.percent ?? 5,message:connection.message ?? "Reconnecting your saved AAVSO login…",active:true});
-          await new Promise(resolve => setTimeout(resolve, 3000));
+          await new Promise(resolve => setTimeout(resolve, pollMs));
           if(controller.signal.aborted)return;
           continue;
         }

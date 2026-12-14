@@ -53,6 +53,7 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         remembered.assert_called_once_with(self.owner, "observer@example.com")
         self.assertEqual(self.browsers.create.call_args.kwargs["storage_state"], device)
         self.assertEqual(attempt.state, "connected")
+        self.assertFalse(self.browsers.profile.call_args.kwargs["include_equipment"])
 
     async def test_a_typed_password_never_signs_in_from_saved_cookies(self):
         with patch("app.credentials.load_device") as remembered, patch("app.connections.authenticate", new_callable=AsyncMock):
@@ -70,6 +71,8 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         self.browsers.create.assert_awaited_once_with(self.owner, "RVBA", token=attempt.token, navigate=False, storage_state=None)
         self.assertEqual(attempt.state, "connected")
         self.assertEqual(attempt.profile["observerCode"], "RVBA")
+        self.assertFalse(self.browsers.profile.call_args.kwargs["include_equipment"])
+        self.assertTrue(self.browsers.profile.call_args.kwargs["after_login"])
         status = attempt.public_status()
         self.assertTrue(status["connected"])
         for key in ("password", "username", "image", "page", "context", "profile"):
@@ -81,18 +84,19 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
             attempt = await self.connections.start(self.owner, "new@example.org", SecretStr("password"), None, None, create_account=True)
             await attempt.task
             self.assertEqual(login.call_args.kwargs, {"create_account": True})
+            self.assertFalse(self.browsers.profile.call_args.kwargs["include_equipment"])
             attempt = await self.connections.start(self.owner, "new@example.org", SecretStr("password"), None, None)
             await attempt.task
             self.assertEqual(login.call_args.kwargs, {})
 
-    async def test_portal_and_equipment_progress_reaches_the_connection_status(self):
+    async def test_portal_and_observer_code_progress_reaches_the_connection_status(self):
         async def profile(session, **kwargs):
             progress = kwargs["progress"]
             progress(65, "Opening your AAVSO account portal")
             attempt = next(iter(self.connections.attempts.values()))
             self.assertEqual(attempt.public_status()["message"], "Opening your AAVSO account portal")
-            progress(78, "Loading your AAVSO equipment in 8s (AAVSO requires a pause between requests)")
-            self.assertIn("equipment in 8s", attempt.public_status()["message"])
+            progress(72, "Reading your observer code in 8s (AAVSO requires a pause between requests)")
+            self.assertIn("observer code in 8s", attempt.public_status()["message"])
             return {"observerCode": "RVBA", "observer": {}, "equipment": []}
         self.browsers.profile.side_effect = profile
         with patch("app.connections.authenticate", new_callable=AsyncMock):
@@ -168,6 +172,7 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         login.assert_awaited_once()
         self.assertEqual(attempt.state, "connected")
         self.assertIsNone(attempt.profile["setup"])
+        self.assertFalse(self.browsers.profile.call_args.kwargs["after_login"])
 
     async def test_verified_login_is_claimed_by_canonical_account_and_old_owner_loses_access(self):
         with patch("app.connections.authenticate", new_callable=AsyncMock):
