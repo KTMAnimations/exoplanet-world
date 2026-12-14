@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 from .automation import SubmissionError, require_aavso_navigation
 from .models import SubmissionStatus
+from .portal_queue import portal_idle
 
 HUMAN_TIMEOUT_SECONDS = 15 * 60
 _gates: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
@@ -150,7 +151,8 @@ def has_verification_gate(page: Page) -> bool:
 async def verify_if_needed(page: Page) -> bool:
     gate = _gates.get(page)
     if gate and await challenge_present(page):
-        await gate.wait()
+        async with portal_idle():
+            await gate.wait()
         return True
     return False
 
@@ -160,5 +162,6 @@ async def account_step(page: Page) -> bool:
     gate = _gates.get(page)
     if not gate:
         return False
-    await gate.wait(account=True)
+    async with portal_idle():
+        await gate.wait(account=True)
     return True

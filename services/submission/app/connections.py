@@ -202,8 +202,8 @@ class AavsoConnections:
             profile = await self.browsers.profile(session, include_equipment=False, after_login=after_login,
                                                  progress=lambda percent, message: self._progress(attempt, percent, message))
             attempt.profile = {**profile, "setup": None}
-            attempt.state, attempt.percent, attempt.message = "connected", 100, "AAVSO connected"
             await self.browsers.persist(session, attempt.profile)
+            attempt.state, attempt.percent, attempt.message = "connected", 100, "AAVSO connected"
 
     async def _failed(self, attempt: ConnectionAttempt, exc: Exception) -> None:
         if isinstance(exc, SubmissionError):

@@ -124,7 +124,8 @@ async def search_page(page, url, progress):
     raise incomplete_search()
 
 
-async def find_matching_record(page, report: Path, observer_code: str, progress=None) -> str | None:
+async def find_matching_record(page, report: Path, observer_code: str, progress=None,
+                               checked: set[str] | None = None) -> str | None:
     expected = report.read_bytes()
     if len(expected) > MAX_REPORT_BYTES:
         return None
@@ -155,22 +156,35 @@ async def find_matching_record(page, report: Path, observer_code: str, progress=
                 or not await page.locator('input[name="start_date"]').count()):
             raise incomplete_search()
         links = await page.locator('a[href]').evaluate_all("elements => elements.map(element => ({href: element.href, text: element.textContent.trim(), rel: element.rel}))")
+        page_records = []
+        overflow = False
         for link in links:
             parsed = urlparse(link["href"])
             match = re.fullmatch(r"/exosite/d/(\d+)/?", parsed.path)
             if parsed.scheme != "https" or parsed.hostname != "apps.aavso.org" or not match:
                 continue
             record = match[1]
-            if record in candidates:
+            if record in candidates or record in page_records:
                 continue
-            if len(candidates) >= MAX_RECORDS:
-                raise incomplete_search()
+            if len(candidates) + len(page_records) >= MAX_RECORDS:
+                overflow = True
+                break
+            page_records.append(record)
+        # Search newly listed records first after uploading. Never use a
+        # previous mismatch as proof of absence: recheck old IDs if needed.
+        if checked:
+            page_records.sort(key=checked.__contains__)
+        for record in page_records:
             candidates.add(record)
             # The search links omit '/', but Exosite redirects to this canonical
             # URL. Request it directly so redirect rejection cannot hide a ZIP.
             report_progress(progress, 92, f"Checking AAVSO report {record} against your EXOTIC report")
             if await downloaded_match(page, record, expected, progress):
                 return f"https://apps.aavso.org/exosite/g/{record}"
+            if checked is not None:
+                checked.add(record)
+        if overflow:
+            raise incomplete_search()
         next_link = next((link["href"] for link in links if link["rel"] == "next" or link["text"].lower() in {"next", "next ›", "next »", "›", "»"}), None)
         parsed = urlparse(next_link or "")
         if parsed.scheme != "https" or parsed.hostname != "apps.aavso.org" or parsed.path.rstrip("/") != "/exosite":

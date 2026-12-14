@@ -132,8 +132,8 @@ export async function POST(request: Request, context: Context) {
     }
 
     if (checking && job.submission?.state !== "uncertain" && job.submission?.state !== "failed") return NextResponse.json({ error: "This observation is not waiting for an AAVSO check." }, { status: 409 });
-    // No per-account attempt limit: the submission service runs one AAVSO attempt at a
-    // time, and each upload is preceded by a check for the same report in AAVSO.
+    // The service serializes attempts for each owner and observer code. Each
+    // upload is preceded by a check for the same report in AAVSO.
 
     const { report, images } = submissionArtifacts(job.artifacts ?? []);
     if (!report || !images.length) {

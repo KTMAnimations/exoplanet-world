@@ -375,6 +375,7 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
                 patch("app.main.submit_form", new=AsyncMock()) as upload:
             self.assertEqual(await asyncio.wait_for(self.main.start_submission(self.req, None), 1), {"accepted": True})
             await asyncio.wait_for(opening.wait(), 1)
+            self.assertFalse(self.main.submission_lock.locked())
             self.assertTrue(self.main.submission_progress.get(self.req.job_id).cancellable)
             self.assertEqual(await self.main.start_submission(self.req, None), {"accepted": True})
             cancelled = await asyncio.wait_for(self.main.cancel_submission(self.req.job_id, self.cancellation(), None), 1)
@@ -534,7 +535,11 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
             self.assertLess(current.percent, 100)
             self.assertFalse(self.main.status(self.req.job_id, None).upload_acknowledged)
             return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message='Form receipt found', receipt_url=receipt)
-        async def find_record(_page, _report, _observer, progress):
+        async def find_record(_page, _report, _observer, progress, checked):
+            if form_mock.await_count:
+                self.assertIn("previous-record", checked)
+            else:
+                checked.add("previous-record")
             progress(92, 'Checking exact report')
             status = self.main.status(self.req.job_id, None)
             self.assertEqual(status.upload_acknowledged, bool(form_mock.await_count))
@@ -643,6 +648,56 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
         self.form.assert_awaited_once()
         self.assertFalse(self.main.submission_lock.locked())
+
+    async def test_delayed_receipt_allows_another_observer_without_resending(self):
+        from contextlib import ExitStack
+        first = self.req
+        other = request()
+        other.attempt_id, other.observer_code, other.verify_only = uuid4(), "NEXT", True
+        other_session = MagicMock(lock=asyncio.Lock(), verification=None)
+        waiting, resume = asyncio.Event(), asyncio.Event()
+        searches = []
+        sleep = asyncio.sleep
+
+        async def delay(seconds):
+            waiting.set()
+            await resume.wait()
+            await sleep(seconds)
+
+        async def find(page, _report, code, *_args):
+            self.assertTrue(self.main.submission_lock.locked())
+            searches.append(code)
+            if code == "NEXT":
+                self.assertIs(page, other_session.page)
+                self.assertTrue(self.session.lock.locked())
+                return self.receipt
+            return self.receipt if searches.count("REAL") == 3 else None
+
+        async def restore(_token, owner):
+            return (self.session if owner == first.owner_id else other_session), None
+
+        with ExitStack() as stack:
+            for item in self.flow(find=find):
+                stack.enter_context(item)
+            stack.enter_context(patch.object(self.main.browser_sessions, "restore", side_effect=restore))
+            stack.enter_context(patch.object(self.main, "CONFIRM_DELAYS", (0, 0.05)))
+            stack.enter_context(patch.object(self.main.asyncio, "sleep", side_effect=delay))
+            task = asyncio.create_task(self.main.submit(first))
+            try:
+                await asyncio.wait_for(waiting.wait(), 1)
+                state = self.main.status(first.job_id, None)
+                self.assertTrue(state.upload_acknowledged)
+                self.assertFalse(state.cancellable)
+                result = await asyncio.wait_for(self.main.submit(other), 1)
+                self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
+                self.assertFalse(task.done())
+            finally:
+                resume.set()
+                original = await asyncio.wait_for(task, 1)
+            self.assertEqual(original.status, SubmissionStatus.SUBMITTED)
+            self.form.assert_awaited_once()
+            self.assertEqual(searches, ["REAL", "REAL", "NEXT", "REAL"])
+            self.assertFalse(self.main.submission_lock.locked())
 
     async def test_a_queue_that_never_clears_reports_no_upload_and_keeps_the_other_slot(self):
         real_timeout = asyncio.timeout

@@ -9,7 +9,7 @@ import re
 import secrets
 import shutil
 import time
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
@@ -27,6 +27,7 @@ from .connections import AavsoConnections
 from .setup import ensure_observing_setup, setup_for_job
 from .models import SubmissionProgress, SubmissionRequest, SubmissionResponse, SubmissionStatus
 from .outcomes import save_outcome
+from .portal_queue import PortalTurn, portal_idle
 from .progress import ProgressStore
 from .verification import VerificationGate, VerificationAction
 from .receipts import downloaded_match, find_matching_record
@@ -59,6 +60,7 @@ app.add_middleware(
 )
 
 submission_lock = asyncio.Semaphore(1)
+STATUS_SAVE_INTERVAL = 30
 submission_progress = ProgressStore()
 submission_tasks: dict[str, asyncio.Task] = {}
 submission_requests: dict[str, SubmissionRequest] = {}
@@ -154,7 +156,10 @@ async def connection_status(token: str, owner_id: UUID, _: Auth, preload: bool =
         attempt = await connections.restore(token, owner_id)
         if attempt.state == "connected":
             session = browser_sessions.get(token, owner_id)
-            if not preload and not session.lock.locked():
+            # Polling only extends the idle expiry. Login, claim and cookie
+            # changes still save immediately, independent of this interval.
+            due = session.persisted_at is None or time.monotonic() - session.persisted_at >= STATUS_SAVE_INTERVAL
+            if not preload and due and not session.lock.locked():
                 async with session.lock:
                     await browser_sessions.persist(session, attempt.profile)
         return {**attempt.public_status(), "profile": attempt.profile if attempt.state == "connected" else None}
@@ -335,26 +340,35 @@ class WithdrawalResponse(BaseModel):
     message: str
 
 
+@asynccontextmanager
+async def portal_session(request: SubmissionRequest | WithdrawalRequest):
+    # Browser startup can itself wait for another session to close. Reserve
+    # this session before rejoining the queue, including on cancellation.
+    async with AsyncExitStack() as stack:
+        async with portal_idle():
+            async with asyncio.timeout(30):
+                session, _ = await browser_sessions.restore(request.browser_session, request.owner_id)
+            await stack.enter_async_context(session.lock)
+        yield session
+
+
 @app.post("/withdrawals", response_model=WithdrawalResponse)
 async def withdraw_submission(request: WithdrawalRequest, _: Auth) -> WithdrawalResponse:
     """Delete this observation's record from AAVSO for its observer, after the person confirmed it."""
     from .automation import artifact_path, delete_record, MAX_REPORT_BYTES
-    acquired = requested = False
-    session = None
+    requested = False
+    turn = PortalTurn(submission_lock, request.owner_id, request.observer_code)
     record_url = f"https://apps.aavso.org/exosite/g/{request.record}"
     try:
         try:
             async with asyncio.timeout(20):
-                await submission_lock.acquire()
+                await turn.acquire()
         except TimeoutError:
             return WithdrawalResponse(status="busy", message="Another AAVSO submission is running. Nothing was deleted; try again shortly.")
-        acquired = True
         async with asyncio.timeout(150):
             work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work")))
             report = accepted_report(artifact_path(work_root, str(request.job_id), request.report_path, max_bytes=MAX_REPORT_BYTES), request)
-            async with asyncio.timeout(30):
-                session, _ = await browser_sessions.restore(request.browser_session, request.owner_id)
-            async with session.lock:
+            async with portal_session(request) as session:
                 found = await find_matching_record(session.page, report, request.observer_code)
                 if not found:
                     return WithdrawalResponse(status="missing", message="AAVSO has no record of this report. Nothing was deleted.")
@@ -371,7 +385,9 @@ async def withdraw_submission(request: WithdrawalRequest, _: Auth) -> Withdrawal
                 await delete_record(session.page, request.record, credentials=saved_login,
                                     renew_login=lambda: browser_sessions.renew_exosite_login(session, saved_login))
                 for wait in (0, 3, 6):
-                    await asyncio.sleep(wait)
+                    if wait:
+                        async with portal_idle():
+                            await asyncio.sleep(wait)
                     # A second upload of the same report under another number is a different record.
                     if await find_matching_record(session.page, report, request.observer_code) != record_url:
                         logging.getLogger(__name__).warning("AAVSO record %s withdrawn for job %s", request.record, request.job_id)
@@ -387,8 +403,7 @@ async def withdraw_submission(request: WithdrawalRequest, _: Auth) -> Withdrawal
             message="AAVSO was asked to delete the record but did not confirm it. Check again shortly." if requested
                     else "AAVSO did not respond. Nothing was deleted; try again.")
     finally:
-        if acquired:
-            submission_lock.release()
+        turn.close()
         from .session_storage import root
         shutil.rmtree(root().parent / "submission-reports" / str(request.job_id), ignore_errors=True)
 
@@ -431,7 +446,8 @@ async def enqueue_submission(request: SubmissionRequest):
     return {"accepted": True}
 
 
-async def confirm_upload(page, report: Path, observer_code: str, linked: str | None, progress) -> str | None:
+async def confirm_upload(page, report: Path, observer_code: str, linked: str | None, progress,
+                         checked: set[str]) -> str | None:
     """Return the verified record for an upload that was sent. Never sends it again."""
     record = RECORD.fullmatch(linked or "")
     if record:
@@ -440,17 +456,21 @@ async def confirm_upload(page, report: Path, observer_code: str, linked: str | N
         try:
             if await downloaded_match(page, record[1], report.read_bytes(), progress):
                 return f"https://apps.aavso.org/exosite/g/{record[1]}"
+            checked.add(record[1])
         except (SubmissionError, PlaywrightError):
             pass
     for check, delay in enumerate(CONFIRM_DELAYS, 1):
         if check > 1:
-            deadline = time.monotonic() + delay
-            while (remaining := deadline - time.monotonic()) > 0:
-                progress(92, f"AAVSO has not listed the new record yet. Checking again in {math.ceil(remaining)}s")
-                await asyncio.sleep(min(1, remaining))
+            if delay:
+                async with portal_idle():
+                    deadline = time.monotonic() + delay
+                    while (remaining := deadline - time.monotonic()) > 0:
+                        progress(92, f"AAVSO has not listed the new record yet. Checking again in {math.ceil(remaining)}s")
+                        await asyncio.sleep(min(1, remaining))
+                    progress(92, "Waiting to check the AAVSO receipt")
             progress(92, f"Checking AAVSO for the new record (check {check} of {len(CONFIRM_DELAYS)})")
         try:
-            receipt = await find_matching_record(page, report, observer_code, progress)
+            receipt = await find_matching_record(page, report, observer_code, progress, checked)
         except (SubmissionError, PlaywrightError):
             continue
         if receipt:
@@ -461,9 +481,10 @@ async def confirm_upload(page, report: Path, observer_code: str, linked: str | N
 async def submit(request: SubmissionRequest) -> SubmissionResponse:
     upload_started = False
     acquired = False
+    turn = PortalTurn(submission_lock, request.owner_id, request.observer_code)
+    gate = None
     completed: list[str] = []
     current_percent = 2
-    session = None
     def progress(percent, message):
         nonlocal current_percent
         current_percent = max(current_percent, min(percent, 99))
@@ -480,12 +501,11 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
         progress(min(percent, 90), message)
 
     try:
-        # One shared AAVSO browser serves every account. Queue behind the
-        # current submission or check instead of refusing this one.
+        # The deadline includes initial admission and every re-entry.
         async with asyncio.timeout(1200):
-            if submission_lock.locked():
+            if turn.busy():
                 progress(2, "Waiting for another AAVSO submission or check to finish")
-            await submission_lock.acquire()
+            await turn.acquire()
             acquired = True
             progress(2, "Checking AAVSO" if request.verify_only else "Starting submission")
             work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work")))
@@ -493,21 +513,21 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
             report = accepted_report(report, request)
             completed.append(f"Checked the EXOTIC report and {len(images)} image" + ("" if len(images) == 1 else "s"))
             progress(3, "Opening your AAVSO session")
-            async with asyncio.timeout(30):
-                session, _ = await browser_sessions.restore(request.browser_session, request.owner_id)
-            async with session.lock:
+            async with portal_session(request) as session:
                 def verification_changed(active):
                     submission_progress.set(request.job_id, current_percent, "Complete AAVSO verification below" if active else "Continuing AAVSO", interaction_required=active, attempt_id=request.attempt_id, cancellable=not upload_started, completed=tuple(completed))
                 if session.verification:
                     session.verification.close()
-                session.verification = VerificationGate(session.page, verification_changed)
+                gate = session.verification = VerificationGate(session.page, verification_changed)
 
                 completed.append("Opened the AAVSO session")
                 session_steps = len(completed)
 
                 async def attempt() -> SubmissionResponse:
                     del completed[session_steps:]  # A pre-upload retry checks these steps again.
-                    receipt = await find_matching_record(session.page, report, request.observer_code, lambda _percent, message: progress(8, message))
+                    checked: set[str] = set()
+                    receipt = await find_matching_record(session.page, report, request.observer_code,
+                                                         lambda _percent, message: progress(8, message), checked)
                     if receipt:
                         return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
                     if request.verify_only:
@@ -549,7 +569,7 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
                         completed.append(UPLOAD_ACKNOWLEDGED)
                         progress(92, "Confirming the AAVSO receipt")
                     if result.status in {SubmissionStatus.SUBMITTED, SubmissionStatus.UNCERTAIN}:
-                        receipt = await confirm_upload(session.page, report, request.observer_code, result.receipt_url, progress)
+                        receipt = await confirm_upload(session.page, report, request.observer_code, result.receipt_url, progress, checked)
                         if receipt:
                             result = SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
                         else:
@@ -568,7 +588,8 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
                         if upload_started or page_attempt == PAGE_ATTEMPTS or session.page.is_closed():
                             raise
                         progress(current_percent, f"AAVSO's page did not finish loading. Retrying ({page_attempt + 1} of {PAGE_ATTEMPTS})")
-                        await asyncio.sleep(PAGE_RETRY_SECONDS * page_attempt)
+                        async with portal_idle():
+                            await asyncio.sleep(PAGE_RETRY_SECONDS * page_attempt)
             set_progress(request.job_id, 100, result.message, active=False)
             return result
     except SubmissionError as exc:
@@ -599,9 +620,8 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
             message=message,
         )
     finally:
-        if session and session.verification:
-            session.verification.close()
-        if acquired:
-            submission_lock.release()
+        turn.close()
+        if gate:
+            gate.close()
         from .session_storage import root
         shutil.rmtree(root().parent / "submission-reports" / str(request.attempt_id or request.job_id), ignore_errors=True)

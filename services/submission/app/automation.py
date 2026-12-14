@@ -203,6 +203,9 @@ async def authenticate(
         """The emailed link and AAVSO's own profile form are the person's to complete; then sign in from the same browser."""
         if account_rounds >= 3 or not await account_step(page):
             return False
+        if await account_settings_ready(page):
+            await require_aavso_navigation(page)
+            return True
         await authenticate(page, username, password, progress, account_rounds=account_rounds + 1)
         return True
     if not response or (response.status >= 400 and not await page.locator('a[href^="/accounts/login/"]').count()):
@@ -261,10 +264,6 @@ async def authenticate(
         waiting_elsewhere = waiting_elsewhere + 1 if not (
             location.hostname == "auth.aavso.org" and location.path.startswith(("/u/signup", "/u/login"))
             or location.path.startswith(("/accounts/login", "/v2/accounts/login")) or at_account_settings(page.url)) else 0
-        if waiting_elsewhere >= (8 if create_account or account_rounds else 24):
-            if await owner_finishes_account():
-                return
-            waiting_elsewhere = 0
         error_text = " ".join(
             await page.locator("#prompt-alert, [role='alert'], .ulp-error-info.ulp-error").all_inner_texts()
         ).lower()
@@ -276,12 +275,19 @@ async def authenticate(
             problem = signup_problem(error_text) or signup_problem(inline_text, alerts=False)
             if problem:
                 raise problem
-            continue
-        if any(fragment in error_text for fragment in ("wrong email", "wrong password", "invalid", "incorrect")) or re.search(r"(?:wrong|invalid|incorrect) (?:email|username|password|credentials)", inline_text):
+        elif any(fragment in error_text for fragment in ("wrong email", "wrong password", "invalid", "incorrect")) or re.search(r"(?:wrong|invalid|incorrect) (?:email|username|password|credentials)", inline_text):
             raise SubmissionError(
                 SubmissionStatus.INVALID_CREDENTIALS,
                 "Incorrect AAVSO email or password. Check both and try again.",
             )
+        # An explicit email step can be handed to the person on the first
+        # check. Leave the original grace period for ambiguous redirects.
+        email_prompt = waiting_elsewhere and re.search(
+            r"(?m)^[ \t]*(?:check|verify|confirm) your email(?: address)?[.!]?[ \t]*$", inline_text)
+        if email_prompt or waiting_elsewhere >= (8 if create_account or account_rounds else 24):
+            if await owner_finishes_account():
+                return
+            waiting_elsewhere = 0
     if create_account and not urlparse(page.url).path.startswith("/u/signup") and await owner_finishes_account():
         return
     raise SubmissionError(

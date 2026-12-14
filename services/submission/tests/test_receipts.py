@@ -113,9 +113,41 @@ class ReceiptBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await find_matching_record(self.page, self.report, 'TEST'))
         self.assertEqual(self.download.await_count, 2)
 
+    async def test_new_link_is_checked_first_and_old_links_are_still_verified(self):
+        listed = ["18649"]
+        async def listing(route):
+            form = '<form><input name="obscode"><input name="start_date"></form>'
+            links = "".join(f'<a href="d/{record}">Download</a>' for record in listed)
+            await route.fulfill(content_type="text/html", body=form + links)
+        await self.page.route("**/*", listing)
+        checked = set()
+        self.assertIsNone(await find_matching_record(self.page, self.report, "TEST", checked=checked))
+        self.assertEqual(checked, {"18649"})
+        listed.append("18650")
+        receipt = await find_matching_record(self.page, self.report, "TEST", checked=checked)
+        self.assertTrue(receipt.endswith("/18650"))
+        self.assertEqual(self.download.await_count, 2, "Only the newly listed ZIP was needed for confirmation")
+        # If no new record matches, a previously different report may now match.
+        self.records["18649"], self.records["18650"] = self.records["18650"], self.records["18649"]
+        receipt = await find_matching_record(self.page, self.report, "TEST", checked=checked)
+        self.assertTrue(receipt.endswith("/18649"))
+        self.assertEqual(self.download.await_count, 4)
+
     async def test_other_observer_report_is_rejected_before_navigation(self):
         self.assertIsNone(await find_matching_record(self.page, self.report, 'OTHER'))
         self.assertEqual(self.urls, [])
+
+    async def test_priority_does_not_move_a_new_item_past_the_search_limit(self):
+        async def listing(route):
+            await route.fulfill(content_type="text/html", body=(
+                '<form><input name="obscode"><input name="start_date"></form>'
+                '<a href="d/18649">Old</a><a href="d/18650">New</a>'))
+        await self.page.route("**/*", listing)
+        with patch("app.receipts.MAX_RECORDS", 1), self.assertRaises(SubmissionError) as error:
+            await find_matching_record(self.page, self.report, "TEST", checked={"18649"})
+        self.assertEqual(error.exception.status, SubmissionStatus.UNCERTAIN)
+        self.download.assert_awaited_once()
+        self.assertTrue(self.download.await_args.args[0].endswith("/18649/"))
 
     async def test_bounded_or_cyclic_search_never_means_no_duplicate(self):
         self.records['18650'] = self.records['18649']

@@ -76,3 +76,44 @@ class PersistentSessionTests(unittest.IsolatedAsyncioTestCase):
             await sessions.restore(self.token, self.owner)
         self.assertFalse(path.exists())
         self.assertIsNone(session_storage.session_path("../escape"))
+
+    async def test_warm_session_skips_disk_and_checks_owner_and_expiry_during_cold_start(self):
+        sessions = BrowserSessions()
+        session = sessions.sessions[self.token] = self.session()
+        with patch("app.credentials.save_device"):
+            await sessions.persist(session, self.profile)
+        async with sessions.restore_lock:
+            with patch("app.session_storage.load", side_effect=AssertionError("unexpected disk read")):
+                restored, profile = await asyncio.wait_for(sessions.restore(self.token, self.owner), 1)
+                self.assertIs(restored, session)
+                self.assertEqual(profile, self.profile)
+                with self.assertRaises(SubmissionError):
+                    await sessions.restore(self.token, uuid4())
+                session.touched_at -= 24 * 60 * 60
+                with self.assertRaises(SubmissionError):
+                    await sessions.restore(self.token, self.owner)
+
+    async def test_status_coalesces_writes_but_claim_saves_new_owner_immediately(self):
+        from app import main
+        sessions = BrowserSessions()
+        connections = AavsoConnections(sessions, Path("/unused"))
+        session = sessions.sessions[self.token] = self.session()
+        with patch.object(main, "browser_sessions", sessions), patch.object(main, "connections", connections), \
+                patch("app.credentials.save_device"), patch("app.credentials.delete"):
+            await sessions.persist(session, self.profile)
+            for _ in range(10):
+                status = await main.connection_status(self.token, self.owner, None)
+                self.assertEqual(status["profile"], self.profile)
+            session.context.storage_state.assert_awaited_once()
+            session.persisted_at -= main.STATUS_SAVE_INTERVAL
+            await main.connection_status(self.token, self.owner, None, preload=True)
+            async with session.lock:
+                await main.connection_status(self.token, self.owner, None)
+            session.context.storage_state.assert_awaited_once()
+            await main.connection_status(self.token, self.owner, None)
+            self.assertEqual(session.context.storage_state.await_count, 2)
+            user = uuid4()
+            await connections.claim(self.token, self.owner, user, "TEST")
+            self.assertEqual(session.context.storage_state.await_count, 3)
+            self.assertIsNone(session_storage.load(self.token, str(self.owner)))
+            self.assertEqual(session_storage.load(self.token, str(user))["profile"], self.profile)

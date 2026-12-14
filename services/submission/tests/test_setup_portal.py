@@ -180,6 +180,25 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
                                    (41, f"Checking telescope and camera settings for {self.setup['equipment_name']} · record 1 of 1")])
         self.assertEqual(self.posts, [])
 
+    async def test_repeated_hardware_checks_prefer_verified_ids_but_detect_edits(self):
+        self.sites["41"] = {**self.saved_site(), "site_lat": "35.12"}
+        self.sites["42"] = self.saved_site()
+        self.equipment["83"] = {**self.saved_equipment(), "aperture": "250"}
+        self.equipment["84"] = self.saved_equipment()
+        reads = []
+        self.page.on("request", lambda r: reads.append(r.url))
+        for expected_reads in (6, 4):
+            reads.clear()
+            result = await ensure_observing_setup(self.page, self.setup)
+            self.assertEqual((result["siteId"], result["equipmentId"]), ("42", "84"))
+            self.assertEqual(len(reads), expected_reads)
+        # The user changes two same-name entries in the portal between observations.
+        self.sites["41"], self.sites["42"] = self.sites["42"], self.sites["41"]
+        self.equipment["83"], self.equipment["84"] = self.equipment["84"], self.equipment["83"]
+        result = await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual((result["siteId"], result["equipmentId"]), ("41", "83"))
+        self.assertEqual(self.posts, [])
+
     async def test_new_records_survive_reload_and_are_reused_on_retry(self):
         reads = []
         self.page.on("request", lambda r: reads.append(r.url) if r.method == "GET" else None)

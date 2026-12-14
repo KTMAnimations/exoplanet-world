@@ -52,8 +52,12 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
   const stopping = useRef(false);
   // The queue outlives many renders. It reads the page's current jobs and pipeline, never a stale copy.
   const live = useRef({ jobs, pipeline });
-  useEffect(() => { live.current = { jobs, pipeline }; });
-  useEffect(() => () => { stopping.current = true; }, []);
+  const receiptChanged = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    live.current = { jobs, pipeline };
+    receiptChanged.current?.();
+  }, [jobs, pipeline]);
+  useEffect(() => () => { stopping.current = true; receiptChanged.current = null; }, []);
   if (!candidates.length && !open && !running) return null;
 
   const begin = () => {
@@ -69,16 +73,35 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
     }
     return false;
   };
-  const submitOne = async (job: JobRecord): Promise<Outcome & { reconnect?: boolean }> => {
-    const before = live.current.jobs.find(item => item.id === job.id)?.submission?.attemptedAt ?? "";
+  const submitOne = async (job: JobRecord, previousConfirmed: boolean): Promise<Outcome & { reconnect?: boolean; review?: boolean }> => {
+    const latest = () => live.current.jobs.find(item => item.id === job.id);
+    const before = latest()?.submission?.attemptedAt ?? "";
     let steps: string[] = [];
-    const ready = await idle(120_000);
+    const ready = (previousConfirmed && !live.current.pipeline.busy) || await idle(120_000);
     if (stopping.current) return { state: "failed", message: "Cancelled before submitting." };
     if (!ready) return { state: "failed", message: "Another submission is still running. Not sent." };
-    await live.current.pipeline.submit(live.current.jobs.find(item => item.id === job.id) ?? job);
-    // The pipeline records the outcome on the observation. Wait for it as the single window does.
+    const candidate = latest();
+    const reportHash = (item: JobRecord) => item.artifacts.find(file => file.kind === "report")?.sha256;
+    if (!candidate || !submittable([candidate]).length || resultsUnsaved(candidate) || reportHash(job) !== reportHash(candidate)) {
+      return { state: "failed", review: true, message: "The observation changed. Review it before submitting." };
+    }
+    await live.current.pipeline.submit(candidate);
+    // Wake immediately when React commits this observation's new receipt.
+    // Keep the original fallback for failed, missing or delayed status updates.
+    const confirmed = () => {
+      const result = latest()?.submission;
+      return result?.state === "submitted" && (result.attemptedAt ?? "") !== before;
+    };
     for (let waited = 0, quiet = 0; waited < 420_000; waited += 500) {
-      await pause(500);
+      if (!confirmed()) await new Promise<void>(resolve => {
+        const finish = () => {
+          clearTimeout(timer);
+          receiptChanged.current = null;
+          resolve();
+        };
+        const timer = setTimeout(finish, 500);
+        receiptChanged.current = () => { if (confirmed()) finish(); };
+      });
       const { jobs: now, pipeline: current } = live.current;
       if (current.progress?.completed?.length) steps = current.progress.completed;
       const submission = now.find(item => item.id === job.id)?.submission;
@@ -115,13 +138,16 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
     if (!selected.length) return;
     stopping.current = false; setStopped(false); setRunning(true); setNotice("");
     setOutcomes(Object.fromEntries(selected.map(job => [job.id, { state: "waiting" } as Outcome])));
+    let previousConfirmed = false;
     for (const job of selected) {
       if (stopping.current) break;
       setOutcomes(current => ({ ...current, [job.id]: { state: "submitting" } }));
       setSending(job.id);
-      const outcome = await submitOne(job);
+      const outcome = await submitOne(job, previousConfirmed);
+      previousConfirmed = outcome.state === "submitted";
       setSending(null);
       setOutcomes(current => ({ ...current, [job.id]: outcome }));
+      if (outcome.review) { setNotice("An observation changed. The remaining observations were not sent."); break; }
       if (outcome.reconnect) { setNotice("AAVSO needs you to sign in again. The remaining observations were not sent."); break; }
       // An unconfirmed upload must be checked before anything else is sent under the same account.
       if (outcome.state === "uncertain") { setNotice("Stopped: one outcome is unconfirmed. Check it on AAVSO before sending the rest."); break; }

@@ -10,14 +10,26 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import UUID
+from weakref import WeakKeyDictionary
 
 from playwright.async_api import Error as PlaywrightError, Page
 
 from .automation import ProgressReporter, SubmissionError, goto_aavso, invalid_field_labels, report_progress, require_aavso_navigation, validation_reason
 from .models import SubmissionStatus
+from .portal_queue import portal_idle
 
 SETTINGS = "https://apps.aavso.org/v2/accounts/settings/"
 SPEC_SOURCE = "https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/how-to-submit-your-data/"
+# A hint only, scoped to the signed-in browser page. Always read the live
+# inventory and verify the selected record's current fields before using it.
+_last_matches: WeakKeyDictionary[Page, dict[tuple, str]] = WeakKeyDictionary()
+
+
+def remember_match(page: Page, key: tuple, entry_id: str) -> None:
+    hints = _last_matches.setdefault(page, {})
+    if len(hints) >= 64 and key not in hints:
+        del hints[next(iter(hints))]
+    hints[key] = entry_id
 
 
 @dataclass(frozen=True)
@@ -427,7 +439,9 @@ async def matching_site(page: Page, setup: dict, progress: ProgressReporter | No
     candidates = await existing_entries(page, "sites")
     # A label is a search hint. The coordinates and elevation decide the match.
     expected_name = normalized(setup["site_name"])
-    candidates.sort(key=lambda entry: normalized(entry[1]) != expected_name)
+    key = ("sites", expected_name, setup["latitude"], setup["longitude"], setup["altitude"])
+    preferred = _last_matches.get(page, {}).get(key)
+    candidates.sort(key=lambda entry: (entry[0] != preferred, normalized(entry[1]) != expected_name))
     for index, (entry_id, name, option_value) in enumerate(candidates):
         report_progress(progress, 26 + 8 * index // len(candidates),
                         f"Checking coordinates and elevation for {name} · site {index + 1} of {len(candidates)}")
@@ -440,6 +454,7 @@ async def matching_site(page: Page, setup: dict, progress: ProgressReporter | No
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH,
                 "AAVSO site location could not be read. Review account settings. No results were submitted.")
         if numeric_match(lat["value"], setup["latitude"], 0.0001) and numeric_match(lon["value"], setup["longitude"], 0.0001) and numeric_match(alt["value"], setup["altitude"], 1):
+            remember_match(page, key, entry_id)
             return entry_id
     return None
 
@@ -452,6 +467,9 @@ async def matching_equipment(page: Page, setup: dict, site_id: str,
     candidates = await existing_entries(page, "equipment")
     expected_name = normalized(setup["equipment_name"])
     matches_by_name = [entry for entry in candidates if normalized(entry[1]) == expected_name]
+    key = ("equipment", site_id, expected_name, setup.get("aperture"), setup.get("focal_length"), setup.get("filters"))
+    preferred = _last_matches.get(page, {}).get(key)
+    matches_by_name.sort(key=lambda entry: entry[0] != preferred)
     for index, (entry_id, _name, option_value) in enumerate(matches_by_name):
         report_progress(progress, 41 + 8 * index // len(matches_by_name),
                         f"Checking telescope and camera settings for {setup['equipment_name']} · record {index + 1} of {len(matches_by_name)}")
@@ -496,6 +514,7 @@ async def matching_equipment(page: Page, setup: dict, site_id: str,
                 matches = current
             if not matches:
                 continue
+            remember_match(page, key, entry_id)
             return entry_id
     return None
 
@@ -509,7 +528,8 @@ async def confirm_saved_entry(page: Page, kind: str, setup: dict, site_id: str |
         report_progress(progress, (36 if kind == "sites" else 53) + attempt,
                         f"Verifying saved {label} in AAVSO (check {attempt} of 3)")
         if delay:
-            await asyncio.sleep(delay)
+            async with portal_idle():
+                await asyncio.sleep(delay)
         await open_settings(page, kind)
         entry_id = await matching_site(page, setup) if kind == "sites" else await matching_equipment(page, setup, site_id)
         if entry_id is not None:

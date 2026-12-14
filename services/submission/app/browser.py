@@ -13,6 +13,7 @@ from playwright.async_api import BrowserContext, Page, TimeoutError as Playwrigh
 
 from .automation import goto_aavso, ProgressReporter, SubmissionError, launch_browser, report_progress, require_aavso_navigation, restrict_browser_network, authenticate, finish_exosite_sign_in, AAVSO_EXOSITE_LOGIN_URL, AAVSO_SUBMIT_URL, AAVSO_SETTINGS_URL, account_settings_ready
 from .models import SubmissionStatus
+from .portal_queue import portal_idle
 from . import session_storage
 from .verification import VerificationGate, verify_if_needed
 
@@ -45,6 +46,8 @@ class ConnectedBrowser:
     verification: VerificationGate | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     observer_identity: VerifiedObserver | None = field(default=None, repr=False)
+    persisted_at: float | None = None
+    saved_profile: dict | None = field(default=None, repr=False)
 
 
 def read_observer_code(payload) -> str | None:
@@ -161,6 +164,8 @@ class BrowserSessions:
                                       "checked_at": time.time() - (time.monotonic() - identity.checked_at)}}
                if identity and identity.code == session.observer_code else {}),
         })
+        session.persisted_at = time.monotonic()
+        session.saved_profile = profile
         from . import credentials
         try:
             credentials.save_device(session.owner_id, state)
@@ -168,10 +173,14 @@ class BrowserSessions:
             pass  # A remembered device is a convenience; the session itself is saved.
 
     async def restore(self, token: str, owner_id: UUID) -> tuple[ConnectedBrowser, dict | None]:
+        # Warm sessions need neither a disk read nor a wait behind Chromium startup.
+        if token in self.sessions:
+            session = self.get(token, owner_id)
+            return session, session.saved_profile
         async with self.restore_lock:
             if token in self.sessions:
-                saved = session_storage.load(token, str(owner_id))
-                return self.get(token, owner_id), saved.get("profile") if saved else None
+                session = self.get(token, owner_id)
+                return session, session.saved_profile
             saved = session_storage.load(token, str(owner_id))
             if saved is None:
                 raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Your AAVSO session expired. Sign in again.")
@@ -180,7 +189,8 @@ class BrowserSessions:
             session.observer_code = saved["observer_code"]
             session.created_at = time.monotonic() - max(0, time.time() - saved["created_at"])
             session.observer_identity = saved_identity(saved)
-            return session, saved["profile"]
+            session.saved_profile = saved["profile"]
+            return session, session.saved_profile
 
     def get(self, token: str, owner_id: UUID) -> ConnectedBrowser:
         session = self.sessions.get(token)
@@ -211,7 +221,9 @@ class BrowserSessions:
         # AAVSO's documented API request interval is ten seconds.
         if self.api_lock.locked():
             report_progress(progress, percent, "Waiting for another AAVSO request to finish")
-        async with self.api_lock:
+        # API pacing is independent of portal work. Drop the API lock
+        # before rejoining the portal queue so the two locks cannot cycle.
+        async with portal_idle(), self.api_lock:
             delay = self.next_api_at - time.monotonic()
             while progress and delay > 0:
                 report_progress(progress, percent, f"{message} in {math.ceil(delay)}s (AAVSO requires a pause between requests)")

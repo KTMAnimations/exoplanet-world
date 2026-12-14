@@ -86,6 +86,35 @@ class AuthenticationTests(unittest.IsolatedAsyncioTestCase):
         delay.assert_not_awaited()
         progress.assert_any_call(55, "AAVSO sign-in complete")
 
+    async def test_email_prompt_is_handed_to_the_owner_without_waiting_through_redirect_grace(self):
+        async def email_page():
+            self.page.url = "https://auth.aavso.org/u/email-verification"
+        async def finished(page):
+            page.url = AAVSO_SETTINGS_URL
+            return True
+        self.button.click.side_effect = email_page
+        self.page.locator("body").inner_text.return_value = "Verify your email address\nFollow the link in your inbox."
+        with patch("app.automation.asyncio.sleep", new_callable=AsyncMock) as delay, \
+                patch("app.verification.account_step", side_effect=finished) as step:
+            await authenticate(self.page, "new@example.org", "password", create_account=True)
+        delay.assert_awaited_once_with(0.5)
+        step.assert_awaited_once_with(self.page)
+        self.page.goto.assert_awaited_once()
+
+    async def test_generic_registration_redirect_still_gets_the_full_grace_period(self):
+        async def callback():
+            self.page.url = "https://apps.aavso.org/accounts/auth0/login/callback/"
+        self.button.click.side_effect = callback
+        self.page.locator("body").inner_text.return_value = "You will need to verify your email after creating an account."
+        async def finish_after_redirect(_seconds):
+            if delay.await_count == 8:
+                self.page.url = AAVSO_SETTINGS_URL
+        with patch("app.automation.asyncio.sleep", side_effect=finish_after_redirect) as delay, \
+                patch("app.verification.account_step") as step:
+            await authenticate(self.page, "new@example.org", "password", create_account=True)
+        self.assertEqual(delay.await_count, 8)
+        step.assert_not_awaited()
+
     async def test_callback_url_is_not_treated_as_completed_login(self):
         async def begin_callback():
             self.page.url = "https://apps.aavso.org/accounts/auth0/login/callback/"

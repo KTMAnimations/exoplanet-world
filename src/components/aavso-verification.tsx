@@ -18,12 +18,21 @@ export function AavsoVerification({ endpoint, account = false }: { endpoint: str
   const pending = useRef(0);
   const screen = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
+  const refreshAfterInput = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     let active = true;
     let objectUrl = "";
     let timer: ReturnType<typeof setTimeout>;
+    let loading = false;
+    let changed = false;
+    const schedule = (delay: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void refresh(), delay);
+    };
     const refresh = async () => {
+      loading = true;
+      changed = false;
       try {
         const response = await fetch(endpoint, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
         if (response.ok) {
@@ -37,10 +46,16 @@ export function AavsoVerification({ endpoint, account = false }: { endpoint: str
           throw new Error("Could not load the AAVSO verification screen.");
         }
       } catch (cause) { if (active) setError(apiErrorMessage(cause, "Could not load verification")); }
-      if (active) timer = setTimeout(() => void refresh(), 900);
+      loading = false;
+      if (active) schedule(changed ? 80 : 900);
+    };
+    // Coalesce a burst of edits and never race a newer frame with an older one.
+    refreshAfterInput.current = () => {
+      changed = true;
+      if (!loading) schedule(80);
     };
     void refresh();
-    return () => { active = false; clearTimeout(timer); if (objectUrl) URL.revokeObjectURL(objectUrl); };
+    return () => { active = false; refreshAfterInput.current = null; clearTimeout(timer); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [endpoint]);
 
   const act = async (command: Record<string, unknown>) => {
@@ -51,6 +66,7 @@ export function AavsoVerification({ endpoint, account = false }: { endpoint: str
     try {
       const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command), signal: AbortSignal.timeout(15_000) });
       await readApiResponse(response, "Could not send verification input");
+      if (pending.current === 1 && command.action !== "continue" && command.action !== "cancel") refreshAfterInput.current?.();
     } catch (cause) { setError(apiErrorMessage(cause, "Could not send verification input")); }
     finally { pending.current -= 1; setSending(pending.current > 0); }
     };
