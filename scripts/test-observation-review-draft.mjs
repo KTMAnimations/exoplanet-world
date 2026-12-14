@@ -204,6 +204,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
         ? planetResponse(new URL(url, 'https://example.test').searchParams.get('name'), options)
         : Response.json({ planets: [] });
       if (url === '/api/planet-transit-window') return timingResponse ? timingResponse(JSON.parse(options.body),options) : Response.json({planet:null,reason:'Timing is incomplete.',candidates:[]});
+      if (url.startsWith('/api/published-transit?')) return Response.json({ events: [] });
       if (url.endsWith('/review')) return Response.json(review);
       if (url.includes('/review/preparation')) return Response.json(review.frame_preparation);
       const index = Number(url.match(/frames\/(\d+)/)[1]);
@@ -1356,6 +1357,30 @@ test('catalog autofill cannot prevent a verified confirmed alias from selecting 
   await ui.tick(500);
   finish(Response.json({planets:[{name:'WASP-12 b',aliases:[planet]}]}));await ui.settle();
   assert.equal(ui.draft().settings.planet_name,'WASP-12 b');assert.equal(ui.draft().settings.planetary_parameters,undefined);assert.equal(ui.draft().settings.candidate_parameter_draft,undefined);ui.cleanup();
+});
+
+test('a transit timing warning stays visible without requiring an extra confirmation to start EXOTIC', async () => {
+  const review = { ...selectionReview, frames: selectionReview.frames.map((frame, i) => ({
+    ...frame, observed_at: `2026-09-06T04:0${i}:00Z`,
+  })) };
+  const settings = { ...selectionDraft.settings, mid_transit: 2461200, mid_transit_uncertainty: 0.002, mid_transit_source: 'Previous forecast' };
+  const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, settings })]]);
+  const harness = selectionHarness(values, { review, timingResponse: () => Response.json({
+    candidates: [], ephemerides: { 'K2-31 b': { period: 2, tranmid: 2461290 } },
+  }) });
+  await harness.settle();
+  await harness.tick(500);
+  assert.ok(harness.nodes().some(node => node.props.role === 'status' && /^No predicted mid-transit of K2-31 b/.test(node.props.children)));
+  const checkboxes = harness.nodes().filter(node => node.type === 'input' && node.props.type === 'checkbox');
+  assert.equal(checkboxes.length, 1);
+  assert.equal(harness.button('Start EXOTIC').props.disabled, true);
+  checkboxes[0].props.onChange({ target: { checked: true } });
+  await harness.settle();
+  assert.equal(harness.button('Start EXOTIC').props.disabled, false);
+  await harness.button('Start EXOTIC').props.onClick();
+  assert.equal(harness.starts.length, 1);
+  assert.equal(harness.starts[0].mid_transit, undefined);
+  harness.cleanup();
 });
 
 test('EXOTIC waits for the target check and requires acknowledgement of a failed reference', async () => {

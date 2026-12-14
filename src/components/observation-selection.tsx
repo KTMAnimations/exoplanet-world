@@ -119,7 +119,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [confirmed, setConfirmed] = useState(false);
   const [targetCheck, setTargetCheck] = useState<{ notice: TargetCheckNotice; warning: TargetCheckNotice | null } | null>(null);
   const [acceptedTargetWarning, setAcceptedTargetWarning] = useState<string | null>(null);
-  const [acceptedTransitWarning, setAcceptedTransitWarning] = useState<string | null>(null);
   const receiveTargetCheck = useCallback((notice: TargetCheckNotice) => {
     setTargetCheck(previous => ({ notice, warning: ["warning", "error"].includes(notice.state) ? notice
       : notice.state === "checking" && previous?.notice.identity === notice.identity ? previous.warning : null }));
@@ -177,19 +176,16 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     void globalThis.fetch(`/api/published-transit?${new URLSearchParams({ planet: planetName, start: String(spanStart), end: String(spanEnd) })}`, { cache: "no-store", signal: abort.signal })
       .then(response => response.ok ? response.json() : null)
       .then((data: { events?: { midpoint: number; uncertainty: number }[]; source?: string } | null) => {
+        if (abort.signal.aborted) return;
         const found = data?.events?.length === 1 && data.source ? { ...data.events[0], source: data.source } : null;
         setPublishedTransit({ key: publishedKey, event: found });
+        // Drop a saved time when it no longer matches the planet and retained frames.
+        setSettings(current => current?.planet_name.trim() === planetName && current.mid_transit !== undefined && current.mid_transit !== found?.midpoint
+          ? { ...current, mid_transit: undefined, mid_transit_uncertainty: undefined, mid_transit_source: undefined } : current);
       }).catch(() => {});
     return () => abort.abort();
   }, [publishedKey, planetName, spanStart, spanEnd]);
   const forecastTransit = publishedTransit?.key === publishedKey ? publishedTransit.event : null;
-  const forecastChecked = publishedTransit?.key === publishedKey;
-  // A saved choice belongs to one transit: drop it when the planet or the retained frames no longer contain that time.
-  useEffect(() => {
-    if (!forecastChecked) return;
-    setSettings(current => current && current.mid_transit !== undefined && current.mid_transit !== forecastTransit?.midpoint
-      ? { ...current, mid_transit: undefined, mid_transit_uncertainty: undefined, mid_transit_source: undefined } : current);
-  }, [forecastChecked, forecastTransit?.midpoint]);
   useLayoutEffect(() => { observationPlanet.current = job.target; }, [job.target]);
 
   const lookupName = planetChoice?.source === "manual" ? catalogHost(planetName) || planetName
@@ -301,8 +297,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     : transitTiming.partial === "ingress"
       ? `These frames end about ${gap(transitTiming.next)} before the predicted mid-transit of ${planetName}, so they cover only the start of the transit. EXOTIC fits around the previous predicted transit, a full orbit earlier, so it cannot fit this one; use an observation that includes the mid-transit.`
       : `No predicted mid-transit of ${planetName} falls in these frames; the nearest is about ${gap(transitTiming.distance)} ${transitTiming.after ? "after" : "before"} them. EXOTIC fits a transit near its predicted midpoint, so check the planet and its mid-transit time and period, or use an observation taken during a transit.`;
-  const transitWarningKey = transitWarning ? JSON.stringify([planetName, searchEphemeris, keptTimes[0], keptTimes.at(-1)]) : null;
-  const transitWarningUnaccepted = Boolean(transitWarningKey && acceptedTransitWarning !== transitWarningKey);
   // How far NASA's prediction sits from the published time, stated beside the published-time choice.
   const forecastOffset = predictionOffsetMinutes(transitEphemeris, forecastTransit?.midpoint);
 
@@ -873,7 +867,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (!target || !reference || !comparisons.length) { setError("Select the target and at least one comparison star."); return; }
     if (checkingTarget) { setError("Wait for the target check to finish."); return; }
     if (targetWarningUnaccepted) { setError("Review the target warning before starting EXOTIC."); return; }
-    if (transitWarningUnaccepted) { setError("Review the transit timing warning before starting EXOTIC."); return; }
     if (comparisons.some((point) => same(point, target))) { setError("The target cannot also be a comparison star."); return; }
     if (retained.some((item) => item.error)) { setError("Exclude frames with image or timing errors before starting EXOTIC."); return; }
     if (!catalogHost(settings.planet_name) || !/^[1-9]\d*x[1-9]\d*$/.test(settings.pixel_binning)) {
@@ -928,7 +921,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
             : !retained.length ? "Keep at least one science frame."
               : checkingTarget ? "Checking target before starting EXOTIC…"
                 : targetWarningUnaccepted ? "Review the target warning before starting EXOTIC."
-                  : transitWarningUnaccepted ? "Review the transit timing warning before starting EXOTIC."
                   : !confirmed ? "Confirm the selected stars and observation settings." : null);
 
   const progressPercent = activity?.total && Number.isFinite(activity.total) && activity.total > 0
@@ -1115,8 +1107,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         {targetWarning && <label><input type="checkbox" checked={!targetWarningUnaccepted} disabled={disabled || checkingTarget}
           onChange={event => setAcceptedTargetWarning(event.target.checked ? targetWarningKey : null)} />
           {targetWarning.state === "error" ? "Run without a completed target check." : "Run despite this target warning."}</label>}
-        {transitWarning && <label><input type="checkbox" checked={!transitWarningUnaccepted} disabled={disabled}
-          onChange={event => setAcceptedTransitWarning(event.target.checked ? transitWarningKey : null)} /> Run despite this timing warning.</label>}
         {forecastTransit && <>
           <label><input type="checkbox" disabled={disabled} checked={settings.mid_transit === forecastTransit.midpoint}
           onChange={event => setSettings(current => current && (event.target.checked
