@@ -31,7 +31,7 @@ export default function Home() {
           <div className={styles.heroCopy}>
             <HeroHeading id="hero-heading" />
             <p className={styles.heroIntro}>{PROJECT_DESCRIPTION}</p>
-            <Link className={styles.primaryLink} href="/guides/exoplanet-research-without-a-telescope">Start your first project <ArrowRight size={18} aria-hidden="true" /></Link>
+            <Link className={styles.primaryLink} href="/observations/new">Start your first project <ArrowRight size={18} aria-hidden="true" /></Link>
             <Link className={styles.heroMore} href="/contact#educators">Start a school or club project</Link>
           </div>
           <figure className={styles.heroFigure}>
