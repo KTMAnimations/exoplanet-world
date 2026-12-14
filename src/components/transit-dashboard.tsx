@@ -1186,7 +1186,6 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       {authOpen && (
         <Modal onClose={() => setAuthOpen(false)}>
           <h2>Sign in with AAVSO</h2>
-          <p><a className="text-button" href="https://auth.aavso.org/u/signup" target="_blank" rel="noreferrer">Create an AAVSO account <ArrowUpRight /></a></p>
           <AavsoConnection signIn onConnected={signedInAavso} />
         </Modal>
       )}
