@@ -26,9 +26,9 @@
 .donateLink { display: inline-flex; align-items: center; gap: 5px; }
 .workspaceLink { display: inline-flex; flex-shrink: 0; align-items: center; gap: 12px; padding: 11px 18px; color: white; background: var(--home-green); }
 .workspaceLink:hover { background: var(--green-dark); }
-.hero { position: relative; display: flex; align-items: center; min-height: 660px; padding: 74px 48px 84px; color: white; background: #101010; }
+.hero { position: relative; display: flex; align-items: center; min-height: 660px; padding: 74px 48px 84px; color: white; background: #020204; }
 .heroCopy { position: relative; z-index: 1; width: min(1280px, 100%); margin: 0 auto; }
-.hero h1 { max-width: 850px; margin: 0; font-size: clamp(48px, 5.4vw, 78px); font-weight: 800; line-height: 1.07; letter-spacing: -.045em; text-transform: uppercase; }
+.hero h1 { max-width: 850px; margin: 0; font-size: clamp(40px, 4.35vw, 63px); font-weight: 800; line-height: 1.07; letter-spacing: -.045em; text-transform: uppercase; }
 .hero h1.heroCycle { max-width: none; white-space: nowrap; }
 .heroCycle > span { display: block; }
 .heroCycle br { display: none; }
@@ -36,19 +36,27 @@
 .heroAudience em { grid-area: 1 / 1; color: var(--green); font-style: normal; opacity: 0; transition: opacity .15s ease; }
 .heroAudience .heroAudienceActive { opacity: 1; transition: opacity .25s ease .15s; }
 @media (prefers-reduced-motion: reduce) { .heroAudience em, .heroAudience .heroAudienceActive { transition: none; } }
-.heroIntro { max-width: 620px; margin: 28px 0 32px; color: #fff; font-size: 18px; line-height: 1.7; }
+.heroIntro { max-width: min(620px, 51vw); margin: 28px 0 32px; color: #fff; font-size: 18px; line-height: 1.7; }
 .primaryLink { display: inline-flex; justify-content: center; align-items: center; gap: 24px; min-height: 49px; padding: 11px 22px; border: 1px solid var(--home-green); background: var(--home-green); color: white; font-size: 13px; font-weight: 750; text-decoration: none; }
 .primaryLink:hover { background: var(--green-dark); }
 .hero .primaryLink { border-color: white; background: var(--white); color: var(--home-ink); }
 .hero .primaryLink:hover { background: var(--soft); }
 .heroMore { display: inline-flex; justify-content: center; align-items: center; min-height: 49px; padding: 11px 22px; border: 1px solid #ffffffb3; margin-left: 14px; font-size: 13px; font-weight: 750; text-decoration: none; }
 .heroMore:hover { background: #ffffff1a; }
-.heroFigure { position: absolute; inset: 0; margin: 0; }
-.heroImage { position: absolute; inset: 0; overflow: hidden; }
-.heroImage > img { display: block; position: absolute; width: 100%; height: 100%; object-fit: cover; object-position: center 48%; }
-.heroImage::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #000000ed 0%, #000000b3 45%, #00000026 100%); }
-.heroFigure figcaption { position: absolute; right: 24px; bottom: 14px; max-width: calc(100% - 48px); color: white; font-size: 10px; line-height: 1.6; text-align: right; text-shadow: 0 1px 3px #000; }
-.heroFigure figcaption svg { vertical-align: middle; }
+.heroImage { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.heroImage video { display: block; width: 72%; height: 100%; margin-left: 44%; object-fit: cover; object-position: center; }
+.heroImage::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #020204 44%, #020204dd 55%, #02020488 63%, transparent 78%); }
+.watch { display: flex; align-items: center; min-height: 44px; width: fit-content; margin: 19px 0 0; padding: 0; gap: 10px; border: 0; background: none; font-size: 14px; font-weight: 750; cursor: pointer; }
+.watch svg { box-sizing: content-box; padding: 9px 8px 9px 10px; border: 1px solid #ffffffaa; border-radius: 50%; }
+.watch:hover svg { color: var(--home-ink); background: white; }
+.watch span { color: #c9cbcf; font-size: 13px; font-weight: 500; }
+.film { width: min(1160px, 94vw, calc((100dvh - 82px) * 16 / 9)); max-width: none; max-height: none; padding: 0; border: 0; margin: auto; background: #08090a; color: white; }
+.film::backdrop { background: #000d; }
+.film video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: black; }
+.filmBar { display: flex; align-items: center; justify-content: space-between; padding-left: 16px; font-size: 13px; }
+.filmBar button { display: grid; place-items: center; width: 48px; height: 48px; background: none; border: 0; cursor: pointer; }
+.filmBar button:hover { background: #ffffff20; }
+.filmBar button:focus-visible { outline-offset: -5px; }
 .affiliations { padding: 35px 24px 40px; background: var(--white); }
 .affiliationLogos { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 40px 48px; max-width: 1180px; margin: 0 auto; }
 .affiliationLogos a { display: flex; justify-content: center; align-items: center; min-width: 0; }
@@ -122,8 +130,8 @@
   .header { gap: 16px; }
   .nav { gap: 16px; }
   .hero { padding-inline: 32px; min-height: 620px; }
-  .hero h1 { max-width: 750px; font-size: min(64px, 7vw); }
-  .heroIntro { max-width: 560px; font-size: 17px; }
+  .hero h1 { max-width: 750px; font-size: 4.65vw; }
+  .heroIntro { max-width: 54vw; font-size: 17px; }
   .workGrid { gap: 35px; }
   .support { gap: 40px; padding-inline: 32px; }
   .affiliationLogos { gap: 28px 40px; max-width: 760px; }
@@ -143,14 +151,13 @@
   .work, .footer { width: calc(100% - 40px); }
   .header { --brand-logo-width: clamp(116px, 38vw, 180px); min-height: 80px; gap: 8px; }
   .workspaceLink { min-height: 44px; padding: 8px; gap: 6px; font-size: 11px; }
-  .hero { min-height: 630px; padding: 48px 20px 70px; }
+  .hero { align-items: flex-end; min-height: 630px; padding: 188px 20px 36px; }
   .hero h1 { max-width: 560px; font-size: clamp(22px, 7.3vw, 54px); line-height: 1.13; letter-spacing: -.04em; }
   .heroCycle br { display: inline; }
   .heroIntro { max-width: 540px; font-size: 16px; margin: 24px 0 28px; }
-  .heroImage > img { object-position: 62% center; }
-  .heroImage::after { background: #000000b8; }
+  .heroImage video { width: 100%; height: 300px; margin-left: 0; }
+  .heroImage::after { background: linear-gradient(180deg, transparent 70px, #020204aa 172px, #020204 280px); }
   .heroMore { margin-left: 9px; padding-inline: 16px; }
-  .heroFigure figcaption { right: 20px; bottom: 12px; max-width: calc(100% - 40px); font-size: 9px; }
   .affiliationLogos { gap: 28px 24px; max-width: 520px; }
   .affiliationLogos a { flex: 0 1 calc((100% - 24px) / 2); }
   .affiliationLogos a:first-child { flex-basis: 100%; }

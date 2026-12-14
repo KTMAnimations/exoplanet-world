@@ -1,0 +1,54 @@
+Exoplanet World
+WASP-39 b transit  ·  1 minute
+
+A gas giant passes in front of its star. The star looks slightly dimmer from
+Earth. A telescope on Haleakalā in Hawaiʻi takes a series of images. Each
+image adds a brightness measurement to the graph. The dip in the graph
+traces the transit.
+
+A student opens public telescope images in Exoplanet World, selects the
+target star and a comparison star, and runs EXOTIC. The green line shows the
+fit forming. The completed EXOTIC plot shows the model in red, binned
+measurements in blue and residuals below. The student submits the light
+curve to the AAVSO Exoplanet Database.
+
+The example shows how an analyst might be credited in a paper. The student,
+author list and paper are fictional. The telescope data and final plot are
+real. Las Cumbres Observatory recorded these images on June 7, 2024 UTC.
+
+At the time of filming, Exoplanet World accounted for over 10% of light
+curves submitted to the AAVSO Exoplanet Database during the project's
+operation. The count was 272 of 2,170 submissions.
+
+Start a project at https://exoplanet.world/observations/new
+Contact Roy Vaid at royvaid@ucsb.edu
+
+Credits
+
+Original animation and music for Exoplanet World. No spoken narration.
+The render compresses time and distance.
+
+Observation and EXOTIC results
+https://apps.aavso.org/exosite/g/18957/
+https://lco.global/
+
+Stellar surface adapted from NASA/SDO and the AIA, EVE and HMI science teams
+https://sdo.gsfc.nasa.gov/assets/img/browse/2024/05/10/
+
+Planetary clouds adapted and recolored from Hubble imagery by NASA, ESA,
+A. Simon (Goddard Space Flight Center) and M. H. Wong (UC Berkeley)
+https://science.nasa.gov/asset/hubble/jupiter-global-map-2019/
+
+Earth, clouds and Milky Way textures by Solar System Scope, remapped,
+relit and color graded under CC BY 4.0
+https://www.solarsystemscope.com/textures/
+https://creativecommons.org/licenses/by/4.0/
+
+Mapzen Terrain elevation data from USGS and NOAA
+https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+
+Homepage photograph in the film by NPS / Eli Burakian
+https://www.nps.gov/saga/planyourvisit/star-party.htm
+
+AAVSO mark from the American Association of Variable Star Observers
+https://www.aavso.org/

@@ -5,6 +5,7 @@ import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { AavsoShare } from "@/components/aavso-share";
 import { ExampleCurves } from "@/components/example-curves";
 import { HeroHeading } from "@/components/hero-heading";
+import { HomeFilm } from "@/components/home-film";
 import { PublicSiteShell } from "@/components/public-site-shell";
 import { HCB_DONATION_URL } from "@/lib/nonprofit";
 import { PROJECT_DESCRIPTION } from "@/lib/public-seo";
@@ -19,7 +20,7 @@ export const metadata: Metadata = {
     description: "Analyze telescope data on your own schedule, contribute a light curve to research, or start a project with your school astronomy club.",
     url: "/",
     type: "website",
-    images: [{ url: "/home/star-party.webp", width: 1600, height: 1067, alt: "A telescope under the stars at Saint-Gaudens National Historical Park" }],
+    images: [{ url: "/home/transit.webp", width: 1600, height: 900, alt: "WASP-39 b crossing its star in the Exoplanet World film" }],
   },
 };
 
@@ -33,13 +34,13 @@ export default function Home() {
             <p className={styles.heroIntro}>{PROJECT_DESCRIPTION}</p>
             <Link className={styles.primaryLink} href="/observations/new">Start your first project <ArrowRight size={18} aria-hidden="true" /></Link>
             <Link className={styles.heroMore} href="/contact#educators">Start a school or club project</Link>
+            <HomeFilm />
           </div>
-          <figure className={styles.heroFigure}>
-            <div className={styles.heroImage}>
-              <Image src="/home/star-party.webp" alt="Observers gather around a telescope under a star-filled sky at Saint-Gaudens National Historical Park." width={1600} height={1067} sizes="100vw" preload />
-            </div>
-            <figcaption><a href="https://www.nps.gov/saga/planyourvisit/star-party.htm" target="_blank" rel="noreferrer">Photo: NPS / Eli Burakian <ArrowUpRight size={11} aria-hidden="true" /></a></figcaption>
-          </figure>
+          <div className={styles.heroImage} aria-hidden="true">
+            <video muted autoPlay playsInline poster="/home/transit.webp" width="1440" height="810">
+              <source src="/home/transit.mp4" type="video/mp4" media="(prefers-reduced-motion: no-preference)" />
+            </video>
+          </div>
         </section>
 
         <section className={styles.affiliations} aria-label="NASA, AAVSO, Las Cumbres Observatory, and UC Santa Barbara">
