@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { readFileSync, writeFileSync, renameSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
 if (process.argv[2] === "--aggregate") {
@@ -30,13 +29,5 @@ if (process.argv[2] === "--aggregate") {
     "-p IPAddressDeny=any -p IPAddressAllow=localhost -p NoNewPrivileges=yes -p ProtectSystem=strict",
     "/usr/local/bin/node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/site-activity.mjs --aggregate",
   ], { encoding: "utf8", timeout: 60000 }));
-  const wordmark = readFileSync(new URL("public/brand/exoplanet-world.svg", root)).toString("base64");
-  const template = readFileSync(new URL("scripts/activity-report.html", root), "utf8");
-  const output = fileURLToPath(new URL("runtime/site-activity.html", root));
-  const html = template.replace("__LOGO__", wordmark).replace("__DATA__", () => JSON.stringify(data).replaceAll("<", "\\u003c"));
-  const tmp = output + "." + process.pid;
-  writeFileSync(tmp, html, { flag: "wx", mode: 0o600 });
-  renameSync(tmp, output);
-  console.log(output);
-  if (process.argv.includes("--open")) execFileSync("open", [output]);
+  console.log(JSON.stringify(data));
 }

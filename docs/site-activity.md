@@ -1,10 +1,10 @@
 # Site activity
 
-Double-click `scripts/refresh-activity.command` on the operator Mac to refresh and open the private dashboard. From a terminal, `node scripts/site-activity.mjs --open` does the same. Omit `--open` to write just `runtime/site-activity.html`. The snapshot is local. Refreshing the browser tab reopens the same snapshot.
+Run `node scripts/site-activity.mjs` on the operator Mac to print aggregate statistics as JSON.
 
 ## Reading the report
 
-Today, 7 days and 30 days use UTC calendar days, including today. The overview shows all accounts and the progress of new accounts. Saved reductions are grouped by creation date and show their current status, including later submissions. Deleted jobs and work never saved to the server are missing from this history.
+Today, 7 days and 30 days use UTC calendar days, including today. Each range includes the total account count and the progress of new accounts. Saved reductions are grouped by creation date and show their current status, including later submissions. Deleted jobs and work never saved to the server are missing from this history.
 
 Visitor steps count distinct browsers that reached consecutive milestones in the selected period. A three-second allowance covers events delivered out of order. The same browser can work across visits and reductions. Individual actions also count returning visitors who skip earlier steps. Idle means at least 24 hours since the last measured activity without reaching the next step. An idle visitor might be waiting for a dataset. An issue counts once per browser. Advanced means the browser reached the relevant next milestone after encountering the issue. The browser must still be open to observe a job's outcome. Refreshing a tab can interrupt that observation.
 
