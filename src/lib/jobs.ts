@@ -76,6 +76,7 @@ export type AavsoSubmission = {
 };
 
 export const SUBMISSION_TIMEOUT_MS = 3 * 60 * 1000;
+export const SUBMISSION_WINDOW_MS = 21 * 60 * 1000;
 export const NO_MATCHING_RECORD = "AAVSO has no matching record for this report. Ready to submit.";
 
 /** A check confirms a receipt or keeps the earlier outcome; it never casts doubt on an attempt that sent nothing. */
@@ -87,7 +88,7 @@ export function submissionAttemptExpired(submission: AavsoSubmission | null | un
   if (submission?.state !== "submitting") return false;
   const attemptedAt = new Date(submission.attemptedAt).getTime();
   const expiresAt = submission.expiresAt ? new Date(submission.expiresAt).getTime() : NaN;
-  if (Number.isFinite(expiresAt) && expiresAt > attemptedAt && expiresAt - attemptedAt <= 21 * 60 * 1000) return Date.now() >= expiresAt;
+  if (Number.isFinite(expiresAt) && expiresAt > attemptedAt && expiresAt - attemptedAt <= SUBMISSION_WINDOW_MS) return Date.now() >= expiresAt;
   return !Number.isFinite(attemptedAt) || Date.now() - attemptedAt >= SUBMISSION_TIMEOUT_MS;
 }
 

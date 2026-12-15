@@ -163,9 +163,9 @@ test("only a completed reduction with a confirmed AAVSO receipt releases FITS in
   assert.deepEqual(removed, ["job"]);
 });
 
-function route({ submission = null, result = { status: "submitted", message: "Accepted" }, insertFails = false, owned = true, lco = false, preparationError = null, cancelError = null } = {}) {
+function route({ submission = null, result = { status: "submitted", message: "Accepted" }, insertFails = false, owned = true, lco = false, preparationError = null, cancelError = null, clock = Date } = {}) {
   const calls = [];
-  const submissionRules = compile("../src/lib/jobs.ts", {}, { Date });
+  const submissionRules = compile("../src/lib/jobs.ts", {}, { Date: clock });
   const job = { id: "job", state: "succeeded", quality: {}, telescope: "Cecilia", submission,
     artifacts: [{ kind: "report", path: "output/report.txt" }, { kind: "plot", path: "output/plot.png" }] };
   if (lco) Object.assign(job, { source_name: "LCO-WASP-39-2024-06-06.zip", telescope: "LCO OGG 2m0a" });
@@ -179,8 +179,8 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: options.status ?? 200 }) } },
     "@/lib/session": { assertSameOrigin() {}, requireUser: async () => ({ id: "owner", observerCode: "REAL" }) },
     "@/lib/aavso-session": { aavsoSession: async () => "session" },
-    "@/lib/jobs": { serializeJob: value => value, submissionAttemptExpired: value => value.expired,
-      unconfirmedState: submissionRules.unconfirmedState, NO_MATCHING_RECORD: submissionRules.NO_MATCHING_RECORD },
+    "@/lib/jobs": { ...submissionRules, serializeJob: value => value,
+      submissionAttemptExpired: value => value.expired ?? submissionRules.submissionAttemptExpired(value) },
     "@/lib/submission": { submissionProgress: async () => { if (progress instanceof Error) throw progress; return progress; }, cancelAavsoSubmission: async (...args) => { cancellations.push(args); if (cancelError) throw cancelError; return progress; }, submitAavso: async input => { sentInput = input; sent++; if (result instanceof Error) throw result; return result; } },
     "@/lib/submitted-storage": { removeSubmittedArchive: async () => {} },
     "@/lib/worker": { releaseSubmittedInputs: async () => {}, workerAction: async (...args) => { prepared.push(args); if (preparationError) throw preparationError; return { instrument: "lco" }; } },
@@ -193,7 +193,7 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
     } },
   };
   mocks["@/lib/aavso-submission-state"] = compile("../src/lib/aavso-submission-state.ts", { ...mocks, "server-only": {} });
-  const exports = compile("../src/app/api/jobs/[id]/submit/route.ts", mocks);
+  const exports = compile("../src/app/api/jobs/[id]/submit/route.ts", mocks, { Date: clock });
   return { calls, job, prepared, cancellations, cancel: attemptId => exports.PATCH(new Request("https://example.test/api/jobs/job/submit", { method: "PATCH", body: JSON.stringify({ attemptId }) }), { params: Promise.resolve({ id: "job" }) }), sent: () => sent, input: () => sentInput, progress: value => { progress = value; }, get: () => exports.GET(new Request("https://example.test"), { params: Promise.resolve({ id: "job" }) }), post: (consent, check = false, reportSha256) => exports.POST(new Request("https://example.test/api/jobs/job/submit", {
     method: "POST", body: JSON.stringify({ consent, check, reportSha256 }),
   }), { params: Promise.resolve({ id: "job" }) }) };
@@ -1171,6 +1171,27 @@ test("a check that ends without an answer keeps a never-uploaded attempt retryab
   await r.get();
   assert.equal(r.job.submission.state, "failed");
   assert.ok(r.calls.some(call => call.sql.startsWith("UPDATE submission_attempts") && call.values[1] === "uncertain"), "The attempt still records a status");
+});
+
+test("crossing a millisecond during admission cannot abandon a live search at three minutes", async () => {
+  let now = Date.now();
+  class Clock extends Date {
+    constructor(value) { super(value ?? now++); }
+    static now() { return now++; }
+  }
+  const r = route({ result: null, clock: Clock });
+  assert.equal((await r.post(true)).status, 202);
+  const attempt_id = r.job.submission.attemptId;
+  r.progress({ active: true, attempt_id, percent: 40, message: "Checking AAVSO" });
+  now += 180_500;
+  assert.equal((await r.get()).body.job.submission.state, "submitting");
+  assert.equal(Date.parse(r.job.submission.expiresAt) - Date.parse(r.job.submission.attemptedAt), 21 * 60_000);
+  now += 67_000;
+  r.progress({ active: false, attempt_id, result: { status: "rejected", message: "Nothing was uploaded.", search_unavailable: true } });
+  const final = (await r.get()).body.job.submission;
+  assert.equal(final.state, "failed");
+  assert.equal(final.searchUnavailable, true);
+  assert.equal(r.sent(), 1);
 });
 
 test("a pending CAPTCHA gets a bounded longer deadline without changing legacy expiry", () => {

@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { reconcileAavsoSubmission, receiptUrl, cleanSubmittedInputs } from "@/lib/aavso-submission-state";
 import { aavsoSession } from "@/lib/aavso-session";
-import { NO_MATCHING_RECORD, submissionAttemptExpired, unconfirmedState, type Artifact, type JobRow, type SubmissionState, serializeJob } from "@/lib/jobs";
+import { NO_MATCHING_RECORD, SUBMISSION_WINDOW_MS, submissionAttemptExpired, unconfirmedState, type Artifact, type JobRow, type SubmissionState, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { cancelAavsoSubmission, submissionProgress, submitAavso, type SubmissionServiceResult } from "@/lib/submission";
 import { workerAction } from "@/lib/worker";
@@ -157,14 +157,16 @@ export async function POST(request: Request, context: Context) {
         throw error;
       }
     }
-    const attemptedAt = new Date().toISOString();
+    // A second clock read can exceed the maximum window by 1 ms and select legacy expiry.
+    const started = Date.now();
+    const attemptedAt = new Date(started).toISOString();
     attemptId = randomUUID();
     const pending = {
       state: "submitting",
       message: checking ? "Checking AAVSO for this EXOTIC report" : "Checking AAVSO connection",
       checking,
       ...(checking ? { checkedFrom } : {}),
-      expiresAt: new Date(Date.now() + 21 * 60 * 1000).toISOString(),
+      expiresAt: new Date(started + SUBMISSION_WINDOW_MS).toISOString(),
       attemptedAt,
       attemptId,
     };
