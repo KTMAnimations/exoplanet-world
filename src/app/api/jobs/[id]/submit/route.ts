@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 180;
 
 type Context = { params: Promise<{ id: string }> };
-type SubmitBody = { consent?: unknown; check?: unknown; reportSha256?: unknown };
+type SubmitBody = { consent?: unknown; check?: unknown; reportSha256?: unknown; retryOf?: unknown };
 
 function submissionArtifacts(artifacts: Artifact[]) {
   const report = artifacts.find((artifact) => artifact.kind === "report");
@@ -82,9 +82,8 @@ export async function POST(request: Request, context: Context) {
       "SELECT * FROM jobs WHERE id = $1 AND user_id = $2",
       [jobId, user.id],
     );
-    const job = existing.rows[0];
+    let job = existing.rows[0];
     if (!job) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
-    if (checking) checkedFrom = job.submission?.state;
     if (job.state !== "succeeded" || !job.quality) {
       return NextResponse.json({ error: "Finish and review the reduction before submitting." }, { status: 409 });
     }
@@ -94,18 +93,43 @@ export async function POST(request: Request, context: Context) {
     if (job.submission?.state === "submitted") {
       return NextResponse.json({ error: "This observation was already submitted to AAVSO." }, { status: 409 });
     }
-    if (!checking && job.submission?.state === "uncertain") {
+    // Retry is explicit consent for the reviewed attempt only. Older saved
+    // outcomes have an attempt timestamp but no UUID.
+    const previous = job.submission;
+    const retry = !checking && previous?.state === "uncertain" && typeof body.retryOf === "string"
+      && body.retryOf.length > 0 && body.retryOf === (previous.attemptId ?? previous.attemptedAt);
+    if (body.retryOf !== undefined && !retry) {
+      return NextResponse.json({ job: serializeJob(job), error: "The attempt changed. Check the current submission status." }, { status: 409 });
+    }
+    if (!checking && previous?.state === "uncertain" && !retry) {
       return NextResponse.json(
         { error: "A previous attempt has no receipt. Check AAVSO before trying again." },
         { status: 409 },
       );
     }
+    if (previous?.state === "uncertain" && previous.outcomePending && previous.attemptId) {
+      // A new receipt search would replace the original result in the service.
+      // Collect it first, including a definite rejection before upload.
+      const progress = await submissionProgress(jobId).catch(() => "unavailable" as const);
+      if (progress === "unavailable" || (progress?.attempt_id === previous.attemptId && progress.active)) {
+        return NextResponse.json({ error: "The previous submission is still being checked. Try again shortly." }, { status: 409 });
+      }
+      job = await reconcileAavsoSubmission(job, user.id, progress, user.observerCode);
+      if (job.submission?.state === "submitted" || (checking && job.submission?.state === "failed")) {
+        return NextResponse.json({ job: serializeJob(job) }, { headers: { "Cache-Control": "no-store" } });
+      }
+      if (job.submission?.attemptId !== previous.attemptId) {
+        return NextResponse.json({ job: serializeJob(job), error: "The attempt changed. Check the current submission status." }, { status: 409 });
+      }
+    }
+    if (checking) checkedFrom = job.submission?.state;
     if (job.submission?.state === "submitting") {
       if (submissionAttemptExpired(job.submission)) {
         const failedCheck = unconfirmedState(job.submission) === "failed";
         const uncertain = {
           ...job.submission,
           state: unconfirmedState(job.submission),
+          ...(!job.submission.checking && job.submission.attemptId ? { outcomePending: true } : {}),
           message: failedCheck ? "The AAVSO check ended before it finished. Nothing was submitted."
             : "The submission connection ended before AAVSO returned a receipt.",
         };
@@ -133,6 +157,9 @@ export async function POST(request: Request, context: Context) {
     }
 
     if (checking && job.submission?.state !== "uncertain" && job.submission?.state !== "failed") return NextResponse.json({ error: "This observation is not waiting for an AAVSO check." }, { status: 409 });
+    // Freeze the reviewed state before preparing files. Another tab can
+    // complete an attempt while that work is in progress.
+    const expectedSubmission = job.submission ? JSON.stringify(job.submission) : null;
     // The service serializes attempts for each owner and observer code. Each
     // upload is preceded by a check for the same report in AAVSO.
 
@@ -174,13 +201,14 @@ export async function POST(request: Request, context: Context) {
       `UPDATE jobs SET submission = $3::jsonb, updated_at = now()
         WHERE id = $1 AND user_id = $2 AND state = 'succeeded'
           AND EXISTS (SELECT 1 FROM jsonb_array_elements(artifacts) AS item WHERE item = $5::jsonb)
+          AND submission IS NOT DISTINCT FROM $6::jsonb
           AND (
             submission IS NULL
             OR submission->>'state' IN ('failed', 'removed')
             OR ($4::boolean AND submission->>'state' = 'uncertain')
           )
         RETURNING *`,
-      [jobId, user.id, JSON.stringify(pending), checking, JSON.stringify(report)],
+      [jobId, user.id, JSON.stringify(pending), checking || retry, JSON.stringify(report), expectedSubmission],
     );
     if (!claimed.rows[0]) {
       return NextResponse.json({ error: "The observation changed. Review its current status before submitting." }, { status: 409 });
@@ -218,6 +246,7 @@ export async function POST(request: Request, context: Context) {
       state,
       message: checking && state === "failed" && result.status === "uncertain" && !result.search_unavailable ? NO_MATCHING_RECORD : result.message,
       attemptedAt,
+      attemptId,
       ...(result.search_unavailable ? { searchUnavailable: true } : {}),
       ...(succeeded ? { submittedAt: new Date().toISOString() } : {}),
       ...(receiptUrl ? { receiptUrl } : {}),
@@ -247,6 +276,8 @@ export async function POST(request: Request, context: Context) {
         state: checking ? unconfirmedState({ checking, checkedFrom }) : requestStarted ? "uncertain" : "failed",
         message: requestStarted ? "AAVSO did not return a submission receipt." : "The submission could not start. Try again.",
         attemptedAt,
+        attemptId,
+        ...(!checking && requestStarted && attemptId ? { outcomePending: true } : {}),
       };
       await query(
         `UPDATE jobs SET submission = $3::jsonb, updated_at = now() WHERE id = $1 AND user_id = $2 AND submission->>'attemptId' = $4`,

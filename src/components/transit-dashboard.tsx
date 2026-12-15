@@ -182,7 +182,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 
   const [connectOpen, setConnectOpen] = useState(false);
   const [submissionOpen, setSubmissionOpen] = useState<string | null>(null);
-  const pendingConnectedSubmission = useRef<JobRecord | null>(null);
+  const pendingConnectedSubmission = useRef<{ job: JobRecord; retryOf?: string } | null>(null);
   const [submissionBusy, setSubmissionBusy] = useState(false);
   const [submissionJobId, setSubmissionJobId] = useState<string | null>(null);
   useEffect(() => {
@@ -575,7 +575,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   }, [pendingSubmissionId, confirmedSubmission, loadGallery, router]);
 
   useEffect(() => {
-    if (loading || !user?.observerCode || submissionBusy || pendingSubmissionId || recheckStarting.current) return;
+    if (loading || !user?.observerCode || submissionBusy || pendingSubmissionId || recheckStarting.current || submissionConnectionCheck.current) return;
     const job = jobs.find(item => reloadRechecks.current.has(item.id) && item.state === "succeeded" && item.submission?.state === "uncertain");
     if (!job) return;
     const ownerId = user.id;
@@ -917,16 +917,20 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     const account = await loadAccount();
     setConnectOpen(false);
     setSubmissionPreparation("idle");
-    const reviewed = pendingConnectedSubmission.current;
+    const pending = pendingConnectedSubmission.current;
+    const reviewed = pending?.job;
     const resumeId = reviewed?.id;
     pendingConnectedSubmission.current = null;
     const resumeJob = resumeId ? account.jobs.find(job => job.id === resumeId) ?? (account.user?.id === user?.id ? browser.workspace?.jobs.get(resumeId) : null) : null;
-    if (resumeJob?.state === "succeeded" && !["submitted", "submitting", "uncertain"].includes(resumeJob.submission?.state ?? "")) {
+    const canResume = pending?.retryOf
+      ? resumeJob?.submission?.state === "uncertain" && (resumeJob.submission.attemptId ?? resumeJob.submission.attemptedAt) === pending.retryOf
+      : !["submitted", "submitting", "uncertain"].includes(resumeJob?.submission?.state ?? "");
+    if (resumeJob?.state === "succeeded" && account.user?.id === user?.id && canResume) {
       if (resumeJob.artifacts.find(a => a.kind === "report")?.sha256 !== reviewed?.artifacts.find(a => a.kind === "report")?.sha256) {
         setToast("The report changed. Review the updated light curve before submitting.");
         return;
       }
-      await openSubmission(resumeJob, account.user?.observerCode);
+      await openSubmission(resumeJob, account.user?.observerCode, pending?.retryOf);
       return;
     }
     if (connectedJobState === "ready") {
@@ -941,13 +945,14 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   };
 
 
-  const openSubmission = async (job: JobRecord, connectedObserverCode?: string | null) => {
+  const openSubmission = async (job: JobRecord, connectedObserverCode?: string | null, retryOf?: string) => {
     if (job.submission?.state === "submitting" || submissionBusy && submissionJobId === job.id) {
       if (job.submission?.state === "submitting") setReloadCheckJobId(job.id);
       setSubmissionOpen(job.id);
       return;
     }
-    if (submissionConnectionCheck.current || submissionBusy) return;
+    if (submissionConnectionCheck.current || submissionBusy || recheckStarting.current) return;
+    if (retryOf) reloadRechecks.current.delete(job.id);
     const report = job.artifacts.find((artifact) => artifact.kind === "report");
     const images = job.artifacts.filter((artifact) => artifact.kind === "plot" || artifact.kind === "image").slice(0, 3);
     if (!report || !images.length) {
@@ -955,7 +960,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       return;
     }
     if (!(connectedObserverCode ?? user?.observerCode)) {
-      pendingConnectedSubmission.current = job;
+      pendingConnectedSubmission.current = { job, retryOf };
       setConnectOpen(true);
       setToast("Connect AAVSO before submitting.");
       return;
@@ -996,18 +1001,18 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           if(controller.signal.aborted)return;
           continue;
         }
-        if (response.status === 428 || connection.state === "failed" || connection.state === "verification") { pendingConnectedSubmission.current=job;setSubmissionOpen(null);setSubmissionPreparation("idle");setConnectOpen(true); return; }
+        if (response.status === 428 || connection.state === "failed" || connection.state === "verification") { pendingConnectedSubmission.current={job,retryOf};setSubmissionOpen(null);setSubmissionPreparation("idle");setConnectOpen(true); return; }
         failed(connection.error ?? "Could not check AAVSO connection. Try again."); return;
       }
       if (!connected) { failed("AAVSO reconnection is still in progress. Try again shortly."); return; }
       setSubmissionPreparation("idle");setSubmissionProgress(null);
-      await submitJob(false, job);
+      await submitJob(false, job, retryOf);
     } catch { if(!controller.signal.aborted)failed("Could not check AAVSO connection. Try again."); }
     finally { if(submissionConnectionCheck.current===controller)submissionConnectionCheck.current=null; }
   };
 
   const connectForObservation = (job: JobRecord | null = activeJob) => {
-    pendingConnectedSubmission.current = job?.state === "succeeded" ? job : null;
+    pendingConnectedSubmission.current = job?.state === "succeeded" ? { job } : null;
     setConnectOpen(true);
   };
 
@@ -1062,7 +1067,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const submitJob = async (checking = false, job: JobRecord | null = activeJob) => {
+  const submitJob = async (checking = false, job: JobRecord | null = activeJob, retryOf?: string) => {
     if (!job || submissionBusy) return;
     const jobId = job.id;
     const run = ++submissionRun.current;
@@ -1105,6 +1110,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({
           consent: !checking,
           check: checking,
+          retryOf,
           reportSha256: job.artifacts.find(artifact => artifact.kind === "report")?.sha256,
         }),
       });
@@ -1154,16 +1160,11 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const clearUncertainSubmission = async (job: JobRecord) => {
-    try {
-      const response = await fetch(`/api/jobs/${job.id}/submit`, { method: "DELETE" });
-      const payload = await readApiResponse<{ job?: JobRecord }>(response, "Could not reset this attempt");
-      if (!payload.job) throw new Error("Could not reset this attempt.");
-      setJobs((current) => [payload.job!, ...current.filter((item) => item.id !== payload.job!.id)]);
-      setToast("Ready to retry.");
-    } catch (error) {
-      setToast(apiErrorMessage(error, "Could not reset this attempt"));
-    }
+  const retrySubmission = (job: JobRecord) => {
+    if (job.submission?.state !== "uncertain") return;
+    const retryOf = job.submission.attemptId ?? job.submission.attemptedAt;
+    if (!retryOf) { setToast("Reload this observation to review the latest submission."); return; }
+    return openSubmission(job, undefined, retryOf);
   };
 
   const displayedJob = browserView ? browserJob ?? activeJob : activeJob;
@@ -1181,7 +1182,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             ? <><div><strong>Observation unavailable</strong><p>{observationError.message}</p><Link className="text-button" href="/observations">Back to observations<NavigationProgress /></Link></div><button className="secondary-button" onClick={() => setObservationAttempt(attempt => attempt + 1)}>Try again</button></>
             : <strong><LoaderCircle className="spin" /> Loading observation</strong>}
         </section></div>
-      : <Workbench awaitingExecutionChoice={awaitingLocalChoice} inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} waitingForLock={browser.waitingForLock} onTakeControl={() => routeJobId ? browser.takeControl(routeJobId) : Promise.resolve()} awaitingChoice={awaitingLocalChoice} preparation={routeJobId ? browser.preparation[routeJobId] : undefined} onOpenLocal={() => void chooseExecution("browser")} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onClearSubmission={() => void clearUncertainSubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={openImportedObservation} user={user} job={workbenchJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onReopen={job => void reopenObservation(job)} canReopen={job => jobs.some(item => item.id === job.id)} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
+      : <Workbench awaitingExecutionChoice={awaitingLocalChoice} inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} waitingForLock={browser.waitingForLock} onTakeControl={() => routeJobId ? browser.takeControl(routeJobId) : Promise.resolve()} awaitingChoice={awaitingLocalChoice} preparation={routeJobId ? browser.preparation[routeJobId] : undefined} onOpenLocal={() => void chooseExecution("browser")} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onRetrySubmission={() => void retrySubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={openImportedObservation} user={user} job={workbenchJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onReopen={job => void reopenObservation(job)} canReopen={job => jobs.some(item => item.id === job.id)} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onRetrySubmission={retrySubmission} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
     gallery: <Gallery open={loadGallery} contributions={contributions} ownCode={user?.observerCode} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
     settings: <Settings user={user} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onNameSaved={savedName} />,
   };
@@ -1304,7 +1305,7 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
   </div>;
 }
 
-function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedExecution, browserView, operationBusy, onActivity, browserContent, execution, onExecution, archiveView = false, onImported, user, job, uploadProgress, checkoutOpened, jobAction, onDelete, onReopen, canReopen, onStop, onCheckout, onHaveData, onBrowse, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission, onCheckSubmission, checkingSubmission, submissionJobId }: { awaitingExecutionChoice?: boolean; inputRecovery?: React.ReactNode; displayedExecution?: ReductionExecution; browserView: boolean; operationBusy: boolean; onActivity: (active: boolean) => void; browserContent: React.ReactNode; execution: ReductionExecution; onExecution: (value: ReductionExecution) => void; archiveView?: boolean; onImported: (job: JobRecord) => void; user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "retrying" | "removing" | "cancelling" | null; onDelete: (job: JobRecord) => void; onReopen?: (job: JobRecord) => void; canReopen?: (job: JobRecord) => boolean; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection | RefitSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null }) {
+function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedExecution, browserView, operationBusy, onActivity, browserContent, execution, onExecution, archiveView = false, onImported, user, job, uploadProgress, checkoutOpened, jobAction, onDelete, onReopen, canReopen, onStop, onCheckout, onHaveData, onBrowse, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onRetrySubmission, onCheckSubmission, checkingSubmission, submissionJobId }: { awaitingExecutionChoice?: boolean; inputRecovery?: React.ReactNode; displayedExecution?: ReductionExecution; browserView: boolean; operationBusy: boolean; onActivity: (active: boolean) => void; browserContent: React.ReactNode; execution: ReductionExecution; onExecution: (value: ReductionExecution) => void; archiveView?: boolean; onImported: (job: JobRecord) => void; user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "retrying" | "removing" | "cancelling" | null; onDelete: (job: JobRecord) => void; onReopen?: (job: JobRecord) => void; canReopen?: (job: JobRecord) => boolean; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection | RefitSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onRetrySubmission: (job: JobRecord) => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null }) {
   const jobActionBusy = jobAction !== null;
   const step = !user
     ? 1
@@ -1335,7 +1336,7 @@ function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedEx
       {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data<NavigationProgress /></Link><PublicArchiveBrowser key={user?.id} onImported={onImported} /></> : <RequestStep key={user?.id} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
       {!browserView && step === 3 && !job && <UploadStep execution={execution} progress={uploadProgress} onUpload={onUpload} onCheckout={onCheckout} onBrowse={onBrowse} />}
       <ObservationActivityContext value={onActivity}>{browserView && browserContent}</ObservationActivityContext>
-      <ObservationActivityContext value={onActivity}>{!browserView && job && <ObservationStage job={job} observerCode={user?.observerCode ?? null} disabled={jobActionBusy} onConnect={onConnect} onStart={selection => onStart(job, selection)} onRetry={() => onRetry(job)} onEdit={() => onStop(job, false)} onReset={onReset} onSubmit={() => void onSubmit(job)} onClearSubmission={() => void onClearSubmission(job)} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} submissionJobId={submissionJobId} />}</ObservationActivityContext>
+      <ObservationActivityContext value={onActivity}>{!browserView && job && <ObservationStage job={job} observerCode={user?.observerCode ?? null} disabled={jobActionBusy} onConnect={onConnect} onStart={selection => onStart(job, selection)} onRetry={() => onRetry(job)} onEdit={() => onStop(job, false)} onReset={onReset} onSubmit={() => void onSubmit(job)} onRetrySubmission={() => void onRetrySubmission(job)} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} submissionJobId={submissionJobId} />}</ObservationActivityContext>
       {user && job && ["ready", "succeeded", "failed", "cancelled"].includes(job.state) && (!job.submission || ["failed", "removed"].includes(job.submission.state)) && <div className="task-controls">{job.state === "succeeded" && !/\.txt$/i.test(job.sourceName) && onReopen && canReopen?.(job) && <button className="text-button" disabled={jobActionBusy} title="Opens the review with this run's frames, settings and stars. The new result replaces this one." onClick={() => onReopen(job)}><RefreshCw />Edit and run again</button>}<button className="text-button run-delete" disabled={jobActionBusy} onClick={() => onDelete(job)}><Trash2 />{job.progress < 19 ? "Remove upload" : "Delete run"}</button></div>}
       {user && job && ["queued", "running", "uploading"].includes(job.state) && <div className="task-controls"><button className="text-button" disabled={jobActionBusy} onClick={() => onStop(job, job.progress < 19)}>{jobAction === "removing" || jobAction === "cancelling" ? <LoaderCircle className="spin" /> : job.progress < 19 ? <Trash2 /> : <Square />}{jobAction === "removing" ? "Removing upload…" : jobAction === "cancelling" ? "Stopping…" : job.progress < 19 ? "Remove upload" : "Stop and edit"}</button></div>}
     </div>
@@ -1376,17 +1377,17 @@ function UploadStep({ execution, progress, onUpload, onCheckout, onBrowse }: { e
   return <section className="single-task single-task--upload"><h2>{progress === null ? "Open a ZIP or refit a report" : execution === "browser" ? "Saving observation" : "Uploading observation"}</h2>{progress === null ? <>{execution === "server" && <p>Server files expire after 24 hours of inactivity. Keep your original.</p>}<label className={dragging ? "task-drop task-drop--active" : "task-drop"} onDragEnter={holdDrop} onDragOver={holdDrop} onDragLeave={leaveDrop} onDrop={drop}><input type="file" accept=".zip,.txt,application/zip,text/plain" onChange={handle} /><span><CloudUpload /></span><strong>{dragging ? "Release to upload" : "Drop ZIP or report here"}</strong><small>or click to choose it</small></label><button className="text-button task-skip" onClick={onBrowse}>Back to request data</button><a className="text-button" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}>Reopen NASA checkout <ArrowUpRight /></a></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open.</small>{execution === "browser" && <KeepRunningNote activity={{ title: "Saving observation", message: "Reading file", percent: progress }} />}</div>}</section>;
 }
 
-function ObservationStage({ job, observerCode, disabled, onConnect, onStart, onRetry, onEdit, onReset, onSubmit, onClearSubmission, onCheckSubmission, checkingSubmission, submissionJobId }: {
+function ObservationStage({ job, observerCode, disabled, onConnect, onStart, onRetry, onEdit, onReset, onSubmit, onRetrySubmission, onCheckSubmission, checkingSubmission, submissionJobId }: {
   job: JobRecord; observerCode: string | null; disabled: boolean; onConnect: () => void;
   onStart: (selection: ReductionSelection | RefitSelection) => Promise<void>; onRetry: () => void; onEdit: () => void; onReset: () => void;
-  onSubmit: () => void; onClearSubmission: () => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null;
+  onSubmit: () => void; onRetrySubmission: () => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null;
 }) {
   if (job.state === "ready") return job.sourceName.toLowerCase().endsWith(".txt")
     ? <ReportRefit key={job.id} job={job} observerCode={observerCode} disabled={disabled} onStart={onStart} />
     : <ObservationSelection key={job.id} job={job} connected={Boolean(observerCode)} disabled={disabled} onConnect={onConnect} onStart={onStart} />;
   if (job.state === "failed") return <FailureStep job={job} disabled={disabled} onRetry={onRetry} onReset={onReset} />;
   if (job.state === "cancelled") return <section className="single-task"><span className="single-task__icon"><Square /></span><h2>Reduction stopped</h2><p>{job.sourceName}</p><button className="primary-button single-task__action" disabled={disabled} onClick={onEdit}>Edit observation</button></section>;
-  if (job.state === "succeeded") return <ResultStep job={job} observerCode={observerCode} connected={Boolean(observerCode)} onConnect={onConnect} onSubmit={onSubmit} onClearSubmission={onClearSubmission} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} submissionJobId={submissionJobId} onReset={onReset} />;
+  if (job.state === "succeeded") return <ResultStep job={job} observerCode={observerCode} connected={Boolean(observerCode)} onConnect={onConnect} onSubmit={onSubmit} onRetrySubmission={onRetrySubmission} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} submissionJobId={submissionJobId} onReset={onReset} />;
   return job.progress >= 19 ? <RunStep job={job} /> : <InspectStep job={job} />;
 }
 
@@ -1427,7 +1428,7 @@ function FailureStep({ job, disabled = false, onRetry, onReset }: { job: JobReco
   return preliminary ? <><QuickLookCurve key={job.id} jobId={job.id} stopped />{details}</> : details;
 }
 
-function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClearSubmission, onCheckSubmission, checkingSubmission, submissionJobId, onReset }: { job: JobRecord; observerCode: string | null; connected: boolean; onConnect: () => void; onSubmit: () => void; onClearSubmission: () => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null; onReset: () => void }) {
+function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onRetrySubmission, onCheckSubmission, checkingSubmission, submissionJobId, onReset }: { job: JobRecord; observerCode: string | null; connected: boolean; onConnect: () => void; onSubmit: () => void; onRetrySubmission: () => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null; onReset: () => void }) {
   const resolveArtifact = useContext(ObservationArtifactContext);
   const resultUrl = (artifact: Artifact) => resolveArtifact?.(job.id, artifact.path) ?? artifactUrl(job, artifact);
   const plot = job.artifacts.find((artifact) => artifact.kind === "plot");
@@ -1447,7 +1448,7 @@ function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClear
       <div className="result-graph">{graphUrl ? <ResultPlot key={graphUrl} url={graphUrl} label="Light curve" target={job.target ?? "observation"} /> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}</div>
       {corner && <div className="result-graph"><ResultPlot key={corner} url={corner} label="Corner plot" target={job.target ?? "observation"} /></div>}
     </div>
-    <div className="result-summary"><span className="micro-label">{job.message === "Corrected light curve" ? "CORRECTED LIGHT CURVE" : "REDUCTION COMPLETE"}</span><h2>{job.target ?? job.sourceName}</h2><dl><div><dt>SNR</dt><dd>{fitSnr(quality)?.toFixed(1) ?? "—"}</dd></div>{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar.match(/^#\d+/)?.[0] ?? quality.comparisonStar}</dd></div>}<div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{quality?.transitOutsideFrames && <p className="submission-state submission-state--warning" role="status">EXOTIC predicted no transit midpoint in these frames, so this light curve may not show a transit. Check it before submitting.</p>}{submission && <a className="secondary-button result-download" href={resultUrl(submission)}><Download /> Download package</a>}{connected && !submitted && !inProgress && !needsReview && <p className="result-sharing-note">Submitting shares this observation under the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</p>}{aavso && <p className={submissionFailed ? "submission-state submission-state--error" : needsReview ? "submission-state submission-state--warning" : "submission-state"} role={submissionFailed ? "alert" : undefined}>{aavso.message}</p>}{job.execution?.kind !== "local" && job.sourceName.startsWith("LCO-") && !submitted && !inProgress && !needsReview && <LcoFilterRefit jobId={job.id} previousError={job.error} />}{needsReview ? <><button className="primary-button result-submit" disabled={checkingSubmission} onClick={onCheckSubmission}>{checkingSubmission ? <LoaderCircle className="spin" /> : <RefreshCw />} Check AAVSO</button><a className="text-button submission-record" href={searchUrl} target="_blank" rel="noreferrer">Open AAVSO search <ArrowUpRight /></a><button className="text-button submission-record" onClick={onClearSubmission}>No record found. Retry</button></> : <button className="primary-button result-submit" disabled={submitted || checkingSubmission && !inProgress} onClick={inProgress || connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}{submitted && aavso.receiptUrl && <WithdrawSubmission job={job} />}{(submissionFailed || needsReview) && <SupportLink jobId={job.id} stage="submission" />}<button className="text-button" onClick={onReset}>Start another reduction</button></div>
+    <div className="result-summary"><span className="micro-label">{job.message === "Corrected light curve" ? "CORRECTED LIGHT CURVE" : "REDUCTION COMPLETE"}</span><h2>{job.target ?? job.sourceName}</h2><dl><div><dt>SNR</dt><dd>{fitSnr(quality)?.toFixed(1) ?? "—"}</dd></div>{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar.match(/^#\d+/)?.[0] ?? quality.comparisonStar}</dd></div>}<div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{quality?.transitOutsideFrames && <p className="submission-state submission-state--warning" role="status">EXOTIC predicted no transit midpoint in these frames, so this light curve may not show a transit. Check it before submitting.</p>}{submission && <a className="secondary-button result-download" href={resultUrl(submission)}><Download /> Download package</a>}{connected && !submitted && !inProgress && !needsReview && <p className="result-sharing-note">Submitting shares this observation under the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</p>}{aavso && <p className={submissionFailed ? "submission-state submission-state--error" : needsReview ? "submission-state submission-state--warning" : "submission-state"} role={submissionFailed ? "alert" : undefined}>{aavso.message}</p>}{job.execution?.kind !== "local" && job.sourceName.startsWith("LCO-") && !submitted && !inProgress && !needsReview && <LcoFilterRefit jobId={job.id} previousError={job.error} />}{needsReview ? <><button className="primary-button result-submit" disabled={checkingSubmission} onClick={onCheckSubmission}>{checkingSubmission ? <LoaderCircle className="spin" /> : <RefreshCw />} Check for receipt</button><a className="text-button submission-record" href={searchUrl} target="_blank" rel="noreferrer">Open AAVSO search <ArrowUpRight /></a><button className="secondary-button submission-record" disabled={checkingSubmission} onClick={onRetrySubmission}>I found no record. Submit again</button></> : <button className="primary-button result-submit" disabled={submitted || checkingSubmission && !inProgress} onClick={inProgress || connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}{submitted && aavso.receiptUrl && <WithdrawSubmission job={job} />}{(submissionFailed || needsReview) && <SupportLink jobId={job.id} stage="submission" />}<button className="text-button" onClick={onReset}>Start another reduction</button></div>
     <div className="result-geometry"><TransitVisualizer jobId={job.id} planetName={job.target} resultReady /></div>
     <ArtifactList job={job} />
   </section>;

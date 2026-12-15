@@ -188,14 +188,18 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
       calls.push({ sql, values });
       if (sql.includes("count(*)")) return { rows: [{ count: "0" }] };
       if (sql.includes("INSERT INTO submission_attempts") && insertFails) throw Error("Insert failed");
+      if (sql.includes("jsonb_array_elements(artifacts)")) {
+        assert.match(sql, /submission IS NOT DISTINCT FROM \$6::jsonb/);
+        if (JSON.stringify(job.submission ?? null) !== JSON.stringify(JSON.parse(values[5]))) return { rows: [] };
+      }
       if (sql.includes("UPDATE jobs SET submission")) job.submission = JSON.parse(values[2]);
       return { rows: owned ? [job] : [] };
     } },
   };
   mocks["@/lib/aavso-submission-state"] = compile("../src/lib/aavso-submission-state.ts", { ...mocks, "server-only": {} });
   const exports = compile("../src/app/api/jobs/[id]/submit/route.ts", mocks, { Date: clock });
-  return { calls, job, prepared, cancellations, cancel: attemptId => exports.PATCH(new Request("https://example.test/api/jobs/job/submit", { method: "PATCH", body: JSON.stringify({ attemptId }) }), { params: Promise.resolve({ id: "job" }) }), sent: () => sent, input: () => sentInput, progress: value => { progress = value; }, get: () => exports.GET(new Request("https://example.test"), { params: Promise.resolve({ id: "job" }) }), post: (consent, check = false, reportSha256) => exports.POST(new Request("https://example.test/api/jobs/job/submit", {
-    method: "POST", body: JSON.stringify({ consent, check, reportSha256 }),
+  return { calls, job, prepared, cancellations, cancel: attemptId => exports.PATCH(new Request("https://example.test/api/jobs/job/submit", { method: "PATCH", body: JSON.stringify({ attemptId }) }), { params: Promise.resolve({ id: "job" }) }), sent: () => sent, input: () => sentInput, progress: value => { progress = value; }, get: () => exports.GET(new Request("https://example.test"), { params: Promise.resolve({ id: "job" }) }), post: (consent, check = false, reportSha256, retryOf) => exports.POST(new Request("https://example.test/api/jobs/job/submit", {
+    method: "POST", body: JSON.stringify({ consent, check, reportSha256, retryOf }),
   }), { params: Promise.resolve({ id: "job" }) }) };
 }
 
@@ -1108,6 +1112,63 @@ test("checking an uncertain outcome never authorizes another upload or clears un
   r.progress({ percent: 100, message: "No exact report", active: false, attempt_id: "attempt-123", result: { status: "uncertain", message: "No exact report" } });
   await r.get();
   assert.equal(r.job.submission.state, "uncertain");
+});
+
+test("retrying an unconfirmed observation sends the reviewed report once without first resetting it", async () => {
+  for (const attemptId of ["prior", undefined]) {
+    const previous = { state: "uncertain", attemptId, attemptedAt: "2026-12-15T08:23:02.755Z" };
+    const r = route({ submission: previous, result: null });
+    r.job.artifacts[0].sha256 = "a".repeat(64);
+    const job = { ...structuredClone(r.job), sourceName: "frames.zip" }, calls = [];
+    const d = dashboard({ loading: false, activeJob: job, user: { id: "owner", observerCode: "REAL" } }, async (url, options) => {
+      if (url === "/api/aavso/connection") return Response.json({ connected: true });
+      calls.push([url, options.method]);
+      const body = JSON.parse(options.body);
+      const response = await r.post(body.consent, body.check, body.reportSha256, body.retryOf);
+      return Response.json(response.body, { status: response.status });
+    });
+    const workbench = d.render().find(node => node.props?.value?.workbench).props.value.workbench.props;
+    const controls = d.nodes(d.exports.result({ job, connected: true, checkingSubmission: false,
+      onRetrySubmission: () => workbench.onRetrySubmission(job), onCheckSubmission: workbench.onCheckSubmission }));
+    const retry = controls.find(node => node.props.children === "I found no record. Submit again");
+    await Promise.all([retry.props.onClick(), retry.props.onClick()]);
+    assert.deepEqual(calls, [["/api/jobs/job/submit","POST"]]);
+    assert.equal(r.sent(), 1);
+    assert.equal(r.input().verifyOnly, false);
+    assert.equal(r.job.submission.checking, false);
+    assert.equal(d.states.jobs[0].submission.state, "submitting");
+  }
+});
+
+test("a stale retry, a check or a changed report cannot authorize a new upload", async () => {
+  const current = { state: "uncertain", attemptId: "new", attemptedAt: "older" };
+  for (const args of [[true, false, undefined, "older"], [true, false, undefined, "other"], [true, true, undefined, "new"],
+    [false, false, undefined, "new"], [true, false, "outdated", "new"]]) {
+    const r = route({ submission: current, result: null });
+    assert.ok((await r.post(...args)).status >= 400);
+    assert.equal(r.sent(), 0);
+    assert.equal(r.job.submission, current);
+  }
+  const r = route({ submission: current, result: null });
+  const retry = () => r.post(true, false, undefined, "new");
+  assert.deepEqual((await Promise.all([retry(), retry()])).map(response => response.status).sort(), [202, 409]);
+  assert.equal(r.sent(), 1);
+});
+
+test("a check after timeout recovers the original service result without overwriting it or sending another report", async () => {
+  for (const status of ["rejected", "submitted"]) {
+    const r = route({ submission: { state: "submitting", attemptId: "original", expired: true } });
+    r.progress(new Error("offline"));
+    assert.equal((await r.get()).body.job.submission.outcomePending, true);
+    r.progress({ active: true, attempt_id: "original" });
+    assert.equal((await r.post(false, true)).status, 409);
+    r.progress({ active: false, attempt_id: "original", result: { status, message: "Final outcome",
+      ...(status === "submitted" ? { receipt_url: "https://apps.aavso.org/exosite/g/18650" } : { search_unavailable: true }) } });
+    const recovered = await r.post(false, true);
+    assert.equal(recovered.body.job.submission.state, status === "submitted" ? "submitted" : "failed");
+    assert.equal(recovered.body.job.submission.outcomePending, undefined);
+    assert.equal(r.sent(), 0);
+  }
 });
 
 test("recent attempts and automatic checks never block a submission", async () => {

@@ -375,20 +375,20 @@ test('browser status recovery clears stale outage messages without hiding unsave
   h.workspace.dispose();
 });
 
-test('automatic Local result sync and a Submit click share one bundle and upload, and a failed upload can retry', async () => {
-  let finish, uploads = 0;
+test('automatic Local result sync and a Submit click share one bundle and upload, and a failed upload can retry', {timeout: 10_000}, async () => {
+  let started, uploads = 0;
   const h = browserAdapter({networkOverride:async path => {
     if (!path.endsWith('/results')) return;
     uploads++;
-    return new Promise(resolve => { finish = resolve; });
+    return new Promise(resolve => started.resolve(resolve));
   }});
   h.job.state = 'succeeded';
   for (const status of [503, 200]) {
-    finish = null;
+    started = Promise.withResolvers();
     const first = h.workspace.syncResults(h.job);
     assert.equal(h.workspace.syncResults(h.job), first);
-    for (let i = 0; i < 50 && !finish; i++) await new Promise(setImmediate);
-    assert.ok(finish);
+    const finish = await Promise.race([started.promise, first]);
+    assert.equal(typeof finish, 'function', 'Sync ended before uploading');
     finish(Response.json(status === 200 ? {} : {error:'offline'}, {status})); await first;
     assert.equal(!!h.job.synced, status === 200);
   }

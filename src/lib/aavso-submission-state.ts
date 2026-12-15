@@ -59,10 +59,14 @@ export async function reconcileAavsoSubmission(job: JobRow, ownerId: string, pro
     [job.id, ownerId, JSON.stringify(removed), JSON.stringify(previous)]);
     return saved.rows[0] ?? (await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [job.id, ownerId])).rows[0] ?? job;
   }
-  if (previous?.state !== "submitting") return job;
+  // A late upload result may arrive after the web deadline. Only revisit a
+  // lost upload on an explicit status read, never infer failure from a check.
+  const late = previous?.state === "uncertain" && previous.outcomePending && previous.attemptId && progress !== undefined;
+  if (!previous || (previous.state !== "submitting" && !late)) return job;
   const status = progress === undefined ? await submissionProgress(job.id).catch(() => "unavailable" as const) : progress;
   const current = status === "unavailable" ? null : status;
   const result = current?.attempt_id === previous.attemptId ? current?.result : null;
+  if (late && !result) return job;
   // A service restart can lose its active task. Allow admission time after
   // the database claim, and distinguish an explicit absence from an outage.
   const missingAttempt = status !== "unavailable" && previous.attemptId && current?.attempt_id !== previous.attemptId
@@ -80,6 +84,7 @@ export async function reconcileAavsoSubmission(job: JobRow, ownerId: string, pro
         : "The submission connection ended before AAVSO returned a receipt. Check AAVSO before retrying."),
     attemptedAt: previous.attemptedAt,
     attemptId: previous.attemptId,
+    ...(!result && !previous.checking && previous.attemptId ? { outcomePending: true } : {}),
     ...(result?.search_unavailable ? { searchUnavailable: true } : {}),
     ...(succeeded ? { submittedAt: new Date().toISOString(), receiptUrl: receipt } : {}),
   };

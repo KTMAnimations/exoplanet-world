@@ -70,6 +70,8 @@ export type AavsoSubmission = {
   /** The outcome a check started from. */
   checkedFrom?: SubmissionState;
   searchUnavailable?: boolean;
+  /** The web request lost contact before the upload service returned a final outcome. */
+  outcomePending?: boolean;
   submittedAt?: string;
   receiptUrl?: string;
   removedAt?: string;
