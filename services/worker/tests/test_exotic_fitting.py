@@ -17,6 +17,7 @@ from scipy.signal import savgol_filter
 from exotic.api.elca import lc_fitter, transit
 
 from app.exotic_fitting import NO_USABLE_FIT, guarded_entry, guarded_fitting, guarded_lightcurve, guard_selection
+from app.exotic_candidates import candidate_clip
 from app.exotic_fit_rows import align_selected_fit
 from app.exotic_fit_progress import reporting_candidates, read_progress
 
@@ -117,6 +118,59 @@ class CandidateFittingTests(unittest.TestCase):
         for index in [1,2]:
             self.assertEqual(actual[index].tobytes(), expected[index].tobytes())
         self.assertEqual([x.tobytes() for x in args if isinstance(x,np.ndarray)], before)
+
+    def test_candidate_clipping_has_identical_masks_and_random_sequence(self):
+        native = native_fit().__globals__["sigma_clip"]
+        fast = candidate_clip(ast.parse(SOURCE.read_text()), native)
+        self.assertIsNot(fast, native)
+        rng = np.random.default_rng(48)
+        state = np.random.get_state()
+        try:
+            for n in [4, 25, 31, 32, 33, 128, 387, 514]:
+                data = rng.normal(1., .003, n)
+                data[::13] = np.nan
+                data[2::25] += .04
+                for sample in (data, data.astype("float32")):
+                    with self.subTest(length=n, dtype=sample.dtype):
+                        np.random.seed(n)
+                        expected = native(sample, dt=9)
+                        following = np.random.bytes(4096)
+                        np.random.seed(n)
+                        np.testing.assert_array_equal(fast(sample, dt=9), expected)
+                        self.assertEqual(np.random.bytes(4096), following)
+        finally:
+            np.random.set_state(state)
+
+    def test_search_defers_diagnostics_and_retains_native_objects(self):
+        times = 2459928.8 + np.linspace(-.07, .07, 80)
+        params = dict(rprs=.15, aRs=6., pPer=2.15, inc=88., ecc=0., omega=90.,
+                      midT=2459928.8, midTUnc=.001, pPerUnc=.000001)
+        target = np.random.default_rng(17).normal(10000., 10., 80)
+        args = times, target, np.full(80, 10000.), np.linspace(1., 1.4, 80), [.4, .1, .1, 0.], params, times
+        original = native_fit()
+        namespace = original.__globals__
+        clip = namespace["sigma_clip"]
+        state = np.random.get_state()
+        try:
+            np.random.seed(42)
+            expected, *_ = original(*args)
+            np.random.seed(42)
+            with guarded_fitting(namespace):
+                trial, *_ = namespace["fit_lightcurve"](*args)
+                self.assertNotIn("transit_upsample", vars(trial))
+                self.assertNotIn("duration_expected", vars(trial))
+                self.assertIs(namespace["sigma_clip"], clip)
+                retained = copy.deepcopy(trial)
+        finally:
+            np.random.set_state(state)
+        self.assertIs(type(retained), lc_fitter)
+        self.assertIs(namespace["lc_fitter"], lc_fitter)
+        self.assertIs(namespace["fit_lightcurve"], original)
+        self.assertEqual(retained.parameters, expected.parameters)
+        self.assertEqual(retained.duration_expected, expected.duration_expected)
+        for key in ("time", "data", "model", "transit", "residuals", "transit_upsample", "sdata"):
+            self.assertEqual(getattr(retained, key).tobytes(), getattr(expected, key).tobytes())
+        self.assertFalse(np.shares_memory(retained.time, trial.time))
 
     def test_unrelated_fitting_errors_are_not_silently_ignored(self):
         with self.assertRaisesRegex(ValueError,"invalid prior"):

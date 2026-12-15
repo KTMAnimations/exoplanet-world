@@ -72,6 +72,7 @@ def guard_selection(tree):
         ranks = 0
         final = 0
         subsets = 0
+        columns = 0
 
         def visit_Call(self, node):
             self.generic_visit(node)
@@ -84,6 +85,12 @@ def guard_selection(tree):
 
         def visit_Assign(self, node):
             self.generic_visit(node)
+            # Masking first copies the whole frame x aperture x annulus cube
+            # once per comparison trial. Slice the one measured series first.
+            if (len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                    and node.targets[0].id == "cFlux" and ast.unparse(node.value) == "aper_data[ckey][aper_mask][:, a, an]"):
+                node.value = ast.increment_lineno(ast.parse("aper_data[ckey][:, a, an][aper_mask]", mode="eval").body, node.lineno - 1)
+                self.columns += 1
             if (any(isinstance(target, ast.Name) and target.id == "goodAirmasses" for target in node.targets)
                     and ast.unparse(node.value) == "best_fit_lc.airmass"):
                 check = ast.parse("_validate_final_series(goodTimes, goodFluxes, goodNormUnc, goodAirmasses)").body[0]
@@ -111,7 +118,7 @@ def guard_selection(tree):
 
     guard = Guard()
     result = guard.visit(tree)
-    if (guard.ranks, guard.final, guard.subsets) != (3, 1, 1):
+    if (guard.ranks, guard.final, guard.subsets, guard.columns) != (3, 1, 1, 1):
         raise RuntimeError("The light-curve candidate guard does not match pinned EXOTIC 4.3.1.")
     return ast.fix_missing_locations(result)
 
@@ -171,7 +178,7 @@ def guarded_fitting(namespace):
         return
     skipped = Counter()
     fitter = namespace.get("lc_fitter")
-    candidate = capture_fit_rows(original) if isinstance(original, FunctionType) and "sigma_clip" in original.__code__.co_names else original
+    candidate = capture_fit_rows(original, optimize=True) if isinstance(original, FunctionType) and "sigma_clip" in original.__code__.co_names else original
     if candidate is not original:
         candidate._validated_candidate = True
     namespace["fit_lightcurve"] = reporting_candidates(guarded_lightcurve(candidate, skipped))

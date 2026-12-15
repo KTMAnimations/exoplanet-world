@@ -6,8 +6,15 @@ from functools import wraps
 
 import numpy as np
 
+try:
+    from .exotic_candidates import candidate_clip, candidate_fitter
+    from .exotic_fit_validation import guarded_fitter
+except ImportError:
+    from exotic_candidates import candidate_clip, candidate_fitter
+    from exotic_fit_validation import guarded_fitter
 
-def capture_fit_rows(original):
+
+def capture_fit_rows(original, *, optimize=False):
     source = Path(original.__code__.co_filename)
     tree = ast.parse(source.read_text())
     function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
@@ -34,7 +41,11 @@ def capture_fit_rows(original):
         raise RuntimeError("The row adapter does not match pinned EXOTIC 4.3.1.")
     compiled = compile(ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[])), str(source), "exec")
     code = next(item for item in compiled.co_consts if isinstance(item, CodeType) and item.co_name == original.__name__)
-    return wraps(original)(FunctionType(code, original.__globals__, original.__name__, original.__defaults__))
+    namespace = original.__globals__
+    if optimize:
+        namespace = dict(namespace, sigma_clip=candidate_clip(tree, namespace["sigma_clip"]),
+                         lc_fitter=guarded_fitter(candidate_fitter(namespace["lc_fitter"])))
+    return wraps(original)(FunctionType(code, namespace, original.__name__, original.__defaults__))
 
 
 def align_selected_fit(fit, centroids, fluxes):

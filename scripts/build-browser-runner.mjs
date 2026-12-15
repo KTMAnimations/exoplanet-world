@@ -19,6 +19,7 @@ let manifestData;
 if (!process.argv.includes("--assets-only")) {
   execFileSync(process.env.PYTHON ?? "python3", ["scripts/package-browser-python.py"], { stdio: "inherit" });
   execFileSync(process.env.PYTHON ?? "python3", ["scripts/generate-alignment-median.py", "--check"], { stdio: "inherit" });
+  execFileSync(process.env.PYTHON ?? "python3", ["scripts/generate-claret.py", "--check"], { stdio: "inherit" });
   // Self-host the pinned interpreter and every required scientific wheel. The
   // browser needs no third-party JavaScript CDN or package installer at runtime.
   const pyodide = path.resolve("node_modules/pyodide");
