@@ -4,6 +4,7 @@ import { attachPendingLogin, clearPendingLogin, loginOwner, pendingLogin } from 
 import { attachAavsoSession, connectionRouteError } from "@/lib/aavso-session";
 import { query } from "@/lib/db";
 import { assertSameOrigin, attachSession, createSession, deleteCurrentSession } from "@/lib/session";
+import { recordSignIn } from "@/lib/sign-in-audit";
 import { aavsoConnectionRequest } from "@/lib/submission";
 
 export const runtime = "nodejs";
@@ -34,7 +35,7 @@ export async function POST(request: Request) {
   }
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const login = await pendingLogin();
     if (!login) return NextResponse.json({ state: "disconnected", connected: false }, { headers });
@@ -45,8 +46,8 @@ export async function GET() {
     if (!/^[A-Z0-9-]{2,16}$/.test(code)) throw new Error("Invalid observer code");
     // The reviewed migration maps existing users; new accounts use an internal
     // placeholder in the legacy email column. Email never decides ownership.
-    await query(`INSERT INTO users (id, email, observer_code, aavso_profile)
-      SELECT $1, $2, $3, $4::jsonb WHERE NOT EXISTS (SELECT 1 FROM aavso_accounts WHERE observer_code = $3) ON CONFLICT (email) DO NOTHING`,
+    const created = await query<{ id: string }>(`INSERT INTO users (id, email, observer_code, aavso_profile)
+      SELECT $1, $2, $3, $4::jsonb WHERE NOT EXISTS (SELECT 1 FROM aavso_accounts WHERE observer_code = $3) ON CONFLICT (email) DO NOTHING RETURNING id`,
       [randomUUID(), `${code.toLowerCase()}@aavso.account.invalid`, code, JSON.stringify(profile)]);
     await query(`INSERT INTO aavso_accounts (observer_code, user_id)
       SELECT $1, id FROM users WHERE email = $2
@@ -62,6 +63,8 @@ export async function GET() {
     attachSession(response, token);
     attachAavsoSession(response, userId, login.session);
     clearPendingLogin(response);
+    await recordSignIn(request.headers, code, created.rows[0]?.id === userId ? "signup" : "login")
+      .catch(() => console.error("Could not save sign-in history."));
     return response;
   } catch (error) { return connectionRouteError(error); }
 }

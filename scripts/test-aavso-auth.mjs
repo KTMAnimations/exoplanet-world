@@ -1,10 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
+import { PGlite } from "@electric-sql/pglite";
+import { expireSignIns, recordSignIn, signInHistory } from "../src/lib/sign-in-audit.ts";
 const realRequire = createRequire(import.meta.url);
+const signInRequest = new Request("https://exoplanet.world/api/auth/aavso", {
+  headers: { host: "exoplanet.world", "cf-connecting-ip": "192.0.2.44" },
+});
 
 function loadRoute(overrides = {}) {
   const calls = [];
@@ -14,6 +23,7 @@ function loadRoute(overrides = {}) {
     "@/lib/aavso-session": { attachAavsoSession: (response, owner) => { response.owner = owner; }, connectionRouteError: () => ({ status: 502 }) },
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: [{ user_id: "canonical-account" }] }; } },
     "@/lib/session": { assertSameOrigin: () => {}, attachSession: (response) => { response.signedIn = true; }, createSession: async () => "session", deleteCurrentSession: async () => {} },
+    "@/lib/sign-in-audit": { recordSignIn: async (headers, code, event) => { calls.push({ headers, code, event }); } },
     "@/lib/submission": { aavsoConnectionRequest: async (url, options) => { calls.push({ url, options }); return { json: async () => ({ state: "connected", connected: true, profile: { observerCode: "RVBA", observer: {}, equipment: [] } }) }; } },
     ...overrides,
   };
@@ -52,7 +62,7 @@ test("signing out clears this browser's cookies and session but keeps the stored
 test("only a verified AAVSO observer code creates an application session", async () => {
   for (const status of [{ state: "connecting" }, { state: "failed" }, { state: "connected", profile: { observerCode: "private@example.test" } }]) {
     const route = loadRoute({ "@/lib/submission": { aavsoConnectionRequest: async () => ({ json: async () => status }) } });
-    const response = await route.GET();
+    const response = await route.GET(signInRequest);
     assert.equal(response.signedIn, undefined);
     assert.equal(route.calls.length, 0);
   }
@@ -60,7 +70,7 @@ test("only a verified AAVSO observer code creates an application session", async
 
 test("verified login resolves canonical ownership by observer code and claims its browser", async () => {
   const route = loadRoute();
-  const response = await route.GET();
+  const response = await route.GET(signInRequest);
   assert.equal(response.signedIn, true);
   assert.equal(response.owner, "canonical-account");
   const lookup = route.calls.find((call) => call.sql?.startsWith("SELECT user_id"));
@@ -68,11 +78,12 @@ test("verified login resolves canonical ownership by observer code and claims it
   const claim = route.calls.find((call) => call.url?.endsWith("/claim"));
   assert.deepEqual(JSON.parse(claim.options.body), { owner_id: "pending-owner", user_id: "canonical-account", observer_code: "RVBA" });
   assert.equal(JSON.stringify(response).includes("password"), false);
+  assert.deepEqual(route.calls.at(-1), { headers: signInRequest.headers, code: "RVBA", event: "login" });
 });
 
 test("no pending login grants no account and never queries the service or database", async () => {
   const route = loadRoute({ "@/lib/aavso-login": { pendingLogin: async () => null } });
-  assert.equal((await route.GET()).body.state, "disconnected");
+  assert.equal((await route.GET(signInRequest)).body.state, "disconnected");
   assert.equal(route.calls.length, 0);
 });
 
@@ -81,9 +92,96 @@ test("a rejected browser claim cannot establish an application session", async (
     if (url.endsWith("/claim")) throw new Error("Rejected");
     return { json: async () => ({ state: "connected", profile: { observerCode: "RVBA" } }) };
   } } });
-  const response = await route.GET();
+  const response = await route.GET(signInRequest);
   assert.equal(response.status, 502);
   assert.equal(response.signedIn, undefined);
+  assert.equal(route.calls.some(call => call.event), false);
+});
+
+test("the canonical account insert distinguishes signups from subsequent logins", async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec(`CREATE TABLE users (id uuid PRIMARY KEY, email text UNIQUE, observer_code text, aavso_profile jsonb, updated_at timestamptz);
+    CREATE TABLE aavso_accounts (observer_code text PRIMARY KEY, user_id uuid REFERENCES users(id));`);
+  const route = loadRoute({ "@/lib/db": { query: db.query.bind(db) } });
+  for (const event of ["signup", "login"]) {
+    const response = await route.GET(signInRequest);
+    assert.equal(response.signedIn, true);
+    assert.deepEqual(route.calls.at(-1), { headers: signInRequest.headers, code: "RVBA", event });
+    assert.doesNotMatch(JSON.stringify(response), /192\.0\.2\.44/);
+  }
+  assert.equal(route.calls.filter(call => call.event).length, 2);
+});
+
+test("history is best effort and only follows session creation", async () => {
+  const unavailable = loadRoute({ "@/lib/sign-in-audit": { recordSignIn: async () => { throw Error("Disk full"); } } });
+  assert.equal((await unavailable.GET(signInRequest)).signedIn, true);
+  const failed = loadRoute({ "@/lib/session": { deleteCurrentSession: async () => {}, createSession: async () => { throw Error("Offline"); } } });
+  assert.equal((await failed.GET(signInRequest)).status, 502);
+  assert.equal(failed.calls.some(call => call.event), false);
+});
+
+async function auditDirectory(t) {
+  const root = await mkdtemp(join(tmpdir(), "sign-ins-"));
+  const old = process.env;
+  process.env = { ...old, NODE_ENV: "production", NEXT_PUBLIC_APP_URL: "https://exoplanet.world",
+    EXOPLANET_WORLD_DATA_ROOT: root, EXOPLANET_WORLD_SESSION_SECRET: "test-sign-in-secret-with-enough-characters" };
+  t.after(async () => {
+    process.env = old;
+    await rm(root, { recursive: true, force: true });
+  });
+  return join(root, "account-settings", "sign-ins");
+}
+
+test("only a single valid tunnel address is accepted, never client-supplied fallback headers", async (t) => {
+  await auditDirectory(t);
+  const warnings = t.mock.method(console, "warn", () => {});
+  for (const extra of [{}, { host: "localhost", "cf-connecting-ip": "192.0.2.44" }, ...[
+    "not-an-ip", "192.0.2.1, 192.0.2.2", "192.0.2.1:80", "fe80::1%eth0", "240.0.0.1",
+  ].map(ip => ({ "cf-connecting-ip": ip }))]) {
+    await recordSignIn(new Headers({ host: "exoplanet.world", "x-forwarded-for": "192.0.2.1", "x-real-ip": "192.0.2.2", ...extra }), "TEST", "login");
+  }
+  assert.equal(warnings.mock.callCount(), 7);
+  assert.doesNotMatch(JSON.stringify(warnings.mock.calls.map(call => call.arguments)), /192\.0|fe80/);
+  process.env.NEXT_PUBLIC_APP_URL = "http://localhost:3000";
+  await recordSignIn(signInRequest.headers, "TEST", "login");
+  assert.deepEqual(await signInHistory("TEST"), []);
+});
+
+test("private encrypted sign-in history supports IPv4, IPv6, concurrent events, scoped reports and expiry", async (t) => {
+  const dir = await auditDirectory(t);
+  const start = Date.now() - 10000;
+  const now = t.mock.method(Date, "now", () => start);
+  await recordSignIn(signInRequest.headers, "TEST", "signup");
+  const [first] = await readdir(dir);
+  assert.equal((await stat(dir)).mode & 0o777, 0o700);
+  assert.equal((await stat(join(dir, first))).mode & 0o777, 0o600);
+  assert.doesNotMatch(first + (await readFile(join(dir, first), "utf8")), /TEST|192\.0\.2\.44|signup/);
+  now.mock.mockImplementation(() => start + 1000);
+  await Promise.all(["2001:db8::1", "240.0.0.1"].map(ip => recordSignIn(new Headers({
+    host: "exoplanet.world", "cf-connecting-ip": ip, "cf-connecting-ipv6": "2001:db8::2",
+  }), "TEST", "login")));
+  const records = await signInHistory("TEST");
+  assert.deepEqual(records.map(row => row.ip).sort(), ["192.0.2.44", "2001:db8::1", "2001:db8::2"]);
+  assert.deepEqual(records.at(-1), { at: new Date(start).toISOString(), event: "signup", ip: "192.0.2.44" });
+  assert.deepEqual(await signInHistory("OTHER"), []);
+  await assert.rejects(signInHistory("../bad"));
+  const report = execFileSync(process.execPath, ["--experimental-strip-types", "scripts/sign-in-history.mjs", "--read"],
+    { input: "test", encoding: "utf8", env: { ...process.env, NODE_NO_WARNINGS: "1" } });
+  assert.match(report, /signup\t192\.0\.2\.44/);
+  const changed = first.replace(String(start), String(start + 1));
+  await rename(join(dir, first), join(dir, changed));
+  await assert.rejects(signInHistory("TEST"));
+  await rename(join(dir, changed), join(dir, first));
+  await writeFile(join(dir, "unrelated"), "");
+  now.mock.mockImplementation(() => start + 30 * 86400000);
+  assert.equal((await signInHistory("TEST")).length, 2);
+  await expireSignIns();
+  assert.equal((await readdir(dir)).includes(first), false);
+  assert.equal((await readdir(dir)).length, 3);
+  now.mock.mockImplementation(() => start + 31 * 86400000);
+  await expireSignIns();
+  assert.deepEqual(await readdir(dir), ["unrelated"]);
 });
 
 function loginCookies() {

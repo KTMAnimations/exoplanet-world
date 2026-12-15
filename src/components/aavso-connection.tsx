@@ -143,6 +143,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvanc
       <label className="aavso-login__remember"><input type="checkbox" checked={rememberLogin} disabled={busy} onChange={(event) => setRememberLogin(event.target.checked)} /> Remember my AAVSO login for submissions</label>
       {creating && <p className="field-note">Creates a free AAVSO account with this email and password.</p>}
       <button type="button" className="text-button" disabled={busy} onClick={() => { setCreating(value => !value); setError(""); }}>{creating ? "I have an AAVSO account" : "Create an AAVSO account"}</button>
+      {signIn && <p className="settings-note">For account security, we keep your IP address for 30 days after each sign-in.</p>}
     </>}
     {error && <p className="field-note field-note--error" role="alert">{error}</p>}
     {connection?.errorCode === "setup_mismatch" ? <a className="aavso-login__help" href="https://apps.aavso.org/v2/accounts/settings/" target="_blank" rel="noreferrer">Open AAVSO account settings</a> : null}

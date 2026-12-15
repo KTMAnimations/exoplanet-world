@@ -70,6 +70,10 @@ Before EXOTIC starts, **Remove upload** stops any ZIP inspection, deletes that u
 
 Application sign-in verifies AAVSO credentials through the private submission service. Only after authentication and observer-code verification does the web server resolve `aavso_accounts` and create an application session. NASA checkout emails do not establish accounts or ownership. The legacy email-code endpoints return HTTP 410. Reconnecting the submission browser must match the signed-in observer code; switching accounts requires signing out.
 
+For account security, the production web service records a signup when it creates an Exoplanet World user and issues a session, and a login when it issues another session. It uses the [Cloudflare visitor address](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip) from the request that completes sign-in. The origin must stay restricted to the local tunnel. Missing or malformed addresses are skipped. Failed attempts, page views, session refreshes and submission reconnects do not create entries.
+
+Operators can run `node scripts/sign-in-history.mjs OBSERVER_CODE` from the configured checkout to see the last 30 days of UTC timestamps, event types and addresses for that code, newest first. The command uses the existing operator SSH connection and reads records on the host as the web service user. No web endpoint serves the history. Files under the private data root in `account-settings/sign-ins` use AES-256-GCM with separate keys derived per observer from the web session secret. Rotating that secret makes older records unreadable. Lookups exclude expired entries immediately. The web service removes expired files on startup and hourly.
+
 Fresh or legacy databases require the operator-reviewed account mapping schema in
 `docs/migrations/aavso-accounts.sql`. Back up the database and resolve duplicate
 observer-code ownership before applying it. The migration preserves user IDs and

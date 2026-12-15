@@ -1,4 +1,11 @@
 export async function register() {
+  if (process.env.NEXT_RUNTIME === "nodejs" && process.env.NODE_ENV === "production"
+    && process.env.NEXT_PUBLIC_APP_URL === "https://exoplanet.world") {
+    const { expireSignIns } = await import("@/lib/sign-in-audit");
+    const clean = () => expireSignIns().catch(() => console.error("Sign-in history expiry will retry."));
+    void clean();
+    setInterval(clean, 60 * 60 * 1000).unref();
+  }
   if (process.env.NEXT_RUNTIME === "nodejs" && process.env.DATABASE_URL
     && (process.env.EXOPLANET_WORLD_WORKER_TOKEN ?? process.env.EXORELAY_WORKER_TOKEN)) {
     const { startInputMaintenance } = await import("@/lib/input-maintenance");
