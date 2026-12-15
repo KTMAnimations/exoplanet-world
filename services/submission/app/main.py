@@ -31,7 +31,7 @@ from .portal_queue import PortalTurn, portal_idle
 from .progress import ProgressStore
 from .timing import measure, stage
 from .verification import VerificationGate, VerificationAction
-from .receipts import downloaded_match, find_matching_record
+from .receipts import SearchUnavailable, downloaded_match, find_matching_record
 
 browser_sessions = BrowserSessions()
 connections = AavsoConnections(browser_sessions, Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))))
@@ -476,6 +476,10 @@ async def confirm_upload(page, report: Path, observer_code: str, linked: str | N
         started = time.monotonic()
         try:
             receipt = await find_matching_record(page, report, observer_code, progress, checked)
+        except SearchUnavailable:
+            # A failed endpoint is different from a healthy but delayed listing.
+            # Keep the sent attempt unconfirmed. A later check only reads AAVSO.
+            raise
         except (SubmissionError, PlaywrightError):
             continue
         if receipt:
@@ -589,8 +593,14 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
                         completed.append(UPLOAD_ACKNOWLEDGED)
                         progress(92, "Confirming the AAVSO receipt")
                     if result.status in {SubmissionStatus.SUBMITTED, SubmissionStatus.UNCERTAIN}:
-                        receipt = await confirm_upload(session.page, report, request.observer_code, result.receipt_url,
-                                                       progress, checked, acknowledged=result.status == SubmissionStatus.SUBMITTED)
+                        try:
+                            receipt = await confirm_upload(session.page, report, request.observer_code, result.receipt_url,
+                                                           progress, checked, acknowledged=result.status == SubmissionStatus.SUBMITTED)
+                        except SearchUnavailable:
+                            prefix = ("AAVSO acknowledged the upload." if result.status == SubmissionStatus.SUBMITTED
+                                      else "The upload is unconfirmed.")
+                            return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, search_unavailable=True,
+                                message=f"{prefix} AAVSO search is unavailable. Check the receipt later. Do not upload again.")
                         if receipt:
                             result = SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
                         else:
@@ -614,15 +624,16 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
             set_progress(request.job_id, 100, result.message, active=False)
             return result
     except SubmissionError as exc:
-        set_progress(request.job_id, 100, exc.public_message, active=False)
-        if upload_started:
-            return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=exc.public_message)
-        if exc.status == SubmissionStatus.UNCERTAIN and not request.verify_only:
+        unavailable = isinstance(exc, SearchUnavailable)
+        message = exc.public_message
+        status = SubmissionStatus.UNCERTAIN if upload_started else exc.status
+        if not upload_started and status == SubmissionStatus.UNCERTAIN and not request.verify_only:
             # Only the duplicate check ran. Nothing was sent, so this attempt can be retried.
-            message = "AAVSO's report search did not finish before upload. No report was submitted; try again shortly."
-            set_progress(request.job_id, 100, message, active=False)
-            return SubmissionResponse(status=SubmissionStatus.REJECTED, message=message)
-        return SubmissionResponse(status=exc.status, message=exc.public_message)
+            status = SubmissionStatus.REJECTED
+            reason = "AAVSO search is unavailable." if unavailable else "The AAVSO duplicate check did not finish."
+            message = f"{reason} No report was submitted. Try again shortly."
+        set_progress(request.job_id, 100, message, active=False)
+        return SubmissionResponse(status=status, message=message, search_unavailable=unavailable)
     except TimeoutError:
         if not acquired:
             message = "Another AAVSO submission is still running. No upload was submitted; try again shortly."

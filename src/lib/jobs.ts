@@ -69,6 +69,7 @@ export type AavsoSubmission = {
   checking?: boolean;
   /** The outcome a check started from. */
   checkedFrom?: SubmissionState;
+  searchUnavailable?: boolean;
   submittedAt?: string;
   receiptUrl?: string;
   removedAt?: string;

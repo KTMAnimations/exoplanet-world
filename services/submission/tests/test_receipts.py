@@ -1,3 +1,4 @@
+import asyncio
 import io
 import tempfile
 import unittest
@@ -10,7 +11,7 @@ from playwright.async_api import async_playwright
 
 from app.automation import SubmissionError
 from app.models import SubmissionStatus
-from app.receipts import archive_matches, find_matching_record, search_dates
+from app.receipts import SearchUnavailable, archive_matches, find_matching_record, search_dates
 
 REPORT = b'#TYPE=EXOPLANET\n#OBSCODE=TEST\n#STAR_NAME=K2-31\n#DATE_TYPE=BJD_TDB\n2459377.80506535,1.0,0.001\n'
 
@@ -163,7 +164,7 @@ class ReceiptBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.context.unroute('**/*')
         await self.context.route('**/*', lambda route: route.fulfill(content_type='text/html', body='<h1>Maintenance</h1>'))
         count = self.download.await_count
-        with self.assertRaises(SubmissionError):
+        with self.assertRaises(SearchUnavailable):
             await find_matching_record(self.page, self.report, 'TEST')
         self.assertEqual(self.download.await_count, count)
 
@@ -187,25 +188,59 @@ class ReceiptBrowserTests(unittest.IsolatedAsyncioTestCase):
             attempts.append(url)
             if len(attempts) == 1:
                 response = AsyncMock()
-                response.ok, response.status = False, 503
+                response.ok, response.status, response.headers = False, 503, {}
                 return response
             return await goto_aavso(page, url, **kwargs)
         with patch('app.receipts.goto_aavso', side_effect=navigate), patch('app.receipts.asyncio.sleep', new=AsyncMock()):
             self.assertEqual(await find_matching_record(self.page, self.report, 'TEST'), 'https://apps.aavso.org/exosite/g/18650')
         self.assertEqual(len(attempts), 3)
 
-    async def test_search_waits_out_a_longer_outage_before_giving_up(self):
-        from app.automation import goto_aavso
-        from app.receipts import SEARCH_RETRY_WAITS
-        attempts = []
-        async def navigate(page, url, **kwargs):
-            attempts.append(url)
-            if len(attempts) <= len(SEARCH_RETRY_WAITS):
-                response = AsyncMock()
-                response.ok, response.status = False, 503
-                return response
-            return await goto_aavso(page, url, **kwargs)
+    async def test_search_timeouts_retry_the_same_get_once_and_do_not_imply_absence(self):
+        from playwright.async_api import TimeoutError as PlaywrightTimeout
+        navigate = AsyncMock(side_effect=PlaywrightTimeout("Timed out"))
         sleep = AsyncMock()
-        with patch('app.receipts.goto_aavso', side_effect=navigate), patch('app.receipts.asyncio.sleep', new=sleep):
-            self.assertEqual(await find_matching_record(self.page, self.report, 'TEST'), 'https://apps.aavso.org/exosite/g/18650')
-        self.assertEqual([call.args[0] for call in sleep.await_args_list if call.args[0]], list(SEARCH_RETRY_WAITS))
+        updates = []
+        with patch("app.receipts.goto_aavso", new=navigate), patch("app.receipts.asyncio", sleep=sleep):
+            with self.assertRaises(SearchUnavailable) as failure:
+                await find_matching_record(self.page, self.report, "TEST", lambda _, text: updates.append(text))
+        self.assertEqual(failure.exception.status, SubmissionStatus.UNCERTAIN)
+        self.assertEqual([call.kwargs["timeout"] for call in navigate.await_args_list], [3000, 5000])
+        self.assertEqual(navigate.await_args_list[0].args, navigate.await_args_list[1].args)
+        sleep.assert_awaited_once_with(0.5)
+        self.assertEqual(updates[-1], "Retrying AAVSO search (2 of 2)")
+        self.download.assert_not_awaited()
+
+    async def test_real_navigation_timeout_recovers_on_the_same_page_and_matches_exact_report(self):
+        attempted = []
+        unblock = asyncio.Event()
+
+        async def stall_first(route):
+            attempted.append((route.request.method, route.request.url))
+            if len(attempted) == 1:
+                await unblock.wait()
+                await route.abort()
+            else:
+                await self.search(route)
+
+        await self.page.route("**/*", stall_first)
+        try:
+            with patch("app.receipts.SEARCH_TIMEOUT_MS", (150, 5000)):
+                result = await find_matching_record(self.page, self.report, "TEST")
+            self.assertEqual(result, "https://apps.aavso.org/exosite/g/18650")
+            self.assertEqual(attempted[0], attempted[1])
+            self.assertTrue(all(method == "GET" for method, _ in attempted))
+        finally:
+            unblock.set()
+            await self.page.unroute_all(behavior="wait")
+
+    async def test_rate_limit_or_explicit_backoff_stops_the_search(self):
+        for status, headers in [(429, {}), (503, {"retry-after": "60"})]:
+            async def unavailable(route):
+                await route.fulfill(status=status, headers=headers, body="Unavailable")
+            await self.page.route("**/*", unavailable)
+            with patch("app.receipts.asyncio", sleep=AsyncMock()) as clock:
+                with self.assertRaises(SearchUnavailable):
+                    await find_matching_record(self.page, self.report, "TEST")
+                clock.sleep.assert_not_awaited()
+            await self.page.unroute("**/*", unavailable)
+            self.download.assert_not_awaited()

@@ -832,6 +832,30 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result, self.receipt)
                 self.assertEqual(checks, [0, 23 if mode == "slow" else 20])
 
+    async def test_search_outage_stops_before_the_form_and_never_restarts_an_upload(self):
+        from app.receipts import SearchUnavailable
+        result, updates = await self.run_flow(find=[SearchUnavailable()])
+        self.assertEqual(result.status, SubmissionStatus.REJECTED)
+        self.assertTrue(result.search_unavailable)
+        self.assertIn("No report was submitted", result.message)
+        self.assertEqual(updates[-1], result.message)
+        self.form.assert_not_awaited()
+        self.find.assert_awaited_once()
+
+        result, _ = await self.run_flow(find=[None, SearchUnavailable()])
+        self.assertEqual(result.status, SubmissionStatus.UNCERTAIN)
+        self.assertTrue(result.search_unavailable)
+        self.assertIn("acknowledged", result.message)
+        self.assertIn("Do not upload again", result.message)
+        self.assertEqual(self.find.await_count, 2)
+        self.form.assert_awaited_once()
+
+        self.req.verify_only = True
+        result, _ = await self.run_flow(find=[SearchUnavailable()])
+        self.assertEqual(result.status, SubmissionStatus.UNCERTAIN)
+        self.assertTrue(result.search_unavailable)
+        self.form.assert_not_awaited()
+
     async def test_an_incomplete_duplicate_check_before_upload_is_retryable(self):
         incomplete = SubmissionError(SubmissionStatus.UNCERTAIN, "AAVSO's matching-report search did not finish.")
         result, _ = await self.run_flow(find=[incomplete])

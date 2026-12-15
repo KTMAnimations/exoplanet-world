@@ -213,8 +213,9 @@ export async function POST(request: Request, context: Context) {
       : result.status === "uncertain" ? "uncertain" : "failed";
     const submission = {
       state,
-      message: checking && state === "failed" && result.status === "uncertain" ? NO_MATCHING_RECORD : result.message,
+      message: checking && state === "failed" && result.status === "uncertain" && !result.search_unavailable ? NO_MATCHING_RECORD : result.message,
       attemptedAt,
+      ...(result.search_unavailable ? { searchUnavailable: true } : {}),
       ...(succeeded ? { submittedAt: new Date().toISOString() } : {}),
       ...(receiptUrl ? { receiptUrl } : {}),
     };

@@ -1109,6 +1109,24 @@ test("recent attempts and automatic checks never block a submission", async () =
   assert.ok(!r.calls.some(call => call.sql.includes("count(*)")), "No per-account attempt count is consulted");
 });
 
+test("an unavailable search never counts as an empty listing, including after background reconciliation", async () => {
+  for (const deferred of [true, false]) {
+    for (const previous of [null, "failed", "uncertain"]) {
+      const result = { status: previous ? "uncertain" : "rejected", message: "AAVSO search is unavailable.", search_unavailable: true };
+      const r = route({ submission: previous && { state: previous }, result: deferred ? null : result });
+      await r.post(!previous, Boolean(previous));
+      if (deferred) {
+        r.progress({ percent: 100, message: result.message, active: false, attempt_id: "attempt-123", result });
+        await r.get();
+      }
+      assert.equal(r.job.submission.state, previous ?? "failed");
+      assert.equal(r.job.submission.message, result.message);
+      assert.equal(r.job.submission.searchUnavailable, true);
+      assert.equal(r.sent(), 1);
+    }
+  }
+});
+
 test("checking a never-uploaded attempt confirms a record or leaves it ready to submit", async () => {
   const { NO_MATCHING_RECORD } = compile("../src/lib/jobs.ts", {}, { Date });
   const r = route({ submission: { state: "failed", message: "Another AAVSO submission is in progress." }, result: null });

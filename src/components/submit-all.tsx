@@ -73,7 +73,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
     }
     return false;
   };
-  const submitOne = async (job: JobRecord, previousConfirmed: boolean): Promise<Outcome & { reconnect?: boolean; review?: boolean }> => {
+  const submitOne = async (job: JobRecord, previousConfirmed: boolean): Promise<Outcome & { reconnect?: boolean; review?: boolean; searchUnavailable?: boolean }> => {
     const latest = () => live.current.jobs.find(item => item.id === job.id);
     const before = latest()?.submission?.attemptedAt ?? "";
     let steps: string[] = [];
@@ -86,27 +86,30 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
       return { state: "failed", review: true, message: "The observation changed. Review it before submitting." };
     }
     await live.current.pipeline.submit(candidate);
-    // Wake immediately when React commits this observation's new receipt.
-    // Keep the original fallback for failed, missing or delayed status updates.
-    const confirmed = () => {
+    // Receipts and confirmed search outages both settle this queue item.
+    const settled = () => {
       const result = latest()?.submission;
-      return result?.state === "submitted" && (result.attemptedAt ?? "") !== before;
+      return result && (result.attemptedAt ?? "") !== before
+        && (result.state === "submitted" || (result.state === "failed" && result.searchUnavailable));
     };
     for (let waited = 0, quiet = 0; waited < 420_000; waited += 500) {
-      if (!confirmed()) await new Promise<void>(resolve => {
+      if (!settled()) await new Promise<void>(resolve => {
         const finish = () => {
           clearTimeout(timer);
           receiptChanged.current = null;
           resolve();
         };
         const timer = setTimeout(finish, 500);
-        receiptChanged.current = () => { if (confirmed()) finish(); };
+        receiptChanged.current = () => { if (settled()) finish(); };
       });
       const { jobs: now, pipeline: current } = live.current;
       if (current.progress?.completed?.length) steps = current.progress.completed;
       const submission = now.find(item => item.id === job.id)?.submission;
       const fresh = Boolean(submission && (submission.attemptedAt ?? "") !== before);
       if (fresh && submission!.state === "submitted") return { state: "submitted", message: submission!.message };
+      if (fresh && submission!.state === "failed" && submission!.searchUnavailable) {
+        return { state: "failed", message: submission!.message, searchUnavailable: true, steps };
+      }
       quiet = current.busy || submission?.state === "submitting" ? 0 : quiet + 1;
       if (quiet < 2) continue;
       const detail = steps.length ? { steps } : {};
@@ -147,6 +150,10 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
       previousConfirmed = outcome.state === "submitted";
       setSending(null);
       setOutcomes(current => ({ ...current, [job.id]: outcome }));
+      if (outcome.searchUnavailable) {
+        if (job !== selected.at(-1)) setNotice("AAVSO search is unavailable. The remaining observations were not sent.");
+        break;
+      }
       if (outcome.review) { setNotice("An observation changed. The remaining observations were not sent."); break; }
       if (outcome.reconnect) { setNotice("AAVSO needs you to sign in again. The remaining observations were not sent."); break; }
       // An unconfirmed upload must be checked before anything else is sent under the same account.
@@ -184,7 +191,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
                   {/site|equipment|observing setup|account settings/i.test(outcome?.message ?? "") && <a href="https://apps.aavso.org/v2/accounts/settings/sites/" target="_blank" rel="noreferrer">Review AAVSO setup</a>}
                   <a href={supportUrl(job.id, "submission")}>Contact support</a></small>}</span></label>
             {outcome && <span className="submit-all-state" role="status">{outcome.state === "submitting" ? <><LoaderCircle className="spin" aria-hidden="true" />{step?.message ?? "Submitting"}</>
-              : outcome.state === "submitted" ? <><Check aria-hidden="true" />Submitted</> : outcome.state === "waiting" ? "Waiting" : outcome.state === "uncertain" ? "Unconfirmed" : "Not submitted"}</span>}
+              : outcome.state === "submitted" ? <><Check aria-hidden="true" />Submitted</> : outcome.state === "waiting" ? (running ? "Waiting" : "Not sent") : outcome.state === "uncertain" ? "Unconfirmed" : "Not submitted"}</span>}
           </li>;
         })}</ul>
         {notice && <p className="field-note field-note--error" role="alert">{notice}</p>}

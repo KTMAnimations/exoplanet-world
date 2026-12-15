@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from app.browser import BrowserSessions
 from app.portal_queue import PortalTurn, portal_idle
+from app.receipts import search_page
 from app.verification import VerificationGate, verify_if_needed
 
 
@@ -38,6 +39,24 @@ class PortalQueueTests(IsolatedAsyncioTestCase):
                 self.assertFalse(same_code.done())
             self.assertTrue(self.slot.locked())
         await asyncio.wait_for(asyncio.gather(same_owner, same_code), 1)
+        self.assertFalse(self.slot.locked())
+
+    async def test_search_retry_yields_the_slot_and_reacquires_before_the_get(self):
+        attempts = []
+        async def navigate(*_args, **_kwargs):
+            self.assertTrue(self.slot.locked())
+            attempts.append(True)
+            return SimpleNamespace(ok=len(attempts) == 2, status=503, headers={})
+
+        async def pause(seconds):
+            self.assertEqual(seconds, 0.5)
+            self.assertFalse(self.slot.locked())
+            await asyncio.wait_for(self.visit(uuid4(), "OB2"), 1)
+
+        async with self.turn():
+            with patch("app.receipts.goto_aavso", side_effect=navigate), patch("app.receipts.asyncio", sleep=pause):
+                await search_page(None, "https://apps.aavso.org/exosite/", None)
+        self.assertEqual(len(attempts), 2)
         self.assertFalse(self.slot.locked())
 
     async def test_cancellation_during_reentry_cannot_unlock_another_observer(self):

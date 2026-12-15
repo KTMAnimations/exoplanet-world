@@ -111,6 +111,15 @@ the owner's interactive steps. `upload_response` includes the final form
 submission and navigation. `receipt_wait` counts time between searches and
 `receipt_check` covers finding and matching the original report.
 
+Each AAVSO report search page has a three-second navigation timeout and one
+five-second retry after a half-second pause. The pause releases the shared
+portal slot. Rate limiting, an explicit backoff request or a maintenance page
+stops the search immediately. Human verification and archive transfers have
+separate timeouts. Before upload, a search outage leaves the report unsent
+and stops any remaining batch. After upload, an outage leaves the receipt
+unconfirmed and blocks resubmission. A successful search that has yet to
+list a new record still follows the delayed receipt checks.
+
 ## Trust boundaries
 
 - ZIP/FITS inputs are untrusted and are unpacked only by the isolated worker with path, entry-count, and byte limits.

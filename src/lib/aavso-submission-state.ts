@@ -75,11 +75,12 @@ export async function reconcileAavsoSubmission(job: JobRow, ownerId: string, pro
   const failedCheck = previous.checking && state === "failed";
   const submission = {
     state,
-    message: failedCheck && result?.status === "uncertain" ? NO_MATCHING_RECORD
+    message: failedCheck && result?.status === "uncertain" && !result.search_unavailable ? NO_MATCHING_RECORD
       : result?.message ?? (failedCheck ? "The AAVSO check ended before it finished. Nothing was submitted."
         : "The submission connection ended before AAVSO returned a receipt. Check AAVSO before retrying."),
     attemptedAt: previous.attemptedAt,
     attemptId: previous.attemptId,
+    ...(result?.search_unavailable ? { searchUnavailable: true } : {}),
     ...(succeeded ? { submittedAt: new Date().toISOString(), receiptUrl: receipt } : {}),
   };
   const saved = await query<JobRow>(`UPDATE jobs SET submission = $3::jsonb, updated_at = now() WHERE id = $1 AND user_id = $2 AND submission = $4::jsonb RETURNING *`, [job.id, ownerId, JSON.stringify(submission), JSON.stringify(previous)]);

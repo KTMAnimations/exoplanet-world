@@ -13,17 +13,28 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
 
-from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 
 from .automation import MAX_REPORT_BYTES, MAX_TOTAL_BYTES, goto_aavso, report_progress, SubmissionError
 from .models import SubmissionStatus
+from .portal_queue import portal_idle
 from .timing import stage
 
 SEARCH_URL = "https://apps.aavso.org/exosite/"
 MAX_PAGES = 5
 MAX_RECORDS = 40
-SEARCH_RETRY_WAITS = (2, 5, 10, 20, 30)
+# Only the two GET navigations have these deadlines. The owner's interactive
+# verification has its own deadline, and a report ZIP can be tens of MiB.
+SEARCH_TIMEOUT_MS = (3_000, 5_000)
+SEARCH_RETRY_SECONDS = 0.5
 log = logging.getLogger(__name__)
+
+
+class SearchUnavailable(SubmissionError):
+    """AAVSO could not serve the search. This says nothing about existing records."""
+    def __init__(self):
+        super().__init__(SubmissionStatus.UNCERTAIN,
+                         "AAVSO search is unavailable. Check the receipt again later.")
 
 
 def fingerprint(data: bytes) -> str:
@@ -102,29 +113,40 @@ async def downloaded_match(page, record, expected, progress):
                 await response.dispose()
         if attempt < 2:
             report_progress(progress, 92, "AAVSO is responding slowly; retrying the report check")
-            async with stage("retry_wait"):
+            async with portal_idle(), stage("retry_wait"):
                 await asyncio.sleep(attempt + 1)
     raise incomplete_search()
 
 
 async def search_page(page, url, progress):
-    # A search is a GET and sends nothing, so it can wait out a short AAVSO outage.
-    for attempt in range(len(SEARCH_RETRY_WAITS) + 1):
+    # Retry the same read only. An incomplete search must never permit an upload.
+    for attempt, timeout in enumerate(SEARCH_TIMEOUT_MS, 1):
         try:
-            response = await goto_aavso(page, url, wait_until="domcontentloaded", timeout=30_000)
+            response = await goto_aavso(page, url, wait_until="domcontentloaded", timeout=timeout)
             if response and response.ok:
                 return
             status = response.status if response else None
-            log.warning("AAVSO report search answered %s (try %d)", status, attempt + 1)
+            log.warning("AAVSO report search answered %s (try %d)", status, attempt)
             if response and status not in {408, 429} and status < 500:
                 raise incomplete_search()
+            # Do not issue a quick retry when the service asks us to back off.
+            if response and (status == 429 or response.headers.get("retry-after")):
+                raise SearchUnavailable()
         except PlaywrightError as exc:
-            log.warning("AAVSO report search did not load (try %d): %s", attempt + 1, str(exc).splitlines()[0][:200])
-        if attempt < len(SEARCH_RETRY_WAITS):
-            report_progress(progress, 92, f"AAVSO is responding slowly; retrying the search ({attempt + 2} of {len(SEARCH_RETRY_WAITS) + 1})")
-            async with stage("retry_wait"):
-                await asyncio.sleep(SEARCH_RETRY_WAITS[attempt])
-    raise incomplete_search()
+            log.warning("AAVSO report search did not load (try %d): %s", attempt, type(exc).__name__)
+            if isinstance(exc, PlaywrightTimeout):
+                # Chromium can leave the timed-out GET in flight and abort a
+                # second navigation to the same URL. Cancel it locally without
+                # closing the authenticated context or losing its cookies.
+                try:
+                    await page.goto("about:blank", wait_until="commit", timeout=500)
+                except PlaywrightError as reset_error:
+                    raise SearchUnavailable() from reset_error
+        if attempt < len(SEARCH_TIMEOUT_MS):
+            report_progress(progress, 92, f"Retrying AAVSO search ({attempt + 1} of {len(SEARCH_TIMEOUT_MS)})")
+            async with portal_idle(), stage("retry_wait"):
+                await asyncio.sleep(SEARCH_RETRY_SECONDS)
+    raise SearchUnavailable()
 
 
 async def find_matching_record(page, report: Path, observer_code: str, progress=None,
@@ -157,7 +179,7 @@ async def find_matching_record(page, report: Path, observer_code: str, progress=
         # A maintenance/error page with no results is not an empty search.
         if (not await page.locator('input[name="obscode"]').count()
                 or not await page.locator('input[name="start_date"]').count()):
-            raise incomplete_search()
+            raise SearchUnavailable()
         links = await page.locator('a[href]').evaluate_all("elements => elements.map(element => ({href: element.href, text: element.textContent.trim(), rel: element.rel}))")
         page_records = []
         overflow = False

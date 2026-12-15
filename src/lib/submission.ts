@@ -13,6 +13,7 @@ export type SubmissionServiceResult = {
   status: SubmissionServiceStatus;
   message: string;
   receipt_url?: string | null;
+  search_unavailable?: boolean;
 };
 
 export type SubmissionServiceProgress = {
@@ -55,7 +56,7 @@ function submissionHeaders() {
   };
 }
 
-export async function submitAavso(input: SubmissionServiceInput) {
+export async function submitAavso(input: SubmissionServiceInput): Promise<SubmissionServiceResult | null> {
   const response = await fetch(`${submissionUrl()}/submissions`, {
     method: "POST",
     headers: submissionHeaders(),

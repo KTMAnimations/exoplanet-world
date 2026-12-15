@@ -59,6 +59,7 @@ class SubmissionResponse(BaseModel):
     status: SubmissionStatus
     message: str
     receipt_url: str | None = None
+    search_unavailable: bool = False
 
 
 class SubmissionProgress(BaseModel):
