@@ -187,6 +187,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
       async put(key, frame) { this.frames.set(key, frame); }
       async clear() { this.frames.clear(); }
     } },
+    '@/lib/activity-client': { track: () => {} },
     '@/lib/execution-context': { ExecutionContext: { value:execution }, ObservationLoadingContext: { value: "" }, useObservationFetch: () => globals.fetch, useObservationActivity() {} },
     '@/components/activity-elapsed': child('ActivityElapsed'), '@/components/keep-running': child('KeepRunningAction'),
   };

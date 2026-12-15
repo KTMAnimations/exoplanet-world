@@ -1,5 +1,7 @@
 "use client";
 
+import { track } from "@/lib/activity-client";
+
 import { ExecutionContext, ObservationLoadingContext, useObservationActivity, useObservationFetch } from "@/lib/execution-context";
 import { ActivityElapsed } from "@/components/activity-elapsed";
 
@@ -861,35 +863,36 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const planetCheckPending = !manualParameters && planetChoice?.source !== "manual" && planetChoice?.source !== "confirmed"
     && (currentPlanetLookup?.state === "loading" || currentPlanetLookup?.state === "timing");
   const start = async () => {
-    if (planetCheckPending) { setError("Checking the observed planet…"); return; }
+    const blocked = (message: string) => { track("review_blocked"); setError(message); };
+    if (planetCheckPending) { blocked("Checking the observed planet…"); return; }
     if (isCandidate(settings.planet_name)) {
-      if (!settings.planetary_parameters) { setError(candidateParametersRequired); return; }
+      if (!settings.planetary_parameters) { blocked(candidateParametersRequired); return; }
       try { validatePlanetParameters(settings.planetary_parameters, settings.planet_name); }
-      catch (reason) { setError(apiErrorMessage(reason, candidateParametersRequired)); return; }
+      catch (reason) { blocked(apiErrorMessage(reason, candidateParametersRequired)); return; }
       if (!manualParameters && (!currentPlanetLookup || currentPlanetLookup.state === "loading")) {
-        setError("Wait for the candidate identity check to finish before starting EXOTIC."); return;
+        blocked("Wait for the candidate identity check to finish before starting EXOTIC."); return;
       }
     }
-    if (frameReviewError) { setError(frameReviewError); return; }
-    if (exclusionSaving || exclusionError) { setError("Wait for frame exclusions to save, or retry saving them."); return; }
-    if (step !== "stars" || !framesReviewed) { setError("Review the frames before starting EXOTIC."); return; }
-    if (!target || !reference || !comparisons.length) { setError("Select the target and at least one comparison star."); return; }
-    if (checkingTarget) { setError("Wait for the target check to finish."); return; }
-    if (targetWarningUnaccepted) { setError("Review the target warning before starting EXOTIC."); return; }
-    if (comparisons.some((point) => same(point, target))) { setError("The target cannot also be a comparison star."); return; }
-    if (retained.some((item) => item.error)) { setError("Exclude frames with image or timing errors before starting EXOTIC."); return; }
+    if (frameReviewError) { blocked(frameReviewError); return; }
+    if (exclusionSaving || exclusionError) { blocked("Wait for frame exclusions to save, or retry saving them."); return; }
+    if (step !== "stars" || !framesReviewed) { blocked("Review the frames before starting EXOTIC."); return; }
+    if (!target || !reference || !comparisons.length) { blocked("Select the target and at least one comparison star."); return; }
+    if (checkingTarget) { blocked("Wait for the target check to finish."); return; }
+    if (targetWarningUnaccepted) { blocked("Review the target warning before starting EXOTIC."); return; }
+    if (comparisons.some((point) => same(point, target))) { blocked("The target cannot also be a comparison star."); return; }
+    if (retained.some((item) => item.error)) { blocked("Exclude frames with image or timing errors before starting EXOTIC."); return; }
     if (!catalogHost(settings.planet_name) || !/^[1-9]\d*x[1-9]\d*$/.test(settings.pixel_binning)) {
-      setError("Confirm the full planet designation and image binning."); return;
+      blocked("Confirm the full planet designation and image binning."); return;
     }
     if ([settings.latitude, settings.longitude, settings.elevation].some((value) => value === null)) {
-      setError("Confirm the observatory latitude, longitude, and elevation."); return;
+      blocked("Confirm the observatory latitude, longitude, and elevation."); return;
     }
     if (!settings.filter_name || (!review.filters.includes(settings.filter_name) && (!settings.filter_min_nm || !settings.filter_max_nm))) {
-      setError("Choose an EXOTIC filter, or enter both measured wavelength bounds for your custom filter."); return;
+      blocked("Choose an EXOTIC filter, or enter both measured wavelength bounds for your custom filter."); return;
     }
     if (settings.filter_min_nm !== null && settings.filter_max_nm !== null
       && !(200 <= settings.filter_min_nm && settings.filter_min_nm < settings.filter_max_nm && settings.filter_max_nm <= 4000)) {
-      setError("Use ordered filter wavelength bounds between 200 and 4000 nm."); return;
+      blocked("Use ordered filter wavelength bounds between 200 and 4000 nm."); return;
     }
     setError("");
     try {

@@ -1,5 +1,8 @@
 "use client";
 
+import { followJob, stopFollowing, track } from "@/lib/activity-client";
+
+import { JobActivity } from "@/components/site-activity";
 import { ReductionRun } from "@/components/reduction-run";
 import { QuickLookCurve } from "@/components/quick-look-curve";
 import { KeepRunningNote } from "@/components/keep-running";
@@ -646,6 +649,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   };
 
   const openImportedObservation = (job: JobRecord) => {
+    followJob(job.id, "input");
     // Server import ownership is temporary; preserve the intended reduction host
     // through navigation/reload, then browserView opens Local once import is ready.
     // A previous observation's Server choice must not become this import's default.
@@ -658,7 +662,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   };
 
   const uploadObservation = async (file: File) => {
+    track("upload");
     if (!/\.(zip|txt)$/i.test(file.name)) {
+      track("invalid_file");
       setToast("Choose a NASA ZIP or an EXOTIC AAVSO report (.txt).");
       return;
     }
@@ -666,6 +672,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     try {
       if (execution === "browser") archive = await checkBrowserArchive(file);
     } catch (error) {
+      track("invalid_file");
       setToast(apiErrorMessage(error, "Could not inspect the ZIP metadata. Try again or choose Server."));
       return;
     }
@@ -679,11 +686,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       if (!user) { openSignIn(); return; }
       setUploadProgress(0);
       void stageBrowserUpload(user, file, undefined, setUploadProgress).then(record => {
+        followJob(record.id, "input");
         if (isNewObservationPath(window.location.pathname)) {
           router.replace(observationPath(record.id));
-          void browser.open(record.id).catch(error => setToast(apiErrorMessage(error, "Could not open this browser observation")));
+          void browser.open(record.id).catch(error => { track("inspection_error"); setToast(apiErrorMessage(error, "Could not open this browser observation")); });
         } else setToast("Observation saved in this browser. Open the browser workspace to continue.");
-      }).catch(error => setToast(apiErrorMessage(error, "Could not save this observation in the browser"))).finally(() => setUploadProgress(null));
+      }).catch(error => { track("upload_error"); setToast(apiErrorMessage(error, "Could not save this observation in the browser")); }).finally(() => setUploadProgress(null));
       return;
     }
     setUploadProgress(0);
@@ -699,9 +707,11 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       let payload: { job?: JobRecord; error?: string } = {};
       try { payload = JSON.parse(request.responseText) as typeof payload; } catch { /* handled below */ }
       if (request.status < 200 || request.status >= 300 || !payload.job) {
+        track("upload_error");
         setToast(payload.error ?? "Upload failed.");
         return;
       }
+      followJob(payload.job.id, "input");
       setJobs((current) => [payload.job!, ...current.filter((job) => job.id !== payload.job!.id)]);
       setExecutionChoices(current => ({ ...current, [payload.job!.id]: "server" }));
       if (user) saveExecutionChoice(user.id, payload.job.id, "server");
@@ -710,6 +720,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       if (isNewObservationPath(window.location.pathname)) router.replace(`${observationPath(payload.job.id)}?execution=server`);
     };
     request.onerror = () => {
+      track("upload_error");
       setUploadProgress(null);
       setToast("Upload connection interrupted. Try again.");
     };
@@ -952,10 +963,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       return;
     }
     if (submissionConnectionCheck.current || submissionBusy || recheckStarting.current) return;
+    if (!connectedObserverCode) track("submit");
     if (retryOf) reloadRechecks.current.delete(job.id);
     const report = job.artifacts.find((artifact) => artifact.kind === "report");
     const images = job.artifacts.filter((artifact) => artifact.kind === "plot" || artifact.kind === "image").slice(0, 3);
     if (!report || !images.length) {
+      track("prepare_error");
       setToast("EXOTIC did not produce a complete AAVSO package.");
       return;
     }
@@ -995,6 +1008,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       setSubmissionPreparation("idle");
       setSubmissionProgress(null);
       if (status === "sign-in") {
+        track("connect_required");
         pendingConnectedSubmission.current = { job, retryOf };
         setSubmissionOpen(null);
         setConnectOpen(true);
@@ -1004,6 +1018,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       await submitJob(false, job, retryOf);
     } catch (error) {
       if (controller.signal.aborted) return;
+      track("prepare_error");
       const message = apiErrorMessage(error, context);
       setSubmissionPreparation("failed");
       setSubmissionProgress(null);
@@ -1075,6 +1090,10 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const submitJob = async (checking = false, job: JobRecord | null = activeJob, retryOf?: string) => {
     if (!job || submissionBusy) return;
     const jobId = job.id;
+    if (!checking) {
+      track("send");
+      followJob(job.id, "submission", job.submission?.attemptId ?? job.submission?.attemptedAt);
+    }
     const run = ++submissionRun.current;
     const saveJob = (job: JobRecord) => {
       if (run !== submissionRun.current) return;
@@ -1129,6 +1148,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       }
       if (payload.job) saveJob(payload.job);
       if (payload.reviewRequired) {
+        if (!checking) track("prepare_error");
         setSubmissionOpen(null);
         setToast(payload.error ?? "Review the updated light curve before submitting.");
         return;
@@ -1141,6 +1161,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         return;
       }
       if (!response.ok || !payload?.job) {
+        if (!checking) track(payload?.reconnect ? "connect_required" : "submission_error");
         if (payload?.reconnect) {
           setSubmissionOpen(null);
           setConnectOpen(true);
@@ -1158,7 +1179,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       if (run !== submissionRun.current) return;
       const updated = await refreshSubmission();
       if (run !== submissionRun.current) return;
-      if (!showSavedOutcome(updated)) { setSubmissionOpen(null); setSubmissionError("Submission status unavailable. Check AAVSO before retrying."); setToast("Submission status unavailable. Check AAVSO before retrying."); }
+      if (!showSavedOutcome(updated)) { if (!checking) track("unconfirmed"); setSubmissionOpen(null); setSubmissionError("Submission status unavailable. Check AAVSO before retrying."); setToast("Submission status unavailable. Check AAVSO before retrying."); }
       else if (updated?.submission?.state === "submitted") void loadGallery();
     } finally {
       if (!background && run === submissionRun.current) setSubmissionBusy(false);
@@ -1187,13 +1208,14 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             ? <><div><strong>Observation unavailable</strong><p>{observationError.message}</p><Link className="text-button" href="/observations">Back to observations<NavigationProgress /></Link></div><button className="secondary-button" onClick={() => setObservationAttempt(attempt => attempt + 1)}>Try again</button></>
             : <strong><LoaderCircle className="spin" /> Loading observation</strong>}
         </section></div>
-      : <Workbench awaitingExecutionChoice={awaitingLocalChoice} inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} waitingForLock={browser.waitingForLock} onTakeControl={() => routeJobId ? browser.takeControl(routeJobId) : Promise.resolve()} awaitingChoice={awaitingLocalChoice} preparation={routeJobId ? browser.preparation[routeJobId] : undefined} onOpenLocal={() => void chooseExecution("browser")} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onRetrySubmission={() => void retrySubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={openImportedObservation} user={user} job={workbenchJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onReopen={job => void reopenObservation(job)} canReopen={job => jobs.some(item => item.id === job.id)} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onRetrySubmission={retrySubmission} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
+      : <Workbench awaitingExecutionChoice={awaitingLocalChoice} inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} waitingForLock={browser.waitingForLock} onTakeControl={() => routeJobId ? browser.takeControl(routeJobId) : Promise.resolve()} awaitingChoice={awaitingLocalChoice} preparation={routeJobId ? browser.preparation[routeJobId] : undefined} onOpenLocal={() => void chooseExecution("browser")} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage local job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onRetrySubmission={() => void retrySubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={openImportedObservation} user={user} job={workbenchJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onReopen={job => void reopenObservation(job)} canReopen={job => jobs.some(item => item.id === job.id)} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={() => { track("nasa"); prepareDataUpload(); }} onBrowse={() => { track("browse"); setCheckoutOpened(false); }} onHaveData={() => { track("zip_choice"); prepareDataUpload(); }} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onRetrySubmission={retrySubmission} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
     gallery: <Gallery open={loadGallery} contributions={contributions} ownCode={user?.observerCode} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
     settings: <Settings user={user} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onNameSaved={savedName} />,
   };
 
   return (
     <div className="app-shell">
+      <JobActivity jobs={visibleJobs} signedIn={Boolean(user)} choosing={Boolean(user && isNewObservationPath(pathname))} />
       <header className="site-header">
         <div className="workspace-brand">
           <Link className="brand-button" href="/" aria-label="Exoplanet World home"><Wordmark /><NavigationProgress /></Link>
@@ -1382,14 +1404,20 @@ function UploadStep({ execution, progress, onUpload, onCheckout, onBrowse }: { e
   return <section className="single-task single-task--upload"><h2>{progress === null ? "Open a ZIP or refit a report" : execution === "browser" ? "Saving observation" : "Uploading observation"}</h2>{progress === null ? <>{execution === "server" && <p>Server files expire after 24 hours of inactivity. Keep your original.</p>}<label className={dragging ? "task-drop task-drop--active" : "task-drop"} onDragEnter={holdDrop} onDragOver={holdDrop} onDragLeave={leaveDrop} onDrop={drop}><input type="file" accept=".zip,.txt,application/zip,text/plain" onChange={handle} /><span><CloudUpload /></span><strong>{dragging ? "Release to upload" : "Drop ZIP or report here"}</strong><small>or click to choose it</small></label><button className="text-button task-skip" onClick={onBrowse}>Back to request data</button><a className="text-button" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}>Reopen NASA checkout <ArrowUpRight /></a></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open.</small>{execution === "browser" && <KeepRunningNote activity={{ title: "Saving observation", message: "Reading file", percent: progress }} />}</div>}</section>;
 }
 
-function ObservationStage({ job, observerCode, disabled, onConnect, onStart, onRetry, onEdit, onReset, onSubmit, onRetrySubmission, onCheckSubmission, checkingSubmission, submissionJobId }: {
-  job: JobRecord; observerCode: string | null; disabled: boolean; onConnect: () => void;
+function ObservationStage({ local, job, observerCode, disabled, onConnect, onStart, onRetry, onEdit, onReset, onSubmit, onRetrySubmission, onCheckSubmission, checkingSubmission, submissionJobId }: {
+  local?: boolean; job: JobRecord; observerCode: string | null; disabled: boolean; onConnect: () => void;
   onStart: (selection: ReductionSelection | RefitSelection) => Promise<void>; onRetry: () => void; onEdit: () => void; onReset: () => void;
   onSubmit: () => void; onRetrySubmission: () => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null;
 }) {
+  const start = async (selection: ReductionSelection | RefitSelection) => {
+    track(local ? "run_local" : "run_server");
+    followJob(job.id, "run");
+    try { await onStart(selection); }
+    catch (error) { stopFollowing(job.id); track("start_error"); throw error; }
+  };
   if (job.state === "ready") return job.sourceName.toLowerCase().endsWith(".txt")
-    ? <ReportRefit key={job.id} job={job} observerCode={observerCode} disabled={disabled} onStart={onStart} />
-    : <ObservationSelection key={job.id} job={job} connected={Boolean(observerCode)} disabled={disabled} onConnect={onConnect} onStart={onStart} />;
+    ? <ReportRefit key={job.id} job={job} observerCode={observerCode} disabled={disabled} onStart={start} />
+    : <ObservationSelection key={job.id} job={job} connected={Boolean(observerCode)} disabled={disabled} onConnect={onConnect} onStart={start} />;
   if (job.state === "failed") return <FailureStep job={job} disabled={disabled} onRetry={onRetry} onReset={onReset} />;
   if (job.state === "cancelled") return <section className="single-task"><span className="single-task__icon"><Square /></span><h2>Reduction stopped</h2><p>{job.sourceName}</p><button className="primary-button single-task__action" disabled={disabled} onClick={onEdit}>Edit observation</button></section>;
   if (job.state === "succeeded") return <ResultStep job={job} connected={Boolean(observerCode)} onConnect={onConnect} onSubmit={onSubmit} onRetrySubmission={onRetrySubmission} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} submissionJobId={submissionJobId} onReset={onReset} />;

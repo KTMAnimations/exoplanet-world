@@ -565,6 +565,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     './listing-preloads-context': { ListingPreloadsContext: { Provider: 'ListingPreloads' } },
     '@/lib/listing-preloads': compile('../src/lib/listing-preloads.ts', {}, { fetch: fetcher }),
     'next/navigation': { useRouter: () => router, usePathname: () => pathname, useParams: () => ({ id: pathname.startsWith('/observations/') && pathname !== '/observations/new' ? pathname.split('/')[2] : undefined }) },
+    '@/lib/activity-client': { track: () => {}, followJob: () => {}, stopFollowing: () => {} },
     '@/lib/api-response': api,
     '@/lib/aavso-poll': compile('../src/lib/aavso-poll.ts', { '@/lib/api-response': api }, {
       performance: windowMocks.performance ?? performance, fetch: fetcher, AbortSignal, TypeError,

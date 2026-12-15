@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { SiteActivity } from "@/components/site-activity";
 import { Manrope } from "next/font/google";
 import { NumberInputScrollGuard } from "@/components/number-input-scroll-guard";
 import { PROJECT_DESCRIPTION, SITE_URL, structuredJson } from "@/lib/public-seo";
@@ -38,7 +39,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           { "@type": "WebSite", "@id": `${SITE_URL}/#website`, name: "Exoplanet World", url: SITE_URL,
             description: "Exoplanet research for students using public telescope observations.", publisher: { "@id": `${SITE_URL}/#organization` } },
         ],
-      }) }} /><NumberInputScrollGuard />{children}</body>
+      }) }} /><NumberInputScrollGuard /><SiteActivity />{children}</body>
     </html>
   );
 }

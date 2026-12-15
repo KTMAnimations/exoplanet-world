@@ -1,5 +1,7 @@
 "use client";
 
+import { track } from "@/lib/activity-client";
+
 import { ArchiveSearchField } from "./archive-search-field";
 import { ArchiveFrameFilter, defaultFrameRange, frameBounds } from "./archive-frame-filter";
 import type { ListingPreloads } from "@/lib/listing-preloads";
@@ -104,6 +106,7 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
   async function importRun(run: LiverpoolRun, confirmImport = false) {
     if (busy) return;
     const abort = new AbortController(); controller.current = abort;
+    if (!confirmImport) track("archive");
     setBusy(run.id); setError(""); setRowError(null);
     try {
       const response = await fetch("/api/liverpool", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -114,6 +117,7 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
         throw new Error(result.error || "Could not start this import.");
       }
       if (response.status === 422) {
+        track("archive_error");
         // The archive refused this sequence: say why on its own row, where Import is.
         const result = await response.json().catch(() => null);
         const message = typeof result?.error === "string" ? result.error : "This sequence cannot be imported.";
@@ -123,6 +127,7 @@ export function LiverpoolBrowser({ onImported, preloads, active = true }: { onIm
       const result = await readApiResponse<{ job: JobRecord }>(response, "Could not import Liverpool data.");
       setConfirmation(null); onImported(result.job);
     } catch (error) {
+      if (!abort.signal.aborted) track("archive_error");
       // Say it beside the Import button that was pressed, not at the top of a long list.
       if (!abort.signal.aborted) setRowError({ id: run.id, message: apiErrorMessage(error, "Could not start the import. Check your workspace before retrying.") });
     }

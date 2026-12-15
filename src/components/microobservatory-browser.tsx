@@ -1,5 +1,7 @@
 "use client";
 
+import { track } from "@/lib/activity-client";
+
 import { lcoBandLabel, lcoSessions } from "@/lib/lco-sessions";
 import { ArchiveSearchField } from "./archive-search-field";
 import { ArchiveFrameFilter, defaultFrameRange, frameBounds } from "./archive-frame-filter";
@@ -177,6 +179,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
   const importRun = async (run: ArchiveRun, confirmImport = false) => {
     if (busy.current) return;
     busy.current = true;
+    if (!confirmImport) track("archive");
     setImporting(run.id);
     setError(""); setRowError(null);
     try {
@@ -188,7 +191,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
       }
       const payload = await readApiResponse<{ job: JobRecord }>(response, "Could not import this observation");
       onImported(payload.job);
-    } catch (error) { setRowError({ id: run.id, message: apiErrorMessage(error, "Could not import this observation") }); } // Shown beside the pressed Import button.
+    } catch (error) { track("archive_error"); setRowError({ id: run.id, message: apiErrorMessage(error, "Could not import this observation") }); } // Shown beside the pressed Import button.
     finally { busy.current = false; setImporting(null); }
   };
   const renderRun = (run: ArchiveRun, grouped: boolean) => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>

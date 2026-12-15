@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Site activity · Exoplanet World</title>
+<style>
+:root{--paper:#f7f8f5;--ink:#192724;--muted:#536560;--line:#d7e0da;--accent:#007553;--pale:#e0f2e9;--amber:#985018;--rail:#e7ece8;--mono:"SFMono-Regular",Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 "Avenir Next","Helvetica Neue",Arial,sans-serif;font-variant-numeric:tabular-nums}main{max-width:1232px;padding:0 48px 60px;margin:auto}
+header,.title,.switches,nav,.statrow,.legend{display:flex;align-items:center;justify-content:space-between;gap:16px}
+header{padding:24px 0;border-bottom:1px solid var(--line)}header img{width:180px}header span,footer,p,.note{color:var(--muted);font-size:13px;margin:0}h1,h2{margin:0;line-height:1.16;letter-spacing:-.04em}h1{font-size:40px;font-weight:650}h2{font-size:23px;font-weight:650}
+.title{margin:34px 0 23px}.title p{margin-top:8px}.switches{gap:2px;background:white;border:1px solid var(--line);padding:4px;border-radius:8px}button{font:inherit;font-size:14px;font-weight:600;border:0;background:none;padding:8px 15px;border-radius:5px;color:var(--muted);cursor:pointer;white-space:nowrap}button:hover,summary:hover{background:var(--pale);color:var(--accent)}button:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:3px}.switches button[aria-pressed=true]{color:white;background:var(--ink)}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border:1px solid var(--line);border-top:3px solid var(--accent);border-radius:6px;padding:22px 0}.metric{padding:0 24px}.metric+.metric{border-left:1px solid var(--line)}.metric b{display:block;line-height:1.22;font-weight:600;letter-spacing:-.05em;font-size:43px;margin:5px 0}.metric span{font-size:14px;font-weight:600}.metric:last-child b{color:var(--accent)}
+nav{justify-content:start;border-bottom:1px solid var(--line);gap:24px;margin-top:26px}nav button{padding:10px 0;border-radius:0;border-bottom:3px solid transparent}nav button[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin:32px 0}.wide{grid-template-columns:1.4fr 1fr}section{min-width:0}h2+p{margin-top:8px;min-height:38px}.plot{margin:12px 0 22px}.statrow{margin:16px 0 4px}.statrow b{font:600 15px var(--mono)}.statrow span{font-size:14px}.track{height:9px;background:var(--rail);border-radius:2px;overflow:hidden}.track i{display:block;height:100%;background:var(--accent)}.insight{padding:14px 16px;background:var(--pale);color:#115b43;font-size:14px;border-radius:4px;margin:16px 0}.alert{color:var(--amber);background:#f9eddb}table{width:100%;border-collapse:collapse;margin-top:17px;font-size:14px}th,td{border-bottom:1px solid var(--line);text-align:right;padding:9px 5px}th{font-size:12px;color:var(--muted);line-height:1.3;font-weight:600}td:first-child,th:first-child{text-align:left;padding-left:0}td:last-child,th:last-child{padding-right:0}td:not(:first-child){font:13px var(--mono)}.empty{padding:25px 0;border-top:1px dashed var(--line);margin:20px 0}section>p:last-child{margin-top:13px}details{margin-top:20px}summary{font-size:14px;font-weight:600;padding:7px 0;cursor:pointer}
+.daily{display:flex;align-items:end;gap:4px;height:120px;border-bottom:1px solid var(--line);margin-top:12px;background:repeating-linear-gradient(to top,transparent 0 39px,var(--rail) 39px 40px)}.daily div{position:relative;flex:1;min-height:1px;max-width:90px;background:var(--accent)}.daily div:hover{background:#13a57d}.daily span{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);font:12px var(--mono)}.legend{font:12px var(--mono);color:var(--muted);margin-top:7px}footer{padding-top:16px;border-top:1px solid var(--line);margin-top:32px}footer p+p{margin-top:6px}code{font:12px var(--mono)}
+@media(max-width:850px){main{padding:0 22px 44px}.grid,.wide{grid-template-columns:1fr;gap:27px}.metrics{grid-template-columns:1fr 1fr;row-gap:20px}.metric{padding:0 16px}.metric:nth-child(3){border:0}.title{flex-wrap:wrap}.metric b{font-size:34px}h1{font-size:34px}h2+p{min-height:0}nav{gap:17px}header img{width:142px}header span{font-size:11px;text-align:right}.daily span{display:none}}@media(max-width:480px){main{padding:0 15px 28px}nav,nav button{font-size:13px}.metric{padding:0 12px}.metric span,td,th{font-size:12px}.metric p{font-size:12px}.title{margin-top:23px}.switches{width:100%}.switches button{flex:1}td:not(:first-child){font-size:12px}nav{gap:13px}}@media print{body{background:white}nav{display:none}section{break-inside:avoid}}
+</style>
+</head>
+<body>
+<main>
+<header><img alt="Exoplanet World" src="data:image/svg+xml;base64,__LOGO__"><span id="stamp"></span></header>
+<div class="title"><div><h1>Site activity</h1><p id="dates"></p></div>
+<div class="switches" role="group" aria-label="Date range"><button data-days="1">Today</button><button data-days="7">7 days</button><button data-days="30">30 days</button></div></div>
+<div class="metrics" id="stats" aria-live="polite"></div>
+<nav aria-label="Report sections"><button data-tab="overview">Overview</button><button data-tab="steps">Visitor steps</button><button data-tab="submissions">Submissions</button></nav>
+<div id="detail"></div>
+<footer><p>Private snapshot. Run <code>scripts/refresh-activity.command</code> to refresh. All dates use UTC and include today.</p>
+<p>Visitor estimates count browsers with usage statistics enabled. Shared browsers, new devices, cleared storage, and blocked requests affect counts. Browser activity is separate from account and IP records.</p></footer>
+</main>
+<script id="report" type="application/json">__DATA__</script>
+<script>
+const report=JSON.parse(document.getElementById("report").textContent);
+const $=id=>document.getElementById(id);
+const number=n=>n.toLocaleString("en-US");
+const pct=(n,d)=>d?(100*n/d).toFixed(1).replace(/\.0$/,"")+"%":"—";
+const date=t=>new Date(t).toLocaleDateString("en-US",{month:"short",day:"numeric",timeZone:"UTC"});
+const metric=(label,n,hint)=>'<div class="metric"><span>'+label+'</span><b>'+number(n)+'</b><p>'+hint+'</p></div>';
+const table=(heads,rows)=>'<table><thead><tr>'+heads.map(h=>'<th scope="col">'+h+'</th>').join("")+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(cell=>'<td>'+cell+'</td>').join("")+'</tr>').join("")+'</tbody></table>';
+const plot=(items,base)=>'<div class="plot">'+items.map(([label,n])=>'<div class="statrow"><span>'+label+'</span><b>'+number(n)+'</b></div><div class="track"><i style="width:'+100*n/(base||1)+'%"></i></div>').join("")+'</div>';
+const box=(heading,note,html)=>'<section><h2>'+heading+'</h2><p>'+note+'</p>'+html+'</section>';
+const empty=msg=>'<p class="empty">'+msg+'</p>';
+const insight=(msg,warn=false)=>'<div class="insight'+(warn?' alert':'')+'">'+msg+'</div>';
+const grid=(a,b,wide=false)=>'<div class="grid'+(wide?' wide':'')+'">'+a+b+'</div>';
+const labels={submitted:"Confirmed",setup_mismatch:"Setup mismatch",interaction_required:"Interaction required",invalid_credentials:"Sign-in required",rejected:"Rejected",cancelled:"Cancelled",uncertain:"Unconfirmed",started:"In progress",failed:"Failed"};
+function overview(d){
+ const newcomers=box("New accounts","Progress of accounts created in this period.",plot([["Signed up",d.signups],["Saved a reduction",d.activated],["Submitted to AAVSO",d.contributed]],d.signups)+(d.signups?insight((d.signups-d.activated)+" of "+d.signups+" new accounts have no saved reduction."):empty("No new accounts in this period.")));
+ const jobs=box("Before submission","Current status of reductions saved in this period.",table(["Stage","Reductions"],[
+ ["Waiting for review",d.ready],["Inspection failed",d.inspection],["Reduction failed",d.failed],["Stopped",d.stopped],["Finished without a submission attempt",d.unsent]
+ ])+'<p>Deleted jobs and work kept only in the browser are absent from saved records.</p>');
+ const peak=Math.max(...d.daily.map(r=>r.count));
+ const daily=box("Daily visitors","Each browser counts once per day and once in the period total.",peak?'<div class="daily">'+d.daily.map(r=>'<div title="'+date(r.date)+' · '+r.count+'" style="height:'+r.count/peak*85+'%"><span>'+(r.count||"")+'</span></div>').join("")+'</div><div class="legend"><span>'+date(d.daily[0].date)+'</span><span>'+date(d.daily.at(-1).date)+'</span></div><details><summary>Daily counts</summary>'+table(["Date","Browsers"],d.daily.map(r=>[date(r.date),r.count]))+'</details>':empty("No measured visits in this period."));
+ const outcomes=box("Submission outcomes","Current status of saved reductions that reached AAVSO submission.",table(["Status","Reductions"],[["Confirmed",d.submitted],["Failed",d.rejected],["Unconfirmed",d.uncertain],["Withdrawn",d.withdrawn]])+'<p>'+d.submitters+' accounts have a confirmed submission from this group.</p>');
+ return grid(newcomers,jobs)+grid(daily,outcomes);
+}
+function steps(d){
+ const rows=d.funnel.map((s,i)=>[s.label,s.reached,i?pct(s.reached,d.funnel[i-1].reached):"—",i===d.funnel.length-1?"—":s.idle]);
+ const stops=d.funnel.filter(s=>s.idle).sort((a,b)=>b.idle-a.idle)[0];
+ const funnel=box("Where visitors stop","Each browser must reach the steps in order within the period. Steps can span multiple visits and reductions.",table(["Step","Reached","From prior","Idle 24h+"],rows)+(stops?insight("Most common stopping point · "+stops.label+" ("+stops.idle+")",true):"")+'<p>Idle means no further measured activity for 24 hours. A pause can include waiting for data. Returning visitors who skip steps still appear in individual actions.</p>');
+ const errors=box("Friction by step","Browsers that saw a problem and those that later reached the relevant next step, including on a retry.",d.errors.some(e=>e.seen)?table(["Issue","Affected","Advanced"],d.errors.filter(e=>e.seen).sort((a,b)=>b.seen-a.seen).map(e=>[e.label,e.seen,e.advanced])):empty("No browser errors recorded in this period."));
+ return grid(funnel,errors,true)+box("Individual actions","Distinct browsers per action, including returning visitors.",table(["Action","Browsers"],d.actions.map(a=>[a.label,a.seen])));
+}
+function submissions(d){
+ const total=d.attempts.reduce((n,r)=>n+r.total,0);
+ const outcomes=box("Attempts and retries","All recorded submission attempts and receipt checks during the period, including older reductions.",total?table(["Outcome","Attempts","Jobs","Later confirmed"],d.attempts.map(r=>[Object.hasOwn(labels,r.result)?labels[r.result]:"Other",r.total,r.jobs,r.result==="submitted"?"—":r.recovered])):empty("No submission attempts recorded."));
+ const failed=d.attempts.filter(r=>!["submitted","cancelled","started","uncertain"].includes(r.result));
+ const timing=box("Issues before confirmation","Unconfirmed attempts are counted separately. A missing receipt alone does not establish failure.",plot(failed.map(r=>[Object.hasOwn(labels,r.result)?labels[r.result]:"Other",r.total]),Math.max(...failed.map(r=>r.total),1))+'<p>Later confirmed counts distinct jobs with a later successful attempt. A job can appear under multiple outcomes.</p>');
+ return grid(outcomes,timing,true);
+}
+let days=30, tab="overview";
+function render(){
+ const d=report.ranges[days], visits=d.funnel[0].reached;
+ $("stamp").textContent="Updated "+new Date(report.now).toISOString().slice(0,16).replace("T"," ")+" UTC";
+ $("dates").textContent=date(d.daily[0].date)+(days>1?" – "+date(d.daily.at(-1).date):"")+" · "+new Date(report.now).getUTCFullYear();
+ $("stats").innerHTML=metric("Visitors",visits,number(d.views)+" page views")+metric("New accounts",d.signups,d.accounts+" accounts in total")+metric("Saved reductions",d.saved,d.owners+" accounts")+metric("Confirmed",d.submitted,d.saved?pct(d.submitted,d.saved)+" of saved reductions":"No saved reductions");
+ document.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.days?Number(b.dataset.days)===days:b.dataset.tab===tab)));
+ let note="";
+ if(tab!=="submissions" && (!report.first||report.first>Date.parse(d.daily[0].date)))note=insight(report.first?"First measured visit in the retained records · "+new Date(report.first).toISOString().slice(0,16).replace("T"," ")+" UTC. Earlier visits are unavailable.":"Visitor counting is active. No visits have been recorded yet. Earlier visits cannot be reconstructed.");
+ if(report.incomplete)note+=insight("Some browser events were unavailable. Visitor counts may be incomplete.",true);
+ $("detail").innerHTML=note+({overview,steps,submissions})[tab](d);
+}
+document.querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{if(b.dataset.days)days=Number(b.dataset.days);else tab=b.dataset.tab;render();}));
+render();
+</script></body></html>

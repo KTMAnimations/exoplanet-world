@@ -1,5 +1,7 @@
 "use client";
 
+import { track } from "@/lib/activity-client";
+
 import { AavsoVerification } from "@/components/aavso-verification";
 import { CONNECTION_POLL_MS, startConnectionPoll } from "@/lib/aavso-poll";
 import { Check, LoaderCircle, LockKeyhole } from "lucide-react";
@@ -57,6 +59,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvanc
         if (!response.ok) throw new Error(payload.error ?? "Could not check the AAVSO connection.");
         setConnection(payload);
         if (payload.state === "failed") {
+          if (signIn) track("sign_in_error");
           setError(payload.message ?? "Could not sign in to AAVSO.");
           return;
         }
@@ -80,7 +83,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvanc
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
-  }, [connection?.state, endpoint]);
+  }, [connection?.state, endpoint, signIn]);
 
   const connect = async (event: FormEvent) => {
     event.preventDefault();
@@ -95,6 +98,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvanc
         await onConnectedRef.current();
         return;
       }
+      if (signIn) track("sign_in");
       const request = fetch(endpoint, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password, jobId, rememberLogin, createAccount: creating }),
@@ -113,6 +117,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvanc
         await onConnectedRef.current();
       }
     } catch (cause) {
+      if (signIn) track("sign_in_error");
       setError(apiErrorMessage(cause, "Could not connect to AAVSO"));
     } finally {
       setSending(false);
@@ -144,7 +149,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvanc
       <label className="aavso-login__remember"><input type="checkbox" checked={rememberLogin} disabled={busy} onChange={(event) => setRememberLogin(event.target.checked)} /> Remember my AAVSO login for submissions</label>
       {creating && <p className="field-note">Creates a free AAVSO account with this email and password.</p>}
       <button type="button" className="text-button" disabled={busy} onClick={() => { setCreating(value => !value); setError(""); }}>{creating ? "I have an AAVSO account" : "Create an AAVSO account"}</button>
-      {signIn && <p className="settings-note">For account security, we keep your IP address for 30 days after each sign-in.</p>}
+      {signIn && <p className="settings-note">For account security, we keep your IP address for 30 days after each sign-in. <a href="/privacy" target="_blank" rel="noreferrer">Privacy</a></p>}
     </>}
     {error && <p className="field-note field-note--error" role="alert">{error}</p>}
     {connection?.errorCode === "setup_mismatch" ? <a className="aavso-login__help" href="https://apps.aavso.org/v2/accounts/settings/" target="_blank" rel="noreferrer">Open AAVSO account settings</a> : null}

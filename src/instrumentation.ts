@@ -1,6 +1,10 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs" && process.env.NODE_ENV === "production"
     && process.env.NEXT_PUBLIC_APP_URL === "https://exoplanet.world") {
+    const { expireActivity } = await import("@/lib/activity-log");
+    const pruneActivity = () => expireActivity().catch(() => console.error("Activity expiry will retry."));
+    void pruneActivity();
+    setInterval(pruneActivity, 60 * 60 * 1000).unref();
     const { expireSignIns } = await import("@/lib/sign-in-audit");
     const clean = () => expireSignIns().catch(() => console.error("Sign-in history expiry will retry."));
     void clean();

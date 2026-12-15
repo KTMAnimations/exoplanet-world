@@ -112,7 +112,7 @@ test("uploads use the selected device unless ZIP metadata exceeds the browser li
   for (const [preferred, size, check, expected] of [["browser", 256 * 1024**2, "fits", "browser"], ["browser", 300 * 1024**2, "fits", "browser"], ["browser", 100, "too-large", "server"], ["browser", 100, "server-only", "server"], ["server", 100, "fits", "server"]]) {
     const calls = [], stored = [], selected = [];
     const file = { name: "observation.zip", size };
-    const context = { execution: preferred, user: { id: "owner" },
+    const context = { track: () => {}, followJob: () => {}, execution: preferred, user: { id: "owner" },
       setExecution: value => selected.push(value), setToast: () => {}, setUploadProgress: () => {},
       checkBrowserArchive: async () => check,
       stageBrowserUpload: async (_user, input) => { stored.push(input); return { id: "browser-job" }; },
@@ -1120,7 +1120,7 @@ test('import completion preserves Local or explicit Server through route navigat
     const saved = new Map(), choices = {}, routes = [];
     let jobs = [];
     const storage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) };
-    const context = { execution: execution === 'browser' ? 'server' : 'browser', user: { id: 'owner' }, requestedExecution, DEFAULT_REDUCTION_EXECUTION,
+    const context = { followJob: () => {}, execution: execution === 'browser' ? 'server' : 'browser', user: { id: 'owner' }, requestedExecution, DEFAULT_REDUCTION_EXECUTION,
       saveExecutionChoice: (owner, id, value) => saveExecutionChoice(owner, id, value, storage),
       setExecutionChoices: update => Object.assign(choices, update(choices)), setJobs: update => { jobs = update(jobs); },
       isNewObservationPath: path => path === '/observations/new/archive', observationPath: id => `/observations/${id}`,
