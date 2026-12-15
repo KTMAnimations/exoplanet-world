@@ -6,6 +6,8 @@ import weakref
 
 import numpy as np
 
+_DEFAULT_ERRORS = {"divide": "warn", "over": "warn", "under": "ignore", "invalid": "warn"}
+
 
 class FrameBackground:
     """The upstream background body, with a bounded mode cache for one frame.
@@ -26,8 +28,10 @@ class FrameBackground:
     that pinned loop does not mutate imageData during its aperture trials.
     Other callers, including mutable-image consumers, use the original body.
     """
-    def __init__(self, original, caller_code, *, discard_scatter=False, reuse_sorted_boxes=False):
+    def __init__(self, original, caller_code, *, discard_scatter=False, reuse_sorted_boxes=False, batch_grid=False):
         self.original, self.caller_code = original, caller_code
+        self.batch_grid = batch_grid
+        self.grid = None
         self.mode = original.__globals__['mode']
         self.result_type = type(self.mode(np.array([1.]), nan_policy='omit', keepdims=True))
         self.data_ref = None
@@ -78,6 +82,19 @@ class FrameBackground:
                 self.geometry.clear()
             if self.prefixes is not None:
                 self.prefixes.clear()
+            self.grid = None
+            if (self.batch_grid and self.geometry is not None and self.scatter.safe_source
+                    and np.__version__ == "1.26.4" and data.ndim == 2 and max(data.shape) <= 65536
+                    and np.geterr() == _DEFAULT_ERRORS):
+                from .exotic_background_grid import FrameGrid
+                try:
+                    self.grid = FrameGrid.from_frame(self.geometry.mesh, caller.f_locals)
+                except MemoryError:
+                    pass  # Optional cache. Keep using the existing per-annulus calculation.
+        if self.grid is not None and not kwargs and len(args) == 5 and np.geterr() == _DEFAULT_ERRORS:
+            result = self.grid.get(data, *args)
+            if result is not None:
+                return result
         self.active = True
         try:
             retained = self.retained_mode(data, *args, **kwargs)
@@ -228,7 +245,7 @@ class FrameBackground:
                 or np.__version__ != '1.26.4' or type(values) is not np.ndarray
                 or values.ndim != 1 or values.dtype != np.dtype('float64')
                 or not 0 < values.size <= 257**2
-                or np.geterr() != {'divide': 'warn', 'over': 'warn', 'under': 'ignore', 'invalid': 'warn'}):
+                or np.geterr() != _DEFAULT_ERRORS):
             return self.percentile(values, q, *args, **kwargs)
         box = self.box_statistics(frame.f_locals)
         if box is not None:

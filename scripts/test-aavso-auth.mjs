@@ -307,21 +307,20 @@ test('verified AAVSO connections advance automatically on both cached GET and im
   }
 });
 
-test('AAVSO connection displays its reported percentage and leaves unknown work unnumbered',()=>{
+test('AAVSO shows the actual sign-in stage without treating milestone weights as measured progress',()=>{
   const text=readFileSync(new URL('../src/components/aavso-connection.tsx',import.meta.url),'utf8');
   const names=[...text.matchAll(/const \[(\w+),[^\]]+\] = useState/g)].map(match=>match[1]);
   const source=ts.transpileModule(text,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
   const nodes=value=>Array.isArray(value)?value.flatMap(nodes):value&&typeof value==='object'?[value,...nodes(value.props?.children)]:[];
-  for(const [percent,expected] of [[42.2,42],[0,0],[undefined,undefined],[NaN,undefined],[101,undefined]]){
+  for(const percent of [42.2,0,undefined,NaN,101]){
     let index=0;const exports={},jsx=(type,props)=>({type,props});
     const states={checking:false,connection:{state:'connecting',connected:false,percent,message:'Connecting to AAVSO'}};
     vm.runInNewContext(source,{exports,require:name=>name==='react'?{
       useState(initial){const key=names[index++];return[key in states?states[key]:initial,()=>{}];},useRef:current=>({current}),useEffect(){},
     }:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:{}});
     const tree=exports.AavsoConnection({onConnected:async()=>{}}),bar=nodes(tree).find(node=>node.props.role==='progressbar');
-    assert.equal(bar.props['aria-valuenow'],expected);
-    assert.equal(bar.props.children.props.style?.width,expected===undefined?undefined:`${expected}%`);
-    if(expected!==undefined)assert.ok(JSON.stringify(tree).includes(` · ${expected}%`));
-    else assert.match(bar.props.className,/indeterminate/);
+    assert.equal(bar, undefined);
+    assert.match(JSON.stringify(tree), /Connecting to AAVSO/);
+    assert.doesNotMatch(JSON.stringify(tree), /%/);
   }
 });

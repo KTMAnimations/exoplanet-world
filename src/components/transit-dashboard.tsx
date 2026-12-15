@@ -1293,7 +1293,7 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
       : <section className="observation-list">{visible.map((job) => {
         const expiry = inputExpiryLabel(job, expiryNow, browserJobIds.includes(job.id));
         const warmReview = () => { if (job.state === "ready" && allowListingPreload()) void import("./observation-selection").catch(() => {}); };
-        return <Link key={job.id} onFocus={warmReview} onPointerEnter={warmReview} className="observation-row" href={observationPath(job.id)}><span className={`job-state job-state--${job.state}`}>{jobStatusLabel(job)}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /><NavigationProgress /></Link>; })}</section>}
+        return <Link key={job.id} onFocus={warmReview} onPointerEnter={warmReview} className="observation-row" href={observationPath(job.id)}><span className={`job-state job-state--${job.state}`}>{jobStatusLabel(job)}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : ""}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /><NavigationProgress /></Link>; })}</section>}
   </div>;
 }
 
@@ -1318,13 +1318,12 @@ function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedEx
   if (inputRecovery) return <div className="product-page task-page page-enter"><header className="task-head"><h1>{job?.target ?? "Observation"}</h1></header>{inputRecovery}<div className="task-controls"><button className="text-button run-delete" disabled={jobActionBusy} onClick={() => job && onDelete(job)}><Trash2 />Remove observation</button></div></div>;
   // Older observations started outside this site: show their status only.
   if (job?.execution?.kind === "local" && job.execution.runtime !== "browser" && job.state !== "succeeded") return <div className="product-page task-page page-enter">{executionControl}
-    <section className="single-task"><h2>{job.target || job.sourceName}</h2><p>{job.message} · {job.progress}%</p>
+    <section className="single-task"><h2>{job.target || job.sourceName}</h2><p>{job.message}</p>
       {job.error && <p className="star-error" role="alert">{apiErrorMessage(new Error(job.error), "This run did not finish")}</p>}</section></div>;
   return (
     <div className="product-page task-page page-enter">
       <header className="task-head"><h1>{job?.state === "succeeded" ? "Submit to AAVSO" : archiveView && !job ? "Public archive" : "New reduction"}</h1>{reductionStep > 0 && <span>{job?.state === "cancelled" ? "Cancelled" : `Step ${reductionStep} of 4`}</span>}</header>
       {executionControl}
-      {reductionStep > 0 && job?.state !== "cancelled" && <div className="task-progress" aria-label={`Step ${reductionStep} of 4`}><i style={{ width: `${(reductionStep / 4) * 100}%` }} /></div>}
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your AAVSO account</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
       {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data<NavigationProgress /></Link><PublicArchiveBrowser key={user?.id} onImported={onImported} /></> : <RequestStep key={user?.id} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
       {!browserView && step === 3 && !job && <UploadStep execution={execution} progress={uploadProgress} onUpload={onUpload} onCheckout={onCheckout} onBrowse={onBrowse} />}
@@ -1389,13 +1388,13 @@ function InspectStep({ job }: { job: JobRecord }) {
   const execution = useContext(ExecutionContext);
   return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>{job.message}</h2><p>{job.sourceName}</p>
     {execution === "browser" && <KeepRunningNote activity={{ id: `observation:${job.id}`, title: job.target || job.sourceName, message: job.message, percent: phase?.percent ?? null }} />}
-    <div className="run-progress">
-      {phase && <div className="run-progress__label"><span>{phase.label}</span><span>{phase.percent}%</span></div>}
-      <div className={`run-meter${phase ? "" : " run-meter--indeterminate"}`} role="progressbar" aria-label={phase?.label ?? "Inspection progress"}
-        aria-valuemin={0} aria-valuemax={100} aria-valuenow={phase?.percent} aria-valuetext={job.message}>
-        <i style={phase ? { width: `${phase.percent}%` } : undefined} />
+    {phase && <div className="run-progress" key={phase.label}>
+      <div className="run-progress__label"><span>{phase.label}</span><span>{phase.percent}%</span></div>
+      <div className="run-meter" role="progressbar" aria-label={phase.label}
+        aria-valuemin={0} aria-valuemax={100} aria-valuenow={phase.percent} aria-valuetext={job.message}>
+        <i style={{ width: `${phase.percent}%` }} />
       </div>
-    </div>
+    </div>}
   </section>;
 }
 

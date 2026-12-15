@@ -120,7 +120,7 @@ function Workspace() {
             void workspace.upload(file).then(record => select(record.id)).catch(reason => setError(apiErrorMessage(reason, "Could not save this observation"))).finally(() => setBusy(false));
           }} /><strong>{busy ? "Opening observation…" : "Choose observation"}</strong></label>
         </section>
-        {jobs.length > 0 && <section className="local-card"><h2>Saved browser observations</h2><div className="local-jobs">{jobs.map(record => <button className="local-job" key={record.id} onClick={() => select(record.id)}><strong>{record.target || record.sourceName}</strong><span>{record.state} · {record.progress}%{record.synced ? " · Synced" : ""}</span><small>{record.sourceName}</small></button>)}</div></section>}
+        {jobs.length > 0 && <section className="local-card"><h2>Saved browser observations</h2><div className="local-jobs">{jobs.map(record => <button className="local-job" key={record.id} onClick={() => select(record.id)}><strong>{record.target || record.sourceName}</strong><span>{record.state}{record.synced ? " · Synced" : ""}</span><small>{record.sourceName}</small></button>)}</div></section>}
       </>}
       {workspace && selected && !job && <p>This observation is not saved in this browser profile. Open the browser where you started it, or choose the original data as a new observation.</p>}
       {workspace && job && <>

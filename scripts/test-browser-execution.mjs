@@ -260,7 +260,7 @@ function browserAdapter({ storage, diagnosticsStatus = { state: "idle" }, timers
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../services/browser_runner/frame-preparation.ts', import.meta.url), 'utf8'),
     {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
     {exports:preparation,Worker,Blob,navigator:{hardwareConcurrency:8},location:{origin:'https://example.test'},...timers});
-  vm.runInNewContext(source + '\nexports.currentRecord = currentRecord; exports.encodedRecord = encodedRecord; exports.observationStore = observationStore; exports.restoredBrowserJob = restoredBrowserJob; exports.useSavedRecords = records => { stored = async (_mode, _operation, name = "observations") => name === "observations" ? records : undefined; };', { exports, require: name => ({
+  vm.runInNewContext(source + '\nexports.currentRecord = currentRecord; exports.encodedRecord = encodedRecord; exports.observationStore = observationStore; exports.restoredBrowserJob = restoredBrowserJob; exports.useSavedRecords = records => { stored = async (_mode, operation, name = "observations") => name === "observations" && records ? operation({get: id => records.find(row => row.id === id), index: () => ({getAll: () => records})}) : undefined; };', { exports, require: name => ({
     '@/lib/jobs': { serializeQuality },
     './frame-preparation': preparation,
     '@/lib/local-compute-budget': {claimBackgroundComputation: async () => () => {}, watchForegroundComputation: () => () => {}},
@@ -1541,6 +1541,24 @@ test('a burst of progress lines updates the run at once but refreshes the page o
   h.workspace.dispose();
 });
 
+test('a delayed hidden-tab timer cannot block later registration updates',async()=>{
+  const scheduled=new Map();let serial=0;
+  const h=browserAdapter({holdMount:true,timers:{
+    setTimeout:(fn,ms)=>{scheduled.set(++serial,{fn,ms});return serial;},clearTimeout:id=>scheduled.delete(id)}});
+  void h.workspace.mount(h.job,false).catch(()=>{});
+  h.workspace.active=h.job.id;
+  const updates=[];h.workspace.onChange=()=>updates.push(h.job.message);
+  const frame=n=>h.workers[0].onmessage({data:{event:"progress", message:`Registered ${n} of 10 frames`}});
+  frame(1);frame(2);
+  const pending=h.workspace.progressNotice;
+  assert.ok(scheduled.has(pending));
+  h.workspace.progressNotified-=10000;
+  frame(3);
+  assert.deepEqual(updates,['Registered 1 of 10 frames','Registered 3 of 10 frames']);
+  assert.equal(scheduled.has(pending),false);
+  h.workspace.dispose();
+});
+
 test('a stalled startup is terminated, while a ready worker has no startup deadline during fitting', async () => {
   const scheduled = new Map(); let next = 0;
   const timers = { setTimeout: (callback, delay) => { scheduled.set(++next, { callback, delay }); return next; },
@@ -2001,7 +2019,7 @@ test('a read is never finished early, and a result that cannot be read fails the
 });
 
 test('a storage timer that fires late waits again, because this tab was paused',async()=>{
-  const h=storageWaits();const realNow=Date.now;let now=1000;
+  const h=storageWaits();let now=1000;
   h.setNow(()=>now);
   const transaction={objectStore:()=>({get:()=>({result:{id:'a'}})}),abort:()=>transaction.onabort()};
   h.open.result={close(){},transaction:()=>transaction};
@@ -2170,7 +2188,7 @@ test('regular progress popups handle blocking, reuse, closing and opener navigat
 test('all concurrent tasks stay visible; removing one leaves the others and cleanup clears progress',async()=>{
   const h=progressWindowHarness();
   const upload={id:'upload',title:'Opening observation',message:'Reading file',percent:null,runtime:'helper'};
-  const reduction={id:'reduction',title:'Reduction',message:'Measuring frames',percent:180};
+  const reduction={id:'reduction',title:'Reduction',message:'Measuring frames',percent:100};
   await h.renderTasks([upload,reduction]);const page=h.windows[0].document;
   assert.equal(page.getElementById('title').textContent,'Opening observation');assert.equal(page.getElementById('title-1').textContent,'Reduction');
   assert.equal(page.getElementById('bar').style.width,'','Unknown progress never pretends to be zero');
@@ -2186,28 +2204,28 @@ test('task registration keeps dismissal through progress ticks and reopens for a
   await h.renderTasks([]);assert.equal(h.windows[1].document.getElementById('hint').textContent,'No active tasks.');
 });
 
-test('moving bars in one progress window start at the same point of a shared sweep',async()=>{
-  const h=progressWindowHarness(), real=Date.now;
-  try {
-    Date.now=()=>10_250;
-    await h.renderTasks([{id:'one',title:'One',message:'Loading',percent:null}]);
-    const page=h.windows[0].document, first=page.getElementById('bar');
-    assert.equal(first.style.animationDelay,'-1250ms');
-    // A second bar that starts 700 ms later joins the sweep where the first has reached, not at its beginning.
-    Date.now=()=>10_950;
-    await h.renderTasks([{id:'one',title:'One',message:'Loading',percent:null},{id:'two',title:'Two',message:'Inspecting',percent:null}]);
-    assert.equal(page.getElementById('bar-1').style.animationDelay,'-1950ms');
-    assert.equal(first.style.animationDelay,'-1250ms','A bar that did not restart keeps its start');
-    // A bar that turns into a measured one drops the offset; turning back picks the shared point again.
-    await h.renderTasks([{id:'one',title:'One',message:'Fitting',percent:40},{id:'two',title:'Two',message:'Inspecting',percent:null}]);
-    assert.equal(first.style.animationDelay,'');
-    Date.now=()=>13_100;
-    await h.renderTasks([{id:'one',title:'One',message:'Loading',percent:null},{id:'two',title:'Two',message:'Inspecting',percent:null}]);
-    assert.equal(first.style.animationDelay,'-1100ms');
-  } finally { Date.now=real; }
+test('progress window hides unmeasured phases and recovers without stale widths or bouncing bars',async()=>{
+  const h=progressWindowHarness();
+  const show=percent=>h.renderTasks([{id:'one',title:'One',message:'Checking frames',percent}]);
+  await show(null);
+  const page=h.windows[0].document,bar=page.getElementById('bar');
+  assert.equal(bar.parent.hidden,true);
+  assert.equal(page.getElementById('message').textContent,'Checking frames');
+  for (const percent of [0, 45.2, 99.9, 100]) {
+    await show(percent);
+    assert.equal(bar.parent.hidden,false);
+    assert.equal(bar.style.width,`${percent}%`);
+    assert.equal(bar.parent.attributes['aria-valuenow'],String(percent));
+  }
+  for(const percent of [null, -1, 101]){
+    await show(percent);
+    assert.equal(bar.parent.hidden,true);
+    assert.equal(bar.style.width,'');
+    assert.equal(bar.parent.attributes['aria-valuenow'],undefined);
+  }
 });
 
-test('adding and updating a second task preserves the first progress animation and scroll position',async()=>{
+test('adding and updating a second task preserves the first row and scroll position',async()=>{
   const h=progressWindowHarness();
   const first={id:'one',title:'First fit',message:'Fitting orbit',percent:null};
   const second={id:'two',title:'Second fit',message:'Searching',percent:25};
@@ -2219,7 +2237,7 @@ test('adding and updating a second task preserves the first progress animation a
   for(let percent=26;percent<=50;percent++)await h.renderTasks([first,{...second,percent}]);
   assert.equal(h.requests(),1);
   assert.equal(page.getElementById('tasks').children[0],row,'Do not rebuild another task on progress ticks');
-  assert.equal(page.getElementById('bar'),bar,'The indeterminate animation keeps its existing node');
+  assert.equal(page.getElementById('bar'),bar,'The hidden track keeps its existing node');
   assert.equal(page.getElementById('bar-1'),otherBar);
   assert.equal(otherBar.style.width,'50%');assert.equal(page.getElementById('tasks').scrollTop,40);
   await h.renderTasks([{...second,percent:null}]);

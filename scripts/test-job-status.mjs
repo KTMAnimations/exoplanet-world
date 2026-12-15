@@ -157,9 +157,7 @@ test("inspection bars use download, extraction, verification and header counts",
   }
   for (const message of ["Queued for inspection", "Inspecting imported FITS", "Downloading FITS 0 of 0"]) {
     const bar = meter(message);
-    assert.equal(bar.props["aria-valuenow"], undefined);
-    assert.match(bar.props.className, /indeterminate/);
-    assert.equal(bar.props["aria-valuetext"], message);
+    assert.equal(bar, undefined, "Unmeasured inspections only show their status");
   }
   for (const message of ['Preparing Local · 3 of 9 steps · Opening analysis files',
     'Loading scientific libraries · 1 of 3 packages','Downloading analysis files · 100 of 300 bytes']) {
@@ -170,7 +168,7 @@ test("inspection bars use download, extraction, verification and header counts",
   }
 });
 
-test("reduction bars show phase progress separately from the weighted overall estimate", async () => {
+test("reduction bars and log only show measured phase progress", async () => {
   const { createRequire } = await import("node:module");
   const require = createRequire(import.meta.url);
   const source = readFileSync(new URL("../src/components/reduction-run.tsx", import.meta.url), "utf8");
@@ -190,9 +188,9 @@ test("reduction bars show phase progress separately from the weighted overall es
   const render = (message, overall = 31) => exports.RunStep({ job: { id: "local", message, progress: overall, sourceName: "archive.zip" } });
   const note = tree => nodes(tree).find(node => node.type === "small").props.children;
   executionContext.value = "browser";
-  const browserTree = render("Registering frame 283 of 566");
+  const browserTree = render("Registered 283 of 566 frames");
   assert.deepEqual({ ...nodes(browserTree).find(node => node.type === KeepRunningNote).props.activity },
-    { id: "observation:local", title: "archive.zip", message: "Registering frame 283 of 566", percent: 50 }, "Local runs offer the background progress window");
+    { id: "observation:local", title: "archive.zip", message: "Registered 283 of 566 frames", percent: 50 }, "Local runs offer the background progress window");
   assert.ok(!nodes(browserTree).some(node => node.type === "small"), "Local runs never say the page can be left");
   executionContext.value = "server";
   assert.match(note(render("Starting EXOTIC")), /You can leave this page/);
@@ -209,7 +207,7 @@ test("reduction bars show phase progress separately from the weighted overall es
     }
   }
   for (const [count, percent] of [[0, 0], [1, 0.2], [13, 2.3], [283, 50], [566, 100]]) {
-    const tree = render(`Registering frame ${count} of 566`);
+    const tree = render(`Registered ${count} of 566 frames`);
     const bar = nodes(tree).find(node => node.props?.role === "progressbar");
     assert.equal(bar.props["aria-label"], "Frame registration");
     assert.equal(bar.props["aria-valuenow"], percent);
@@ -217,7 +215,7 @@ test("reduction bars show phase progress separately from the weighted overall es
     const label = nodes(tree).find(node => node.props?.className === "run-progress__label");
     assert.equal(label.props.children[1].props.children.join(""), `${percent}%`);
     const logHead = nodes(tree).find(node => node.props?.className === "run-log__head");
-    assert.equal(logHead.props.children[1].props.children.join(""), "Overall estimate · 31%");
+    assert.doesNotMatch(JSON.stringify(logHead), /estimate|31%/);
   }
   // A later posterior-fitting pass can restart while the overall estimate stays high.
   for (const [count, percent] of [[0, 0], [761, 50], [1523, 100]]) {
@@ -238,11 +236,20 @@ test("reduction bars show phase progress separately from the weighted overall es
     "Checking calibration frames", "Calibrating science frames", "Registering frame 0 of 0", "Packaging EXOTIC results"]) {
     const tree = render(message, 96);
     const bar = nodes(tree).find(node => node.props?.role === "progressbar");
-    assert.equal(bar.props["aria-valuenow"], undefined);
-    assert.equal(bar.props.children.props.style, undefined);
-    assert.match(bar.props.className, /indeterminate/);
+    assert.equal(bar, undefined);
+    assert.equal(nodes(tree).some(node => node.props?.children === message), true);
     assert.equal(nodes(tree).find(node => node.props?.className === "run-progress__label"), undefined);
   }
+});
+
+test("registration and long grids only reach 100% after the final item", () => {
+  assert.equal(reductionProgress("Registered 0 of 1 frames").percent, 0);
+  assert.equal(reductionProgress("Registered 1 of 1 frames").percent, 100);
+  assert.equal(reductionProgress("Registering frame 1 of 1").percent, 0);
+  assert.equal(reductionProgress("Registering frame 2 of 2").percent, 50);
+  assert.equal(reductionProgress("Registering frame 3 of 2"), null);
+  assert.equal(reductionProgress("Testing photometry · 4189 of 4190 combinations").percent, 99.9);
+  assert.equal(reductionProgress("Testing photometry · 4190 of 4190 combinations").percent, 100);
 });
 
 test("invalid phase counts never produce a fabricated percentage", () => {

@@ -13,6 +13,16 @@ def report(percent, message):
         pass  # Progress output must not interrupt a scientific calculation.
 
 
+def registration_frames(files):
+    """The CLI asks for its next filename only after the current frame's photometry."""
+    total = len(files)
+    if total:
+        report(30, f"Registered 0 of {total} frames")
+    for i, filename in enumerate(files):
+        yield i, filename
+        report(30 + round(45 * (i + 1) / total), f"Registered {i + 1} of {total} frames")
+
+
 @contextmanager
 def startup_progress(namespace):
     originals = {}

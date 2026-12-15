@@ -223,13 +223,22 @@ class JobStore:
             transformations = list(re.finditer(r"(?:Finding transformation|Pixel-aligning frame|Pixel-aligning images)[:\s]+(\d+)\s+of\s+(\d+)", clean_tail))
             if transformations:
                 current, total = map(int, transformations[-1].groups())
-                if total > 0:
-                    advance(min(75, 30 + round(45 * current / total)), f"Registering frame {current} of {total}")
+                if 1 <= current <= total:
+                    # The transformation log starts a frame. Its measurements
+                    # are only complete when the registration iterator resumes.
+                    done = current - 1
+                    advance(30 + round(45 * done / total), f"Registered {done} of {total} frames")
+            registered = list(re.finditer(r"^EXOPLANET_WORLD_STAGE: \d+\tRegistered (\d+) of (\d+) frames$", clean_tail, re.MULTILINE))
+            if registered and (not transformations or registered[-1].start() > transformations[-1].start()):
+                done, total = map(int, registered[-1].groups())
+                if 0 <= done <= total and total:
+                    advance(30 + round(45 * done / total), f"Registered {done} of {total} frames")
             # Worker initialization occurs inside the first frame's photometry.
             # Show that actual activity until a newer frame message supersedes it.
-            workers = list(re.finditer(r"^EXOPLANET_WORLD_STAGE: 30\t([^\n]{1,200})$", clean_tail, re.MULTILINE))
+            workers = list(re.finditer(r"^EXOPLANET_WORLD_STAGE: 30\t(?!Registered )([^\n]{1,200})$", clean_tail, re.MULTILINE))
             if (workers and progress < 75
-                    and (not transformations or workers[-1].start() > transformations[-1].start())):
+                    and (not transformations or workers[-1].start() > transformations[-1].start())
+                    and (not registered or workers[-1].start() > registered[-1].start())):
                 advance(max(progress, 30), workers[-1].group(1))
             candidates = read_progress(log_path.parent)
             if "Computing best comparison star" in clean_tail and not candidates:

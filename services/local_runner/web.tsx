@@ -78,6 +78,7 @@ function Workspace() {
     await action(`/api/jobs/${job.id}/${refit ? "refit" : "run"}`, refit ? { settings: selection } : { selection });
   };
   const active = job && ["queued", "running"].includes(job.state);
+  const phase = active && !connectionError ? reductionProgress(job.message) : null;
   const progressTasks: (KeepRunningActivity & { id: string })[] = [
     ...jobs.filter(item => ["queued", "running"].includes(item.state)).map(item => ({
       id: `observation:${item.id}`, title: item.target || item.sourceName, message: item.message, percent: reductionProgress(item.message)?.percent ?? null,
@@ -109,7 +110,7 @@ function Workspace() {
           {source === "upload" ? <label className="task-drop"><input type="file" accept=".zip,.txt" disabled={uploadProgress !== null} onChange={event => { const file = event.target.files?.[0]; if (file) upload(file); event.target.value = ""; }} />
             <strong>{uploadProgress === null ? "Choose a ZIP or EXOTIC report" : `Reading observation · ${uploadProgress}%`}</strong></label>
             : <PublicArchiveBrowser key={account?.user?.id ?? "signed-out"} onImported={record => { setJobs(current => [record as LocalJob, ...current]); select(record.id); }} />}</section>
-        {jobs.length > 0 && <section className="local-card"><h2>Local observations</h2><div className="local-jobs">{jobs.map(record => <button className="local-job" key={record.id} onClick={() => select(record.id)}><strong>{record.target || record.sourceName}</strong><span>{record.state} · {record.progress}%{record.synced ? " · Synced" : ""}</span><small>{record.sourceName}</small></button>)}</div></section>}
+        {jobs.length > 0 && <section className="local-card"><h2>Local observations</h2><div className="local-jobs">{jobs.map(record => <button className="local-job" key={record.id} onClick={() => select(record.id)}><strong>{record.target || record.sourceName}</strong><span>{record.state}{record.synced ? " · Synced" : ""}</span><small>{record.sourceName}</small></button>)}</div></section>}
       </>}
       {selected && !job && account?.user && <p>This observation is unavailable in this local workspace. Select it from the local observations list.</p>}
       {job && <>
@@ -117,7 +118,7 @@ function Workspace() {
         {job.syncError && job.state !== "succeeded" && <p className="star-error" role="alert">Sync: {job.syncError}</p>}
         {job.state === "ready" && (job.sourceName.toLowerCase().endsWith(".txt") ? <ReportRefit job={job} observerCode={account?.user?.observerCode ?? null} disabled={busy} onStart={start} />
           : <ObservationSelection key={`${job.id}:${job.state}`} localHelper job={job} connected={Boolean(account?.user)} disabled={busy} onConnect={() => {}} onStart={start} />)}
-        {active && <section className="local-card" aria-live="polite"><h2>{job.message}</h2><progress max={100} value={job.progress} /><p>{job.progress}% · Running on this computer</p>
+        {active && <section className="local-card" aria-live="polite"><h2>{job.message}</h2>{phase && <><progress aria-label={phase.label} max={100} value={phase.percent} /><p>{phase.label} · {phase.percent}%</p></>}
           {job.progress >= 19 && <QuickLookCurve jobId={job.id} />}
           <button className="secondary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/${job.progress >= 19 ? "stop-and-edit" : "cancel"}`).catch(() => {})}>{job.progress >= 19 ? "Stop and edit" : "Cancel inspection"}</button></section>}
         {["failed", "cancelled"].includes(job.state) && <section className="local-card"><h2>{job.message}</h2>{job.error && <p role="alert">{job.error}</p>}

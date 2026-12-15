@@ -14,10 +14,12 @@ try:
     from .exotic_fit_rows import align_selected_fit, capture_fit_rows
     from .exotic_fit_validation import FitSetupError, guarded_fitter, validate_series
     from .exotic_fit_progress import reporting_candidates
+    from .exotic_startup import registration_frames
 except ImportError:
     from exotic_fit_rows import align_selected_fit, capture_fit_rows
     from exotic_fit_validation import FitSetupError, guarded_fitter, validate_series
     from exotic_fit_progress import reporting_candidates
+    from exotic_startup import registration_frames
 
 
 NO_USABLE_FIT = (
@@ -159,6 +161,13 @@ def guarded_entry(entry):
     main = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
                 and node.name == entry.__name__ and node.lineno == entry.__code__.co_firstlineno)
     guard_reference_comparisons(main)
+    registration = [node for node in ast.walk(main) if isinstance(node, ast.For)
+                    and ast.unparse(node.iter) == "enumerate(inputfiles)"
+                    and ast.unparse(node.target) == "(i, fileName)"
+                    and ast.unparse(node.body[-1]) == "del imageData"]
+    if len(registration) != 1:
+        raise RuntimeError("The registration loop does not match pinned EXOTIC 4.3.1.")
+    registration[0].iter.func.id = "_registration_frames"
     guarded = guard_selection(ast.Module(body=[main], type_ignores=[]))
     if sum(isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_validate_final_series"
            for node in ast.walk(guarded)) != 1:
@@ -182,7 +191,8 @@ def guarded_fitting(namespace):
     if candidate is not original:
         candidate._validated_candidate = True
     namespace["fit_lightcurve"] = reporting_candidates(guarded_lightcurve(candidate, skipped))
-    helpers = {"_align_selected_fit": align_selected_fit, "_validate_final_series": validate_series}
+    helpers = {"_align_selected_fit": align_selected_fit, "_validate_final_series": validate_series,
+               "_registration_frames": registration_frames}
     previous = {key: namespace.get(key) for key in helpers}
     namespace.update(helpers)
     if callable(fitter):

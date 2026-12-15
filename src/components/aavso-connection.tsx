@@ -23,9 +23,6 @@ export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvanc
   useEffect(() => { onConnectedRef.current = onConnected; }, [onConnected]);
   const generation = useRef(0);
   const busy = checking || sending || stopping || ["connecting", "verification"].includes(connection?.state ?? "");
-  const percent = typeof connection?.percent === "number" && Number.isFinite(connection.percent)
-    && connection.percent >= 0 && connection.percent <= 100 ? Math.round(connection.percent) : null;
-
   useEffect(() => {
     let active = true;
     void fetch(endpoint, { cache: "no-store", signal: AbortSignal.timeout(15_000) }).then(async (response) => {
@@ -135,8 +132,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvanc
 
   return <form className="aavso-login" onSubmit={(event) => void connect(event)}>
     {checking ? <div className="aavso-login__checking"><LoaderCircle className="spin" />Checking connection</div> : connection?.state === "verification" ? <AavsoVerification endpoint={`${endpoint}/verification`} account={connection.account === true} /> : connection?.state === "connecting" ? <div className="aavso-login__progress" aria-live="polite">
-      <div><LoaderCircle className="spin" /><span>{connection.message ?? "Connecting to AAVSO"}{percent !== null && ` · ${percent}%`}</span></div>
-      <span className={`submission-progress__track${percent === null ? " run-meter--indeterminate" : ""}`} role="progressbar" aria-label={connection.message ?? "Connecting to AAVSO"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}><i style={percent === null ? undefined : { width: `${percent}%` }} /></span>
+      <div><LoaderCircle className="spin" /><span>{connection.message ?? "Connecting to AAVSO"}</span></div>
     </div> : connection?.state === "connected" ? <div className="aavso-login__connected"><Check />Connected as {connection.observerCode}</div> : <>
       <label htmlFor="aavso-username">{creating ? "Email" : "AAVSO email"}<input id="aavso-username" name="username" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={320} value={username} onChange={(event) => setUsername(event.target.value)} disabled={busy} /></label>
       <label htmlFor="aavso-password">Password<input id="aavso-password" name="password" type="password" autoComplete={creating ? "new-password" : "current-password"} required minLength={creating ? 8 : undefined} maxLength={1024} value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy} /></label>

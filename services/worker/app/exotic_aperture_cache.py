@@ -46,7 +46,7 @@ class ExactApertureMasks:
         return self.cache[key]
 
 
-def cached_aperture_kernel(original, *, caller_code=None):
+def cached_aperture_kernel(original, *, caller_code=None, batch_grid=False):
     """Scope geometry reuse to the original aperPhot body in a private worker."""
     factory = ExactApertureMasks(original.__globals__["CircularAperture"])
     namespace = {**original.__globals__, "CircularAperture": factory}
@@ -58,7 +58,7 @@ def cached_aperture_kernel(original, *, caller_code=None):
         verified_pair = discards_scatter(original, background)
         namespace['skybg_phot'] = FrameBackground(background, caller_code,
                                                  discard_scatter=verified_pair,
-                                                 reuse_sorted_boxes=verified_pair)
+                                                 reuse_sorted_boxes=verified_pair, batch_grid=batch_grid)
     kernel = FunctionType(original.__code__, namespace, original.__name__,
                           original.__defaults__, original.__closure__)
     kernel.__kwdefaults__ = original.__kwdefaults__

@@ -132,8 +132,7 @@ body{box-sizing:border-box;height:100vh;margin:0;padding:12px 14px;background:va
 #tasks{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable}
 strong{display:block;margin:0 0 4px;font-size:15px}section+section{margin-top:14px}strong,p{overflow-wrap:anywhere}
 p{margin:0 0 8px;white-space:pre-line}.track{height:6px;border-radius:3px;background:var(--track);overflow:hidden}
-.track i{display:block;height:100%;background:var(--fill)}.indeterminate i{width:35%;animation:scan 1.5s ease-in-out infinite alternate}
-@keyframes scan{to{transform:translateX(185%)}}@media(prefers-reduced-motion:reduce){.indeterminate i{animation:none}}
+.track i{display:block;height:100%;background:var(--fill)}
 .hint{flex:none;margin:10px 0 0;color:var(--muted);font-size:12px}`;
 
 function localActivities() {
@@ -166,7 +165,9 @@ function draw() {
     nodes.row.remove(); view.rows.delete(key);
   }
   let index = 0;
-  for (const [key, activity] of current) {
+  const keys = [...view.rows.keys(), ...[...current.keys()].filter(key => !view.rows.has(key))];
+  for (const key of keys) {
+    const activity = current.get(key)!;
     let nodes = view.rows.get(key);
     if (!nodes) {
       const row = page.createElement("section"), title = page.createElement("strong"), message = page.createElement("p");
@@ -175,25 +176,20 @@ function draw() {
       nodes = { row, title, message, track, bar }; view.rows.set(key, nodes);
     }
     const { row, title, message, track, bar } = nodes;
-    // Keep live nodes and animations intact when another task reports progress.
+    // Keep live rows in place as different workers send progress.
     const before = view.tasks.children[index];
-    const moved = before !== row;
-    if (moved) view.tasks.insertBefore(row, before ?? null);
+    if (before !== row) view.tasks.insertBefore(row, before ?? null);
     title.id = index ? `title-${index}` : "title";
     if (title.textContent !== activity.title) title.textContent = activity.title;
-    const percent = activity.percent !== null && Number.isFinite(activity.percent) ? Math.min(100, Math.max(0, activity.percent)) : null;
+    const percent = activity.percent !== null && Number.isFinite(activity.percent)
+      && activity.percent >= 0 && activity.percent <= 100 ? activity.percent : null;
     message.id = index ? `message-${index}` : "message";
-    const text = activity.message + (percent === null || activity.showPercent === false ? "" : ` · ${Math.round(percent)}%`);
+    const text = activity.message + (percent === null || activity.showPercent === false ? "" : ` · ${Math.floor(percent * 10) / 10}%`);
     if (message.textContent !== text) message.textContent = text;
-    const className = `track${percent === null ? " indeterminate" : ""}`;
-    const restyled = track.className !== className;
-    if (restyled) track.className = className;
-    // A moving bar restarts whenever its row is added or moved. Start each one at the point a shared
-    // clock has reached in the 3-second sweep, so every moving bar in the window travels together.
-    if (percent === null && (moved || restyled)) bar.style.animationDelay = `-${Date.now() % 3000}ms`;
-    else if (percent !== null && bar.style.animationDelay) bar.style.animationDelay = "";
+    track.className = "track";
+    track.hidden = percent === null;
     track.setAttribute("aria-label", activity.title); track.setAttribute("aria-valuetext", text);
-    if (percent !== null) { track.setAttribute("aria-valuemin", "0"); track.setAttribute("aria-valuemax", "100"); track.setAttribute("aria-valuenow", String(Math.round(percent))); }
+    if (percent !== null) { track.setAttribute("aria-valuemin", "0"); track.setAttribute("aria-valuemax", "100"); track.setAttribute("aria-valuenow", String(Math.floor(percent * 10) / 10)); }
     else for (const attribute of ["aria-valuemin", "aria-valuemax", "aria-valuenow"]) track.removeAttribute(attribute);
     bar.id = index ? `bar-${index}` : "bar";
     const width = percent === null ? "" : `${percent}%`;

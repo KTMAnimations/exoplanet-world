@@ -123,5 +123,5 @@ def worker_kernel():
                 values[star, trial] = kernel(pixels, int(index), xc, yc, r, dr)
         return values
 
-    kernel = cached_aperture_kernel(namespace['aperPhot'], caller_code=measure.__code__)
+    kernel = cached_aperture_kernel(namespace['aperPhot'], caller_code=measure.__code__, batch_grid=True)
     return measure, events

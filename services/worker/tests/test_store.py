@@ -55,7 +55,7 @@ class JobStoreProgressTests(unittest.TestCase):
                 current = store.get("startup")
                 self.assertEqual(current.message, f"Checking EXOTIC FITS {count} of 80")
             log.write_text("EXORELAY_STAGE: 29\tChecking WCS and comparison stars\nFinding transformation 1 of 80\n")
-            self.assertEqual(store.get("startup").message, "Registering frame 1 of 80")
+            self.assertEqual(store.get("startup").message, "Registered 0 of 80 frames")
             store.update("startup", progress=90, message="Posterior fit")
             self.assertEqual(store.get("startup").message, "Posterior fit")
 
@@ -74,7 +74,7 @@ class JobStoreProgressTests(unittest.TestCase):
             self.assertGreaterEqual(status.progress, 30)
             self.assertEqual(store.get("workers").message, message)
             log.write_text(prefix + "Finding transformation 2 of 80\n")
-            self.assertEqual(store.get("workers").message, "Registering frame 2 of 80")
+            self.assertEqual(store.get("workers").message, "Registered 1 of 80 frames")
             store.update("workers", progress=90, message="Posterior fit")
             log.write_text(prefix)
             self.assertEqual(store.get("workers").message, "Posterior fit")
@@ -146,7 +146,11 @@ class JobStoreProgressTests(unittest.TestCase):
             log.write_text("Pixel-aligning images 41 of 200")
             second = store.get("alignment")
             self.assertEqual(first.progress, second.progress)
-            self.assertEqual(second.message, "Registering frame 41 of 200")
+            self.assertEqual(second.message, "Registered 40 of 200 frames")
+            log.write_text("Finding transformation 200 of 200\n")
+            self.assertEqual(store.get("alignment").message, "Registered 199 of 200 frames")
+            log.write_text("Finding transformation 200 of 200\nEXOPLANET_WORLD_STAGE: 75\tRegistered 200 of 200 frames\n")
+            self.assertEqual(store.get("alignment").message, "Registered 200 of 200 frames")
 
     def test_cancelled_status_cannot_be_overwritten_by_a_late_callback(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):

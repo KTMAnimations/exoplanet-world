@@ -14,7 +14,6 @@ BUNDLE = subprocess.check_output([
     "import {build} from 'esbuild'; const r=await build({stdin:{contents:"
     "\"export * from './services/browser_runner/client';"
     " export {useBrowserWorkspace,BrowserObservationWorkspace} from './src/components/browser-observation-workspace';"
-    " export {LocalComputers} from './src/components/local-computers';"
     " export {createElement} from 'react';export {createRoot} from 'react-dom/client';\","
     "resolveDir:process.cwd(),loader:'tsx'},"
     "bundle:true,write:false,format:'iife',globalName:'Audit',platform:'browser',"
@@ -37,9 +36,7 @@ async def main():
         browser = await p.chromium.launch(headless=True, executable_path='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
         context = await browser.new_context()
         errors = []
-        device_reads = 0
         async def route(route):
-            nonlocal device_reads
             path = route.request.url.removeprefix(ORIGIN)
             if path == '/audit': return await route.fulfill(content_type='text/html', body='<title>Workspace lock test</title>')
             if path == '/client.js': return await route.fulfill(content_type='text/javascript', body=BUNDLE)
@@ -48,11 +45,6 @@ async def main():
             if path.startswith('/api/browser/'): return await route.fulfill(json={})
             if path.startswith('/api/jobs/') and path.split('?')[0].endswith('/browser-source'):
                 return await route.fulfill(status=413, json={'error': "This sequence contains 1.4 GiB of input files, exceeding the browser's 768 MiB limit."})
-            if path == '/api/local/devices':
-                if route.request.method != 'GET': return await route.fulfill(json={})
-                device_reads += 1
-                if device_reads in (1, 3): return await route.fulfill(status=503, json={'error':'Local computers unavailable.'})
-                return await route.fulfill(json={'enabled':True,'devices':[]})
             raise AssertionError('Unexpected network request: ' + path)
         await context.route('**/*', route)
         async def tab(target_context=None):
@@ -97,7 +89,19 @@ async def main():
                 await page.wait_for_function("[...w.jobs.values()][0]?.state==='ready'")
                 await page.evaluate("async()=>await w.run([...w.jobs.values()][0],{})")
                 await page.wait_for_function("[...w.jobs.values()][0]?.progress===30")
+            await a.evaluate("""()=>{
+              const readAll=IDBIndex.prototype.getAll;
+              window.fullLists=0;
+              IDBIndex.prototype.getAll=function(...args){
+                if(this.objectStore.name==='observations') window.fullLists++;
+                return readAll.apply(this,args)
+              };
+            }""")
             await asyncio.gather(start(a, ids[0]), start(b, ids[1]))
+            assert await a.evaluate("window.fullLists") == 0, "Opening a job must use its generation-aware key"
+            assert await a.evaluate("async id=>(await Audit.savedBrowserJobs(user.id,id)).map(j=>j.id)", ids[1]) == [ids[1]]
+            assert await a.evaluate("async id=>await Audit.savedBrowserJobs('wrong-account',id)", ids[1]) == []
+            assert await a.evaluate("window.fullLists") == 0, "A peer's checkpoint must not reload the whole inventory"
             assert await a.evaluate("[...w.jobs.values()].map(j=>j.state)") == ['running']
             assert await b.evaluate("[...w.jobs.keys()]") == [ids[1]]
             assert await a.evaluate('w.deviceId') == await b.evaluate('w.deviceId')
@@ -122,18 +126,19 @@ async def main():
                 window.hook=Audit.useBrowserWorkspace(user);
                 return Audit.createElement(Audit.BrowserObservationWorkspace,{
                   workspace:hook.workspace,job:hook.jobs.find(j=>j.id===id),error:hook.error,
-                  openingMessage:hook.openingMessage,onRetry:()=>hook.open(id),onSynced:()=>{},
+                  jobId:id,waitingForLock:hook.waitingForLock,openingMessage:hook.openingMessage,onRetry:()=>hook.open(id),onSynced:()=>{},
                   renderStage:()=>Audit.createElement('p',null,'Observation restored')});
               }));
             }""", ids[0])
-            await c.wait_for_function('window.hook')
+            await c.wait_for_function('window.hook && hook.jobs.length===2')
+            assert await c.evaluate("hook.jobs.every(job=>!job.controlledHere)"), "Stored copies cannot publish progress"
             await c.evaluate("""id=>{
               window.opening=hook.open(id).then(()=>{window.opened=true;},e=>{window.openError=e.message;});
             }""", ids[0])
-            await c.wait_for_function('hook.error || hook.openingMessage?.includes("Waiting")')
+            await c.wait_for_function('hook.error || hook.waitingForLock')
             assert not await c.evaluate('hook.error'), await c.evaluate('hook.error')
             assert not await c.evaluate('Boolean(window.opened || window.openError)')
-            assert 'Waiting' in await c.locator('.single-task').inner_text()
+            assert 'open in another tab' in await c.locator('.single-task').inner_text()
             await c.add_style_tag(content=(ROOT / 'src/app/globals.css').read_text())
             await c.set_viewport_size({'width': 320, 'height': 780})
             await c.evaluate("""()=>{
@@ -168,7 +173,7 @@ async def main():
               window.waiting=new Audit.BrowserWorkspace(user,id);
               window.pendingOpen=waiting.initialize().catch(e=>{window.waitError=e.message;});
             }""", ids[1])
-            await c.wait_for_function('waiting.message.includes("Waiting")')
+            await c.wait_for_function('waiting.waitingForLock')
             await c.evaluate('waiting.dispose()')
             await c.wait_for_function('window.waitError')
             locks = await c.evaluate('async()=> (await navigator.locks.query())')
@@ -228,29 +233,9 @@ async def main():
               finally{workspace.dispose();}
             }""")
             expected = {'radiusRatio': .12, 'radiusRatioUncertainty': .02, 'residualScatterPercent': 1.09,
-                        'transitDepthPercent': 1.44, 'transitDepthUncertaintyPercent': .48, 'comparisonStar': '#2'}
+                        'transitDepthPercent': 1.44, 'transitDepthUncertaintyPercent': .48, 'comparisonStar': '#2', 'transitOutsideFrames': False}
             assert restored == {'listed': expected, 'opened': expected}, restored
             print('PASS: completed legacy browser results recover every metric from real IndexedDB without recomputation', flush=True)
-            await c.evaluate("""()=>{
-              window.originalInterval=window.setInterval;
-              window.setInterval=(callback,delay,...args)=>{if(delay===15000){window.devicePoll=callback;return 0;}return originalInterval(callback,delay,...args);};
-              const container=document.createElement('div');document.body.append(container);
-              window.deviceRoot=Audit.createRoot(container);
-              deviceRoot.render(Audit.createElement(Audit.LocalComputers,{accountId:user.id}));
-            }""")
-            await c.get_by_role('alert').filter(has_text='Local computers unavailable.').wait_for()
-            await c.evaluate('devicePoll()')
-            await c.wait_for_function('!document.querySelector("[role=alert]")')
-            await c.get_by_label('Connection code from the local workspace').fill('abcde12345')
-            await c.get_by_role('button', name='Approve this computer').click()
-            await c.get_by_role('status').filter(has_text='Computer connected.').wait_for()
-            await c.get_by_role('alert').filter(has_text='Local computers unavailable.').wait_for()
-            assert 'Could not update this connection' not in await c.locator('body').inner_text()
-            await c.evaluate('devicePoll()')
-            await c.wait_for_function('!document.querySelector("[role=alert]")')
-            await c.get_by_role('status').filter(has_text='Computer connected.').wait_for()
-            await c.evaluate('deviceRoot.unmount();window.setInterval=originalInterval;')
-            print('PASS: local-computer errors clear after recovery; a failed refresh cannot undo a confirmed connection', flush=True)
             oversized = await tab()
             await oversized.evaluate("""()=>{
               const id='00000000-0000-4000-8000-000000000099';

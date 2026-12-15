@@ -14,7 +14,7 @@ import { reductionProgress } from "@/lib/reduction-progress";
 
 /** Lives in the dashboard layout so changing tabs does not stop computation. */
 export function useBrowserWorkspace(user: BrowserUser | null) {
-  const [jobs, setJobs] = useState<BrowserJob[]>([]);
+  const [jobs, setJobs] = useState<(BrowserJob & { controlledHere?: true })[]>([]);
   const [owner, setOwner] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<BrowserWorkspace | null>(null);
   const [error, setError] = useState("");
@@ -36,16 +36,42 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   useEffect(() => {
     let disposed = false;
     const clients = controllers.current, pending = opening.current;
-    const refreshSaved = () => void (userId ? savedBrowserJobs(userId).catch(() => []) : Promise.resolve([])).then(records => {
-      if (!disposed) {
-        const owned = new Set([...clients].filter(([, { client }]) => !client.waitingForLock).map(([id]) => id));
-        setJobs(current => [...records.filter(job => !job.preparedOnly && !owned.has(job.id)), ...current.filter(job => owned.has(job.id))]);
-        setOwner(userId ?? null);
-      }
-    });
-    refreshSaved();
+    // Load the inventory once. A checkpoint in a different tab only needs
+    // that observation. Serialize reads so an old inventory cannot win a race.
+    const changes = new Set<string>();
+    let reading = false;
+    const refreshSaved = async (initial = false) => {
+      if (reading) return;
+      reading = true;
+      try {
+        while (!disposed && (initial || changes.size)) {
+          const id = initial ? undefined : changes.values().next().value;
+          initial = false;
+          if (id) {
+            changes.delete(id);
+            const controller = clients.get(id)?.client;
+            if (controller && !controller.waitingForLock) continue;
+          }
+          const records = userId ? await savedBrowserJobs(userId, id).catch(() => null) : [];
+          if (disposed) return;
+          if (records || !id) {
+            const owned = new Set([...clients].filter(([, { client }]) => !client.waitingForLock).map(([key]) => key));
+            setJobs(current => [
+              ...(records ?? []).filter(job => !job.preparedOnly && !owned.has(job.id)),
+              ...current.filter(job => owned.has(job.id) || (id && job.id !== id)),
+            ]);
+          }
+          setOwner(userId ?? null);
+        }
+      } finally { reading = false; }
+    };
+    void refreshSaved(true);
     const channel = userId && globalThis.BroadcastChannel ? new BroadcastChannel(`exoplanet-browser-control:${userId}`) : null;
-    if (channel) channel.onmessage = ({ data }) => { if (data?.type === "changed") refreshSaved(); };
+    if (channel) channel.onmessage = ({ data }) => {
+      if (data?.type !== "changed" || typeof data.id !== "string" || !data.id) return;
+      changes.add(data.id);
+      void refreshSaved();
+    };
     return () => {
       disposed = true;
       channel?.close();
@@ -66,6 +92,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
             const cancellation = pending && cancelledOpenings.current.get(pending);
             if (cancellation) cancellation.cancelled = true;
             controllers.current.delete(id); opening.current.delete(id);
+            setJobs(current => current.filter(job => job.id !== id));
             if (selected.current === id) {
               setWorkspace(null); setWaitingForLock(true); setOpeningMessage(client.message); setError("");
             }
@@ -73,7 +100,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
           }
           if (selected.current === id) setWaitingForLock(client.waitingForLock);
           if (!client.waitingForLock) {
-            setJobs(current => [...current.filter(job => job.id !== id), ...[...client.jobs.values()].filter(job => !job.preparedOnly).map(job => ({ ...job }))]);
+            setJobs(current => [...current.filter(job => job.id !== id), ...[...client.jobs.values()].filter(job => !job.preparedOnly).map(job => ({ ...job, controlledHere: true as const }))]);
             const status = client.preparationStatus(id);
             setPreparation(current => {
               if (status) return current[id] === status ? current : {...current,[id]:status};
@@ -243,7 +270,9 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     window.addEventListener("beforeunload", leaving);
     return () => window.removeEventListener("beforeunload", leaving);
   }, []);
-  useKeepRunningTasks((owner === userId ? jobs : []).filter(job => !job.serverMode && ["queued", "running"].includes(job.state)).map(job => ({
+  // Saved snapshots can lag their live worker by many seconds. Only the
+  // controller holding this observation's lock may publish its progress.
+  useKeepRunningTasks((owner === userId ? jobs : []).filter(job => job.controlledHere && !job.serverMode && ["queued", "running"].includes(job.state)).map(job => ({
     id: `observation:${job.id}`, title: job.target || job.sourceName, message: job.message, percent: reductionProgress(job.message)?.percent ?? null,
   })));
   return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, waitingForLock, preparation, takeControl, open, prepare, prefetch, cancelPrefetch, cancelOpening, stop, discard };
@@ -333,7 +362,7 @@ export function BrowserObservationWorkspace({ workspace, jobId: routeJobId, job,
       <button className="primary-button" disabled={busy} onClick={() => void takeControl()}>{busy ? "Taking control…" : "Use this tab"}</button>
       <p className="field-note">Moves this observation here. If the other tab cannot respond, restores the last saved checkpoint. Saved inputs and results are kept.</p>
       {actionError && <p role="alert">{actionError}</p>}
-    </>}<KeepRunningAction activity={{ title: "Opening observation", message: openingMessage ?? "Opening browser storage…", percent: openingProgress?.percent ?? null }} /></>}</section>;
+    </>}<KeepRunningAction activity={waitingForLock ? null : { id: routeJobId ? `observation:${routeJobId}` : undefined, title: "Opening observation", message: openingMessage ?? "Opening browser storage…", percent: openingProgress?.percent ?? null }} /></>}</section>;
   // Use the controller's mutable record for actions; render snapshots come from its onChange event.
   const record = workspace.jobs.get(job.id)!;
   return <ExecutionContext value="browser"><ObservationFetchContext value={workspace.fetch}><ObservationArtifactContext value={(id, path) => workspace.urls.get(`${id}/${path}`)}>

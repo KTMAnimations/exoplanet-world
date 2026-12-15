@@ -455,7 +455,7 @@ test('browsing via arrows, dropdown and viewer keeps stars, labels, calibrated r
   harness.cleanup();
 });
 
-test('comparison checks fill the green banner from frame counts and keep unknown operations indeterminate', async () => {
+test('comparison checks fill the green banner from frame counts and omit bars for unmeasured operations', async () => {
   const harness = selectionHarness();
   await harness.settle();
   const report = harness.node('ReferenceAids').props.onActivity;
@@ -473,16 +473,16 @@ test('comparison checks fill the green banner from frame counts and keep unknown
   report({ message: 'Saving comparison-star results…', blocking: false, startedAt: 1794800000000 });
   await harness.settle();
   assert.equal(harness.node('ActivityElapsed').props.startedAt, 1794800000000);
-  assert.equal(harness.nodes().find(node => node.props.role === 'progressbar').props['aria-valuenow'], undefined);
+  assert.equal(harness.nodes().find(node => node.props.role === 'progressbar'), undefined);
   for (const counts of [{ completed: NaN, total: 918 }, { completed: 1, total: Infinity }, { completed: -1, total: 918 }]) {
     report({ message: 'Checking comparison stars…', ...counts, blocking: false }); await harness.settle();
-    assert.equal(harness.nodes().find(node => node.props.role === 'progressbar').props['aria-valuenow'], undefined);
+    assert.equal(harness.nodes().find(node => node.props.role === 'progressbar'), undefined);
   }
   report({ message: 'Plate solving reference frame…', blocking: true });
   await harness.settle();
   const progress = harness.nodes().find(node => node.props.role === 'progressbar');
-  assert.equal(progress.props['aria-valuenow'], undefined);
-  assert.equal(progress.props.children.props.className, 'star-preparation__indeterminate');
+  assert.equal(progress, undefined);
+  assert.ok(harness.node('ActivityElapsed'));
   report(null); await harness.settle();
   assert.equal(harness.nodes().some(node => node.props.role === 'progressbar'), false);
   harness.cleanup();
@@ -587,7 +587,7 @@ test('calibration and plate solving keep selection locked until the reference is
     harness.node('ReferenceAids').props.onActivity({ message }); await harness.settle();
     assert.equal(harness.nodes().find(node => node.props.onClickCapture).props['aria-busy'], true);
     assert.equal(harness.node('FitsFrameViewer').props.onSelectPixel, undefined);
-    assert.equal(harness.nodes().find(node => node.props.role === 'progressbar').props['aria-label'], 'Star-selection preparation');
+    assert.equal(harness.nodes().find(node => node.props.role === 'progressbar'), undefined);
     for (const [name, key] of [['onClickCapture'], ['onChangeCapture'], ['onKeyDownCapture', 'Enter']]) {
       assert.deepEqual(harness.capture(name, key), { prevented: true, stopped: true });
     }
@@ -814,8 +814,7 @@ test('late frame warnings stay in frame review without repeating its prompt or b
   harness.node('ReferenceAids').props.onActivity({ message: 'Plate solving reference frame…', blocking: true });
   await harness.settle();
   let progress = harness.nodes().find(node => node.props.role === 'progressbar');
-  assert.equal(progress.props['aria-valuetext'], 'Plate solving reference frame…');
-  assert.equal(progress.props['aria-valuenow'], undefined, 'The frame or comparison count must not be reused for a plate solve');
+  assert.equal(progress, undefined, 'The frame or comparison count must not be reused for a plate solve');
   assert.equal(harness.node('FitsFrameViewer').props.onSelectPixel, undefined);
   harness.node('ReferenceAids').props.onActivity(null); await harness.settle();
   progress = harness.nodes().find(node => node.props.role === 'progressbar');

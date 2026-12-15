@@ -356,7 +356,13 @@ export async function removeUnreferencedStorage(): Promise<string[]> {
   return removeUnreferencedObservations(known);
 }
 
-export async function savedBrowserJobs(userId: string): Promise<BrowserJob[]> {
+export async function savedBrowserJobs(userId: string, id?: string): Promise<BrowserJob[]> {
+  if (id) {
+    const record = await stored<Saved | undefined>("readonly", store => store.get(id));
+    if (!record?.job || record.userId !== userId || record.id !== id) return [];
+    const state = await stored<SavedState | undefined>("readonly", store => store.get(id), "observation-state");
+    return [restoredBrowserJob(state?.userId === userId && state.job?.id === id ? state.job : record.job)];
+  }
   // Two reads for the whole list, not one per observation.
   const records = await stored<Saved[]>("readonly", store => store.index("userId").getAll(userId));
   const states = new Map((await stored<SavedState[]>("readonly", store => store.getAll(), "observation-state"))
@@ -653,9 +659,16 @@ export class BrowserWorkspace {
     } catch (error) { this.dispose(); throw error; }
     if (!this.hasControl()) throw new Error("Browser workspace closed");
     this.ownsWorkspaceLock = true; this.grantControl();
-    const records = await stored<Saved[]>("readonly", store => store.index("userId").getAll(this.user.id), "observations", () => {
+    const blocked = () => {
       if (!this.disposed) { this.message = "Close older workspace tabs to update browser storage."; this.onChange(); }
-    });
+    };
+    // Dashboard controllers own a single observation. Avoid cloning the
+    // account's other source directories, files and snapshots in every tab.
+    const id = this.observationId;
+    const records = id
+      ? [await stored<Saved | undefined>("readonly", store => store.get(id), "observations", blocked)]
+          .filter((item): item is Saved => Boolean(item?.job && item.job.id === id))
+      : await stored<Saved[]>("readonly", store => store.index("userId").getAll(this.user.id), "observations", blocked);
     for (const record of records.filter(item => item.userId === this.user.id && (!this.observationId || item.id === this.observationId))) {
       const state = await stored<SavedState | undefined>("readonly", store => store.get(record.id), "observation-state");
       const saved = state?.userId === this.user.id ? state : record;
@@ -845,9 +858,15 @@ export class BrowserWorkspace {
   private progressNotice: ReturnType<typeof setTimeout> | null = null;
   private progressNotified = 0;
   private progressChanged() {
-    if (this.progressNotice) return;
     const wait = PROGRESS_NOTICE_MS - (Date.now() - this.progressNotified);
-    if (wait <= 0) { this.progressNotified = Date.now(); this.onChange(); return; }
+    // Hidden tabs may defer a pending timer for a minute. A newer worker
+    // message can deliver the current snapshot as soon as the interval passes.
+    if (wait <= 0) {
+      if (this.progressNotice) clearTimeout(this.progressNotice);
+      this.progressNotice = null;
+      this.progressNotified = Date.now(); this.onChange(); return;
+    }
+    if (this.progressNotice) return;
     this.progressNotice = setTimeout(() => { this.progressNotice = null; this.progressNotified = Date.now(); this.onChange(); }, wait);
   }
 

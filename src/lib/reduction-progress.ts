@@ -13,16 +13,20 @@ export function reductionProgress(message: string): { label: string; percent: nu
     [/^Preparing EXOTIC images (\d+) of (\d+)$/, "Image preparation"],
     [/^Checking EXOTIC FITS (\d+) of (\d+)$/, "EXOTIC input checks"],
     [/^Reading EXOTIC timestamps (\d+) of (\d+)$/, "Exposure timestamps"],
+    [/^Registered (\d+) of (\d+) frames$/, "Frame registration"],
     [/^Registering frame (\d+) of (\d+)$/, "Frame registration"],
     [/^Testing photometry · (\d+) of (\d+) combinations$/, "Photometry combinations"],
   ];
   for (const [pattern, label] of phases) {
     const match = pattern.exec(message);
     if (!match) continue;
-    const completed = Number(match[1]), total = Number(match[2]);
+    const count = Number(match[1]), total = Number(match[2]);
+    // Older workers announce a frame when they start it.
+    const completed = message.startsWith("Registering frame ") ? count - 1 : count;
     if (!Number.isSafeInteger(completed) || !Number.isSafeInteger(total)
-      || total <= 0 || completed < 0 || completed > total) return null;
-    return { label, percent: Math.round(completed / total * 1000) / 10 };
+      || total <= 0 || completed < 0 || count > total) return null;
+    // Very long downloads and grids can otherwise round up to 100% early.
+    return { label, percent: completed === total ? 100 : Math.min(99.9, Math.round(completed / total * 1000) / 10) };
   }
   const copy = /^Copying original input · (\d+)%$/.exec(message);
   if (copy && Number(copy[1]) <= 100) return {label:"Original input copy",percent:Number(copy[1])};

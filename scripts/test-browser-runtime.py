@@ -762,7 +762,15 @@ async def tests(directory, handler, origin, expected):
         await page.evaluate("""async({id,selection})=>{const r=await fetch('/api/jobs/'+id+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selection})});
           if(!r.ok)throw Error(await r.text());}""", {"id": job_id, "selection": selection})
         await page.locator('.run-log__head').get_by_text('EXOTIC 4.3.1', exact=True).wait_for()
-        assert await page.get_by_role('progressbar').count() >= 1
+        # The first render can precede the worker's first measured phase.
+        status, bars = await page.locator('.single-task--run').evaluate("""section => [
+          section.querySelector('h2').textContent,
+          [...section.querySelectorAll('[role="progressbar"]')].map(bar => bar.getAttribute('aria-valuenow'))
+        ]""")
+        assert status.strip() and len(bars) <= 1
+        assert all(value and 0 <= float(value) <= 100 for value in bars)
+        if status.startswith("Registered "):
+            assert len(bars) == 1
         await page.get_by_role('button', name='Stop', exact=True).click()
         stopped = await page.evaluate("async id=>(await(await fetch('/api/jobs/'+id)).json()).job", job_id)
         assert stopped['state'] == 'cancelled' and not stopped.get('pendingInspection'), stopped

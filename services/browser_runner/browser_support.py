@@ -12,35 +12,18 @@ import urllib.parse
 @contextmanager
 def browser_progress(root):
     """Observe native completed work; never alter samples, trials or fit bounds."""
-    import sys
-    from app import exotic_process, exotic_fitting
+    from app import exotic_fitting
     import engine
-    original_entry = exotic_process.guarded_entry
     original_reporting = exotic_fitting.reporting_candidates
 
     def reporting(original):
         return original_reporting(original, observer=lambda done, total:
             engine.emit(progress=75 + round(8 * done / total), message=f"Testing photometry · {done} of {total} combinations"))
 
-    def entry(original):
-        guarded = original_entry(original)
-        status = guarded.__globals__["plateStatus"]
-        set_filename = status.setCurrentFilename
-        def tracking(filename):
-            frame = sys._getframe(1)
-            if "psf_data" in frame.f_locals and "i" in frame.f_locals and "inputfiles" in frame.f_locals:
-                count, total = int(frame.f_locals["i"]) + 1, len(frame.f_locals["inputfiles"])
-                engine.emit(progress=30 + round(45 * count / total), message=f"Registering frame {count} of {total}")
-            return set_filename(filename)
-        status.setCurrentFilename = tracking
-        return guarded
-
-    exotic_process.guarded_entry = entry
     exotic_fitting.reporting_candidates = reporting
     try:
         yield
     finally:
-        exotic_process.guarded_entry = original_entry
         exotic_fitting.reporting_candidates = original_reporting
 
 
@@ -58,7 +41,7 @@ def serial_photometry(namespace, _entry):
     if original is None:
         yield
         return
-    namespace["aperPhot"] = cached_aperture_kernel(original, caller_code=_entry.__code__ if _entry else None)
+    namespace["aperPhot"] = cached_aperture_kernel(original, caller_code=_entry.__code__ if _entry else None, batch_grid=True)
     if host_measure is not None and _entry is not None:
         namespace["aperPhot"] = HostPhotometry(original, _entry.__code__)
     try:

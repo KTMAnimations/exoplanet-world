@@ -924,8 +924,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
                   : !confirmed ? "Confirm the selected stars and observation settings." : null);
 
   const progressPercent = activity?.total && Number.isFinite(activity.total) && activity.total > 0
-    && activity.completed !== undefined && Number.isFinite(activity.completed) && activity.completed >= 0
-    ? Math.min(100, Math.max(0, activity.completed / activity.total * 100)) : null;
+    && activity.completed !== undefined && Number.isFinite(activity.completed) && activity.completed >= 0 && activity.completed <= activity.total
+    ? activity.completed / activity.total * 100 : null;
   const progressSummary = progressPercent === null ? "" :
     `${activityLabel === "Comparison-star check" ? `${activity!.completed} of ${activity!.total} frames · ` : ""}${Math.floor(progressPercent)}%`;
   const playback = step === "frames" ? <FramePlayback frames={review.frames} frameIndices={navigationIndices} index={index} ready={Boolean(rawPreview)} disabled={disabled}
@@ -940,10 +940,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       <ActivityElapsed key={`${job.id}:${activity.startedAt ?? activityLabel}`} startedAt={activity.startedAt} label="Elapsed" className="star-preparation__elapsed" />
       {(execution === "browser" || localHelper) && <KeepRunningAction
         activity={{ title: job.target || job.sourceName, message: `${activity.message}${progressSummary ? ` ${progressSummary}` : ""}`, percent: progressPercent, showPercent: false, runtime: localHelper ? "helper" : "browser" }} />}
-      <div className="star-preparation__track" role="progressbar" aria-label={activityLabel} aria-valuetext={`${activity.message}${progressSummary ? ` ${progressSummary}` : ""}`}
-        {...(progressPercent !== null ? { "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.floor(progressPercent) } : {})}>
-        <i className={progressPercent === null ? "star-preparation__indeterminate" : undefined} style={progressPercent !== null ? { width: `${progressPercent}%` } : undefined} />
-      </div>
+      {progressPercent !== null && <div className="star-preparation__track" role="progressbar" aria-label={activityLabel}
+        aria-valuetext={`${activity.message} ${progressSummary}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(progressPercent)}>
+        <i style={{ width: `${progressPercent}%` }} />
+      </div>}
     </div>, document.body)}
     <div aria-busy={Boolean(preparation)}
       onClickCapture={(event) => {

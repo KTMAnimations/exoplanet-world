@@ -11,10 +11,23 @@ from unittest.mock import Mock
 import numpy as np
 from astropy.io import fits
 
-from app.exotic_startup import report, startup_progress
+from app.exotic_startup import registration_frames, report, startup_progress
 
 
 class StartupProgressTests(unittest.TestCase):
+    def test_registration_counts_only_fully_processed_frames(self):
+        with redirect_stdout(io.StringIO()) as output:
+            frames = registration_frames(["a", "b"])
+            self.assertEqual(next(frames), (0, "a"))
+            self.assertIn("Registered 0 of 2 frames", output.getvalue())
+            self.assertEqual(next(frames), (1, "b"))
+            self.assertIn("Registered 1 of 2 frames", output.getvalue())
+            self.assertNotIn("Registered 2", output.getvalue())
+            frames.close()  # aborting mid-frame cannot complete it
+            self.assertNotIn("Registered 2", output.getvalue())
+            self.assertEqual(list(registration_frames(["a"])), [(0, "a")])
+            self.assertIn("Registered 1 of 1 frames", output.getvalue())
+
     def test_terminal_progress_uses_current_project_name(self):
         output = io.StringIO()
         with redirect_stdout(output):
