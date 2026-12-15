@@ -70,6 +70,7 @@ export type AavsoSubmission = {
   /** The outcome a check started from. */
   checkedFrom?: SubmissionState;
   searchUnavailable?: boolean;
+  uploadAcknowledged?: boolean;
   /** The web request lost contact before the upload service returned a final outcome. */
   outcomePending?: boolean;
   submittedAt?: string;
@@ -80,6 +81,13 @@ export type AavsoSubmission = {
 export const SUBMISSION_TIMEOUT_MS = 3 * 60 * 1000;
 export const SUBMISSION_WINDOW_MS = 21 * 60 * 1000;
 export const NO_MATCHING_RECORD = "AAVSO has no matching record for this report. Ready to submit.";
+export const RECEIPT_PENDING = "AAVSO accepted the upload. The receipt is still pending.";
+
+export function awaitingAavsoReceipt(submission?: AavsoSubmission | null) {
+  // Older outcomes recorded the acknowledgement only in the service message.
+  return submission?.state === "uncertain" && (submission.uploadAcknowledged === true ||
+    /^AAVSO (?:accepted|acknowledged) the upload\b/.test(submission.message));
+}
 
 /** A check confirms a receipt or keeps the earlier outcome; it never casts doubt on an attempt that sent nothing. */
 export function unconfirmedState(submission: Pick<AavsoSubmission, "checking" | "checkedFrom">): "failed" | "uncertain" {

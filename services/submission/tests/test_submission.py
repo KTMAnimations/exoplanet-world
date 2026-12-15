@@ -766,6 +766,7 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, SubmissionStatus.UNCERTAIN)
         self.assertIn('its page was /exosite/', result.message)
         self.assertIn('has not listed a matching report yet', result.message)
+        self.assertFalse(result.upload_acknowledged)
         self.assertEqual(self.form.await_count, 1)
         # An explicit acceptance that search has not listed yet says so, and still blocks another upload.
         self.main.submission_progress.clear()
@@ -773,6 +774,7 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, SubmissionStatus.UNCERTAIN)
         self.assertIn('AAVSO accepted the upload', result.message)
         self.assertIn('do not upload it again', result.message)
+        self.assertTrue(result.upload_acknowledged)
 
     async def test_waits_between_record_checks_show_a_countdown(self):
         with patch.object(self.main, 'CONFIRM_DELAYS', (0, 1.2)):
@@ -846,6 +848,7 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, SubmissionStatus.UNCERTAIN)
         self.assertTrue(result.search_unavailable)
         self.assertIn("acknowledged", result.message)
+        self.assertTrue(result.upload_acknowledged)
         self.assertIn("Do not upload again", result.message)
         self.assertEqual(self.find.await_count, 2)
         self.form.assert_awaited_once()

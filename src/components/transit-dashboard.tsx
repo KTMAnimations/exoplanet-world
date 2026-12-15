@@ -55,7 +55,7 @@ import { fitSnr } from "@/lib/fit-snr";
 import { PlanetCard, PlanetCardLink, PlanetGrid, PlanetSectionHeading } from "@/components/planet-card";
 import type { PlanetCatalogEntry } from "@/lib/planet-card";
 import { galleryPlanets, matchesGallerySearch, observerAttribution, planetBySlug, planetKey, publicGraphs, type GalleryCard } from "@/lib/gallery";
-import { jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
+import { awaitingAavsoReceipt, jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
 import type { SubmissionServiceProgress as SubmissionProgress } from "@/lib/submission";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { reductionFailure } from "@/lib/reduction-failure";
@@ -601,12 +601,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           if (updated.submission?.state === "submitted") void loadGallery();
         } else {
           reloadRechecks.current.clear();
-          setToast(payload.reconnect ? "Reconnect AAVSO to check your saved submissions." : payload.error ?? "Could not recheck AAVSO. Use Check AAVSO to try again.");
+          setToast(payload.reconnect ? "Reconnect AAVSO to check your saved submissions." : payload.error ?? "Could not check AAVSO. Try again shortly.");
         }
       } catch {
         if (restoredAccount.current === ownerId) {
           reloadRechecks.current.clear();
-          setToast("Could not recheck AAVSO. Use Check AAVSO to try again.");
+          setToast("Could not check AAVSO. Try again shortly.");
         }
       } finally {
         recheckStarting.current = false;
@@ -1387,7 +1387,7 @@ function ObservationStage({ job, observerCode, disabled, onConnect, onStart, onR
     : <ObservationSelection key={job.id} job={job} connected={Boolean(observerCode)} disabled={disabled} onConnect={onConnect} onStart={onStart} />;
   if (job.state === "failed") return <FailureStep job={job} disabled={disabled} onRetry={onRetry} onReset={onReset} />;
   if (job.state === "cancelled") return <section className="single-task"><span className="single-task__icon"><Square /></span><h2>Reduction stopped</h2><p>{job.sourceName}</p><button className="primary-button single-task__action" disabled={disabled} onClick={onEdit}>Edit observation</button></section>;
-  if (job.state === "succeeded") return <ResultStep job={job} observerCode={observerCode} connected={Boolean(observerCode)} onConnect={onConnect} onSubmit={onSubmit} onRetrySubmission={onRetrySubmission} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} submissionJobId={submissionJobId} onReset={onReset} />;
+  if (job.state === "succeeded") return <ResultStep job={job} connected={Boolean(observerCode)} onConnect={onConnect} onSubmit={onSubmit} onRetrySubmission={onRetrySubmission} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} submissionJobId={submissionJobId} onReset={onReset} />;
   return job.progress >= 19 ? <RunStep job={job} /> : <InspectStep job={job} />;
 }
 
@@ -1428,7 +1428,7 @@ function FailureStep({ job, disabled = false, onRetry, onReset }: { job: JobReco
   return preliminary ? <><QuickLookCurve key={job.id} jobId={job.id} stopped />{details}</> : details;
 }
 
-function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onRetrySubmission, onCheckSubmission, checkingSubmission, submissionJobId, onReset }: { job: JobRecord; observerCode: string | null; connected: boolean; onConnect: () => void; onSubmit: () => void; onRetrySubmission: () => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null; onReset: () => void }) {
+function ResultStep({ job, connected, onConnect, onSubmit, onRetrySubmission, onCheckSubmission, checkingSubmission, submissionJobId, onReset }: { job: JobRecord; connected: boolean; onConnect: () => void; onSubmit: () => void; onRetrySubmission: () => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null; onReset: () => void }) {
   const resolveArtifact = useContext(ObservationArtifactContext);
   const resultUrl = (artifact: Artifact) => resolveArtifact?.(job.id, artifact.path) ?? artifactUrl(job, artifact);
   const plot = job.artifacts.find((artifact) => artifact.kind === "plot");
@@ -1442,13 +1442,19 @@ function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onRetry
   const inProgress = aavso?.state === "submitting" || checkingSubmission && submissionJobId === job.id;
   const needsReview = aavso?.state === "uncertain" && !inProgress;
   const submitLabel = submitted ? "Submitted to AAVSO" : inProgress ? aavso?.checking ? "View AAVSO check" : "View submission progress" : connected ? "Submit with AAVSO" : "Connect AAVSO";
-  const searchUrl = aavsoSearchUrl(job, observerCode);
+  const receiptOnly = awaitingAavsoReceipt(aavso);
   return <section className="result-workspace">
     <div className="result-plot">
       <div className="result-graph">{graphUrl ? <ResultPlot key={graphUrl} url={graphUrl} label="Light curve" target={job.target ?? "observation"} /> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}</div>
       {corner && <div className="result-graph"><ResultPlot key={corner} url={corner} label="Corner plot" target={job.target ?? "observation"} /></div>}
     </div>
-    <div className="result-summary"><span className="micro-label">{job.message === "Corrected light curve" ? "CORRECTED LIGHT CURVE" : "REDUCTION COMPLETE"}</span><h2>{job.target ?? job.sourceName}</h2><dl><div><dt>SNR</dt><dd>{fitSnr(quality)?.toFixed(1) ?? "—"}</dd></div>{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar.match(/^#\d+/)?.[0] ?? quality.comparisonStar}</dd></div>}<div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{quality?.transitOutsideFrames && <p className="submission-state submission-state--warning" role="status">EXOTIC predicted no transit midpoint in these frames, so this light curve may not show a transit. Check it before submitting.</p>}{submission && <a className="secondary-button result-download" href={resultUrl(submission)}><Download /> Download package</a>}{connected && !submitted && !inProgress && !needsReview && <p className="result-sharing-note">Submitting shares this observation under the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</p>}{aavso && <p className={submissionFailed ? "submission-state submission-state--error" : needsReview ? "submission-state submission-state--warning" : "submission-state"} role={submissionFailed ? "alert" : undefined}>{aavso.message}</p>}{job.execution?.kind !== "local" && job.sourceName.startsWith("LCO-") && !submitted && !inProgress && !needsReview && <LcoFilterRefit jobId={job.id} previousError={job.error} />}{needsReview ? <><button className="primary-button result-submit" disabled={checkingSubmission} onClick={onCheckSubmission}>{checkingSubmission ? <LoaderCircle className="spin" /> : <RefreshCw />} Check for receipt</button><a className="text-button submission-record" href={searchUrl} target="_blank" rel="noreferrer">Open AAVSO search <ArrowUpRight /></a><button className="secondary-button submission-record" disabled={checkingSubmission} onClick={onRetrySubmission}>I found no record. Submit again</button></> : <button className="primary-button result-submit" disabled={submitted || checkingSubmission && !inProgress} onClick={inProgress || connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}{submitted && aavso.receiptUrl && <WithdrawSubmission job={job} />}{(submissionFailed || needsReview) && <SupportLink jobId={job.id} stage="submission" />}<button className="text-button" onClick={onReset}>Start another reduction</button></div>
+    <div className="result-summary"><span className="micro-label">{job.message === "Corrected light curve" ? "CORRECTED LIGHT CURVE" : "REDUCTION COMPLETE"}</span><h2>{job.target ?? job.sourceName}</h2><dl><div><dt>SNR</dt><dd>{fitSnr(quality)?.toFixed(1) ?? "—"}</dd></div>{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar.match(/^#\d+/)?.[0] ?? quality.comparisonStar}</dd></div>}<div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{quality?.transitOutsideFrames && <p className="submission-state submission-state--warning" role="status">EXOTIC predicted no transit midpoint in these frames, so this light curve may not show a transit. Check it before submitting.</p>}{submission && <a className="secondary-button result-download" href={resultUrl(submission)}><Download /> Download package</a>}{connected && !submitted && !inProgress && !receiptOnly && <p className="result-sharing-note">Submitting shares this observation under the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</p>}{aavso && <p className={submissionFailed ? "submission-state submission-state--error" : needsReview ? "submission-state submission-state--warning" : "submission-state"} role={submissionFailed ? "alert" : undefined}>{aavso.message}</p>}{job.execution?.kind !== "local" && job.sourceName.startsWith("LCO-") && !submitted && !inProgress && !needsReview && <LcoFilterRefit jobId={job.id} previousError={job.error} />}{needsReview ? (
+      <button className="primary-button result-submit" disabled={checkingSubmission}
+        onClick={receiptOnly ? onCheckSubmission : onRetrySubmission}>
+        {checkingSubmission ? <LoaderCircle className="spin" /> : <RefreshCw />}
+        {receiptOnly ? "Check receipt" : "Resubmit"}
+      </button>
+    ) : <button className="primary-button result-submit" disabled={submitted || checkingSubmission && !inProgress} onClick={inProgress || connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}{submitted && aavso.receiptUrl && <WithdrawSubmission job={job} />}{(submissionFailed || needsReview) && <SupportLink jobId={job.id} stage="submission" />}<button className="text-button" onClick={onReset}>Start another reduction</button></div>
     <div className="result-geometry"><TransitVisualizer jobId={job.id} planetName={job.target} resultReady /></div>
     <ArtifactList job={job} />
   </section>;
@@ -1583,20 +1589,6 @@ function artifactUrl(job: JobRecord, artifact: Artifact) {
   // Publication changes updatedAt: replace any pre-upload cached image miss.
   const revision = encodeURIComponent(job.updatedAt);
   return `/api/jobs/${encodeURIComponent(job.id)}/artifacts/${artifact.path.split("/").map(encodeURIComponent).join("/")}?v=${revision}`;
-}
-
-function aavsoSearchUrl(job: JobRecord, observerCode: string | null) {
-  const params = new URLSearchParams({ search: "true" });
-  if (observerCode) params.set("obscode", observerCode);
-  if (job.target) params.set("exoplanet_name", job.target);
-  const observed = job.observedAt?.slice(0, 10);
-  if (observed && /^\d{4}-\d{2}-\d{2}$/.test(observed)) {
-    params.set("start_date", observed);
-    const end = new Date(`${observed}T00:00:00Z`);
-    end.setUTCDate(end.getUTCDate() + 1);
-    params.set("end_date", end.toISOString().slice(0, 10));
-  }
-  return `https://apps.aavso.org/exosite/?${params.toString()}`;
 }
 
 function formatBytes(bytes: number) {

@@ -563,7 +563,7 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
                     if receipt:
                         return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
                     if request.verify_only:
-                        return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="No AAVSO record confirmed. Check again later; this upload has not been retried.")
+                        return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="No matching report found on AAVSO.")
                     completed.append("Checked AAVSO for a duplicate report")
                     observing_setup = setup_for_job(work_root, request.job_id)
                     if observing_setup.get("instrument") == "liverpool":
@@ -608,6 +608,7 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
                             prefix = ("AAVSO acknowledged the upload." if result.status == SubmissionStatus.SUBMITTED
                                       else "The upload is unconfirmed.")
                             return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, search_unavailable=True,
+                                upload_acknowledged=result.status == SubmissionStatus.SUBMITTED,
                                 message=f"{prefix} AAVSO search is unavailable. Check the receipt later. Do not upload again.")
                         if receipt:
                             result = SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
@@ -616,7 +617,8 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
                             message = ("AAVSO accepted the upload, but its search has not listed the record yet. It will be confirmed "
                                        "automatically; do not upload it again.") if result.status == SubmissionStatus.SUBMITTED else (
                                        f"{result.message} AAVSO has not listed a matching report yet. Check AAVSO again before retrying.")
-                            result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=message)
+                            result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=message,
+                                upload_acknowledged=result.status == SubmissionStatus.SUBMITTED)
                     return result
 
                 for page_attempt in range(1, PAGE_ATTEMPTS + 1):
@@ -641,7 +643,8 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
             reason = "AAVSO search is unavailable." if unavailable else "The AAVSO duplicate check did not finish."
             message = f"{reason} No report was submitted. Try again shortly."
         set_progress(request.job_id, 100, message, active=False)
-        return SubmissionResponse(status=status, message=message, search_unavailable=unavailable)
+        return SubmissionResponse(status=status, message=message, search_unavailable=unavailable,
+                                  upload_acknowledged=UPLOAD_ACKNOWLEDGED in completed)
     except TimeoutError:
         if not acquired:
             message = "Another AAVSO submission is still running. No upload was submitted; try again shortly."
@@ -651,13 +654,14 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
         else:
             message, status = "AAVSO took too long to prepare the submission. No upload was submitted; try again.", SubmissionStatus.SETUP_MISMATCH
         set_progress(request.job_id, 100, message, active=False)
-        return SubmissionResponse(status=status, message=message)
+        return SubmissionResponse(status=status, message=message, upload_acknowledged=UPLOAD_ACKNOWLEDGED in completed)
     except PlaywrightError:
         message = "The AAVSO browser session ended without a receipt." if upload_started else "AAVSO's page did not finish loading. No upload was submitted; try again."
         set_progress(request.job_id, 100, message, active=False)
         return SubmissionResponse(
             status=SubmissionStatus.UNCERTAIN if upload_started else SubmissionStatus.SETUP_MISMATCH,
             message=message,
+            upload_acknowledged=UPLOAD_ACKNOWLEDGED in completed,
         )
     finally:
         turn.close()

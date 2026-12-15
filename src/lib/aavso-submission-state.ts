@@ -1,6 +1,6 @@
 import "server-only";
 import { query } from "@/lib/db";
-import { NO_MATCHING_RECORD, submissionAttemptExpired, unconfirmedState, type JobRow } from "@/lib/jobs";
+import { NO_MATCHING_RECORD, RECEIPT_PENDING, submissionAttemptExpired, unconfirmedState, type JobRow } from "@/lib/jobs";
 import { submissionProgress, type SubmissionServiceProgress } from "@/lib/submission";
 import { aavsoSubmissionPresent } from "@/lib/aavso-submission-presence";
 import { releaseSubmittedInputs } from "@/lib/worker";
@@ -74,16 +74,20 @@ export async function reconcileAavsoSubmission(job: JobRow, ownerId: string, pro
   if (!result && !missingAttempt && !submissionAttemptExpired(previous)) return job;
   const receipt = receiptUrl(result?.receipt_url);
   const succeeded = result?.status === "submitted" && Boolean(receipt);
-  const state = succeeded ? "submitted" : previous.checking ? unconfirmedState(previous)
+  const acknowledged = previous.uploadAcknowledged || result?.upload_acknowledged
+    || (current?.attempt_id === previous.attemptId && current?.upload_acknowledged);
+  const state = succeeded ? "submitted" : acknowledged ? "uncertain" : previous.checking ? unconfirmedState(previous)
     : !result || result.status === "uncertain" || result.status === "submitted" ? "uncertain" : "failed";
   const failedCheck = previous.checking && state === "failed";
   const submission = {
     state,
-    message: failedCheck && result?.status === "uncertain" && !result.search_unavailable ? NO_MATCHING_RECORD
+    message: acknowledged && !succeeded ? RECEIPT_PENDING
+      : failedCheck && result?.status === "uncertain" && !result.search_unavailable ? NO_MATCHING_RECORD
       : result?.message ?? (failedCheck ? "The AAVSO check ended before it finished. Nothing was submitted."
         : "The submission connection ended before AAVSO returned a receipt. Check AAVSO before retrying."),
     attemptedAt: previous.attemptedAt,
     attemptId: previous.attemptId,
+    ...(acknowledged && !succeeded ? { uploadAcknowledged: true } : {}),
     ...(!result && !previous.checking && previous.attemptId ? { outcomePending: true } : {}),
     ...(result?.search_unavailable ? { searchUnavailable: true } : {}),
     ...(succeeded ? { submittedAt: new Date().toISOString(), receiptUrl: receipt } : {}),

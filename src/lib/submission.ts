@@ -14,6 +14,7 @@ export type SubmissionServiceResult = {
   message: string;
   receipt_url?: string | null;
   search_unavailable?: boolean;
+  upload_acknowledged?: boolean;
 };
 
 export type SubmissionServiceProgress = {

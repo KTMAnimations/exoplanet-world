@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { reconcileAavsoSubmission, receiptUrl, cleanSubmittedInputs } from "@/lib/aavso-submission-state";
 import { aavsoSession } from "@/lib/aavso-session";
-import { NO_MATCHING_RECORD, SUBMISSION_WINDOW_MS, submissionAttemptExpired, unconfirmedState, type Artifact, type JobRow, type SubmissionState, serializeJob } from "@/lib/jobs";
+import { awaitingAavsoReceipt, NO_MATCHING_RECORD, RECEIPT_PENDING, SUBMISSION_WINDOW_MS, submissionAttemptExpired, unconfirmedState, type Artifact, type JobRow, type SubmissionState, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { cancelAavsoSubmission, submissionProgress, submitAavso, type SubmissionServiceResult } from "@/lib/submission";
 import { workerAction } from "@/lib/worker";
@@ -60,6 +60,7 @@ export async function POST(request: Request, context: Context) {
   let requestStarted = false;
   let claimStarted = false;
   let checking = false;
+  let acknowledged = false;
   let checkedFrom: SubmissionState | undefined;
   try {
     assertSameOrigin(request);
@@ -122,6 +123,10 @@ export async function POST(request: Request, context: Context) {
         return NextResponse.json({ job: serializeJob(job), error: "The attempt changed. Check the current submission status." }, { status: 409 });
       }
     }
+    // A successful upload can precede its search listing. Even a stale
+    // Resubmit click may only look for the receipt in that case.
+    acknowledged = awaitingAavsoReceipt(job.submission);
+    if (acknowledged) checking = true;
     if (checking) checkedFrom = job.submission?.state;
     if (job.submission?.state === "submitting") {
       if (submissionAttemptExpired(job.submission)) {
@@ -192,6 +197,7 @@ export async function POST(request: Request, context: Context) {
       state: "submitting",
       message: checking ? "Checking AAVSO for this EXOTIC report" : "Checking AAVSO connection",
       checking,
+      ...(acknowledged ? { uploadAcknowledged: true } : {}),
       ...(checking ? { checkedFrom } : {}),
       expiresAt: new Date(started + SUBMISSION_WINDOW_MS).toISOString(),
       attemptedAt,
@@ -240,11 +246,14 @@ export async function POST(request: Request, context: Context) {
 
     const receiptUrl = publicResult(result);
     const succeeded = result.status === "submitted";
-    const state = succeeded ? "submitted" : checking ? unconfirmedState({ checking, checkedFrom })
+    acknowledged ||= Boolean(result.upload_acknowledged);
+    const state = succeeded ? "submitted" : acknowledged ? "uncertain" : checking ? unconfirmedState({ checking, checkedFrom })
       : result.status === "uncertain" ? "uncertain" : "failed";
     const submission = {
       state,
-      message: checking && state === "failed" && result.status === "uncertain" && !result.search_unavailable ? NO_MATCHING_RECORD : result.message,
+      message: acknowledged && !succeeded ? RECEIPT_PENDING
+        : checking && state === "failed" && result.status === "uncertain" && !result.search_unavailable ? NO_MATCHING_RECORD : result.message,
+      ...(acknowledged && !succeeded ? { uploadAcknowledged: true } : {}),
       attemptedAt,
       attemptId,
       ...(result.search_unavailable ? { searchUnavailable: true } : {}),
@@ -274,7 +283,8 @@ export async function POST(request: Request, context: Context) {
       const attemptedAt = new Date().toISOString();
       const uncertain = {
         state: checking ? unconfirmedState({ checking, checkedFrom }) : requestStarted ? "uncertain" : "failed",
-        message: requestStarted ? "AAVSO did not return a submission receipt." : "The submission could not start. Try again.",
+        message: acknowledged ? RECEIPT_PENDING : requestStarted ? "AAVSO did not return a submission receipt." : "The submission could not start. Try again.",
+        ...(acknowledged ? { uploadAcknowledged: true } : {}),
         attemptedAt,
         attemptId,
         ...(!checking && requestStarted && attemptId ? { outcomePending: true } : {}),
@@ -318,33 +328,5 @@ export async function PATCH(request: Request, context: Context) {
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
     return NextResponse.json({ error: "Could not confirm cancellation. Check the submission status." }, { status: error instanceof SyntaxError ? 400 : 502 });
-  }
-}
-
-export async function DELETE(request: Request, context: Context) {
-  try {
-    assertSameOrigin(request);
-    const user = await requireUser();
-    const { id } = await context.params;
-    const cleared = await query<JobRow>(
-      `UPDATE jobs
-        SET submission = jsonb_set(
-          jsonb_set(submission, '{state}', '"failed"'::jsonb),
-          '{message}', to_jsonb('No AAVSO record was found. Ready to retry.'::text)
-        ), updated_at = now()
-        WHERE id = $1 AND user_id = $2 AND submission->>'state' = 'uncertain'
-        RETURNING *`,
-      [id, user.id],
-    );
-    if (!cleared.rows[0]) {
-      return NextResponse.json({ error: "This submission is not waiting for review." }, { status: 409 });
-    }
-    return NextResponse.json(
-      { job: serializeJob(cleared.rows[0]) },
-      { headers: { "Cache-Control": "no-store" } },
-    );
-  } catch (error) {
-    if (error instanceof Response) return error;
-    return NextResponse.json({ error: "Could not clear the submission attempt." }, { status: 500 });
   }
 }

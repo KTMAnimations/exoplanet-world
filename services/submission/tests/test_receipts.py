@@ -114,6 +114,32 @@ class ReceiptBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await find_matching_record(self.page, self.report, 'TEST'))
         self.assertEqual(self.download.await_count, 2)
 
+    async def test_only_completed_empty_search_for_this_observer_allows_submission(self):
+        form = '<input name="obscode" value="TEST"><input name="start_date">'
+        empty = '<p>No results were found.</p>'
+        for html in [form, form + '<p>Search failed</p>', form.replace('TEST', 'OTHER') + empty, form + empty]:
+            async def listing(route):
+                await route.fulfill(content_type='text/html', body=html)
+            await self.page.route('**/*', listing)
+            if html == form + empty:
+                self.assertIsNone(await find_matching_record(self.page, self.report, 'TEST'))
+            else:
+                with self.assertRaises(SubmissionError):
+                    await find_matching_record(self.page, self.report, 'TEST')
+            await self.page.unroute('**/*', listing)
+        self.download.assert_not_awaited()
+
+    async def test_script_only_next_page_finds_the_matching_report_before_a_retry(self):
+        async def listing(route):
+            page = int(parse_qs(urlparse(route.request.url).query).get("page", ["1"])[0])
+            await route.fulfill(content_type="text/html", body=(
+                '<input name="obscode" value="TEST"><input name="start_date">'
+                f'<a href="d/{18648 + page}">Download</a><p>Page {page} of 2</p>'))
+        await self.page.route("**/*", listing)
+        receipt = await find_matching_record(self.page, self.report, "TEST")
+        self.assertEqual(receipt, "https://apps.aavso.org/exosite/g/18650")
+        self.assertEqual(self.download.await_count, 2)
+
     async def test_new_link_is_checked_first_and_old_links_are_still_verified(self):
         listed = ["18649"]
         async def listing(route):

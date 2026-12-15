@@ -127,7 +127,10 @@ list a new record still follows the delayed receipt checks.
 When an upload loses its connection to the submission service, the next
 check looks up the original attempt before starting a new search. A late
 receipt confirms the upload. A definitive rejection before upload makes
-the report retryable. Automatic checks and **Check for receipt** never upload.
+the report retryable. **Resubmit** checks for an exact report and sends it
+only when the completed search finds no match. If AAVSO acknowledged the
+upload but the receipt is pending, the only action is **Check receipt**.
+Background checks never upload.
 
 ## Trust boundaries
 
@@ -136,7 +139,7 @@ the report retryable. Automatic checks and **Check for receipt** never upload.
 - Artifact routes check both job ownership and a worker-produced file allowlist.
 - The worker port must remain private in production.
 - The submission service has no public port and receives only allowlisted artifacts from the owning completed job.
-- A receipt blocks resubmission. An uncertain result requires the observer to confirm they found no record and explicitly request another upload. The retry reserves the reviewed attempt and report together and repeats the duplicate check before sending. The submission service runs one AAVSO attempt at a time without a per-account attempt limit.
+- A receipt or acknowledgement blocks resubmission. A retry reserves the reviewed attempt and report together and checks for duplicates before sending. The submission service runs one AAVSO attempt at a time without a per-account attempt limit.
 - Every public contribution must be reconciled to a real AAVSO record before gallery publication.
 - Production submission should preserve the exact EXOTIC version, initialization file, logs, checksum, and AAVSO receipt.
 

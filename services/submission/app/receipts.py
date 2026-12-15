@@ -155,7 +155,7 @@ async def find_matching_record(page, report: Path, observer_code: str, progress=
     if len(expected) > MAX_REPORT_BYTES:
         return None
     text = expected.decode("utf-8-sig")
-    codes = re.findall(r"^#OBSCODE\s*=\s*([^\r\n]+)", text, re.M)
+    codes = re.findall(r"^\s*#OBSCODE\s*=\s*([^\r\n]+)", text, re.M)
     if len(codes) != 1 or codes[0].strip().upper() != observer_code.upper():
         return None
     start, end = search_dates(text)
@@ -176,11 +176,26 @@ async def find_matching_record(page, report: Path, observer_code: str, progress=
             raise incomplete_search()
         visited.add(url)
         await search_page(page, url, progress)
-        # A maintenance/error page with no results is not an empty search.
-        if (not await page.locator('input[name="obscode"]').count()
-                or not await page.locator('input[name="start_date"]').count()):
+        # Read one snapshot. Exosite sometimes renders a page counter with a
+        # script-only Next control. A form alone is not a completed search.
+        listing = await page.evaluate(r"""() => {
+          const observer = document.querySelector('input[name="obscode"]');
+          if (!observer || !document.querySelector('input[name="start_date"]')) return null;
+          const text = document.body.innerText;
+          const position = text.match(/\bpage\s+(\d{1,4})\s+of\s+(\d{1,4})\b/i);
+          return {
+            observer: observer.value.trim(),
+            empty: /No results were found/i.test(text),
+            position: position && [Number(position[1]), Number(position[2])],
+            links: [...document.querySelectorAll('a[href]')].map(a => ({href: a.href, text: a.textContent.trim(), rel: a.rel})),
+          };
+        }""")
+        if not listing or (listing["observer"] and listing["observer"].upper() != observer_code.upper()):
             raise SearchUnavailable()
-        links = await page.locator('a[href]').evaluate_all("elements => elements.map(element => ({href: element.href, text: element.textContent.trim(), rel: element.rel}))")
+        links = listing["links"]
+        position = listing["position"]
+        if position and (position[0] != page_number or position[1] < page_number):
+            raise incomplete_search()
         page_records = []
         overflow = False
         for link in links:
@@ -195,6 +210,9 @@ async def find_matching_record(page, report: Path, observer_code: str, progress=
                 overflow = True
                 break
             page_records.append(record)
+        if not page_records and not overflow:
+            if page_number != 1 or not listing["empty"] or not listing["observer"]:
+                raise incomplete_search()
         # Search newly listed records first after uploading. Never use a
         # previous mismatch as proof of absence: recheck old IDs if needed.
         if checked:
@@ -210,6 +228,12 @@ async def find_matching_record(page, report: Path, observer_code: str, progress=
                 checked.add(record)
         if overflow:
             raise incomplete_search()
+        if position:
+            if page_number == position[1]:
+                complete = True
+                break
+            url = SEARCH_URL + "?" + urlencode({**params, "page": page_number + 1})
+            continue
         next_link = next((link["href"] for link in links if link["rel"] == "next" or link["text"].lower() in {"next", "next ›", "next »", "›", "»"}), None)
         parsed = urlparse(next_link or "")
         if parsed.scheme != "https" or parsed.hostname != "apps.aavso.org" or parsed.path.rstrip("/") != "/exosite":

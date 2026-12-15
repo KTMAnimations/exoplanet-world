@@ -568,7 +568,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/api-response': api,
     '@/lib/aavso-poll': compile('../src/lib/aavso-poll.ts', {}, { performance: windowMocks.performance ?? performance }),
     '@/lib/local-compute-budget': { setForegroundComputation: windowMocks.setForegroundComputation ?? (() => {}) },
-    '@/lib/jobs': { jobStatusLabel: job => job.state },
+    '@/lib/jobs': { ...compile('../src/lib/jobs.ts', {}, { Date }), jobStatusLabel: job => job.state },
     '@/lib/observation-inputs': { inputExpiryLabel },
     '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },
     '@/components/submit-all': { SubmitAll: 'SubmitAll' },
@@ -1130,7 +1130,11 @@ test("retrying an unconfirmed observation sends the reviewed report once without
     const workbench = d.render().find(node => node.props?.value?.workbench).props.value.workbench.props;
     const controls = d.nodes(d.exports.result({ job, connected: true, checkingSubmission: false,
       onRetrySubmission: () => workbench.onRetrySubmission(job), onCheckSubmission: workbench.onCheckSubmission }));
-    const retry = controls.find(node => node.props.children === "I found no record. Submit again");
+    const actions = controls.filter(node => node.props.className === "primary-button result-submit");
+    assert.equal(actions.length, 1);
+    const [retry] = actions;
+    assert.ok(retry.props.children.includes("Resubmit"));
+    assert.ok(!controls.some(node => /submission-record/.test(node.props.className ?? "")));
     await Promise.all([retry.props.onClick(), retry.props.onClick()]);
     assert.deepEqual(calls, [["/api/jobs/job/submit","POST"]]);
     assert.equal(r.sent(), 1);
@@ -1138,6 +1142,34 @@ test("retrying an unconfirmed observation sends the reviewed report once without
     assert.equal(r.job.submission.checking, false);
     assert.equal(d.states.jobs[0].submission.state, "submitting");
   }
+});
+
+test("an acknowledged upload only checks its receipt even after a missing listing or a stale Resubmit click", async () => {
+  for (const legacy of [false, true]) {
+    const submission = { state: "uncertain", attemptId: "old", attemptedAt: new Date().toISOString(),
+      ...(legacy ? { message: "AAVSO accepted the upload, but its search has not listed the record yet." } : { uploadAcknowledged: true }) };
+    const r = route({ submission, result: null });
+    const d = dashboard({}, async () => assert.fail("No network requests while rendering"));
+    const controls = d.nodes(d.exports.result({ job: { ...r.job, sourceName: "frames.zip" }, connected: true, checkingSubmission: false }));
+    const actions = controls.filter(node => node.props.className === "primary-button result-submit");
+    assert.equal(actions.length, 1);
+    assert.ok(actions[0].props.children.includes("Check receipt"));
+    await r.post(true, false, undefined, "old");
+    assert.equal(r.input().verifyOnly, true);
+    r.progress({ active: false, attempt_id: "attempt-123", result: { status: "uncertain", message: "No match" } });
+    const result = (await r.get()).body.job.submission;
+    assert.equal(result.state, "uncertain");
+    assert.equal(result.uploadAcknowledged, true);
+    assert.match(result.message, /accepted/);
+  }
+});
+
+test("a delayed acknowledgement arriving just before a retry changes it to a receipt lookup", async () => {
+  const r = route({ submission: { state: "uncertain", attemptId: "old", outcomePending: true }, result: null });
+  r.progress({ active: false, attempt_id: "old", result: { status: "uncertain", upload_acknowledged: true, message: "Accepted" } });
+  await r.post(true, false, undefined, "old");
+  assert.equal(r.input().verifyOnly, true);
+  assert.equal(r.job.submission.uploadAcknowledged, true);
 });
 
 test("a stale retry, a check or a changed report cannot authorize a new upload", async () => {
