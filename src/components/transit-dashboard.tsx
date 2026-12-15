@@ -62,7 +62,7 @@ import { reductionFailure } from "@/lib/reduction-failure";
 import { BrandLogo } from "@/components/brand-logo";
 import { AavsoVerification } from "@/components/aavso-verification";
 import { AavsoConnection } from "@/components/aavso-connection";
-import { CONNECTION_POLL_MS, startConnectionPoll } from "@/lib/aavso-poll";
+import { waitForSubmissionConnection } from "@/lib/aavso-poll";
 
 import { AccountSubmittedObservations } from "@/components/account-submitted-observations";
 import { aavsoSearchUrl as aavsoSubmissionsUrl } from "@/lib/aavso-observations";
@@ -965,50 +965,55 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       setToast("Connect AAVSO before submitting.");
       return;
     }
-    const controller=new AbortController();
-    submissionConnectionCheck.current=controller;
+    const controller = new AbortController();
+    submissionConnectionCheck.current = controller;
     setSubmissionChecking(false);
     setSubmissionError("");
-    setSubmissionProgress({percent:1,message:"Checking your AAVSO connection",active:true});
+    const progress = (percent: number, message: string) => setSubmissionProgress({ percent, message, active: true });
+    progress(1, "Checking your AAVSO connection");
     setSubmissionPreparation("connecting");
     setSubmissionOpen(job.id);
     setToast("");
-    const failed=(message:string)=>{setSubmissionPreparation("failed");setSubmissionProgress(null);setSubmissionError(message);setSubmissionOpen(null);setToast(message);};
+    let context = "Could not check the AAVSO connection";
     try {
       const local = browser.workspace?.jobs.get(job.id);
       if (local && !local.synced) {
-        setSubmissionProgress({percent:1,message:"Saving reduction results to your account",active:true});
+        context = "Could not save reduction results";
+        progress(1, "Saving reduction results to your account");
         await browser.workspace!.syncResults(local);
         if (controller.signal.aborted) return;
-        if (!local.synced) { failed(local.syncError || "Save the results before submitting."); return; }
-        setSubmissionProgress({percent:1,message:"Checking your AAVSO connection",active:true});
+        if (!local.synced) throw new Error(local.syncError || "Save the results before submitting.");
+        context = "Could not check the AAVSO connection";
+        progress(1, "Checking your AAVSO connection");
       }
       const warmed = warmConnection.current;
       const key = JSON.stringify([user?.id, connectedObserverCode ?? user?.observerCode, job.id]);
-      let connected = warmed?.key === key && !warmed.freshness.aborted ? await warmed.result : false;
+      const connected = warmed?.key === key && !warmed.freshness.aborted && await warmed.result;
       if (controller.signal.aborted) return;
-      // Match the sign-in dialog's local status poll, keeping the same retry window.
-      for (let waited = 0; !connected && waited < 210_000; waited += CONNECTION_POLL_MS) {
-        const remaining = startConnectionPoll();
-        const response = await fetch("/api/aavso/connection", { cache: "no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15_000)]) });
-        const connection = await readApiPayload<{ connected?: boolean; state?: string; percent?:number; message?: string; error?: string }>(response, "Could not check the AAVSO connection");
-        if(controller.signal.aborted)return;
-        if (response.ok && connection.connected) { connected = true; break; }
-        if (response.ok && connection.state === "connecting") {
-          setSubmissionProgress({percent:connection.percent ?? 5,message:connection.message ?? "Reconnecting your saved AAVSO login…",active:true});
-          const delay = remaining();
-          if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
-          if(controller.signal.aborted)return;
-          continue;
-        }
-        if (response.status === 428 || connection.state === "failed" || connection.state === "verification") { pendingConnectedSubmission.current={job,retryOf};setSubmissionOpen(null);setSubmissionPreparation("idle");setConnectOpen(true); return; }
-        failed(connection.error ?? "Could not check AAVSO connection. Try again."); return;
+      const status = connected ? "connected" : await waitForSubmissionConnection(controller.signal, progress);
+      if (controller.signal.aborted) return;
+      setSubmissionPreparation("idle");
+      setSubmissionProgress(null);
+      if (status === "sign-in") {
+        pendingConnectedSubmission.current = { job, retryOf };
+        setSubmissionOpen(null);
+        setConnectOpen(true);
+        return;
       }
-      if (!connected) { failed("AAVSO reconnection is still in progress. Try again shortly."); return; }
-      setSubmissionPreparation("idle");setSubmissionProgress(null);
+      context = "Could not confirm submission status. Check AAVSO before retrying";
       await submitJob(false, job, retryOf);
-    } catch { if(!controller.signal.aborted)failed("Could not check AAVSO connection. Try again."); }
-    finally { if(submissionConnectionCheck.current===controller)submissionConnectionCheck.current=null; }
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const message = apiErrorMessage(error, context);
+      setSubmissionPreparation("failed");
+      setSubmissionProgress(null);
+      setSubmissionError(message);
+      setSubmissionOpen(null);
+      setToast(message);
+      return;
+    } finally {
+      if (submissionConnectionCheck.current === controller) submissionConnectionCheck.current = null;
+    }
   };
 
   const connectForObservation = (job: JobRecord | null = activeJob) => {

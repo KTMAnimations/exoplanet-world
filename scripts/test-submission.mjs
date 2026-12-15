@@ -566,7 +566,10 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/listing-preloads': compile('../src/lib/listing-preloads.ts', {}, { fetch: fetcher }),
     'next/navigation': { useRouter: () => router, usePathname: () => pathname, useParams: () => ({ id: pathname.startsWith('/observations/') && pathname !== '/observations/new' ? pathname.split('/')[2] : undefined }) },
     '@/lib/api-response': api,
-    '@/lib/aavso-poll': compile('../src/lib/aavso-poll.ts', {}, { performance: windowMocks.performance ?? performance }),
+    '@/lib/aavso-poll': compile('../src/lib/aavso-poll.ts', { '@/lib/api-response': api }, {
+      performance: windowMocks.performance ?? performance, fetch: fetcher, AbortSignal, TypeError,
+      setTimeout: (callback, delay) => timers.push({ callback, delay }),
+    }),
     '@/lib/local-compute-budget': { setForegroundComputation: windowMocks.setForegroundComputation ?? (() => {}) },
     '@/lib/jobs': { ...compile('../src/lib/jobs.ts', {}, { Date }), jobStatusLabel: job => job.state },
     '@/lib/observation-inputs': { inputExpiryLabel },
@@ -739,17 +742,19 @@ test('the speculative AAVSO check never starts a login or updates the saved prof
   }
 });
 
-test('a missing AAVSO session opens sign-in without sending the report', async () => {
+test('missing sessions and verification open sign-in without retrying or sending the report', async () => {
   const job={id:'job',state:'succeeded',artifacts:[{kind:'report'},{kind:'plot'}]};
-  const requests=[];
-  const d=dashboard({loading:false,activeJob:job,user:{id:'owner',observerCode:'REAL'}},async(url,options)=>{
-    requests.push({url,method:options?.method??'GET'});
-    return Response.json({state:'verification',connected:false});
-  });
-  await d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
-  assert.equal(d.states.connectOpen,true);
-  assert.equal(d.states.submissionOpen,null);
-  assert.equal(requests.some(request=>request.method==='POST'),false);
+  for (const [state,status] of [['verification',200],['disconnected',200],['failed',200],[undefined,428]]) {
+    const requests=[];
+    const d=dashboard({loading:false,activeJob:job,user:{id:'owner',observerCode:'REAL'}},async(url,options)=>{
+      requests.push([url,options?.method??'GET']);
+      return Response.json({state,connected:false},{status});
+    });
+    await d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+    assert.equal(d.states.connectOpen,true);
+    assert.equal(d.states.submissionOpen,null);
+    assert.deepEqual(requests,[['/api/aavso/connection','GET']]);
+  }
 });
 
 test('closing submission preparation cancels its read and ignores the late connection result',async()=>{
@@ -1661,10 +1666,62 @@ test('dashboard polls coalesce submitted cleanup and back off on both success an
 });
 
 
+test('a reconnect survives temporary read failures and only sends one report', async () => {
+  const job = { id: 'job', state: 'succeeded', artifacts: [{kind:'report'}, {kind:'plot'}] };
+  const calls = [];
+  let now = 0;
+  const d = dashboard({ loading:false, activeJob:job, user:{id:'owner',observerCode:'REAL'} }, async (url, options) => {
+    calls.push(options.method ?? 'GET');
+    if (url.endsWith('/submit')) return Response.json({job:{...job,submission:{state:'submitting'}}});
+    if (calls.length === 1) throw new TypeError('Failed to fetch');
+    if (calls.length === 2) return new Response('<html>Gateway timeout</html>', {status:504});
+    if (calls.length === 3) return Response.json({state:'connecting', percent:65, message:'Connecting to AAVSO'});
+    if (calls.length === 4) return Response.json({error:'Temporarily unavailable'}, {status:502});
+    return Response.json({connected:true});
+  }, {performance:{now:()=>now}});
+  const flow = d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+  for (let i = 0; i < 4; i++) {
+    await new Promise(setImmediate);
+    assert.equal(d.states.submissionProgress.percent, i < 2 ? 1 : 65);
+    assert.equal(d.states.toast, '');
+    const delay = d.advanceTimer();
+    assert.equal(delay, 1200);
+    now += delay;
+  }
+  await flow;
+  assert.deepEqual(calls, ['GET', 'GET', 'GET', 'GET', 'GET', 'POST']);
+});
+
+test('a suspended tab or cancellation between status checks cannot start a late upload', async () => {
+  for (const cancel of [false, true]) {
+    const job = { id:'job', state:'succeeded', artifacts:[{kind:'report'},{kind:'plot'}] };
+    let now = 0, calls = 0;
+    const d = dashboard({ loading:false, activeJob:job, user:{id:'owner',observerCode:'REAL'} },
+      async () => Response.json(++calls === 1 ? {state:'connecting'} : {connected:true}), {performance:{now:()=>now}});
+    const flow = d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+    await new Promise(setImmediate);
+    if (cancel) d.render().find(node=>node.type==='button'&&node.props.children==='Cancel').props.onClick();
+    else now = 220_000;
+    d.advanceTimer();
+    await flow;
+    assert.equal(calls, 1);
+    assert.equal(d.states.submissionOpen, null);
+    if (cancel) assert.equal(d.states.toast, '');
+    else assert.match(d.states.toast, /reconnection is still in progress/);
+  }
+});
+
 test('connection preflight errors close the progress popup and leave a visible retry message',async()=>{
   const job={id:'job',state:'succeeded',artifacts:[{kind:'report'},{kind:'plot'}]};
-  const d=dashboard({loading:false,activeJob:job,user:{id:'owner',observerCode:'REAL'}},async()=>Response.json({error:'AAVSO is unavailable.'},{status:502}));
-  await d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+  const calls=[];
+  const d=dashboard({loading:false,activeJob:job,user:{id:'owner',observerCode:'REAL'}},async(url)=>{
+    calls.push(url);
+    return Response.json({error:'AAVSO is unavailable.'},{status:502});
+  });
+  const flow=d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+  for(let i=0;i<2;i++){await new Promise(setImmediate);d.advanceTimer();}
+  await flow;
+  assert.deepEqual(calls,Array(3).fill('/api/aavso/connection'));
   assert.equal(d.states.submissionOpen,null);
   assert.equal(d.states.submissionBusy,false);
   assert.equal(d.states.toast,'AAVSO is unavailable.');
