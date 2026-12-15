@@ -775,6 +775,15 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 
   const stopObservation = async (job: JobRecord, remove: boolean, markBadData = false) => {
     if (jobActionBusy) return;
+    const finishDeletion = () => {
+      clearObservationDrafts(job.id);
+      setJobs(current => current.filter(item => item.id !== job.id));
+      setDeleteCandidate(null);
+      if (window.location.pathname !== observationPath(job.id)) return;
+      // The source picker and the upload form share /observations/new.
+      setCheckoutOpened(false);
+      router.replace(job.progress >= 19 ? "/observations" : "/observations/new");
+    };
     setJobAction(remove ? "removing" : "cancelling");
     if (remove) setDeleteError("");
     mutatingJob.current = job.id;
@@ -802,10 +811,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         const discarding = local ? browser.discard(job.id) : Promise.resolve(true);
         discarding.catch(() => {});
         const localRemoved = await Promise.race([discarding, new Promise<"pending">(resolve => setTimeout(() => resolve("pending"), 15_000))]).catch(() => false);
-        clearObservationDrafts(job.id);
-        setJobs(current => current.filter(item => item.id !== job.id));
-        setDeleteCandidate(null); setCheckoutOpened(true);
-        if (window.location.pathname === observationPath(job.id)) router.replace("/observations");
+        finishDeletion();
         setToast(localRemoved === "pending" ? "Run deleted. This browser is still removing its copy."
           : !localRemoved ? "Run deleted. Close its other tab to remove this browser's copy."
           : markBadData && serverJob ? "Run removed. Dataset marked as bad for your account." : "Run deleted.");
@@ -821,21 +827,14 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           else await readApiResponse(response, "Could not delete this observation");
         }
         if (workspace?.jobs.has(job.id)) await readApiResponse(await workspace.fetch(`/api/jobs/${job.id}`, { method: "DELETE" }), "Could not remove the saved observation");
-        clearObservationDrafts(job.id);
-        setJobs(current => current.filter(item => item.id !== job.id));
-        setDeleteCandidate(null); setCheckoutOpened(true);
-        router.replace(job.progress >= 19 ? "/observations" : "/observations/new");
+        finishDeletion();
         setToast(job.progress >= 19 ? "Run deleted." : "Upload removed.");
         return;
       }
       const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}${remove ? markBadData ? "?badData=true" : "" : "/cancel"}`, { method: remove ? "DELETE" : "POST", signal: AbortSignal.timeout(60_000) });
       const payload = await readApiResponse<{ job?: JobRecord; removed?: boolean }>(response, remove ? "Could not delete this observation" : "Could not cancel the reduction");
       if (remove && payload?.removed) {
-        clearObservationDrafts(job.id);
-        setJobs((current) => current.filter((item) => item.id !== job.id));
-        setCheckoutOpened(true);
-        setDeleteCandidate(null);
-        if (window.location.pathname === observationPath(job.id)) router.replace(job.progress >= 19 ? "/observations" : "/observations/new");
+        finishDeletion();
         setToast(markBadData ? "Run removed. Dataset marked as bad for your account." : job.progress >= 19 ? "Run deleted." : "Upload removed.");
       } else if (payload?.job) {
         const updated = payload.job;
@@ -1375,7 +1374,14 @@ function RequestStep({ onCheckout, onHaveData, onBrowse }: { onCheckout: () => v
   const preloads = useContext(ListingPreloadsContext);
   const warm = useCallback(() => preloads?.warmArchives(), [preloads]);
   useEffect(() => whenIdle(warm), [warm]);
-  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><h2>Request a dataset</h2><Link className="primary-button single-task__action" href={PUBLIC_ARCHIVE_PATH} onTouchStart={warm} onPointerEnter={warm} onFocus={warm} onClick={onBrowse}><FileArchive /> Browse public archive<NavigationProgress /></Link><a className="secondary-button request-archive" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></a><button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button><SubmittedObservationHistory /></section>;
+  return <section className="single-task">
+    <span className="single-task__icon"><Telescope /></span>
+    <h2>Request a dataset</h2>
+    <Link className="primary-button single-task__action dataset-source" href={PUBLIC_ARCHIVE_PATH} onTouchStart={warm} onPointerEnter={warm} onFocus={warm} onClick={onBrowse}><FileArchive /> Browse public archive<NavigationProgress /></Link>
+    <a className="secondary-button single-task__action dataset-source" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></a>
+    <button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button>
+    <SubmittedObservationHistory />
+  </section>;
 }
 
 function UploadStep({ execution, progress, onUpload, onCheckout, onBrowse }: { execution: ReductionExecution; progress: number | null; onUpload: (file: File) => void; onCheckout: () => void; onBrowse: () => void }) {

@@ -2091,6 +2091,28 @@ test('a storage timer that fires late waits again, because this tab was paused',
   transaction.oncomplete();assert.deepEqual(await read,{id:'a'});
 });
 
+test('removing a failed upload returns to the source picker unless the user has already navigated away', async () => {
+  const source = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  const stopObservation = async');
+  const body = ts.transpileModule(source.slice(start, source.indexOf('\n  const retryObservation', start)), {}).outputText;
+  for (const local of [false, true]) for (const stillHere of [true, false]) {
+    const job = { id: 'job', state: 'failed', progress: 18, execution: local ? { kind: 'local', runtime: 'browser' } : null };
+    const calls = [];
+    const context = {
+      jobActionBusy: false, browserView: local, mutatingJob: { current: null }, jobs: [job], AbortSignal,
+      browser: { cancelPrefetch: async () => {}, jobs: [], workspace: null },
+      fetch: async () => Response.json({ removed: true }), readApiResponse: response => response.json(),
+      clearObservationDrafts() {}, setJobs() {}, setJobAction() {}, setDeleteError() {}, setDeleteCandidate() {}, setToast() {},
+      observationPath: id => `/observations/${id}`, window: { location: { pathname: stillHere ? '/observations/job' : '/observations/other' } },
+      setCheckoutOpened: open => calls.push(['checkout', open]), router: { replace: path => calls.push(['route', path]) },
+    };
+    vm.createContext(context);
+    vm.runInContext(body + '\nglobalThis.stop = stopObservation;', context);
+    await context.stop(job, true);
+    assert.deepEqual(calls, stillHere ? [['checkout', false], ['route', '/observations/new']] : []);
+  }
+});
+
 test('deletion finishes local cleanup when its account copy is already gone',async()=>{
   const source=readFileSync(new URL('../src/components/transit-dashboard.tsx',import.meta.url),'utf8');
   const start=source.indexOf('  const stopObservation = async');
@@ -2102,11 +2124,12 @@ test('deletion finishes local cleanup when its account copy is already gone',asy
     browser:{cancelPrefetch:async()=>{},jobs:[job],workspace,stop:async()=>workspace},AbortSignal,
     fetch:async(url,init)=>{calls.push(['server',init.method]);assert.ok(init.signal);return new Response(null,{status:404});},
     readApiResponse:response=>response.json(),setJobAction(){},setDeleteError:value=>errors.push(value),setToast(){},setJobs(){},
-    clearObservationDrafts(){},setDeleteCandidate(){},setCheckoutOpened(){},router:{replace:path=>calls.push(['route',path])},
+    observationPath:id=>`/observations/${id}`,window:{location:{pathname:'/observations/job'}},
+    clearObservationDrafts(){},setDeleteCandidate(){},setCheckoutOpened:open=>calls.push(['checkout',open]),router:{replace:path=>calls.push(['route',path])},
     apiErrorMessage:error=>error.message,encodeURIComponent};
   vm.createContext(context);vm.runInContext(body+'\nglobalThis.stop=stopObservation;',context);
   await context.stop(job,true);
-  assert.deepEqual(calls,[['server','DELETE'],['local','DELETE'],['route','/observations/new']]);
+  assert.deepEqual(calls,[['server','DELETE'],['local','DELETE'],['checkout',false],['route','/observations/new']]);
   assert.deepEqual(errors,['']);assert.equal(context.mutatingJob.current,null);
 });
 
