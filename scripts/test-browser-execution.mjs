@@ -608,6 +608,62 @@ test('plate solving interrupts optional browser checks, restores the checkpoint 
   }
 });
 
+test('local quick-look snapshots wake the correct workspace even when an update beats subscription', async () => {
+  const h = browserAdapter(), other = browserAdapter();
+  await h.workspace.run(h.job, {selection:{}});
+  await other.workspace.run(other.job, {selection:{}});
+  const path = '/api/jobs/job/quick-look';
+  const next = await h.workspace.fetch(path);
+  const gone = new AbortController(), alive = new AbortController();
+  let reads = 0;
+  next.whenUpdated(gone.signal, () => assert.fail('detached reader'));
+  gone.abort();
+  next.whenUpdated(alive.signal, () => reads++);
+  const preview = frames => ({event:'progress', quickLook:{frames}});
+  other.workers[0].onmessage({data:preview(9)});
+  await new Promise(setImmediate);
+  assert.equal(reads,0);
+  h.workers[0].onmessage({data:preview(1)});
+  h.workers[0].onmessage({data:preview(2)});
+  await new Promise(setImmediate);
+  assert.equal(reads,1,'the next read sees both updates');
+  next.whenUpdated(alive.signal, () => reads++);
+  await new Promise(setImmediate);
+  assert.equal(reads,2,'a late subscriber reads the current value immediately');
+  assert.deepEqual(await (await h.workspace.fetch(path)).json(),{preview:{frames:2}});
+  h.workspace.dispose(); other.workspace.dispose();
+});
+
+test('waiting model and target requests resume immediately on worker release and cancelled waits stay cancelled', async () => {
+  const h=browserAdapter();
+  const path='/api/jobs/job/transit-model';
+  h.workspace.active='job';
+  const target=await h.workspace.fetch('/api/jobs/job/selection/target-check',{method:'POST',body:'{}'});
+  assert.equal(target.status,409);
+  const gone=new AbortController(), current=new AbortController();
+  let wakeups=0;
+  target.whenUpdated(gone.signal,()=>assert.fail('cancelled target wakeup'));
+  target.whenUpdated(current.signal,()=>wakeups++,1500);
+  const cancelled=h.workspace.fetch(path,{signal:gone.signal});
+  const model=h.workspace.fetch(path);
+  gone.abort();
+  await cancelled.catch(()=>{});
+  assert.equal(h.commands.length,0);
+  h.workspace.active=null;
+  await new Promise(setImmediate);
+  assert.equal(wakeups,1);
+  assert.equal((await model).status,200);
+  assert.equal(h.commands.filter(c=>c.command==='transit-model').length,1);
+  const opening=new AbortController();
+  h.workspace.mounting={id:'job',promise:new Promise(()=>{})};
+  const duringOpen=h.workspace.fetch(path,{signal:opening.signal});
+  await new Promise(setImmediate);
+  opening.abort();
+  await duringOpen.catch(()=>{});
+  assert.equal(h.commands.filter(c=>c.command==='transit-model').length,1,'cancelling during mount does not start another read');
+  h.workspace.dispose();
+});
+
 test('browser comparison progress reaches the polled analysis status', async () => {
   const h = browserAdapter({ holdSnapshot: true });
   const options = { method: 'POST', body: JSON.stringify({ reference_file: 'frame.fits', revision: 'rev', target: [2, 2], comparisons: [[4, 4]] }) };
@@ -632,11 +688,15 @@ test('browser comparison progress reaches the polled analysis status', async () 
     assert.equal(status.total_frames, 45);
     assert.equal(status.started_at, preparing.started_at, 'Frame progress must not restart the elapsed timer');
   }
+  const listener = new AbortController();
+  let refreshed = 0;
+  (await analysis).whenUpdated(listener.signal, () => refreshed++, 3000);
   const worker = h.workers[0], checkpoint = worker.snapshotPending;
   worker.onmessage({ data: { id: worker.pending.id, result: { state: 'succeeded', completed_frames: 45, total_frames: 45, stars: [] } } });
   for (let i = 0; i < 30 && worker.snapshotPending === checkpoint; i++) await new Promise(resolve => setImmediate(resolve));
   const saving = await (await h.workspace.fetch('/api/jobs/job/diagnostics?status=true', options)).json();
   assert.equal(saving.state, 'solving');
+  assert.equal(refreshed, 0, 'Uncommitted star results cannot wake the reviewer');
   assert.equal(saving.message, 'Saving comparison-star results…');
   assert.equal(saving.completed_frames, undefined, 'Finished frame counts must not masquerade as save progress');
   assert.equal(saving.total_frames, undefined);
@@ -645,6 +705,7 @@ test('browser comparison progress reaches the polled analysis status', async () 
   assert.equal((await (await h.workspace.fetch('/api/jobs/job/diagnostics?status=true', options)).json()).message, saving.message);
   worker.onmessage({ data: { id: worker.snapshotPending.id, result: new Uint8Array([1, 2, 3]) } });
   for (let i = 0; i < 30 && h.workspace.active; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(refreshed, 1, 'The saved result wakes the reviewer without a poll');
   assert.equal((await (await h.workspace.fetch('/api/jobs/job/diagnostics?status=true', options)).json()).state, 'succeeded');
   h.workspace.dispose();
 });
@@ -1586,7 +1647,7 @@ test('a stalled startup is terminated, while a ready worker has no startup deadl
 test('an open, idle review loads what EXOTIC needs before Start, once, never during opening or ahead of other work', async () => {
   const scheduled = new Map(); let next = 0;
   const timers = { setTimeout: (callback, delay) => { scheduled.set(++next, { callback, delay }); return next; }, clearTimeout: id => scheduled.delete(id) };
-  const idle = () => [...scheduled.entries()].filter(([, timer]) => timer.delay === 15_000);
+  const idle = () => [...scheduled.entries()].filter(([, timer]) => timer.delay === 4000);
   const h = browserAdapter({ timers });
   const sent = () => h.commands.filter(message => message.command === 'prepare-reduce').length;
   await h.workspace.mount(h.job); await Promise.resolve();

@@ -236,11 +236,19 @@ def health() -> dict[str, str]:
 
 
 @app.get("/status/{job_id}", response_model=SubmissionProgress)
+async def read_status(job_id: UUID, auth: Auth, after: int | None = None) -> SubmissionProgress:
+    # A repeat read can return a new stage, challenge or receipt between polls.
+    # Leave room for the round trip within the dashboard's 1.2s interval.
+    if after is not None:
+        await submission_progress.wait_for_change(job_id, after, timeout=0.85)
+    return status(job_id, auth)
+
+
 def status(job_id: UUID, _: Auth) -> SubmissionProgress:
     current = submission_progress.get(job_id)
     if not current:
         raise HTTPException(status_code=404, detail="Submission progress is not available")
-    return SubmissionProgress(completed=current.completed, percent=current.percent, message=current.message, active=current.active,
+    return SubmissionProgress(revision=current.revision, completed=current.completed, percent=current.percent, message=current.message, active=current.active,
                               upload_acknowledged=UPLOAD_ACKNOWLEDGED in current.completed,
                               interaction_required=current.interaction_required, cancellable=current.cancellable,
                               attempt_id=current.attempt_id, result=current.result)

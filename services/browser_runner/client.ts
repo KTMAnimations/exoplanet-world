@@ -10,6 +10,7 @@ import { browserDiskAvailable, browserStorageBudget, localStorageKey, readLocalS
 import { downloadDirectoryFrames } from "@/lib/browser-directory-transfer";
 import { prefetchArchive, type ArchivePrefetch, type ArchivePrefetchStatus } from "@/lib/browser-import-prefetch";
 import { backgroundTimeout } from "@/lib/background-timer";
+import type { ObservationResponse } from "@/lib/execution-context";
 import { claimBackgroundComputation, watchForegroundComputation } from "@/lib/local-compute-budget";
 import type { FramePreparation, ObservationReview } from "@/lib/reduction-selection";
 import { BrowserFramePreparation } from "./frame-preparation";
@@ -70,6 +71,30 @@ const canonical = (value: unknown): string => JSON.stringify(value, (_key, item)
 type Reply = { id?: number; event?: string; error?: string; fatal?: boolean; sourceUnavailable?: boolean; result?: unknown; message?: string; log?: string;
   progress?: number; completed?: number; total?: number; quickLook?: unknown };
 const json = (body: unknown, status = 200) => Response.json(body, { status });
+
+// Keep the notification on this exact response. The worker can finish while
+// React is still reading JSON, or after the user has moved to a different job.
+function localSnapshot(body: unknown, changed: AbortSignal, status = 200): ObservationResponse {
+  const response: ObservationResponse = json(body, status);
+  response.whenUpdated = (lifetime, refresh, fallbackMs) => {
+    if (lifetime.aborted) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = () => {
+      changed.removeEventListener("abort", wake);
+      lifetime.removeEventListener("abort", cleanup);
+      clearTimeout(timer);
+    };
+    const wake = () => {
+      cleanup();
+      void Promise.resolve().then(() => { if (!lifetime.aborted) refresh(); });
+    };
+    if (changed.aborted) { wake(); return; }
+    lifetime.addEventListener("abort", cleanup, { once: true });
+    changed.addEventListener("abort", wake, { once: true });
+    if (fallbackMs !== undefined) timer = setTimeout(wake, fallbackMs);
+  };
+  return response;
+}
 const randomKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const detail = (error: unknown) => apiErrorMessage(error, "Local computation failed");
 // The reduction keeps running here when the account cannot be reached; only the progress shown on other devices lags.
@@ -97,7 +122,7 @@ const PROGRESS_NOTICE_MS = 250;
 const WORKER_STOPPED = /^The browser science worker (?:stopped|could not start)\. Retry to restore the observation\.$/;
 // Matched by scienceRuntimeNeedsReload, which offers a reload instead of a retry.
 const WORKER_REPLACED = "Scientific files unavailable. Reload this page.";
-const REDUCTION_PREPARATION_IDLE_MS = 15_000;
+const REDUCTION_PREPARATION_IDLE_MS = 4000;
 const STORAGE_OPEN_ATTEMPTS = 6;
 const STORAGE_WRITE_ATTEMPTS = 3;
 const STORAGE_LATE_MS = 2_000;
@@ -479,6 +504,7 @@ export class BrowserWorkspace {
   private framePreloads = new Map<string, number>();
   private framePreload: object | null = null;
   private quickLooks = new Map<string, unknown>();
+  private previewUpdate = new AbortController();
   private worker: Worker | null = null;
   private warmedFor: string | null = null;
   private downloadFrameWork: Promise<void> | null = null;
@@ -493,10 +519,21 @@ export class BrowserWorkspace {
   private pending = new Map<number, { jobId: string; resolve: (value: unknown) => void; reject: (error: Error) => void }>();
   private serial = 0;
   private operation = 0;
-  private active: string | null = null;
+  private activeId: string | null = null;
+  private operationFinished = new AbortController();
+  private get active() { return this.activeId; }
+  private set active(id: string | null) {
+    const previous = this.activeId;
+    this.activeId = id;
+    if (previous && previous !== id) {
+      const finished = this.operationFinished;
+      this.operationFinished = new AbortController();
+      finished.abort();
+    }
+  }
   private transferring: string | null = null;
   private backgroundAnalysis: { jobId: string; key: string; ready: Promise<void> } | null = null;
-  private preparation: { jobId: string; revision: string; runner: BrowserFramePreparation } | null = null;
+  private preparation: { jobId: string; revision: string; runner: BrowserFramePreparation; done: Promise<void> } | null = null;
   private registering = new Map<string, Promise<void>>();
   private artifactLoads = new Map<string, Promise<void>>();
   private importing = new Map<string, AbortController>();
@@ -824,6 +861,7 @@ export class BrowserWorkspace {
 
   dispose() {
     this.disposed = true;
+    this.operationFinished.abort();
     globalThis.removeEventListener?.("storage", this.generationChanged);
     this.lockAbort.abort(new Error("Browser workspace closed"));
     this.operation++;
@@ -989,7 +1027,12 @@ export class BrowserWorkspace {
               this.plateProgress(plate, data.message, data.log);
             }
           }
-          if (current && data.quickLook) this.quickLooks.set(current.id, data.quickLook);
+          if (current && data.quickLook) {
+            this.quickLooks.set(current.id, data.quickLook);
+            const previous = this.previewUpdate;
+            this.previewUpdate = new AbortController();
+            previous.abort();
+          }
           if (current) Object.assign(current, { ...(data.message ? { message: data.message } : {}),
             ...(data.progress !== undefined ? { progress: data.progress } : {}),
             ...(data.log ? { logTail: ((current.logTail || "") + data.log + "\n").slice(-16000) } : {}), updatedAt: new Date().toISOString() });
@@ -1064,13 +1107,16 @@ export class BrowserWorkspace {
   private prepareReductionWhenIdle(job: BrowserJob, checks = 0) {
     if (this.reductionPreparation) clearTimeout(this.reductionPreparation);
     this.reductionPreparation = null;
-    if (job.state !== "ready" || job.preparedOnly || job.sourceName.toLowerCase().endsWith(".txt") || checks > 40) return;
+    if (job.state !== "ready" || job.preparedOnly || this.reductionPrepared === this.worker
+      || job.sourceName.toLowerCase().endsWith(".txt") || checks * REDUCTION_PREPARATION_IDLE_MS > 600_000) return;
     this.reductionPreparation = setTimeout(() => {
       this.reductionPreparation = null;
       const worker = this.worker;
       if (!worker || this.mounted !== job.id || job.state !== "ready" || this.reductionPrepared === worker || !this.hasControl()) return;
       // Viewing frames, plate solving and the comparison check come first; ask again once they are quiet.
-      if (this.active || this.pending.size || this.mounting || this.backgroundAnalysis || this.preparation) { this.prepareReductionWhenIdle(job, checks + 1); return; }
+      if (this.active || this.pending.size || this.mounting || this.backgroundAnalysis || this.preparation || this.plateOperations.size) {
+        this.prepareReductionWhenIdle(job, checks + 1); return;
+      }
       this.reductionPrepared = worker;
       void this.rpc("prepare-reduce", job).catch(() => { if (this.reductionPrepared === worker) this.reductionPrepared = null; });
     }, REDUCTION_PREPARATION_IDLE_MS);
@@ -1163,14 +1209,10 @@ export class BrowserWorkspace {
     const statusKey = `${id}/review/preparation:${canonical({revision:review.revision})}`;
     const current = () => this.framePreload === token && !this.disposed && this.jobs.get(id) === job
       && Boolean(job.preparedOnly) && job.state === "ready" && !this.active && !this.mounting;
-    let status: FramePreparation | undefined;
-    while (current()) {
-      status = this.cache.get(statusKey) as FramePreparation | undefined;
-      if (!status || status.state === "failed") return;
-      if (status.state === "succeeded") break;
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
-    if (!current() || !status) return;
+    const preparation = this.preparation;
+    if (preparation?.jobId === id && preparation.revision === review.revision) await preparation.done;
+    const status = this.cache.get(statusKey) as FramePreparation | undefined;
+    if (!current() || status?.state !== "succeeded") return;
     const first = review.frames.find(frame => !frame.error && status.frames[frame.path]);
     const prepared = first && status.frames[first.path];
     if (!prepared) return;
@@ -1311,9 +1353,9 @@ export class BrowserWorkspace {
           if (!this.hasControl()) throw new Error("Control moved to another tab.");
           await stored("readwrite",store=>store.put(saved),"observation-state");
         },
-        pause: () => new Promise<void>((resolve,reject) => {
+        pause: delayMs => new Promise<void>((resolve,reject) => {
           const abort = () => {cancel();reject(signal.reason);};
-          const cancel = backgroundTimeout(() => {signal.removeEventListener("abort",abort);resolve();},1000);
+          const cancel = backgroundTimeout(() => {signal.removeEventListener("abort",abort);resolve();},delayMs);
           signal.addEventListener("abort",abort,{once:true});
           if (signal.aborted) abort();
         }),
@@ -2297,11 +2339,11 @@ export class BrowserWorkspace {
             current: () => this.preparation?.runner === runner && !this.disposed && !this.active && !this.mounting,
             progress: status => { this.cache.set(key, status); },
           });
-          this.preparation = {jobId:id, revision, runner};
+          const preparation = this.preparation = {jobId:id, revision, runner, done: Promise.resolve()};
           const unwatch = job.preparedOnly ? watchForegroundComputation(busy => { if (busy && job.preparedOnly) runner.cancel(); }) : () => {};
           this.cache.set(key, {revision, state:"preparing", completed:cached?.completed ?? 0,
             total:job.frameCount ?? 0, frames:cached?.frames ?? {}, message:"Preparing frames…"});
-          void runner.run(revision).catch(error => {
+          preparation.done = runner.run(revision).catch(error => {
             if (this.preparation?.runner === runner) this.cache.set(key, {...this.cache.get(key) as FramePreparation,
               state:"failed", message:detail(error)});
           }).finally(() => { unwatch(); release?.(); if (this.preparation?.runner === runner) this.preparation = null; });
@@ -2324,13 +2366,27 @@ export class BrowserWorkspace {
         while (this.active || this.mounting) {
           signal?.throwIfAborted();
           if (this.disposed) throw new Error("This browser's reduction engine has closed. Reload the page.");
-          await new Promise(resolve => setTimeout(resolve, 500));
+          const finished = this.operationFinished.signal;
+          const opening = this.active ? null : this.mounting?.promise;
+          await new Promise<void>((resolve, reject) => {
+            const cleanup = () => {
+              signal?.removeEventListener("abort", cancel);
+              finished.removeEventListener("abort", ready);
+            };
+            const ready = () => { cleanup(); resolve(); };
+            const cancel = () => { cleanup(); reject(signal?.reason); };
+            finished.addEventListener("abort", ready, { once: true });
+            signal?.addEventListener("abort", cancel, { once: true });
+            void opening?.then(ready, ready);
+          });
         }
         signal?.throwIfAborted();
         await this.mount(job);
         return json(await this.rpc("transit-model", job, parameters));
       }
-      if (action === "quick-look" && this.active === id) return json({ preview: this.quickLooks.get(id) ?? null });
+      if (action === "quick-look" && this.active === id) {
+        return localSnapshot({ preview: this.quickLooks.get(id) ?? null }, this.previewUpdate.signal);
+      }
       if (action === "quick-look" && job.state === "failed") return json({ preview: job.quickLook ?? null });
       if (["selection/suggestions", "diagnostics"].includes(action)) {
         const request: Json = action === "diagnostics" ? body : method === "POST" ? body : { ...parameters,
@@ -2346,6 +2402,7 @@ export class BrowserWorkspace {
             if (saved.state === "succeeded") this.cache.set(analysisKey, saved);
             return json(saved);
           }
+          if (current && this.backgroundAnalysis?.key === analysisKey) return localSnapshot(current, this.operationFinished.signal);
           return json(current ?? { ...request, frame_review_revision: request.revision, state: "idle", stars: [], message: "Ready to analyze" });
         }
         if (current && (current.state === "succeeded" || this.backgroundAnalysis?.key === analysisKey)) return json(current);
@@ -2372,11 +2429,11 @@ export class BrowserWorkspace {
           .catch(error => { if (operation === this.operation) this.cache.set(analysisKey, { ...queued, state: "failed", message: detail(error) }); })
           .finally(() => { if (operation === this.operation) { this.active = null; this.backgroundAnalysis = null;
             if (job.state === "ready") this.changed(job, { message: "Ready for review and reduction" }); } this.onChange(); });
-        return json(checking);
+        return localSnapshot(checking, this.operationFinished.signal);
       }
       const command = action === "selection/target-check" ? "target-check" : action === "selection/calibrate" ? "calibrate" : /^frames\/\d+$/.test(action) ? "frame" : action;
       if (!["target-check", "calibrate", "solve", "frame", "review", "report", "chart", "quick-look"].includes(command)) return json({ error: "This action is unavailable in the browser workspace" }, 404);
-      if (command === "target-check" && this.active) return json({ retry: true }, 409);
+      if (command === "target-check" && this.active) return localSnapshot({ retry: true }, this.operationFinished.signal, 409);
       const preloadingPixels = init?.priority === "low" && (command === "frame" || command === "calibrate");
       if (!preloadingPixels && (command === "frame" || command === "calibrate" || command === "review" && method === "PATCH")) {
         // Comparison checks outlive their controls when returning to frame

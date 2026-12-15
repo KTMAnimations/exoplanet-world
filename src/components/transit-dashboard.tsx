@@ -62,6 +62,7 @@ import { reductionFailure } from "@/lib/reduction-failure";
 import { BrandLogo } from "@/components/brand-logo";
 import { AavsoVerification } from "@/components/aavso-verification";
 import { AavsoConnection } from "@/components/aavso-connection";
+import { CONNECTION_POLL_MS, startConnectionPoll } from "@/lib/aavso-poll";
 
 import { AccountSubmittedObservations } from "@/components/account-submitted-observations";
 import { aavsoSearchUrl as aavsoSubmissionsUrl } from "@/lib/aavso-observations";
@@ -516,6 +517,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     if (!pendingSubmissionId) return;
     let cancelled = false;
     let polling = false;
+    let progressRevision: number | undefined;
     const interrupted = "Submission status is temporarily unavailable. Checking again automatically.";
     const showInterrupted = () => { if (!cancelled) setSubmissionError(interrupted); };
     const poll = async () => {
@@ -527,12 +529,16 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         let payload: { job?: JobRecord; progress?: SubmissionProgress; reconnect?: boolean; progressUnavailable?: boolean };
         if (confirmedSubmission) payload = { job: confirmedSubmission };
         else {
-          const response = await fetch(`/api/jobs/${pendingSubmissionId}/submit`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+          const response = await fetch(`/api/jobs/${pendingSubmissionId}/submit`, {
+            cache: "no-store", signal: AbortSignal.timeout(15_000),
+            headers: progressRevision ? { "x-progress-revision": String(progressRevision) } : undefined,
+          });
           if (!response.ok) { if (run === submissionRun.current) showInterrupted(); return; }
           payload = await response.json();
         }
         if (cancelled || run !== submissionRun.current || payload.job?.id !== pendingSubmissionId) return;
         const job = payload.job;
+        progressRevision = payload.progress?.active ? payload.progress.revision : undefined;
         if (payload.progressUnavailable && job.submission?.state === "submitting") showInterrupted();
         else setSubmissionError(current => current === interrupted ? "" : current);
         if (payload.progress) setSubmissionProgress(payload.progress);
@@ -977,15 +983,16 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       let connected = warmed?.key === key && !warmed.freshness.aborted ? await warmed.result : false;
       if (controller.signal.aborted) return;
       // Match the sign-in dialog's local status poll, keeping the same retry window.
-      const pollMs = 1200;
-      for (let waited = 0; !connected && waited < 210_000; waited += pollMs) {
+      for (let waited = 0; !connected && waited < 210_000; waited += CONNECTION_POLL_MS) {
+        const remaining = startConnectionPoll();
         const response = await fetch("/api/aavso/connection", { cache: "no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15_000)]) });
         const connection = await readApiPayload<{ connected?: boolean; state?: string; percent?:number; message?: string; error?: string }>(response, "Could not check the AAVSO connection");
         if(controller.signal.aborted)return;
         if (response.ok && connection.connected) { connected = true; break; }
         if (response.ok && connection.state === "connecting") {
           setSubmissionProgress({percent:connection.percent ?? 5,message:connection.message ?? "Reconnecting your saved AAVSO login…",active:true});
-          await new Promise(resolve => setTimeout(resolve, pollMs));
+          const delay = remaining();
+          if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
           if(controller.signal.aborted)return;
           continue;
         }

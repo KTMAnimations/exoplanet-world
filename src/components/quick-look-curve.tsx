@@ -47,6 +47,10 @@ export function QuickLookCurve({ jobId, target, stopped = false }: { jobId: stri
             // The registration display keeps growing until EXOTIC's preliminary fit replaces it.
             if (data.source !== REGISTRATION || stopped) return;
           } else if (stopped) return;
+          if (response.whenUpdated) {
+            response.whenUpdated(controller.signal, poll);
+            return;
+          }
         } else if (stopped || [401, 404].includes(response.status)) return;
       } catch { /* Keep the reduction running if the preview is unavailable. */ }
       if (!controller.signal.aborted) timer = setTimeout(poll, 5000);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useObservationFetch } from "@/lib/execution-context";
+import { useObservationFetch, type ObservationResponse } from "@/lib/execution-context";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Pixel } from "@/lib/reduction-selection";
@@ -27,6 +27,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
   useLayoutEffect(() => { identity.current = selection; }, [selection]);
   const [saved, setSaved] = useState<{ scope: string; identity: string; result: Result; notice?: string } | null>(null);
   const [starting, setStarting] = useState(false);
+  const started = useRef<{ selection: string; whenUpdated: ObservationResponse["whenUpdated"] } | null>(null);
   const [error, setError] = useState("");
   const valid = !!target && comparisons.length > 0;
   const covered = saved?.scope === scope && comparisons.every(point => (JSON.parse(saved.identity).comparisons as Pixel[]).some(previous => previous[0] === point[0] && previous[1] === point[1]));
@@ -56,12 +57,20 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
         const result = await readApiResponse<Result>(response, "Could not check comparison diagnostics");
         if (controller.signal.aborted || identity.current !== selection) return;
         setSaved(previous => ({ scope, identity: selection, result, notice: removalNotice(result) ?? (previous?.scope === scope ? previous.notice : undefined) })); setError("");
-        if (["queued", "solving"].includes(result.state)) timer = setTimeout(poll, 3000);
+        if (["queued", "solving"].includes(result.state)) {
+          if (response.whenUpdated) response.whenUpdated(controller.signal, poll, 3000);
+          else timer = setTimeout(poll, 3000);
+        }
       } catch (reason) {
         if (!controller.signal.aborted) { setError(apiErrorMessage(reason, "Could not check comparisons")); timer = setTimeout(poll, 6000); }
       }
     };
-    timer = setTimeout(() => { void poll(); }, 500);
+    // Only debounce edits. A started local check can notify us directly.
+    const pending = started.current;
+    if (!starting && pending?.selection === selection && pending.whenUpdated) {
+      started.current = null;
+      pending.whenUpdated(controller.signal, poll, 3000);
+    } else if (!starting) timer = setTimeout(() => { void poll(); }, 500);
     return () => { controller.abort(); clearTimeout(timer); };
   }, [fetch, jobId, scope, selection, valid, starting, disabled]);
 
@@ -70,7 +79,10 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
     try {
       const response = await fetch(`/api/jobs/${jobId}/diagnostics`, { method: "POST", headers: { "Content-Type": "application/json" }, body: selection, signal: AbortSignal.timeout(30_000) });
       const result = await readApiResponse<Result>(response, "Could not check comparisons");
-      if (identity.current === selection) setSaved(previous => ({ scope, identity: selection, result, notice: removalNotice(result) ?? (previous?.scope === scope ? previous.notice : undefined) }));
+      if (identity.current === selection) {
+        started.current = { selection, whenUpdated: response.whenUpdated };
+        setSaved(previous => ({ scope, identity: selection, result, notice: removalNotice(result) ?? (previous?.scope === scope ? previous.notice : undefined) }));
+      }
     } catch (reason) {
       if (identity.current === selection) setError(apiErrorMessage(reason, "Could not check comparisons"));
     } finally { setStarting(false); }

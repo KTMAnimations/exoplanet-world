@@ -89,7 +89,10 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
         validateAidReference(next, { ...reference, planet_name: planetName });
         if (abort.signal.aborted || currentIdentity.current !== identity) return;
         setResult(next); setResultIdentity(identity); setError("");
-        if (next.state === "queued" || next.state === "solving") timer = setTimeout(poll, 3000);
+        if (next.state === "queued" || next.state === "solving") {
+          if (response.whenUpdated) response.whenUpdated(abort.signal, poll, 3000);
+          else timer = setTimeout(poll, 3000);
+        }
       } catch (reason) {
         if (!abort.signal.aborted) {
           setError(apiErrorMessage(reason, "Could not check star suggestions"));

@@ -46,7 +46,9 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, pause
         // quietly without cancelling it or presenting a stale computation error.
         if (response.status === 409 && (await response.clone().json().catch(() => null))?.retry === true) {
           if (Date.now() - started >= DECISION_AFTER) report({ name: "TimeoutError" });
-          later(reported ? QUIET_RETRY : 1500);
+          const delay = reported ? QUIET_RETRY : 1500;
+          if (response.whenUpdated) response.whenUpdated(controller.signal, check, delay);
+          else later(delay);
           return;
         }
         const result = await readApiResponse<TargetCheckResult>(response, "Could not check the target pixels");

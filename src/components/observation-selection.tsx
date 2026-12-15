@@ -133,6 +133,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [preparationRetry, setPreparationRetry] = useState(0);
   const [preparedReference, setPreparedReference] = useState<FramePreview | null>(null);
   const preparationSnapshot = useRef<FramePreparation | null>(null);
+  const preparationWaiters = useRef(new Set<() => void>());
   const [referencePreview, setReferencePreview] = useState<FramePreview | null>(null);
   const [calibrated, setCalibrated] = useState<FramePreview | null>(null);
   const [solution, setSolution] = useState<PlateSolution | null>(null);
@@ -300,7 +301,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   // How far NASA's prediction sits from the published time, stated beside the published-time choice.
   const forecastOffset = predictionOffsetMinutes(transitEphemeris, forecastTransit?.midpoint);
 
-  useLayoutEffect(() => { preparationSnapshot.current = framePreparation; }, [framePreparation]);
+  useLayoutEffect(() => {
+    preparationSnapshot.current = framePreparation;
+    for (const wake of preparationWaiters.current) wake();
+  }, [framePreparation]);
   useLayoutEffect(() => { displayedSnapshot.current = { preview, view: previewView }; }, [preview, previewView]);
   const reviewedFrames = useMemo(() => (review?.frames ?? []).map(item => ({ ...item, ...framePreparation?.frames[item.path] })), [review?.frames, framePreparation?.frames]);
   const automaticReference = useMemo(() => !selectedReference && job.sourceName?.startsWith("MicroObservatory-")
@@ -332,8 +336,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           const state = preparationSnapshot.current?.state;
           if (state === "failed" || state === "succeeded") throw new Error("This frame could not be prepared. Review preparation status.");
           await new Promise<void>((resolve, reject) => {
-            const cancel = () => { clearTimeout(timer); reject(new DOMException("Preview cancelled", "AbortError")); };
-            const timer = setTimeout(() => { signal.removeEventListener("abort", cancel); resolve(); }, 250);
+            const cancel = () => { preparationWaiters.current.delete(wake); reject(new DOMException("Preview cancelled", "AbortError")); };
+            const wake = () => {
+              preparationWaiters.current.delete(wake);
+              signal.removeEventListener("abort", cancel);
+              resolve();
+            };
+            preparationWaiters.current.add(wake);
             signal.addEventListener("abort", cancel, { once: true });
             if (signal.aborted) cancel();
           });

@@ -17,6 +17,7 @@ export type SubmissionServiceResult = {
 };
 
 export type SubmissionServiceProgress = {
+  revision?: number;
   completed?: string[];
   upload_acknowledged?: boolean;
   percent: number;
@@ -128,8 +129,9 @@ export async function aavsoConnectionRequest(path: string, init: RequestInit = {
   return response;
 }
 
-export async function submissionProgress(jobId: string) {
-  const response = await fetch(`${submissionUrl()}/status/${encodeURIComponent(jobId)}`, {
+export async function submissionProgress(jobId: string, after?: number) {
+  const cursor = after !== undefined && Number.isSafeInteger(after) && after > 0 ? `?after=${after}` : "";
+  const response = await fetch(`${submissionUrl()}/status/${encodeURIComponent(jobId)}${cursor}`, {
     headers: submissionHeaders(),
     cache: "no-store",
     signal: AbortSignal.timeout(3_000),

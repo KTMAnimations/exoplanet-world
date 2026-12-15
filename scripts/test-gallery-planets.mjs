@@ -418,20 +418,23 @@ function loadCatalog({ facts, reply, disk = {} }) {
       "./planet-facts.ts": { planetFacts: async name => { requests.push(name); return facts(name); }, catalogJson: async url => { requests.push(url.pathname.split("/").pop()); return reply(url); } } })[name] });
   return { ...exports, requests, writes, files };
 }
-const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+const settle = () => new Promise(resolve => setImmediate(resolve));
 // Values made inside the sandbox are compared as plain JSON.
 const plain = value => JSON.parse(JSON.stringify(value));
 
 test("the catalog answers at once from what is saved and fills the rest in the background, two at a time", async () => {
   let running = 0, most = 0;
   const names = ["WASP-12 b", "HAT-P-32 b", "Qatar-1 b", "WASP-43 b", "TOI-9999.01"];
-  const cold = loadCatalog({ facts: async name => { most = Math.max(most, ++running); await settle(); running--; return name.startsWith("TOI") ? null : { name }; },
+  const lookup = Promise.withResolvers();
+  const cold = loadCatalog({ facts: async name => { most = Math.max(most, ++running); await lookup.promise; running--; return name.startsWith("TOI") ? null : { name }; },
     reply: url => url.pathname.endsWith("/exoplanet") ? [{ featured_media: 317626, acf: { exo_id: url.searchParams.get("exo_id"), planet_type: "Gas Giant", subtitle: "" } }]
       : { ...wasp12Media, credits: url.pathname.endsWith("317626") ? "NASA/JPL-Caltech" : "" } });
   // A cold start has nothing saved: the index renders with no catalog data and does not wait.
   assert.deepEqual(plain(await cold.planetCatalog(names)), {});
   assert.equal(cold.writes.length, 0);
-  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(running, 2);
+  lookup.resolve();
+  await settle();
   assert.equal(most, 2);
   const filled = await cold.planetCatalog(names);
   assert.deepEqual(Object.keys(filled), ["wasp12b", "hatp32b", "qatar1b", "wasp43b", "toi9999.01"]);
@@ -447,9 +450,11 @@ test("the catalog answers at once from what is saved and fills the rest in the b
 });
 
 test("a planet page waits a bounded time for a first lookup and never throws", async () => {
-  const slow = loadCatalog({ facts: async name => { await new Promise(resolve => setTimeout(resolve, 80)); return { name }; }, reply: () => [] });
+  const lookup = Promise.withResolvers();
+  const slow = loadCatalog({ facts: async name => { await lookup.promise; return { name }; }, reply: () => [] });
   assert.equal(await slow.planetCatalogEntry("WASP-12 b", 10), null);
-  await new Promise(resolve => setTimeout(resolve, 120));
+  lookup.resolve();
+  await settle();
   assert.deepEqual(plain(await slow.planetCatalogEntry("WASP-12 b", 10)), { facts: { name: "WASP-12 b" } });
   // NASA failing keeps the archive facts; the entry is marked for an early retry. A damaged file reads as empty.
   const partial = loadCatalog({ facts: async name => ({ name }), reply: () => { throw new Error("offline"); }, disk: { "/data/planet-catalog.json": "{not json" } });

@@ -24,6 +24,23 @@ test('Local archive imports prefetch during download; Server choices and reducti
   }
 });
 
+test('archive checks subtract elapsed work without adding delay after a slow download',async t=>{
+  let now=0, checks=0;
+  const pauses=[];
+  t.mock.method(performance,'now',()=>now);
+  await prefetchArchive({...defaults(initial()),
+    status:async()=>{
+      checks++;
+      if(checks===1){now+=200;return {pending:true};}
+      return status(checks===2?frames.slice(0,1):checks===3?frames.slice(0,2):frames,checks===4);
+    },
+    download:async query=>{now+=checks===2?750:1250;return source(frames[Number(query.get('frame'))]);},
+    pause:async ms=>{pauses.push(ms);now+=ms;},
+  });
+  assert.equal(checks,4);
+  assert.deepEqual(pauses,[800,250]);
+});
+
 test('verified frames reach client storage before the archive finishes and are not downloaded twice',async()=>{
   const saved=initial(),downloads=[],offered=[];let finalFrameReady=false,checkpoints=0;
   await prefetchArchive({...defaults(saved),

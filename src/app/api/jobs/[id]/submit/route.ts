@@ -34,14 +34,15 @@ function responseStatus(result: SubmissionServiceResult) {
   return 409;
 }
 
-export async function GET(_request: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
   try {
     const user = await requireUser();
     const { id } = await context.params;
     const existing = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     let job = existing.rows[0];
     if (!job) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
-    const status = await submissionProgress(id).catch(() => "unavailable" as const);
+    const after = job.submission?.state === "submitting" ? Number(request.headers.get("x-progress-revision")) : 0;
+    const status = await submissionProgress(id, after).catch(() => "unavailable" as const);
     const progress = status !== "unavailable" && status?.attempt_id === job.submission?.attemptId ? status : null;
     job = await reconcileAavsoSubmission(job, user.id, status, user.observerCode);
     return NextResponse.json({ progress, job: serializeJob(job), progressUnavailable: status === "unavailable",

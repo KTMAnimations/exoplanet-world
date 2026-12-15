@@ -562,6 +562,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/listing-preloads': compile('../src/lib/listing-preloads.ts', {}, { fetch: fetcher }),
     'next/navigation': { useRouter: () => router, usePathname: () => pathname, useParams: () => ({ id: pathname.startsWith('/observations/') && pathname !== '/observations/new' ? pathname.split('/')[2] : undefined }) },
     '@/lib/api-response': api,
+    '@/lib/aavso-poll': compile('../src/lib/aavso-poll.ts', {}, { performance: windowMocks.performance ?? performance }),
     '@/lib/local-compute-budget': { setForegroundComputation: windowMocks.setForegroundComputation ?? (() => {}) },
     '@/lib/jobs': { jobStatusLabel: job => job.state },
     '@/lib/observation-inputs': { inputExpiryLabel },
@@ -665,23 +666,25 @@ test('submitted observations refresh on the 30-second timer and returning to the
 
 test('one Submit click reuses the AAVSO connection and sends the report without another confirmation',async()=>{
   const job={id:'job',state:'succeeded',target:'TrES-3 b',artifacts:[{kind:'report'},{kind:'plot'}]};
+  let now=0;
   const requests=[];let release;
   const d=dashboard({loading:false,activeJob:job,user:{id:'owner',observerCode:'REAL'}},async(url,options)=>{
     requests.push({url,method:options?.method??'GET',body:options?.body&&JSON.parse(options.body)});
     if(url.endsWith('/submit')) return Response.json({job:{...job,submission:{state:'submitting'}}},{status:202});
     if(requests.length===1)return new Promise(resolve=>{release=()=>resolve(Response.json({state:'connecting',percent:65,message:'Reading your observer code in 6s'}));});
     return Response.json({state:'connected',connected:true});
-  });
+  }, {performance:{now:()=>now}});
   const workbench=d.render().find(node=>node.props?.value?.workbench).props.value.workbench;
   const flow=workbench.props.onSubmit(job);
   assert.equal(d.states.submissionOpen,'job');assert.equal(d.states.submissionPreparation,'connecting');
   assert.ok(d.render().some(node=>node.type?.name==='Modal'));
   await workbench.props.onSubmit(job);
   assert.equal(requests.length,1,'A second click cannot start another request');
+  now=750;
   release();await new Promise(resolve=>setImmediate(resolve));
   assert.match(d.states.submissionProgress.message,/Reading your observer code in 6s/);
   assert.equal(d.states.toast,'');assert.equal(requests.some(request=>request.method==='POST'),false);
-  assert.equal(d.advanceTimer(),1200,'reconnection follows the same status interval as sign-in');
+  assert.equal(d.advanceTimer(),450,'a 750 ms status read leaves 450 ms in the sign-in interval');
   await flow;
   assert.equal(d.states.submissionPreparation,'idle');assert.equal(d.states.submissionOpen,'job');
   assert.equal(d.states.submissionBusy,true);
@@ -832,14 +835,18 @@ test('an acknowledged upload closes its dialog once and a receipt from the accou
   const confirmed = { ...job, submission: { ...job.submission, state: 'submitted', receiptUrl: 'https://apps.aavso.org/exosite/g/19968' } };
   const user = { id: 'owner', observerCode: 'REAL' };
   const timers = new Map(), calls = [];
+  const revisions = [];
   let acknowledged = false, attempt = 'attempt', release, accountJob = job;
-  const response = () => Response.json({ job, progress: { active: true, percent: 92, attempt_id: attempt,
+  const response = () => Response.json({ job, progress: { active: true, percent: 92, attempt_id: attempt, revision: 17,
     upload_acknowledged: acknowledged, message: 'Checking AAVSO report' } });
   const d = dashboard({ pathname: '/observations/job' }, async (url, options) => {
     calls.push(options?.method ?? 'GET');
     if (url === '/api/auth/session') return Response.json({ user });
     if (url === '/api/jobs' || url === '/api/jobs?snapshot=1') return Response.json({ jobs: [accountJob] });
-    if (url.endsWith('/submit')) return new Promise(resolve => { release = () => resolve(response()); });
+    if (url.endsWith('/submit')) {
+      revisions.push(options?.headers?.['x-progress-revision']);
+      return new Promise(resolve => { release = () => resolve(response()); });
+    }
     if (url === '/api/gallery?view=cards') return Response.json({ contributions: [] });
     return Response.json({ job: accountJob });
   }, { setInterval(callback, delay) { timers.set(delay, callback); return delay; }, clearInterval(delay) { timers.delete(delay); } });
@@ -853,6 +860,7 @@ test('an acknowledged upload closes its dialog once and a receipt from the accou
   attempt = 'previous-attempt';
   const poll = () => timers.get(1200)();
   const stale = poll(); release(); await stale;
+  assert.deepEqual(revisions.slice(0, 2), [undefined, '17'], 'Only a repeat read waits for a new progress revision');
   assert.equal(d.states.submissionOpen, 'job', 'A stale acknowledgment cannot dismiss the current upload');
   attempt = 'attempt';
   const accepted = poll(); release(); await accepted;

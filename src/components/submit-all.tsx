@@ -73,11 +73,11 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
     }
     return false;
   };
-  const submitOne = async (job: JobRecord, previousConfirmed: boolean): Promise<Outcome & { reconnect?: boolean; review?: boolean; searchUnavailable?: boolean }> => {
+  const submitOne = async (job: JobRecord): Promise<Outcome & { reconnect?: boolean; review?: boolean; searchUnavailable?: boolean }> => {
     const latest = () => live.current.jobs.find(item => item.id === job.id);
     const before = latest()?.submission?.attemptedAt ?? "";
     let steps: string[] = [];
-    const ready = (previousConfirmed && !live.current.pipeline.busy) || await idle(120_000);
+    const ready = !live.current.pipeline.busy || await idle(120_000);
     if (stopping.current) return { state: "failed", message: "Cancelled before submitting." };
     if (!ready) return { state: "failed", message: "Another submission is still running. Not sent." };
     const candidate = latest();
@@ -141,13 +141,11 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
     if (!selected.length) return;
     stopping.current = false; setStopped(false); setRunning(true); setNotice("");
     setOutcomes(Object.fromEntries(selected.map(job => [job.id, { state: "waiting" } as Outcome])));
-    let previousConfirmed = false;
     for (const job of selected) {
       if (stopping.current) break;
       setOutcomes(current => ({ ...current, [job.id]: { state: "submitting" } }));
       setSending(job.id);
-      const outcome = await submitOne(job, previousConfirmed);
-      previousConfirmed = outcome.state === "submitted";
+      const outcome = await submitOne(job);
       setSending(null);
       setOutcomes(current => ({ ...current, [job.id]: outcome }));
       if (outcome.searchUnavailable) {
@@ -158,8 +156,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
       if (outcome.reconnect) { setNotice("AAVSO needs you to sign in again. The remaining observations were not sent."); break; }
       // An unconfirmed upload must be checked before anything else is sent under the same account.
       if (outcome.state === "uncertain") { setNotice("Stopped: one outcome is unconfirmed. Check it on AAVSO before sending the rest."); break; }
-      // Confirmed receipts already pass through the next job's idle check.
-      if (outcome.state === "failed" && !stopping.current && job !== selected.at(-1)) await pause(1000);
+      // Ordinary failures already passed two idle checks inside submitOne.
     }
     setSending(null); setRunning(false);
   };

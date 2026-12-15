@@ -14,7 +14,7 @@ export async function prefetchArchive(options: {
   download: (query: URLSearchParams, name: string, signal: AbortSignal, bytes?: number, sha256?: string) => Promise<LocalSource>;
   frameReady?: (path: string, source: LocalSource) => void;
   read: (source: LocalSource) => Promise<unknown>; remove: (source: LocalSource) => Promise<void>;
-  checkpoint: () => Promise<unknown>; pause: () => Promise<void>;
+  checkpoint: () => Promise<unknown>; pause: (delayMs: number) => Promise<void>;
 }) {
   const {saved, signal} = options;
   const verified = new WeakSet<LocalSource>();
@@ -22,9 +22,15 @@ export async function prefetchArchive(options: {
   let saving = Promise.resolve();
   let zipFailures = 0;
   while (!signal.aborted) {
-    const polledAt = Date.now();
+    // Include time spent fetching the manifest, checking hashes and saving
+    // this batch in the one-second interval between status requests.
+    const polledAt = performance.now();
+    const waitForNextPoll = async () => {
+      const remaining = 1000 - (performance.now() - polledAt);
+      if (remaining > 0) await options.pause(Math.ceil(remaining));
+    };
     const current = await options.status();
-    if ("pending" in current && current.pending) { await options.pause(); continue; }
+    if ("pending" in current && current.pending) { await waitForNextPoll(); continue; }
     if (!("version" in current) || current.version !== 1 || !["lco","liverpool","microobservatory"].includes(current.provider)
       || !/^[a-f0-9]{64}$/.test(current.selection) || !Number.isSafeInteger(current.total) || current.total < 1 || current.total > 10_000
       || !Array.isArray(current.files) || current.files.length > current.total) throw new Error("Invalid archive transfer manifest");
@@ -45,7 +51,7 @@ export async function prefetchArchive(options: {
             // A retry can replace the previous import's stream token between
             // status and download. Re-read it once before using the fallback.
             if (++zipFailures > 1) throw error;
-            await options.pause(); continue;
+            await options.pause(1000); continue;
           }
           const previous = saved.zip, previousToken = saved.zipToken;
           saved.zip = source; saved.zipToken = zip.token; verified.add(source);
@@ -102,7 +108,7 @@ export async function prefetchArchive(options: {
       if (failure) throw failure.reason;
       if (current.complete && current.files.length === current.total) return;
     }
-    if (Date.now() - polledAt < 1000) await options.pause();
+    await waitForNextPoll();
   }
   signal.throwIfAborted();
 }

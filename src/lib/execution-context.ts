@@ -6,10 +6,15 @@ export const ObservationLoadingContext = createContext("");
 
 // Only the observation controls use this transport. Account requests, server
 // polling and other observations must continue to use the real network.
-export const ObservationFetchContext = createContext<typeof fetch | null>(null);
+/** Local snapshots can wake a reader as soon as newer data exists. */
+export type ObservationResponse = Response & {
+  whenUpdated?: (lifetime: AbortSignal, refresh: () => void, fallbackMs?: number) => void;
+};
+type ObservationFetch = (...args: Parameters<typeof fetch>) => Promise<ObservationResponse>;
+export const ObservationFetchContext = createContext<ObservationFetch | null>(null);
 export const ObservationArtifactContext = createContext<((jobId: string, path: string) => string | undefined) | null>(null);
 const networkFetch: typeof fetch = (input, init) => globalThis.fetch(input, init);
-export function useObservationFetch(): typeof fetch {
+export function useObservationFetch(): ObservationFetch {
   return useContext(ObservationFetchContext) ?? networkFetch;
 }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { AavsoVerification } from "@/components/aavso-verification";
+import { CONNECTION_POLL_MS, startConnectionPoll } from "@/lib/aavso-poll";
 import { Check, LoaderCircle, LockKeyhole } from "lucide-react";
 import { apiErrorMessage, readApiPayload, readApiResponse } from "@/lib/api-response";
 import { type FormEvent, useEffect, useRef, useState } from "react";
@@ -47,6 +48,8 @@ export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvanc
     let timer: ReturnType<typeof setTimeout>;
     const started = Date.now();
     const poll = async () => {
+      const remaining = startConnectionPoll();
+      let delay = CONNECTION_POLL_MS;
       try {
         const response = await fetch(endpoint, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
         const payload = await readApiResponse<Connection>(response, "Could not connect to AAVSO");
@@ -63,6 +66,8 @@ export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvanc
           return;
         }
         if (payload.state === "disconnected") throw new Error("The AAVSO session ended. Sign in again.");
+        // A successful status read counts towards the interval. Keep the full retry delay on errors.
+        delay = remaining();
       } catch (cause) {
         if (!active || generation.current !== currentGeneration) return;
         setError(apiErrorMessage(cause, "Could not connect to AAVSO"));
@@ -71,7 +76,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvanc
           return;
         }
       }
-      if (active) timer = setTimeout(() => void poll(), 1200);
+      if (active) timer = setTimeout(() => void poll(), delay);
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
