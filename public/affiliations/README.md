@@ -11,6 +11,8 @@
 - `ucsb.svg`: the UC Santa Barbara wordmark artwork from the
   [university homepage](https://www.ucsb.edu/), with its original navy CSS color
   (`#003660`) embedded so the standalone SVG renders identically.
+- `scistarter.svg`: the [SciStarter wordmark](https://static.scistarter.org/backport/img/logo/svg/Standard__no-tagline.svg)
+  links to the [Exoplanet World project listing](https://scistarter.org/exoplanet-world).
 
 The files retain the original artwork, colors, and proportions. The logo banner
 follows Jane's description of the project's relationships.

@@ -45,12 +45,13 @@ export default function Home() {
           </figure>
         </section>
 
-        <section className={styles.affiliations} aria-label="NASA, AAVSO, Las Cumbres Observatory, and UC Santa Barbara">
+        <section className={styles.affiliations} aria-label="NASA, AAVSO, Las Cumbres Observatory, UC Santa Barbara, and SciStarter">
           <div className={styles.affiliationLogos}>
             <a href="https://science.nasa.gov/citizen-science/exoplanet-watch/" target="_blank" rel="noreferrer"><Image className={styles.nasa} src="/affiliations/nasa.svg" alt="NASA" width={110} height={92} unoptimized /></a>
             <a href="https://aavso.org/" target="_blank" rel="noreferrer"><Image className={styles.aavso} src="/affiliations/aavso.webp" alt="AAVSO" width={1920} height={582} unoptimized /></a>
             <a href="https://lco.global/" target="_blank" rel="noreferrer"><Image className={styles.lco} src="/affiliations/lco.jpg" alt="Las Cumbres Observatory" width={1280} height={227} unoptimized /></a>
             <a href="https://www.ucsb.edu/" target="_blank" rel="noreferrer"><Image className={styles.ucsb} src="/affiliations/ucsb.svg" alt="UC Santa Barbara" width={197} height={14} unoptimized /></a>
+            <a href="https://scistarter.org/exoplanet-world" target="_blank" rel="noreferrer"><Image className={styles.scistarter} src="/affiliations/scistarter.svg" alt="Exoplanet World on SciStarter" width={289} height={69} unoptimized /></a>
           </div>
         </section>
 
