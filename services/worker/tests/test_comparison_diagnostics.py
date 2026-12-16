@@ -180,8 +180,39 @@ class DiagnosticReuseTests(unittest.TestCase):
         self.assertEqual(result["stars"][0]["relative_frames"], 0)
         self.assertIn(SINGLE_COMPARISON_WARNING, result["warnings"])
 
+    def test_excluding_other_frames_reuses_only_retained_points_and_recomputes_screening(self):
+        self.points[2]["stars"] = [{"error": "Field tracking unavailable: ValueError"}] * 3
+        self.points[3]["stars"][0]["saturated"] = True
+        self.saved["alignment_failures"] = 1
+        self.manager.write(self.path, self.saved)
+        reduced = self.request.model_copy(update={"excluded_frames": ["c.fits", "d.fits"]})
+        with patch("app.comparison_diagnostics.diagnose") as scan:
+            result = self.manager.start(self.dataset, reduced)
+            restored = self.manager.start(self.dataset, self.request.model_copy(update={"excluded_frames": ["d.fits"]}))
+        scan.assert_not_called()
+        points = [self.points[i] for i in (0, 1, 4, 5)]
+        self.assertEqual(result["points"], points)
+        self.assertEqual(result["stars"], summarize(points, 3))
+        self.assertEqual(result["alignment_failures"], 0)
+        self.assertEqual(restored["alignment_failures"], 1)
+        self.assertEqual((result["completed_frames"], result["total_frames"]), (4, 4))
+        self.assertIsNone(result["stars"][0]["relative_scatter_percent"])
+        self.assertIn("inconclusive", result["screening"]["warnings"][0])
+        self.assertEqual(len(list(self.dataset.parent.glob("plate-solve-diagnostics-*.json"))), 1)
+
+    def test_reuse_needs_every_retained_frame_and_does_not_assume_the_first_is_the_reference(self):
+        request = self.request.model_copy(update={"reference_file": "b.fits"})
+        path, _, identity = self.manager.context(self.dataset, request)
+        self.points[0]["stars"][0] = {"outside_frame": True, "error": "Outside the image"}
+        self.manager.write(path, {**self.saved, "request": identity})
+        result = self.manager.status(self.dataset, request.model_copy(update={"excluded_frames": ["a.fits"]}))
+        self.assertEqual(result["points"][0]["file"], "b.fits")
+        self.assertEqual(result["screening"]["removed"], [])
+        self.manager.write(path, {**self.saved, "request": identity, "points": self.points[:-1]})
+        self.assertEqual(self.manager.status(self.dataset, request.model_copy(update={"excluded_frames": ["a.fits"]}))["state"], "idle")
+
     def test_new_stars_and_changed_reference_inputs_require_fresh_measurements(self):
-        for changes in [{"comparisons": [(70, 70)]}, {"reference_file": "b.fits"}, {"excluded_frames": ["c.fits"]}]:
+        for changes in [{"comparisons": [(70, 70)]}, {"reference_file": "b.fits"}]:
             with self.subTest(changes=changes):
                 self.assertEqual(self.manager.status(self.dataset, self.request.model_copy(update=changes))["state"], "idle")
 

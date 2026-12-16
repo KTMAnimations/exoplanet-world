@@ -397,7 +397,7 @@ def match_reference(data, header, request):
 
 def suggestions(root, request):
     from scipy.ndimage import maximum_filter
-    from app.comparison_stars import recommend, measure_star, saturation_limit, check_recommendations
+    from app.comparison_stars import candidate_identity, reference_candidates, recommend, measure_star, saturation_limit, check_recommendations
     from app.calibration import read_image, calibrate_reference
     from app.color_camera import identification_pixels
     from app.reference_context import reference_context
@@ -412,14 +412,13 @@ def suggestions(root, request):
     data, _ = read_image(path, calibrated=parsed.calibrated)
     data, raw = identification_pixels(data, header), identification_pixels(original, header)
     wcs, saved = reference_wcs(root, reference, parsed.calibrated, header, data.shape)
-    if request.get("wcs_digest"):
-        digest = saved["wcs_sha256"] if saved else hashlib.sha256(wcs.to_header().tostring().encode()).hexdigest()
-        if request["wcs_digest"] != digest:
-            raise ValueError("The plate solution changed. Check comparison stars on the current reference.")
-    if wcs.has_celestial:
-        result = recommend(data, raw, header, wcs, parsed.target, parsed.filter_name, parsed.method, event,
-                           lambda message: emit(message=message))
-    else:
+    digest = saved["wcs_sha256"] if saved else hashlib.sha256(wcs.to_header().tostring().encode()).hexdigest()
+    if request.get("wcs_digest") and request["wcs_digest"] != digest:
+        raise ValueError("The plate solution changed. Check comparison stars on the current reference.")
+    def compute():
+        if wcs.has_celestial:
+            return recommend(data, raw, header, wcs, parsed.target, parsed.filter_name, parsed.method, event,
+                             lambda message: emit(message=message))
         finite = data[np.isfinite(data)]
         if not finite.size:
             raise ValueError("No finite image pixels")
@@ -446,8 +445,10 @@ def suggestions(root, request):
                 "score": ratio + min(1., star["snr"] / 200), "magnitude": None, "magnitude_band": None,
                 "reasons": ["Measured in this image; catalog color and variability are unavailable"]})
         candidates.sort(key=lambda candidate: candidate["score"], reverse=True)
-        result = {"stars": candidates[:10], "warnings": ["No celestial WCS: image-only suggestions. Review the field and run comparison diagnostics before reducing."],
+        return {"stars": candidates[:10], "warnings": ["No celestial WCS: image-only suggestions. Review the field and run comparison diagnostics before reducing."],
                   "rejected": [], "message": f"Measured {len(candidates[:10])} image-based comparison candidates."}
+
+    result = reference_candidates(root / "dataset", candidate_identity(parsed, digest), compute)
     from app.frame_exclusions import load_exclusions
     excluded = load_exclusions(root, read_json(root / "observation-review.json"), parsed.revision)
     result = check_recommendations(root / "dataset", parsed.reference_file, parsed.revision, parsed.target,
@@ -467,19 +468,20 @@ def diagnostics_status(root, request):
 
 def diagnostics(root, request):
     from app.models import ComparisonDiagnosticsRequest
-    from app.comparison_diagnostics import diagnose
-    from app.reference_context import reference_context
+    from app.comparison_diagnostics import diagnose, diagnostics as manager
     parsed = ComparisonDiagnosticsRequest.model_validate(request)
-    reference_context(root / "dataset", parsed.reference_file, parsed.revision)
-    review = observation_review(root)
-    frames = [item for item in review["frames"] if item["path"] not in parsed.excluded_frames and not item["error"]]
-    if not frames:
-        raise ValueError("Keep readable science frames")
+    dataset = root / "dataset"
+    saved = manager.status(dataset, parsed)
+    if saved["state"] == "succeeded":
+        return saved
+    path, frames, identity = manager.context(dataset, parsed)
     emit(completed=0, total=len(frames), message=f"Measuring comparison stars: 0 of {len(frames)}")
-    result = diagnose(root / "dataset", parsed, frames, Event(),
+    result = diagnose(dataset, parsed, frames, Event(),
         lambda completed, total: emit(completed=completed, total=total, message=f"Measuring comparison stars: {completed} of {total}"))
-    return {**result, "state": "succeeded", "request": parsed.model_dump(mode="json"),
-            "completed_frames": len(frames), "total_frames": len(frames), "message": "Comparison diagnostics completed"}
+    completed = {**result, "state": "succeeded", "request": identity,
+                 "completed_frames": len(frames), "total_frames": len(frames), "message": "Comparison diagnostics completed"}
+    manager.write(path, completed)
+    return completed
 
 
 class Log(io.TextIOBase):

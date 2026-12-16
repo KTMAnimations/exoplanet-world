@@ -209,17 +209,21 @@ class BrowserPlateSolveTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("browser_progress_engine", Path(__file__).resolve().parents[2] / "browser_runner" / "engine.py")
         engine = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(engine)
-        frames = [{"path": "science/frame.fits", "error": None}, {"path": "excluded.fits", "error": None}]
+        from app.reference_context import review_revision
+        frames = [{"path": name, "width": 80, "height": 60, "error": None} for name in ("science/frame.fits", "excluded.fits")]
+        (self.root / "dataset/science").mkdir(parents=True)
+        for frame in frames:
+            (self.root / "dataset" / frame["path"]).write_bytes(image_bytes())
+        (self.root / "observation-review.json").write_text(json.dumps({"frames": frames}))
         events = []
         def diagnose(_dataset, _request, selected, _event, progress):
             self.assertEqual(selected, frames[:1])
             self.assertEqual(events[-1], {"completed": 0, "total": 1, "message": "Measuring comparison stars: 0 of 1"})
             progress(1, 1)
             return {"stars": []}
-        request = {"reference_file": "science/frame.fits", "revision": "a" * 64,
+        request = {"reference_file": "science/frame.fits", "revision": review_revision({"frames": frames}),
                    "target": [20, 20], "comparisons": [[40, 30]], "excluded_frames": ["excluded.fits"]}
-        with patch("app.reference_context.reference_context"), patch.object(engine, "observation_review", return_value={"frames": frames}), \
-                patch.object(engine, "emit", side_effect=lambda **event: events.append(event)), patch("app.comparison_diagnostics.diagnose", side_effect=diagnose):
+        with patch.object(engine, "emit", side_effect=lambda **event: events.append(event)), patch("app.comparison_diagnostics.diagnose", side_effect=diagnose):
             result = engine.diagnostics(self.root, request)
         self.assertEqual(result["completed_frames"], 1)
         self.assertEqual(result["total_frames"], 1)

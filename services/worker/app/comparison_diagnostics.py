@@ -33,15 +33,17 @@ def cache_key(identity):
     return hashlib.sha256(json.dumps([VERSION, identity], sort_keys=True).encode()).hexdigest()
 
 
-def subset_result(saved, identity):
+def subset_result(saved, identity, frames):
     """Reuse aperture measurements, but recompute ratios for the retained ensemble."""
     original = saved.get("request", {})
     if not isinstance(original, dict):
         return None
-    # The measurements cover only the comparison stars, so a moved target reuses them.
-    if {key: value for key, value in original.items() if key not in {"comparisons", "target"}} != {
-        key: value for key, value in identity.items() if key not in {"comparisons", "target"}
-    }:
+    # Each frame is tracked directly against the same reference. A different
+    # target, fewer comparison stars or fewer frames need only a new summary.
+    variable = {"comparisons", "target", "excluded_frames"}
+    if {key: value for key, value in original.items() if key not in variable} != {
+        key: value for key, value in identity.items() if key not in variable
+    } or not set(original["excluded_frames"]).issubset(identity["excluded_frames"]):
         return None
     try:
         indices = [original["comparisons"].index(pixel) for pixel in identity["comparisons"]]
@@ -50,8 +52,19 @@ def subset_result(saved, identity):
     result = {**saved, "request": identity}
     if saved.get("state") == "succeeded":
         try:
-            points = [{**point, "stars": [point["stars"][index] for index in indices]} for point in saved["points"]]
+            by_file = {point["file"]: point for point in saved["points"]}
+            if len(by_file) != len(saved["points"]):
+                return None
+            # Require complete coverage and preserve review order, including
+            # which frame EXOTIC will use to initialize tracking.
+            points = []
+            for frame in frames:
+                point = by_file[frame["path"]]
+                points.append({**point, "stars": [point["stars"][index] for index in indices]})
             result.update(points=points, stars=summarize(points, len(indices)),
+                          completed_frames=len(points), total_frames=len(points),
+                          alignment_failures=sum(any(star.get("error", "").startswith("Field tracking unavailable:")
+                                                     for star in point["stars"]) for point in points),
                           aperture_radii=[saved["aperture_radii"][index] for index in indices])
             result["screening"] = selection_screening(points, identity["comparisons"])
         except (KeyError, IndexError, TypeError, ValueError):
@@ -216,23 +229,21 @@ class DiagnosticsManager:
         return dataset.parent / f"plate-solve-diagnostics-{key}.json", frames, identity
 
     def status(self, dataset, request):
-        path, _, identity = self.context(dataset, request)
+        path, frames, identity = self.context(dataset, request)
         with self.lock:
             try:
                 saved = json.loads(path.read_text())
             except (OSError, ValueError):
-                saved = self.reuse_measurements(path, identity)
+                saved = self.reuse_measurements(path, identity, frames)
                 if saved is None:
                     return {"state": "idle", "request": identity}
-                if saved["state"] == "succeeded":
-                    self.write(path, saved)
                 return saved
             if saved["state"] in {"queued", "solving"} and path not in self.tasks:
                 saved.update(state="failed", message="Diagnostics interrupted. Run the check again.")
                 self.write(path, saved)
         return saved
 
-    def reuse_measurements(self, path, identity):
+    def reuse_measurements(self, path, identity, frames):
         pending = None
         for candidate in sorted(path.parent.glob("plate-solve-diagnostics-*.json")):
             try:
@@ -242,9 +253,13 @@ class DiagnosticsManager:
                     continue
                 if saved["state"] != "succeeded" and not (saved["state"] in {"queued", "solving"} and candidate in self.tasks):
                     continue
-                result = subset_result(saved, identity)
+                result = subset_result(saved, identity, frames)
                 if result is not None:
                     if result["state"] == "succeeded":
+                        # Avoid checkpointing another full copy of the same
+                        # per-frame measurements after every exclusion edit.
+                        if saved["request"]["excluded_frames"] == identity["excluded_frames"]:
+                            self.write(path, result)
                         return result
                     pending = pending or result
             except (OSError, ValueError, KeyError, TypeError):

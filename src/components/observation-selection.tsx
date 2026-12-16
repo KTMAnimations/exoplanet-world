@@ -1063,7 +1063,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           } : undefined}
           target={target} selectedComparisons={comparisons} comparisonLabels={selectedLabels} filterName={settings.filter_name} onSuggestedMarkers={receiveSuggestedMarkers}
           onRemoveComparison={(point) => { setComparisons(comparisons.filter(existing => Math.hypot(existing[0] - point[0], existing[1] - point[1]) >= 6)); setConfirmed(false); setError(""); }}
-          onApplySuggestions={(pixels) => {
+          onApplySuggestions={exclusionSaving || exclusionError ? undefined : (pixels) => {
             const next = [...comparisons];
             for (const point of pixels) {
               if (next.length >= 10) break;

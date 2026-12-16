@@ -10,7 +10,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
 
-from app.comparison_stars import ComparisonSuggester, band_for_filter, coordinate, measure_star, recommend, saturation_limit
+from app.comparison_stars import ComparisonSuggester, band_for_filter, candidate_identity, coordinate, measure_star, recommend, saturation_limit
 from app.astrometry import plate_solver
 from app.models import ComparisonSuggestionRequest, ComparisonDiagnosticsRequest
 from app.comparison_diagnostics import cache_key, diagnostics
@@ -201,7 +201,8 @@ class ComparisonStarTests(unittest.TestCase):
             output = Path(temporary) / "suggestions.json"
             request = ComparisonSuggestionRequest(reference_file="first.fits", revision="a" * 64,
                 planet_name="WASP-12 b", target=self.target, filter_name="V")
-            context = {"reference_file": "first.fits", "revision": "a" * 64, "suggestion_excluded_frames": ["excluded.fits"]}
+            context = {"reference_file": "first.fits", "revision": "a" * 64, "suggestion_excluded_frames": ["excluded.fits"],
+                       "candidate_identity": candidate_identity(request, "test-wcs")}
             candidate = {"label": "bad", "pixel": [120, 80]}
             measurements = {"points": [{"stars": [{"flux": 100, "saturated": True}]} for _ in range(10)]}
             check_request = ComparisonDiagnosticsRequest(reference_file=context["reference_file"], revision=context["revision"],
@@ -260,7 +261,7 @@ class ComparisonStarTests(unittest.TestCase):
             request = {"reference_file":"frame0.fits","revision":revision,"target":list(self.target),"planet_name":"WASP-12 b","filter_name":"V","calibrated":False,"method":"hybrid"}
             stars = [{"label":str(i),"pixel":list(point),"source":"Image","reasons":[]} for i,point in enumerate([(120,80),(170,120)])]
             progress = []; engine.emit_callback = lambda message: progress.append(json.loads(message))
-            with patch.object(engine,"reference_wcs",return_value=(self.wcs,None)), patch("app.comparison_stars.recommend",return_value={"stars":stars,"warnings":[],"rejected":[]}), patch("app.comparison_diagnostics.diagnose",wraps=diagnose) as measure:
+            with patch.object(engine,"reference_wcs",return_value=(self.wcs,None)), patch("app.comparison_stars.recommend",return_value={"stars":stars,"warnings":[],"rejected":[]}) as recommend, patch("app.comparison_diagnostics.diagnose",wraps=diagnose) as measure:
                 result = engine.suggestions(root,request)
                 self.assertEqual(result["state"],"succeeded")
                 self.assertEqual([(p["completed"],p["total"]) for p in progress if "completed" in p],[(0,2),(1,2),(2,2)])
@@ -269,7 +270,14 @@ class ComparisonStarTests(unittest.TestCase):
                 self.assertEqual(cached["state"],"succeeded"); self.assertEqual(cached["source"],"suggestions")
                 self.assertEqual(cached["completed_frames"],2)
                 self.assertEqual([point["file"] for point in cached["points"]],["frame0.fits","frame2.fits"])
+                save_exclusions(root,review,revision,["frame1.fits","frame2.fits"])
                 engine.suggestions(root,request)
+                check["excluded_frames"].append("frame2.fits")
+                self.assertEqual(engine.diagnostics_status(root,check)["total_frames"],1)
+                recommend.assert_called_once()
+                measure.assert_called_once()
+                engine.suggestions(root,{**request, "filter_name": "B"})
+                self.assertEqual(recommend.call_count, 2)
                 measure.assert_called_once()
 
 

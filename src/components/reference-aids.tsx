@@ -366,6 +366,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     {error && error.message !== solveMessage && <p className="star-error" role="alert">{error.message} {error.action === "solve" && keyError && <Link href="/settings#astrometry-settings">Configure Astrometry.net key</Link>}</p>}
     {onApplySuggestions && !preparingDuringReview && <ComparisonSuggestions jobId={jobId} reference={reference} planetName={planetName} target={target ?? null} selectedComparisons={selectedComparisons} comparisonLabels={comparisonLabels} onRemove={onRemoveComparison} onActivity={setSuggestionActivity} filterName={filterName ?? ""}
       calibrated={showCalibrated} ready={currentSolution?.state === "succeeded" && Boolean(currentSolution.calibrated) === showCalibrated}
-      disabled={disabled || calibrating || active} onApply={onApplySuggestions} wcsDigest={currentSolution?.wcs_sha256} onMarkers={onSuggestedMarkers} autoRequest={suggestionRequest} />}
+      disabled={disabled || calibrating || active} onApply={pixels => { setSuggestionRequest(null); onApplySuggestions(pixels); }}
+      wcsDigest={currentSolution?.wcs_sha256} onMarkers={onSuggestedMarkers} autoRequest={selectedComparisons?.length ? null : suggestionRequest} />}
   </div>;
 }

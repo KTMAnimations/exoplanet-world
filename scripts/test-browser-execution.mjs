@@ -1781,6 +1781,22 @@ test('Local review matches in an isolated worker, serves frame requests througho
       assert.equal(full.state,'succeeded');
       assert.equal(full.reference_status_only,undefined);
       assert.equal(h.networkCalls.filter(call=>call.url.includes('/solve?')).length,checks);
+      const calibration = { method: 'POST', body: JSON.stringify({ ...context, calibrated: true }) };
+      await h.workspace.fetch('/api/jobs/job/selection/calibrate', calibration);
+      const previous = h.workspace.rpc;
+      const calls = [];
+      h.workspace.rpc = (command, ...args) => { calls.push(command); return previous(command, ...args); };
+      h.workspace.cache.set('job/selection/suggestions:{}', { state: 'succeeded' });
+      h.workspace.cache.set('other/selection/suggestions:{}', { state: 'succeeded' });
+      const saved = await h.workspace.fetch('/api/jobs/job/review', { method: 'PATCH',
+        body: JSON.stringify({ revision: 'rev', excluded_frames: ['b.fits'] }) });
+      assert.ok(saved.ok);
+      assert.equal(h.workspace.cache.has('job/selection/suggestions:{}'), false);
+      assert.equal(h.workspace.cache.has('other/selection/suggestions:{}'), true);
+      assert.deepEqual(await (await h.workspace.fetch(url+'?'+new URLSearchParams(context))).json(), full);
+      await h.workspace.fetch('/api/jobs/job/selection/calibrate', calibration);
+      assert.deepEqual(calls, ['review','snapshot']);
+      assert.equal(h.networkCalls.filter(call=>call.url.includes('/solve?')).length,checks);
     }
     if (outcome === 'idle') {
       const foreground=h.workspace.fetch(url,{method:'POST',body:JSON.stringify(context)});

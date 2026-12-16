@@ -86,6 +86,8 @@ def server_for(directory, native_aperture, *, port=0):
         published = []
         solves = {}
         plate_uploads = []
+        plate_reads = 0
+        installed_solver = False
         legacy_worker_reads = 0
         versioned_worker_reads = 0
         fail_next_source_read = False
@@ -132,10 +134,11 @@ python.FS.filesystems.WORKERFS.reader={readAsArrayBuffer(){throw new DOMExceptio
 """
                 return self.reply(source.encode(), content_type="text/javascript", headers={"Cache-Control": "no-store"})
             if url.path.startswith("/api/browser/jobs/") and url.path.endswith("/solve"):
+                type(self).plate_reads += 1
                 context = json.loads(urllib.parse.parse_qs(url.query)["context"][0])
                 job = url.path.split("/")[-2]
                 result = self.solves.get(job, {**context, "state": "idle", "frame_review_revision": context["revision"], "message": "Ready"})
-                return self.reply({**result, "configured": True, "local_astrometry_configured": True, "astap_configured": False, "nova_configured": False})
+                return self.reply({**result, "configured": True, "local_astrometry_configured": self.installed_solver, "astap_configured": False, "nova_configured": False})
             if url.path.startswith("/api/browser/runtime/0.26.4/"):
                 name = url.path.rsplit("/", 1)[-1]
                 asset = ROOT / "public/browser/pyodide/0.26.4" / (name + ".br")
@@ -572,11 +575,11 @@ async def tests(directory, handler, origin, expected):
               const job=await BrowserStageTest.stageBrowserUpload({id:user,observerCode:'TEST'},file);
               const db=await open();
               await new Promise((resolve,reject)=>{const t=db.transaction('observation-state','readwrite');
-                t.objectStore('observation-state').put({id:job.id,userId:user,job:{...job,state:'succeeded',pendingInspection:false}});t.oncomplete=resolve;t.onerror=()=>reject(t.error);});
+                t.objectStore('observation-state').put({id:job.id,userId:user,job:{...job,state:i===0?'succeeded':'ready',pendingInspection:false}});t.oncomplete=resolve;t.onerror=()=>reject(t.error);});
               db.close();ids.push(job.id);
             }
-            await BrowserStageTest.releaseSubmittedOriginals(user,[{id:ids[0],state:'succeeded',submission:{state:'submitted',receiptUrl:'https://apps.aavso.org/exosite/g/123/'}},
-              {id:ids[1],state:'succeeded',submission:{state:'uncertain'}}]);
+            await BrowserStageTest.releaseSubmittedOriginals(user,[{id:ids[0],state:'succeeded'},
+              {id:ids[1],state:'ready',execution:{kind:'local',runtime:'browser'}}]);
             const [released,kept]=await Promise.all(ids.map(id=>get('observations',id)));
             const state=await get('observation-state',ids[0]);
             return {releasedSource:Boolean(released.source),releasedFiles:await sources(released.job.storageKey),releasedAt:Boolean(state.job.originalsReleased),
@@ -584,7 +587,7 @@ async def tests(directory, handler, origin, expected):
         }""", USER)
         assert released == {"releasedSource": False, "releasedFiles": False, "releasedAt": True, "keptSource": True, "keptFiles": True}, released
         await release_context.close()
-        print("Confirmed AAVSO receipts release browser originals in OPFS and keep unconfirmed ones: PASS", flush=True)
+        print("Browser cleanup releases finished originals in OPFS and preserves an active review: PASS", flush=True)
         staged_id = await page.evaluate("""async()=>{
             const file=new File([await(await fetch('/fixture.zip')).arrayBuffer()],'fixture.zip');
             return (await BrowserStageTest.stageBrowserUpload({id:USER,observerCode:'TEST'},file)).id;
@@ -648,13 +651,30 @@ async def tests(directory, handler, origin, expected):
         assert client_analysis["suggestions"]["state"] == "succeeded", client_analysis["suggestions"]
         assert client_analysis["diagnostics"]["state"] == "succeeded", client_analysis["diagnostics"]
         assert client_analysis["diagnostics"]["completed_frames"] == client_analysis["diagnostics"]["total_frames"] == 44
+        filtered = await page.evaluate("""async ({id,review})=>{
+          const request=async(path,method,body)=>{
+            const response=await fetch('/api/jobs/'+id+'/'+path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+            if(!response.ok)throw Error(await response.text());
+            return response.json();
+          };
+          const revision=review.revision, excluded_frames=[...review.excluded_frames,review.frames[10].path];
+          await request('review','PATCH',{revision,excluded_frames});
+          const saved=await request('diagnostics?status=true','POST',{reference_file:review.frames[0].path,revision,
+            target:[42,42],comparisons:[[90,42],[42,90]],excluded_frames});
+          await request('review','PATCH',{revision,excluded_frames:review.excluded_frames});
+          return saved;
+        }""", {"id": job_id, "review": recovered})
+        assert filtered["state"] == "succeeded" and filtered["total_frames"] == filtered["completed_frames"] == 43, filtered["state"]
+        assert filtered["points"] == [point for point in client_analysis["diagnostics"]["points"] if point["file"] != recovered["frames"][10]["path"]]
+        print("Exclusion reuses the 43 remaining measurements without starting a scan: PASS", flush=True)
         await page.screenshot(path=str(directory / "browser-workspace.png"), full_page=True)
         print("Browser upload, calibrated review, IndexedDB recovery, exclusions and analysis lifecycle: PASS", flush=True)
         if not args.live:
-            assert not handler.plate_uploads, "Browser review must never upload an image automatically"
+            assert not handler.plate_uploads, "Review without an installed solver must stay local"
+            handler.installed_solver = True
             applied = await page.evaluate("""async ({id,review})=>{
               // Request a different comparison set so this is an in-flight check, not the just-saved result.
-              const optional={reference_file:review.frames[0].path,revision:review.revision,target:[42,42],comparisons:[[42,90]],excluded_frames:review.excluded_frames};
+              const optional={reference_file:review.frames[0].path,revision:review.revision,target:[42,42],comparisons:[[43,91]],excluded_frames:review.excluded_frames};
               const check=await(await fetch('/api/jobs/'+id+'/diagnostics',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(optional)})).json();
               if(check.state!=='queued')throw Error(JSON.stringify(check));
               const choice={reference_file:review.frames[0].path,revision:review.revision,planet_name:'WASP-12 b',calibrated:false,solver:'auto',force:true};
@@ -669,8 +689,23 @@ async def tests(directory, handler, origin, expected):
               return result;
             }""", {"id": job_id, "review": recovered})
             assert applied["state"] == "succeeded" and applied["solver"] == "local-astrometry.net", applied
-            assert applied["execution_location"] == "server" and applied["chart_projection_version"] == 3, applied
+            assert applied["execution_location"] == "server" and applied["chart_projection_version"] == 4, applied
             assert len(handler.plate_uploads) == 1
+            reads = handler.plate_reads
+            retained = await page.evaluate("""async ({id,review})=>{
+              const save=async excluded_frames=>{
+                const r=await fetch('/api/jobs/'+id+'/review',{method:'PATCH',headers:{'Content-Type':'application/json'},
+                  body:JSON.stringify({revision:review.revision,excluded_frames})});
+                if(!r.ok)throw Error(await r.text());
+              };
+              await save([...review.excluded_frames,review.frames[12].path]);
+              const search=new URLSearchParams({reference_file:review.frames[0].path,revision:review.revision,planet_name:'WASP-12 b',calibrated:'false'});
+              const status=await(await fetch('/api/jobs/'+id+'/selection/solve?'+search)).json();
+              await save(review.excluded_frames);
+              return status;
+            }""", {"id": job_id, "review": recovered})
+            assert retained == applied and handler.plate_reads == reads and len(handler.plate_uploads) == 1
+            print("Excluding a later frame keeps the solved reference without contacting the solver: PASS", flush=True)
             calibrated = await page.evaluate("""async ({id,review})=>{
               const choice={reference_file:review.frames[0].path,revision:review.revision,planet_name:'WASP-12 b',calibrated:true,solver:'auto',force:true};
               let result=await(await fetch('/api/jobs/'+id+'/selection/solve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(choice)})).json();

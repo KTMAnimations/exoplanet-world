@@ -569,6 +569,10 @@ test('a solved target is selected automatically and requests frame-bound suggest
   const request = nodes(tree).find(node => node.type === Suggestions).props.autoRequest;
   assert.deepEqual(JSON.parse(JSON.stringify(request)), { reference_file: 'frame.fits', frame_review_revision: 'rev',
     planet_name: 'K2-31 b', calibrated: false, wcsDigest: 'wcs', target: [344, 36] });
+  nodes(tree).find(node => node.type === Suggestions).props.onApply([[100, 100]]);
+  await harness.settle({ ...props, target, selectedComparisons: [[100, 100]], preparingDuringReview: true, excludedFrames: ['b.fits'] });
+  tree = await harness.settle({ ...props, target, selectedComparisons: [], excludedFrames: ['b.fits'] });
+  assert.equal(nodes(tree).find(node => node.type === Suggestions).props.autoRequest, null, 'Do not replay an applied suggestion after reviewing frames');
   harness.cleanup();
 });
 

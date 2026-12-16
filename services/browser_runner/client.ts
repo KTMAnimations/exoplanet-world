@@ -2454,7 +2454,15 @@ export class BrowserWorkspace {
       // The review is open and has just been served. Load EXOTIC's tools once it has been quiet for a while;
       // never during opening, where they would hold up the first screen.
       this.prepareReductionWhenIdle(job);
-      if (method === "PATCH") { this.cache.clear(); await this.checkpoint(job); }
+      if (command === "review" && method === "PATCH") {
+        // Exclusions affect the review and across-frame screening, not the
+        // reference pixels, plate solution, target check or frame preparation.
+        for (const held of this.cache.keys()) {
+          if (held.startsWith(`${id}/review:`) || held.startsWith(`${id}/selection/suggestions:`)
+              || held.startsWith(`${id}/diagnostics:`)) this.cache.delete(held);
+        }
+        await this.checkpoint(job);
+      }
       else if (command !== "frame") this.cache.set(key, result);
       else if (!job.preparedOnly && parameters.resolution === "preview") {
         // Frame review chose another image view; its own cache replaces these.

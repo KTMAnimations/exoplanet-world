@@ -414,6 +414,27 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
                 "No distinct in-frame candidates found. Choose comparison stars manually.", "target_color": target_color}
 
 
+def candidate_identity(request, wcs_digest, image_digest=None):
+    return {**request.model_dump(exclude={"api_key"}), "wcs_sha256": wcs_digest,
+            "image_sha256": image_digest, "version": 8}
+
+
+def reference_candidates(dataset, identity, compute):
+    """Keep the unscreened reference candidates separate from the retained-frame checks."""
+    token = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    path = dataset.parent / f"plate-solve-candidates-{token}.json"
+    try:
+        saved = json.loads(path.read_text())
+        if isinstance(saved, dict) and isinstance(saved.get("stars"), list):
+            return saved
+    except (OSError, ValueError):
+        pass
+    result = compute()
+    if result["stars"]:
+        PlateSolver._write(path, result)
+    return result
+
+
 def check_recommendations(dataset, reference_file, revision, target, excluded_frames, result, event, progress):
     if not result["stars"]:
         return result
@@ -434,7 +455,7 @@ def check_recommendations(dataset, reference_file, revision, target, excluded_fr
     if event.is_set():
         raise InterruptedError
     with diagnostics.lock:
-        if diagnostic_path not in diagnostics.tasks:
+        if saved.get("state") != "succeeded" and diagnostic_path not in diagnostics.tasks:
             diagnostics.write(diagnostic_path, {**measurements, "state": "succeeded",
                 "request": diagnostic_identity, "source": "suggestions",
                 "completed_frames": len(frames), "total_frames": len(frames),
@@ -466,9 +487,9 @@ class ComparisonSuggester:
         width, height = solved.get("width", 0), solved.get("height", 0)
         if not (0 <= request.target[0] < width and 0 <= request.target[1] < height):
             raise ValueError("Select a target inside this frame.")
-        identity = {**request.model_dump(exclude={"api_key"}), "wcs_sha256": hashlib.sha256(wcs_path.read_bytes()).hexdigest(),
-                    "image_sha256": solved.get("upload_sha256"), "version": 8,
-                    "excluded_frames": sorted(context["suggestion_excluded_frames"])}
+        context["candidate_identity"] = candidate_identity(request, hashlib.sha256(wcs_path.read_bytes()).hexdigest(),
+                                                           solved.get("upload_sha256"))
+        identity = {**context["candidate_identity"], "excluded_frames": sorted(context["suggestion_excluded_frames"])}
         token = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         # Existing deployment idle checks already recognize this prefix/state.
         return dataset.parent / f"plate-solve-suggestions-{token}.json", wcs_path, solved
@@ -514,12 +535,14 @@ class ComparisonSuggester:
                     payload.update(completed_frames=completed, total_frames=total)
                 PlateSolver._write(path, payload)
         try:
-            file = calibrate_reference(dataset, context)[0] if request.calibrated else dataset / context["reference_file"]
-            data, _ = read_identification_image(file, calibrated=request.calibrated)
-            raw, header = read_image(dataset / context["reference_file"])
-            with fits.open(wcs_path) as hdul:
-                wcs = WCS(hdul[0].header).celestial
-            result = recommend(data, raw, header, wcs, request.target, request.filter_name, request.method, event, progress)
+            def compute():
+                file = calibrate_reference(dataset, context)[0] if request.calibrated else dataset / context["reference_file"]
+                data, _ = read_identification_image(file, calibrated=request.calibrated)
+                raw, header = read_image(dataset / context["reference_file"])
+                with fits.open(wcs_path) as hdul:
+                    wcs = WCS(hdul[0].header).celestial
+                return recommend(data, raw, header, wcs, request.target, request.filter_name, request.method, event, progress)
+            result = reference_candidates(dataset, context["candidate_identity"], compute)
             result = check_recommendations(dataset, context["reference_file"], context["revision"], request.target,
                                            context["suggestion_excluded_frames"], result, event, progress)
             with self.lock:
