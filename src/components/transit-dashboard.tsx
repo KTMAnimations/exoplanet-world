@@ -1377,7 +1377,7 @@ function RequestStep({ onCheckout, onHaveData, onBrowse }: { onCheckout: () => v
   return <section className="single-task">
     <span className="single-task__icon"><Telescope /></span>
     <h2>Request a dataset</h2>
-    <Link className="primary-button single-task__action dataset-source" href={PUBLIC_ARCHIVE_PATH} onTouchStart={warm} onPointerEnter={warm} onFocus={warm} onClick={onBrowse}><FileArchive /> Browse public archive<NavigationProgress /></Link>
+    <Link className="primary-button single-task__action dataset-source" href={PUBLIC_ARCHIVE_PATH} onTouchStart={warm} onPointerEnter={warm} onFocus={warm} onClick={onBrowse}><FileArchive /> Browse public archive <ArrowRight /><NavigationProgress /></Link>
     <a className="secondary-button single-task__action dataset-source" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></a>
     <button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button>
     <SubmittedObservationHistory />
