@@ -4,21 +4,25 @@ import { useEffect, useState } from "react";
 import { useObservationFetch } from "@/lib/execution-context";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { Pixel } from "@/lib/reduction-selection";
-import { targetCheckIdentity, type TargetCheckNotice, type TargetCheckResult } from "@/lib/target-check";
+import { nightTargetNotice, targetCheckIdentity, targetFrameFlags, type TargetCheckNotice, type TargetCheckResult, type TargetFrameFlag } from "@/lib/target-check";
 
 const AUTOMATIC_RETRIES = 3;
 const REQUEST_TIMEOUT = 90_000;   // One request; the route allows the worker 75 s.
 const DECISION_AFTER = 210_000;   // How long a busy engine is awaited before asking.
 const QUIET_RETRY = 15_000;       // Spacing of attempts after the decision is on screen.
 
-export function ReferenceTargetCheck({ jobId, reference, revision, target, paused, disabled, onCheck }: {
-  jobId: string; reference: string; revision: string; target: Pixel | null; paused: boolean; disabled: boolean;
+const NONE: string[] = [];
+
+export function ReferenceTargetCheck({ jobId, reference, revision, target, excluded = NONE, paused, disabled, onCheck }: {
+  jobId: string; reference: string; revision: string; target: Pixel | null; excluded?: string[]; paused: boolean; disabled: boolean;
   onCheck: (notice: TargetCheckNotice) => void;
 }) {
   const fetch = useObservationFetch();
   const identity = targetCheckIdentity(jobId, reference, revision, target);
   const [attempt, setAttempt] = useState(0);
   const [notice, setNotice] = useState<TargetCheckNotice | null>(null);
+  // The service's answer, kept so the night-wide warning follows later frame exclusions without another check.
+  const [answer, setAnswer] = useState<{ identity: string; state: TargetCheckResult["state"]; message: string; frames: TargetFrameFlag[] } | null>(null);
   useEffect(() => {
     if (!target || paused || disabled) return;
     const controller = new AbortController();
@@ -65,7 +69,9 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, pause
           ? result.reason === "saturated" ? "Target is saturated in this reference frame. The reduction may fail."
             : "Target cannot be measured in this reference frame. The reduction may fail."
           : result.message || (result.state === "clear" ? "Target check passed." : "Target check does not apply to this image.");
-        publish({ identity, state: result.state, message });
+        const answered = { identity, state: result.state, message, frames: targetFrameFlags(result.frames) };
+        setAnswer(answered);
+        publish(nightTargetNotice(answered, excluded));
       } catch (reason) {
         if (controller.signal.aborted) return;
         if (conclusive) { reported = false; report(reason); return; }
@@ -81,7 +87,16 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, pause
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetch, identity, paused, disabled, attempt, onCheck]);
 
-  const current = notice?.identity === identity ? notice : null;
+  const excludedKey = excluded.join("\n");
+  useEffect(() => {
+    if (!answer || answer.identity !== identity || !answer.frames.length) return;
+    onCheck(nightTargetNotice(answer, excluded));
+    // The serialized exclusions stand in for the array.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [answer, excludedKey, identity, onCheck]);
+
+  const shown = notice?.identity === identity ? notice : null;
+  const current = shown && answer?.identity === identity && shown.state !== "checking" && shown.state !== "error" ? nightTargetNotice(answer, excluded) : shown;
   if (!target || !current?.message) return null;
   const warning = current.state === "warning" || current.state === "error";
   return <p className={`field-note${warning ? " field-note--error" : ""}`} role={warning ? "alert" : "status"}>{current.message}

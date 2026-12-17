@@ -1116,7 +1116,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <button className="primary-button" disabled={disabled || !!frameReviewError || !reference} onClick={continueToStars}>Continue to star selection <ArrowRight /></button>
       </> : <>
         <strong>{retained.length} of {review.frames.length} frames selected</strong>
-        {referencePath && <ReferenceTargetCheck jobId={job.id} reference={referencePath} revision={review.revision} target={target}
+        {referencePath && <ReferenceTargetCheck jobId={job.id} reference={referencePath} revision={review.revision} target={target} excluded={excluded}
           paused={exclusionSaving} disabled={disabled} onCheck={receiveTargetCheck} />}
         {targetWarning && <label><input type="checkbox" checked={!targetWarningUnaccepted} disabled={disabled || checkingTarget}
           onChange={event => setAcceptedTargetWarning(event.target.checked ? targetWarningKey : null)} />

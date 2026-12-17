@@ -82,6 +82,46 @@ class TargetCheckTests(unittest.TestCase):
             hdus["SCI"].data[16, 16] = 50000.
         self.assertEqual(self.check()["state"], "clear")
 
+    def test_frames_across_the_night_report_saturation_where_each_solution_places_the_target(self):
+        self.write()
+        yy, xx = np.mgrid[:64, :64]
+
+        def solved(header, x, y):
+            header.update({"CTYPE1": "RA---TAN", "CTYPE2": "DEC--TAN", "CRVAL1": 120.0, "CRVAL2": -30.0, "CRPIX1": x + 1., "CRPIX2": y + 1.,
+                           "CD1_1": -1e-4, "CD1_2": 0., "CD2_1": 0., "CD2_2": 1e-4, "WCSERR": 0})
+
+        with fits.open(self.path, mode="update") as hdus:
+            solved(hdus["SCI"].header, 16, 16)
+        frames = [{"path": self.path.name, "width": 64, "height": 64, "error": None}]
+        # The field drifts ten pixels a frame; the first two frames saturate, one frame has no solution.
+        for index, (flag, wcs_error) in enumerate([(2, 0), (2, 0), (0, 0), (1, 0), (2, 4)]):
+            x, y = 16 + 10 * (index % 4), 20 + index
+            values = (100. + 800. * np.exp(-((xx-x)**2 + (yy-y)**2) / 6.)).astype(np.float32)
+            mask = np.zeros_like(values, dtype=np.uint8)
+            mask[y, x] = flag
+            mask[16, 16] = 2 if not flag else 0  # A flag where the target was on the reference frame is not the target's.
+            header = fits.Header({"ORIGIN": "LCOGT", "RLEVEL": 91, "L1IDBIAS": "bias.fits", "L1IDFLAT": "flat.fits"})
+            solved(header, x, y)
+            header["WCSERR"] = wcs_error
+            name = f"frame-{index}.fits.fz"
+            fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(values, header, name="SCI"), fits.CompImageHDU(mask, name="BPM")]).writeto(self.dataset / name)
+            frames.append({"path": name, "width": 64, "height": 64, "error": None})
+        self.review["frames"] = frames
+        (self.root / "observation-review.json").write_text(json.dumps(self.review))
+        self.revision = review_revision(self.review)
+        before = {path.name: path.read_bytes() for path in self.dataset.iterdir()}
+        result = self.check()
+        self.assertEqual(result["state"], "clear")
+        self.assertEqual(result["frames"], [
+            {"file": "frame-0.fits.fz", "saturated": True, "masked": True}, {"file": "frame-1.fits.fz", "saturated": True, "masked": True},
+            {"file": "frame-2.fits.fz", "saturated": False, "masked": False}, {"file": "frame-3.fits.fz", "saturated": False, "masked": True}])
+        self.assertEqual({path.name: path.read_bytes() for path in self.dataset.iterdir()}, before)
+        self.assertLess(len(json.dumps(result)), 4096)
+        # Without a solution on the reference frame nothing is inferred about the others.
+        with fits.open(self.path, mode="update") as hdus:
+            del hdus["SCI"].header["CTYPE1"]
+        self.assertEqual(self.check()["frames"], [])
+
     def test_advisory_matches_existing_exotic_initialization_parameters_exactly(self):
         from app.calibration import read_image
         from app.exotic_centroids import guarded_centroid, initial_target_measurement, target_measurement_available

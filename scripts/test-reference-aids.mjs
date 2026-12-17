@@ -1438,6 +1438,33 @@ test('a target check that failed clears itself when a later attempt succeeds', a
   cleanup();
 });
 
+test('a target saturated in most frames sampled across the night is warned about before the run', async () => {
+  // The L 98-59 b night: the reference frame measures cleanly, and LCO flags saturation at the target in 10 of 11 sampled frames.
+  const frames = Array.from({ length: 11 }, (_, index) => ({ file: `science/${index}.fits.fz`, saturated: index !== 3, masked: index !== 3 }));
+  const h = targetCheckHarness(async () => Response.json({ state: 'clear', scope: 'reference', blocking: false, reference_file: 'frame.fits.fz', revision: 'a'.repeat(64),
+    target: [1112, 1209], message: 'EXOTIC can initialize the target on this reference frame.', frames,
+    measurement: { method: 'EXOTIC fit_centroid', runtime: 'wasm', available: true, parameters: Array(7).fill(1) } }));
+  h.component(h.props); const cleanup = h.effects[0](); h.timers.shift()();
+  await new Promise(resolve => setImmediate(resolve));
+  const warned = h.notifications.at(-1);
+  assert.equal(warned.state, 'warning');
+  assert.equal(warned.message, 'LCO flags the target as saturated in 10 of 11 frames sampled across the night. EXOTIC cannot measure the target in those frames, so the light curve will have few points.');
+  cleanup();
+  const { nightTargetNotice, targetFrameFlags } = h.lib;
+  const answer = { identity: 'check', state: 'clear', message: 'EXOTIC can initialize the target on this reference frame.', frames };
+  // Excluding saturated frames is counted: six gone still leaves four of five; with all gone the reference answer stands.
+  const saturatedFiles = frames.filter(frame => frame.saturated).map(frame => frame.file);
+  assert.match(nightTargetNotice(answer, saturatedFiles.slice(0, 6)).message, /saturated in 4 of 5 frames/);
+  assert.deepEqual({ ...nightTargetNotice(answer, saturatedFiles) }, { identity: 'check', state: 'clear', message: answer.message });
+  // Too few sampled frames decide nothing.
+  assert.equal(nightTargetNotice({ ...answer, frames: frames.slice(0, 3) }, []).state, 'clear');
+  assert.equal(nightTargetNotice({ ...answer, frames: frames.map(frame => ({ ...frame, saturated: false, masked: frame.file.endsWith('1.fits.fz') })) }, []).state, 'clear');
+  assert.match(nightTargetNotice({ ...answer, frames: frames.map(frame => ({ ...frame, saturated: false })) }, []).message, /^LCO flags invalid pixels at the target in 10 of 11 frames/);
+  assert.equal(nightTargetNotice({ ...answer, state: 'not_applicable' }, []).state, 'not_applicable');
+  assert.equal(targetFrameFlags([{ file: 'a', saturated: true, masked: true }, { file: 1 }, null, { file: 'b', saturated: 'yes', masked: false }]).length, 1);
+  assert.equal(targetFrameFlags(undefined).length, 0);
+});
+
 test('a clear result with an unusable measurement cannot authorize startup', async () => {
   const h = targetCheckHarness(async () => Response.json({ state: 'clear', scope: 'reference', blocking: false,
     reference_file: 'frame.fits.fz', revision: 'a'.repeat(64), target: [1112,1209],
