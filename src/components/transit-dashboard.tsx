@@ -182,7 +182,6 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const [deleteCandidate, setDeleteCandidate] = useState<JobRecord | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [authOpen, setAuthOpen] = useState(false);
-  const [namePrompt, setNamePrompt] = useState(false);
 
   const [connectOpen, setConnectOpen] = useState(false);
   const [submissionOpen, setSubmissionOpen] = useState<string | null>(null);
@@ -628,10 +627,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const signedInAavso = useCallback(async () => {
     const account = await loadAccount();
     setAuthOpen(false);
-    // New and existing accounts without a name are asked once per sign-in.
-    if (account.user && !account.user.displayName) setNamePrompt(true);
-    else setToast("Signed in with AAVSO.");
-  }, [loadAccount, setAuthOpen, setNamePrompt, setToast]);
+    // An account without a name is asked for one before anything else.
+    if (account.user?.displayName) setToast("Signed in with AAVSO.");
+  }, [loadAccount, setAuthOpen, setToast]);
   const savedName = useCallback((name: string) => setUser(current => current ? { ...current, displayName: name } : current), []);
 
   const signOut = async () => {
@@ -1258,12 +1256,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         </Modal>
       )}
 
-      {namePrompt && user && (
-        <Modal onClose={() => setNamePrompt(false)}>
+      {user && !user.displayName && !authOpen && (
+        <Modal>
           <h2>Your name</h2>
           <p className="settings-note">Only you see it, in Settings. Public pages show your observer code.</p>
-          <AccountNameForm name={null} autoFocus onSaved={name => { savedName(name); setNamePrompt(false); setToast("Signed in with AAVSO."); }}>
-            <button type="button" className="text-button" onClick={() => setNamePrompt(false)}>Later</button>
+          <AccountNameForm name={null} autoFocus onSaved={name => { savedName(name); setToast("Name saved."); }}>
+            <button type="button" className="text-button" onClick={() => void signOut()}>Sign out</button>
           </AccountNameForm>
         </Modal>
       )}
@@ -1622,8 +1620,9 @@ function Settings({ user, onConnect, onSignIn, onSignOut, onNameSaved }: { user:
   </div>;
 }
 
-function Modal({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
-  return <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal" role="dialog" aria-modal="true"><button className="modal-close" onClick={onClose} aria-label="Close"><X /></button>{children}</section></div>;
+/** Without `onClose` the dialog stays until its own form finishes. */
+function Modal({ children, onClose }: { children: React.ReactNode; onClose?: () => void }) {
+  return <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.(); }}><section className="modal" role="dialog" aria-modal="true">{onClose && <button className="modal-close" onClick={onClose} aria-label="Close"><X /></button>}{children}</section></div>;
 }
 
 function artifactUrl(job: JobRecord, artifact: Artifact) {

@@ -1009,21 +1009,33 @@ test('settings lets a signed-in person save a name that only they see', () => {
   assert.equal(d.nodes(d.exports.settings({ user: null, onSignOut() {} })).some(node => node.type === 'AccountNameForm'), false);
 });
 
-test('signing in with AAVSO asks for a name only when the account has none', async () => {
+test('an account without a name is asked for one and cannot dismiss the request', async () => {
   for (const [displayName, prompted] of [[null, true], ['Jane', false]]) {
     const fetcher = async url => String(url).startsWith('/api/auth/session')
       ? Response.json({ user: { id: 'owner', email: 'owner@example.test', displayName, observerCode: 'REAL' } }) : Response.json({ jobs: [] });
     const d = dashboard({ authOpen: true }, fetcher);
     await d.render().find(node => node.props?.signIn === true).props.onConnected();
     assert.equal(d.states.authOpen, false);
-    assert.equal(d.states.namePrompt, prompted);
-    const form = d.render().find(node => node.type === 'AccountNameForm');
+    assert.equal(d.states.toast, prompted ? '' : 'Signed in with AAVSO.');
+    const nodes = d.render();
+    const form = nodes.find(node => node.type === 'AccountNameForm');
     assert.equal(Boolean(form), prompted);
     if (!prompted) continue;
     assert.equal(form.props.name, null);
+    // No close button, no backdrop dismissal and no "Later": the only other way out is signing out.
+    const modal = nodes.find(node => typeof node.type === 'function' && d.nodes(node.props.children).includes(form));
+    assert.equal(modal.type.name, 'Modal');
+    assert.equal(modal.props.onClose, undefined);
+    const shown = d.nodes(modal.type(modal.props));
+    assert.equal(shown.some(node => node.props?.['aria-label'] === 'Close'), false);
+    shown[0].props.onMouseDown({ target: shown[0], currentTarget: shown[0] });
+    assert.deepEqual(d.nodes(form.props.children).filter(node => node.type === 'button').map(node => node.props.children), ['Sign out']);
+    // It is asked on every load, not only at sign-in, until a name is saved.
+    d.states.toast = '';
+    assert.ok(d.render().some(node => node.type === 'AccountNameForm'));
     form.props.onSaved('Jane Doe');
     assert.equal(d.states.user.displayName, 'Jane Doe');
-    assert.equal(d.states.namePrompt, false);
+    assert.equal(d.render().some(node => node.type === 'AccountNameForm'), false);
   }
 });
 
