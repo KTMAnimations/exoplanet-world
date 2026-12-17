@@ -10,7 +10,7 @@ import { firstLcoSessions, whenIdle } from "@/lib/listing-preloads";
 
 type Provider = "microobservatory" | "lco" | "liverpool";
 
-export function PublicArchiveBrowser(props: { onImported: (job: JobRecord) => void }) {
+export function PublicArchiveBrowser(props: { onImported: (job: JobRecord) => void; queueing?: boolean }) {
   const [provider, setProvider] = useState<Provider>("microobservatory");
   const [visited, setVisited] = useState<Provider[]>(["microobservatory"]);
   const preloads = useContext(ListingPreloadsContext);

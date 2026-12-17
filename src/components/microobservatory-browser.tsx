@@ -30,8 +30,10 @@ async function fetchListing(signal?: AbortSignal, search?: LcoQuery, checks = fa
   return readApiResponse<ArchiveListing>(response, "Could not load the archive");
 }
 
-export function MicroObservatoryBrowser({ onImported, provider = "microobservatory", onChooseLco, preloads, active = true }: {
+export function MicroObservatoryBrowser({ onImported, queueing = false, provider = "microobservatory", onChooseLco, preloads, active = true }: {
   onImported: (job: JobRecord) => void;
+  /** Auto mode: an import joins the queue. */
+  queueing?: boolean;
   provider?: "microobservatory" | "lco";
   onChooseLco?: () => void;
   active?: boolean; preloads?: ListingPreloads;
@@ -199,7 +201,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
         <div className="archive-run__frames"><strong>{run.frames} frames{isLco && run.incomplete ? " found" : ""}</strong><span className={!run.calibrated && !run.darks ? "archive-no-darks" : undefined}>{run.calibrated ? "LCO calibrated" : run.darks ? `${run.darks} matching darks` : "No matching darks"}</span><small>{run.exposure}s · {run.filter} · {run.camera}</small>{rowError?.id === run.id && <small className="archive-no-darks" role="alert">{rowError.message}</small>}{run.import_error && <small className="archive-no-darks">{isLco && run.refine_query ? "Partial sequence" : run.import_error}</small>}</div>
         <div className="archive-run__actions">
           {isLco && run.refine_query ? <button className="secondary-button" aria-label={`Load full sequence for ${run.target}, night ${run.night}`} disabled={loading || importing !== null || flagging !== null || run.badData} onClick={() => void refineRun(run)}>{refining === run.id ? <LoaderCircle className="spin" /> : <Search />}{refining === run.id ? "Loading…" : "Load full sequence"}</button>
-            : <button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}${isLco ? `, ${run.filter}, ${run.camera}, ${run.exposure}s` : ""}${(run.history?.length || run.submissions?.length) ? " again" : ""}`} disabled={loading || importing !== null || flagging !== null || run.badData || Boolean(run.import_error) || (!isLco && run.frames + run.darks > 599)} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => void importRun(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? <span role="status">Checking import…</span> : (run.history?.length || run.submissions?.length) ? "Import again" : "Import"}</button>}
+            : <button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}${isLco ? `, ${run.filter}, ${run.camera}, ${run.exposure}s` : ""}${(run.history?.length || run.submissions?.length) ? " again" : ""}`} disabled={loading || importing !== null || flagging !== null || run.badData || Boolean(run.import_error) || (!isLco && run.frames + run.darks > 599)} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => void importRun(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? <span role="status">Checking import…</span> : queueing ? "Add to queue" : (run.history?.length || run.submissions?.length) ? "Import again" : "Import"}</button>}
           <button className="archive-run__flag" aria-label={`${run.badData ? "Undo bad-data flag for" : "Mark as bad data:"} ${run.target}, night ${run.night}`} aria-pressed={Boolean(run.badData)} title={run.badData ? "Undo your flag for this dataset" : "Flag only this observing dataset for your account"} disabled={loading || importing !== null || flagging !== null} onClick={() => void flagRun(run)}>{flagging === run.id ? <LoaderCircle className="spin" /> : <Flag fill={run.badData ? "currentColor" : "none"} />}</button>
         </div>
       </li>;
@@ -236,7 +238,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
       {listing.previous_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.previous_query!, listing.cached === false)}>Newer observations</button>}
       {listing.next_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.next_query!, listing.cached === false)}>{loading ? "Loading…" : "Older observations"}</button>}
     </>}
-    {isLco && !listing && <LcoRecentTargets range={range} onRangeChange={setRange} preloads={preloads} active={active} onChoose={chooseRecentTarget} onImport={run => void importRun(run)} importError={rowError}
+    {isLco && !listing && <LcoRecentTargets queueing={queueing} range={range} onRangeChange={setRange} preloads={preloads} active={active} onChoose={chooseRecentTarget} onImport={run => void importRun(run)} importError={rowError}
       onFlag={flagRun} importing={importing} flagging={flagging}
       disabled={loading || importing !== null || flagging !== null} />}
     <footer className="archive-browser__foot"><a href={isLco ? "https://archive.lco.global/" : "https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php?SortBy=Date&SortPos=DESC&SearchFor=ExoPlanets&Type=Object&SortRange=30"} target="_blank" rel="noreferrer">Open source directory <ArrowUpRight size={12} /></a>{listing?.fetched_at && <small>Listing checked {new Date(listing.fetched_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>}</footer>

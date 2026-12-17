@@ -576,6 +576,11 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/observation-inputs': { inputExpiryLabel },
     '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },
     '@/components/submit-all': { SubmitAll: 'SubmitAll' },
+    '@/components/auto-queue': { AutoModeSettings: 'AutoModeSettings', AutoQueuePanel: 'AutoQueuePanel', AutoQueueRunner: 'AutoQueueRunner' },
+    '@/lib/auto-queue': compile('../src/lib/auto-queue.ts', {}, { Date }),
+    '@/lib/auto-mode': { useAutoMode: () => ({ unlocked: Boolean(windowMocks.autoMode), enabled: Boolean(windowMocks.autoMode), setEnabled() {}, setUnlocked() {} }),
+      useAutoQueue: () => ({ items: windowMocks.autoQueue ?? [], change: update => { windowMocks.autoQueue = update(windowMocks.autoQueue ?? []); } }),
+      useAutoStage: () => windowMocks.autoStage ?? null, releaseAutoItem: (...released) => windowMocks.releaseAutoItem?.(...released) },
     '@/components/account-name': { AccountNameForm: 'AccountNameForm' },
     '@/components/result-plot': { ResultPlot: 'ResultPlot' },
     '@/components/result-caution': { ResultCaution: 'ResultCaution' },
@@ -1474,6 +1479,39 @@ test('new reductions save files in the browser without making a server upload re
   assert.equal(staged[0].user.id,'owner');
   assert.deepEqual(navigations,['/observations/browser-observation']);
   assert.equal(uploads.length,0);
+});
+
+test('with auto mode on, each ZIP is saved in the browser, queued in order and not opened', async () => {
+  const staged = [], navigations = [], uploads = [];
+  const mocks = {
+    location: { pathname:'/observations/new', href:'https://example.test/observations/new' }, onNavigate: path => navigations.push(path),
+    stageBrowserUpload: async (user,file) => { staged.push(file.name); return {id:`saved-${staged.length}`}; },
+    XMLHttpRequest: class { constructor() { uploads.push(this); } },
+    autoMode: true,
+  };
+  const d = dashboard({ loading:false, pathname:'/observations/new', user:{id:'owner',observerCode:'TEST'} }, async () => Response.json({}), mocks);
+  const workbench = d.render().find(node => node.props.value?.workbench).props.value.workbench;
+  assert.equal(workbench.props.queueing, true);
+  await workbench.props.onUpload({name:'first.zip'});
+  await workbench.props.onUpload({name:'second.zip'});
+  assert.deepEqual(staged, ['first.zip','second.zip']);
+  assert.equal(JSON.stringify(mocks.autoQueue.map(item => [item.id, item.name, item.state, item.execution])),
+    JSON.stringify([['saved-1','first.zip','waiting','browser'],['saved-2','second.zip','waiting','browser']]));
+  assert.deepEqual(navigations, []);
+  assert.equal(uploads.length, 0);
+});
+
+test('with auto mode on, a report still opens for refitting and is not queued', async () => {
+  const navigations = [];
+  const mocks = {
+    location: { pathname:'/observations/new', href:'https://example.test/observations/new' }, onNavigate: path => navigations.push(path),
+    stageBrowserUpload: async () => ({id:'report'}), XMLHttpRequest: class {}, autoMode: true,
+  };
+  const d = dashboard({ loading:false, pathname:'/observations/new', user:{id:'owner',observerCode:'TEST'} }, async () => Response.json({}), mocks);
+  const workbench = d.render().find(node => node.props.value?.workbench).props.value.workbench;
+  await workbench.props.onUpload({name:'AAVSO_report.txt'});
+  assert.equal((mocks.autoQueue ?? []).length, 0);
+  assert.deepEqual(navigations, ['/observations/report']);
 });
 
 test('server uploads require the explicit server choice', () => {

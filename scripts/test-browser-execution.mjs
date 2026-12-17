@@ -112,7 +112,7 @@ test("uploads use the selected device unless ZIP metadata exceeds the browser li
   for (const [preferred, size, check, expected] of [["browser", 256 * 1024**2, "fits", "browser"], ["browser", 300 * 1024**2, "fits", "browser"], ["browser", 100, "too-large", "server"], ["browser", 100, "server-only", "server"], ["server", 100, "fits", "server"]]) {
     const calls = [], stored = [], selected = [];
     const file = { name: "observation.zip", size };
-    const context = { track: () => {}, followJob: () => {}, execution: preferred, user: { id: "owner" },
+    const context = { track: () => {}, followJob: () => {}, queueing: false, execution: preferred, user: { id: "owner" },
       setExecution: value => selected.push(value), setToast: () => {}, setUploadProgress: () => {},
       checkBrowserArchive: async () => check,
       stageBrowserUpload: async (_user, input) => { stored.push(input); return { id: "browser-job" }; },
@@ -1120,7 +1120,7 @@ test('import completion preserves Local or explicit Server through route navigat
     const saved = new Map(), choices = {}, routes = [];
     let jobs = [];
     const storage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) };
-    const context = { followJob: () => {}, execution: execution === 'browser' ? 'server' : 'browser', user: { id: 'owner' }, requestedExecution, DEFAULT_REDUCTION_EXECUTION,
+    const context = { followJob: () => {}, queueing: false, execution: execution === 'browser' ? 'server' : 'browser', user: { id: 'owner' }, requestedExecution, DEFAULT_REDUCTION_EXECUTION,
       saveExecutionChoice: (owner, id, value) => saveExecutionChoice(owner, id, value, storage),
       setExecutionChoices: update => Object.assign(choices, update(choices)), setJobs: update => { jobs = update(jobs); },
       isNewObservationPath: path => path === '/observations/new/archive', observationPath: id => `/observations/${id}`,
@@ -1131,6 +1131,62 @@ test('import completion preserves Local or explicit Server through route navigat
     assert.equal(new URL(routes[0], 'https://example.test').searchParams.get('execution'), execution);
     assert.equal(storedExecutionChoice('owner', 'imported', storage), execution);
   }
+});
+
+test("with auto mode on, a ZIP too large for the browser is uploaded and queued for the server", async () => {
+  const source = readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8");
+  const start = source.indexOf("  const uploadObservation = async (file: File)");
+  const body = ts.transpileModule(source.slice(start, source.indexOf("\n  const prepareNew", start)), {}).outputText;
+  const calls = [], selected = [], queued = [], requests = [];
+  const context = { track: () => {}, followJob: () => {}, queueing: true, execution: "browser", user: { id: "owner" }, Promise, JSON, encodeURIComponent,
+    addToQueue: (...item) => { queued.push(item); return true; }, saveExecutionChoice: () => {}, setExecutionChoices: () => {}, setJobs: () => {},
+    setExecution: value => selected.push(value), setToast: () => {}, setUploadProgress: () => {},
+    checkBrowserArchive: async () => "too-large", stageBrowserUpload: async () => { throw Error("Unexpected browser save"); },
+    openSignIn: () => { throw Error("Unexpected sign-in"); }, isNewObservationPath: () => true,
+    router: { replace: path => calls.push(path) }, observationPath: id => `/observations/${id}`,
+    window: { location: { pathname: "/observations/new" } },
+    XMLHttpRequest: class { upload = {}; constructor() { requests.push(this); } open() {} setRequestHeader() {} send() {} },
+    apiErrorMessage: () => "Unexpected error",
+  };
+  vm.createContext(context);
+  vm.runInContext(body + "\nglobalThis.upload = uploadObservation;", context);
+  const finished = context.upload({ name: "large.zip", size: 100 });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 1);
+  Object.assign(requests[0], { status: 200, responseText: JSON.stringify({ job: { id: "server-job" } }) });
+  requests[0].onload();
+  await finished;
+  assert.deepEqual(queued, [["server-job", "large.zip", "server"]]);
+  assert.deepEqual(calls, []);
+  // The next file is checked on its own: this one does not switch the page to Server.
+  assert.deepEqual(selected, []);
+});
+
+test('with auto mode on, an archive import joins the queue and its review is not opened', async () => {
+  const source = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  const openImportedObservation =');
+  const body = ts.transpileModule(source.slice(start, source.indexOf('\n  const uploadObservation', start)), {}).outputText;
+  const { requestedExecution, DEFAULT_REDUCTION_EXECUTION } = await import('../src/lib/reduction-execution.ts');
+  const run = accepts => {
+    const routes = [], queued = [], toasts = [];
+    let jobs = [];
+    const context = { followJob: () => {}, queueing: true, user: { id: 'owner' }, requestedExecution, DEFAULT_REDUCTION_EXECUTION,
+      addToQueue: (...item) => { queued.push(item); return accepts; }, setToast: text => toasts.push(text),
+      saveExecutionChoice: () => {}, setExecutionChoices: () => {}, setJobs: update => { jobs = update(jobs); },
+      isNewObservationPath: path => path === '/observations/new/archive', observationPath: id => `/observations/${id}`,
+      window: { location: { pathname: '/observations/new/archive', search: '' } }, router: { replace: url => routes.push(url) } };
+    vm.createContext(context); vm.runInContext(body + '\nglobalThis.imported = openImportedObservation;', context);
+    context.imported({ id: 'imported', state: 'running', progress: 3, sourceName: 'MicroObservatory-HAT-P-32-2026-11-02.zip', target: 'HAT-P-32 b' });
+    return { routes, queued, toasts, jobs };
+  };
+  const added = run(true);
+  assert.deepEqual(added.queued, [['imported', 'HAT-P-32 b', 'browser']]);
+  assert.deepEqual(added.routes, []);
+  assert.deepEqual(added.toasts, ['Added to the auto queue.']);
+  assert.equal(added.jobs[0].id, 'imported');
+  // A full queue leaves the import to open the usual way.
+  const refused = run(false);
+  assert.equal(refused.routes.length, 1);
 });
 
 test('choosing Local shows the transfer before its original files finish downloading', async () => {

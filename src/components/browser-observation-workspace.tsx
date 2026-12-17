@@ -157,14 +157,17 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     return true;
   }, [userId, ensureClient]);
 
-  const open = useCallback(async (id: string, forceControl = false) => {
+  /** Brings an observation into this browser and starts its inspection. `show` makes it the observation on screen. */
+  const begin = useCallback(async (id: string, forceControl: boolean, show: boolean) => {
     if (!userId) return;
-    selected.current = id;
-    setError("");
-    setRequiresServer(false);
-    setWaitingForLock(controllers.current.get(id)?.client.waitingForLock ?? false);
-    setOpeningMessage(controllers.current.get(id)?.client.message ?? "Opening browser storage…");
-    setWorkspace(current => current?.observationId === id ? current : null);
+    if (show) {
+      selected.current = id;
+      setError("");
+      setRequiresServer(false);
+      setWaitingForLock(controllers.current.get(id)?.client.waitingForLock ?? false);
+      setOpeningMessage(controllers.current.get(id)?.client.message ?? "Opening browser storage…");
+      setWorkspace(current => current?.observationId === id ? current : null);
+    }
     const pending = opening.current.get(id);
     if (pending) {
       const current = controllers.current.get(id);
@@ -196,6 +199,23 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     opening.current.set(id, promise);
     return promise;
   }, [userId, ensureClient]);
+  const open = useCallback((id: string, forceControl = false) => begin(id, forceControl, true), [begin]);
+  /** Frees a finished observation's worker and memory unless it is the one on screen. Its files and results stay saved. */
+  const release = useCallback((id: string) => {
+    const current = controllers.current.get(id);
+    if (!current || selected.current === id || opening.current.has(id) || current.client.isBusy(id)) return;
+    controllers.current.delete(id);
+    current.client.dispose();
+  }, []);
+  /** Opens an observation without showing it, for the auto queue. Returns its workspace once this tab controls it. */
+  const acquire = useCallback(async (id: string) => {
+    await begin(id, false, false);
+    const current = controllers.current.get(id);
+    if (!current) throw new Error("Observation workspace closed.");
+    const client = await current.ready;
+    if (client.waitingForLock) throw new Error("This observation is open in another tab.");
+    return client;
+  }, [begin]);
 
   const takeControl = useCallback(async (id: string) => {
     const pending = open(id);
@@ -275,7 +295,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   useKeepRunningTasks((owner === userId ? jobs : []).filter(job => job.controlledHere && !job.serverMode && ["queued", "running"].includes(job.state)).map(job => ({
     id: `observation:${job.id}`, title: job.target || job.sourceName, message: job.message, percent: reductionProgress(job.message)?.percent ?? null,
   })));
-  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, waitingForLock, preparation, takeControl, open, prepare, prefetch, cancelPrefetch, cancelOpening, stop, discard };
+  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, waitingForLock, preparation, takeControl, open, acquire, release, prepare, prefetch, cancelPrefetch, cancelOpening, stop, discard };
 }
 
 // The account refuses a download while it still assigns the observation to a browser copy.

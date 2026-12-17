@@ -47,6 +47,7 @@ import { canShowReductionImages, frameReviewIndices, frameWarnings } from "@/lib
 import { CandidateParameters } from "@/components/candidate-parameters";
 import { candidateParametersRequired, isCandidate, validatePlanetParameters } from "@/lib/planet-parameters";
 import { EclipsingBinaryNote } from "@/components/result-caution";
+import { AutoReview, type AutoDecision, type AutoReviewStatus } from "@/components/auto-review";
 
 type Props = {
   localHelper?: boolean;
@@ -55,6 +56,9 @@ type Props = {
   disabled: boolean;
   onConnect: () => void;
   onStart: (selection: ReductionSelection) => Promise<void>;
+  /** Auto mode: the review takes each step itself, the way a person accepting every default would, and shows nothing. */
+  auto?: boolean;
+  onAuto?: (status: AutoReviewStatus) => void;
 };
 
 function preferredMicroObservatoryReference(frames: ObservationReview["frames"], excluded: string[]) {
@@ -70,7 +74,7 @@ function preferredMicroObservatoryReference(frames: ObservationReview["frames"],
   return retained[best].path;
 }
 
-export function ObservationSelection({ job, connected, disabled, onConnect, onStart, localHelper = false }: Props) {
+export function ObservationSelection({ job, connected, disabled, onConnect, onStart, localHelper = false, auto = false, onAuto }: Props) {
   const fetch = useObservationFetch();
   const execution = useContext(ExecutionContext);
   const loadingMessage = useContext(ObservationLoadingContext);
@@ -89,6 +93,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const timingMatches = useRef(new Map<string, TransitWindowMatch>());
   const [siblingTiming, setSiblingTiming] = useState<{ revision: string; planet: string; match: TransitWindowMatch } | null>(null);
   const siblingsApplied = useRef("");
+  // The planet and revision whose other-planet transit check has finished, found or not.
+  const [siblingsChecked, setSiblingsChecked] = useState("");
+  // Auto mode: how many times it has pressed Start.
+  const [autoStarts, setAutoStarts] = useState(0);
+  const [autoSiblings, setAutoSiblings] = useState("");
   const applySiblings = useRef<(timing: { revision: string; planet: string; match: TransitWindowMatch }) => void>(() => {});
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [frameLoadAttempt, setFrameLoadAttempt] = useState(0);
@@ -182,7 +191,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   useEffect(() => {
     if (!publishedKey || spanStart === undefined || spanEnd === undefined) return;
     const abort = new AbortController();
-    void globalThis.fetch(`/api/published-transit?${new URLSearchParams({ planet: planetName, start: String(spanStart), end: String(spanEnd) })}`, { cache: "no-store", signal: abort.signal })
+    void globalThis.fetch(`/api/published-transit?${new URLSearchParams({ planet: planetName, start: String(spanStart), end: String(spanEnd) })}`, { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(60_000)]) })
       .then(response => response.ok ? response.json() : null)
       .then((data: { events?: { midpoint: number; uncertainty: number }[]; source?: string; paired?: PairedTransit | null } | null) => {
         if (abort.signal.aborted) return;
@@ -199,7 +208,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         // Drop a saved time when it no longer matches the planet and retained frames.
         setSettings(current => current?.planet_name.trim() === planetName && current.mid_transit !== undefined && current.mid_transit !== found?.midpoint
           ? { ...current, mid_transit: undefined, mid_transit_uncertainty: undefined, mid_transit_source: undefined, mid_transit_period: undefined, mid_transit_period_uncertainty: undefined } : current);
-      }).catch(() => {});
+      }).catch(() => { if (!abort.signal.aborted) setPublishedTransit({ key: publishedKey, event: null, paired: null }); });
     return () => abort.abort();
   }, [publishedKey, planetName, spanStart, spanEnd]);
   const forecastTransit = publishedTransit?.key === publishedKey ? publishedTransit.event : null;
@@ -283,8 +292,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           if (controller.signal.aborted || !Array.isArray(match.candidates)) return;
           timingMatches.current.set(key, match);
         }
-        if (!controller.signal.aborted) setSiblingTiming({ revision: reviewRevision, planet: planetName, match });
-      } catch { /* Other planets' transit windows are advisory; frames stay as reviewed. */ }
+        if (!controller.signal.aborted) { setSiblingTiming({ revision: reviewRevision, planet: planetName, match }); setSiblingsChecked(`${reviewRevision}\n${planetName}`); }
+      } catch { if (!controller.signal.aborted) setSiblingsChecked(`${reviewRevision}\n${planetName}`); /* Other planets' transit windows are advisory; frames stay as reviewed. */ }
     })(), 500);
     return () => { controller.abort(); clearTimeout(timer); };
   }, [fetch, disabled, reviewRevision, planetName, planetTimingTimes]);
@@ -750,6 +759,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const timer = setTimeout(() => applySiblings.current(siblingTiming), 0);
     return () => clearTimeout(timer);
   }, [siblingTiming, disabled]);
+  // Auto mode applies the cut as its own step, so a slowed timer in a hidden tab cannot leave it for after the run starts.
+  useEffect(() => {
+    if (auto && !disabled && siblingTiming && autoSiblings === `${siblingTiming.revision}\n${siblingTiming.planet}`) applySiblings.current(siblingTiming);
+  }, [auto, disabled, siblingTiming, autoSiblings]);
 
   const excludedSet = useMemo(() => new Set(excluded), [excluded]);
   const retained = useMemo(() => reviewedFrames.filter(item => !excludedSet.has(item.path)), [reviewedFrames, excludedSet]);
@@ -762,6 +775,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     return warnings.length ? [{ index: frameIndex, path: item.path, warnings }] : [];
   }), [reviewedFrames, excludedSet, reference, transitWarnings]);
   const frameOptions = useMemo(() => navigationIndices.map(i => <option key={i} value={i}>{i + 1} · {review!.frames[i].name}</option>), [navigationIndices, review]);
+  if (auto && (!review || !settings)) return <AutoReview onStatus={onAuto} decision={loadError ? { kind: "blocked", message: loadError }
+    : { kind: "wait", message: loadingMessage || "Opening images", patience: 20 * 60_000, giveUp: "The observation's images did not open." }} />;
   if (!review || !settings) return <section className="single-task"><span className="micro-label">OBSERVATION REVIEW</span><h2>{loadError ? "Images unavailable" : "Loading observation images"}</h2>{loadError ? <><p className="field-note field-note--error">{loadError}</p><button className="secondary-button" onClick={() => setLoadAttempt((value) => value + 1)}>Try again</button></> : <><LoaderCircle className="spin" /><p role="status">{loadingMessage || "Opening saved image review…"}</p><ActivityElapsed key={`${job.id}:${loadAttempt}`} label="Waiting" /></>}</section>;
 
   const frame = reviewedFrames[index];
@@ -843,7 +858,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     setFramesReviewed(true);
     setStep("stars");
     setFinderCollapsed(false);
-    requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "instant" }));
+    if (!auto) requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "instant" }));
     setConfirmed(false);
     setError("");
   };
@@ -967,6 +982,128 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const playback = step === "frames" ? <FramePlayback frames={review.frames} frameIndices={navigationIndices} index={index} ready={Boolean(rawPreview)} disabled={disabled}
     preloadable={effectiveFrameView === "calibrated" ? framePreparation?.frames ?? {} : undefined} pauseKey={playbackPauseKey} loadFrame={loadPlaybackFrame} onAdvance={advancePlayback} onFrame={moveToFrame} onPlayingChange={setPlaybackActive} onPreloadSettled={setPlaybackPreloaded} /> : null;
 
+  const referenceAids = aidReference && <div hidden={step !== "stars" || !isReference}><ReferenceAids key={`${job.id}:${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
+          autoStart={startReferenceWork} preparingDuringReview={step === "frames"}
+          suggestDuringReview={step === "frames" && !frameChecksPending && !frameReviewError && !exclusionSaving && !exclusionError
+            && (execution !== "browser" || playbackPreloaded)} excludedFrames={excluded} pixelScale={settings.pixel_scale}
+          preparedPreview={preparedReference && preparedReference.file === referencePath && preparedReference.frame_review_revision === review.revision ? preparedReference : null}
+          onActivity={receiveReferenceActivity}
+          visibleGuideCount={catalogGuides.length} disabled={disabled} onPreview={receivePreview} onSolution={receiveSolution}
+          onApplyTarget={canSelect ? (point) => {
+            if (comparisons.some((comparison) => same(comparison, point))) {
+              setError("Remove this star from the comparison list before selecting it as the target."); return;
+            }
+            setTargetInputs(point.map(String) as [string, string]); setConfirmed(false); setMode("comparison"); setError("");
+          } : undefined}
+          target={target} selectedComparisons={comparisons} comparisonLabels={selectedLabels} filterName={settings.filter_name} onSuggestedMarkers={receiveSuggestedMarkers}
+          onRemoveComparison={(point) => { setComparisons(comparisons.filter(existing => Math.hypot(existing[0] - point[0], existing[1] - point[1]) >= 6)); setConfirmed(false); setError(""); }}
+          onApplySuggestions={exclusionSaving || exclusionError ? undefined : (pixels) => {
+            const next = [...comparisons];
+            for (const point of pixels) {
+              if (next.length >= 10) break;
+              if (target && Math.hypot(point[0] - target[0], point[1] - target[1]) < 12) continue;
+              if (!next.some((existing) => Math.hypot(point[0] - existing[0], point[1] - existing[1]) < 6)) next.push(point);
+            }
+            setComparisons(next); setConfirmed(false);
+            setComparisonLabels(assignComparisonLabels(next, comparisonLabels));
+            setError(next.length === comparisons.length ? "No additional suggestions fit. EXOTIC accepts up to ten distinct comparison stars." : "");
+          }} /></div>;
+  const targetCheckProbe = referencePath && <ReferenceTargetCheck jobId={job.id} reference={referencePath} revision={review.revision} target={target} excluded={excluded}
+    paused={exclusionSaving} disabled={disabled} onCheck={receiveTargetCheck} />;
+
+  // Auto mode takes the step a person accepting every default would take next: exclude what the checks flagged,
+  // wait for the plate solution, keep the located target and the suggested comparison stars, tick each
+  // confirmation, start EXOTIC. It stops where the page would need a person to supply something.
+  // The page prompts for the published time in two cases: EXOTIC's own search would miss the transit, or
+  // NASA's prediction is at least five minutes from a published forecast.
+  const autoPublished = forecastTransit && (forecastTransit.period !== undefined ? Boolean(pairedTransit) : forecastOffset !== null && Math.abs(forecastOffset) >= 5) ? forecastTransit : null;
+  type AutoStepName = "siblings" | "exclude" | "stars" | "frames" | "reference" | "published" | "warning" | "confirm" | "start";
+  const autoDecision = ((): AutoDecision<AutoStepName> | null => {
+    if (!auto) return null;
+    const wait = (message: string, patience?: number, giveUp?: string): AutoDecision<AutoStepName> => ({ kind: "wait", message, patience, giveUp });
+    const stop = (message: string): AutoDecision<AutoStepName> => ({ kind: "blocked", message });
+    if (!connected) return stop("Connect your AAVSO observer code.");
+    if (disabled) return wait("Starting EXOTIC", 10 * 60_000, "EXOTIC did not start.");
+    if (autoStarts && error) return stop(error);
+    if (exclusionError) return stop(exclusionError);
+    if (exclusionSaving) return wait("Saving frame exclusions", 5 * 60_000, "Frame exclusions did not save.");
+    const lookupDue = Boolean(lookupName && !manualParameters && lookupName.length <= 80 && !/[\u0000-\u001f\u007f/\\]/.test(lookupName));
+    const lookupSettled = !lookupDue || planetChoice?.source === "manual" || planetChoice?.source === "confirmed"
+      || Boolean(currentPlanetLookup && (["resolved", "saved", "ambiguous"].includes(currentPlanetLookup.state)
+        || currentPlanetLookup.state === "unavailable" && catalogHost(planetName)));
+    if (!lookupSettled) return wait("Checking the observed planet", 5 * 60_000, "Could not verify the planet in NASA’s catalog. Enter the full planet designation.");
+    if (!catalogHost(planetName)) return stop("Planet not identified. Enter the full planet designation.");
+    if (isCandidate(planetName) && !settings.planetary_parameters) return stop(candidateParametersRequired);
+    if (step === "frames") {
+      if (review.frame_preparation && framePreparation?.state !== "succeeded") {
+        if (framePreparation?.state === "failed") return stop(framePreparation.message || preparationError || "Frame checks failed.");
+        if (preparationError) return wait(preparationError, 2 * 60_000, preparationError);
+        return wait(framePreparation?.total ? `Checking frames ${framePreparation.completed} of ${framePreparation.total}` : "Checking frames", 20 * 60_000, "Frame checks stopped making progress.");
+      }
+      const siblingKey = `${review.revision}\n${planetName}`;
+      if (!isCandidate(planetName) && planetTimingTimes.length) {
+        if (siblingsChecked !== siblingKey) return wait("Checking for other planets’ transits", 3 * 60_000, "Could not check for other planets’ transits in these frames.");
+        const timing = siblingTiming;
+        if (timing && timing.revision === review.revision && timing.planet === planetName && autoSiblings !== siblingKey) {
+          return { kind: "act", step: "siblings", key: `siblings:${siblingKey}`, message: "Checking for other planets’ transits" };
+        }
+      }
+      const flagged = retainedWarnings.map(item => item.path);
+      if (flagged.length) {
+        const kept = retained.length - flagged.length;
+        if (kept < Math.max(1, review.minimum_fit_frames ?? 1)) return stop(`${flagged.length} of ${retained.length} frames are flagged. Excluding them leaves ${kept}, too few for EXOTIC.`);
+        return { kind: "act", step: "exclude", key: `exclude:${excluded.length}:${flagged.length}`, message: "Excluding flagged frames",
+          note: `${flagged.length} flagged ${flagged.length === 1 ? "frame" : "frames"} excluded` };
+      }
+      if (frameReviewError) return stop(frameReviewError);
+      if (!reference) return stop("No frame can serve as the reference image.");
+      return { kind: "act", step: "stars", key: `stars:${excluded.length}`, message: "Opening star selection" };
+    }
+    if (!framesReviewed) return { kind: "act", step: "frames", key: `frames:${excluded.length}`, message: "Rechecking frames" };
+    if (referenceIndex >= 0 && index !== referenceIndex) return { kind: "act", step: "reference", key: `reference:${referenceIndex}`, message: "Opening the reference frame" };
+    if (frame.error || frameError) return stop(frame.error || frameError);
+    if (preparation) return wait(preparation.message, 30 * 60_000);
+    const solved = solution?.state === "succeeded" && solution.solver !== "header" && solution.reference_file === referencePath
+      && solution.frame_review_revision === review.revision && solution.planet_name === planetName;
+    if (!solved || !solution) {
+      const idle = Boolean(solution && !plateSolveActive(solution.state));
+      return wait("Plate solving the reference frame", idle ? 2 * 60_000 : 30 * 60_000,
+        solution?.state === "failed" ? `Plate solving failed. ${solution.message ?? ""}`.trim() : "Plate solving did not finish. Select the target and comparison stars yourself.");
+    }
+    if (solution.catalog_state === "pending") return wait("Looking up the target and catalog stars", 10 * 60_000, "The catalog lookup did not finish.");
+    if (!target) return wait("Locating the target star", 90_000, "The target star was not located on the solved image. Select it yourself.");
+    if (!settings.filter_name.trim()) return stop("Choose the observation filter.");
+    if (!comparisons.length) return wait(referenceActivity?.message ?? "Choosing comparison stars", referenceActivity ? 30 * 60_000 : 2 * 60_000, "No comparison stars were suggested. Select them yourself.");
+    const running = referenceActivity ?? diagnosticActivity;
+    if (running) return wait(running.message, 30 * 60_000);
+    if (checkingTarget) return wait("Checking the target star", 10 * 60_000, "The target check did not finish.");
+    if (publishedKey && publishedTransit?.key !== publishedKey) return wait("Checking published transit times", 2 * 60_000, "Could not check published transit times.");
+    if (autoPublished && settings.mid_transit !== autoPublished.midpoint) {
+      return { kind: "act", step: "published", key: `published:${autoPublished.midpoint}`, message: "Using the published transit time", note: "Search started at the published transit time" };
+    }
+    if (transitWarning) return stop(transitWarning);
+    if (targetWarningUnaccepted) {
+      return { kind: "act", step: "warning", key: `warning:${targetWarningKey}`, message: "Accepting the target warning", note: `Target warning accepted: ${targetWarning?.message ?? ""}`.trim() };
+    }
+    if (!confirmed) return { kind: "act", step: "confirm", key: `confirm:${autoStarts}:${target.join()}:${comparisons.length}:${settings.mid_transit ?? ""}`, message: "Confirming the selection" };
+    return { kind: "act", step: "start", key: `start:${autoStarts}`, message: "Starting EXOTIC" };
+  })();
+  // Each step is the control a person would press.
+  const takeAutoStep = (name: AutoStepName) => {
+    if (name === "siblings") setAutoSiblings(`${review.revision}\n${planetName}`);
+    else if (name === "exclude") changeExclusions([...excluded, ...retainedWarnings.map(item => item.path)]);
+    else if (name === "stars") proceedToStars();
+    else if (name === "frames") returnToFrames();
+    else if (name === "reference") moveToFrame(referenceIndex);
+    else if (name === "published") {
+      if (autoPublished) setSettings(current => current && { ...current, mid_transit: autoPublished.midpoint, mid_transit_uncertainty: autoPublished.uncertainty,
+        mid_transit_source: autoPublished.label, mid_transit_period: autoPublished.period, mid_transit_period_uncertainty: autoPublished.periodUncertainty });
+    } else if (name === "warning") setAcceptedTargetWarning(targetWarningKey);
+    else if (name === "confirm") setConfirmed(true);
+    else { setAutoStarts(count => count + 1); void start(); }
+  };
+  if (autoDecision) return <div hidden>{referenceAids}{step === "stars" && targetCheckProbe}<AutoReview decision={autoDecision} onStep={takeAutoStep} onStatus={onAuto} /></div>;
+
   // Plate solving and the comparison-star check start during frame review and show no banner there.
   const aheadActivity = !activity && step === "frames" && (execution === "browser" || localHelper) ? referenceActivity ?? diagnosticActivity : null;
   return <section className="observation-review">
@@ -1073,32 +1210,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
             <button className="text-button" disabled={disabled || Boolean(preparation) || Boolean(frame.error) || !rawPreview} onClick={useFrameAsReference}>Use this frame as reference</button>
           </>}
         </div>}
-        {aidReference && <div hidden={step !== "stars" || !isReference}><ReferenceAids key={`${job.id}:${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
-          autoStart={startReferenceWork} preparingDuringReview={step === "frames"}
-          suggestDuringReview={step === "frames" && !frameChecksPending && !frameReviewError && !exclusionSaving && !exclusionError
-            && (execution !== "browser" || playbackPreloaded)} excludedFrames={excluded} pixelScale={settings.pixel_scale}
-          preparedPreview={preparedReference && preparedReference.file === referencePath && preparedReference.frame_review_revision === review.revision ? preparedReference : null}
-          onActivity={receiveReferenceActivity}
-          visibleGuideCount={catalogGuides.length} disabled={disabled} onPreview={receivePreview} onSolution={receiveSolution}
-          onApplyTarget={canSelect ? (point) => {
-            if (comparisons.some((comparison) => same(comparison, point))) {
-              setError("Remove this star from the comparison list before selecting it as the target."); return;
-            }
-            setTargetInputs(point.map(String) as [string, string]); setConfirmed(false); setMode("comparison"); setError("");
-          } : undefined}
-          target={target} selectedComparisons={comparisons} comparisonLabels={selectedLabels} filterName={settings.filter_name} onSuggestedMarkers={receiveSuggestedMarkers}
-          onRemoveComparison={(point) => { setComparisons(comparisons.filter(existing => Math.hypot(existing[0] - point[0], existing[1] - point[1]) >= 6)); setConfirmed(false); setError(""); }}
-          onApplySuggestions={exclusionSaving || exclusionError ? undefined : (pixels) => {
-            const next = [...comparisons];
-            for (const point of pixels) {
-              if (next.length >= 10) break;
-              if (target && Math.hypot(point[0] - target[0], point[1] - target[1]) < 12) continue;
-              if (!next.some((existing) => Math.hypot(point[0] - existing[0], point[1] - existing[1]) < 6)) next.push(point);
-            }
-            setComparisons(next); setConfirmed(false);
-            setComparisonLabels(assignComparisonLabels(next, comparisonLabels));
-            setError(next.length === comparisons.length ? "No additional suggestions fit. EXOTIC accepts up to ten distinct comparison stars." : "");
-          }} /></div>}
+        {referenceAids}
       </div>
       <FinderChart jobId={job.id} planetName={settings.planet_name.trim()} orientation={chartOrientation} field={chartField} nominal={nominalPointing} active={chartActive} />
       {step === "frames" ? <FrameReviewList frames={reviewedFrames} reference={reference} excluded={excluded} transits={transitWarnings} index={index} filter={frameFilter} disabled={disabled} checksPending={frameChecksIncomplete} checksCompleted={framePreparation?.completed}
@@ -1139,8 +1251,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <button className="primary-button" disabled={disabled || !!frameReviewError || !reference} onClick={continueToStars}>Continue to star selection <ArrowRight /></button>
       </> : <>
         <strong>{retained.length} of {review.frames.length} frames selected</strong>
-        {referencePath && <ReferenceTargetCheck jobId={job.id} reference={referencePath} revision={review.revision} target={target} excluded={excluded}
-          paused={exclusionSaving} disabled={disabled} onCheck={receiveTargetCheck} />}
+        {targetCheckProbe}
         {targetWarning && <label><input type="checkbox" checked={!targetWarningUnaccepted} disabled={disabled || checkingTarget}
           onChange={event => setAcceptedTargetWarning(event.target.checked ? targetWarningKey : null)} />
           {targetWarning.state === "error" ? "Run without a completed target check." : "Run despite this target warning."}</label>}

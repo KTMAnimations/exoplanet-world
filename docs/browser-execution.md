@@ -257,6 +257,26 @@ and compatibility with an older active tab. Its science responses are stubbed.
 also clicks through the actual review and Start/Stop controls with two real WASM
 workers, using synthetic accounts and observations.
 
+`python scripts/test-auto-queue-browser.py --origin http://localhost:<port> --fixture <fixture-dir>`
+runs auto mode in real Chromium against `next dev`: it unlocks the Settings switch,
+queues two ZIPs from the upload page and waits for each to pass frame checks, plate
+solving, star selection and a complete EXOTIC fit, one at a time, with nothing
+submitted. `--filter ''` keeps the fixture's unlisted filter name, so both stop as
+"Needs review" and the test checks that the page opens with the chosen stars kept.
+
+## Auto mode
+
+Auto mode is a preview feature, off by default. Settings shows an "Admin token" field;
+the token (`admintoken`, or `EXOPLANET_WORLD_ADMIN_TOKEN` when set for the web service)
+unlocks the switch in that browser. It hides an unfinished feature and grants nothing
+an account cannot already do by hand. With the switch on, a ZIP or archive import
+joins a queue (`src/lib/auto-queue.ts`) and the dashboard runs one item at a time
+(`src/components/auto-queue.tsx`) by mounting the ordinary review page hidden with its
+`auto` prop: it excludes flagged frames, waits for the plate solution, keeps the located
+target and suggested comparison stars, ticks each confirmation and starts EXOTIC. Where
+the page needs a person, such as an unlisted filter or no plate solution, the item is
+marked "Needs review" and the queue moves on. The queue never submits.
+
 `node --test scripts/test-browser-disk-store.mjs scripts/test-browser-disk-filesystem.mjs`
 checks exact binary I/O, sparse offsets beyond 15 GiB, truncation, ZIP extraction,
 Python mmap, open-file replacement/unlink, and recovery from an injected
