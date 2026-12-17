@@ -46,6 +46,7 @@ import { assignComparisonLabels, comparisonKey, loadReviewDraft, draftFromSelect
 import { canShowReductionImages, frameReviewIndices, frameWarnings } from "@/lib/frame-review";
 import { CandidateParameters } from "@/components/candidate-parameters";
 import { candidateParametersRequired, isCandidate, validatePlanetParameters } from "@/lib/planet-parameters";
+import { EclipsingBinaryNote } from "@/components/result-caution";
 
 type Props = {
   localHelper?: boolean;
@@ -988,6 +989,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       {siblingNote && <p className="review-help" role="status">{siblingNote}</p>}
       {transitNote && <p className="review-help" role="status">{transitNote}</p>}
       {transitWarning && <p className="field-note field-note--error" role="status">{transitWarning}</p>}
+      {!disabled && planetName && <EclipsingBinaryNote planet={planetName} times={keptTimes} />}
       {(exclusionError || exclusionSaving) && <p className={`field-note${exclusionError ? " field-note--error" : ""}`} role="status">
         {exclusionError ? <>{exclusionError} <button className="secondary-button" onClick={() => exclusionSaver.current?.save(excluded)}>Retry save</button></>
           : "Saving frame exclusions…"}

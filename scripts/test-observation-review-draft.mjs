@@ -176,6 +176,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     } }, 'lucide-react': {},
     '@/components/comparison-diagnostics': child('ComparisonDiagnostics'), '@/components/transit-visualizer': child('TransitVisualizer'),
     '@/components/candidate-parameters': child('CandidateParameters'),
+    '@/components/result-caution': child('EclipsingBinaryNote'),
     '@/components/reference-target-check': child('ReferenceTargetCheck'),
     '@/components/fits-frame-viewer': child('FitsFrameViewer'), '@/components/frame-playback': child('FramePlayback'), '@/components/reference-aids': child('ReferenceAids'),
     '@/components/frame-review': child('FrameReviewList'), '@/components/frame-review-confirmation': child('FrameReviewConfirmation'),
