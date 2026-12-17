@@ -101,7 +101,7 @@ test("a rejected browser claim cannot establish an application session", async (
 test("the canonical account insert distinguishes signups from subsequent logins", async (t) => {
   const db = new PGlite();
   t.after(() => db.close());
-  await db.exec(`CREATE TABLE users (id uuid PRIMARY KEY, email text UNIQUE, observer_code text, aavso_profile jsonb, updated_at timestamptz);
+  await db.exec(`CREATE TABLE users (id uuid PRIMARY KEY, email text UNIQUE, observer_code text, aavso_profile jsonb, aavso_email text, updated_at timestamptz);
     CREATE TABLE aavso_accounts (observer_code text PRIMARY KEY, user_id uuid REFERENCES users(id));`);
   const route = loadRoute({ "@/lib/db": { query: db.query.bind(db) } });
   for (const event of ["signup", "login"]) {
@@ -111,6 +111,19 @@ test("the canonical account insert distinguishes signups from subsequent logins"
     assert.doesNotMatch(JSON.stringify(response), /192\.0\.2\.44/);
   }
   assert.equal(route.calls.filter(call => call.event).length, 2);
+  // The email typed at sign-in is kept beside the observer code; the legacy column keeps its placeholder.
+  const saved = async () => (await db.query("SELECT email, aavso_email, observer_code FROM users")).rows;
+  assert.deepEqual(await saved(), [{ email: "rvba@aavso.account.invalid", aavso_email: null, observer_code: "RVBA" }]);
+  const pending = { owner: "pending-owner", session: "s".repeat(64) };
+  const typed = (email) => loadRoute({ "@/lib/db": { query: db.query.bind(db) },
+    "@/lib/aavso-login": { pendingLogin: async () => ({ ...pending, email }), clearPendingLogin: () => {} } });
+  await typed("jane.doe@example.test").GET(signInRequest);
+  assert.equal((await saved())[0].aavso_email, "jane.doe@example.test");
+  // A sign-in that carries no email leaves the saved one in place; a new email replaces it.
+  await route.GET(signInRequest);
+  assert.equal((await saved())[0].aavso_email, "jane.doe@example.test");
+  await typed("j.doe@example.test").GET(signInRequest);
+  assert.deepEqual(await saved(), [{ email: "rvba@aavso.account.invalid", aavso_email: "j.doe@example.test", observer_code: "RVBA" }]);
 });
 
 test("history is best effort and only follows session creation", async () => {
@@ -202,6 +215,13 @@ test("pending login cookies reject tampering and cannot create a session without
   const owner = login.loginOwner("observer@example.test");
   login.attachPendingLogin(login.response, owner, "s".repeat(64));
   assert.equal((await login.pendingLogin()).owner, owner);
+  assert.equal((await login.pendingLogin()).email, undefined);
+  // The typed email travels with the pending login, and only when it is the one that produced this owner.
+  login.attachPendingLogin(login.response, owner, "s".repeat(64), "someone.else@example.test");
+  assert.equal((await login.pendingLogin()).owner, owner);
+  assert.equal((await login.pendingLogin()).email, undefined);
+  login.attachPendingLogin(login.response, owner, "s".repeat(64), "observer@example.test");
+  assert.equal((await login.pendingLogin()).email, "observer@example.test");
   const [payload, signature] = login.getCookie().split(".");
   const forged = JSON.parse(Buffer.from(payload, "base64url"));
   forged.owner = "12345678-1234-4123-a123-123456789012";

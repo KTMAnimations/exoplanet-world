@@ -27,7 +27,7 @@ export async function POST(request: Request) {
     const { session, ...status } = await service.json();
     if (!/^[a-zA-Z0-9_-]{40,100}$/.test(session)) throw new Error("Invalid session handle");
     const response = NextResponse.json(status, { status: 202, headers });
-    attachPendingLogin(response, owner, session);
+    attachPendingLogin(response, owner, session, username);
     return response;
   } catch (error) {
     if (error instanceof SyntaxError) return NextResponse.json({ error: "Invalid sign-in request." }, { status: 400, headers });
@@ -55,7 +55,8 @@ export async function GET(request: Request) {
     const result = await query<{ user_id: string }>("SELECT user_id FROM aavso_accounts WHERE observer_code = $1", [code]);
     const userId = result.rows[0].user_id;
     const saved = { observer: profile.observer, equipment: profile.equipment, setup: profile.setup, verifiedAt: new Date().toISOString() };
-    await query("UPDATE users SET observer_code = $2, aavso_profile = $3::jsonb, updated_at = now() WHERE id = $1", [userId, code, JSON.stringify(saved)]);
+    await query("UPDATE users SET observer_code = $2, aavso_profile = $3::jsonb, aavso_email = COALESCE($4, aavso_email), updated_at = now() WHERE id = $1",
+      [userId, code, JSON.stringify(saved), login.email ?? null]);
     await aavsoConnectionRequest(`/${login.session}/claim`, { method: "POST", body: JSON.stringify({ owner_id: login.owner, user_id: userId, observer_code: code }) });
     await deleteCurrentSession();
     const token = await createSession(userId);

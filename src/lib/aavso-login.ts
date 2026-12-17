@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import type { NextResponse } from "next/server";
 
 const COOKIE = "exoplanet_aavso_login";
-type Login = { owner: string; session: string; expires: number };
+type Login = { owner: string; session: string; expires: number; email?: string };
 function mac(value: string) {
   const secret = (process.env.EXOPLANET_WORLD_SESSION_SECRET ?? process.env.EXORELAY_SESSION_SECRET);
   if (!secret || secret.length < 32) throw new Error("Session authentication is not configured.");
@@ -24,11 +24,13 @@ export async function pendingLogin(): Promise<Login | null> {
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
   try {
     const login = JSON.parse(Buffer.from(payload, "base64url").toString()) as Login;
-    return login.expires > Date.now() && /^[a-f0-9-]{36}$/.test(login.owner) && /^[a-zA-Z0-9_-]{40,100}$/.test(login.session) ? login : null;
+    if (!(login.expires > Date.now() && /^[a-f0-9-]{36}$/.test(login.owner) && /^[a-zA-Z0-9_-]{40,100}$/.test(login.session))) return null;
+    // Only the email that produced this owner is saved with the account.
+    return typeof login.email === "string" && loginOwner(login.email) === login.owner ? login : { ...login, email: undefined };
   } catch { return null; }
 }
-export function attachPendingLogin(response: NextResponse, owner: string, session: string) {
-  const payload = Buffer.from(JSON.stringify({ owner, session, expires: Date.now() + 1_200_000 })).toString("base64url");
+export function attachPendingLogin(response: NextResponse, owner: string, session: string, email?: string) {
+  const payload = Buffer.from(JSON.stringify({ owner, session, expires: Date.now() + 1_200_000, email })).toString("base64url");
   response.cookies.set(COOKIE, `${payload}.${mac(payload)}`, { httpOnly: true, sameSite: "strict", secure: process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://") ?? false, maxAge: 1200, path: "/" });
 }
 export function clearPendingLogin(response: NextResponse) {

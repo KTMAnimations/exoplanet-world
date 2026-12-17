@@ -35,6 +35,8 @@ export function ensureSchema() {
         );
         -- Shown only to its owner in Settings; public pages use observer codes.
         ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name text;
+        -- The email typed at the last AAVSO sign-in, kept beside the observer code. Never decides ownership.
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS aavso_email text;
 
         CREATE TABLE IF NOT EXISTS sessions (
           token_hash text PRIMARY KEY,

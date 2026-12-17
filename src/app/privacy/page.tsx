@@ -18,6 +18,7 @@ export default function PrivacyPage() {
         <section>
           <h2>Account security</h2>
           <p>When you sign in, we keep an encrypted record of your IP address and sign-in time for 30 days. This security record is separate from usage statistics.</p>
+          <p>We keep the email address you sign in to AAVSO with alongside your observer code.</p>
         </section>
       </div>
     </main>
