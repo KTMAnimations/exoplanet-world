@@ -180,6 +180,23 @@ with patch('app.exotic_alignment.ThreadPoolExecutor', side_effect=AssertionError
         self.assertEqual(self.adapter.cached_bytes, 0)
         self.assertEqual(len(self.adapter.cache), 0)
 
+    def test_adapted_medians_never_request_the_full_window_view(self):
+        # A 32-bit runtime cannot describe the full view of a 4096x4096 frame.
+        def bounded(image, shape, step=1):
+            view = view_as_windows(image, shape, step=step)
+            if view.nbytes > 300000:
+                raise ValueError("array is too big")
+            return view
+        self.adapter.close()
+        self.adapter = AlignmentMedian(bounded, chunk_bytes=200000)
+        for dtype in (np.float64, np.float32, np.uint16):
+            with self.subTest(dtype=dtype):
+                image = (self.image * 10).astype(dtype)
+                expected = np.median(view_as_windows(image, (5, 5)), axis=(2, 3))
+                self.assertEqual(self.median(image).tobytes(), expected.tobytes())
+        with self.assertRaisesRegex(ValueError, "too big"):
+            np.median(self.adapter(self.image, (5, 5)), axis=(2, 3), keepdims=True)
+
     def test_small_and_other_window_calls_keep_native_behavior(self):
         for image, shape, step in [(self.image[:20], (5, 5), 1),
                                    (self.image, 5, 1), (self.image, (3, 3), 1),

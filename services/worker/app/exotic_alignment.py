@@ -68,15 +68,22 @@ def _compiled_median(image):
 
 
 class _MedianWindow:
-    def __init__(self, owner, image, windows):
-        self.owner, self.image, self.windows = owner, image, windows
+    """Stand in for the 5x5 window view without creating it.
+
+    A 4096x4096 float64 image has a 3.3 GB window view. A 32-bit runtime
+    cannot describe an array that large, even as a view, so the full view is
+    built only for a median this adapter does not compute itself.
+    """
+    def __init__(self, owner, image):
+        self.owner, self.image = owner, image
 
     def __array_function__(self, function, types, args, kwargs):
         if function is np.median:
             if (len(args) == 1 and set(kwargs) == {"axis"}
                     and isinstance(kwargs["axis"], tuple) and kwargs["axis"] == (2, 3)):
-                return self.owner.median(self.image, self.windows)
-            return np.median(self.windows, *args[1:], **kwargs)
+                return self.owner.median(self.image)
+            windows = self.owner.view_as_windows(self.image, (5, 5), step=1)
+            return np.median(windows, *args[1:], **kwargs)
         return NotImplemented
 
 
@@ -98,14 +105,13 @@ class AlignmentMedian:
         self.cached_bytes = 0
 
     def __call__(self, image, window_shape, step=1):
-        windows = self.view_as_windows(image, window_shape, step=step)
-        if (image.ndim == 2 and isinstance(window_shape, (tuple, list))
+        if (isinstance(image, np.ndarray) and image.ndim == 2 and isinstance(window_shape, (tuple, list))
                 and tuple(window_shape) == (5, 5) and isinstance(step, (int, np.integer)) and step == 1
                 and image.dtype.kind in "fiu" and image.size >= 256 * 256):
-            return _MedianWindow(self, image, windows)
-        return windows
+            return _MedianWindow(self, image)
+        return self.view_as_windows(image, window_shape, step=step)
 
-    def median(self, image, windows):
+    def median(self, image):
         contiguous = np.ascontiguousarray(image)
         key = (image.shape, image.dtype.str,
                hashlib.sha256(memoryview(contiguous).cast("B")).digest())
@@ -116,13 +122,16 @@ class AlignmentMedian:
             return self.cache[key].copy()
         result = _compiled_median(image)
         if result is None:
-            rows = windows.shape[0]
-            per_row = int(np.prod(windows.shape[1:])) * windows.dtype.itemsize
+            rows = image.shape[0] - 4
+            per_row = (image.shape[1] - 4) * 25 * image.dtype.itemsize
             chunk_rows = min(128, max(1, self.chunk_bytes // per_row))
             starts = range(0, rows, chunk_rows)
 
             def calculate(start):
-                return np.median(windows[start:start + chunk_rows], axis=(2, 3))
+                # Output row r reads image rows r to r + 4, so each chunk's
+                # windows are the same pixels the full view would give.
+                windows = self.view_as_windows(image[start:start + chunk_rows + 4], (5, 5), step=1)
+                return np.median(windows, axis=(2, 3))
 
             chunks = self.pool.map(calculate, starts) if self.pool else map(calculate, starts)
             result = np.concatenate(list(chunks), axis=0)
