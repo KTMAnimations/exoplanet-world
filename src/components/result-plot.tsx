@@ -6,7 +6,10 @@ import { ArrowUpRight } from "lucide-react";
 import { useObservationFetch } from "@/lib/execution-context";
 
 // The caller keys this component by URL so switching plots cancels an old retry.
-export function ResultPlot({ url, label, target }: { url: string; label: string; target: string }) {
+/** `thumbnail` makes the image itself the full-size link. `onStatus` tells the caller whether the plot is on screen. */
+export function ResultPlot({ url, label, target, thumbnail = false, onStatus }: {
+  url: string; label: string; target: string; thumbnail?: boolean; onStatus?: (status: "loading" | "ready" | "failed") => void;
+}) {
   const fetch = useObservationFetch();
   const [image, setImage] = useState<string | null>(url);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
@@ -15,6 +18,10 @@ export function ResultPlot({ url, label, target }: { url: string; label: string;
   const request = useRef<AbortController | null>(null);
   const replacement = useRef<string | null>(null);
   const name = label.toLowerCase();
+  // Report each change once, to whichever callback the caller passed last.
+  const report = useRef(onStatus);
+  useEffect(() => { report.current = onStatus; }, [onStatus]);
+  useEffect(() => { report.current?.(status); }, [status]);
 
   useEffect(() => {
     alive.current = true;
@@ -53,20 +60,22 @@ export function ResultPlot({ url, label, target }: { url: string; label: string;
     }
   };
 
+  const picture = image && <img key={image} src={image} alt={`EXOTIC ${name} for ${target}`} hidden={status !== "ready"}
+    onLoad={() => setStatus("ready")} onError={() => {
+      if (!retried.current) {
+        retried.current = true;
+        void retry();
+      } else {
+        setImage(null);
+        setStatus("failed");
+      }
+    }} />;
   return <>
-    {image && <img key={image} src={image} alt={`EXOTIC ${name} for ${target}`} hidden={status !== "ready"}
-      onLoad={() => setStatus("ready")} onError={() => {
-        if (!retried.current) {
-          retried.current = true;
-          void retry();
-        } else {
-          setImage(null);
-          setStatus("failed");
-        }
-      }} />}
+    {thumbnail && picture ? <a href={url} target="_blank" rel="noreferrer" title={`Open full-size ${name}`} hidden={status !== "ready"}>
+      {picture}<span aria-hidden="true">{label} <ArrowUpRight size={12} /></span></a> : picture}
     {status !== "ready" && <div className="plot-missing" role="status">{status === "failed"
       ? <>Could not load {name}. <button type="button" className="text-button" onClick={() => { void retry(); }}>Retry plot</button></>
       : `Loading ${name}…`}</div>}
-    <a className="text-button" href={url} target="_blank" rel="noreferrer">Open full-size {name} <ArrowUpRight size={14} /></a>
+    {!thumbnail && <a className="text-button" href={url} target="_blank" rel="noreferrer">Open full-size {name} <ArrowUpRight size={14} /></a>}
   </>;
 }

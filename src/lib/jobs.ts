@@ -125,6 +125,13 @@ export type JobRecord = {
   inputs?: ObservationInputs | null;
 };
 
+/** Where the signed-in account reads one of a run's result files. */
+export function artifactUrl(job: Pick<JobRecord, "id" | "updatedAt">, artifact: Pick<Artifact, "path">): string {
+  // Publication changes updatedAt: replace any pre-upload cached image miss.
+  const revision = encodeURIComponent(job.updatedAt);
+  return `/api/jobs/${encodeURIComponent(job.id)}/artifacts/${artifact.path.split("/").map(encodeURIComponent).join("/")}?v=${revision}`;
+}
+
 export function jobStatusLabel(job: Pick<JobRecord, "state" | "progress" | "sourceName">): string {
   // Import/inspection uses the worker's running state too. Explicitly starting
   // EXOTIC advances progress to 19 before the reduction is queued.

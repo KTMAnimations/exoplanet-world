@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, LoaderCircle, X } from "lucide-react";
+import { ArrowUpRight, Check, LoaderCircle, X } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
 import { fitSnr } from "@/lib/fit-snr";
-import { resultsUnsaved, submittable, submitByDefault } from "@/lib/submit-all";
+import { plotKey, plotsShown, resultsUnsaved, reviewPlots, submittable, submitByDefault, type PlotStatus } from "@/lib/submit-all";
+import { ResultPlot } from "@/components/result-plot";
 import type { SubmissionServiceProgress } from "@/lib/submission";
 import { supportUrl } from "@/lib/support";
 
@@ -25,7 +26,8 @@ function detail(job: JobRecord) {
 const pause = (milliseconds: number) => new Promise(resolve => setTimeout(resolve, milliseconds));
 
 /** The page's single-submission pipeline: the same connection check, upload, progress and outcome handling
- * as pressing Submit on one observation. Submit all only chains it. */
+ * as pressing Submit on one observation. Submit all only chains it, and only for the runs ticked in its review list:
+ * nothing is sent when the button is pressed, and a run whose plots are not on screen cannot be ticked. */
 export type SubmissionPipeline = {
   submit: (job: JobRecord) => Promise<void>;
   /** A submission or its connection check is under way. */
@@ -43,6 +45,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
   const [open, setOpen] = useState(false);
   const [queue, setQueue] = useState<JobRecord[]>([]);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [plots, setPlots] = useState<Record<string, PlotStatus>>({});
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
   const [running, setRunning] = useState(false);
   const [notice, setNotice] = useState("");
@@ -58,12 +61,30 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
     receiptChanged.current?.();
   }, [jobs, pipeline]);
   useEffect(() => () => { stopping.current = true; receiptChanged.current = null; }, []);
+  const dialog = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    // Keyboard focus moves into the list and returns to the button that opened it.
+    const opener = document.activeElement as HTMLElement | null;
+    dialog.current?.focus();
+    // A focused control can leave the page (Submit, Retry plot). The next key still belongs to this dialog.
+    const recover = (event: KeyboardEvent) => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      if (event.key === "Escape") setOpen(false); else dialog.current?.focus();
+    };
+    document.addEventListener("keydown", recover, true);
+    return () => { document.removeEventListener("keydown", recover, true); opener?.focus?.(); };
+  }, [open]);
   if (!candidates.length && !open && !running) return null;
 
   const begin = () => {
     setQueue(candidates); setChosen(new Set(candidates.filter(job => submitByDefault(job) && !resultsUnsaved(job)).map(job => job.id)));
-    setOutcomes({}); setNotice(""); setOpen(true);
+    setPlots({}); setOutcomes({}); setNotice(""); setOpen(true);
   };
+  const plotStatus = (key: string, status: PlotStatus) => setPlots(current => current[key] === status ? current : { ...current, [key]: status });
+  /** Ticked, saved to the account, and both plots on screen. Only these are sent. */
+  const selectable = (job: JobRecord) => !resultsUnsaved(job) && plotsShown(job, plots) === "ready";
+  const selected = queue.filter(job => chosen.has(job.id) && selectable(job));
   const idle = async (limit: number) => {
     for (let waited = 0, quiet = 0; waited < limit; waited += 500) {
       if (stopping.current) return false;
@@ -137,7 +158,6 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
     finally { setCancelling(false); }
   };
   const run = async () => {
-    const selected = queue.filter(job => chosen.has(job.id));
     if (!selected.length) return;
     stopping.current = false; setStopped(false); setRunning(true); setNotice("");
     setOutcomes(Object.fromEntries(selected.map(job => [job.id, { state: "waiting" } as Outcome])));
@@ -162,6 +182,18 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
   };
   // Closing only hides the window; the queue keeps sending and the button reopens it.
   const close = () => setOpen(false);
+  const keys = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.key === "Escape") { event.stopPropagation(); close(); return; }
+    if (event.key !== "Tab") return;
+    // Tab stays inside the dialog.
+    const stops = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("a[href], button:not(:disabled), input:not(:disabled)"))
+      .filter(stop => stop.getClientRects().length);
+    const first = stops[0], last = stops.at(-1), active = document.activeElement;
+    if (!first || !last) { event.preventDefault(); return; }
+    if (event.shiftKey ? active === first || active === event.currentTarget : active === last) {
+      event.preventDefault(); (event.shiftKey ? last : first).focus();
+    }
+  };
   const sent = Object.values(outcomes).filter(outcome => outcome.state === "submitted").length;
   const started = Object.keys(outcomes).length > 0;
 
@@ -169,18 +201,21 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
     {running ? <button className="secondary-button" onClick={() => setOpen(true)}><LoaderCircle className="spin" aria-hidden="true" />Submitting {Math.min(Object.values(outcomes).filter(outcome => outcome.state !== "waiting").length, Object.keys(outcomes).length)} of {Object.keys(outcomes).length}</button>
       : <button className="secondary-button" onClick={begin}>Submit all ({candidates.length})</button>}
     {open && <div className="modal-layer" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) close(); }}>
-      <section className="modal submit-all" role="dialog" aria-modal="true" aria-label="Submit observations to AAVSO">
+      <section className="modal submit-all" role="dialog" aria-modal="true" aria-labelledby="submit-all-title" tabIndex={-1} ref={dialog} onKeyDown={keys}>
         <button className="modal-close" onClick={close} aria-label="Close"><X /></button>
-        <h2>Submit to AAVSO</h2>
+        <h2 id="submit-all-title">{started ? "Submit to AAVSO" : "Review before submitting"}</h2>
         <p>Observer {observerCode}{started ? ` · ${sent} submitted` : ""}</p>
         <ul className="submit-all-list">{queue.map(job => {
           const outcome = outcomes[job.id];
           const problem = outcome?.state === "failed" || outcome?.state === "uncertain";
           const step = outcome?.state === "submitting" && sending === job.id ? progress : null;
+          const name = job.target ?? job.sourceName;
+          // The plots are for choosing. Once sending starts the rows show progress only.
+          const review = !started && !resultsUnsaved(job);
           return <li key={job.id}>
-            <label><input type="checkbox" checked={chosen.has(job.id)} disabled={running || started || resultsUnsaved(job)}
+            <label><input type="checkbox" checked={chosen.has(job.id) && selectable(job)} disabled={running || started || !selectable(job)}
               onChange={() => setChosen(current => { const next = new Set(current); if (!next.delete(job.id)) next.add(job.id); return next; })} />
-              <span><strong>{job.target ?? job.sourceName}</strong><small>{detail(job)}</small>
+              <span><strong>{name}</strong><small>{detail(job)}</small>
                 {!outcome && resultsUnsaved(job) && <small className="star-error">Its results are not saved to your account yet. <a href={observationPath(job.id)}>Open the observation</a> to save them, then submit.</small>}
                 {(step?.completed ?? outcome?.steps)?.map(done => <small key={done}><Check aria-hidden="true" /> {done}</small>)}
                 {outcome?.message && <small className={problem ? "star-error" : undefined}>{outcome.message}</small>}
@@ -189,13 +224,20 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
                   <a href={supportUrl(job.id, "submission")}>Contact support</a></small>}</span></label>
             {outcome && <span className="submit-all-state" role="status">{outcome.state === "submitting" ? <><LoaderCircle className="spin" aria-hidden="true" />{step?.message ?? "Submitting"}</>
               : outcome.state === "submitted" ? <><Check aria-hidden="true" />Submitted</> : outcome.state === "waiting" ? (running ? "Waiting" : "Not sent") : outcome.state === "uncertain" ? "Unconfirmed" : "Not submitted"}</span>}
+            {review && <div className="submit-all-plots">
+              {reviewPlots(job).map(plot => <div key={plot.key}>{plot.url
+                ? <ResultPlot key={plot.url} url={plot.url} label={plot.label} target={name} thumbnail onStatus={status => plotStatus(plotKey(job, plot), status)} />
+                : <div className="plot-missing">No {plot.label.toLowerCase()} in this run</div>}</div>)}
+              {plotsShown(job, plots) === "unavailable" && <small className="star-error">A plot could not be shown. Submit this run from its results page.</small>}
+              <a href={observationPath(job.id)} target="_blank" rel="noreferrer">Open results <ArrowUpRight aria-hidden="true" /></a>
+            </div>}
           </li>;
         })}</ul>
         {notice && <p className="field-note field-note--error" role="alert">{notice}</p>}
         <div className="modal-actions">
           {running ? <button className="secondary-button" disabled={cancelling || stopped && !cancellable} onClick={() => void cancel()}>{cancelling ? "Cancelling…" : "Cancel"}</button>
             : <button className="secondary-button" onClick={close}>{started ? "Close" : "Cancel"}</button>}
-          {!started && <button className="primary-button" disabled={!chosen.size} onClick={() => void run()}>Submit {chosen.size} to AAVSO</button>}
+          {!started && <button className="primary-button" disabled={!selected.length} onClick={() => void run()}>Submit {selected.length} to AAVSO</button>}
         </div>
       </section>
     </div>}

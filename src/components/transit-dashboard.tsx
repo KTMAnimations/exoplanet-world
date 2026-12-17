@@ -58,7 +58,7 @@ import { fitSnr } from "@/lib/fit-snr";
 import { PlanetCard, PlanetCardLink, PlanetGrid, PlanetSectionHeading } from "@/components/planet-card";
 import type { PlanetCatalogEntry } from "@/lib/planet-card";
 import { galleryPlanets, matchesGallerySearch, observerAttribution, planetBySlug, planetKey, publicGraphs, type GalleryCard } from "@/lib/gallery";
-import { awaitingAavsoReceipt, jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
+import { artifactUrl, awaitingAavsoReceipt, jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
 import type { SubmissionServiceProgress as SubmissionProgress } from "@/lib/submission";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { reductionFailure } from "@/lib/reduction-failure";
@@ -1623,12 +1623,6 @@ function Settings({ user, onConnect, onSignIn, onSignOut, onNameSaved }: { user:
 /** Without `onClose` the dialog stays until its own form finishes. */
 function Modal({ children, onClose }: { children: React.ReactNode; onClose?: () => void }) {
   return <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.(); }}><section className="modal" role="dialog" aria-modal="true">{onClose && <button className="modal-close" onClick={onClose} aria-label="Close"><X /></button>}{children}</section></div>;
-}
-
-function artifactUrl(job: JobRecord, artifact: Artifact) {
-  // Publication changes updatedAt: replace any pre-upload cached image miss.
-  const revision = encodeURIComponent(job.updatedAt);
-  return `/api/jobs/${encodeURIComponent(job.id)}/artifacts/${artifact.path.split("/").map(encodeURIComponent).join("/")}?v=${revision}`;
 }
 
 function formatBytes(bytes: number) {
