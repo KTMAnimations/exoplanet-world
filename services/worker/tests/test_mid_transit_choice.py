@@ -47,6 +47,24 @@ class MidTransitChoiceTests(unittest.TestCase):
         self.assertEqual(parameters["Star Distance (pc)"], 0)  # the pinned CLI's handling of an absent optional value
         self.assertEqual(inits[mid_transit_choice.KEY]["catalog_mid_transit"], 2457671.3737299)
 
+    def test_a_period_published_with_the_chosen_time_replaces_the_catalog_period(self):
+        # L 98-59 b: NASA's newest row gives only a period rounded to 2.25 d, which EXOTIC pairs with an older paper's time.
+        choice = {**CHOICE, "bjd_tdb": 2460700.39702, "uncertainty": 0.00031, "period": 2.25311419, "period_uncertainty": 1.8e-07,
+                  "source": "Schwarz et al. 2026 (NASA Exoplanet Archive)"}
+        changed, argv, inits = self.run_choice({mid_transit_choice.KEY: choice})
+        self.assertTrue(changed)
+        self.assertEqual(argv[3], "-ov")
+        parameters = inits["planetary_parameters"]
+        self.assertEqual((parameters["Orbital Period (days)"], parameters["Orbital Period Uncertainty"]), (2.25311419, 1.8e-07))
+        self.assertEqual((parameters["Published Mid-Transit Time (BJD-UTC)"], parameters["Mid-Transit Time Uncertainty"]), (2460700.39702, 0.00031))
+        self.assertEqual(parameters["Orbital Inclination (deg)"], 89.74)
+        record = inits[mid_transit_choice.KEY]
+        self.assertEqual((record["catalog_period"], record["catalog_period_uncertainty"]), (9.20754, 3.2e-05))
+        for broken in ({**choice, "period": 0}, {**choice, "period_uncertainty": 0}, {**choice, "period": float("inf")},
+                       {key: value for key, value in choice.items() if key != "period_uncertainty"}):
+            with self.assertRaises(ValueError):
+                self.run_choice({mid_transit_choice.KEY: broken})
+
     def test_without_a_choice_or_outside_a_catalog_reduction_nothing_changes(self):
         for extra, flags in ((None, ("-red", "-nea")), ({mid_transit_choice.KEY: CHOICE}, ("-pre", "-ov")), ({mid_transit_choice.KEY: CHOICE}, ("-red", "-ov"))):
             changed, argv, inits = self.run_choice(extra, flags)
@@ -69,6 +87,14 @@ class MidTransitChoiceTests(unittest.TestCase):
         self.assertIsNone(ReductionSelection(**base).mid_transit)
         with self.assertRaises(ValueError):
             ReductionSelection(**base, mid_transit=2457634.577744)
+        # A period comes only with the time published beside it, and with its own uncertainty.
+        time = dict(mid_transit=2457634.577744, mid_transit_uncertainty=0.00043249, mid_transit_source=CHOICE["source"])
+        paired = ReductionSelection(**base, **time, mid_transit_period=9.2, mid_transit_period_uncertainty=1e-5)
+        self.assertEqual((paired.mid_transit_period, paired.mid_transit_period_uncertainty), (9.2, 1e-5))
+        for broken in ({**time, "mid_transit_period": 9.2}, {**time, "mid_transit_period_uncertainty": 1e-5},
+                       {"mid_transit_period": 9.2, "mid_transit_period_uncertainty": 1e-5}, {**time, "mid_transit_period": 0, "mid_transit_period_uncertainty": 1e-5}):
+            with self.assertRaises(ValueError):
+                ReductionSelection(**base, **broken)
 
 
 if __name__ == "__main__":

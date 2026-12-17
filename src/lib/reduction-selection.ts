@@ -20,6 +20,8 @@ export type ObservationSettings = {
   filter_max_nm: number | null;
   /** An observer-chosen mid-transit prior (BJD_TDB) for a confirmed planet; the other parameters stay NASA's. */
   mid_transit?: number; mid_transit_uncertainty?: number; mid_transit_source?: string;
+  /** The period published with that time, where NASA's entry pairs the time with another paper's period. */
+  mid_transit_period?: number; mid_transit_period_uncertainty?: number;
 };
 
 export type ReductionSelection = ObservationSettings & {

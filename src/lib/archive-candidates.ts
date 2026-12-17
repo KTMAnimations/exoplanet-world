@@ -1,13 +1,17 @@
 import snapshot from "../data/archive-timing.json" with { type: "json" };
-import { CLOCK_ALLOWANCE_DAYS, archiveTransitCoverage, type ArchiveTransitCoverage } from "./transit-window.ts";
+import { CLOCK_ALLOWANCE_DAYS, archiveTransitCoverage, publishedTransit, type ArchiveTransitCoverage } from "./transit-window.ts";
 import { planetCatalogKey } from "./finder-chart.ts";
 import type { ArchiveRun } from "./microobservatory";
 import binarySnapshot from "../data/eclipsing-binary-hosts.json" with { type: "json" };
 import published from "../data/published-transit-events.json" with { type: "json" };
 import { eclipseTime, nearestEclipse, type EclipsingBinary } from "./eclipsing-binary.ts";
 
+// `published` is present only where EXOTIC pairs a period and a transit time from different publications.
+type Published = [period: number, epoch: number, periodError: number | null, epochError: number | null,
+  reference: string | null, periodReference: string | null, epochReference: string | null];
 type Planet = [name: string, host: string, period: number | null, epoch: number | null, duration: number | null,
-  periodError: number | null, epochError: number | null, variable: boolean, hasTimeSystem: boolean, durationError: number | null];
+  periodError: number | null, epochError: number | null, variable: boolean, hasTimeSystem: boolean, durationError: number | null,
+  exoticPeriodUncertainty?: number | null, exoticEpochUncertainty?: number | null, published?: Published | null];
 const planets = new Map<string, Planet[]>(), hosts = new Map<string, Planet[]>();
 for (const row of snapshot.planets as Planet[]) {
   for (const [map, name] of [[planets, row[0]], [hosts, row[1]]] as const) {
@@ -64,6 +68,31 @@ function forecastTiming(row: Planet, run: Window, start: number, end: number): A
   return { rank: VERDICT_RANK[coverage.kind], label: `${name} · published midpoint ≈ ${utc.slice(0, 10)} ${utc.slice(11, 16)} UTC · ${VERDICT[coverage.kind]}` };
 }
 
+/** EXOTIC takes each value from the newest NASA row that has one, so a newest row holding only a rounded
+ * period is paired with an older paper's transit time and EXOTIC searches at a time no publication predicts.
+ * Where the transit predicted by one paper's own period and time lies outside that search, that paper decides
+ * the verdict: EXOTIC cannot fit the transit unless the review's published time is chosen. */
+function pairedTiming(row: Planet, run: Window, start: number, end: number): ArchiveTiming | null {
+  const [name, , period, epoch, hours, , , variable, , , periodUncertainty, tranmidUncertainty, own] = row;
+  if (!period || !epoch || !own) return null;
+  const transit = publishedTransit({ period, tranmid: epoch, periodUncertainty: periodUncertainty ?? 0, tranmidUncertainty: tranmidUncertainty ?? 0,
+    published: { period: own[0], tranmid: own[1], periodError: own[2], tranmidError: own[3], reference: own[4] } }, start, end);
+  if (!transit?.missed) return null;
+  const coverage = archiveTransitCoverage(run.start, run.end, { period: own[0], tranmid: own[1], duration: hours });
+  if (!coverage) return null;
+  const utc = new Date((transit.mid - 2440587.5) * day).toISOString(), away = span(Math.abs(transit.searched - transit.mid));
+  // The review offers the published time only inside the frames and with published uncertainties.
+  const offered = VERDICT_RANK[coverage.kind] < 2 && transit.mid >= start - .01 && transit.mid <= end + .01
+    && !!transit.uncertainty && transit.uncertainty <= 1 && !!own[2];
+  const caveats = [variable ? "transit times vary" : "",
+    transit.uncertainty === null ? "timing uncertainty unpublished" : 3 * transit.uncertainty > CLOCK_ALLOWANCE_DAYS ? `prediction uncertain by ±${span(3 * transit.uncertainty)}` : "",
+    offered ? `EXOTIC searches ${away} ${transit.searched < transit.mid ? "earlier" : "later"} unless the published time is chosen at review`
+      : `EXOTIC pairs this time with ${own[5] ?? "another publication"}’s period and searches ${away} ${transit.searched < transit.mid ? "earlier" : "later"}`];
+  // With the published time chosen the night gives its verdict; otherwise EXOTIC cannot fit this transit.
+  return { rank: offered ? VERDICT_RANK[coverage.kind] + .5 : Math.max(4, VERDICT_RANK[coverage.kind]),
+    label: [`${name} · published midpoint ≈ ${utc.slice(0, 10)} ${utc.slice(11, 16)} UTC${own[4] ? ` (${own[4]})` : ""}`, VERDICT[coverage.kind], ...caveats.filter(Boolean)].join(" · ") };
+}
+
 /** One planet's verdict for a listed window. The verdict is EXOTIC's own rule
  * (`archiveTransitCoverage`: is a predicted midpoint of its ephemeris in the
  * frames?), the same one the review applies after import. Published timing
@@ -80,7 +109,7 @@ function timing(row: Planet, run: Window, start: number, end: number): ArchiveTi
   if (hours && end - start < hours / 48) {
     return { rank: TOO_SHORT_RANK, label: `${name} · only ${span(end - start)} of data; the transit lasts ${hours.toFixed(1)} h` };
   }
-  const forecast = forecastTiming(row, run, start, end);
+  const forecast = forecastTiming(row, run, start, end) ?? pairedTiming(row, run, start, end);
   if (forecast) return forecast;
   const previous = epoch + Math.floor((start - CLOCK_ALLOWANCE_DAYS - epoch) / period) * period, upcoming = previous + period;
   const inside = upcoming <= end + CLOCK_ALLOWANCE_DAYS;

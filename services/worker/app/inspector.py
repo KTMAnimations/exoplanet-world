@@ -482,8 +482,13 @@ def prepare_observation(
                 raise ValueError("The chosen mid-transit time is outside the retained frames.")
             initialization["exoplanet_world_mid_transit"] = {"bjd_tdb": selection.mid_transit,
                 "uncertainty": selection.mid_transit_uncertainty, "source": selection.mid_transit_source}
+            period = ""
+            if selection.mid_transit_period is not None:
+                initialization["exoplanet_world_mid_transit"].update(period=selection.mid_transit_period,
+                    period_uncertainty=selection.mid_transit_period_uncertainty)
+                period = f" and period prior to {selection.mid_transit_period!r} +/- {selection.mid_transit_period_uncertainty!r} d"
             initialization["user_info"]["Observing Notes"] += (
-                f" Mid-transit prior set by the observer to {selection.mid_transit:.6f} +/- {selection.mid_transit_uncertainty:.6f} BJD_TDB"
+                f" Mid-transit prior set by the observer to {selection.mid_transit:.6f} +/- {selection.mid_transit_uncertainty:.6f} BJD_TDB{period}"
                 f" ({selection.mid_transit_source}); all other planet parameters are NASA's.")
         if planetary_parameters:
             initialization["exoplanet_world_parameter_source"] = "observer"

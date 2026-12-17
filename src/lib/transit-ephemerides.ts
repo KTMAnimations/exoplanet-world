@@ -8,8 +8,8 @@ export async function transitEphemerides(names: string[]): Promise<TransitRow[]>
   if (cached && cached.expires > Date.now()) return cached.rows;
   if (pending.has(key)) return pending.get(key)!;
   const request = (async () => {
-    const fields = ["pl_name", "tran_flag", "ttv_flag", "pl_tsystemref", "pl_pubdate", "default_flag", ...["pl_orbper", "pl_tranmid", "pl_trandur"].flatMap(field => [field, `${field}err1`, `${field}err2`, `${field}lim`])];
-    const query = `select top 1000 ${fields.join(",")} from ps where pl_name in (${names.map(name => `'${name.replace(/'/g, "''")}'`).join(",")})`;
+    const fields = ["pl_name", "tran_flag", "ttv_flag", "pl_tsystemref", "pl_pubdate", "pl_refname", "default_flag", ...["pl_orbper", "pl_tranmid", "pl_trandur"].flatMap(field => [field, `${field}err1`, `${field}err2`, `${field}lim`])];
+    const query = `select top 1000 ${fields.join(",")} from ps where pl_name in (${names.map(name => `'${name.replace(/'/g, "''")}'`).join(",")}) order by pl_pubdate desc`;
     const url = new URL("https://exoplanetarchive.ipac.caltech.edu/TAP/sync");
     url.searchParams.set("query", query); url.searchParams.set("format", "json");
     const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12_000) });

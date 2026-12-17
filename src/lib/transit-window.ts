@@ -199,23 +199,92 @@ export function siblingWarning(name: string) {
   return `${name} may be in transit.`;
 }
 
-export type ExoticEphemeris = { period: number; tranmid: number; duration?: number | null };
+/** One publication's own period and mid-transit time. Errors are the larger published side, or null. */
+export type PublishedEphemeris = { period: number; tranmid: number; periodError: number | null; tranmidError: number | null; reference: string | null; url?: string | null };
+/** `periodUncertainty` and `tranmidUncertainty` are EXOTIC's own (zero when NASA lists none); they set the width
+ * of its search. `published` is set only when EXOTIC's period and time come from different publications: the
+ * newest single publication giving both, with `periodReference` and `tranmidReference` naming the two EXOTIC pairs. */
+export type ExoticEphemeris = { period: number; tranmid: number; duration?: number | null;
+  periodUncertainty?: number; tranmidUncertainty?: number;
+  published?: PublishedEphemeris | null; periodReference?: string | null; tranmidReference?: string | null };
 // `partial`: the frames miss every predicted midpoint but overlap the end of the
 // transit EXOTIC fits around ("egress") or the start of the next one ("ingress").
 export type ExoticMidpoint = { inside: boolean; nearest: number; distance: number; after: boolean;
   before: number; next: number; partial: "egress" | "ingress" | null };
 
-/** The period and mid-transit time EXOTIC 4.3.1 reads from NASA's PS table:
- * its default row, with each missing value taken from the newest publication.
- * The published duration (hours) only describes where the transit extends. */
+const entities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", oslash: "ø", Oslash: "Ø", szlig: "ß", aelig: "æ", AElig: "Æ" };
+const marks: Record<string, string> = { acute: "\u0301", grave: "\u0300", circ: "\u0302", uml: "\u0308", tilde: "\u0303", caron: "\u030c", cedil: "\u0327", ring: "\u030a" };
+/** NASA's reference label, such as "Cadieux et al. 2025", without its link markup. */
+export function referenceName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.replace(/<[^>]*>/g, "").replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, code: string) => {
+    if (code[0] === "#") return String.fromCodePoint(Number(/^#x/i.test(code) ? `0x${code.slice(2)}` : code.slice(1)) || 32);
+    const accent = /^([A-Za-z])(acute|grave|circ|uml|tilde|caron|cedil|ring)$/.exec(code);
+    return entities[code] ?? (accent ? accent[1] + marks[accent[2]] : "");
+  }).normalize("NFC").replace(/\s+/g, " ").trim();
+  return text && text.length <= 80 ? text : null;
+}
+/** The publication NASA's reference label links to. */
+export function referenceUrl(value: unknown): string | null {
+  const link = typeof value === "string" ? /href=["']?(https:\/\/[^\s"'<>]{1,300})/.exec(value)?.[1] ?? null : null;
+  return link && URL.canParse(link) ? link : null;
+}
+
+/** The period and mid-transit time EXOTIC 4.3.1 reads from NASA's PS table. EXOTIC orders a planet's rows
+ * newest publication first and takes each value from the first row that has one (exotic/api/nea.py), so a
+ * newest row holding only a period is paired with an older publication's transit time. Rows published in the
+ * same month keep the order given. The published duration (hours) only describes where the transit extends. */
 export function exoticEphemeris(rows: TransitRow[], name: string): ExoticEphemeris | null {
-  const records = rows.filter(row => row.pl_name === name && row.tran_flag === 1);
-  const ordered = [...records.filter(row => row.default_flag === 1),
-    ...records.filter(row => row.default_flag !== 1).sort((a, b) => String(b.pl_pubdate ?? "").localeCompare(String(a.pl_pubdate ?? "")))];
-  const period = ordered.map(row => row.pl_orbper).find(positive);
-  const tranmid = ordered.map(row => row.pl_tranmid).find((value): value is number => positive(value) && value > 2400000 && value < 2500000);
-  const duration = ordered.map(row => row.pl_trandur).find(positive) ?? null;
-  return period !== undefined && tranmid !== undefined ? { period, tranmid, duration } : null;
+  const date = (row: TransitRow) => typeof row.pl_pubdate === "string" && row.pl_pubdate ? row.pl_pubdate : null;
+  // Newest first; a missing date sorts first, as in NASA's own ordering.
+  const ordered = rows.filter(row => row.pl_name === name && row.tran_flag === 1).map((row, index) => ({ row, index }))
+    .sort((a, b) => { const x = date(a.row), y = date(b.row); return x === y ? a.index - b.index : x === null ? -1 : y === null ? 1 : y.localeCompare(x) || a.index - b.index; })
+    .map(entry => entry.row);
+  const first = (key: string) => ordered.find(row => finite(row[key]));
+  const periodRow = first("pl_orbper"), tranmidRow = first("pl_tranmid");
+  const period = periodRow?.pl_orbper, tranmid = tranmidRow?.pl_tranmid;
+  if (!positive(period) || !positive(tranmid) || tranmid <= 2400000 || tranmid >= 2500000) return null;
+  const value = (key: string) => { const found = first(key)?.[key]; return finite(found) ? found : 0; };
+  const uncertainty = (key: string) => Math.sqrt(Math.abs(value(`${key}err1`) * value(`${key}err2`)));
+  const result: ExoticEphemeris = { period, tranmid, duration: ordered.map(row => row.pl_trandur).find(positive) ?? null,
+    periodUncertainty: uncertainty("pl_orbper"), tranmidUncertainty: uncertainty("pl_tranmid") };
+  if (periodRow === tranmidRow) return result;
+  const limit = (row: TransitRow, key: string) => row[key] === 1 || row[key] === -1;
+  const own = ordered.find(row => positive(row.pl_orbper) && positive(row.pl_tranmid) && row.pl_tranmid > 2400000 && row.pl_tranmid < 2500000
+    && !limit(row, "pl_orbperlim") && !limit(row, "pl_tranmidlim"));
+  return { ...result, periodReference: referenceName(periodRow!.pl_refname), tranmidReference: referenceName(tranmidRow!.pl_refname),
+    published: own ? { period: own.pl_orbper as number, tranmid: own.pl_tranmid as number, periodError: error(own, "pl_orbper"),
+      tranmidError: error(own, "pl_tranmid"), reference: referenceName(own.pl_refname), url: referenceUrl(own.pl_refname) } : null };
+}
+
+/** Where EXOTIC 4.3.1 looks for the mid-transit, in days: around the last predicted midpoint at or before the
+ * final frame, within 35 times the propagated uncertainty and never more than a quarter of the period. */
+export function exoticSearch(ephemeris: ExoticEphemeris, first: number, last: number): { mid: number; halfWidth: number } {
+  const { period, tranmid } = ephemeris;
+  const previous = tranmid + Math.floor((first - CLOCK_ALLOWANCE_DAYS - tranmid) / period) * period, upcoming = previous + period;
+  const mid = upcoming <= last + CLOCK_ALLOWANCE_DAYS ? upcoming : previous;
+  const cycles = Math.round((mid - tranmid) / period);
+  return { mid, halfWidth: Math.min(Math.abs(35 * ((ephemeris.tranmidUncertainty ?? 0) + cycles * (ephemeris.periodUncertainty ?? 0))), period / 4) };
+}
+
+/** `mid`: the transit nearest the frames by one publication's own period and time. `missed`: it lies outside
+ * EXOTIC's search, so EXOTIC cannot fit it. `inside`: its midpoint is in the frames. */
+export type PublishedTransit = { mid: number; uncertainty: number | null; inside: boolean; missed: boolean;
+  searched: number; halfWidth: number; published: PublishedEphemeris };
+
+/** Compares EXOTIC's search with the transit one publication predicts, when EXOTIC pairs a period and a time
+ * from different publications. Null when it does not, or the frames' span is unusable. Frame times in JD. */
+export function publishedTransit(ephemeris: ExoticEphemeris | null | undefined, first: number, last: number): PublishedTransit | null {
+  const published = ephemeris?.published;
+  if (!ephemeris || !published || !Number.isFinite(first) || !Number.isFinite(last) || last < first || last - first > 2) return null;
+  const { period, tranmid } = published;
+  const previous = tranmid + Math.floor((first - CLOCK_ALLOWANCE_DAYS - tranmid) / period) * period, upcoming = previous + period;
+  const inside = upcoming <= last + CLOCK_ALLOWANCE_DAYS;
+  const mid = inside || upcoming - last < first - previous ? upcoming : previous;
+  const cycles = Math.abs(Math.round((mid - tranmid) / period));
+  const uncertainty = published.periodError === null || published.tranmidError === null ? null : published.tranmidError + cycles * published.periodError;
+  const search = exoticSearch(ephemeris, first, last);
+  return { mid, uncertainty, inside, missed: Math.abs(mid - search.mid) > search.halfWidth, searched: search.mid, halfWidth: search.halfWidth, published };
 }
 
 /** EXOTIC fits a transit near its linear-ephemeris prediction and reports an

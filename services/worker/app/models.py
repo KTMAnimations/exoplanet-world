@@ -47,6 +47,9 @@ class ReductionSelection(BaseModel):
     mid_transit: float | None = Field(default=None, gt=2400000, lt=2500000, allow_inf_nan=False)
     mid_transit_uncertainty: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
     mid_transit_source: str | None = Field(default=None, min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$")
+    # The period published with that time, when NASA's entry pairs the time with another paper's period.
+    mid_transit_period: float | None = Field(default=None, gt=0, le=100000, allow_inf_nan=False)
+    mid_transit_period_uncertainty: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
 
     @field_validator("planet_name", "filter_name", mode="before")
     @classmethod
@@ -66,6 +69,8 @@ class ReductionSelection(BaseModel):
         chosen = [self.mid_transit is not None, self.mid_transit_uncertainty is not None, self.mid_transit_source is not None]
         if any(chosen) and (not all(chosen) or self.planetary_parameters is not None):
             raise ValueError("A chosen mid-transit time needs its uncertainty and source, and a confirmed planet.")
+        if (self.mid_transit_period is None) != (self.mid_transit_period_uncertainty is None) or (self.mid_transit_period is not None and not all(chosen)):
+            raise ValueError("A chosen period needs its uncertainty and the mid-transit time published with it.")
         coordinates = [self.target, *self.comparisons]
         if len(set(coordinates)) != len(coordinates):
             raise ValueError("Select distinct target and comparison stars.")

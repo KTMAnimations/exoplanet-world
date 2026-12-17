@@ -280,7 +280,21 @@ test("a planet transit predicted for an eclipsing binary host keeps its verdict 
   assert.match(archiveTiming({ target: "TOI-1338 A", start: "2025-08-16T18:00:00Z", end: "2025-08-16T23:00:00Z", frames: 300 }).label, /only 5\.0 h of data/);
   // An ordinary host is untouched.
   assert.deepEqual(archiveTiming({ target: "WASP-12", start: "2017-02-25T22:00:00Z", end: "2017-02-26T03:00:00Z", frames: 300 }),
-    { rank: 0, label: "WASP-12 b · predicted midpoint ≈ 2017-02-26 00:33 UTC · full transit in window" });
+    { rank: 0, label: "WASP-12 b · predicted midpoint ≈ 2017-02-26 00:31 UTC · full transit in window" });
+});
+
+test("a night EXOTIC would search at the wrong time is ranked by the publication's own transit", () => {
+  // L 98-59 b from LCO, 2025-01-24: NASA's newest row gives only a period rounded to 2.25 d, which EXOTIC pairs with
+  // Schwarz et al.'s transit time and so searches a day before the transit in these frames.
+  const night = archiveTiming({ target: "L 98-59 b", start: "2025-01-24T20:03:00Z", end: "2025-01-24T22:43:00Z", frames: 189 });
+  assert.deepEqual(night, { rank: .5, label: "L 98-59 b · published midpoint ≈ 2025-01-24 21:31 UTC (Schwarz et al. 2026) · full transit in window · EXOTIC searches 23.8 h earlier unless the published time is chosen at review" });
+  // The night before holds EXOTIC's predicted time but no published transit: it ranks with the nights that have none.
+  const before = archiveTiming({ target: "L 98-59 b", start: "2025-01-23T20:03:00Z", end: "2025-01-23T22:43:00Z", frames: 189 });
+  assert.equal(before.rank, 4);
+  assert.match(before.label, /^L 98-59 b · published midpoint ≈ 2025-01-24 21:31 UTC \(Schwarz et al\. 2026\) · no predicted transit · EXOTIC pairs this time with Weisserman et al\. 2026’s period and searches 23\.8 h earlier$/);
+  // Only part of the published transit in the frames: the review cannot offer its midpoint, so EXOTIC cannot fit it.
+  const partial = archiveTiming({ target: "L 98-59 b", start: "2025-01-24T22:10:00Z", end: "2025-01-25T01:00:00Z", frames: 189 });
+  assert.equal(partial.rank, 4); assert.match(partial.label, /transit end only · EXOTIC pairs this time/);
 });
 
 test("a published forecast of individual transits decides the verdict inside the dates it covers", () => {
@@ -298,7 +312,7 @@ test("a published forecast of individual transits decides the verdict inside the
     { rank: 2, label: "TRAPPIST-1 d · published midpoint ≈ 2018-06-16 04:50 UTC · transit start only" });
   assert.equal(at("2016-09-19T21:33:00Z", "2016-09-19T21:43:00Z").rank, 5);
   // Past the forecast's last date the linear prediction and its caveats return.
-  const later = at("2030-08-16T18:00:00Z", "2030-08-16T23:00:00Z");
+  const later = at("2030-06-02T00:00:00Z", "2030-06-02T06:00:00Z");
   assert.match(later.label, /predicted midpoint ≈ .* · transit times vary/);
   assert.equal(later.rank % 1, .5);
 });

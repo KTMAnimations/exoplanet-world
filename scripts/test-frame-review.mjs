@@ -823,9 +823,10 @@ test('review shows timing advice when no predicted mid-transit falls in the kept
   const code = ts.transpileModule(source.slice(start, end) + '\nglobalThis.result = { transitWarning, transitNote };',
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const timedFrames = Array.from({ length: 90 }, (_, i) => ({ path: `science/${i}.fits`, time: new Date(Date.parse('2025-08-12T03:00:55.737Z') + i * 50000).toISOString() }));
+  const firstJd = Date.parse(timedFrames[0].time) / 86400000 + 2440587.5, lastJd = Date.parse(timedFrames.at(-1).time) / 86400000 + 2440587.5;
   const run = changes => {
     const context = { useMemo: callback => callback(), exoticMidpoint, planetCatalogKey, timedFrames, excluded: [], planetName: 'Kepler-47 b',
-      settings: { planet_name: 'Kepler-47 b' },
+      settings: { planet_name: 'Kepler-47 b' }, pairedTransit: null, forecastTransit: null, spanStart: firstJd, spanEnd: lastJd,
       siblingTiming: { planet: 'Kepler-47 b', match: { ephemerides: { 'Kepler-47 b': { period: 49.4643, tranmid: 2454968.6427 } } } }, ...changes };
     vm.runInNewContext(code, context);
     return context.result;
@@ -836,15 +837,25 @@ test('review shows timing advice when no predicted mid-transit falls in the kept
   const inside = run({ settings: { planet_name: 'Kepler-47 b', planetary_parameters: { 'Orbital Period (days)': 49.4643, 'Published Mid-Transit Time (BJD-UTC)': 2460899.65 } } });
   assert.equal(inside.transitWarning, '');
   // Frames holding the end of a transit get a note.
-  const firstJd = Date.parse(timedFrames[0].time) / 86400000 + 2440587.5;
   const egress = run({ planetName: 'TOI-4600 b', settings: { planet_name: 'TOI-4600 b' },
     siblingTiming: { planet: 'TOI-4600 b', match: { ephemerides: { 'TOI-4600 b': { period: 82.6869, tranmid: firstJd - 1.2 / 24, duration: 7.54 } } } } });
   assert.equal(egress.transitWarning, '');
   assert.match(egress.transitNote, /^The predicted mid-transit of TOI-4600 b is about 1\.2 hours before these frames, so they cover only the end of the transit\.$/);
-  const lastJd = Date.parse(timedFrames.at(-1).time) / 86400000 + 2440587.5;
   const ingress = run({ planetName: 'TOI-4600 b', settings: { planet_name: 'TOI-4600 b' },
     siblingTiming: { planet: 'TOI-4600 b', match: { ephemerides: { 'TOI-4600 b': { period: 82.6869, tranmid: lastJd + 2 / 24, duration: 7.54 } } } } });
   assert.match(ingress.transitWarning, /cover only the start of the transit\. EXOTIC fits around the previous predicted transit/);
+  // EXOTIC pairs two publications' values and searches away from the transit one of them puts in these frames.
+  const paired = { midpoint: firstJd + 0.02, uncertainty: 0.0003, inside: true, searched: firstJd + 0.02 - 23.8 / 24, period: 2.25311419, periodUncertainty: 1.8e-7,
+    reference: 'Schwarz et al. 2026', url: 'https://example.test/paper', periodReference: 'Weisserman et al. 2026', tranmidReference: 'Schwarz et al. 2026' };
+  const choice = { midpoint: paired.midpoint, uncertainty: 0.0003, period: 2.25311419, periodUncertainty: 1.8e-7, source: 'https://example.test/paper', label: 'Schwarz et al. 2026, NASA Exoplanet Archive' };
+  const offered = run({ pairedTransit: paired, forecastTransit: choice });
+  assert.match(offered.transitWarning, /^EXOTIC will search about 23\.8 hours before this transit: NASA’s entry pairs the period from Weisserman et al\. 2026 with the transit time from Schwarz et al\. 2026\. Schwarz et al\. 2026’s own period puts the mid-transit at \d\d:\d\d UT, in these frames\. Tick “Start EXOTIC’s search at the published time” below\.$/);
+  // Once the published time is chosen, the frames are judged against it.
+  assert.equal(run({ pairedTransit: paired, forecastTransit: choice,
+    settings: { planet_name: 'Kepler-47 b', mid_transit: paired.midpoint, mid_transit_period: 2.25311419 } }).transitWarning, '');
+  // The publication's transit is outside the frames: there is nothing to choose, only another night to use.
+  const elsewhere = run({ pairedTransit: { ...paired, midpoint: lastJd + 22.8 / 24, inside: false, searched: firstJd + 0.02 } });
+  assert.match(elsewhere.transitWarning, /^NASA’s entry pairs the period from Weisserman et al\. 2026 with the transit time from Schwarz et al\. 2026, so EXOTIC’s predicted time for Kepler-47 b is one no publication gives\. Schwarz et al\. 2026’s own period puts the nearest mid-transit about 22\.8 hours after these frames; use an observation that includes it\.$/);
   // Show no warning without a catalogue answer for this planet.
   assert.equal(run({ siblingTiming: null }).transitWarning, '');
   assert.equal(run({ siblingTiming: { planet: 'Kepler-47 c', match: { ephemerides: {} } } }).transitWarning, '');

@@ -4,7 +4,8 @@ EXOTIC searches for the transit around a time predicted from NASA's entry. For
 planets with transit-timing variations that prediction can miss the frames'
 transit by more than the search range. EXOTIC lets any user supply planet
 parameters instead of the catalog's (-ov). This passes EXOTIC's own catalog
-values with one of them replaced: the published time the observer chose.
+values with the published time the observer chose in place of the catalog's,
+and with it, when given, the period from the same publication.
 """
 import ast
 import importlib.util
@@ -37,10 +38,17 @@ def labelled_parameters(values: dict) -> dict:
     return result
 
 
+PERIOD = {"period", "period_uncertainty"}
+
+
 def valid(choice) -> bool:
-    return (isinstance(choice, dict) and set(choice) == {"bjd_tdb", "uncertainty", "source"}
-            and all(type(choice[key]) in (int, float) and math.isfinite(choice[key]) for key in ("bjd_tdb", "uncertainty"))
+    """A time, its uncertainty and its source; optionally the period published with that time."""
+    if not isinstance(choice, dict) or set(choice) - PERIOD != {"bjd_tdb", "uncertainty", "source"} or (set(choice) & PERIOD) not in (set(), PERIOD):
+        return False
+    numbers = [key for key in ("bjd_tdb", "uncertainty", "period", "period_uncertainty") if key in choice]
+    return (all(type(choice[key]) in (int, float) and math.isfinite(choice[key]) for key in numbers)
             and 2400000 < choice["bjd_tdb"] < 2500000 and 0 < choice["uncertainty"] <= 1
+            and ("period" not in choice or (0 < choice["period"] <= 100000 and 0 < choice["period_uncertainty"] <= 1))
             and isinstance(choice["source"], str) and 0 < len(choice["source"]) <= 200)
 
 
@@ -64,10 +72,19 @@ def apply(argv) -> bool:
     replaced = (parameters["Published Mid-Transit Time (BJD-UTC)"], parameters["Mid-Transit Time Uncertainty"])
     parameters["Published Mid-Transit Time (BJD-UTC)"] = choice["bjd_tdb"]
     parameters["Mid-Transit Time Uncertainty"] = choice["uncertainty"]
+    record = {**choice, "catalog_mid_transit": replaced[0], "catalog_uncertainty": replaced[1]}
+    period = ""
+    if "period" in choice:
+        # NASA's entry can pair this time with a period from another paper; use the one published with it.
+        catalog = (parameters["Orbital Period (days)"], parameters["Orbital Period Uncertainty"])
+        parameters["Orbital Period (days)"], parameters["Orbital Period Uncertainty"] = choice["period"], choice["period_uncertainty"]
+        record.update(catalog_period=catalog[0], catalog_period_uncertainty=catalog[1])
+        period = (f" Period prior set with it to {choice['period']!r} +/- {choice['period_uncertainty']!r} d;"
+                  f" NASA's entry gives {catalog[0]} +/- {catalog[1]}.")
     data["planetary_parameters"] = parameters
-    data[KEY] = {**choice, "catalog_mid_transit": replaced[0], "catalog_uncertainty": replaced[1]}
+    data[KEY] = record
     path.write_text(json.dumps(data, allow_nan=False))
     argv[3] = "-ov"
     print(f"Mid-transit prior set by the observer to {choice['bjd_tdb']:.6f} +/- {choice['uncertainty']:.6f} BJD_TDB "
-          f"({choice['source']}); NASA's entry gives {replaced[0]} +/- {replaced[1]}. All other parameters are NASA's.", flush=True)
+          f"({choice['source']}); NASA's entry gives {replaced[0]} +/- {replaced[1]}.{period} All other parameters are NASA's.", flush=True)
     return True

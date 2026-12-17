@@ -172,24 +172,38 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     return times.length > 1 ? [Math.min(...times), Math.max(...times)] as const : null;
   }, [timedFrames, excluded]);
   const spanStart = retainedSpan?.[0], spanEnd = retainedSpan?.[1];
-  const [publishedTransit, setPublishedTransit] = useState<{ key: string; event: { midpoint: number; uncertainty: number; source: string } | null } | null>(null);
+  // `paired`: EXOTIC pairs a period and a transit time from different publications and searches away from the
+  // transit that one publication's own period and time predict. `event` can then carry that publication's period.
+  type PairedTransit = { midpoint: number; uncertainty: number | null; inside: boolean; searched: number; period: number; periodUncertainty: number | null;
+    reference: string | null; url: string | null; periodReference: string | null; tranmidReference: string | null };
+  type PublishedChoice = { midpoint: number; uncertainty: number; source: string; label: string; period?: number; periodUncertainty?: number };
+  const [publishedTransit, setPublishedTransit] = useState<{ key: string; event: PublishedChoice | null; paired: PairedTransit | null } | null>(null);
   const publishedKey = planetName && !isCandidate(planetName) && spanStart !== undefined && spanEnd !== undefined ? `${planetName}\n${spanStart}\n${spanEnd}` : "";
   useEffect(() => {
     if (!publishedKey || spanStart === undefined || spanEnd === undefined) return;
     const abort = new AbortController();
     void globalThis.fetch(`/api/published-transit?${new URLSearchParams({ planet: planetName, start: String(spanStart), end: String(spanEnd) })}`, { cache: "no-store", signal: abort.signal })
       .then(response => response.ok ? response.json() : null)
-      .then((data: { events?: { midpoint: number; uncertainty: number }[]; source?: string } | null) => {
+      .then((data: { events?: { midpoint: number; uncertainty: number }[]; source?: string; paired?: PairedTransit | null } | null) => {
         if (abort.signal.aborted) return;
-        const found = data?.events?.length === 1 && data.source ? { ...data.events[0], source: data.source } : null;
-        setPublishedTransit({ key: publishedKey, event: found });
+        const paired = data?.paired ?? null;
+        // The worker accepts a chosen time only inside the retained frames and with published uncertainties.
+        const own = paired && paired.midpoint >= spanStart - .01 && paired.midpoint <= spanEnd + .01 && paired.uncertainty && paired.uncertainty <= 1
+          && paired.periodUncertainty && paired.periodUncertainty <= 1 ? paired : null;
+        const archive = `${own?.reference ?? "One publication"}, NASA Exoplanet Archive`;
+        const found: PublishedChoice | null = data?.events?.length === 1 && data.source
+          ? { ...data.events[0], source: data.source, label: `Published TTV forecast, ${data.source}` }
+          : own ? { midpoint: own.midpoint, uncertainty: own.uncertainty!, period: own.period, periodUncertainty: own.periodUncertainty!,
+            source: own.url ?? "https://exoplanetarchive.ipac.caltech.edu/", label: own.url && archive.length + own.url.length < 198 ? `${archive}, ${own.url}` : archive } : null;
+        setPublishedTransit({ key: publishedKey, event: found, paired });
         // Drop a saved time when it no longer matches the planet and retained frames.
         setSettings(current => current?.planet_name.trim() === planetName && current.mid_transit !== undefined && current.mid_transit !== found?.midpoint
-          ? { ...current, mid_transit: undefined, mid_transit_uncertainty: undefined, mid_transit_source: undefined } : current);
+          ? { ...current, mid_transit: undefined, mid_transit_uncertainty: undefined, mid_transit_source: undefined, mid_transit_period: undefined, mid_transit_period_uncertainty: undefined } : current);
       }).catch(() => {});
     return () => abort.abort();
   }, [publishedKey, planetName, spanStart, spanEnd]);
   const forecastTransit = publishedTransit?.key === publishedKey ? publishedTransit.event : null;
+  const pairedTransit = publishedTransit?.key === publishedKey ? publishedTransit.paired : null;
   useLayoutEffect(() => { observationPlanet.current = job.target; }, [job.target]);
 
   const lookupName = planetChoice?.source === "manual" ? catalogHost(planetName) || planetName
@@ -289,15 +303,24 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const keptTimes = useMemo(() => timedFrames.filter(frame => !excluded.includes(frame.path)).map(frame => frame.time), [timedFrames, excluded]);
   // A chosen published time replaces the predicted one as the centre of EXOTIC's search, so judge the frames against it.
   const chosenMidTransit = settings?.mid_transit;
-  const searchEphemeris = useMemo(() => transitEphemeris && chosenMidTransit ? { ...transitEphemeris, tranmid: chosenMidTransit } : transitEphemeris,
-    [transitEphemeris, chosenMidTransit]);
+  const chosenPeriod = settings?.mid_transit_period;
+  const searchEphemeris = useMemo(() => transitEphemeris && chosenMidTransit ? { ...transitEphemeris, tranmid: chosenMidTransit, period: chosenPeriod ?? transitEphemeris.period } : transitEphemeris,
+    [transitEphemeris, chosenMidTransit, chosenPeriod]);
   const transitTiming = useMemo(() => exoticMidpoint(keptTimes, searchEphemeris), [keptTimes, searchEphemeris]);
   const gap = (days: number) => days < 2 ? `${(days * 24).toFixed(1)} hours` : `${days.toFixed(1)} days`;
   // Frames after the predicted midpoint still hold the transit's end, which
   // EXOTIC fits; the start of a later transit is a full orbit from its fit.
   const transitNote = transitTiming?.partial === "egress"
     ? `The predicted mid-transit of ${planetName} is about ${gap(transitTiming.before)} before these frames, so they cover only the end of the transit.` : "";
-  const transitWarning = !transitTiming || transitTiming.inside || transitTiming.partial === "egress" ? ""
+  const utcTime = (julian: number) => new Date((julian - 2440587.5) * 86400000).toISOString().slice(11, 16);
+  // EXOTIC's search pairs two publications' values and misses the transit one of them predicts.
+  const pairing = pairedTransit && !chosenMidTransit && !ownParameters ? pairedTransit : null;
+  const pairedSources = pairing ? `the period from ${pairing.periodReference ?? "one publication"} with the transit time from ${pairing.tranmidReference ?? "another"}` : "";
+  const transitWarning = pairing && forecastTransit?.period !== undefined
+    ? `EXOTIC will search about ${gap(Math.abs(pairing.searched - pairing.midpoint))} ${pairing.searched < pairing.midpoint ? "before" : "after"} this transit: NASA’s entry pairs ${pairedSources}. ${pairing.reference ?? "The publication"}’s own period puts the mid-transit at ${utcTime(pairing.midpoint)} UT, in these frames. Tick “Start EXOTIC’s search at the published time” below.`
+    : pairing && spanStart !== undefined && spanEnd !== undefined && (pairing.midpoint < spanStart || pairing.midpoint > spanEnd)
+      ? `NASA’s entry pairs ${pairedSources}, so EXOTIC’s predicted time for ${planetName} is one no publication gives. ${pairing.reference ?? "The publication"}’s own period puts the nearest mid-transit about ${gap(pairing.midpoint < spanStart ? spanStart - pairing.midpoint : pairing.midpoint - spanEnd)} ${pairing.midpoint < spanStart ? "before" : "after"} these frames; use an observation that includes it.`
+    : !transitTiming || transitTiming.inside || transitTiming.partial === "egress" ? ""
     : transitTiming.partial === "ingress"
       ? `These frames end about ${gap(transitTiming.next)} before the predicted mid-transit of ${planetName}, so they cover only the start of the transit. EXOTIC fits around the previous predicted transit, a full orbit earlier, so it cannot fit this one; use an observation that includes the mid-transit.`
       : `No predicted mid-transit of ${planetName} falls in these frames; the nearest is about ${gap(transitTiming.distance)} ${transitTiming.after ? "after" : "before"} them. EXOTIC fits a transit near its predicted midpoint, so check the planet and its mid-transit time and period, or use an observation taken during a transit.`;
@@ -1124,11 +1147,16 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         {forecastTransit && <>
           <label><input type="checkbox" disabled={disabled} checked={settings.mid_transit === forecastTransit.midpoint}
           onChange={event => setSettings(current => current && (event.target.checked
-            ? { ...current, mid_transit: forecastTransit.midpoint, mid_transit_uncertainty: forecastTransit.uncertainty, mid_transit_source: `Published TTV forecast, ${forecastTransit.source}` }
-            : { ...current, mid_transit: undefined, mid_transit_uncertainty: undefined, mid_transit_source: undefined }))} /> Start EXOTIC’s search at the published time for this transit: {new Date((forecastTransit.midpoint - 2440587.5) * 86400000).toISOString().slice(11, 16)} UT ({forecastTransit.midpoint.toFixed(4)} ± {forecastTransit.uncertainty.toFixed(4)} BJD_TDB)</label>
-          <p className="field-note review-start__note">{forecastOffset !== null && Math.abs(forecastOffset) >= 5 && settings.mid_transit !== forecastTransit.midpoint
+            ? { ...current, mid_transit: forecastTransit.midpoint, mid_transit_uncertainty: forecastTransit.uncertainty, mid_transit_source: forecastTransit.label,
+              mid_transit_period: forecastTransit.period, mid_transit_period_uncertainty: forecastTransit.periodUncertainty }
+            : { ...current, mid_transit: undefined, mid_transit_uncertainty: undefined, mid_transit_source: undefined, mid_transit_period: undefined, mid_transit_period_uncertainty: undefined }))} /> Start EXOTIC’s search at the published time for this transit: {utcTime(forecastTransit.midpoint)} UT ({forecastTransit.midpoint.toFixed(4)} ± {forecastTransit.uncertainty.toFixed(4)} BJD_TDB)</label>
+          {forecastTransit.period !== undefined
+            ? <p className="field-note review-start__note">{pairedTransit && settings.mid_transit !== forecastTransit.midpoint
+              && <><strong>EXOTIC searches about {gap(Math.abs(pairedTransit.searched - pairedTransit.midpoint))} {pairedTransit.searched < pairedTransit.midpoint ? "earlier" : "later"} unless this is ticked.</strong> </>}
+              EXOTIC still fits the time. The period becomes {forecastTransit.period} d, published with this time{pairedTransit?.reference ? ` by ${pairedTransit.reference}` : ""}; every other parameter stays NASA’s, and the result records this choice. <a href={forecastTransit.source} target="_blank" rel="noreferrer">Source</a></p>
+            : <p className="field-note review-start__note">{forecastOffset !== null && Math.abs(forecastOffset) >= 5 && settings.mid_transit !== forecastTransit.midpoint
             && <><strong>NASA’s entry predicts this transit {Math.round(Math.abs(forecastOffset))} minutes {forecastOffset < 0 ? "earlier" : "later"} than the published time,</strong> and EXOTIC searches around NASA’s time unless this is ticked. </>}
-            EXOTIC still fits the time, every other parameter stays NASA’s, and the result records this choice. <a href={forecastTransit.source} target="_blank" rel="noreferrer">Source</a></p>
+            EXOTIC still fits the time, every other parameter stays NASA’s, and the result records this choice. <a href={forecastTransit.source} target="_blank" rel="noreferrer">Source</a></p>}
         </>}
         <label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> Confirm the selected target, comparison stars, and observation settings{retained.some((frame) => !!frame.bayer_pattern) ? ", including green-channel processing and its filter" : ""}.</label>
         {error && <p role="alert" className="field-note field-note--error">{error}</p>}
