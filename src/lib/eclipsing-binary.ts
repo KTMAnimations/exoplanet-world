@@ -55,6 +55,11 @@ export function nearestEclipse(binary: EclipsingBinary, start: number, end: numb
   return prediction;
 }
 
+/** A predicted mid-eclipse as "YYYY-MM-DD HH:MM" UTC, to ten minutes: the catalogue time is heliocentric and its period is rounded. */
+export function eclipseTime(mid: number): string {
+  return new Date(Math.round((mid - 2440587.5) * 144) * 600_000).toISOString().slice(0, 16).replace("T", " ");
+}
+
 /** First and last time (BJD) in an EXOTIC AAVSO report. */
 export function reportSpan(report: string): [number, number] | null {
   let start = Infinity, end = -Infinity;
@@ -75,9 +80,7 @@ export function eclipsingBinaryNote(binary: EclipsingBinary, prediction?: Eclips
   const stars = `${binary.host} is an eclipsing binary: its two stars pass in front of each other${every}`;
   if (!prediction) return `${stars}, ${unfitted}`;
   if (prediction.position === "during") {
-    // Ten-minute rounding: the catalogue time is heliocentric and its period is rounded.
-    const clock = new Date(Math.round((prediction.mid - 2440587.5) * 144) * 600_000).toISOString().slice(11, 16);
-    return `${stars}. A stellar eclipse is predicted to be deepest at about ${clock} UTC, during these frames, and EXOTIC does not fit it.`;
+    return `${stars}. A stellar eclipse is predicted to be deepest at about ${eclipseTime(prediction.mid).slice(11)} UTC, during these frames, and EXOTIC does not fit it.`;
   }
   const gap = prediction.hours < 1 ? "less than an hour" : `about ${prediction.hours.toFixed(1)} hours`;
   return prediction.position === "after"

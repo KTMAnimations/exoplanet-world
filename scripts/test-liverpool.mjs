@@ -251,3 +251,54 @@ test("a sequence far shorter than the transit ranks below every night that could
   // Too few frames stays the stronger reason.
   assert.equal(at("2012-06-01T21:11:15Z", "2012-06-01T21:11:30Z", 3).rank, 8);
 });
+
+test("an eclipsing binary host with no predicted planet transit ranks below every night that could give a planet's light curve", () => {
+  // Liverpool RISE proposal PL25A11 observed these hosts' stellar eclipses in 2025.
+  const primary = liverpoolTiming({ target: "Kepler47", host: "Kepler-47", start: "2025-08-12T00:13:51Z", end: "2025-08-12T02:41:28Z", frames: 178 });
+  assert.deepEqual(primary, { rank: 6, label: "Kepler-47 · eclipsing binary host · stellar eclipse predicted ≈ 2025-08-12 02:30 UTC · no predicted planet transit" });
+  const ingress = liverpoolTiming({ target: "Kepler1647", host: "Kepler-1647", start: "2025-07-21T22:57:59Z", end: "2025-07-22T01:04:32Z", frames: 380 });
+  assert.deepEqual(ingress, { rank: 6, label: "Kepler-1647 · eclipsing binary host · stellar eclipse predicted ≈ 2025-07-22 02:50 UTC · no predicted planet transit" });
+  // The other eclipse of the orbit, which the index does not time, and a planet whose own timing is unpublished.
+  const secondary = liverpoolTiming({ target: "Kepler1647", host: "Kepler-1647", start: "2025-07-17T00:14:18Z", end: "2025-07-17T03:24:38Z", frames: 571 });
+  assert.deepEqual(secondary, { rank: 6, label: "Kepler-1647 · eclipsing binary host · no predicted planet transit" });
+  assert.deepEqual(archiveTiming({ target: "Kepler-453", start: "2025-08-16T18:00:00Z", end: "2025-08-16T23:00:00Z", frames: 300 }),
+    { rank: 6, label: "Kepler-453 · eclipsing binary host · no predicted planet transit" });
+  // A prediction three days away with a ±150 h uncertainty is not a reason to list a stellar eclipse above clear misses.
+  assert.equal(liverpoolTiming({ target: "Kepler-1661", host: "Kepler-1661", start: "2025-08-18T22:20:43Z", end: "2025-08-19T03:13:04Z", frames: 585 }).rank, 6);
+  const run = { id: "run", provider: "liverpool", frames: 100, start: "2025-08-12T00:13:51Z", end: "2025-08-12T02:41:28Z" };
+  const order = [{ ...run, id: "submitted", timing: { rank: 0 }, history: [{ submitted: true }] }, { ...run, id: "eclipse", timing: primary },
+    { ...run, id: "short", timing: { rank: 5 } }, { ...run, id: "miss", timing: { rank: 4 } }].sort(compareLiverpoolRuns).map(item => item.id);
+  assert.deepEqual(order, ["miss", "short", "eclipse", "submitted"]);
+});
+
+test("a planet transit predicted for an eclipsing binary host keeps its verdict with the binary as a caveat", () => {
+  const planet = archiveTiming({ target: "Kepler-47", start: "2025-08-16T18:00:00Z", end: "2025-08-16T23:00:00Z", frames: 300 });
+  assert.equal(planet.rank, 1.5);
+  assert.match(planet.label, /^Kepler-47 b · predicted midpoint ≈ 2025-08-16 20:36 UTC · midpoint in window, duration unknown · .* · eclipsing binary host$/);
+  // Too few frames and too short a sequence stay the stronger reasons.
+  assert.equal(archiveTiming({ target: "Kepler-47", start: "2025-08-16T18:00:00Z", end: "2025-08-16T18:00:40Z", frames: 3 }).rank, 8);
+  assert.match(archiveTiming({ target: "TOI-1338 A", start: "2025-08-16T18:00:00Z", end: "2025-08-16T23:00:00Z", frames: 300 }).label, /only 5\.0 h of data/);
+  // An ordinary host is untouched.
+  assert.deepEqual(archiveTiming({ target: "WASP-12", start: "2017-02-25T22:00:00Z", end: "2017-02-26T03:00:00Z", frames: 300 }),
+    { rank: 0, label: "WASP-12 b · predicted midpoint ≈ 2017-02-26 00:33 UTC · full transit in window" });
+});
+
+test("a published forecast of individual transits decides the verdict inside the dates it covers", () => {
+  // Three Liverpool IO:O windows on TRAPPIST-1. NASA's linear prediction puts no transit in the first two and one in the third.
+  const at = (start, end) => liverpoolTiming({ target: "TRAPPIST-1", host: "TRAPPIST-1", start, end, frames: 80 });
+  assert.deepEqual(at("2020-10-29T21:49:13Z", "2020-10-29T23:15:00Z"),
+    { rank: 0, label: "TRAPPIST-1 c · published midpoint ≈ 2020-10-29 22:33 UTC · full transit in window" });
+  assert.deepEqual(at("2021-08-27T01:54:18Z", "2021-08-27T03:51:10Z"),
+    { rank: 0, label: "TRAPPIST-1 e · published midpoint ≈ 2021-08-27 02:58 UTC · full transit in window" });
+  const none = at("2018-07-22T02:02:20Z", "2018-07-22T04:58:35Z");
+  assert.equal(none.rank, 4);
+  assert.match(none.label, /^TRAPPIST-1 [b-h] · published midpoint ≈ 2018-07-2\d \d\d:\d\d UTC · no predicted transit$/);
+  // A transit cut off by the end of the frames, and a sequence shorter than any transit.
+  assert.deepEqual(at("2018-06-16T03:28:00Z", "2018-06-16T04:10:00Z"),
+    { rank: 2, label: "TRAPPIST-1 d · published midpoint ≈ 2018-06-16 04:50 UTC · transit start only" });
+  assert.equal(at("2016-09-19T21:33:00Z", "2016-09-19T21:43:00Z").rank, 5);
+  // Past the forecast's last date the linear prediction and its caveats return.
+  const later = at("2030-08-16T18:00:00Z", "2030-08-16T23:00:00Z");
+  assert.match(later.label, /predicted midpoint ≈ .* · transit times vary/);
+  assert.equal(later.rank % 1, .5);
+});
