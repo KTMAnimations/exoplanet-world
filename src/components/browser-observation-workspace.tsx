@@ -295,7 +295,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   useKeepRunningTasks((owner === userId ? jobs : []).filter(job => job.controlledHere && !job.serverMode && ["queued", "running"].includes(job.state)).map(job => ({
     id: `observation:${job.id}`, title: job.target || job.sourceName, message: job.message, percent: reductionProgress(job.message)?.percent ?? null,
   })));
-  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, waitingForLock, preparation, takeControl, open, acquire, release, prepare, prefetch, cancelPrefetch, cancelOpening, stop, discard };
+  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], savedLoaded: Boolean(userId) && owner === userId, error, requiresServer, openingMessage, waitingForLock, preparation, takeControl, open, acquire, release, prepare, prefetch, cancelPrefetch, cancelOpening, stop, discard };
 }
 
 // The account refuses a download while it still assigns the observation to a browser copy.

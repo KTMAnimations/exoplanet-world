@@ -125,6 +125,9 @@ export function LiverpoolBrowser({ onImported, queueing = false, preloads, activ
         return;
       }
       const result = await readApiResponse<{ job: JobRecord }>(response, "Could not import Liverpool data.");
+      // The run is in the workspace now, whether its page opens or it joins the auto queue.
+      setListing(previous => previous && { ...previous, runs: previous.runs.map(item => item.id === run.id && !item.history?.some(entry => entry.id === result.job.id)
+        ? { ...item, history: [...(item.history ?? []), { id: result.job.id, submitted: false, overlap: 1, sameFrames: true }] } : item) });
       setConfirmation(null); onImported(result.job);
     } catch (error) {
       if (!abort.signal.aborted) track("archive_error");

@@ -432,6 +432,11 @@ export async function stageBrowserUpload(user: BrowserUser, file: File, imported
     await stored("readwrite", store => store.add({ id: job.id, userId: user.id, job,
       ...(source ? { source } : { file }) } satisfies Saved));
   } catch (error) { if (source && !imported?.source) await removeLocalSource(source).catch(() => {}); throw error; }
+  // Lists of this browser's observations show a saved upload before anything opens it.
+  if (!job.preparedOnly && globalThis.BroadcastChannel) {
+    const channel = new BroadcastChannel(`exoplanet-browser-control:${user.id}`);
+    channel.postMessage({ type: "changed", id: job.id }); channel.close();
+  }
   return job;
 }
 

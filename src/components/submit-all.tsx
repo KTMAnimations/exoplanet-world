@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Check, LoaderCircle, X } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
 import { fitSnr } from "@/lib/fit-snr";
-import { plotKey, plotsShown, resultsUnsaved, reviewPlots, submittable, submitByDefault, type PlotStatus } from "@/lib/submit-all";
+import { plotKey, plotsShown, resultsUnsaved, reviewPlots, submittable, type PlotStatus } from "@/lib/submit-all";
 import { ResultPlot } from "@/components/result-plot";
 import type { SubmissionServiceProgress } from "@/lib/submission";
 import { supportUrl } from "@/lib/support";
@@ -78,13 +78,16 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
   if (!candidates.length && !open && !running) return null;
 
   const begin = () => {
-    setQueue(candidates); setChosen(new Set(candidates.filter(job => submitByDefault(job) && !resultsUnsaved(job)).map(job => job.id)));
+    setQueue(candidates); setChosen(new Set(candidates.filter(job => !resultsUnsaved(job)).map(job => job.id)));
     setPlots({}); setOutcomes({}); setNotice(""); setOpen(true);
   };
   const plotStatus = (key: string, status: PlotStatus) => setPlots(current => current[key] === status ? current : { ...current, [key]: status });
   /** Ticked, saved to the account, and both plots on screen. Only these are sent. */
   const selectable = (job: JobRecord) => !resultsUnsaved(job) && plotsShown(job, plots) === "ready";
   const selected = queue.filter(job => chosen.has(job.id) && selectable(job));
+  /** A run can be ticked or unticked unless it cannot be sent at all. Its tick shows while its plots load. */
+  const choosable = (job: JobRecord) => !resultsUnsaved(job) && plotsShown(job, plots) !== "unavailable";
+  const loadingPlots = queue.some(job => chosen.has(job.id) && choosable(job) && !selectable(job));
   const idle = async (limit: number) => {
     for (let waited = 0, quiet = 0; waited < limit; waited += 500) {
       if (stopping.current) return false;
@@ -213,7 +216,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
           // The plots are for choosing. Once sending starts the rows show progress only.
           const review = !started && !resultsUnsaved(job);
           return <li key={job.id}>
-            <label><input type="checkbox" checked={chosen.has(job.id) && selectable(job)} disabled={running || started || !selectable(job)}
+            <label><input type="checkbox" checked={chosen.has(job.id) && choosable(job)} disabled={running || started || !choosable(job)}
               onChange={() => setChosen(current => { const next = new Set(current); if (!next.delete(job.id)) next.add(job.id); return next; })} />
               <span><strong>{name}</strong><small>{detail(job)}</small>
                 {!outcome && resultsUnsaved(job) && <small className="star-error">Its results are not saved to your account yet. <a href={observationPath(job.id)}>Open the observation</a> to save them, then submit.</small>}
@@ -237,7 +240,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
         <div className="modal-actions">
           {running ? <button className="secondary-button" disabled={cancelling || stopped && !cancellable} onClick={() => void cancel()}>{cancelling ? "Cancelling…" : "Cancel"}</button>
             : <button className="secondary-button" onClick={close}>{started ? "Close" : "Cancel"}</button>}
-          {!started && <button className="primary-button" disabled={!selected.length} onClick={() => void run()}>Submit {selected.length} to AAVSO</button>}
+          {!started && <button className="primary-button" disabled={!selected.length || loadingPlots} onClick={() => void run()}>{loadingPlots ? "Loading plots…" : `Submit ${selected.length} to AAVSO`}</button>}
         </div>
       </section>
     </div>}

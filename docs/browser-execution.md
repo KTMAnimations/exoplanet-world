@@ -263,19 +263,33 @@ queues two ZIPs from the upload page and waits for each to pass frame checks, pl
 solving, star selection and a complete EXOTIC fit, one at a time, with nothing
 submitted. `--filter ''` keeps the fixture's unlisted filter name, so both stop as
 "Needs review" and the test checks that the page opens with the chosen stars kept.
+`--account` starts instead from an archive import the account is still downloading
+and checks that the queue leaves it alone until it is ready, then takes it.
 
 ## Auto mode
 
 Auto mode is a preview feature, off by default. Settings shows an "Admin token" field;
 the token (`admintoken`, or `EXOPLANET_WORLD_ADMIN_TOKEN` when set for the web service)
 unlocks the switch in that browser. It hides an unfinished feature and grants nothing
-an account cannot already do by hand. With the switch on, a ZIP or archive import
-joins a queue (`src/lib/auto-queue.ts`) and the dashboard runs one item at a time
-(`src/components/auto-queue.tsx`) by mounting the ordinary review page hidden with its
-`auto` prop: it excludes flagged frames, waits for the plate solution, keeps the located
-target and suggested comparison stars, ticks each confirmation and starts EXOTIC. Where
-the page needs a person, such as an unlisted filter or no plate solution, the item is
-marked "Needs review" and the queue moves on. The queue never submits.
+an account cannot already do by hand.
+
+With the switch on, every observation that has its data and has not been run joins a
+queue (`src/lib/auto-queue.ts`), and so does each ZIP or archive import added, which
+stays on the import page instead of opening. The queue has no list of its own: each
+observation's row in Observations shows its place, its live progress, or why auto mode
+stopped, under one summary line. The dashboard runs one item at a time
+(`src/components/auto-queue.tsx`), taking downloaded observations before ones the
+account is still downloading and leaving alone the one whose page is open. It mounts
+the ordinary review page hidden with its `auto` prop: flagged frames are excluded, the
+plate solution is awaited, the located target and suggested comparison stars are kept,
+each confirmation is ticked and EXOTIC starts. Where the page needs a person, such as
+an unlisted filter or no plate solution, the row says "Needs review" and the queue
+moves on; switching auto mode on again retries those. The queue never submits.
+
+An archive import's files reach the browser only after the account has downloaded and
+inspected them. The queue waits for the account's record to say "ready" before asking;
+asking earlier is refused with "Only an observation waiting for review can move to
+this browser."
 
 `node --test scripts/test-browser-disk-store.mjs scripts/test-browser-disk-filesystem.mjs`
 checks exact binary I/O, sparse offsets beyond 15 GiB, truncation, ZIP extraction,

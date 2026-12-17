@@ -7,7 +7,7 @@ import * as submitAll from "../src/lib/submit-all.ts";
 import * as fitSnr from "../src/lib/fit-snr.ts";
 import * as support from "../src/lib/support.ts";
 
-const { plotsShown, resultsUnsaved, reviewPlots, submittable, submitByDefault } = submitAll;
+const { plotsShown, resultsUnsaved, reviewPlots, submittable } = submitAll;
 
 const job = (id, changes = {}) => ({ id, state: "succeeded", observedAt: "2026-11-01", artifacts: [{ kind: "report", sha256: "a" }],
   quality: { radiusRatio: 0.1, radiusRatioUncertainty: 0.01, transitOutsideFrames: false }, submission: null, ...changes });
@@ -18,13 +18,6 @@ test("only finished reductions with a report that AAVSO does not hold are offere
     job("sent", { submission: { state: "submitted" } }), job("sending", { submission: { state: "submitting" } }),
     job("unconfirmed", { submission: { state: "uncertain" } }), job("running", { state: "running" }), job("no-report", { artifacts: [{ kind: "plot" }] })];
   assert.deepEqual(submittable(jobs).map(item => item.id), ["earlier", "retry", "withdrawn", "later"]);
-});
-
-test("a weak fit or a transit EXOTIC did not place in the frames starts unticked", () => {
-  assert.equal(submitByDefault(job("strong")), true);
-  assert.equal(submitByDefault(job("weak", { quality: { radiusRatio: 0.05, radiusRatioUncertainty: 0.03, transitOutsideFrames: false } })), false);
-  assert.equal(submitByDefault(job("outside", { quality: { radiusRatio: 0.1, radiusRatioUncertainty: 0.01, transitOutsideFrames: true } })), false);
-  assert.equal(submitByDefault(job("unmeasured", { quality: null })), false);
 });
 
 test("a browser run whose results have not reached the account is not ready to send", () => {
@@ -140,9 +133,9 @@ test("Submit all opens the review list every time and sends nothing by itself", 
       ["Light curve", "WASP-a b", true, "/api/jobs/a/artifacts/output/FinalLightCurve_a.png?v=2026-11-02T03%3A04%3A05Z"],
       ["Corner plot", "WASP-a b", true, "/api/jobs/a/artifacts/output/Triangle_a.png?v=2026-11-02T03%3A04%3A05Z"]]);
     assert.ok(rows.a.links.some(link => link.href === "/observations/a" && link.target === "_blank"));
-    // Until its plots are on screen a run is neither ticked nor counted.
-    assert.deepEqual([rows.a.box.checked, rows.a.box.disabled], [false, true]);
-    assert.equal(p.button("Submit 0 to AAVSO").props.disabled, true);
+    // Every run starts ticked. Nothing can be sent until its plots are on screen.
+    assert.deepEqual([rows.a.box.checked, rows.a.box.disabled], [true, false]);
+    assert.equal(p.button("Loading plots…").props.disabled, true);
     p.plots({});
     assert.deepEqual(Object.values(p.rows()).map(row => [row.box.checked, row.box.disabled]), [[true, false], [true, false]]);
     assert.equal(p.button("Submit 2 to AAVSO").props.disabled, false);
@@ -204,15 +197,18 @@ test("a plot that loads on retry makes its run choosable again", () => {
   assert.equal(p.button("Submit 1 to AAVSO").props.disabled, false);
 });
 
-test("a run that starts unticked or is not saved to the account is not sent unless chosen", async () => {
+test("every saved run starts ticked, a weak fit included, and one not saved to the account cannot be sent", async () => {
   const weak = { radiusRatio: 0.05, radiusRatioUncertainty: 0.03, transitOutsideFrames: false };
-  const p = page([run("a"), run("weak", { quality: weak }), run("local", { synced: false })]);
+  const p = page([run("a"), run("weak", { quality: weak }), run("outside", { quality: { radiusRatio: 0.1, radiusRatioUncertainty: 0.01, transitOutsideFrames: true } }), run("local", { synced: false })]);
   p.open(); p.plots({});
   const rows = p.rows();
-  assert.deepEqual([rows.weak.box.checked, rows.weak.box.disabled], [false, false]);
+  assert.deepEqual([rows.weak.box.checked, rows.weak.box.disabled], [true, false]);
+  assert.deepEqual([rows.outside.box.checked, rows.outside.box.disabled], [true, false]);
+  // The row still says what is weak about the fit.
+  assert.match(rows.outside.words, /Transit not placed in the frames/);
   assert.deepEqual([rows.local.box.checked, rows.local.box.disabled, rows.local.plots.length], [false, true, 0]);
-  p.button("Submit 1 to AAVSO").props.onClick(); await settle();
-  assert.deepEqual(p.sent, ["a"]);
+  p.button("Submit 3 to AAVSO").props.onClick(); await settle();
+  assert.deepEqual(p.sent.toSorted(), ["a", "outside", "weak"]);
 });
 
 test("a thumbnail is EXOTIC's image, links to the full-size file and reports whether it is on screen", async () => {

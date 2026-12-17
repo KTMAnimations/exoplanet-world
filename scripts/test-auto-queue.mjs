@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AUTO_QUEUE_LIMIT, autoQueueCounts, autoStep, clearFinishedAuto, currentAutoItem, enqueueAuto, parseAutoQueue, removeAutoItem, updateAutoItem } from "../src/lib/auto-queue.ts";
+import { AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
@@ -34,12 +34,54 @@ test("the queue refuses more than its limit of unfinished observations", () => {
   assert.equal(enqueueAuto(items, { id: "one-more", name: "x.zip", execution: "browser" }).length, AUTO_QUEUE_LIMIT + 1);
 });
 
-test("removing and clearing leave unfinished observations queued", () => {
-  const items = [item("a", { state: "done" }), item("b", { state: "working" }), item("c"), item("d", { state: "review" })];
-  assert.deepEqual(clearFinishedAuto(items).map(entry => entry.id), ["b", "c"]);
-  assert.deepEqual(removeAutoItem(items, "b").map(entry => entry.id), ["a", "c", "d"]);
-  assert.equal(removeAutoItem(items, "missing"), items);
+test("switching auto mode on again retries the observations it stopped on", () => {
+  const items = [item("a", { state: "done" }), item("b", { state: "working" }), item("c"), item("d", { state: "review" }), item("e", { state: "failed" })];
+  assert.deepEqual(retryStoppedAuto(items).map(entry => entry.id), ["a", "b", "c"]);
+  const untouched = items.slice(0, 3);
+  assert.equal(retryStoppedAuto(untouched), untouched);
   assert.equal(updateAutoItem(items, "c", { state: "waiting" }), items);
+});
+
+test("a downloaded observation runs before one still downloading, and the one a person has open is left alone", () => {
+  const items = [item("downloading"), item("open"), item("ready"), item("later")];
+  const facts = { downloading: { account: { state: "running", progress: 4 }, stored: false }, open: { account: { state: "ready", progress: 18 }, stored: false },
+    ready: { account: { state: "ready", progress: 18 }, stored: false }, later: { stored: true } };
+  const ready = entry => autoReady(entry, facts[entry.id]);
+  assert.equal(currentAutoItem(items, ready, "open").id, "ready");
+  assert.equal(currentAutoItem(items, ready).id, "open");
+  // Nothing is ready: the queue waits without starting on a download.
+  assert.equal(currentAutoItem([item("downloading")], ready), null);
+  // One already started stays the current one.
+  assert.equal(currentAutoItem([item("downloading"), item("ready"), item("later", { state: "working" })], ready, "later").id, "later");
+  // An account copy held by another device is not ready for this browser, but is for the server.
+  const held = { account: { state: "ready", progress: 18, execution: { runtime: "browser" } }, stored: false };
+  assert.equal(autoReady(item("held"), held), false);
+  assert.equal(autoReady(item("held", { execution: "server" }), held), true);
+  assert.equal(autoReady(item("gone"), undefined), false);
+});
+
+test("observations with their data and no run are taken; reports, runs and other devices' copies are not", () => {
+  assert.equal(autoCandidate({ state: "ready", progress: 18, sourceName: "LCO-night.zip" }, false), true);
+  assert.equal(autoCandidate({ state: "ready", progress: 18, sourceName: "AAVSO_report.txt" }, false), false);
+  assert.equal(autoCandidate({ state: "running", progress: 4, sourceName: "LCO-night.zip" }, false), false);
+  assert.equal(autoCandidate({ state: "queued", progress: 2, sourceName: "night.zip" }, true), true);
+  assert.equal(autoCandidate({ state: "ready", progress: 18, execution: { runtime: "browser" } }, false), false);
+  assert.equal(autoCandidate({ state: "ready", progress: 18, execution: { runtime: "browser" } }, true), true);
+  for (const state of ["succeeded", "failed", "cancelled"]) assert.equal(autoCandidate({ state, progress: 100 }, true), false);
+  assert.equal(autoCandidate({ state: "running", progress: 40 }, true), false);
+});
+
+test("the queue follows the observations: deleted, started by hand, finished or failed elsewhere", () => {
+  const now = 1_000_000;
+  const items = [item("deleted", { addedAt: now - 120_000 }), item("just-added", { addedAt: now - 1_000 }), item("by-hand"), item("finished", { state: "review", note: "Choose the observation filter." }),
+    item("import-failed"), item("stopped"), item("kept"), item("running", { state: "working" })];
+  const known = { "by-hand": { account: { state: "running", progress: 40 }, stored: false }, finished: { account: { state: "succeeded", progress: 100 }, stored: false },
+    "import-failed": { account: { state: "failed", progress: 5, error: "The archive returned no frames." }, stored: false }, stopped: { account: { state: "cancelled", progress: 5 }, stored: false },
+    kept: { account: { state: "ready", progress: 18 }, stored: false }, running: { account: { state: "running", progress: 40 }, stored: false } };
+  const next = reconcileAuto(items, id => known[id], now);
+  assert.deepEqual(next.map(entry => [entry.id, entry.state, entry.note]), [["just-added", "waiting", undefined], ["finished", "done", "Choose the observation filter."],
+    ["import-failed", "failed", "The archive returned no frames."], ["stopped", "review", "Stopped."], ["kept", "waiting", undefined], ["running", "working", undefined]]);
+  assert.equal(reconcileAuto(next, id => known[id] ?? { stored: true }, now), next);
 });
 
 test("a saved queue is read back and anything else is dropped", () => {
@@ -53,13 +95,17 @@ test("a saved queue is read back and anything else is dropped", () => {
 test("an archive import waits for the account's download, then opens in this browser", () => {
   const queued = item("a");
   assert.deepEqual(autoStep(queued, undefined, { state: "queued", progress: 4, message: "Downloading FITS 3 of 90" }), { kind: "wait", message: "Downloading FITS 3 of 90" });
+  assert.deepEqual(autoStep(queued, undefined, { state: "queued", progress: 2, message: "Waiting for FITS inspection" }), { kind: "wait", message: "Waiting for FITS inspection" });
   assert.deepEqual(autoStep(queued, undefined, { state: "ready", progress: 18 }), { kind: "open" });
   assert.deepEqual(autoStep(queued, undefined, { state: "failed", progress: 6, error: "The archive returned no frames." }),
     { kind: "settle", state: "failed", note: "The archive returned no frames." });
-  // A ZIP saved in this browser has no account record until it is opened.
-  assert.deepEqual(autoStep(queued, undefined, undefined), { kind: "open" });
-  // The account says a browser holds it: open that copy here instead of waiting for the account.
-  assert.deepEqual(autoStep(queued, undefined, { state: "running", progress: 8, execution: { runtime: "browser" } }), { kind: "open" });
+  // The account's record has not reached this page yet: asking for the files now would be refused.
+  assert.deepEqual(autoStep(queued, undefined, undefined), { kind: "wait", message: "Opening" });
+  // A ZIP saved in this browser opens from here, with or without an account record.
+  assert.deepEqual(autoStep(queued, undefined, undefined, true), { kind: "open" });
+  assert.deepEqual(autoStep(queued, undefined, { state: "running", progress: 8, execution: { runtime: "browser" } }, true), { kind: "open" });
+  // Another device holds it.
+  assert.equal(autoStep(queued, undefined, { state: "ready", progress: 18, execution: { runtime: "browser" } }).state, "review");
 });
 
 test("a browser observation is reviewed when ready and finished only once its results are saved", () => {

@@ -16,6 +16,7 @@ parser.add_argument('--fixture', type=Path, required=True)
 parser.add_argument('--origin', default='http://127.0.0.1:3192')
 parser.add_argument('--output', type=Path, default=Path('output/playwright/auto-queue'))
 parser.add_argument('--filter', default='Johnson V', help='FITS FILTER to write into the frames; the fixture\'s own V is not an EXOTIC filter name, so with an empty value every observation stops for review')
+parser.add_argument('--account', action='store_true', help='Instead of uploading, start with an archive import the account is still downloading')
 parser.add_argument('--no-solve', action='store_true', help='Leave plate solving unavailable, so every observation needs review')
 parser.add_argument('--minutes', type=float, default=25)
 args = parser.parse_args()
@@ -24,6 +25,13 @@ origin = args.origin.rstrip('/')
 review = json.loads((args.fixture / 'review.json').read_text())
 user = dict(id='00000000-0000-4000-8000-000000000777', email='test@example.test', displayName='J Doe', observerCode='TEST', aavsoProfile={})
 jobs, errors, unexpected, solves, started = {}, [], [], [], []
+imported = '77777777-7777-4777-8777-777777777777'
+download = dict(until=None, refused=0)
+def account_job():
+    done = download['until'] is not None and time.time() >= download['until']
+    return dict(id=imported, sourceName='Liverpool-WASP-12-2024-11-27.zip', sourceSize=(args.fixture / 'fixture.zip').stat().st_size, target='WASP-12 b' if done else None, frameCount=45 if done else None,
+        state='ready' if done else 'queued', progress=18 if done else 2, message='Ready for review' if done else 'Waiting for FITS inspection', telescope='Synthetic test' if done else None,
+        createdAt='2026-12-17T12:00:00Z', updatedAt='2026-12-17T12:00:00Z', artifacts=[], quality=None, submission=None, error=None, execution=None)
 
 # WASP-12 sits on the fixture's target star, so the catalogue places the target there.
 wcs = WCS(naxis=2); wcs.wcs.crpix = [43., 43.]; wcs.wcs.cdelt = [-1.1 / 3600, 1.1 / 3600]; wcs.wcs.crval = [97.636645, 29.672266]; wcs.wcs.ctype = ['RA---TAN', 'DEC--TAN']
@@ -53,6 +61,26 @@ async def main():
             if path in ('/api/activity', '/api/aavso/connection', '/api/eclipsing-binary'): return await reply({})
             if path.startswith(('/api/microobservatory', '/api/lco', '/api/liverpool', '/api/finder-chart')): return await reply({'error': 'Not available in this test'}, 503)
             if path == '/api/account/astrometry': return await reply({'configured': False})
+            if args.account and imported not in jobs and (path == '/api/jobs' or path.startswith(f'/api/jobs/{imported}')):
+                # The account's own copy, until this browser registers the observation as its own.
+                job = account_job()
+                if path == '/api/jobs': return await reply({'jobs': [job]})
+                rest = path[len(f'/api/jobs/{imported}'):]
+                if not rest: return await reply({'job': job})
+                if rest == '/inputs': return await reply({'expired': False, 'restore': 'archive', 'expires_at': None})
+                if job['state'] != 'ready':
+                    download['refused'] += 1
+                    return await route.fulfill(status=409, body='Only an observation waiting for review can move to this browser.')
+                if rest == '/browser-source':
+                    data = (args.fixture / 'fixture.zip').read_bytes()
+                    return await route.fulfill(body=data, headers={'Content-Type': 'application/zip', 'Content-Length': str(len(data)), 'X-Observation-Name': job['sourceName'],
+                        'X-Observation-Target': 'WASP-12 b', 'X-Browser-Source-Receipt': 'synthetic-transfer-proof'})
+                if rest == '/review': return await reply(review)
+                if rest == '/execution':
+                    solution = dict(state='succeeded', reference_file=review['frames'][0]['path'], frame_review_revision=review['revision'], planet_name='WASP-12 b', width=128, height=128, calibrated=False,
+                        geometry_preserved=True, solver='local-astrometry.net', wcs_header=wcs_header, wcs_sha256=hashlib.sha256(wcs_header.encode()).hexdigest())
+                    return await reply(dict(busy=False, source_available=True, workspace=dict(version=1, revision=review['revision'], excluded_frames=review.get('excluded_frames', []), solutions=[solution],
+                        frames=[{key: frame.get(key) for key in ['path', 'width', 'height', 'observed_at']} for frame in review['frames']])))
             if path == '/api/jobs': return await reply({'jobs': list(jobs.values())})
             if path == '/api/admin-token':
                 return await reply({'unlocked': True}) if request.post_data_json.get('token') == 'admintoken' else await reply({'error': 'Admin token not accepted.'}, 403)
@@ -91,70 +119,92 @@ async def main():
         await context.route('**/api/**', handle)
 
         async def rows():
-            return await page.locator('.auto-queue-item').evaluate_all("items => items.map(item => item.innerText.replace(/\\s+/g, ' ').trim())")
+            return await page.locator('.observation-row').evaluate_all("items => items.map(item => item.innerText.replace(/\\s+/g, ' ').trim())")
+        queued = lambda row: 'In the auto queue' in row
+        running = lambda row: 'Auto mode:' in row
         try:
             await page.goto(f'{origin}/settings')
             await page.get_by_label('Admin token', exact=True).wait_for(timeout=120000)
-            assert not await page.get_by_role('checkbox', name='Queue new datasets', exact=False).count()
+            assert not await page.get_by_role('checkbox', name='Run every observation', exact=False).count()
             await page.get_by_label('Admin token', exact=True).fill('wrong')
             await page.get_by_role('button', name='Unlock', exact=True).click()
             await page.get_by_text('Admin token not accepted.', exact=True).wait_for()
             await page.get_by_label('Admin token', exact=True).fill('admintoken')
             await page.get_by_role('button', name='Unlock', exact=True).click()
-            toggle = page.get_by_role('checkbox', name='Queue new datasets', exact=False)
+            toggle = page.get_by_role('checkbox', name='Run every observation', exact=False)
             await toggle.wait_for()
             assert not await toggle.is_checked(), 'auto mode must start off'
             await page.screenshot(path=str(args.output / 'settings-unlocked.png'))
             await toggle.check()
             print('Settings: wrong token refused, admintoken unlocks, auto mode starts off: PASS', flush=True)
 
-            await page.goto(f'{origin}/observations/new')
-            await page.get_by_text('Auto mode is on.', exact=False).wait_for(timeout=120000)
-            await page.get_by_role('button', name='I have a ZIP or report', exact=True).click()
-            picker = page.locator('input[type=file]').first
-            assert await picker.get_attribute('multiple') is not None
-            archive = (args.fixture / 'fixture.zip').read_bytes()
-            if args.filter:
-                output = io.BytesIO()
-                with zipfile.ZipFile(io.BytesIO(archive)) as source, zipfile.ZipFile(output, 'w', zipfile.ZIP_STORED) as target:
-                    for entry in source.infolist():
-                        data = source.read(entry)
-                        if entry.filename.lower().endswith(('.fits', '.fit')):
-                            with fits.open(io.BytesIO(data)) as hdus:
-                                hdus[0].header['FILTER'] = args.filter
-                                buffer = io.BytesIO(); hdus.writeto(buffer); data = buffer.getvalue()
-                        target.writestr(entry, data)
-                archive = output.getvalue()
-            await picker.set_input_files([dict(name=f'night-{index}.zip', mimeType='application/zip', buffer=archive) for index in (1, 2)])
-            await page.locator('.auto-queue-item').nth(1).wait_for(timeout=120000)
-            assert page.url == f'{origin}/observations/new', page.url
-            print('Two ZIPs queued from the upload page without opening either:', await rows(), flush=True)
-            await page.screenshot(path=str(args.output / 'queued.png'), full_page=True)
+            expected = 1 if args.account else 2
+            if args.account:
+                # An import made earlier that the account is still downloading. Nothing was queued by hand.
+                await page.get_by_role('link', name='Observations', exact=True).first.click()
+                await page.locator('.observation-row').first.wait_for(timeout=120000)
+                download['until'] = time.time() + 20
+                await asyncio.sleep(5)
+                first = await rows()
+                assert len(first) == 1 and not queued(first[0]) and not running(first[0]) and 'Needs review' not in first[0] and 'failed' not in first[0].lower(), first
+                print('Still downloading to the account, left alone:', first, flush=True)
+            else:
+                await page.goto(f'{origin}/observations/new')
+                await page.get_by_text('Auto mode is on.', exact=False).wait_for(timeout=120000)
+                await page.get_by_role('button', name='I have a ZIP or report', exact=True).click()
+                picker = page.locator('input[type=file]').first
+                assert await picker.get_attribute('multiple') is not None
+                archive = (args.fixture / 'fixture.zip').read_bytes()
+                if args.filter:
+                    output = io.BytesIO()
+                    with zipfile.ZipFile(io.BytesIO(archive)) as source, zipfile.ZipFile(output, 'w', zipfile.ZIP_STORED) as target:
+                        for entry in source.infolist():
+                            data = source.read(entry)
+                            if entry.filename.lower().endswith(('.fits', '.fit')):
+                                with fits.open(io.BytesIO(data)) as hdus:
+                                    hdus[0].header['FILTER'] = args.filter
+                                    buffer = io.BytesIO(); hdus.writeto(buffer); data = buffer.getvalue()
+                            target.writestr(entry, data)
+                    archive = output.getvalue()
+                await picker.set_input_files([dict(name=f'night-{index}.zip', mimeType='application/zip', buffer=archive) for index in (1, 2)])
+                status = page.locator('.auto-queue-note').filter(has_text='Auto queue:')
+                await status.wait_for(timeout=120000)
+                await page.wait_for_function("() => /1 running · 1 waiting/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=120000)
+                assert page.url == f'{origin}/observations/new', page.url
+                print('Two ZIPs queued from the upload page without opening either:', await status.inner_text(), flush=True)
+                await page.screenshot(path=str(args.output / 'queued.png'), full_page=True)
+                # The queue is part of the observation list, not a list of its own.
+                await status.get_by_role('link', name='Observations', exact=True).click()
+                await page.locator('.observation-row').nth(1).wait_for(timeout=120000)
+                assert not await page.locator('.auto-queue').count()
 
-            seen, deadline, shot = [], time.time() + args.minutes * 60, False
+            seen, deadline, shot, began = [], time.time() + args.minutes * 60, False, False
             while time.time() < deadline:
                 current = await rows()
                 if current != (seen[-1] if seen else None): seen.append(current); print(time.strftime('%H:%M:%S'), current, flush=True)
-                if not shot and any(row.startswith('Running') for row in current) and any(row.startswith('Waiting') for row in current):
+                began = began or any(queued(row) or running(row) for row in current)
+                if not shot and any(running(row) for row in current) and (args.account or any(queued(row) for row in current)):
                     shot = True; await page.screenshot(path=str(args.output / 'running.png'), full_page=True)
-                if len(current) == 2 and not any(row.startswith(('Running', 'Waiting')) for row in current): break
+                if began and len(current) == expected and not any(queued(row) or running(row) for row in current): break
                 await asyncio.sleep(1)
             final = await rows()
             await page.screenshot(path=str(args.output / 'finished.png'), full_page=True)
-            assert len(final) == 2 and not any(row.startswith(('Running', 'Waiting')) for row in final), final
-            assert not any(sum(row.startswith('Running') for row in snapshot) > 1 for snapshot in seen), 'two observations ran at once'
+            assert began and len(final) == expected and not any(queued(row) or running(row) for row in final), final
+            assert not any(sum(running(row) for row in snapshot) > 1 for snapshot in seen), 'two observations ran at once'
+            assert not any('failed' in row.lower() for row in final), final
+            assert not download['refused'], 'the files were asked for before the account had them'
             print('Queue settled:', final, flush=True)
-            print('Summary:', await page.locator('.auto-queue header p').inner_text(), flush=True)
+            print('Summary:', await page.locator('.auto-queue-note').all_inner_texts(), flush=True)
             states = {key: job.get('state') for key, job in jobs.items()}
             print('Observation states reported to the account:', states, 'solver calls:', len(solves), flush=True)
 
-            await page.locator('.auto-queue-item a').first.click()
+            await page.locator('.observation-row').first.click()
             await page.wait_for_url(re.compile(r'/observations/[0-9a-f-]{36}'))
             await page.locator('main h1, main h2').first.wait_for(timeout=180000)
             await asyncio.sleep(20)
             print('Opened from the queue:', [text.strip() for text in await page.locator('main h1, main h2').all_inner_texts()][:4], flush=True)
             await page.screenshot(path=str(args.output / 'opened.png'), full_page=True)
-            if any(row.startswith('Needs review') for row in final[:1]):
+            if 'Needs review' in final[0]:
                 # A person opening it finds the review as auto mode left it.
                 if not await page.get_by_role('heading', name='Choose your stars', exact=True).count():
                     await page.get_by_role('button', name='Continue to star selection', exact=False).click()

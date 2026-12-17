@@ -1,14 +1,14 @@
 "use client";
 
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { parseAutoQueue, removeAutoItem, type AutoQueueItem } from "./auto-queue";
+import { parseAutoQueue, updateAutoItem, type AutoQueueItem } from "./auto-queue";
 
 // Kept in this browser: whether the admin token was entered here, whether auto mode is on, and each account's queue.
 // The token gates features still being tried out. It is not a security boundary: auto mode does nothing an
 // account cannot already do by hand.
 const UNLOCKED = "exoplanet-world:admin-unlocked";
 const ENABLED = "exoplanet-world:auto-mode";
-const queueKey = (userId: string) => `exoplanet-world:auto-queue:${userId}`;
+const queueKey = (userId: string) => `exoplanet-world:auto-queue:2:${userId}`;
 
 const listeners = new Set<() => void>();
 function subscribe(listener: () => void) {
@@ -51,11 +51,11 @@ export function useAutoQueue(userId: string | undefined) {
   return { items, change };
 }
 
-/** Takes an observation out of the queue. The observation itself is untouched. */
+/** Hands an observation back to the person. It stays marked so auto mode does not take it again. */
 export function releaseAutoItem(userId: string, id: string) {
   const current = parseAutoQueue(read(queueKey(userId)));
-  const next = removeAutoItem(current, id);
-  if (next !== current) write(queueKey(userId), next.length ? JSON.stringify(next) : null);
+  const next = updateAutoItem(current, id, { state: "review", note: "Left for you to review." });
+  if (next !== current) write(queueKey(userId), JSON.stringify(next));
 }
 
 /** What the queue is doing now, published by the tab that runs it. Not saved: it describes live work.

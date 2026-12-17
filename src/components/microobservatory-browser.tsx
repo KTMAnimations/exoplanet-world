@@ -178,6 +178,8 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, provider
     } catch (error) { setError(apiErrorMessage(error, "Could not update your dataset flag")); }
     finally { busy.current = false; setFlagging(null); }
   };
+  // Runs imported on this visit, by the observation each became.
+  const [imported, setImported] = useState<Record<string, string>>({});
   const importRun = async (run: ArchiveRun, confirmImport = false) => {
     if (busy.current) return;
     busy.current = true;
@@ -192,6 +194,10 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, provider
         if (data?.confirmationRequired) {setConfirmation({run: { ...run, history: data.history ?? run.history }, matches: data.matches ?? [], checkError: data.submissionCheckError});return;}
       }
       const payload = await readApiResponse<{ job: JobRecord }>(response, "Could not import this observation");
+      // The run is in the workspace now, whether its page opens or it joins the auto queue.
+      const added = { id: payload.job.id, submitted: false, overlap: 1, sameFrames: true };
+      setListing(current => current && { ...current, runs: current.runs.map(item => item.id === run.id && !item.history?.some(entry => entry.id === added.id) ? { ...item, history: [...(item.history ?? []), added] } : item) });
+      setImported(current => ({ ...current, [run.id]: payload.job.id }));
       onImported(payload.job);
     } catch (error) { track("archive_error"); setRowError({ id: run.id, message: apiErrorMessage(error, "Could not import this observation") }); } // Shown beside the pressed Import button.
     finally { busy.current = false; setImporting(null); }
@@ -238,7 +244,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, provider
       {listing.previous_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.previous_query!, listing.cached === false)}>Newer observations</button>}
       {listing.next_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.next_query!, listing.cached === false)}>{loading ? "Loading…" : "Older observations"}</button>}
     </>}
-    {isLco && !listing && <LcoRecentTargets queueing={queueing} range={range} onRangeChange={setRange} preloads={preloads} active={active} onChoose={chooseRecentTarget} onImport={run => void importRun(run)} importError={rowError}
+    {isLco && !listing && <LcoRecentTargets queueing={queueing} imported={imported} range={range} onRangeChange={setRange} preloads={preloads} active={active} onChoose={chooseRecentTarget} onImport={run => void importRun(run)} importError={rowError}
       onFlag={flagRun} importing={importing} flagging={flagging}
       disabled={loading || importing !== null || flagging !== null} />}
     <footer className="archive-browser__foot"><a href={isLco ? "https://archive.lco.global/" : "https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php?SortBy=Date&SortPos=DESC&SearchFor=ExoPlanets&Type=Object&SortRange=30"} target="_blank" rel="noreferrer">Open source directory <ArrowUpRight size={12} /></a>{listing?.fetched_at && <small>Listing checked {new Date(listing.fetched_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>}</footer>
