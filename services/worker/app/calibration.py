@@ -5,6 +5,7 @@ mean-normalized flat. No smoothing, clipping, resampling or cosmic-ray removal.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 import hashlib
 import json
 import re
@@ -196,6 +197,7 @@ class CalibrationSession:
         from .file_integrity_receipts import VerifiedInputs
         self.verified_inputs = VerifiedInputs(dataset.parent)
         self.digest = lru_cache(maxsize=1024)(self._digest)
+        self._masters = None
 
     def _digest(self, file):
         with file.open("rb") as handle:
@@ -203,6 +205,24 @@ class CalibrationSession:
 
     def prepare(self, reference, *, decoded=None):
         return prepare_frame(self.dataset, reference, session=self, decoded=decoded)
+
+    def masters(self, frames, shape, images):
+        """The calibration group's masters, built once and reused for each frame.
+
+        A group is the selected calibration files (and how each is used) at one
+        image shape. Without a master bias, darks are matched to each science
+        exposure from saved intermediate images, so those groups are rebuilt.
+        Only the latest group is kept, bounding memory to one set of masters.
+        """
+        key = json.dumps([list(shape), {kind: [[entry["file"], entry["master"], entry["exposure"]] for entry in group]
+                                        for kind, group in sorted(frames.items())}], sort_keys=True)
+        for file in sorted({entry["file"] for group in frames.values() for entry in group}):
+            key += self.digest(self.dataset / file)
+        if self._masters is not None and self._masters[0] == key:
+            return self._masters[1]
+        built = _build_masters(self, frames, images)
+        self._masters = (key, built) if frames.get("bias") else None
+        return built
 
     def calibrate(self, reference: dict):
         inventory = calibration_inventory(self.dataset, reference, session=self)
@@ -229,6 +249,81 @@ class CalibrationSession:
                 continue
         selected, approximate = _select_darks(entries, header, bias_available, skipped, warnings)
         return selected, approximate
+
+
+def _build_masters(session: CalibrationSession, frames, images):
+    """Bias, dark-rate and flat masters from one calibration group.
+
+    They depend only on the selected calibration files, never on the science
+    frame being corrected, so every frame of a night can share them.
+    """
+    import ccdproc
+    load = lambda entry: session.read(session.dataset / entry["file"])
+    bias = images.average(_ccd(load(entry)[0]) for entry in frames["bias"]) if frames["bias"] else None
+    dark_warnings, darks = [], []
+    for entry in frames["dark"]:
+        pixels, dark_header = load(entry)
+        if entry["master"]:
+            # A supplied master may already be bias-subtracted; do not guess.
+            dark_warnings.append("Supplied master dark skipped: use raw darks so bias subtraction can be verified.")
+            continue
+        exposure = entry["exposure"]
+        if exposure is None:
+            dark_warnings.append("Dark without a valid exposure time skipped.")
+            continue
+        dark = _ccd(pixels)
+        if bias is not None and not _flag(dark_header, "BIASSUB"):
+            dark = ccdproc.subtract_bias(dark, bias).divide(exposure)
+        elif bias is not None:
+            dark = dark.divide(exposure)
+        elif _flag(dark_header, "BIASSUB"):
+            dark_warnings.append("Bias-subtracted dark skipped: science bias cannot be removed without a master bias.")
+            continue
+        darks.append((images.save(dark), exposure, dark_header))
+    dark_rate = images.average(dark for dark, _, _ in darks) if bias is not None and darks else None
+    flats, flat_reports, flat_warnings, approximate = [], [], [], False
+    for entry in frames["flat"]:
+        flat_pixels, flat_header = load(entry)
+        flat = _ccd(flat_pixels)
+        if not entry["master"]:
+            if bias is not None and not _flag(flat_header, "BIASSUB"):
+                flat = ccdproc.subtract_bias(flat, bias)
+            # Flats may have another exposure/temperature. Select their own darks
+            # rather than reusing the science frame's temperature group.
+            flat_darks, flat_approximate = ([], False) if _flag(flat_header, "DARKSUB") else session.darks_for(flat_header, bias is not None, flat_warnings)
+            approximate |= flat_approximate
+            flat_reports.append({"file": entry["file"], "darks": [dark["file"] for dark in flat_darks],
+                                 "temperature_approximation": flat_approximate})
+            corrected = []
+            for dark_entry in flat_darks:
+                dark_pixels, dark_header = load(dark_entry)
+                dark = _ccd(dark_pixels)
+                if bias is not None:
+                    if not _flag(dark_header, "BIASSUB"):
+                        dark = ccdproc.subtract_bias(dark, bias)
+                    dark = dark.divide(dark_entry["exposure"])
+                elif _flag(dark_header, "BIASSUB"):
+                    continue
+                corrected.append(images.save(dark))
+            if corrected:
+                dark = images.average(corrected)
+                flat = ccdproc.subtract_dark(flat, dark, dark_exposure=(1 if bias is not None else entry["exposure"]) * u.s,
+                                            data_exposure=entry["exposure"] * u.s, scale=bias is not None)
+        flats.append(images.save(flat))
+    master = normalization = normalized = None
+    if flats:
+        master = images.average(flats)
+        valid = np.isfinite(master.data) & (master.data > 0) & ~np.asarray(master.mask, dtype=bool)
+        if not valid.any():
+            raise ValueError("The corrected flat has no valid positive pixels. Continue with the raw image.")
+        # Never clamp bad flat pixels or interpolate stars: mask them instead.
+        master.mask = ~valid
+        master.data[~valid] = np.nan
+        normalization = float(np.mean(master.data[valid]))
+        normalized = master.divide(normalization)
+    return {"bias": bias, "darks": darks, "dark_rate": dark_rate, "dark_warnings": dark_warnings,
+            "flat": master, "flat_normalization": normalization, "flat_normalized": normalized,
+            "flat_reports": flat_reports, "flat_warnings": flat_warnings, "flat_approximate": approximate}
 
 
 def _calibrate(session: CalibrationSession, data, header, inventory):
@@ -268,34 +363,13 @@ def _calibrate_stored(session: CalibrationSession, data, header, inventory, imag
     frames = inventory["frames"]
     warnings = list(inventory["warnings"])
     steps, masters = [], {}
-    load = lambda entry: session.read(session.dataset / entry["file"])
-    bias = images.average(_ccd(load(entry)[0]) for entry in frames["bias"]) if frames["bias"] else None
+    built = session.masters(frames, data.shape, images)
+    bias, darks, dark_rate = built["bias"], built["darks"], built["dark_rate"]
     if bias is not None:
         science = ccdproc.subtract_bias(science, bias)
         steps.append("bias")
         masters["bias"] = bias
-
-    darks = []
-    for entry in frames["dark"]:
-        pixels, dark_header = load(entry)
-        if entry["master"]:
-            # A supplied master may already be bias-subtracted; do not guess.
-            warnings.append("Supplied master dark skipped: use raw darks so bias subtraction can be verified.")
-            continue
-        exposure = entry["exposure"]
-        if exposure is None:
-            warnings.append("Dark without a valid exposure time skipped.")
-            continue
-        dark = _ccd(pixels)
-        if bias is not None and not _flag(dark_header, "BIASSUB"):
-            dark = ccdproc.subtract_bias(dark, bias).divide(exposure)
-        elif bias is not None:
-            dark = dark.divide(exposure)
-        elif _flag(dark_header, "BIASSUB"):
-            warnings.append("Bias-subtracted dark skipped: science bias cannot be removed without a master bias.")
-            continue
-        darks.append((images.save(dark), exposure, dark_header))
-    dark_rate = images.average(dark for dark, _, _ in darks) if bias is not None and darks else None
+    warnings += built["dark_warnings"]
     if any(not any(key in candidate and key in header for key in ("CCD-TEMP", "CAMTEMP")) for _, _, candidate in darks):
         warnings.append("Detector temperature is missing for some darks; temperature matching cannot be verified.")
     if dark_rate is not None:
@@ -323,47 +397,13 @@ def _calibrate_stored(session: CalibrationSession, data, header, inventory, imag
     science, dark_applied = subtract_dark(science, _exposure(header), "Reference")
     if dark_applied:
         steps.append("dark")
-    flats = []
-    flat_reports = []
-    for entry in frames["flat"]:
-        flat_pixels, flat_header = load(entry)
-        flat = _ccd(flat_pixels)
-        if not entry["master"]:
-            if bias is not None and not _flag(flat_header, "BIASSUB"):
-                flat = ccdproc.subtract_bias(flat, bias)
-            # Flats may have another exposure/temperature. Select their own darks
-            # rather than reusing the science frame's temperature group.
-            flat_darks, flat_approximate = ([], False) if _flag(flat_header, "DARKSUB") else session.darks_for(flat_header, bias is not None, warnings)
-            inventory["approximate"] |= flat_approximate
-            flat_reports.append({"file": entry["file"], "darks": [dark["file"] for dark in flat_darks],
-                                 "temperature_approximation": flat_approximate})
-            corrected = []
-            for dark_entry in flat_darks:
-                dark_pixels, dark_header = load(dark_entry)
-                dark = _ccd(dark_pixels)
-                if bias is not None:
-                    if not _flag(dark_header, "BIASSUB"):
-                        dark = ccdproc.subtract_bias(dark, bias)
-                    dark = dark.divide(dark_entry["exposure"])
-                elif _flag(dark_header, "BIASSUB"):
-                    continue
-                corrected.append(images.save(dark))
-            if corrected:
-                dark = images.average(corrected)
-                flat = ccdproc.subtract_dark(flat, dark, dark_exposure=(1 if bias is not None else entry["exposure"]) * u.s,
-                                            data_exposure=entry["exposure"] * u.s, scale=bias is not None)
-        flats.append(images.save(flat))
-    if flats:
-        master = images.average(flats)
-        valid = np.isfinite(master.data) & (master.data > 0) & ~np.asarray(master.mask, dtype=bool)
-        if not valid.any():
-            raise ValueError("The corrected flat has no valid positive pixels. Continue with the raw image.")
-        # Never clamp bad flat pixels or interpolate stars: mask them instead.
-        master.mask = ~valid
-        master.data[~valid] = np.nan
-        normalization = float(np.mean(master.data[valid]))
+    warnings += built["flat_warnings"]
+    inventory["approximate"] |= built["flat_approximate"]
+    flat_reports = deepcopy(built["flat_reports"])
+    if built["flat"] is not None:
+        master, normalization = built["flat"], built["flat_normalization"]
         science = ccdproc.flat_correct(science, master, norm_value=normalization)
-        masters["flat-normalized"] = master.divide(normalization)
+        masters["flat-normalized"] = built["flat_normalized"]
         steps.append("flat")
         inventory["flat_normalization"] = normalization
     calibrated = np.array(science.data, dtype=np.float64)

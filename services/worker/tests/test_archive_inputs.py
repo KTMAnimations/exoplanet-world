@@ -295,6 +295,32 @@ class CalibrationDirectoryTests(unittest.TestCase):
         # (bias + dark + 2 x flat - bias - dark) / (flat / mean(flat)) = 2 x mean(flat)
         np.testing.assert_allclose(calibrated, 2 * PATTERN.mean(), rtol=1e-9)
 
+    def test_each_frame_reuses_the_nights_masters_with_identical_results(self):
+        import_eso(self.root)
+        dataset = self.root / "dataset"
+        from app import calibration
+        frames = [path.relative_to(dataset).as_posix() for path in sorted((dataset / "science").iterdir())]
+        shared = calibration.CalibrationSession(dataset)
+        built = []
+        original = calibration._build_masters
+        with patch.object(calibration, "_build_masters", side_effect=lambda *args: built.append(1) or original(*args)):
+            results = [shared.calibrate({"reference_file": frame, "revision": "test"}) for frame in frames]
+        self.assertEqual(len(built), 1)
+        for frame, (pixels, _, report, masters) in zip(frames, results):
+            fresh_pixels, _, fresh_report, fresh_masters = calibration.CalibrationSession(dataset).calibrate({"reference_file": frame, "revision": "test"})
+            np.testing.assert_array_equal(pixels, fresh_pixels)
+            self.assertEqual(json.dumps(report, sort_keys=True, default=str), json.dumps(fresh_report, sort_keys=True, default=str))
+            self.assertEqual(set(masters), set(fresh_masters))
+            for name in masters:
+                np.testing.assert_array_equal(masters[name].data, fresh_masters[name].data)
+        # A calibration file whose bytes changed is a different group: its masters are rebuilt.
+        bias = sorted((dataset / "bias").iterdir())[0]
+        digest = shared.digest
+        with (patch.object(calibration, "_build_masters", side_effect=lambda *args: built.append(1) or original(*args)),
+              patch.object(shared, "digest", side_effect=lambda file: "changed" if file == bias else digest(file))):
+            shared.calibrate({"reference_file": frames[0], "revision": "test"})
+        self.assertEqual(len(built), 2)
+
     def test_inspection_verifies_the_directory_without_extracting_a_zip(self):
         import_eso(self.root)
         from app.inspector import prepare_observation
