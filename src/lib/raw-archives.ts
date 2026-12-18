@@ -1,4 +1,5 @@
 import { archivePriority, compareArchiveObservations, type ArchiveRun } from "./microobservatory.ts";
+import { ARCHIVE_NAME, ARCHIVE_SOURCE_PREFIX } from "./archive-providers.ts";
 
 /** Public archives that serve raw frames with their own bias, dark and flat frames. */
 export type RawArchiveProvider = "eso" | "noirlab";
@@ -42,16 +43,16 @@ type ProviderProfile = {
 
 export const RAW_ARCHIVES: Record<RawArchiveProvider, ProviderProfile> = {
   eso: {
-    name: "ESO SPECULOOS-South",
+    name: ARCHIVE_NAME.eso,
     label: "ESO",
-    prefix: "ESO-",
+    prefix: ARCHIVE_SOURCE_PREFIX.eso,
     source: "https://archive.eso.org/eso/eso_archive_main.html",
     instruments: { SPECULOOS1: "Io", SPECULOOS2: "Europa", SPECULOOS3: "Ganymede", SPECULOOS4: "Callisto" },
   },
   noirlab: {
-    name: "NOIRLab",
+    name: ARCHIVE_NAME.noirlab,
     label: "NOIRLab",
-    prefix: "NOIRLab-",
+    prefix: ARCHIVE_SOURCE_PREFIX.noirlab,
     source: "https://astroarchive.noirlab.edu/portal/search/",
     instruments: { ccd_imager: "CTIO 0.9 m", y4kcam: "CTIO 1.0 m Y4KCam", soi: "SOAR SOI" },
     telescopes: { ct09m: ["ccd_imager"], ct1m: ["y4kcam"], soar: ["soi"] },

@@ -155,11 +155,21 @@ class ReductionRequest(BaseModel):
     lco_query: dict[str, str] | None = None
     liverpool_run: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     liverpool_query: dict[str, str] | None = None
+    archive_provider: Literal["eso", "noirlab"] | None = None
+    archive_run: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    archive_query: dict[str, str] | None = None
     selection: ReductionSelection | None = None
     refit: dict | None = None
 
     @model_validator(mode="after")
     def archive_source(self):
+        if self.archive_run or self.archive_provider or self.archive_query is not None:
+            if (not self.archive_run or not self.archive_provider or not self.archive_query or not self.inspect_only
+                    or self.liverpool_run or self.lco_run or self.microobservatory_run
+                    or self.liverpool_query is not None or self.lco_query is not None):
+                raise ValueError("Choose one archive source and review it before reduction")
+            from .raw_archives import query
+            self.archive_query = query(self.archive_provider, self.archive_query)
         if self.liverpool_run:
             if self.lco_run or self.microobservatory_run or not self.inspect_only or not self.liverpool_query or set(self.liverpool_query) != {"target", "night", "instrument"}:
                 raise ValueError("Choose one archive source and review it before reduction")
