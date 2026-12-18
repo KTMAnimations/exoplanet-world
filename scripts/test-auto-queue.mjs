@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autoReviewStop, retryFailedAuto, retryFailedImports, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
+import { autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
@@ -369,11 +369,11 @@ test("a row stopped because the account no longer listed it as this browser's ru
   const [again] = parseAutoQueue(JSON.stringify([stopped]));
   assert.deepEqual(again, { id: "night", name: "night.zip", addedAt: 1, execution: "browser", state: "waiting", rechecked: true, resynced: true });
   const second = { ...again, state: "review", note: "Plate solving failed. Local observation not found." };
-  // It also stopped at plate solving, which earns one more run of its own; after that it stays for the person.
+  // It also stopped at plate solving, which earns one more run of its own; after that it shows as failed.
   const [third] = parseAutoQueue(JSON.stringify([second]));
   assert.deepEqual(third, { ...again, presolved: true });
   const last = { ...third, state: "review", note: "Plate solving failed. Local observation not found." };
-  assert.deepEqual(parseAutoQueue(JSON.stringify([last])), [last]);
+  assert.deepEqual(parseAutoQueue(JSON.stringify([last])), [{ ...last, state: "failed" }]);
 });
 
 test("auto mode does not offer a NASA request among the ways to get data", async () => {
@@ -394,14 +394,45 @@ test("auto mode does not offer a NASA request among the ways to get data", async
 });
 
 test("a row that stopped at plate solving runs once more, so a sequence too short for a transit can be closed first", () => {
-  for (const note of ["Plate solving failed. Local Astrometry.net could not match this star field.", "The target star was not located on the solved image. Select it yourself.",
-    "Plate solving did not finish. Select the target and comparison stars yourself."]) {
+  for (const [note, bad] of [["Plate solving failed. Local Astrometry.net could not match this star field.", "Star field not recognised"],
+    ["The target star was not located on the solved image. Select it yourself.", "Target star not found"],
+    ["Plate solving did not finish. Select the target and comparison stars yourself.", undefined]]) {
     const stopped = item("night", { state: "review", rechecked: true, note });
     const [again] = parseAutoQueue(JSON.stringify([stopped]));
     assert.deepEqual(again, { id: "night", name: "night.zip", addedAt: 1, execution: "browser", state: "waiting", rechecked: true, resynced: undefined, presolved: true }, note);
     const second = { ...stopped, presolved: true };
-    assert.deepEqual(parseAutoQueue(JSON.stringify([second])), [second], "A second stop at plate solving stays for the person");
+    assert.deepEqual(parseAutoQueue(JSON.stringify([second])), [{ ...second, state: "failed", ...(bad ? { bad } : {}) }], "A second stop at plate solving ends as bad data or as a failure");
   }
   const other = item("other", { state: "review", rechecked: true, note: "Choose the observation filter." });
   assert.deepEqual(parseAutoQueue(JSON.stringify([other])), [other]);
+});
+
+test("a review that stops ends as bad data or as a failure, and waits for a person only when a person must act", () => {
+  // The frames cannot give a light curve.
+  for (const [message, bad] of [["Plate solving failed. Local Astrometry.net could not match this star field.", "Star field not recognised"],
+    ["The target star was not located on the solved image. Select it yourself.", "Target star not found"],
+    ["No comparison stars were suggested. Select them yourself.", "No comparison stars"],
+    ["30 of 39 frames are flagged. Excluding them leaves 9, too few for EXOTIC.", "Too few usable frames"],
+    ["No frame can serve as the reference image.", "No usable reference frame"]])
+    assert.deepEqual(autoReviewStop({ message }), { state: "failed", bad, note: message });
+  // Only a person can clear these.
+  for (const message of ["Connect your AAVSO observer code.", "Choose the observation filter.", "Planet not identified. Enter the full planet designation.", "Left for you to review.", AUTO_HELD_NOTE])
+    assert.deepEqual(autoReviewStop({ message }), { state: "review", note: message, rechecked: true });
+  // Anything else is the site's: one more run after a pause, then failed.
+  const message = "Plate solving failed. Local observation not found.";
+  const first = autoReviewStop({ message }, {}, 1_000_000);
+  assert.deepEqual(first, { state: "waiting", note: message, stops: 1, retriedAt: 1_000_000 });
+  assert.equal(autoStopPaused(first, 1_030_000), true);
+  assert.equal(autoStopPaused(first, 1_061_000), false);
+  assert.equal(autoStopPaused({}, 1_000_000), false);
+  assert.deepEqual(autoReviewStop({ message }, first, 1_100_000), { state: "failed", note: message });
+  // A paused entry is not picked up, whatever copies of it exist; afterwards it is.
+  const entry = { ...item("night"), ...first }, facts = { stored: true, account: { state: "ready" } };
+  assert.equal(autoReady(entry, facts, null, 1_030_000), false);
+  assert.equal(autoReady(entry, facts, null, 1_061_000), true);
+  assert.deepEqual(retryFailedAuto([{ ...entry, state: "failed" }]), [{ id: "night", name: "night.zip", addedAt: 1, execution: "browser", state: "waiting" }]);
+  // Rows saved as waiting for a person under the old rule are sorted the same way when the queue is read.
+  const saved = [item("a", { state: "review", rechecked: true, presolved: true, note: "No comparison stars were suggested. Select them yourself." }),
+    item("b", { state: "review", rechecked: true, note: "The catalog lookup did not finish." }), item("c", { state: "review", rechecked: true, note: "Choose the observation filter." })];
+  assert.deepEqual(parseAutoQueue(JSON.stringify(saved)).map(entry => [entry.id, entry.state, entry.bad]), [["a", "failed", "No comparison stars"], ["b", "failed", undefined], ["c", "review", undefined]]);
 });

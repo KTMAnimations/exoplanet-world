@@ -1,7 +1,8 @@
 "use client";
 
+import { reportClientProblem } from "@/lib/client-log";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { addAutoImport, appendAutoNote, autoImportKey, autoReviewStop, parseAutoImports, parseAutoQueue, removeAutoImport, updateAutoItem, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "./auto-queue";
+import { addAutoImport, appendAutoNote, autoImportKey, autoReviewStop, autoStopPaused, parseAutoImports, parseAutoQueue, removeAutoImport, updateAutoItem, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "./auto-queue";
 
 // Kept in this browser: whether the admin token was entered here, whether auto mode is on, and each account's queue.
 // The token gates features still being tried out. It is not a security boundary: auto mode does nothing an
@@ -162,7 +163,14 @@ export function reportAutoReview(userId: string, id: string, status: { state: "w
   // A report may arrive in the render before the queue marks the observation as the one it is working on.
   if (!item || item.state !== "working" && item.state !== "waiting") return;
   let next = current;
-  if (status.state === "blocked") next = updateAutoItem(current, id, autoReviewStop(status));
+  if (status.state === "blocked") {
+    // The review stays on screen for a moment after a stop sends the entry round again; its repeat is not a second stop.
+    if (autoStopPaused(item)) return;
+    const stop = autoReviewStop(status, item);
+    next = updateAutoItem(current, id, stop);
+    // Every stop is written to the service log with its reason, so one seen in a single browser can be diagnosed.
+    reportClientProblem({ kind: "auto-stop", jobId: id, message: status.message.slice(0, 300), detail: `${stop.state}${stop.bad ? `: ${stop.bad}` : ""}` });
+  }
   else {
     if (reviewMessage?.id !== id || reviewMessage.message !== status.message) {
       reviewMessage = { id, message: status.message };

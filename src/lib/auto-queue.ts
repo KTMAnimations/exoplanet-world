@@ -27,6 +27,8 @@ export type AutoQueueItem = {
   resynced?: boolean;
   /** Set once an entry that stopped at plate solving has been sent round again. */
   presolved?: boolean;
+  /** How many times a stop that was neither the data's nor a person's to clear has sent this entry round again. */
+  stops?: number;
 };
 
 export const AUTO_QUEUE_LIMIT = 200;
@@ -68,9 +70,29 @@ export const retryFailedAuto = (items: AutoQueueItem[]): AutoQueueItem[] => item
 export const retryFailedImports = (items: AutoImport[]): AutoImport[] => items.some(item => item.state === "failed")
   ? items.map(({ note, refusals, ...item }) => item.state === "failed" ? { ...item, state: "waiting" } : { ...item, ...(note === undefined ? {} : { note }), ...(refusals === undefined ? {} : { refusals }) }) : items;
 
-/** Where a review that stopped leaves its queue entry. Unusable data ends it there; anything else waits for a person. */
-export const autoReviewStop = (status: { message: string; bad?: string }): Pick<AutoQueueItem, "state" | "note" | "bad" | "rechecked"> =>
-  status.bad ? { state: "failed", bad: status.bad, ...(status.message ? { note: status.message } : {}) } : { state: "review", note: status.message, rechecked: true };
+// Stops only a person can clear: an account, a value or a file the site does not have, or the person's own choice.
+const PERSON_STOPS = /^(Connect your AAVSO observer code\.|Choose the observation filter\.|Planet not identified\.|Insufficient candidate information: |Open this report to refit it\.|Left for you to review\.|Stopped\.|Open on another browser or device\.|The copy in this browser was lost )/;
+// Stops that say these frames cannot give a light curve, with the short reason shown on the row.
+const DATA_STOPS: [RegExp, string][] = [
+  [/could not match this star field|returned no usable plate solution/, "Star field not recognised"],
+  [/^The target star was not located on the solved image\./, "Target star not found"],
+  [/^No comparison stars were suggested\./, "No comparison stars"],
+  [/frames are flagged\. Excluding them leaves \d+, too few for EXOTIC\./, "Too few usable frames"],
+  [/^No frame can serve as the reference image\./, "No usable reference frame"],
+];
+const dataStop = (message: string) => DATA_STOPS.find(([pattern]) => pattern.test(message))?.[1];
+/** True while an entry that stopped for a reason other than its data waits out the pause before its one further run. */
+export const autoStopPaused = (item: Pick<AutoQueueItem, "stops" | "retriedAt">, now = Date.now()) => Boolean(item.stops && item.retriedAt && now - item.retriedAt < RETRY_PAUSE);
+/** Where a review that stopped leaves its queue entry. Auto mode ends an observation as done or as bad data.
+ *  Unusable data ends it as bad data. A stop only a person can clear waits for them. Anything else is the site's
+ *  failure: it runs once more after a pause, then shows as failed, where "Try failed again" runs it again. */
+export function autoReviewStop(status: { message: string; bad?: string }, item?: Pick<AutoQueueItem, "stops">, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "bad" | "rechecked" | "stops" | "retriedAt"> {
+  if (status.bad) return { state: "failed", bad: status.bad, ...(status.message ? { note: status.message } : {}) };
+  const bad = dataStop(status.message);
+  if (bad) return { state: "failed", bad, note: status.message };
+  if (PERSON_STOPS.test(status.message)) return { state: "review", note: status.message, rechecked: true };
+  return item?.stops ? { state: "failed", note: status.message } : { state: "waiting", note: status.message, stops: 1, retriedAt: now };
+}
 
 export function autoQueueCounts(items: AutoQueueItem[]) {
   const count = (state: AutoQueueState) => items.filter(item => item.state === state).length;
@@ -138,7 +160,10 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
         // Stopped at plate solving before the frames were judged. A sequence too short for a transit is now closed
         // before the solve, so each of these runs once more.
         : item.state === "review" && !item.presolved && SOLVE_STOP.test(item.note ?? "")
-          ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: item.rechecked, resynced: item.resynced, presolved: true } : item);
+          ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: item.rechecked, resynced: item.resynced, presolved: true }
+        // Nothing else waits for a person unless only a person can clear it: the rest is bad data or a failure.
+        : item.state === "review" && !PERSON_STOPS.test(item.note ?? "")
+          ? { ...item, state: "failed" as const, ...(dataStop(item.note ?? "") ? { bad: dataStop(item.note ?? "") } : {}) } : item);
   } catch { return []; }
 }
 
@@ -159,7 +184,7 @@ const reducing = (job: JobFacts) => ["queued", "running"].includes(job.state) &&
 
 /** A waiting observation can start once its files are in this browser or its download to the account has finished. */
 export function autoReady(item: AutoQueueItem, facts: AutoFacts | undefined, device?: string | null, now = Date.now()): boolean {
-  if (!facts) return false;
+  if (!facts || autoStopPaused(item, now)) return false;
   if (item.execution === "browser" && (facts.local || facts.stored)) return true;
   // A failed import is the queue's to try again or give up on, after a pause since the last try.
   if (facts.account?.state === "failed" && !facts.account.execution) return !item.retriedAt || now - item.retriedAt >= RETRY_PAUSE;
