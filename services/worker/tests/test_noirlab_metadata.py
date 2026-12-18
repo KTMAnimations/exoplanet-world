@@ -247,3 +247,21 @@ class HeaderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ObservingNoteTests(unittest.TestCase):
+    def test_note_names_the_telescope_proposal_and_frames_left_out(self):
+        import json, tempfile
+        from pathlib import Path
+        from app.inspector import noirlab_note
+        from app.noirlab import PROVENANCE
+        header = json.loads((Path(__file__).with_name("fixtures") / "noirlab" / "transcoded-headers.json").read_text())["ct09m-roi1024"]
+        with tempfile.TemporaryDirectory() as directory:
+            dataset = Path(directory)
+            (dataset / PROVENANCE).write_text(json.dumps({"files": [], "damaged": [{"id": "a" * 32}] * 5}))
+            note = noirlab_note(header, dataset)
+            self.assertIn("CTIO 0.9 m Tek2K (proposal smarts)", note)
+            self.assertIn(" 5 archived science frames could not be decoded from NOIRLab's copy and were left out.", note)
+            self.assertIn(meta.ACKNOWLEDGEMENT, note)
+            (dataset / PROVENANCE).write_text(json.dumps({"files": []}))
+            self.assertNotIn("left out", noirlab_note(header, dataset))

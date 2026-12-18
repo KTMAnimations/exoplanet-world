@@ -147,3 +147,29 @@ class SpeculoosSettingsTests(unittest.TestCase):
             with self.subTest(label=label):
                 settings, sources, _ = settings_from_header(self.header(OBJECT=label))
                 self.assertEqual((settings["planet_name"], sources["planet_name"]["kind"]), (name, kind))
+
+
+class NoirlabSettingsTests(unittest.TestCase):
+    def header(self, layout, **changes):
+        import json
+        from pathlib import Path
+        values = json.loads((Path(__file__).with_name("fixtures") / "noirlab" / "transcoded-headers.json").read_text())[layout]
+        return {**values, **changes}
+
+    def test_each_camera_gets_its_verified_site_and_standard_passband(self):
+        for layout, place, band in (("ct09m-roi1024", (-30.1697, -70.8065, 2207), "Cousins R"),
+                                    ("y4kcam-2x2", (-30.1697, -70.8065, 2207), "Cousins I"),
+                                    ("soi-563", (-30.2379, -70.7336, 2713), "Cousins I")):
+            with self.subTest(layout=layout):
+                settings, sources, instrument = settings_from_header(self.header(layout))
+                self.assertEqual(instrument, "noirlab")
+                self.assertEqual((settings["latitude"], settings["longitude"], settings["elevation"]), place)
+                self.assertEqual(settings["filter_name"], band)
+                self.assertEqual(sources["filter_name"]["kind"], "header")
+                self.assertLess(settings["filter_min_nm"], settings["filter_max_nm"])
+
+    def test_frames_not_written_by_the_importer_are_not_treated_as_noirlab(self):
+        header = self.header("ct09m-roi1024")
+        header.pop("NLLAYOUT")
+        _, _, instrument = settings_from_header(header)
+        self.assertNotEqual(instrument, "noirlab")

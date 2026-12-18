@@ -155,7 +155,7 @@ class ReductionRequest(BaseModel):
     lco_query: dict[str, str] | None = None
     liverpool_run: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     liverpool_query: dict[str, str] | None = None
-    archive_provider: Literal["eso"] | None = None
+    archive_provider: Literal["eso", "noirlab"] | None = None
     archive_run: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     archive_query: dict[str, str] | None = None
     selection: ReductionSelection | None = None

@@ -308,9 +308,10 @@ def omit_browser_build_intermediates(frontend):
 
 def record_shared_service_inputs(release):
     # The receiver compares each service directory before deciding to restart.
-    # Liverpool and ESO submission profiles are intentionally shared with the
-    # worker; record that dependency without duplicating the definitions.
-    paths = ['services/worker/app/liverpool_metadata.py', 'services/worker/app/eso_metadata.py']
+    # Liverpool, ESO and NOIRLab submission profiles are intentionally shared
+    # with the worker; record that dependency without duplicating the definitions.
+    paths = ['services/worker/app/liverpool_metadata.py', 'services/worker/app/eso_metadata.py',
+             'services/worker/app/noirlab_metadata.py']
     destination = release/'services/submission/shared-inputs.json'
     destination.write_text(json.dumps({path: digest(release/path) for path in paths}, sort_keys=True) + '\n')
 

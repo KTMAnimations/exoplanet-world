@@ -136,6 +136,20 @@ def settings_from_header(header):
         else:
             assign("filter_name", str(header.get("FILTER", "")), "missing", eso_metadata.FILTER_ERROR)
         return settings, sources, "eso"
+    from . import noirlab_metadata
+    if noirlab_metadata.is_noirlab(header):
+        place = noirlab_metadata.site(header)
+        for name in ("latitude", "longitude", "elevation"):
+            assign(name, place[name], "assumed", f"{place['name']} site; confirm for this dataset", place["source"])
+        profile = noirlab_metadata.filter_profile(header)
+        if profile:
+            assign("filter_name", profile["name"], "header", f"FITS filter: {profile['archive_filter']}", profile["source"])
+            sources["filter_name"]["aliases"] = profile["aliases"]
+            for name, bound in zip(("filter_min_nm", "filter_max_nm"), profile["bounds_nm"]):
+                assign(name, bound, "assumed", profile["basis"] + "; confirm for this dataset", profile["source"])
+        else:
+            assign("filter_name", noirlab_metadata.filter_label(header), "missing", noirlab_metadata.FILTER_ERROR)
+        return settings, sources, "noirlab"
     return settings, sources, "micro" if micro else "table" if luke else None
 
 

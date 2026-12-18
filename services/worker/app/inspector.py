@@ -270,6 +270,21 @@ def _number(header: fits.Header, names: tuple[str, ...]):
     return number if np.isfinite(number) and number > 0 else None
 
 
+def noirlab_note(reference, dataset: Path | None) -> str:
+    """AAVSO observing-note text for a NOIRLab import, including frames left out as damaged."""
+    from .noirlab import PROVENANCE
+    from .noirlab_metadata import acknowledgement, profile_for
+    profile = profile_for(reference)
+    proposal = str(reference.get("DTPROPID") or "").strip()
+    damaged = len(json.loads((dataset / PROVENANCE).read_text()).get("damaged", [])) if dataset else 0
+    return (f" Public NOIRLab Astro Data Archive data from the {profile['telescope']} {profile['camera']}"
+            f"{f' (proposal {proposal})' if proposal else ''}; raw frames calibrated here with the archive's bias and flat"
+            " frames; overscan removed."
+            + (f" {damaged} archived science {'frame' if damaged == 1 else 'frames'} could not be decoded from NOIRLab's copy"
+               f" and {'was' if damaged == 1 else 'were'} left out." if damaged else "")
+            + f" {acknowledgement()} Source: https://astroarchive.noirlab.edu/.")
+
+
 def prepare_observation(
     *, archive: Path, dataset: Path, output: Path, observer_code: str,
     build_initialization: bool = True, selection: ReductionSelection | None = None,
@@ -351,6 +366,9 @@ def prepare_observation(
     if eso_metadata.is_speculoos(header):
         # The archive list names the telescope the same way.
         telescope = f"SPECULOOS-South {eso_metadata.TELESCOPES[str(header['INSTRUME']).strip().upper()][1]}"
+    from . import noirlab_metadata
+    if noirlab_metadata.is_noirlab(header):
+        telescope = noirlab_metadata.profile_for(header)["telescope"]
     observatory = str(_header_value(header, ("OBSERVAT",), ""))
     latitude, longitude, elevation = (settings[name] for name in ("latitude", "longitude", "elevation"))
     filter_name = settings["filter_name"]
@@ -363,9 +381,10 @@ def prepare_observation(
     from .liverpool_metadata import metadata as liverpool_metadata
     setup.update(liverpool_metadata(header))
     setup.update(eso_metadata.metadata(header))
+    setup.update(noirlab_metadata.metadata(header))
     from .lco_equipment import equipment_readiness
     submission_setup = equipment_readiness(setup)
-    if setup.get("instrument") in {"liverpool", "eso"}:
+    if setup.get("instrument") in {"liverpool", "eso", "noirlab"}:
         from importlib import import_module
         equipment_from_metadata = import_module(f".{setup['instrument']}_metadata", __package__).equipment_from_metadata
         try:
@@ -395,11 +414,14 @@ def prepare_observation(
         reference = headers[selection.reference_frame]
         from .liverpool_metadata import is_liverpool, is_rise, validate_selection as validate_liverpool
         from .eso_metadata import is_speculoos, validate_selection as validate_eso
+        from .noirlab_metadata import is_noirlab, validate_selection as validate_noirlab
         for frame in included:
             if is_liverpool(headers[frame["path"]]):
                 validate_liverpool(headers[frame["path"]], selection)
             if is_speculoos(headers[frame["path"]]):
                 validate_eso(headers[frame["path"]], selection)
+            if is_noirlab(headers[frame["path"]]):
+                validate_noirlab(headers[frame["path"]], selection)
         from .color_camera import bayer_pattern
         patterns = {bayer_pattern(headers[frame["path"]]) for frame in included}
         if len(patterns) != 1:
@@ -548,6 +570,8 @@ def prepare_observation(
                 f" bias, dark and flat frames; overscan rows removed. {acknowledgement(reference.get('ESO OBS PROG ID'))}"
                 " Source: https://archive.eso.org/."
             )
+        if is_noirlab(reference):
+            initialization["user_info"]["Observing Notes"] += noirlab_note(reference, dataset if provider == "noirlab" else None)
         if str(reference.get("ORIGIN", "")).upper() == "LCOGT":
             initialization["user_info"]["Observing Notes"] += (
                 f" Public LCO archival data; BANZAI calibration preserved. Proposal {reference.get('PROPID', 'not recorded')};"

@@ -353,7 +353,7 @@ export const researchGuides: ResearchGuide[] = [
   {
     slug: "exoplanet-transit-data-sources",
     title: "Exoplanet Watch data checkout and other public transit data",
-    description: "Where to get telescope images of exoplanet transits: NASA Exoplanet Watch data checkout, MicroObservatory, the Liverpool Telescope, Las Cumbres Observatory and ESO's SPECULOOS-South telescopes.",
+    description: "Where to get telescope images of exoplanet transits: NASA Exoplanet Watch data checkout, MicroObservatory, the Liverpool Telescope, Las Cumbres Observatory, ESO's SPECULOOS-South telescopes and NOIRLab's Chilean telescopes.",
     published: "2026-11-26",
     updated: "2026-12-18",
     sections: [
@@ -377,6 +377,10 @@ export const researchGuides: ResearchGuide[] = [
         "SPECULOOS-South is four robotic 1-metre telescopes at ESO's Paranal Observatory in Chile. The ESO Science Archive publishes their images, including transits of known planets observed in ESO programmes.",
         "The ESO SPECULOOS tab lists public sequences of known planet hosts and TESS candidates, best predicted transit coverage first. The archive serves raw images, so each import also brings bias, dark and flat frames from the same telescope and night, applied before EXOTIC. A night without them, or taken through the I+z filter, cannot be imported yet; its row says why.",
       ] },
+      { id: "noirlab", title: "NOIRLab Astro Data Archive", paragraphs: [
+        "NSF NOIRLab's archive holds public images from the CTIO 0.9-metre and 1.0-metre telescopes at Cerro Tololo and the 4.1-metre SOAR telescope at Cerro Pachón in Chile, including many transits of southern planets.",
+        "The NOIRLab tab lists sequences of known planet hosts and TESS candidates south of +40° declination, best predicted transit coverage first. Each import brings the same night's bias and flat frames, applied before EXOTIC. A few archived files are damaged in NOIRLab's own copy; those frames are left out and listed in the observing notes, and a night with more than one in ten damaged is refused.",
+      ] },
       { id: "choose-a-night", title: "Choose a night", paragraphs: [
         "Sign in with an AAVSO account to use the archive tabs. Each row shows the frame count, the exposure time and whether the frames cover the predicted transit. Import copies the original FITS files into your workspace.",
         "The list reports timing, not weather. Frame review shows whether the sky was clear; if it was cloudy, import another night. Credit the observatory that took the images. The EXOTIC guide continues from the imported night.",
@@ -389,6 +393,7 @@ export const researchGuides: ResearchGuide[] = [
       { title: "Liverpool Telescope archive search", url: "https://telescope.ljmu.ac.uk/cgi-bin/lt_search" },
       { title: "Las Cumbres Observatory science archive", url: "https://archive.lco.global/" },
       { title: "ESO Science Archive", url: "https://archive.eso.org/" },
+      { title: "NSF NOIRLab Astro Data Archive", url: "https://astroarchive.noirlab.edu/" },
     ],
     next: "exotic-in-your-browser",
   },

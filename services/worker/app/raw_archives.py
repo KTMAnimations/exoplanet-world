@@ -8,7 +8,7 @@ keeps the background index the archive tab lists.
 from importlib import import_module
 from pathlib import Path
 
-PROVIDERS = ("eso",)
+PROVIDERS = ("eso", "noirlab")
 MANIFESTS = {provider: f"{provider}-source.json" for provider in PROVIDERS}
 
 

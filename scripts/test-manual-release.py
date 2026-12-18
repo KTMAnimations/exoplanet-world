@@ -114,7 +114,7 @@ class ManualReleaseTests(unittest.TestCase):
         source.parent.mkdir(parents=True)
         (self.root/'services/submission').mkdir(parents=True)
         source.write_text('verified original profile')
-        for name in ('eso_metadata.py',):
+        for name in ('eso_metadata.py', 'noirlab_metadata.py'):
             (source.parent/name).write_text('verified raw archive profile')
         release.record_shared_service_inputs(self.root)
         signature = release.receiver_module().service_signature
@@ -251,6 +251,7 @@ class ManualReleaseTests(unittest.TestCase):
                  'services/worker/requirements.txt':'','services/submission/requirements.txt':'',
                  'services/worker/app/liverpool_metadata.py':'verified shared profile',
                  'services/worker/app/eso_metadata.py':'verified shared profile',
+                 'services/worker/app/noirlab_metadata.py':'verified shared profile',
                  'services/browser_runner/wheels/fixture.whl':'compiled browser build input',
                  'services/browser_runner/wheels/manifest.json':'{}'}
         for name, data in files.items():

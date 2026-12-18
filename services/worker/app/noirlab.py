@@ -648,7 +648,11 @@ def transcode(data, frame_entry, *, target=None, layout=None):
             spec = LAYOUTS[key]
             pieces = []
             for index, (y0, y1, x0, x1), _, _ in spec["pieces"]:
-                pixels = hdus[index].data
+                try:
+                    pixels = hdus[index].data
+                except Exception as error:
+                    # Undecodable compressed tiles: the bytes, not the selection, are bad.
+                    raise DamagedImage("NOIRLab returned a damaged image. Retry the import.") from error
                 if pixels is None or pixels.shape != (headers[index]["NAXIS2"], headers[index]["NAXIS1"]):
                     raise ValueError(GEOMETRY_ERROR)
                 if pixels.dtype.kind not in "ui":
@@ -691,12 +695,29 @@ def stored_header(stored):
 
 # Import ----------------------------------------------------------------------
 
+# Some archived files are damaged in NOIRLab's own copy: they match the archive's
+# file size but whole rows of compressed tiles cannot be decoded (5 of 141 science
+# frames on the 0.9 m WASP-19 night of 2018-01-06). No reader can recover them.
+# A science frame is left out only when a second download returns the same bytes,
+# and the omission is recorded; damaged calibration frames still stop the import.
+DAMAGED_FRACTION = .1
+DAMAGED = "NOIRLab's copy of more than one in ten frames in this sequence is damaged. Choose another night."
+
+
+def damaged_limit(science_frames):
+    return int(science_frames * DAMAGED_FRACTION)
+
+
 def check_manifest(manifest):
-    files = manifest.get("files")
-    if not isinstance(files, list) or not files or len(files) > MAX_FRAMES:
+    files, damaged = manifest.get("files"), manifest.get("damaged", [])
+    if (not isinstance(files, list) or not files or len(files) > MAX_FRAMES or not isinstance(damaged, list)
+            or any(not isinstance(item, dict) or item.get("role") != "science"
+                   or not re.fullmatch(r"[a-f0-9]{32}", str(item.get("id"))) for item in damaged)):
         raise ValueError("The NOIRLab frame list does not match the selected sequence.")
     science = [item["id"] for item in files if item.get("role") == "science"]
-    if manifest.get("provider") != "noirlab" or run_id(science) != manifest.get("id") or len(science) < MINIMUM_FRAMES:
+    # Frames left out as damaged in the archive still belong to the selected sequence.
+    if (manifest.get("provider") != "noirlab" or run_id(science + [item["id"] for item in damaged]) != manifest.get("id")
+            or len(science) < MINIMUM_FRAMES or len(damaged) > damaged_limit(len(science) + len(damaged))):
         raise ValueError("The NOIRLab frame list does not match the selected sequence.")
     if not {"bias", "flat"} <= {item.get("role") for item in files}:
         raise ValueError(MISSING_CALIBRATION)
@@ -717,7 +738,7 @@ def import_archive(root: Path, progress, cancelled):
     while not LOCK.acquire(timeout=.25):
         check_cancelled(cancelled)
         progress(3, "Waiting for another NOIRLab import")
-    provenance, files = [], []
+    provenance, files, damaged = [], [], []
     try:
         manifest = json.loads((root / MANIFEST).read_text())
         files = check_manifest(manifest)
@@ -772,7 +793,17 @@ def import_archive(root: Path, progress, cancelled):
                     raise ValueError("Saved NOIRLab frames differ from the selected sequence. Start a new import.")
                 return stored, header, text(header["NLSRCSHA"]), digest
             data = download(item, session, stopped)
-            stored, header = transcode(data, item, target=target, layout=layout)
+            try:
+                stored, header = transcode(data, item, target=target, layout=layout)
+            except DamagedImage:
+                again = download(item, session, stopped)
+                if hashlib.sha256(again).digest() != hashlib.sha256(data).digest():
+                    # A transfer fault: the archive's copy may be intact.
+                    stored, header = transcode(again, item, target=target, layout=layout)
+                    return stored, header, header["NLSRCSHA"], None
+                if item["role"] != "science":
+                    raise ValueError("NOIRLab's copy of a calibration frame for this night is damaged. Choose another night.") from None
+                return None, None, hashlib.sha256(data).hexdigest(), None
             return stored, header, header["NLSRCSHA"], None
 
         report("Downloading")
@@ -780,6 +811,13 @@ def import_archive(root: Path, progress, cancelled):
             for index, (stored, header, source_sha, saved_digest) in enumerate(downloads):
                 check_cancelled(cancelled)
                 item = files[index]
+                if stored is None:
+                    damaged.append({**{k: v for k, v in item.items() if k != "url"}, "source_sha256": source_sha})
+                    if len(damaged) > damaged_limit(sum(entry["role"] == "science" for entry in files)):
+                        raise ValueError(DAMAGED)
+                    cache.names.discard(f"{FOLDERS[item['role']]}/{item['filename']}")
+                    report("Downloading")
+                    continue
                 current = (text(header.get("NLLAYOUT")), header.get("NAXIS1"), header.get("NAXIS2"), text(header.get("CCDSUM")))
                 if signature and current != signature:
                     raise ValueError("NOIRLab sequence mixes detector configurations. No frames were skipped.")
@@ -795,6 +833,15 @@ def import_archive(root: Path, progress, cancelled):
                                    "sha256": digest, "source_sha256": source_sha, "transform": transform_note(layout)})
                 report("Checking saved" if saved_digest else "Downloading")
         check_cancelled(cancelled)
+        if damaged:
+            # The stored sequence is what was imported: the selection keeps its
+            # identity and lists the damaged frames apart from the frames received.
+            kept = [item for item in files if item["id"] not in {entry["id"] for entry in damaged}]
+            manifest = {**manifest, "files": kept, "damaged": damaged}
+            check_manifest(manifest)
+            temporary = root / (MANIFEST + ".tmp")
+            temporary.write_text(json.dumps(manifest))
+            temporary.replace(root / MANIFEST)
         cache.publish({**{k: v for k, v in manifest.items() if k != "files"}, "files": provenance,
                        "acknowledgement": ACKNOWLEDGEMENT, "imported_at": datetime.now(timezone.utc).isoformat()})
     except ArchiveUnavailable as error:

@@ -567,6 +567,7 @@ class FakeCache:
             raise AssertionError(provider)
         self.root, self.manifest = root, manifest
         self.written, self.written_bytes, self.published = {}, 0, None
+        self.names = {f"{noirlab.FOLDERS[item['role']]}/{item['filename']}" for item in manifest["files"]}
         FakeCache.last = self
 
     def read_verified(self, frame, limit):
@@ -684,6 +685,59 @@ class ImportTests(unittest.TestCase):
         FakeSession.responses[url] = [(200, broken)]
         with self.assertRaises(noirlab.DamagedImage):
             self.run_import()
+
+    def damaged(self, url):
+        """The same bytes as the archive's file, with compressed rows that cannot be decoded."""
+        data = bytearray(self.bodies[url])
+        with fits.open(io.BytesIO(bytes(data)), disable_image_compression=True) as hdus:
+            heap = hdus[1]._data_offset + hdus[1]._theap
+        data[heap + 2000:heap + 400000] = bytes(398000)
+        # Like the archive's 2016-2023 0.9 m files, without FITS checksums to catch it.
+        for card in (b"CHECKSUM=", b"DATASUM ="):
+            while (start := data.find(card)) >= 0:
+                data[start:start + 80] = b" " * 80
+        return bytes(data)
+
+    def test_archive_damaged_science_frames_are_left_out_and_recorded(self):
+        files = self.manifest["files"]
+        url = files[5]["url"]
+        damaged = self.damaged(url)
+        self.assertEqual(len(damaged), len(self.bodies[url]))
+        with self.assertRaises(noirlab.DamagedImage):
+            noirlab.transcode(damaged, files[5])
+        FakeSession.responses[url] = [(200, damaged)]
+        cache = self.run_import()
+        # Downloaded twice: identical bytes show the damage is in the archive, not the transfer.
+        self.assertEqual(FakeSession.requested.count(url), 2)
+        self.assertNotIn(files[5]["filename"], cache.written)
+        self.assertEqual(len(cache.published["files"]), len(files) - 1)
+        self.assertEqual([entry["id"] for entry in cache.published["damaged"]], [files[5]["id"]])
+        self.assertEqual(cache.published["damaged"][0]["source_sha256"], hashlib.sha256(damaged).hexdigest())
+        stored = json.loads((self.root / noirlab.MANIFEST).read_text())
+        self.assertEqual([item["id"] for item in stored["files"]], [item["id"] for item in files if item["id"] != files[5]["id"]])
+        self.assertEqual(stored["id"], self.manifest["id"])
+        self.assertEqual(noirlab.check_manifest(stored), stored["files"])
+
+    def test_a_transfer_fault_is_not_mistaken_for_archive_damage(self):
+        url = self.manifest["files"][5]["url"]
+        FakeSession.responses[url] = [(200, self.damaged(url)), (200, self.bodies[url])]
+        cache = self.run_import()
+        self.assertEqual(len(cache.published["files"]), len(self.manifest["files"]))
+        self.assertNotIn("damaged", cache.published)
+
+    def test_damaged_calibration_or_too_many_damaged_frames_stop_the_import(self):
+        flat = next(item for item in self.manifest["files"] if item["role"] == "flat")["url"]
+        FakeSession.responses[flat] = [(200, self.damaged(flat))]
+        with self.assertRaisesRegex(ValueError, "calibration frame for this night is damaged"):
+            self.run_import()
+        self.tearDown()
+        self.setUp()
+        # Twelve science frames allow one damaged frame; a second stops the import.
+        for item in self.manifest["files"][:2]:
+            FakeSession.responses[item["url"]] = [(200, self.damaged(item["url"]))]
+        with self.assertRaisesRegex(ValueError, "more than one in ten frames"):
+            self.run_import()
+        self.assertFalse((self.root / "dataset").exists())
 
     def test_files_of_another_size_are_retried_then_refused(self):
         item = self.manifest["files"][4]

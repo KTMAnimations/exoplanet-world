@@ -11,8 +11,8 @@ import { ListingPreloadsContext } from "./listing-preloads-context";
 import { firstLcoSessions, whenIdle } from "@/lib/listing-preloads";
 
 type Provider = "microobservatory" | "lco" | "liverpool" | "eso" | "noirlab";
-// Raw-frame archives with a tab. NOIRLab joins when its importer ships.
-const RAW_TABS = ["eso"] as const;
+// Raw-frame archives, each with its own tab.
+const RAW_TABS = ["eso", "noirlab"] as const;
 
 export function PublicArchiveBrowser(props: { onImported: (job: JobRecord) => void; queueing?: boolean; picks?: AutoPicks }) {
   const [provider, setProvider] = useState<Provider>("microobservatory");
