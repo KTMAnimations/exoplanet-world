@@ -12,7 +12,7 @@ import { ArrowLeft, ArrowUpRight, Download, Flag, LoaderCircle, Search } from "l
 import { ApiResponseError, apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { compareLiverpoolRuns, liverpoolSpanMinutes } from "@/lib/liverpool";
 import type { LiverpoolQuery, LiverpoolRun, LiverpoolListing } from "@/lib/liverpool";
-import { AutoPickNote, autoPickAction, autoPickLabel } from "./auto-picks";
+import { AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
 import type { AutoPicks } from "@/lib/auto-mode";
 import type { JobRecord } from "@/lib/jobs";
 import { useArchiveTransitTiming } from "@/components/archive-transit-timing";
@@ -165,6 +165,7 @@ export function LiverpoolBrowser({ onImported, queueing = false, picks, preloads
     return mode === "manual" || ((!instrument || run.camera === instrument) && (!systems || run.host_status === systems)
       && `${run.host ?? ""} ${run.target}`.toLowerCase().includes(hostFilter));
   }).sort((a, b) => compareLiverpoolRuns(a, b, mode === "recent" ? sort : "coverage"));
+  const addable = runs.slice(0, limit).filter(run => autoPickAddable(picks, "liverpool", run, run.history, Boolean(run.submissions?.length)));
   const transitNotes = useArchiveTransitTiming(runs.slice(0, limit).filter(run => !run.timing || run.timing.label === "Transit timing unavailable"));
   return <section className="archive-browser archive-browser--liverpool" aria-label="Liverpool data browser" aria-busy={Boolean(busy)}>
     <header className="archive-browser__head">
@@ -193,7 +194,7 @@ export function LiverpoolBrowser({ onImported, queueing = false, picks, preloads
     {error && <p className="archive-browser__error" role="alert">{error}</p>}
     {confirmation && <div className="archive-browser__error" role="alert"><p>This dataset is already in your workspace. Import again?</p><button className="secondary-button" disabled={Boolean(busy)} onClick={() => setConfirmation(null)}>Cancel</button> <button className="primary-button" disabled={Boolean(busy)} onClick={() => void importRun(confirmation, true)}>Import again</button></div>}
     {mode === "recent" && !listing && !error && <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" size={16} /><p>Loading observations…</p></div>}
-    {mode === "recent" && listing && <div className="archive-browser__caption"><span role="status">{runs.length.toLocaleString()} cached {runs.length === 1 ? "observation" : "observations"}{listing.updating ? " · Updating index…" : ""}</span>{checkingSubmissions && <span role="status">Checking submissions…</span>}</div>}
+    {mode === "recent" && listing && <div className="archive-browser__caption"><span role="status">{runs.length.toLocaleString()} cached {runs.length === 1 ? "observation" : "observations"}{listing.updating ? " · Updating index…" : ""}</span>{checkingSubmissions && <span role="status">Checking submissions…</span>}<AutoPickAll count={addable.length} disabled={Boolean(busy) || checkingSubmissions} onAdd={() => addable.forEach(press)} /></div>}
     {submissionError && <p className="archive-browser__error" role="status">{submissionError}</p>}
     {listing?.unavailable_reason && <p className="archive-browser__error" role="status">{listing.unavailable_reason}</p>}
     {listing?.truncated && <p className="archive-browser__error" role="status">Too many frames to verify this night. Import is unavailable.</p>}

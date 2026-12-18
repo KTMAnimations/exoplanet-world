@@ -335,3 +335,30 @@ test("an observation this browser lost mid-open is taken back, and one on anothe
   assert.deepEqual(reconcileAuto(stopped, saved, 1, null).map(entry => [entry.id, entry.state]), [["a", "waiting"], ["b", "waiting"], ["c", "review"]]);
   assert.deepEqual(autoStep(item("a", { state: "working" }), undefined, held("there"), true, null), { kind: "open" });
 });
+
+test("add all takes only shown datasets the queue can add and the list does not call unusable", async () => {
+  const { readFileSync } = await import("node:fs");
+  const ts = (await import("typescript")).default, vm = await import("node:vm");
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/components/auto-picks.tsx", import.meta.url), "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
+    { exports, require: name => name === "react/jsx-runtime" ? { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) } : {} });
+  const waiting = new Set(["queued"]), running = new Set(["job-running"]);
+  const picks = { find: (_, id) => waiting.has(id) ? { state: "waiting" } : undefined, job: () => undefined, queued: ids => ids.some(id => running.has(id)), add() {}, remove() {} };
+  const rows = [
+    { id: "full", timing: { rank: 0 } }, { id: "partial", timing: { rank: 2 } }, { id: "unknown", timing: { rank: 3 } }, { id: "untimed" },
+    { id: "none", timing: { rank: 4 } }, { id: "short", timing: { rank: 5 } }, { id: "few", timing: { rank: 8 } },
+    { id: "flagged", badData: true }, { id: "blocked", import_error: "No public frames." }, { id: "queued" },
+    { id: "held", history: [{ id: "job-ready" }] }, { id: "running", history: [{ id: "job-running" }] }, { id: "sent", submitted: true },
+  ];
+  const taken = rows.filter(run => exports.autoPickAddable(picks, "liverpool", run, run.history, run.submitted)).map(run => run.id);
+  assert.deepEqual(taken, ["full", "partial", "unknown", "untimed"]);
+  assert.equal(rows.some(run => exports.autoPickAddable(undefined, "liverpool", run)), false, "Auto mode off: nothing to add");
+  let added = 0;
+  const button = exports.AutoPickAll({ count: 1234, onAdd: () => { added += 1; } });
+  assert.deepEqual([button.type, button.props.children.join(""), button.props.disabled], ["button", "Add 1,234 to queue", false]);
+  button.props.onClick();
+  assert.equal(added, 1);
+  assert.equal(exports.AutoPickAll({ count: 0, onAdd() {} }), null);
+  assert.equal(exports.AutoPickAll({ count: 2, disabled: true, onAdd() {} }).props.disabled, true);
+});

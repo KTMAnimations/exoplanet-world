@@ -12,10 +12,10 @@ import { ArrowRight, Download, Flag, LoaderCircle, RefreshCw } from "lucide-reac
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { ArchiveRun } from "@/lib/microobservatory";
 import type { AutoPicks } from "@/lib/auto-mode";
-import { AutoPickNote, autoPickAction, autoPickLabel } from "./auto-picks";
+import { AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
 import type { LcoQuery, LcoRecentListing } from "@/lib/lco";
 
-export function LcoRecentTargets({ query = "", controls, queueing = false, picks, imported, onChoose, onImport, onFlag, importing, importError, flagging, disabled, range, onRangeChange, preloads, active = true }: {
+export function LcoRecentTargets({ query = "", controls, queueing = false, picks, imported, onChoose, onImport, onQueue, onFlag, importing, importError, flagging, disabled, range, onRangeChange, preloads, active = true }: {
   /** The browser's one search box: what is typed there filters this index by host, night or telescope. */
   query?: string;
   /** Where this index's sort and filter controls are shown: the browser's one filter row. Left out, they are shown here. */
@@ -24,6 +24,8 @@ export function LcoRecentTargets({ query = "", controls, queueing = false, picks
   importError?: { id: string; message: string } | null;
   onChoose: (query: LcoQuery) => void;
   onImport: (run: ArchiveRun) => void;
+  /** Auto mode: puts these datasets in the queue. */
+  onQueue?: (runs: ArchiveRun[]) => void;
   queueing?: boolean;
   picks?: AutoPicks;
   /** Runs imported on this visit, by the observation each became. */
@@ -153,10 +155,12 @@ export function LcoRecentTargets({ query = "", controls, queueing = false, picks
     const known = history[run.id]?.history ?? run.history, job = imported?.[run.id];
     return job && !known?.some(item => item.id === job) ? [...(known ?? []), { id: job, submitted: false, overlap: 1, sameFrames: true }] : known;
   };
+  const addable = view === "sessions" && onQueue ? sessions.slice(0, count).flatMap(group => expanded.has(group.key) ? group.runs : [group.runs[0]])
+    .filter(run => autoPickAddable(picks, "lco", run, past(run), Boolean(history[run.id]?.submissions?.length))) : [];
   const shown = (row: ReactNode) => controls ? createPortal(row, controls) : <div className="lco-host-controls">{row}</div>;
   const reload = () => { generation.current += 1; checking.current.clear(); setHistory({}); setHistoryFailure(null); setSubmissionError(""); setLoading(true); setError(""); setAttempt(value => value + 1); };
   return <div aria-label="LCO exoplanet hosts" aria-busy={loading}>
-    <div className="archive-browser__caption"><span>Importable LCO observations</span><button type="button" className="archive-refresh" aria-label="Refresh LCO host index" disabled={loading || disabled} onClick={reload}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button></div>
+    <div className="archive-browser__caption"><span>Importable LCO observations</span><AutoPickAll count={addable.length} disabled={disabled || checkingHistory} onAdd={() => onQueue?.(addable)} /><button type="button" className="archive-refresh" aria-label="Refresh LCO host index" disabled={loading || disabled} onClick={reload}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button></div>
     {loading && !listing && <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading the LCO host index…</p></div>}
     {error && <p className="archive-browser__error" role="alert">{error} Search is still available above.</p>}
     {view === "sessions" && checkingHistory && <p className="lco-host-index-status" role="status">Checking your previous observations…</p>}

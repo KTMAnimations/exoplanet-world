@@ -14,7 +14,7 @@ import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { archivePriority, type ArchiveListing, type ArchiveRun } from "@/lib/microobservatory";
 import type { JobRecord } from "@/lib/jobs";
 import type { AutoPicks } from "@/lib/auto-mode";
-import { AutoPickNote, autoPickAction, autoPickLabel } from "./auto-picks";
+import { AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
 import Link from "next/link";
 import { ArchiveImportConfirmation } from "@/components/archive-import-confirmation";
 import type { AavsoObservation } from "@/lib/aavso-observations";
@@ -211,10 +211,13 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
   const press = (run: ArchiveRun) => {
     const action = autoPickAction(picks, provider, run.id, run.history, Boolean(run.submissions?.length));
     if (action === "queued") return;
-    if (action === "add") picks!.add(provider, { runId: run.id, name: run.target, night: run.night, frames: run.frames, ...(isLco ? { query: run.query ?? listing?.query } : {}) });
+    if (action === "add") queue(run);
     else if (action === "remove") picks!.remove(provider, run.id);
     else void importRun(run);
   };
+  const queue = (run: ArchiveRun) => picks?.add(provider, { runId: run.id, name: run.target, night: run.night, frames: run.frames, ...(isLco ? { query: run.query ?? listing?.query } : {}) });
+  const addable = visibleRuns.filter(run => !(isLco && run.refine_query) && (isLco || run.frames + run.darks <= 599)
+    && autoPickAddable(picks, provider, run, run.history, Boolean(run.submissions?.length)));
   const renderRun = (run: ArchiveRun, grouped: boolean) => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>
         <div className="archive-run__identity"><strong>{grouped ? lcoBandLabel(run.filter) : run.target}{isLco && run.status === "candidate" && <span className="lco-host-badge lco-host-badge--candidate">TESS candidate</span>}</strong><span>{run.night} <span aria-hidden="true">·</span> {run.telescope}</span><small>{timeRange(run)}</small>{run.timing && !transitNotes[run.id]?.length && <small>{run.timing.label}</small>}{transitNotes[run.id]?.map(note => <small key={note.text} className={`archive-run__timing${note.level === "warning" ? " archive-run__timing--warning" : ""}`}>{note.text}</small>)}{run.submissions?.map(item=><a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!run.submissions?.length && run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>{item.submitted ? "Submission receipt in your workspace" : "In your workspace"}</Link>)}</div>
         <div className="archive-run__frames"><strong>{run.frames} frames{isLco && run.incomplete ? " found" : ""}</strong><span className={!run.calibrated && !run.darks ? "archive-no-darks" : undefined}>{run.calibrated ? "LCO calibrated" : run.darks ? `${run.darks} matching darks` : "No matching darks"}</span><small>{run.exposure}s · {run.filter} · {run.camera}</small>{rowError?.id === run.id && <small className="archive-no-darks" role="alert">{rowError.message}</small>}<AutoPickNote picks={picks} provider={provider} runId={run.id} known={run.history} />{run.import_error && <small className="archive-no-darks">{isLco && run.refine_query ? "Partial sequence" : run.import_error}</small>}</div>
@@ -256,7 +259,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
     {listing?.submissionCheckError && <p className="archive-browser__error" role="status">{listing.submissionCheckError}</p>}
     {listing?.truncated && <p className="archive-browser__error" role="status">More observations match this search.</p>}
     {loading && !listing ? <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading recent observations…</p></div> : listing && <>
-      <div className="archive-browser__caption"><span>{matches.length} observation{matches.length === 1 ? "" : "s"}{listing.query ? ` · ${listing.query.target}` : ""}</span>{listing.historyPending && <span role="status">Checking your previous observations…</span>}</div>
+      <div className="archive-browser__caption"><span>{matches.length} observation{matches.length === 1 ? "" : "s"}{listing.query ? ` · ${listing.query.target}` : ""}</span>{listing.historyPending && <span role="status">Checking your previous observations…</span>}<AutoPickAll count={addable.length} disabled={loading || importing !== null || flagging !== null || Boolean(listing.historyPending)} onAdd={() => addable.forEach(queue)} /></div>
       {isLco ? <LcoSessionList sessions={sessions.slice(0, count)} expanded={expanded} setExpanded={setExpanded} renderRun={renderRun} />
         : <ul className="archive-runs" aria-label="Available observations">{visibleRuns.map(run => renderRun(run, false))}</ul>}
       {!matches.length && <p className="archive-browser__empty">{listing.runs.length ? isLco && (listing.next_query || listing.previous_query) ? "No observations on this page match these filters." : "No observations match these filters." : isLco ? listing.cached ? "No cached observations match. Search the LCO archive for more data." : "No public sequences found. Try another planet name or date range." : "No recent observations are available. Try again later or request data from NASA."}</p>}
@@ -264,7 +267,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
       {listing.previous_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.previous_query!, listing.cached === false)}>Newer observations</button>}
       {listing.next_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.next_query!, listing.cached === false)}>{loading ? "Loading…" : "Older observations"}</button>}
     </>}
-    {isLco && !listing && <LcoRecentTargets query={search} controls={indexControls} queueing={queueing} picks={picks} imported={imported} range={range} onRangeChange={setRange} preloads={preloads} active={active} onChoose={chooseRecentTarget} onImport={press} importError={rowError}
+    {isLco && !listing && <LcoRecentTargets query={search} controls={indexControls} queueing={queueing} picks={picks} imported={imported} range={range} onRangeChange={setRange} preloads={preloads} active={active} onChoose={chooseRecentTarget} onImport={press} onQueue={runs => runs.forEach(queue)} importError={rowError}
       onFlag={flagRun} importing={importing} flagging={flagging}
       disabled={loading || importing !== null || flagging !== null} />}
     <footer className="archive-browser__foot"><a href={isLco ? "https://archive.lco.global/" : "https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php?SortBy=Date&SortPos=DESC&SearchFor=ExoPlanets&Type=Object&SortRange=30"} target="_blank" rel="noreferrer">Open source directory <ArrowUpRight size={12} /></a>{listing?.fetched_at && <small>Listing checked {new Date(listing.fetched_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>}</footer>

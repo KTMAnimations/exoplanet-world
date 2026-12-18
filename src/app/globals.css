@@ -166,6 +166,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .archive-search, .archive-browser__filters > label:not(.archive-search) { display: flex; align-items: center; gap: 9px; border: 1px solid var(--line); border-radius: 7px; padding: 0 12px; }
 .archive-search { flex: 1; min-width: 0; color: var(--muted); }
 .archive-browser__filters select { min-height: 40px; max-width: 170px; }
+.archive-browser__caption .archive-add-all { margin-left: auto; padding: 0; white-space: nowrap; }
+.archive-browser__caption .archive-add-all:disabled { opacity: .5; cursor: default; }
 .archive-refresh { width: 40px; flex-shrink: 0; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 7px; background: white; color: var(--muted); cursor: pointer; }
 .archive-browser__caption { display: flex; justify-content: space-between; gap: 12px; padding: 12px 32px; border-block: 1px solid var(--line); background: #f8faf9; color: var(--muted); font-size: 10px; }
 /* Public host index controls and coverage. */

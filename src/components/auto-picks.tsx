@@ -25,6 +25,16 @@ export function autoPickAction(picks: AutoPicks | undefined, provider: AutoImpor
   if (picks.queued(ids)) return "queued";
   return ids.length || submitted ? "import" : "add";
 }
+/** Whether "add all" takes this row: the queue can add it, it can be imported, and the list does not already
+ *  say its frames hold no usable transit (rank 4 and up: none predicted, too short, a stellar eclipse, too few frames). */
+export function autoPickAddable(picks: AutoPicks | undefined, provider: AutoImportProvider,
+  run: { id: string; badData?: boolean; import_error?: string | null; timing?: { rank: number } }, known?: { id: string }[], submitted = false) {
+  return !run.badData && !run.import_error && (run.timing?.rank ?? 0) < 4 && autoPickAction(picks, provider, run.id, known, submitted) === "add";
+}
+/** In auto mode, above a list: queues every dataset shown that `autoPickAddable` takes, in the order shown. */
+export function AutoPickAll({ count, disabled = false, onAdd }: { count: number; disabled?: boolean; onAdd: () => void }) {
+  return count ? <button type="button" className="text-button archive-add-all" disabled={disabled} onClick={onAdd}>Add {count.toLocaleString()} to queue</button> : null;
+}
 /** `again`: the workspace or AAVSO already has this dataset. `queueing`: auto mode is on. */
 export function autoPickLabel(action: AutoPickAction, picking: boolean, again: boolean, queueing: boolean) {
   if (action === "remove") return "Remove from queue";
