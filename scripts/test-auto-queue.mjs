@@ -433,6 +433,24 @@ test("a review that stops ends as bad data or as a failure, and waits for a pers
   assert.equal(autoStopPaused(first, 1_061_000), false);
   assert.equal(autoStopPaused({}, 1_000_000), false);
   assert.deepEqual(autoReviewStop({ message }, first, 1_100_000), { state: "failed", note: message });
+  // A restarting or busy site passes, so those stops run four more times with longer pauses before failing.
+  const busy = "Could not download this original frame. Service unavailable. Try again shortly.";
+  let entry1 = {}, at = 1_000_000;
+  for (const [stops, pause] of [[1, 60_000], [2, 180_000], [3, 600_000], [4, 1_800_000]]) {
+    entry1 = { ...entry1, ...autoReviewStop({ message: busy }, entry1, at) };
+    assert.deepEqual(entry1, { state: "waiting", note: busy, stops, retriedAt: at });
+    assert.equal(autoStopPaused(entry1, at + pause - 1), true);
+    assert.equal(autoStopPaused(entry1, at + pause), false);
+    at += pause;
+  }
+  assert.deepEqual(autoReviewStop({ message: busy }, entry1, at), { state: "failed", note: busy });
+  // A row that failed after its one further run under the older rule resumes; bad data and spent rows stay put.
+  const older = [{ ...item("restart"), state: "failed", note: busy, stops: 1, retriedAt: 5 },
+    { ...item("spent"), state: "failed", note: busy, stops: 4, retriedAt: 5 },
+    { ...item("bad"), state: "failed", note: busy, bad: "Star field not recognised" },
+    { ...item("other"), state: "failed", note: "Plate solving failed. Local observation not found.", stops: 1, retriedAt: 5 }];
+  assert.deepEqual(parseAutoQueue(JSON.stringify(older)).map(entry => [entry.id, entry.state, entry.stops]),
+    [["restart", "waiting", 1], ["spent", "failed", 4], ["bad", "failed", undefined], ["other", "failed", 1]]);
   // A paused entry is not picked up, whatever copies of it exist; afterwards it is.
   const entry = { ...item("night"), ...first }, facts = { stored: true, account: { state: "ready" } };
   assert.equal(autoReady(entry, facts, null, 1_030_000), false);

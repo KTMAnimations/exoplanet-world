@@ -145,17 +145,24 @@ const DATA_STOPS: [RegExp, string][] = [
   [/^No frame can serve as the reference image\./, "No usable reference frame"],
 ];
 const dataStop = (message: string) => DATA_STOPS.find(([pattern]) => pattern.test(message))?.[1];
-/** True while an entry that stopped for a reason other than its data waits out the pause before its one further run. */
-export const autoStopPaused = (item: Pick<AutoQueueItem, "stops" | "retriedAt">, now = Date.now()) => Boolean(item.stops && item.retriedAt && now - item.retriedAt < RETRY_PAUSE);
+// What the site says while it restarts or is busy. That passes within minutes, so these runs keep trying for longer.
+const PASSING_STOP = /Service unavailable|Request timed out|Too many requests|Try again shortly|The site is updating|Failed to fetch|NetworkError|Load failed|network error/i;
+/** The pause before each further run of an entry that stopped for a passing reason: about 45 minutes in all. */
+const PASSING_PAUSES = [60_000, 180_000, 600_000, 1_800_000];
+const stopPause = (stops: number) => PASSING_PAUSES[Math.min(stops, PASSING_PAUSES.length) - 1];
+/** True while an entry that stopped for a reason other than its data waits out the pause before its next run. */
+export const autoStopPaused = (item: Pick<AutoQueueItem, "stops" | "retriedAt">, now = Date.now()) => Boolean(item.stops && item.retriedAt && now - item.retriedAt < stopPause(item.stops));
 /** Where a review that stopped leaves its queue entry. Auto mode ends an observation as done or as bad data.
  *  Unusable data ends it as bad data. A stop only a person can clear waits for them. Anything else is the site's
- *  failure: it runs once more after a pause, then shows as failed, where "Try failed again" runs it again. */
+ *  failure: it runs again after a pause, once, or up to four times over about 45 minutes when the site was
+ *  restarting or busy. Then it shows as failed, where "Try failed again" runs it again. */
 export function autoReviewStop(status: { message: string; bad?: string }, item?: Pick<AutoQueueItem, "stops">, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "bad" | "rechecked" | "stops" | "retriedAt"> {
   if (status.bad) return { state: "failed", bad: status.bad, ...(status.message ? { note: status.message } : {}) };
   const bad = dataStop(status.message);
   if (bad) return { state: "failed", bad, note: status.message };
   if (PERSON_STOPS.test(status.message)) return { state: "review", note: status.message, rechecked: true };
-  return item?.stops ? { state: "failed", note: status.message } : { state: "waiting", note: status.message, stops: 1, retriedAt: now };
+  const stops = item?.stops ?? 0, runs = PASSING_STOP.test(status.message) ? PASSING_PAUSES.length : 1;
+  return stops >= runs ? { state: "failed", note: status.message } : { state: "waiting", note: status.message, stops: stops + 1, retriedAt: now };
 }
 
 export function autoQueueCounts(items: AutoQueueItem[]) {
@@ -227,7 +234,10 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
           ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: item.rechecked, resynced: item.resynced, presolved: true }
         // Nothing else waits for a person unless only a person can clear it: the rest is bad data or a failure.
         : item.state === "review" && !PERSON_STOPS.test(item.note ?? "")
-          ? { ...item, state: "failed" as const, ...(dataStop(item.note ?? "") ? { bad: dataStop(item.note ?? "") } : {}) } : item);
+          ? { ...item, state: "failed" as const, ...(dataStop(item.note ?? "") ? { bad: dataStop(item.note ?? "") } : {}) }
+        // Failed after one further run while the site restarted or was busy. These now keep trying, so each resumes.
+        : item.state === "failed" && !item.bad && PASSING_STOP.test(item.note ?? "") && (item.stops ?? 1) < PASSING_PAUSES.length
+          ? { ...item, state: "waiting" as const, stops: item.stops ?? 1, retriedAt: item.retriedAt ?? 0 } : item);
   } catch { return []; }
 }
 

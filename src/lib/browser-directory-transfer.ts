@@ -3,6 +3,23 @@ import type { LocalDirectoryDescriptor, LocalSource } from "./browser-disk-stora
 // Each request streams directly to disk. Keep both connections and hashers bounded.
 export const ORIGINAL_DOWNLOAD_CONCURRENCY = 4;
 type Frame = LocalDirectoryDescriptor["files"][number];
+/** Pauses before each further try of a frame whose download failed for a passing reason. Together about
+ *  three minutes: longer than the site takes to restart during a release. */
+export const FRAME_RETRY_DELAYS = [2_000, 5_000, 10_000, 20_000, 40_000, 60_000, 60_000];
+/** A failure that passes on its own: the server restarting or busy, or a connection cut mid-transfer. A refusal,
+ *  a frame that fails its integrity check, or a full disk does not. */
+export function passingTransferFailure(error: unknown) {
+  if (!(error instanceof Error) || error.name === "AbortError") return false;
+  const status = (error as { status?: unknown }).status;
+  if (typeof status === "number") return status >= 500 || status === 408 || status === 429;
+  return error instanceof TypeError;
+}
+const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
+  if (signal.aborted) { reject(signal.reason); return; }
+  const stop = () => { clearTimeout(timer); reject(signal.reason); };
+  const timer = setTimeout(() => { signal.removeEventListener("abort", stop); resolve(); }, ms);
+  signal.addEventListener("abort", stop, { once: true });
+});
 export async function downloadDirectoryFrames(options: {
   descriptor: LocalDirectoryDescriptor; key: string; files: (LocalSource | null)[]; signal: AbortSignal;
   readCached: (file: LocalSource) => Promise<unknown>;
@@ -11,6 +28,7 @@ export async function downloadDirectoryFrames(options: {
   checkpoint: () => Promise<unknown>;
   frameReady?: (path: string, source: LocalSource) => void;
   onProgress: (completed: number, total: number) => void;
+  retryDelays?: number[];
 }) {
   const { descriptor, key, files } = options;
   // Match the native archive descriptor; Liverpool originals use a different
@@ -32,6 +50,19 @@ export async function downloadDirectoryFrames(options: {
   const signal = AbortSignal.any([options.signal, controller.signal]);
   let next = 0, completed = 0, failed = false, failure: unknown;
   let saving = Promise.resolve();
+  const delays = options.retryDelays ?? FRAME_RETRY_DELAYS;
+  // One frame failing for a passing reason waits and tries again instead of ending the whole transfer.
+  // Each try writes a new file, and a failed one removes its own partial file.
+  const download = async (frame: Frame) => {
+    for (let attempt = 0; ; attempt++) {
+      try { return await options.download(frame, signal); }
+      catch (error) {
+        const delay = delays[attempt];
+        if (signal.aborted || delay === undefined || !passingTransferFailure(error)) throw error;
+        await pause(delay, signal);
+      }
+    }
+  };
   options.onProgress(0, descriptor.files.length);
   const worker = async () => {
     try {
@@ -45,7 +76,7 @@ export async function downloadDirectoryFrames(options: {
         }
         signal.throwIfAborted();
         if (!valid) {
-          const file = await options.download(frame, signal);
+          const file = await download(frame);
           // Only one checkpoint mutates the saved manifest at a time. A failed
           // write cannot leak a removed file into another worker's checkpoint.
           const commit = saving.then(async () => {

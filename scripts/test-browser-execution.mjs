@@ -1,4 +1,4 @@
-import { downloadDirectoryFrames, ORIGINAL_DOWNLOAD_CONCURRENCY } from "../src/lib/browser-directory-transfer.ts";
+import { downloadDirectoryFrames, ORIGINAL_DOWNLOAD_CONCURRENCY, passingTransferFailure } from "../src/lib/browser-directory-transfer.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { allowedBrowserCatalog, browserCatalogCacheControl, validBrowserCatalogQuery } from "../src/lib/browser-catalog.ts";
@@ -2700,6 +2700,43 @@ test('cancelling aborts every stream and waits for cleanup before returning', as
   assert.equal((await result).name, 'AbortError');
   assert.equal(stopped.length, ORIGINAL_DOWNLOAD_CONCURRENCY);
   assert.equal(h.saved.length, 0);
+});
+
+test('a frame that fails while the site restarts is tried again instead of ending the transfer', async () => {
+  const h = directoryTransferFixture(4); h.options.retryDelays = [0, 0, 0];
+  const restart = Object.assign(Error('Could not download this original frame. Service unavailable. Try again shortly.'), { status: 502 });
+  const tries = new Map();
+  h.options.download = async frame => {
+    const n = (tries.get(frame.index) ?? 0) + 1; tries.set(frame.index, n);
+    // Frame 1 meets the restart, then a connection cut mid-stream, then arrives.
+    if (frame.index === 1 && n === 1) throw restart;
+    if (frame.index === 1 && n === 2) throw new TypeError('network error');
+    return h.source(frame);
+  };
+  await downloadDirectoryFrames(h.options);
+  assert.ok(h.files.every(Boolean));
+  assert.equal(tries.get(1), 3);
+  assert.equal(passingTransferFailure(Object.assign(Error('busy'), { status: 503 })), true);
+  assert.equal(passingTransferFailure(Object.assign(Error('timed out'), { status: 504 })), true);
+  // A refusal, a failed integrity check or a cancelled transfer is not a passing failure.
+  assert.equal(passingTransferFailure(Object.assign(Error('Only an observation waiting for review can move to this browser.'), { status: 409 })), false);
+  assert.equal(passingTransferFailure(Error('An original frame failed its integrity check.')), false);
+  assert.equal(passingTransferFailure(new DOMException('stopped', 'AbortError')), false);
+});
+
+test('a frame refused, or still failing after every pause, ends the transfer', async () => {
+  const refused = directoryTransferFixture(2); refused.options.retryDelays = [0, 0];
+  const refusal = Object.assign(Error('Only an observation waiting for review can move to this browser.'), { status: 409 });
+  let calls = 0;
+  refused.options.download = async frame => { calls++; if (frame.index === 0) throw refusal; return refused.source(frame); };
+  await assert.rejects(downloadDirectoryFrames(refused.options), error => error === refusal);
+  assert.equal(calls <= 2, true);
+  const down = directoryTransferFixture(1); down.options.retryDelays = [0, 0];
+  const outage = Object.assign(Error('Service unavailable'), { status: 502 });
+  let attempts = 0;
+  down.options.download = async () => { attempts++; throw outage; };
+  await assert.rejects(downloadDirectoryFrames(down.options), error => error === outage);
+  assert.equal(attempts, 3);
 });
 
 test('checkpoint failures roll back and remove the unsaved file without poisoning sibling checkpoints', async () => {
