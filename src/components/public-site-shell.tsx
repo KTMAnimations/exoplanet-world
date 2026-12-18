@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { NavigationProgress } from "@/components/navigation-progress";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
 import { PublicSiteNavigation } from "@/components/public-site-navigation";
 import { HCB_DONATION_URL } from "@/lib/nonprofit";
@@ -17,7 +17,7 @@ export function PublicSiteShell({ children, home = false, activePage }: { childr
         <Link href="/contact" aria-current={activePage === "contact" ? "page" : undefined}>Contact<NavigationProgress /></Link>
         <a className={styles.donateLink} href={HCB_DONATION_URL}>Donate <ArrowUpRight size={14} aria-hidden="true" /></a>
       </PublicSiteNavigation>
-      <Link className={styles.workspaceLink} href="/gallery">Workspace <ArrowUpRight size={16} aria-hidden="true" /><NavigationProgress /></Link>
+      <Link className={styles.workspaceLink} href="/gallery">Workspace <ArrowRight size={16} aria-hidden="true" /><NavigationProgress /></Link>
     </header>
     {children}
     <footer className={styles.footer}>

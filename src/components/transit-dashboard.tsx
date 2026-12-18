@@ -116,6 +116,22 @@ type User = {
 };
 
 const NASA_CHECKOUT_URL = "https://epw.ipac.caltech.edu/checkout/";
+
+// NASA checkout opens in a small window beside the workspace. A modified click, or a browser that blocks
+// the window, follows the link itself and opens a tab.
+function openNasaCheckout(event: React.MouseEvent<HTMLAnchorElement>) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const width = Math.min(560, window.screen.availWidth);
+  const height = Math.min(780, window.screen.availHeight);
+  const left = Math.max(0, window.screenX + (window.outerWidth - width) / 2);
+  const top = Math.max(0, window.screenY + (window.outerHeight - height) / 2);
+  const checkout = window.open(NASA_CHECKOUT_URL, "exoplanet-world-nasa-checkout",
+    `popup=yes,width=${Math.round(width)},height=${Math.round(height)},left=${Math.round(left)},top=${Math.round(top)},resizable=yes,scrollbars=yes`);
+  if (!checkout) return;
+  event.preventDefault();
+  checkout.opener = null;
+  checkout.focus();
+}
 const PUBLIC_ARCHIVE_PATH = "/observations/new/archive";
 const isNewObservationPath = (path: string) => path === "/observations/new" || path === PUBLIC_ARCHIVE_PATH;
 
@@ -1245,13 +1261,13 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         <div className="workspace-brand">
           <Link className="brand-button" href="/" aria-label="Exoplanet World home"><Wordmark /><NavigationProgress /></Link>
         </div>
-        <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
         <nav className="site-nav" aria-label="Main navigation">
-          <NavItem active={view === "observations"} href="/observations">Observations</NavItem>
+          <NavItem pinned active={view === "observations"} href="/observations">Observations</NavItem>
           <NavItem active={view === "workbench"} href="/observations/new" onIntent={prepareArchive} onNavigate={prepareNew}>New reductions</NavItem>
           <NavItem active={view === "gallery"} href="/gallery">Gallery</NavItem>
           <NavItem active={view === "settings"} href="/settings">Settings</NavItem>
         </nav>
+        <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
         <div className="header-actions">
           <a className="icon-button" href="https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/" target="_blank" rel="noreferrer" aria-label="NASA Exoplanet Watch help"><CircleHelp /></a>
           {user ? <Link className="account-button account-button--active" href="/settings">{user.observerCode ?? "Account"}<NavigationProgress /></Link>
@@ -1264,8 +1280,6 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         <div className="mobile-drawer">
           <div className="mobile-drawer__head"><Wordmark /><button onClick={() => setMobileNav(false)} aria-label="Close navigation"><X /></button></div>
           <nav aria-label="Mobile navigation">
-            <Link href="/observations" onNavigate={() => setMobileNav(false)}>Observations<NavigationProgress /></Link>
-            <Link href="/observations/new" onFocus={prepareArchive} onPointerEnter={prepareArchive} onNavigate={prepareNew}>New reductions<NavigationProgress /></Link>
             <Link href="/gallery" onNavigate={() => setMobileNav(false)}>Gallery<NavigationProgress /></Link>
             <Link href="/settings" onNavigate={() => setMobileNav(false)}>Settings<NavigationProgress /></Link>
           </nav>
@@ -1329,8 +1343,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   );
 }
 
-function NavItem({ children, active, href, onNavigate, onIntent }: { children: React.ReactNode; active: boolean; href: string; onNavigate?: () => void; onIntent?: () => void }) {
-  return <Link className={active ? "nav-item nav-item--active" : "nav-item"} href={href} onFocus={onIntent} onPointerEnter={onIntent} aria-current={active ? "page" : undefined} onNavigate={onNavigate}>{children}<NavigationProgress /></Link>;
+// A pinned item stays in the header when the rest of the navigation folds into the menu.
+function NavItem({ children, active, href, pinned = false, onNavigate, onIntent }: { children: React.ReactNode; active: boolean; href: string; pinned?: boolean; onNavigate?: () => void; onIntent?: () => void }) {
+  return <Link className={`nav-item${active ? " nav-item--active" : ""}${pinned ? " nav-item--pinned" : ""}`} href={href} onFocus={onIntent} onPointerEnter={onIntent} aria-current={active ? "page" : undefined} onNavigate={onNavigate}>{children}<NavigationProgress /></Link>;
 }
 
 function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds = [], onNew, onSignIn, onJobUpdated, submission = { submit: async () => {}, busy: false, progress: null, error: "", connectOpen: false } }: { submission?: SubmissionPipeline; loading: boolean; user: User | null; jobs: JobRecord[]; accountJobIds?: string[]; browserJobIds?: string[]; onNew: () => void; onSignIn: () => void;
@@ -1406,7 +1421,7 @@ function RequestStep({ onCheckout, onHaveData, onBrowse }: { onCheckout: () => v
     <span className="single-task__icon"><Telescope /></span>
     <h2>Request a dataset</h2>
     <Link className="primary-button single-task__action dataset-source" href={PUBLIC_ARCHIVE_PATH} onTouchStart={warm} onPointerEnter={warm} onFocus={warm} onClick={onBrowse}><FileArchive /> Browse public archive <ArrowRight /><NavigationProgress /></Link>
-    <a className="secondary-button single-task__action dataset-source" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></a>
+    <a className="secondary-button single-task__action dataset-source" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={event => { openNasaCheckout(event); onCheckout(); }}><Telescope /> Request from NASA <ArrowUpRight /></a>
     <button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button>
     <SubmittedObservationHistory />
   </section>;
@@ -1439,7 +1454,7 @@ function UploadStep({ execution, progress, queueing = false, onUpload, onCheckou
     setDragging(false);
     take(event.dataTransfer.files);
   };
-  return <section className="single-task single-task--upload"><h2>{progress === null ? "Open a ZIP or refit a report" : execution === "browser" ? "Saving observation" : "Uploading observation"}</h2>{progress === null ? <>{execution === "server" && <p>Server files expire after 24 hours of inactivity. Keep your original.</p>}<label className={dragging ? "task-drop task-drop--active" : "task-drop"} onDragEnter={holdDrop} onDragOver={holdDrop} onDragLeave={leaveDrop} onDrop={drop}><input type="file" accept=".zip,.txt,application/zip,text/plain" multiple={queueing} onChange={handle} /><span><CloudUpload /></span><strong>{dragging ? "Release to upload" : queueing ? "Drop ZIPs here to queue them" : "Drop ZIP or report here"}</strong><small>{queueing ? "or click to choose them" : "or click to choose it"}</small></label><button className="text-button task-skip" onClick={onBrowse}>Back to request data</button><a className="text-button" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}>Reopen NASA checkout <ArrowUpRight /></a></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open.</small>{execution === "browser" && <KeepRunningNote activity={{ title: "Saving observation", message: "Reading file", percent: progress }} />}</div>}</section>;
+  return <section className="single-task single-task--upload"><h2>{progress === null ? "Open a ZIP or refit a report" : execution === "browser" ? "Saving observation" : "Uploading observation"}</h2>{progress === null ? <>{execution === "server" && <p>Server files expire after 24 hours of inactivity. Keep your original.</p>}<label className={dragging ? "task-drop task-drop--active" : "task-drop"} onDragEnter={holdDrop} onDragOver={holdDrop} onDragLeave={leaveDrop} onDrop={drop}><input type="file" accept=".zip,.txt,application/zip,text/plain" multiple={queueing} onChange={handle} /><span><CloudUpload /></span><strong>{dragging ? "Release to upload" : queueing ? "Drop ZIPs here to queue them" : "Drop ZIP or report here"}</strong><small>{queueing ? "or click to choose them" : "or click to choose it"}</small></label><button className="text-button task-skip" onClick={onBrowse}>Back to request data</button><a className="text-button" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={event => { openNasaCheckout(event); onCheckout(); }}>Reopen NASA checkout <ArrowUpRight /></a></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open.</small>{execution === "browser" && <KeepRunningNote activity={{ title: "Saving observation", message: "Reading file", percent: progress }} />}</div>}</section>;
 }
 
 function ObservationStage({ local, job, observerCode, disabled, onConnect, onStart, onRetry, onEdit, onReset, onSubmit, onRetrySubmission, onCheckSubmission, checkingSubmission, submissionJobId }: {
