@@ -11,7 +11,7 @@ import { downloadDirectoryFrames } from "@/lib/browser-directory-transfer";
 import { prefetchArchive, type ArchivePrefetch, type ArchivePrefetchStatus } from "@/lib/browser-import-prefetch";
 import { backgroundTimeout } from "@/lib/background-timer";
 import type { ObservationResponse } from "@/lib/execution-context";
-import { claimBackgroundComputation, watchForegroundComputation } from "@/lib/local-compute-budget";
+import { claimBackgroundComputation, coresPerObservation, watchForegroundComputation } from "@/lib/local-compute-budget";
 import type { FramePreparation, ObservationReview } from "@/lib/reduction-selection";
 import { BrowserFramePreparation } from "./frame-preparation";
 
@@ -2125,7 +2125,7 @@ export class BrowserWorkspace {
           const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
           if (this.active || this.mounting || job.state !== "ready" || this.mounted !== job.id) return idle;
           const generation = this.operation;
-          if (navigator.hardwareConcurrency >= 2 && (memory === undefined || memory >= 4) && cached?.exhausted_match_scale !== matchScale) {
+          if (coresPerObservation() >= 2 && (memory === undefined || memory >= 4) && cached?.exhausted_match_scale !== matchScale) {
             this.plateProgress(plate!, "Matching reference stars on this device…");
             const input = await this.rpc<{ image: Uint8Array<ArrayBuffer>; header: string }>("solve-copy", job, context);
             signal.throwIfAborted();
@@ -2357,6 +2357,7 @@ export class BrowserWorkspace {
             rpc: (command, body, transfer) => this.rpc(command, job, body, transfer),
             current: () => this.preparation?.runner === runner && !this.disposed && !this.active && !this.mounting,
             progress: status => { this.cache.set(key, status); },
+            cores: coresPerObservation,
           });
           const preparation = this.preparation = {jobId:id, revision, runner, done: Promise.resolve()};
           const unwatch = job.preparedOnly ? watchForegroundComputation(busy => { if (busy && job.preparedOnly) runner.cancel(); }) : () => {};

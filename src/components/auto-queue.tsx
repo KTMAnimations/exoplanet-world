@@ -12,10 +12,11 @@ import type { JobRecord } from "@/lib/jobs";
 import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
-import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoCandidate, autoImportOutcome, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
+import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoCandidate, autoImportOutcome, autoQueueCounts, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
   settleAutoImport, updateAutoItem, type AutoFacts, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
-import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoStage, useAutoHost, useAutoImports, useAutoMode, useAutoQueue, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
+import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
+import { setConcurrentObservations } from "@/lib/local-compute-budget";
 import { ProgressWindowButton, useKeepRunningTasks } from "./keep-running";
 import { NavigationProgress } from "@/components/navigation-progress";
 import type { AutoReviewStatus } from "./auto-review";
@@ -24,8 +25,11 @@ const ObservationSelection = dynamic(() => import("./observation-selection").the
 
 const nothing = () => {};
 
-/** Runs the auto queue: one observation at a time, through the same opening, review and EXOTIC run a person
- *  would take. It lives in the dashboard layout so the queue keeps going on any page. Shows nothing. */
+type Change = (update: (items: AutoQueueItem[]) => AutoQueueItem[]) => void;
+
+/** Runs the auto queue: several observations at a time, each through the same opening, review and EXOTIC run a
+ *  person would take, in its own worker. It lives in the dashboard layout so the queue keeps going on any page.
+ *  Shows nothing. */
 export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, executionFor, onImported, onChanged, acquire, release, startServer }: {
   user: { id: string; observerCode: string | null } | null;
   /** The account's records. */
@@ -88,7 +92,15 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     && (stored.has(job.id) || jobs.some(account => account.id === job.id)) && autoCandidate(job, stored.has(job.id), device))
     .sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.id.localeCompare(right.id)) : [];
   const candidateKey = candidates.map(job => job.id).join();
-  const now = Date.now();
+  // The pauses before a retry are measured against this clock, which ticks while the queue has work.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!pending) return;
+    let cancel = () => {};
+    const tick = () => { setNow(Date.now()); cancel = backgroundTimeout(tick, 5000); };
+    cancel = backgroundTimeout(tick, 0);
+    return () => cancel();
+  }, [pending]);
   const settled = loaded ? reconcileAuto(items, facts, now, device) : items;
   const stale = settled !== items;
   useEffect(() => {
@@ -99,7 +111,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   }, [loaded, enabled, stale, candidateKey, change]);
 
   // Datasets picked from the archives are imported one request at a time, and only a few ahead of the
-  // observation being run. The server refuses more than a handful of waiting imports; this never asks for more.
+  // observations being run. The server refuses more than a handful of waiting imports; this never asks for more.
   const ahead = items.filter(item => item.state === "waiting").length;
   const [importTick, setImportTick] = useState(0);
   const importing = useRef(false);
@@ -133,31 +145,82 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [owner, enabled, loaded, importKey, ahead, importTick, changeImports]);
 
-  // While a deployment waits for running work to finish, the observation in hand carries on and no other is begun.
+  // Each observation in hand has its own lane below. As many are taken as this computer's cores and memory
+  // allow. While a deployment waits for running work to finish, those in hand carry on and no other is begun.
   const updating = useSiteUpdating();
-  const next = owner ? currentAutoItem(items, item => autoReady(item, facts(item.id), device, now)) : null;
-  const current = next && updating && next.state === "waiting" ? null : next;
-  const id = current?.id;
-  const controlled = id ? browserJobs.find(job => job.id === id && job.controlledHere && !job.serverMode) : undefined;
-  const account = id ? jobs.find(job => job.id === id) : undefined;
-  const savedHere = Boolean(id && stored.has(id));
-  const [workspace, setWorkspace] = useState<{ id: string; client: BrowserWorkspace } | null>(null);
-  const held = workspace && workspace.id === id ? workspace.client : null;
-  const step = current ? autoStep(current, controlled, account, savedHere, device) : null;
+  const capacity = useAutoCapacity();
+  const weight = (item: AutoQueueItem) => autoWeight(jobs.find(job => job.id === item.id) ?? browserJobs.find(job => job.id === item.id));
+  const chosen = owner ? currentAutoItems(items, item => autoReady(item, facts(item.id), device, now), capacity, weight) : [];
+  const lanes = updating ? chosen.filter(item => item.state === "working") : chosen;
+  // The extra interpreters one observation may start are judged against the cores left for each.
+  const local = lanes.filter(item => item.execution === "browser").length;
+  useEffect(() => { setConcurrentObservations(local); return () => setConcurrentObservations(1); }, [local]);
+
+  // A settled observation gives its worker and memory back, which makes room for the next. One whose results
+  // have not reached the account keeps its workspace, which goes on retrying the save.
+  const released = useRef(new Set<string>());
+  useEffect(() => {
+    for (const item of items) {
+      if (item.state === "waiting" || item.state === "working") { released.current.delete(item.id); continue; }
+      if (released.current.has(item.id)) continue;
+      const saved = browserJobs.find(job => job.id === item.id && job.controlledHere);
+      if (saved?.state === "succeeded" && !saved.synced) continue;
+      released.current.add(item.id);
+      release(item.id);
+    }
+  }, [items, browserJobs, release]);
+
+  const elsewhere = hold === "elsewhere";
+  useEffect(() => {
+    setAutoQueueStage(userId && enabled ? { userId, elsewhere } : null);
+  }, [userId, enabled, elsewhere]);
+  useEffect(() => () => setAutoQueueStage(null), []);
+
+  // The pop-out progress window closes when it has nothing to show, and only a click can open it again. The
+  // queue keeps one entry there from its first observation to its last, so the window lasts the whole queue.
+  // Each run in progress has its own entry; this one names an observation only while a single one is being reviewed.
+  const summary = queueSummary(items, imports.items);
+  const only = lanes.length === 1 ? stage?.lanes.find(lane => lane.id === lanes[0].id) : undefined;
+  const onlyJob = only ? browserJobs.find(job => job.id === only.id && job.controlledHere && !job.serverMode) : undefined;
+  const reducing = Boolean(onlyJob && ["queued", "running"].includes(onlyJob.state));
+  useKeepRunningTasks(owner && pending ? [{ id: "auto-queue", title: "Auto queue", percent: null,
+    message: `${summary}${only?.message && !reducing ? ` · ${jobs.find(job => job.id === only.id)?.target ?? onlyJob?.target ?? lanes[0].name}: ${only.message}` : ""}` }] : []);
+
+  if (!userId) return null;
+  return <>{lanes.map(item => <AutoLane key={item.id} item={item} userId={userId} connected={Boolean(user?.observerCode)} device={device} change={change}
+    controlled={browserJobs.find(job => job.id === item.id && job.controlledHere && !job.serverMode)} account={jobs.find(job => job.id === item.id)} savedHere={stored.has(item.id)}
+    onChanged={onChanged} acquire={acquire} startServer={startServer} />)}</>;
+}
+
+/** One observation the queue is working on: brings it into this browser, restores or retries it after a failure,
+ *  and drives a hidden copy of its review until EXOTIC has started. Shows nothing. */
+function AutoLane({ item: current, userId, connected, device, change, controlled, account, savedHere, onChanged, acquire, startServer }: {
+  item: AutoQueueItem; userId: string; connected: boolean; device: string | null; change: Change;
+  /** The copy this tab controls, and the account's record. */
+  controlled: (BrowserJob & { controlledHere?: true }) | undefined; account: JobRecord | undefined;
+  /** This browser stores the observation's files. */
+  savedHere: boolean;
+  onChanged: (job: JobRecord) => void;
+  acquire: (id: string) => Promise<BrowserWorkspace>;
+  startServer: (job: JobRecord, selection: ReductionSelection) => Promise<unknown>;
+}) {
+  const id = current.id;
+  const [held, setHeld] = useState<BrowserWorkspace | null>(null);
+  const step = autoStep(current, controlled, account, savedHere, device);
   const stepKey = JSON.stringify(step);
   const reviewMessage = useAutoReviewMessage(id);
-  // The review on screen takes its own steps where they can be watched; this runner drives a hidden copy otherwise.
+  // The review on screen takes its own steps where they can be watched; this lane drives a hidden copy otherwise.
   const hosted = useAutoHost() === id;
-  const [starting, setStarting] = useState<string | null>(null);
-  const acquiring = useRef<string | null>(null);
-  const restoring = useRef<{ id: string; count: "attempts" | "interruptions" } | null>(null);
-  const retrying = useRef<string | null>(null);
-  const reclaiming = useRef<string | null>(null);
+  const lane = useAutoLane(id);
+  const [starting, setStarting] = useState(false);
+  const acquiring = useRef(false);
+  const restoring = useRef<"attempts" | "interruptions" | null>(null);
+  const retrying = useRef(false);
+  const reclaiming = useRef(false);
 
-  const execution = current?.execution, itemState = current?.state, itemNote = current?.note;
+  const execution = current.execution, itemState = current.state, itemNote = current.note;
   const controlledState = controlled?.state;
   useEffect(() => {
-    if (!id || !userId || !step) return;
     if (step.kind === "settle") {
       change(list => updateAutoItem(list, id, { state: step.state, note: step.state === "done" ? appendAutoNote(itemNote, step.note) : step.note ?? itemNote, bad: step.bad }));
       return;
@@ -165,8 +228,8 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     if (step.kind === "again") {
       // A failed import or server run: the account starts it over. The observation goes back to waiting, so
       // the rest of the queue carries on while it is fetched and inspected again.
-      if (retrying.current === id) return;
-      retrying.current = id;
+      if (retrying.current) return;
+      retrying.current = true;
       void (async () => {
         try {
           const { job } = await readApiResponse<{ job?: JobRecord }>(await fetch(`/api/jobs/${id}/retry`, { method: "POST" }), "Could not retry this observation");
@@ -176,23 +239,23 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
           // No answer at all (the connection dropped, or the page is being reloaded mid-request) says nothing about
           // the observation: it keeps its place and is asked for again after the pause. Only a refusal stops it.
           change(list => updateAutoItem(list, id, reason instanceof ApiResponseError ? { state: "failed", note: apiErrorMessage(reason, "Could not retry this observation") } : { state: "waiting", retriedAt: Date.now() }));
-        } finally { if (retrying.current === id) retrying.current = null; }
+        } finally { retrying.current = false; }
       })();
       return;
     }
     if (itemState === "waiting") change(list => updateAutoItem(list, id, { state: "working" }));
     // A restored run has left its failed state: count the restore, so a run that keeps failing is given up on.
     const restored = restoring.current;
-    if (restored?.id === id && controlledState && controlledState !== "failed") {
+    if (restored && controlledState && controlledState !== "failed") {
       restoring.current = null;
-      change(list => updateAutoItem(list, id, { [restored.count]: (list.find(item => item.id === id)?.[restored.count] ?? 0) + 1 }));
+      change(list => updateAutoItem(list, id, { [restored]: (list.find(item => item.id === id)?.[restored] ?? 0) + 1 }));
     }
     if (execution !== "browser") return;
     if (step.kind === "reclaim") {
       // A tab that closed or crashed while opening this observation left the account pointing at a copy this
       // browser no longer has. Nothing else holds it, so release that assignment and open it again.
-      if (reclaiming.current === id) return;
-      reclaiming.current = id;
+      if (reclaiming.current) return;
+      reclaiming.current = true;
       void (async () => {
         try {
           const response = await fetch(`/api/jobs/${id}/execution`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ execution: "server", attempt: step.attempt }) });
@@ -205,21 +268,21 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
           change(list => updateAutoItem(list, id, { reclaimed: true }));
         } catch (reason) {
           change(list => updateAutoItem(list, id, { state: "review", reclaimed: true, note: apiErrorMessage(reason, "Could not open this observation again") }));
-        } finally { if (reclaiming.current === id) reclaiming.current = null; }
+        } finally { reclaiming.current = false; }
       })();
       return;
     }
-    if (!held && acquiring.current !== id) {
-      acquiring.current = id;
-      void acquire(id).then(client => setWorkspace({ id, client }), reason => {
+    if (!held && !acquiring.current) {
+      acquiring.current = true;
+      void acquire(id).then(setHeld, reason => {
         if (reason instanceof ApiResponseError && reason.status === 413) {
           saveExecutionChoice(userId, id, "server");
           change(list => updateAutoItem(list, id, { execution: "server", note: "Too large for this browser. Run on the server." }));
         } else change(list => updateAutoItem(list, id, { state: "failed", note: apiErrorMessage(reason, "Could not open this observation") }));
-      }).finally(() => { if (acquiring.current === id) acquiring.current = null; });
+      }).finally(() => { acquiring.current = false; });
     }
-    if (step.kind === "restore" && held && restoring.current?.id !== id) {
-      restoring.current = { id, count: step.count };
+    if (step.kind === "restore" && held && !restoring.current) {
+      restoring.current = step.count;
       void held.fetch(`/api/jobs/${id}/retry`, { method: "POST" }).then(response => readApiResponse(response, "Could not restore this observation"))
         .catch(reason => change(list => updateAutoItem(list, id, { state: "failed", note: apiErrorMessage(reason, "Could not restore this observation") })));
     }
@@ -227,57 +290,29 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, userId, stepKey, itemState, itemNote, execution, controlledState, held, acquire, change]);
 
-  // A settled observation gives its worker and memory back before the next one starts. One whose results
-  // have not reached the account keeps its workspace, which goes on retrying the save.
-  const released = useRef(new Set<string>());
-  useEffect(() => {
-    for (const item of items) {
-      if (item.state === "waiting" || item.state === "working") { released.current.delete(item.id); continue; }
-      if (released.current.has(item.id)) continue;
-      const local = browserJobs.find(job => job.id === item.id && job.controlledHere);
-      if (local?.state === "succeeded" && !local.synced) continue;
-      released.current.add(item.id);
-      release(item.id);
-    }
-  }, [items, browserJobs, release]);
-  const settledWorkspace = Boolean(workspace && !items.some(item => item.id === workspace.id && (item.state === "waiting" || item.state === "working")));
-  useEffect(() => {
-    if (!settledWorkspace) return;
-    void Promise.resolve().then(() => setWorkspace(null));
-  }, [settledWorkspace]);
-
-  const reviewJob = current && step?.kind === "review" ? current.execution === "server" ? account : held ? controlled : undefined : undefined;
+  const reviewJob = step.kind === "review" ? current.execution === "server" ? account : held ? controlled : undefined : undefined;
   const report = reviewJob?.sourceName.toLowerCase().endsWith(".txt");
   const reviewing = Boolean(reviewJob) && !report;
   useEffect(() => {
     // A report is refit, not reviewed frame by frame: leave it to its page.
-    if (id && report) change(list => updateAutoItem(list, id, { state: "review", note: "Open this report to refit it." }));
+    if (report) change(list => updateAutoItem(list, id, { state: "review", note: "Open this report to refit it." }));
   }, [id, report, change]);
 
-  const message = !current || !step ? "" : step.kind === "wait" ? step.message : step.kind === "restore" ? step.count === "interruptions" ? "Restoring the interrupted run" : "Running it again after a failure" : step.kind === "again" ? "Trying again"
+  const message = step.kind === "wait" ? step.message : step.kind === "restore" ? step.count === "interruptions" ? "Restoring the interrupted run" : "Running it again after a failure" : step.kind === "again" ? "Trying again"
     : step.kind === "review" && reviewMessage ? reviewMessage : "Opening";
-  const percent = step?.kind === "wait" ? reductionProgress(step.message)?.percent ?? null : null;
-  const elsewhere = hold === "elsewhere";
+  const percent = step.kind === "wait" ? reductionProgress(step.message)?.percent ?? null : null;
   const headless = reviewing && !hosted;
   useEffect(() => {
-    setAutoStage(userId && enabled ? { userId, id: id ?? null, message, percent, reviewing, headless, elsewhere } : null);
-  }, [userId, enabled, id, message, percent, reviewing, headless, elsewhere]);
-  useEffect(() => () => setAutoStage(null), []);
-
-  // The pop-out progress window closes when it has nothing to show, and only a click can open it again. The
-  // queue keeps one entry there from its first observation to its last, so the window lasts the whole queue.
-  const summary = queueSummary(items, imports.items);
-  const reducing = Boolean(controlled && ["queued", "running"].includes(controlled.state));
-  useKeepRunningTasks(owner && pending ? [{ id: "auto-queue", title: "Auto queue", percent: null,
-    message: `${summary}${current && message && !reducing ? ` · ${account?.target ?? controlled?.target ?? current.name}: ${message}` : ""}` }] : []);
-
-  const receive = (status: AutoReviewStatus) => { if (userId && id) reportAutoReview(userId, id, status); };
+    setAutoLaneStage(id, { id, message, percent, reviewing, headless });
+  }, [id, message, percent, reviewing, headless]);
+  useEffect(() => () => setAutoLaneStage(id, null), [id]);
 
   // Only one copy of a review takes steps. The stage says this hidden copy is the one before it mounts, and the
   // observation's page waits for the stage to say otherwise before taking them itself.
-  if (!current || !id || !reviewJob || !headless || !stage?.reviewing || !stage.headless || stage.id !== id) return null;
+  if (!reviewJob || !headless || !lane?.reviewing || !lane.headless) return null;
+  const receive = (status: AutoReviewStatus) => reportAutoReview(userId, id, status);
   const start = async (selection: ReductionSelection) => {
-    setStarting(id);
+    setStarting(true);
     track(current.execution === "browser" ? "run_local" : "run_server");
     followJob(id, "run");
     try {
@@ -286,9 +321,9 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
         await readApiResponse(await held.fetch(`/api/jobs/${id}/run`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ selection }) }), "Could not start EXOTIC");
       } else await startServer(reviewJob, selection);
     } catch (error) { stopFollowing(id); track("start_error"); throw error; }
-    finally { setStarting(null); }
+    finally { setStarting(false); }
   };
-  const review = <ObservationSelection key={id} auto headless job={reviewJob} connected={Boolean(user?.observerCode)} disabled={starting === id} onConnect={nothing} onStart={start} onAuto={receive} />;
+  const review = <ObservationSelection key={id} auto headless job={reviewJob} connected={connected} disabled={starting} onConnect={nothing} onStart={start} onAuto={receive} />;
   return <div hidden>{current.execution === "browser" && held
     ? <ExecutionContext value="browser"><ObservationFetchContext value={held.fetch}><ObservationLoadingContext value={held.message}>{review}</ObservationLoadingContext></ObservationFetchContext></ExecutionContext>
     : review}</div>;
@@ -312,7 +347,8 @@ export function AutoHost({ id }: { id: string }) {
 export function useAutoDriving(id: string) {
   const stage = useAutoStage();
   const hosted = useAutoHost() === id;
-  return stage && stage.reviewing && stage.id === id && !stage.headless && hosted ? stage.userId : null;
+  const lane = stage?.lanes.find(entry => entry.id === id);
+  return stage && lane?.reviewing && !lane.headless && hosted ? stage.userId : null;
 }
 
 /** One line for the queue: how many observations are running, waiting or stopped. Each observation's own
@@ -327,9 +363,11 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   // Bad data is not offered again: the same frames fail the same way.
   const failed = items.some(item => item.state === "failed" && !item.bad) || imports.some(item => item.state === "failed");
   if (!summary) return away ? <p className="auto-queue-note" role="status">Auto mode is on.</p> : null;
-  const running = away ? items.find(item => item.state === "working" && stage?.id === item.id) : undefined;
+  // Several observations may be in hand; the line names one only when it is the only one.
+  const only = away && stage?.lanes.length === 1 ? stage.lanes[0] : undefined;
+  const running = only && items.find(item => item.state === "working" && item.id === only.id);
   const name = running && (jobs.find(job => job.id === running.id)?.target ?? running.name);
-  return <p className="auto-queue-note" role="status">Auto queue: {summary}{running && stage?.message ? ` · ${name}: ${stage.message}` : ""}
+  return <p className="auto-queue-note" role="status">Auto queue: {summary}{running && only?.message ? ` · ${name}: ${only.message}` : ""}
     {stage?.elsewhere ? " · Running in another tab." : ""}{away && <> <Link href="/observations">Observations<NavigationProgress /></Link></>}
     {(items.some(item => item.state === "waiting" || item.state === "working") || imports.some(item => item.state === "waiting")) && !stage?.elsewhere && <> <ProgressWindowButton /></>}
     {failed && !away && <> <button type="button" className="secondary-button" onClick={() => { change(retryFailedAuto); changeImports(retryFailedImports); }}><RotateCcw aria-hidden="true" />Try failed again</button></>}</p>;
@@ -384,10 +422,12 @@ export function AutoQueueRow({ userId, id, bad }: { userId: string; id: string; 
   const stage = useAutoStage();
   const item = items.find(entry => entry.id === id);
   if (!item || item.state === "done" || !enabled && (item.state === "waiting" || item.state === "working")) return bad ? <small className="auto-queue-line auto-queue-line--stopped">{bad}</small> : null;
-  const live = item.state === "working" && stage?.id === id ? stage : null;
+  const live = item.state === "working" ? stage?.lanes.find(lane => lane.id === id) ?? null : null;
   if (item.state === "waiting") return <small className="auto-queue-line">In the auto queue</small>;
+  // One this tab's queue has started but is not on now waits for the runs beside it to finish.
+  const held = !live && stage && !stage.elsewhere && stage.lanes.length > 0;
   if (item.state === "working") return <>
-    <small className="auto-queue-line" role="status">Auto mode: {live?.message || "running"}{item.note ? ` · ${item.note}` : ""}</small>
+    <small className="auto-queue-line" role="status">Auto mode: {live?.message || (held ? "waiting for the runs ahead of it" : "running")}{item.note ? ` · ${item.note}` : ""}</small>
     {live && live.percent !== null && <span className="run-meter auto-queue-meter" role="progressbar" aria-label={live.message} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(live.percent)}><i style={{ width: `${live.percent}%` }} /></span>}
   </>;
   // The row's own label already says "bad data"; this line gives the reason and EXOTIC's words.
@@ -399,6 +439,7 @@ export function AutoQueueRow({ userId, id, bad }: { userId: string; id: string; 
 export function AutoModeSettings({ userId }: { userId: string }) {
   const { unlocked, enabled, setEnabled, setUnlocked } = useAutoMode();
   const { change } = useAutoQueue(userId);
+  const { lanes } = useAutoCapacity();
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -415,7 +456,7 @@ export function AutoModeSettings({ userId }: { userId: string }) {
     <header className="settings-section-heading"><h2 id="auto-mode-heading">Auto mode</h2></header>
     {unlocked ? <>
       <label className="settings-toggle"><input type="checkbox" checked={enabled} onChange={event => { if (event.target.checked) change(retryStoppedAuto); setEnabled(event.target.checked); }} /> Run every observation without review</label>
-      <p className="settings-note">Observations that have their data and have not been run are queued, and so is each dataset you add. One at a time, each has its flagged frames excluded, keeps the plate-solved target and the suggested comparison stars, has every confirmation ticked, and runs EXOTIC. Nothing is submitted. Keep this tab open. Switching this on again retries the ones that stopped.</p>
+      <p className="settings-note">Observations that have their data and have not been run are queued, and so is each dataset you add. {lanes > 1 ? `Up to ${lanes} at a time on this computer` : "One at a time"}, each has its flagged frames excluded, keeps the plate-solved target and the suggested comparison stars, has every confirmation ticked, and runs EXOTIC. Nothing is submitted. Keep this tab open. Switching this on again retries the ones that stopped.</p>
       <div className="settings-account-actions"><button className="text-button" onClick={() => setUnlocked(false)}>Lock auto mode</button></div>
     </> : <form className="settings-key-form" onSubmit={event => { event.preventDefault(); void unlock(); }}>
       <label>Admin token<input type="password" autoComplete="off" value={token} onChange={event => setToken(event.target.value)} disabled={busy} /></label>

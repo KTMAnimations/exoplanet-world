@@ -1,5 +1,6 @@
-// Auto mode: observations queued to be reviewed and reduced without a person, one at a time, in this tab.
-// The queue only orders the work. Each observation still goes through the same review and run as any other.
+// Auto mode: observations queued to be reviewed and reduced without a person, several at a time, in this tab.
+// The queue only orders the work. Each observation still goes through the same review and run as any other,
+// in its own worker.
 import { scienceRuntimeNeedsReload } from "./api-response.ts";
 
 /** waiting: not started. working: being opened, reviewed or reduced. done: EXOTIC finished.
@@ -34,10 +35,73 @@ export type AutoQueueItem = {
 export const AUTO_QUEUE_LIMIT = 200;
 const finished = (state: AutoQueueState) => state === "done" || state === "review" || state === "failed";
 
-/** The observation the queue is on: the one already started, else the oldest waiting one whose data is ready.
- *  One still downloading does not hold up those behind it. `skip` is the observation a person has open. */
+/** Auto mode never works on more observations than this at once, however many cores the computer has. */
+export const AUTO_LANES_LIMIT = 6;
+/** What this browser can work on at once. `lanes` counts observations: one processor core each, with two cores
+ *  left for the page and the rest of the computer. `memory` is what their workers may hold together, in GiB,
+ *  judged from what the browser reports about the device. Chrome reports 8 for 8 GB and for anything larger, so
+ *  the allowance for 8 is one an 8 GB computer can give; a browser that reports nothing is given less. */
+export type AutoCapacity = { lanes: number; memory: number };
+export function autoCapacity(cores: number | undefined, memoryGB: number | undefined): AutoCapacity {
+  const usable = typeof cores === "number" && Number.isFinite(cores) && cores > 0 ? Math.floor(cores) : 2;
+  const memory = typeof memoryGB !== "number" || !Number.isFinite(memoryGB) ? 2 : memoryGB >= 8 ? 4 : memoryGB >= 4 ? 2 : 0.75;
+  return { lanes: Math.max(1, Math.min(AUTO_LANES_LIMIT, usable - 2)), memory };
+}
+const SERIAL: AutoCapacity = { lanes: 1, memory: Infinity };
+
+/** Roughly what one observation's worker comes to hold, in GiB. EXOTIC reads each frame as 8-byte numbers and
+ *  aligns it against another, so the peak follows the pixels in a frame, judged here from the bytes per frame:
+ *  MicroObservatory frames are stored whole, LCO and Liverpool frames compressed about two to one against
+ *  16-bit pixels, and an uploaded ZIP may be packed tighter than either. The account records an archive
+ *  import's size only once this browser has registered its copy, so a night not opened yet is judged by its
+ *  archive: MicroObservatory frames are small and LCO frames large. Any other unknown size counts as mid-sized. */
+export function autoWeight(job: { sourceName?: string; sourceSize?: number | null; frameCount?: number | null } | undefined): number {
+  const frames = job?.frameCount ?? 0, bytes = job?.sourceSize ?? 0, name = job?.sourceName ?? "";
+  if (!(frames > 0) || !(bytes > 0)) return name.startsWith("MicroObservatory-") ? 0.6 : name.startsWith("LCO-") ? 2.5 : 1.2;
+  const perFrame = bytes / frames / 1048576;
+  const megapixels = name.startsWith("MicroObservatory-") ? perFrame / 2 : /^(LCO|Liverpool)-/.test(name) ? perFrame : perFrame * 2;
+  return megapixels <= 1.5 ? 0.6 : megapixels <= 6 ? 1.2 : 2.5;
+}
+/** A run in this browser on its last try after failures that were not about its data, or one that has ended the
+ *  tab twice, is run with no other observation beside it, so a shortage of memory cannot be the reason again.
+ *  The first try after a failure keeps its place among the others: one outage fails every run in hand at once. */
+export const autoAlone = (item: Pick<AutoQueueItem, "execution" | "attempts" | "interruptions">) =>
+  item.execution === "browser" && ((item.attempts ?? 0) > 1 || (item.interruptions ?? 0) > 1);
+
+/** The observations the queue is on: every one already started, then the oldest waiting ones whose data is
+ *  ready, while a lane is free and their workers fit in memory together. One still downloading does not hold up
+ *  those behind it. One that does not fit waits for room and holds back those behind it, so it is not passed
+ *  over for good. What has been started is never set aside for room: its worker holds its memory either way.
+ *  One to be run alone waits for the others to finish, and nothing new is begun meanwhile. A server run takes
+ *  no lane and no memory here, and one at a time is sent, as the server runs one at a time. `weight` is an
+ *  observation's share of memory; `skip` is the observation a person has open. */
+export function currentAutoItems(items: AutoQueueItem[], ready: (item: AutoQueueItem) => boolean = () => true, capacity: AutoCapacity = SERIAL,
+  weight: (item: AutoQueueItem) => number = () => 0, skip?: string): AutoQueueItem[] {
+  const working = items.filter(item => item.state === "working");
+  const alone = working.filter(autoAlone);
+  const chosen = working.filter(item => !autoAlone(item));
+  if (alone.length) return chosen.length ? chosen : [alone[0]];
+  let local = 0, used = 0, server = false;
+  for (const item of chosen) {
+    if (item.execution === "server") server = true;
+    else { local += 1; used += weight(item); }
+  }
+  for (const item of items) {
+    if (item.state !== "waiting" || item.id === skip || !ready(item)) continue;
+    if (autoAlone(item)) { if (!chosen.length) chosen.push(item); break; }
+    if (item.execution === "server") {
+      if (!server) { server = true; chosen.push(item); }
+      continue;
+    }
+    const cost = weight(item);
+    if (local && (local >= capacity.lanes || used + cost > capacity.memory)) break;
+    local += 1; used += cost; chosen.push(item);
+  }
+  return chosen;
+}
+/** The first of them, for a queue that works on one at a time. */
 export function currentAutoItem(items: AutoQueueItem[], ready: (item: AutoQueueItem) => boolean = () => true, skip?: string): AutoQueueItem | null {
-  return items.find(item => item.state === "working") ?? items.find(item => item.state === "waiting" && item.id !== skip && ready(item)) ?? null;
+  return currentAutoItems(items, ready, SERIAL, () => 0, skip)[0] ?? null;
 }
 
 /** Adds an observation once. A finished entry for the same observation is replaced so it runs again. */
@@ -269,7 +333,8 @@ export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, accou
   if (!job) return { kind: "wait", message: "Opening" };
   if (job.state === "ready") return { kind: "review" };
   if (job.state === "succeeded") {
-    // Results are saved to the account before the next observation starts, so two runs never hold memory at once.
+    // The observation keeps its lane until its results are saved to the account, so its worker's memory is
+    // given back before another observation takes its place.
     if (item.execution === "browser" && !job.synced && !job.syncError) return { kind: "wait", message: "Saving results" };
     return { kind: "settle", state: "done", ...(job.syncError ? { note: `Results not saved to the account: ${job.syncError}` } : {}) };
   }
@@ -295,7 +360,8 @@ export type AutoImport = {
   /** How many times the server has had no room for it. */
   refusals?: number;
 };
-/** Imports are started only this far ahead of the observation being run, so few datasets sit on the server unrun. */
+/** Imports are started only this far ahead of the observations being run, so few datasets sit on the server unrun.
+ *  The server opens two at a time, which this keeps supplied. */
 export const AUTO_IMPORT_AHEAD = 3;
 export const AUTO_IMPORT_ENDPOINT: Record<AutoImportProvider, string> = { microobservatory: "/api/microobservatory", lco: "/api/lco", liverpool: "/api/liverpool" };
 export const AUTO_IMPORT_LIMIT = 2000;

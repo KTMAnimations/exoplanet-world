@@ -176,9 +176,10 @@ still require review. The reduction validates and calibrates its retained inputs
 independently of this preview cache.
 
 Browser frame review prepares independent frames in two interpreters when the
-device has at least four logical cores and four GiB of reported memory (or no
-memory estimate), at least twelve remaining frames contain at least 16 megapixels
-in total, and its
+observation can count on at least four logical cores (the device's cores, divided
+among the observations auto mode is running at once) and the device reports four
+GiB of memory (or no memory estimate), at least twelve remaining frames contain at
+least 16 megapixels in total, and its
 calibration inputs fit within 128 MiB. One extra worker receives read-only
 calibration inputs and one original frame at a time. The owning worker alone
 commits results and screens the complete sequence in its original order. Failed
@@ -261,7 +262,9 @@ workers, using synthetic accounts and observations.
 runs auto mode in real Chromium against `next dev`: it unlocks the Settings switch,
 queues two ZIPs from the upload page and waits for each to pass frame checks, plate
 solving, star selection and a complete EXOTIC fit, one at a time, with nothing
-submitted. `--filter ''` keeps the fixture's unlisted filter name, so both stop as
+submitted. `--lanes 4 --nights 4` uploads four and checks that four run at once and
+never more; `--lanes 0` leaves the number to the computer. It prints the time from
+upload to the last result. `--filter ''` keeps the fixture's unlisted filter name, so both stop as
 "Needs review" and the test checks that the page opens with the chosen stars kept.
 `--account` starts instead from an archive import the account is still downloading
 and checks that the queue leaves it alone until it is ready, then takes it.
@@ -277,8 +280,38 @@ With the switch on, every observation that has its data and has not been run joi
 queue (`src/lib/auto-queue.ts`), and so does each ZIP added, which stays on the import
 page instead of opening. The queue has no list of its own: each observation's row in
 Observations shows its place, its live progress, or why auto mode stopped, under one
-summary line. The dashboard runs one item at a time (`src/components/auto-queue.tsx`),
-taking downloaded observations before ones the account is still downloading.
+summary line. Downloaded observations are taken before ones the account is still
+downloading.
+
+The dashboard works on several observations at once (`AutoQueueRunner` and one
+`AutoLane` each in `src/components/auto-queue.tsx`). Every observation already owns
+its worker, so each one uses a processor core of its own and the review and EXOTIC
+run of one do not wait for another. `autoCapacity` sets how many: the device's
+logical cores less two, at most six, and one on a device with three cores or fewer.
+They must also fit in memory together. `autoWeight` estimates each observation's
+peak from its bytes per frame (0.6 for frames up to about 1.5 megapixels, 1.2 up to
+6, 2.5 above). The account records an archive import's size only when a browser
+registers its copy, so a night the queue has not opened yet is judged by its archive:
+0.6 for MicroObservatory, 2.5 for LCO, and 1.2 for Liverpool or any other unknown
+size. `currentAutoItems` takes them oldest
+first while the sum stays within 4 on a device reporting 8 GiB or more, 2 on one
+reporting 4 GiB or nothing, and 0.75 below that. The first is always taken. One that
+does not fit yet holds back the ones behind it, so a large observation is not passed
+over indefinitely by small ones. What has been started is never set aside for room:
+its worker holds its memory either way, so an upload that turns out larger than it
+looked only keeps new ones from starting. The first try after a failure keeps its
+place, since one outage fails every run in hand at once. The last try of a browser
+run, and a run interrupted for the second time, has nothing beside it (`autoAlone`):
+it waits for the others to finish, nothing new is begun meanwhile, and the stall
+watch (`AutoWatchdog`) does not count that wait. One server run at a time is sent
+and it takes none of the browser's places. Settings shows the
+number for this computer. `localStorage["exoplanet-world:auto-lanes"]` set to a
+digit overrides it in that browser, to leave more of the computer free or for tests.
+
+While several run, each counts on its share of the cores (`coresPerObservation` in
+`src/lib/local-compute-budget.ts`): the second frame-check interpreter, the separate
+plate-match worker and the two-worker local solve start only when that share is
+large enough, as they would on a device with that many cores.
 
 Auto mode takes the ordinary review's steps through its `auto` prop: flagged frames are
 excluded, the plate solution is awaited, the located target and suggested comparison

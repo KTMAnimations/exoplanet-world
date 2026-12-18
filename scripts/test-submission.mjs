@@ -581,7 +581,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/auto-queue': compile('../src/lib/auto-queue.ts', { './api-response.ts': compile('../src/lib/api-response.ts', {}) }, { Date }),
     '@/lib/auto-mode': { useAutoMode: () => ({ unlocked: Boolean(windowMocks.autoMode), enabled: Boolean(windowMocks.autoMode), setEnabled() {}, setUnlocked() {} }),
       useAutoQueue: () => ({ items: windowMocks.autoQueue ?? [], change: update => { windowMocks.autoQueue = update(windowMocks.autoQueue ?? []); } }),
-      useAutoStage: () => windowMocks.autoStage ?? null, releaseAutoItem: (...released) => windowMocks.releaseAutoItem?.(...released),
+      useAutoStage: () => windowMocks.autoStage ?? null, useAutoLane: id => windowMocks.autoStage?.lanes.find(lane => lane.id === id) ?? null, releaseAutoItem: (...released) => windowMocks.releaseAutoItem?.(...released),
       useAutoPicks: () => windowMocks.autoPicks ?? { find() {}, job() {}, queued: () => false, add() {}, remove() {} }, reportAutoReview: (...reported) => windowMocks.reportAutoReview?.(...reported),
       setSiteUpdating: value => windowMocks.setSiteUpdating?.(value) },
     '@/components/account-name': { AccountNameForm: 'AccountNameForm' },
@@ -1899,7 +1899,7 @@ test('auto mode drives the normal review page while it is open, and hands it bac
   assert.doesNotMatch(text(plain), /Auto mode/);
 
   // The queue's turn, page open: the same review page, taking its own steps and reporting them to the queue.
-  const driven = stage({ autoDriving: 'night', autoStage: { userId: 'user', id: 'night', message: 'Excluding flagged frames', percent: null, reviewing: true, headless: false, elsewhere: false } });
+  const driven = stage({ autoDriving: 'night', autoStage: { userId: 'user', elsewhere: false, lanes: [{ id: 'night', message: 'Excluding flagged frames', percent: null, reviewing: true, headless: false }] } });
   assert.equal(review(driven).props.auto, true);
   assert.notEqual(review(driven).props.headless, true);
   review(driven).props.onAuto({ state: 'working', message: 'Choosing stars' });
@@ -1909,7 +1909,7 @@ test('auto mode drives the normal review page while it is open, and hands it bac
   assert.deepEqual(released, [['user', 'night']]);
 
   // The queue's hidden copy still holds the review: the page offers no steps until it has let go.
-  const handing = stage({ autoStage: { userId: 'user', id: 'night', message: 'Checking frames', percent: null, reviewing: true, headless: true, elsewhere: false } });
+  const handing = stage({ autoStage: { userId: 'user', elsewhere: false, lanes: [{ id: 'night', message: 'Checking frames', percent: null, reviewing: true, headless: true }, { id: 'other', message: 'Registered 4 of 75 frames', percent: 12, reviewing: false, headless: false }] } });
   assert.equal(review(handing), undefined);
   assert.ok(handing.some(node => node.type === 'AutoHost' && node.props.id === 'night'), 'The page still announces itself so the hidden copy lets go');
 });

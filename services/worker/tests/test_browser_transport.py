@@ -34,7 +34,7 @@ def transport(replies):
     return calls, js
 
 
-@pytest.mark.parametrize('failure', [ConnectionError('offline'), 502, 503, 504, 429])
+@pytest.mark.parametrize('failure', [ConnectionError('offline'), 502, 503, 504])
 def test_browser_reference_get_retries_transient_failure_with_one_deadline(failure):
     calls, js = transport([failure, 200])
     with patch.dict('sys.modules', {'js': js}), patch.object(requests.sessions.Session, 'request'), \
@@ -55,3 +55,37 @@ def test_browser_reference_post_never_replays_and_get_stops_at_deadline():
             with pytest.raises(requests.ConnectionError, match='naif.jpl.nasa.gov.*timed out'):
                 requests.request(method, 'https://naif.jpl.nasa.gov/pub/example.bsp')
         assert len(calls) == count
+
+
+def refused(method, replies, clock):
+    calls, js = transport(replies)
+    with patch.dict('sys.modules', {'js': js}), patch.object(requests.sessions.Session, 'request'), \
+         patch('urllib.request.urlopen'), patch.object(support.time, 'monotonic', side_effect=clock), \
+         patch.object(support.time, 'sleep') as sleep:
+        support.install_transport('https://example.test')
+        response = requests.request(method, 'https://naif.jpl.nasa.gov/pub/example.bsp', data='query=1' if method == 'POST' else None)
+    return calls, response, [call.args[0] for call in sleep.call_args_list]
+
+
+@pytest.mark.parametrize('method', ['GET', 'POST'])
+def test_a_relay_refusal_waits_and_asks_again_whatever_the_method(method):
+    # Several observations share the relay's limit. It refuses before sending anything, so a POST is safe to repeat.
+    calls, response, waits = refused(method, [429, 429, 200], [100, 100, 100, 101, 101, 103, 103])
+    assert response.status_code == 200 and response.content == b'exact upstream bytes'
+    assert len(calls) == 3 and waits == [1, 2], 'each refusal waits a little longer'
+    assert [call.method for call in calls] == [method] * 3
+    assert [call.data for call in calls] == ['query=1' if method == 'POST' else None] * 3
+    assert [call.timeout for call in calls] == [65000, 64000, 62000], 'the waits count against the one deadline'
+
+
+def test_relay_refusals_end_after_a_few_tries_and_do_not_use_up_the_retry_for_a_failed_download():
+    clock = [100] + [100, 100] * support.REFUSAL_RETRIES + [100]
+    calls, response, waits = refused('GET', [429] * (support.REFUSAL_RETRIES + 1), clock)
+    assert response.status_code == 429 and len(calls) == support.REFUSAL_RETRIES + 1
+    assert waits == list(range(1, support.REFUSAL_RETRIES + 1))
+    # A refusal, then a gateway failure, then the file: the failure still gets its one retry.
+    calls, response, waits = refused('GET', [429, 502, 200], [100, 100, 100, 101, 101])
+    assert response.status_code == 200 and len(calls) == 3 and waits == [1]
+    # A wait never runs past the deadline.
+    calls, response, waits = refused('GET', [429, 200], [100, 100, 164.5, 164.5])
+    assert response.status_code == 200 and waits == [0.5]

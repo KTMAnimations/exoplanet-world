@@ -20,8 +20,10 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
   const userId = user?.id, on = auto.enabled && Boolean(userId);
   const { items } = useAutoQueue(userId);
   const { items: imports } = useAutoImports(userId);
-  const latest = useRef({ items, imports, jobs, browserJobs, updating, elsewhere: Boolean(stage?.elsewhere) });
-  useEffect(() => { latest.current = { items, imports, jobs, browserJobs, updating, elsewhere: Boolean(stage?.elsewhere) }; });
+  // The observations this tab's queue is on now. One it has started and set aside until the others finish is not stalled.
+  const lanes = stage?.lanes.map(lane => lane.id).join() ?? "";
+  const latest = useRef({ items, imports, jobs, browserJobs, updating, elsewhere: Boolean(stage?.elsewhere), lanes });
+  useEffect(() => { latest.current = { items, imports, jobs, browserJobs, updating, elsewhere: Boolean(stage?.elsewhere), lanes }; });
   useEffect(() => {
     if (!on || !userId) return;
     let stop = () => {}, ended = false, updatingSince = 0, acting = false;
@@ -33,9 +35,10 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
       const account = new Map(current.jobs.map(job => [job.id, job])), local = new Map(current.browserJobs.map(job => [job.id, job]));
       const facts = (id: string) => `${watchedJob(account.get(id))}/${watchedJob(local.has(id) ? { ...local.get(id), log: local.get(id)!.logTail } : undefined)}`;
       const waitingImports = current.imports.filter(pick => pick.state === "waiting");
+      const inHand = new Set(current.lanes.split(","));
       const subjects = [
         // Only runs in this browser are this tab's to unstick. A server run reports through the account's record.
-        ...open.filter(item => item.state === "working" && item.execution === "browser").map(item => ({ id: item.id, mark: `${item.state}|${item.note ?? ""}|${facts(item.id)}` })),
+        ...open.filter(item => item.state === "working" && item.execution === "browser" && inHand.has(item.id)).map(item => ({ id: item.id, mark: `${item.state}|${item.note ?? ""}|${facts(item.id)}` })),
         ...(open.length || waitingImports.length ? [{ id: WHOLE_QUEUE,
           mark: JSON.stringify([current.items.map(item => [item.id, item.state, item.note, item.attempts, item.interruptions]), current.imports.map(pick => [pick.key, pick.state, pick.note]), open.map(item => facts(item.id))]) }] : []),
       ];

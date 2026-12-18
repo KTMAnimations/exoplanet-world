@@ -21,6 +21,8 @@ parser.add_argument('--no-solve', action='store_true', help='Leave plate solving
 parser.add_argument('--picks', type=int, default=0, help='Instead of uploading, hold this many archive datasets picked for the queue and check they are imported a few at a time')
 parser.add_argument('--reload', action='store_true', help='Reload the page while the first observation is being inspected and again while EXOTIC runs')
 parser.add_argument('--watch', action='store_true', help='Open the observation auto mode is working on and watch its review page take the steps')
+parser.add_argument('--lanes', type=int, default=1, help='How many observations the queue may work on at once; 0 leaves it to the computer\'s cores and memory')
+parser.add_argument('--nights', type=int, default=2, help='How many ZIPs to upload')
 parser.add_argument('--minutes', type=float, default=25)
 args = parser.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)
@@ -28,6 +30,7 @@ origin = args.origin.rstrip('/')
 review = json.loads((args.fixture / 'review.json').read_text())
 user = dict(id='00000000-0000-4000-8000-000000000777', email='test@example.test', displayName='J Doe', observerCode='TEST', aavsoProfile={})
 jobs, errors, unexpected, solves, started = {}, [], [], [], []
+reviewers = {}
 imported = '77777777-7777-4777-8777-777777777777'
 download = dict(until=None, refused=0)
 posts = dict(count=0, open=0, overlapped=False, refuse=1, bodies=[])
@@ -51,6 +54,7 @@ async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True, executable_path='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
         context = await browser.new_context(viewport={'width': 1440, 'height': 1000})
+        if args.lanes: await context.add_init_script(f"try {{ localStorage.setItem('exoplanet-world:auto-lanes', '{args.lanes}'); }} catch {{}}")
         page = await context.new_page()
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.on('console', lambda message: message.type == 'error' and print('CONSOLE:', message.text[:300], flush=True))
@@ -151,6 +155,11 @@ async def main():
                     jobs[jobid].update(state='queued', progress=3, message='Queued for inspection', error=None)
                     return await reply({'job': jobs[jobid]})
                 if rest.startswith('/artifacts/'): return await reply({'error': 'Not saved to the account in this test'}, 404)
+                # A finished observation the account has reported as done is shown from the account, which has no fit to compare here.
+                if rest == '/transit-model': return await reply(dict(radiusRatio=None, scaledAxis=None, inclination=None, nasa=None, result=None, nasaError=None))
+                if rest == '/reviewed-by' and request.method == 'POST':
+                    reviewers[jobid] = json.loads(request.post_data or '{}').get('by')
+                    return await reply({'ok': True})
             unexpected.append(f'{request.method} {path}')
             return await reply({'error': 'Unexpected test request: ' + path}, 404)
         await context.route('**/api/**', handle)
@@ -273,7 +282,8 @@ async def main():
                 assert not unexpected, unexpected
                 print('PASS', flush=True)
                 return
-            expected = 1 if args.account else 2
+            expected = 1 if args.account else args.nights
+            together = min(args.lanes or 6, expected)
             if args.account:
                 # An import made earlier that the account is still downloading. Nothing was queued by hand.
                 await page.get_by_role('link', name='Observations', exact=True).first.click()
@@ -301,12 +311,15 @@ async def main():
                                     buffer = io.BytesIO(); hdus.writeto(buffer); data = buffer.getvalue()
                             target.writestr(entry, data)
                     archive = output.getvalue()
-                await picker.set_input_files([dict(name=f'night-{index}.zip', mimeType='application/zip', buffer=archive) for index in (1, 2)])
+                await picker.set_input_files([dict(name=f'night-{index}.zip', mimeType='application/zip', buffer=archive) for index in range(1, args.nights + 1)])
+                uploaded = time.monotonic()
                 status = page.locator('.auto-queue-note').filter(has_text='Auto queue:')
                 await status.wait_for(timeout=120000)
-                await page.wait_for_function("() => /1 running · 1 waiting/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=120000)
+                # As many start as there are lanes, and the rest wait.
+                waiting = args.nights - together
+                await page.wait_for_function("text => (document.querySelector('.auto-queue-note')?.innerText ?? '').includes(text)", arg=f'{together} running' + (f' · {waiting} waiting' if waiting else ''), timeout=120000)
                 assert page.url == f'{origin}/observations/new', page.url
-                print('Two ZIPs queued from the upload page without opening either:', await status.inner_text(), flush=True)
+                print(f'{args.nights} ZIPs queued from the upload page without opening any:', await status.inner_text(), flush=True)
                 await page.screenshot(path=str(args.output / 'queued.png'), full_page=True)
                 # The queue is part of the observation list, not a list of its own.
                 await status.get_by_role('link', name='Observations', exact=True).click()
@@ -365,13 +378,19 @@ async def main():
             final = await rows()
             await page.screenshot(path=str(args.output / 'finished.png'), full_page=True)
             assert began and len(final) == expected and not any(queued(row) or running(row) for row in final), final
-            assert not any(sum(running(row) for row in snapshot) > 1 for snapshot in seen), 'two observations ran at once'
+            most = max(sum(running(row) for row in snapshot) for snapshot in seen)
+            assert most <= together, f'{most} observations ran at once with {together} lanes'
+            if together > 1 and not args.reload and not args.watch: assert most == together, f'only {most} of {together} lanes were used at once'
+            if not args.account: print(f'Lanes: {together}; most at once: {most}; from upload to the last result: {time.monotonic() - uploaded:.0f} s', flush=True)
             assert not any('failed' in row.lower() for row in final), final
             assert not download['refused'], 'the files were asked for before the account had them'
             print('Queue settled:', final, flush=True)
             print('Summary:', await page.locator('.auto-queue-note').all_inner_texts(), flush=True)
             states = {key: job.get('state') for key, job in jobs.items()}
             print('Observation states reported to the account:', states, 'solver calls:', len(solves), flush=True)
+            # Every run the queue started is recorded as reviewed by auto mode.
+            finished = sum('SUCCEEDED' in row for row in final)
+            assert len(reviewers) >= finished and set(reviewers.values()) <= {'auto'}, reviewers
 
             await page.locator('.observation-row').first.click()
             await page.wait_for_url(re.compile(r'/observations/[0-9a-f-]{36}'))

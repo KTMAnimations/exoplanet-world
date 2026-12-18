@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { assertSameOrigin, requireUser } from "@/lib/session";
-import { allowedBrowserCatalog, validBrowserCatalogQuery } from "@/lib/browser-catalog";
+import { allowedBrowserCatalog, browserCatalogCacheControl, validBrowserCatalogQuery } from "@/lib/browser-catalog";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 const limits = new Map<string, { at: number; count: number; active: number }>();
@@ -15,7 +15,10 @@ async function relay(request: Request) {
     const now = Date.now();
     for (const [key, item] of limits) if (now - item.at > 60_000 && !item.active) limits.delete(key);
     const limit = limits.get(user.id) ?? { at: now, count: 0, active: 0 };
-    if (limit.active >= 4 || ++limit.count > 240 || limits.size > 10000) return NextResponse.json({ error: "Catalogue download limit reached. Try again shortly." }, { status: 429 });
+    // Auto mode works on up to six observations at once, each asking from its own worker one request at a time.
+    // The count is for one minute; an account that always has a download open starts a new minute all the same.
+    if (now - limit.at > 60_000) { limit.at = now; limit.count = 0; }
+    if (limit.active >= 12 || ++limit.count > 480 || limits.size > 10000) return NextResponse.json({ error: "Catalogue download limit reached. Try again shortly." }, { status: 429 });
     limit.active++; limits.set(user.id, limit); release = () => { limit.active--; };
     const length = Number(request.headers.get("content-length") ?? 0);
     if (length > 16000) return new Response("Catalogue query is too large", { status: 413 });
@@ -57,7 +60,7 @@ async function relay(request: Request) {
       async cancel() { finish(); await reader.cancel(); },
     });
     return new Response(stream, { headers: { "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="public-science-data"',
-      "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" } });
+      "Cache-Control": browserCatalogCacheControl(url, upstream.headers.get("content-length")), "X-Content-Type-Options": "nosniff" } });
   } catch (error) {
     if (error instanceof Response) return error;
     return NextResponse.json({ error: "The public catalogue or model is temporarily unavailable." }, { status: 502 });

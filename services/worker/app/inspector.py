@@ -242,6 +242,24 @@ def _frame_time(header: fits.Header) -> float:
     return float(exposure_midpoint(header).time.utc.jd)
 
 
+def _inspected_warnings(job: Path) -> dict:
+    """The advisory pixel checks inspection already saved, by image.
+
+    Starting EXOTIC reads the same extracted observation again. The check decodes
+    every science image and is not an input to the reduction, so its saved answer
+    is kept for an image with the same path, dimensions and exposure midpoint.
+    """
+    try:
+        review = json.loads((job / "observation-review.json").read_text())
+        if review.get("frame_checks_version") != FRAME_CHECKS_VERSION:
+            return {}
+        return {(frame["path"], frame["width"], frame["height"], frame["jd"]): frame["warning"]
+                for frame in review["frames"] if frame.get("error") is None and "warning" in frame
+                and (frame["warning"] is None or isinstance(frame["warning"], str))}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
 def _number(header: fits.Header, names: tuple[str, ...]):
     # Optional pixel scale and exposure come only from valid header values.
     value = _header_value(header, names)
@@ -277,6 +295,7 @@ def prepare_observation(
         raise ValueError("The ZIP does not contain any science FITS images.")
     frames = []
     headers = {}
+    inspected = _inspected_warnings(output.parent) if build_initialization and not native else {}
     if inspection_progress:
         inspection_progress(.4, f"Reading FITS headers 0 of {len(science)}")
     for index, image in enumerate(science):
@@ -296,13 +315,14 @@ def prepare_observation(
             from .lco_pixels import is_banzai
             from .color_camera import bayer_pattern
             pattern = bayer_pattern(header)
+            saved = (relative, header["NAXIS1"], header["NAXIS2"], jd)
             frames.append({"path": relative, "name": image.name, "width": header["NAXIS1"],
                            "height": header["NAXIS2"], "observed_at": Time(jd, format="jd").isot,
                            "jd": jd, "error": None,
                            # Full-frame LCO pixel checks run once in background
                            # review, with counts, rather than blocking import or
                            # repeating the whole scan before EXOTIC can start.
-                           "warning": None if native or is_banzai(header) else frame_warning(image),
+                           "warning": None if native or is_banzai(header) else inspected[saved] if saved in inspected else frame_warning(image),
                            **({"bayer_pattern": pattern} if pattern else {})})
         except (OSError, ValueError, KeyError) as exc:
             reason = str(exc)

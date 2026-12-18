@@ -238,6 +238,40 @@ class ObservationSelectionTests(unittest.TestCase):
         self.assertNotIn("excluded_frames", review)
         self.assertEqual((self.dataset / "nested/constant.fits").read_bytes(), constant.read_bytes())
 
+    def test_starting_exotic_keeps_the_pixel_checks_inspection_saved(self):
+        constant = self.root / "constant.fits"
+        fits.writeto(constant, np.ones((100, 120)), fits.Header({"OBJECT": "CoRoT-2", "TELESCOP": "Cecilia",
+                                                               "DATE-OBS": "2019-08-23T04:19:33", "EXPTIME": 60}))
+        with zipfile.ZipFile(self.archive, "a") as bundle:
+            bundle.write(constant, "nested/constant.fits")
+        _, inspected = self.inspect()
+        self.assertIn("same value", inspected["frames"][0]["warning"])
+        selection = self.selection(excluded_frames=["nested/constant.fits"])
+        with patch("app.inspector.frame_warning", side_effect=AssertionError("checked again")) as check:
+            _, initialization = self.run_configuration(selection)
+        check.assert_not_called()
+        started = json.loads((self.root / "observation-review.json").read_text())
+        self.assertEqual(started["frames"], inspected["frames"])
+        staged = sorted(Path(initialization["user_info"]["Directory with FITS files"]).iterdir())
+        self.assertEqual(len(staged), 3)
+        # A different image, a different check version or a first inspection is measured, never assumed.
+        review = self.root / "observation-review.json"
+        for change in (lambda saved: saved["frames"][1].update(jd=saved["frames"][1]["jd"] + 1e-6),
+                       lambda saved: saved["frames"][1].update(width=119),
+                       lambda saved: saved.update(frame_checks_version=saved["frame_checks_version"] - 1),
+                       lambda saved: saved["frames"][1].pop("warning")):
+            saved = json.loads(json.dumps(inspected))
+            change(saved)
+            review.write_text(json.dumps(saved))
+            with patch("app.inspector.frame_warning", return_value="measured again") as check:
+                self.run_configuration(selection)
+            self.assertGreaterEqual(check.call_count, 1)
+            self.assertEqual(json.loads(review.read_text())["frames"][1]["warning"], "measured again")
+        review.write_text(json.dumps(inspected))
+        with patch("app.inspector.frame_warning", return_value="measured again") as check:
+            self.inspect()
+        self.assertEqual(check.call_count, 4)
+
     def test_reduction_cannot_start_without_user_selection(self):
         with self.assertRaisesRegex(ValueError, "Select the target"):
             self.run_configuration(None)

@@ -29,6 +29,13 @@ function initialize() {
   timer = setInterval(announce, 5000);
   window.addEventListener("pagehide", () => { localBusy = false; announce(); if (timer) clearInterval(timer); });
 }
+// Auto mode works on several observations at once, each in its own worker. The extra interpreters an
+// observation may start to speed up its own frame checks and plate solve are worth their memory only when
+// cores stand idle, so they are judged against the cores left for each observation.
+let concurrent = 1;
+export function setConcurrentObservations(count: number) { concurrent = Number.isFinite(count) && count >= 1 ? Math.floor(count) : 1; }
+/** Processor cores one observation can count on in this tab. */
+export function coresPerObservation() { return (typeof navigator === "undefined" ? 1 : navigator.hardwareConcurrency || 1) / concurrent; }
 export function setForegroundComputation(busy: boolean) { initialize(); localBusy = busy; announce(); }
 export function watchForegroundComputation(listener: (busy: boolean) => void) {
   initialize(); listeners.add(listener); listener(current()); return () => { listeners.delete(listener); };

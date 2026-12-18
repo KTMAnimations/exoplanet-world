@@ -50,6 +50,9 @@ def serial_photometry(namespace, _entry):
         namespace["aperPhot"] = original
 
 
+REFUSAL_RETRIES = 6
+
+
 def install_transport(origin):
     """Synchronous worker HTTP, through a bounded catalogue/model CORS relay.
 
@@ -76,7 +79,8 @@ def install_transport(origin):
         deadline = time.monotonic() + 65
         attempts = 2 if method == "GET" else 1
         host = urllib.parse.urlsplit(url).hostname
-        for attempt in range(attempts):
+        attempt = refusals = 0
+        while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise requests.Timeout(f"Reference download from {host} timed out. Retry this observation.")
@@ -91,10 +95,19 @@ def install_transport(origin):
             try:
                 xhr.send(data)
             except Exception as error:
-                if attempt + 1 < attempts and time.monotonic() < deadline:
+                attempt += 1
+                if attempt < attempts and time.monotonic() < deadline:
                     continue
                 raise requests.ConnectionError(f"Reference download from {host} failed or timed out. Retry this observation.") from error
-            if int(xhr.status) not in (429, 502, 503, 504) or attempt + 1 == attempts:
+            if int(xhr.status) == 429 and refusals < REFUSAL_RETRIES:
+                # This site's relay refuses before it asks the catalogue: the
+                # account's other observations have downloads open. Nothing was
+                # sent, so any method is asked again once they have had a moment.
+                refusals += 1
+                time.sleep(max(0, min(refusals, deadline - time.monotonic())))
+                continue
+            attempt += 1
+            if int(xhr.status) not in (502, 503, 504) or attempt == attempts:
                 break
         result = requests.Response()
         result.status_code = int(xhr.status)

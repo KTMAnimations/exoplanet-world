@@ -49,6 +49,7 @@ import { CandidateParameters } from "@/components/candidate-parameters";
 import { candidateParametersRequired, isCandidate, validatePlanetParameters } from "@/lib/planet-parameters";
 import { EclipsingBinaryNote } from "@/components/result-caution";
 import { AutoReview, type AutoDecision, type AutoReviewStatus } from "@/components/auto-review";
+import { coresPerObservation } from "@/lib/local-compute-budget";
 
 type Props = {
   localHelper?: boolean;
@@ -368,7 +369,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const referenceIndex = review?.frames.findIndex(item => item.path === referencePath) ?? -1;
   const referenceKey = review && referenceIndex >= 0 ? framePreviewKey(job.id, review.revision, loadAttempt, referenceIndex, "uploaded", "full") : "";
   const frameChecksPending = review?.frame_preparation && !["succeeded", "failed"].includes(framePreparation?.state ?? "");
-  const enoughMemoryForParallelSolve = typeof navigator !== "undefined" && navigator.hardwareConcurrency >= 8
+  const enoughMemoryForParallelSolve = typeof navigator !== "undefined" && coresPerObservation() >= 8
     && ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 0) >= 8;
   const startReferenceWork = step === "stars" || execution !== "browser" || !frameChecksPending || enoughMemoryForParallelSolve;
   const reviewVisible = Boolean(review && preview?.frame_review_revision === review.revision && !disabled);

@@ -19,6 +19,8 @@ export class BrowserFramePreparation {
   constructor(private readonly options: {
     jobId: string; workerURL: string; rpc: Rpc; current: () => boolean;
     progress: (status: FramePreparation) => void;
+    /** Processor cores this observation can count on, when the tab works on several at once. */
+    cores?: () => number;
   }) {}
 
   cancel() {
@@ -84,7 +86,7 @@ export class BrowserFramePreparation {
     const secondary = async () => {
       const memory = (navigator as Navigator & {deviceMemory?:number}).deviceMemory ?? 8;
       const pixels = queue.reduce((sum, index) => sum + (plan.review.frames[index].width ?? 0) * (plan.review.frames[index].height ?? 0), 0);
-      if (queue.length < 12 || navigator.hardwareConcurrency < 4 || memory < 4
+      if (queue.length < 12 || (this.options.cores?.() ?? navigator.hardwareConcurrency) < 4 || memory < 4
           || pixels < 16 * 1024 ** 2
           || plan.calibrations.reduce((sum, file) => sum + file.bytes, 0) > 128 * 1024 ** 2) return;
       try {

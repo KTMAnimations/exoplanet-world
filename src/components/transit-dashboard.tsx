@@ -80,7 +80,7 @@ import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selecti
 import { AutoHost, AutoModeSettings, AutoPickRows, AutoQueueRow, AutoQueueRunner, AutoQueueStatus, useAutoBad, useAutoDriving, useAutoPickCount, useAutoRetrying } from "@/components/auto-queue";
 import { AutoWatchdog } from "@/components/auto-watchdog";
 import { badDataReason, enqueueAuto } from "@/lib/auto-queue";
-import { releaseAutoItem, reportAutoReview, setSiteUpdating, useAutoMode, useAutoPicks, useAutoQueue, useAutoStage } from "@/lib/auto-mode";
+import { releaseAutoItem, reportAutoReview, setSiteUpdating, useAutoLane, useAutoMode, useAutoPicks, useAutoQueue } from "@/lib/auto-mode";
 
 const ReportRefit = dynamic(() => import("./report-refit").then(module => module.ReportRefit), { loading: () => <p role="status">Opening report…</p> });
 const LcoFilterRefit = dynamic(() => import("./lco-filter-refit").then(module => module.LcoFilterRefit), { loading: () => <p role="status">Loading filters…</p> });
@@ -1540,7 +1540,7 @@ function ObservationStage({ local, job, userId, observerCode, disabled, onConnec
   onStart: (selection: ReductionSelection | RefitSelection) => Promise<void>; onRetry: () => void; onEdit: () => void; onReset: () => void;
   onSubmit: () => void; onRetrySubmission: () => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null;
 }) {
-  const autoStage = useAutoStage();
+  const autoLane = useAutoLane(job.id);
   const reviewable = job.state === "ready" && !job.sourceName.toLowerCase().endsWith(".txt");
   // Auto mode takes this review's steps on the page itself while it is open, so they can be watched.
   const driving = useAutoDriving(job.id);
@@ -1556,8 +1556,8 @@ function ObservationStage({ local, job, userId, observerCode, disabled, onConnec
   // must not offer the same steps, or they would be taken twice.
   // `AutoHost` keeps its place in both branches, so the hand-over does not announce the page a second time.
   if (reviewable) return <><AutoHost id={job.id} />
-    {autoStage?.reviewing && autoStage.headless && autoStage.id === job.id
-      ? <section className="single-task"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>Opening review</h2><p role="status">{autoStage.message}</p></section>
+    {autoLane?.reviewing && autoLane.headless
+      ? <section className="single-task"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>Opening review</h2><p role="status">{autoLane.message}</p></section>
       : <>{driving && <p className="auto-queue-note" role="status">Auto mode is taking these steps. <button type="button" className="text-button" onClick={() => releaseAutoItem(driving, job.id)}>Review it myself</button></p>}
         <ObservationSelection key={job.id} job={job} connected={Boolean(observerCode)} disabled={disabled} onConnect={onConnect} onStart={start}
           auto={Boolean(driving)} onAuto={status => { if (driving) reportAutoReview(driving, job.id, status); }} /></>}</>;

@@ -1,7 +1,7 @@
 import { downloadDirectoryFrames, ORIGINAL_DOWNLOAD_CONCURRENCY } from "../src/lib/browser-directory-transfer.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowedBrowserCatalog, validBrowserCatalogQuery } from "../src/lib/browser-catalog.ts";
+import { allowedBrowserCatalog, browserCatalogCacheControl, validBrowserCatalogQuery } from "../src/lib/browser-catalog.ts";
 import { solvedTargetPixel } from "../src/lib/reference-aids.ts";
 import { archiveImportNeedsServer, DEFAULT_REDUCTION_EXECUTION, requestedExecution } from "../src/lib/reduction-execution.ts";
 import { readFileSync } from "node:fs";
@@ -165,6 +165,20 @@ test("browser catalogue relay allows public science data and rejects arbitrary h
   assert.equal(allowedBrowserCatalog("http://apps.aavso.org/vsp/api/chart/", "GET").protocol, "https:");
 });
 
+test("a browser keeps a complete PHOENIX model spectrum and asks again for anything that can change", () => {
+  const library = "https://ftp.gwdg.de/pub/misc/phoenix/SpecInt50FITS/PHOENIX-ACES-AGSS-COND-SPECINT-2011/";
+  const spectrum = allowedBrowserCatalog(library + "Z-0.0/lte06000-4.00-0.0.PHOENIX-ACES-AGSS-COND-SPECINT-2011.fits", "GET");
+  const kept = "private, max-age=31536000, immutable", day = "private, max-age=86400";
+  assert.equal(browserCatalogCacheControl(spectrum, "334080"), kept);
+  // An answer of unknown length, or one that is not whole FITS blocks, is not a complete spectrum.
+  for (const length of [null, "", "0", "334081", "1272", "-2880", "2880.5", "abc"]) assert.equal(browserCatalogCacheControl(spectrum, length), day, String(length));
+  for (const address of [library, library + "Z-0.0/", "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=select+pl_name+from+ps",
+    "https://apps.aavso.org/vsp/api/chart/?ra=12&dec=3", "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430.bsp",
+    "https://hpiers.obspm.fr/iers/eop/eopc04/lte06000.fits"]) {
+    assert.equal(browserCatalogCacheControl(allowedBrowserCatalog(address, "GET"), "334080"), day, address);
+  }
+});
+
 test("unverified FITS-header WCS never automatically selects a scientific target", () => {
   const reference = { reference_file: "image.fits", frame_review_revision: "revision", width: 100, height: 100 };
   const solution = { ...reference, solver: "header", state: "succeeded", planet_name: "WASP-12 b",
@@ -263,7 +277,7 @@ function browserAdapter({ storage, diagnosticsStatus = { state: "idle" }, timers
   vm.runInNewContext(source + '\nexports.currentRecord = currentRecord; exports.encodedRecord = encodedRecord; exports.observationStore = observationStore; exports.restoredBrowserJob = restoredBrowserJob; exports.useSavedRecords = records => { stored = async (_mode, operation, name = "observations") => name === "observations" && records ? operation({get: id => records.find(row => row.id === id), index: () => ({getAll: () => records})}) : undefined; };', { exports, require: name => ({
     '@/lib/jobs': { serializeQuality },
     './frame-preparation': preparation,
-    '@/lib/local-compute-budget': {claimBackgroundComputation: async () => () => {}, watchForegroundComputation: () => () => {}},
+    '@/lib/local-compute-budget': {claimBackgroundComputation: async () => () => {}, watchForegroundComputation: () => () => {}, coresPerObservation: () => 8},
     '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async response => {
       const data = await response.json(); if (!response.ok) throw new ApiResponseError(response.status,data.error); return data;
     }, ApiResponseError, scienceRuntimeNeedsReload }, '@/lib/browser-reference-image': { browserReferenceImage }, '@/lib/observation-review-draft': { seedReviewSession() {} },

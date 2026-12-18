@@ -2,7 +2,7 @@
 
 import { reportClientProblem } from "@/lib/client-log";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { addAutoImport, appendAutoNote, autoImportKey, autoReviewStop, autoStopPaused, parseAutoImports, parseAutoQueue, removeAutoImport, updateAutoItem, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "./auto-queue";
+import { AUTO_LANES_LIMIT, addAutoImport, appendAutoNote, autoCapacity, autoImportKey, autoReviewStop, autoStopPaused, parseAutoImports, parseAutoQueue, removeAutoImport, updateAutoItem, type AutoCapacity, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "./auto-queue";
 
 // Kept in this browser: whether the admin token was entered here, whether auto mode is on, and each account's queue.
 // The token gates features still being tried out. It is not a security boundary: auto mode does nothing an
@@ -111,20 +111,64 @@ export function releaseAutoItem(userId: string, id: string) {
 }
 
 /** What the queue is doing now, published by the tab that runs it. Not saved: it describes live work.
- *  `reviewing` means auto mode is taking the review steps for `id`. `headless` means the queue is taking them
- *  out of sight, on a hidden copy of the review; otherwise the observation's own page takes them, in view.
- *  `elsewhere` means another tab holds the queue. */
-export type AutoStage = { userId: string; id: string | null; message: string; percent: number | null; reviewing: boolean; headless: boolean; elsewhere: boolean };
+ *  `lanes` are the observations being worked on. For each, `reviewing` means auto mode is taking its review's
+ *  steps, and `headless` that it takes them out of sight, on a hidden copy of the review; otherwise the
+ *  observation's own page takes them, in view. `elsewhere` means another tab holds the queue. */
+export type AutoLaneStage = { id: string; message: string; percent: number | null; reviewing: boolean; headless: boolean };
+export type AutoStage = { userId: string; elsewhere: boolean; lanes: AutoLaneStage[] };
 let stage: AutoStage | null = null;
+let queueStage: Pick<AutoStage, "userId" | "elsewhere"> | null = null;
+const laneStages = new Map<string, AutoLaneStage>();
+const reviewMessages = new Map<string, string>();
 const stageListeners = new Set<() => void>();
-export function setAutoStage(next: AutoStage | null) {
-  if (stage === next || stage && next && (Object.keys(next) as (keyof AutoStage)[]).every(key => stage![key] === next[key])) return;
-  stage = next;
+function publishStage() {
+  stage = queueStage ? { ...queueStage, lanes: [...laneStages.values()] } : null;
   for (const listener of [...stageListeners]) listener();
+}
+/** The queue itself: whose it is and whether this tab runs it. Null while auto mode is off. */
+export function setAutoQueueStage(next: Pick<AutoStage, "userId" | "elsewhere"> | null) {
+  if (queueStage === next || queueStage && next && queueStage.userId === next.userId && queueStage.elsewhere === next.elsewhere) return;
+  queueStage = next;
+  publishStage();
+}
+/** One observation being worked on; null once the queue has let go of it. */
+export function setAutoLaneStage(id: string, next: AutoLaneStage | null) {
+  const current = laneStages.get(id);
+  if (!next) {
+    reviewMessages.delete(id);
+    if (!current) return;
+    laneStages.delete(id);
+  } else {
+    if (current && (Object.keys(next) as (keyof AutoLaneStage)[]).every(key => current[key] === next[key])) return;
+    laneStages.set(id, next);
+  }
+  publishStage();
 }
 const subscribeStage = (listener: () => void) => { stageListeners.add(listener); return () => { stageListeners.delete(listener); }; };
 export function useAutoStage() {
   return useSyncExternalStore(subscribeStage, () => stage, () => null);
+}
+/** What the queue is doing with one observation, or null when it is not working on it in this tab. */
+export function useAutoLane(id: string | undefined) {
+  const current = useAutoStage();
+  return id && current?.lanes.find(lane => lane.id === id) || null;
+}
+
+// How many observations this browser works on at once. A number saved under this key replaces the count
+// taken from the computer's cores, for a test or a computer that should be left some room.
+const LANES = "exoplanet-world:auto-lanes";
+const SERIAL: AutoCapacity = { lanes: 1, memory: Infinity };
+let capacity: { key: string; value: AutoCapacity } | null = null;
+function readCapacity() {
+  const chosen = read(LANES) ?? "";
+  if (capacity?.key === chosen) return capacity.value;
+  const measured = autoCapacity(navigator.hardwareConcurrency, (navigator as Navigator & { deviceMemory?: number }).deviceMemory);
+  const lanes = /^[1-9]$/.test(chosen) ? Math.min(AUTO_LANES_LIMIT, Number(chosen)) : measured.lanes;
+  capacity = { key: chosen, value: { ...measured, lanes } };
+  return capacity.value;
+}
+export function useAutoCapacity(): AutoCapacity {
+  return useSyncExternalStore(subscribe, readCapacity, () => SERIAL);
 }
 
 // The observation whose review page is on screen in this tab. Auto mode takes that review's steps on the page
@@ -150,11 +194,9 @@ export function useSiteUpdating() {
   return useSyncExternalStore(subscribeStage, () => updating, () => false);
 }
 
-// What the review being driven last reported, for the queue's progress line.
-let reviewMessage: { id: string; message: string } | null = null;
+/** What the review being driven for an observation last reported, for its row's progress line. */
 export function useAutoReviewMessage(id: string | undefined) {
-  const current = useSyncExternalStore(subscribeStage, () => reviewMessage, () => null);
-  return current && current.id === id ? current.message : null;
+  return useSyncExternalStore(subscribeStage, () => id ? reviewMessages.get(id) ?? null : null, () => null);
 }
 /** Records what a driven review reports: its current step, a choice it made, or that it needs a person. */
 export function reportAutoReview(userId: string, id: string, status: { state: "working" | "blocked"; message: string; note?: string; bad?: string }) {
@@ -172,8 +214,8 @@ export function reportAutoReview(userId: string, id: string, status: { state: "w
     reportClientProblem({ kind: "auto-stop", jobId: id, message: status.message.slice(0, 300), detail: `${stop.state}${stop.bad ? `: ${stop.bad}` : ""}` });
   }
   else {
-    if (reviewMessage?.id !== id || reviewMessage.message !== status.message) {
-      reviewMessage = { id, message: status.message };
+    if (reviewMessages.get(id) !== status.message) {
+      reviewMessages.set(id, status.message);
       for (const listener of [...stageListeners]) listener();
     }
     if (status.note) next = updateAutoItem(current, id, { note: appendAutoNote(item.note, status.note) });
