@@ -12,7 +12,7 @@ from playwright.async_api import Error as PlaywrightError
 from pydantic import SecretStr
 
 from .automation import SubmissionError, authenticate
-from .browser import BrowserSessions, MAX_SECONDS
+from .browser import BrowserSessions, MAX_SECONDS, saved_identity
 from .models import SubmissionStatus
 from .timing import measure
 from .verification import VerificationGate
@@ -169,6 +169,12 @@ class AavsoConnections:
                 device = credentials.load_device(attempt.owner_id, username) if saved_device else None
                 session = await self.browsers.create(attempt.owner_id, expected_code, token=attempt.token, navigate=False,
                                                      storage_state=device)
+                if saved_device and expected_code:
+                    # The live token check still runs. Only when its digest matches is the observer-code
+                    # lookup, and AAVSO's ten-second pause before it, skipped.
+                    session.observer_identity = saved_identity(
+                        {"observer_identity": credentials.load_identity(attempt.owner_id, username), "observer_code": expected_code},
+                        credentials.DEVICE_SECONDS)
                 self._verification(attempt, session)
                 async with session.lock:
                     await authenticate(session.page, username, password.get_secret_value(),

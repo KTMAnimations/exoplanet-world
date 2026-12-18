@@ -41,6 +41,25 @@ def remember_match(page: Page, key: tuple, entry_id: str) -> None:
     hints[key] = (entry_id, page.url == f"{SETTINGS}{key[0]}/{entry_id}/")
 
 
+def saved_matches(page: Page) -> dict[str, list]:
+    """This page's hints in a form that can be kept between sign-ins."""
+    return {json.dumps(key): [entry_id, direct] for key, (entry_id, direct) in _last_matches.get(page, {}).items()}
+
+
+def restore_matches(page: Page, saved: dict) -> None:
+    """Offer hints from an earlier sign-in. What this page matched itself is kept."""
+    hints = _last_matches.setdefault(page, {})
+    for text, value in saved.items():
+        try:
+            key = tuple(json.loads(text))
+            entry_id, direct = value
+        except (TypeError, ValueError):
+            continue
+        if (len(hints) < 64 and key and key[0] in {"sites", "equipment"} and isinstance(entry_id, str)
+                and re.fullmatch(r"[1-9][0-9]*", entry_id) and all(part is None or isinstance(part, str) for part in key)):
+            hints.setdefault(key, (entry_id, direct is True))
+
+
 @dataclass(frozen=True)
 class SetupField:
     key: str

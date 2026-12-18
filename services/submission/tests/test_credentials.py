@@ -60,12 +60,27 @@ class RememberedDeviceTests(unittest.TestCase):
         with patch("app.credentials.time.time", return_value=__import__("time").time() + credentials.DEVICE_SECONDS + 60):
             self.assertIsNone(credentials.load_device(owner, "user@example.com"))
 
+    def test_the_observer_lookup_is_kept_with_the_device_and_bound_to_the_same_login(self):
+        owner = uuid4()
+        lookup = {"token_sha256": "ab" * 32, "code": "TEST", "payload": {"obscode": "TEST"}, "checked_at": 1.0}
+        credentials.save(owner, "user@example.com", "private-password", "TEST")
+        credentials.save_device(owner, self.state)
+        self.assertIsNone(credentials.load_identity(owner, "user@example.com"))
+        credentials.save_device(owner, self.state, lookup)
+        self.assertNotIn(b"TEST", credentials.device_path(owner).read_bytes())
+        self.assertEqual(credentials.load_identity(owner, "User@Example.com"), lookup)
+        self.assertEqual(credentials.load_device(owner, "user@example.com"), self.state)
+        self.assertIsNone(credentials.load_identity(owner, "other@example.com"))
+        self.assertIsNone(credentials.load_identity(uuid4(), "user@example.com"))
+
     def test_claiming_moves_the_device_and_forgetting_the_login_removes_it(self):
         pending, canonical = uuid4(), uuid4()
+        lookup = {"token_sha256": "ab" * 32, "code": "TEST", "payload": {"obscode": "TEST"}, "checked_at": 1.0}
         credentials.save(pending, "user@example.com", "private-password", "TEST")
-        credentials.save_device(pending, self.state)
+        credentials.save_device(pending, self.state, lookup)
         credentials.claim(pending, canonical)
         self.assertIsNone(credentials.load_device(pending, "user@example.com"))
         self.assertEqual(credentials.load_device(canonical, "user@example.com"), self.state)
+        self.assertEqual(credentials.load_identity(canonical, "user@example.com"), lookup)
         credentials.delete(canonical)
         self.assertFalse(credentials.device_path(canonical).exists())

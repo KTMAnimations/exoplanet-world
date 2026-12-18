@@ -24,7 +24,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .automation import SubmissionError, submission_package, submit_form
 from .browser import BrowserSessions
 from .connections import AavsoConnections
-from .setup import ensure_observing_setup, setup_for_job
+from .setup import ensure_observing_setup, restore_matches, saved_matches, setup_for_job
 from .models import SubmissionProgress, SubmissionRequest, SubmissionResponse, SubmissionStatus
 from .outcomes import save_outcome
 from .portal_queue import PortalTurn, portal_idle
@@ -228,6 +228,8 @@ async def forget_account_connection(owner_id: UUID, _: Auth):
     for path in session_storage.root().glob("*.json"):
         session_storage.delete(path.stem, str(owner_id))
     credentials.delete(owner_id)
+    from . import setup_hints
+    setup_hints.delete(owner_id)
 
 
 @app.get("/health")
@@ -574,29 +576,70 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
                         from .lco_setup import validate_report
                         metadata = json.loads((work_root / str(request.job_id) / "observing-setup.json").read_text())
                         validate_report(metadata, report)
-                    progress(12, "Checking connected AAVSO session")
-                    profile = await browser_sessions.submission_profile(session, progress=profile_progress)
-                    if profile["observerCode"] != request.observer_code:
-                        raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "This AAVSO session belongs to a different observer code.")
-                    completed.append(f"Verified observer code {request.observer_code}")
-                    progress(25, "Loading saved observing sites from AAVSO")
-                    setup = await ensure_observing_setup(session.page, observing_setup, progress, completed.append)
-                    request.site_id = setup["siteId"]
-                    request.equipment_id = setup["equipmentId"]
-                    request.equipment_name = setup["equipmentName"]
-                    try:
-                        from .credentials import load as load_credentials
+                    from . import setup_hints
+                    from .credentials import load as load_credentials
+                    setup_key = json.dumps(observing_setup, sort_keys=True, default=str)
+                    checked_steps = len(completed)
+                    reused = False
+
+                    async def prepared(reuse: bool) -> tuple[dict, dict]:
+                        """The verified account and the AAVSO records for this setup. With `reuse`, a check
+                        this browser made within REUSE_SECONDS stands and AAVSO is not asked again."""
+                        nonlocal reused
+                        recent = browser_sessions.recent_profile(session) if reuse else None
+                        known = browser_sessions.recent_setup(session, setup_key) if reuse else None
+                        reused = bool(recent or known)
+                        if not recent:
+                            progress(12, "Checking connected AAVSO session")
+                        profile = recent or await browser_sessions.submission_profile(session, progress=profile_progress)
+                        if profile["observerCode"] != request.observer_code:
+                            raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "This AAVSO session belongs to a different observer code.")
+                        completed.append(f"Verified observer code {request.observer_code}")
+                        if known:
+                            setup, steps = known
+                            completed.extend(steps)
+                            return profile, setup
+                        progress(25, "Loading saved observing sites from AAVSO")
+                        hints = setup_hints.load(session.owner_id, request.observer_code)
+                        restore_matches(session.page, hints)
+                        verified = len(completed)
+                        setup = await ensure_observing_setup(session.page, observing_setup, progress, completed.append)
+                        browser_sessions.remember_setup(session, setup_key, (setup, tuple(completed[verified:])))
+                        matches = saved_matches(session.page)
+                        if matches != hints:
+                            try:
+                                setup_hints.save(session.owner_id, request.observer_code, matches)
+                            except OSError:
+                                pass  # The next sign-in reads the full list once more.
+                        return profile, setup
+
+                    async def send(profile: dict, setup: dict) -> SubmissionResponse:
+                        request.site_id = setup["siteId"]
+                        request.equipment_id = setup["equipmentId"]
+                        request.equipment_name = setup["equipmentName"]
                         saved_login = load_credentials(session.owner_id)
                         if saved_login and saved_login.get("observer_code") != request.observer_code:
                             saved_login = None
-                        result = await submit_form(session.page, request, report, images, form_progress,
-                                                   credentials=saved_login, on_complete=completed.append,
-                                                   on_authenticated=lambda: browser_sessions.persist(session, profile),
-                                                   renew_login=lambda: browser_sessions.renew_exosite_login(session, saved_login, progress=form_progress))
-                    except SubmissionError as exc:
-                        if not upload_started:
-                            raise
-                        result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=exc.public_message)
+                        return await submit_form(session.page, request, report, images, form_progress,
+                                                 credentials=saved_login, on_complete=completed.append,
+                                                 on_authenticated=lambda: browser_sessions.persist(session, profile),
+                                                 renew_login=lambda: browser_sessions.renew_exosite_login(session, saved_login, progress=form_progress))
+
+                    for reuse in (True, False):
+                        del completed[checked_steps:]
+                        try:
+                            result = await send(*await prepared(reuse))
+                            break
+                        except SubmissionError as exc:
+                            if upload_started:
+                                result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=exc.public_message)
+                                break
+                            # Nothing was sent. When an earlier check was relied on and AAVSO no longer
+                            # agrees with it, check the account and setup in full and send once.
+                            if not reused or exc.status not in {SubmissionStatus.SETUP_MISMATCH, SubmissionStatus.INTERACTION_REQUIRED,
+                                                                SubmissionStatus.INVALID_CREDENTIALS}:
+                                raise
+                            browser_sessions.forget_checks(session)
                     if result.status == SubmissionStatus.SUBMITTED:
                         completed.append(UPLOAD_ACKNOWLEDGED)
                         progress(92, "Confirming the AAVSO receipt")

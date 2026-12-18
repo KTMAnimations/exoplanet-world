@@ -227,6 +227,42 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         await ensure_observing_setup(self.page, self.setup)
         self.assertEqual(len(self.posts), 2, "Retries must not create duplicate sites or equipment")
 
+    async def test_a_new_sign_in_opens_the_records_matched_last_time_and_still_verifies_them(self):
+        from app.setup import restore_matches, saved_matches
+        # Several same-named sites at other coordinates, as an account that has used many telescopes holds.
+        for index in range(3):
+            self.sites[str(10 + index)] = {**self.saved_site(), "site_lat": str(10 + index)}
+        self.sites["42"] = self.saved_site()
+        self.equipment["84"] = self.saved_equipment()
+        await ensure_observing_setup(self.page, self.setup)
+        hints = json.loads(json.dumps(saved_matches(self.page)))
+
+        async def signed_in_again():
+            page = await self.browser.new_page()
+            page.set_default_timeout(5000)
+            await page.route("**/*", self.portal)
+            reads = []
+            page.on("request", lambda r: reads.append(r.url.removeprefix(SETTINGS)) if r.method == "GET" else None)
+            restore_matches(page, hints)
+            return page, reads
+
+        page, reads = await signed_in_again()
+        result = await ensure_observing_setup(page, self.setup)
+        self.assertEqual((result["siteId"], result["equipmentId"]), ("42", "84"))
+        self.assertEqual(reads, ["sites/42/", "equipment/84/"])
+        # The remembered site now has other coordinates: its fields decide, and a matching site is created.
+        self.sites["42"]["site_lat"] = "12.5"
+        page, reads = await signed_in_again()
+        result = await ensure_observing_setup(page, self.setup)
+        self.assertNotEqual(result["siteId"], "42")
+        self.assertEqual(self.sites[result["siteId"]], self.saved_site())
+        # A remembered record that AAVSO no longer has falls back to the full list.
+        del self.equipment["84"]
+        page, reads = await signed_in_again()
+        result = await ensure_observing_setup(page, self.setup)
+        self.assertIn("equipment/", reads)
+        self.assertEqual(self.equipment[result["equipmentId"]], self.saved_equipment())
+
     async def test_saved_equipment_is_rechecked_when_aavso_initially_omits_it(self):
         self.sites["42"] = self.saved_site()
         self.equipment_visibility_delay = 2

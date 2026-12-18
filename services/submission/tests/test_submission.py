@@ -716,6 +716,122 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('No upload was submitted', result.message)
         self.form.assert_not_awaited()
 
+    def recently_checked(self, *, account=True, setup=True):
+        """This browser verified the account and this observation's setup a moment ago."""
+        import time
+        from app.browser import RecentChecks
+        sessions = self.main.browser_sessions
+        self.session.observer_code = 'REAL'
+        self.addCleanup(sessions.forget_checks, self.session)
+        if account:
+            sessions.checks.setdefault(self.session.token, RecentChecks()).account = (time.monotonic(), {'observerCode': 'REAL'})
+        if setup:
+            sessions.remember_setup(self.session, '{}', ({'siteId': '42', 'equipmentId': '84', 'equipmentName': 'Cecilia'},
+                                                         ('Verified observing site: MicroObservatory', 'Verified equipment: Cecilia')))
+
+    async def test_a_queue_checks_the_account_and_setup_once_and_every_report_itself(self):
+        from contextlib import ExitStack
+        self.session.observer_code = 'REAL'
+        self.addCleanup(self.main.browser_sessions.forget_checks, self.session)
+        async def verify(_page, _setup, _progress, on_complete):
+            on_complete('Verified observing site: MicroObservatory')
+            return {'siteId': '42', 'equipmentId': '84', 'equipmentName': 'Cecilia'}
+        with ExitStack() as stack:
+            for item in self.flow(find=[None, self.receipt] * 3, profile=[{'observerCode': 'REAL'}] * 3):
+                stack.enter_context(item)
+            setup = stack.enter_context(patch('app.main.ensure_observing_setup', new=AsyncMock(side_effect=verify)))
+            profile = self.main.browser_sessions.submission_profile
+            self.assertEqual((await self.main.submit(self.req)).status, SubmissionStatus.SUBMITTED)
+            self.assertEqual((profile.await_count, setup.await_count), (1, 1))
+            # The same browser and the same setup, moments later: the second run reads only its own report at AAVSO.
+            self.recently_checked(setup=False)
+            self.req.attempt_id = uuid4()
+            with patch.object(self.main.submission_progress, 'set', wraps=self.main.submission_progress.set) as snapshots:
+                self.assertEqual((await self.main.submit(self.req)).status, SubmissionStatus.SUBMITTED)
+            self.assertEqual((profile.await_count, setup.await_count), (1, 1))
+            self.assertEqual((self.find.await_count, self.form.await_count), (4, 2))
+            completed = max((call.kwargs.get("completed", ()) for call in snapshots.call_args_list), key=len)
+            self.assertIn('Verified observer code REAL', completed)
+            self.assertEqual(completed.count('Verified observing site: MicroObservatory'), 1)
+            self.assertEqual((self.form.await_args.args[1].site_id, self.form.await_args.args[1].equipment_id), ('42', '84'))
+            # A different telescope's setup is verified at AAVSO even inside the same queue.
+            stack.enter_context(patch('app.main.setup_for_job', return_value={'site_name': 'Elsewhere'}))
+            self.req.attempt_id = uuid4()
+            self.assertEqual((await self.main.submit(self.req)).status, SubmissionStatus.SUBMITTED)
+            self.assertEqual((profile.await_count, setup.await_count), (1, 2))
+
+    async def test_a_reused_check_aavso_no_longer_accepts_is_repeated_in_full_before_anything_is_sent(self):
+        from app.models import SubmissionResponse
+        for status in (SubmissionStatus.SETUP_MISMATCH, SubmissionStatus.INTERACTION_REQUIRED, SubmissionStatus.INVALID_CREDENTIALS):
+            with self.subTest(status=status):
+                self.main.submission_progress.clear()
+                self.req.attempt_id = uuid4()
+                self.recently_checked()
+                calls = 0
+                async def form(_page, _request, _report, _images, progress, **kwargs):
+                    nonlocal calls
+                    calls += 1
+                    if calls == 1:
+                        raise SubmissionError(status, 'Exoplanet World could not identify the matching AAVSO site.')
+                    progress(88, 'Waiting for AAVSO receipt')
+                    return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message='AAVSO accepted the submission.', receipt_url=self.receipt)
+                with patch('app.main.ensure_observing_setup', new=AsyncMock(return_value={'siteId': '43', 'equipmentId': '85', 'equipmentName': 'Cecilia'})) as setup:
+                    patches = [item for index, item in enumerate(self.flow(form=form, downloaded=True)) if index != 4]
+                    from contextlib import ExitStack
+                    with ExitStack() as stack:
+                        for item in patches:
+                            stack.enter_context(item)
+                        snapshots = stack.enter_context(patch.object(self.main.submission_progress, 'set', wraps=self.main.submission_progress.set))
+                        result = await self.main.submit(self.req)
+                        self.main.browser_sessions.submission_profile.assert_awaited_once()
+                setup.assert_awaited_once()
+                self.assertEqual((result.status, calls), (SubmissionStatus.SUBMITTED, 2))
+                self.assertEqual(self.form.await_args.args[1].site_id, '43')
+                self.assertEqual(self.find.await_count, 1, 'the duplicate check is not repeated')
+                completed = max((call.kwargs.get("completed", ()) for call in snapshots.call_args_list), key=len)
+                self.assertEqual(completed.count('Verified observer code REAL'), 1)
+
+    async def test_only_a_refused_reuse_is_checked_again_and_never_after_the_upload_started(self):
+        refused = SubmissionError(SubmissionStatus.SETUP_MISMATCH, 'Exoplanet World could not identify the matching AAVSO site.')
+        # Nothing was reused: the full check already ran, so its failure stands.
+        result, _ = await self.run_flow(find=[None], form=[refused])
+        self.assertEqual(result.status, SubmissionStatus.SETUP_MISMATCH)
+        self.form.assert_awaited_once()
+        # A rejection says nothing about the reused checks.
+        self.main.submission_progress.clear()
+        self.req.attempt_id = uuid4()
+        self.recently_checked()
+        result, _ = await self.run_flow(find=[None], form=[SubmissionError(SubmissionStatus.REJECTED, 'Check AAVSO submission fields.')])
+        self.assertEqual(result.status, SubmissionStatus.REJECTED)
+        self.form.assert_awaited_once()
+        # Once the final click may have happened the form is never sent again.
+        self.main.submission_progress.clear()
+        self.req.attempt_id = uuid4()
+        self.recently_checked()
+        async def clicked(_page, _request, _report, _images, progress, **kwargs):
+            progress(88, 'Waiting for AAVSO receipt')
+            raise refused
+        result, _ = await self.run_flow(find=[None, self.receipt], form=clicked)
+        self.form.assert_awaited_once()
+        self.assertEqual(result.status, SubmissionStatus.SUBMITTED, 'the exact report was then found at AAVSO')
+
+    async def test_matched_records_are_offered_to_a_new_sign_in_and_saved_when_they_change(self):
+        hints = {'["sites", "micro"]': ['42', True]}
+        matched = {**hints, '["equipment", "42", "cecilia"]': ['84', True]}
+        for after, saves in ((matched, 1), (hints, 0)):
+            with self.subTest(saves=saves), patch('app.setup_hints.load', return_value=hints) as load, patch('app.setup_hints.save') as save, \
+                    patch('app.main.restore_matches') as restore, patch('app.main.saved_matches', return_value=after):
+                self.main.submission_progress.clear()
+                self.main.browser_sessions.forget_checks(self.session)
+                self.req.attempt_id = uuid4()
+                result, _ = await self.run_flow()
+                self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
+                load.assert_called_once_with(self.session.owner_id, 'REAL')
+                restore.assert_called_once_with(self.session.page, hints)
+                self.assertEqual(save.call_count, saves)
+                if saves:
+                    save.assert_called_once_with(self.session.owner_id, 'REAL', matched)
+
     async def test_page_failures_before_upload_retry_without_repeating_an_upload(self):
         from playwright.async_api import Error as PlaywrightError
         with patch.object(self.main.submission_progress, 'set', wraps=self.main.submission_progress.set) as snapshots:

@@ -221,7 +221,10 @@ class PortalSessionTests(unittest.IsolatedAsyncioTestCase):
             await self.sessions.persist(self.session, {"observerCode": "RVBA"})
             saved = (__import__("pathlib").Path(root) / f"{self.session.token}.json").read_text()
             self.assertNotIn("private-api-token", saved)
-            device.assert_called_once_with(self.session.owner_id, {"cookies": [], "origins": []})
+            (owner, cookies, lookup), _ = device.call_args
+            self.assertEqual((device.call_count, owner, cookies), (1, self.session.owner_id, {"cookies": [], "origins": []}))
+            self.assertEqual((lookup["code"], lookup["payload"]), ("RVBA", {"obscode": "RVBA"}))
+            self.assertNotIn("private-api-token", str(lookup))
             restored_page = MagicMock()
             restored_page.goto, restored_page.wait_for_url = AsyncMock(), AsyncMock()
             restored_page.url = self.page.url
@@ -236,6 +239,55 @@ class PortalSessionTests(unittest.IsolatedAsyncioTestCase):
         self.sessions.api_request.side_effect = self.observer_api("another-private-token")
         await self.sessions.profile(restored, include_equipment=False)
         self.assertEqual(self.code_reads(), 1)
+
+
+class RecentCheckTests(unittest.IsolatedAsyncioTestCase):
+    setUp, response, observer_api = PortalSessionTests.setUp, PortalSessionTests.response, PortalSessionTests.observer_api
+
+    async def test_a_queue_checks_the_account_once_and_a_later_submission_checks_again(self):
+        from app.browser import REUSE_SECONDS
+        self.sessions.api_request = AsyncMock(side_effect=self.observer_api())
+        self.assertIsNone(self.sessions.recent_profile(self.session))
+        verified = await self.sessions.profile(self.session, include_equipment=False)
+        requests = self.sessions.api_request.await_count
+        self.assertIs(self.sessions.recent_profile(self.session), verified)
+        self.assertIs(await self.sessions.submission_profile(self.session, reuse=True), verified)
+        self.assertEqual((self.sessions.api_request.await_count, self.page.goto.await_count), (requests, 1))
+        # Without `reuse`, as for a withdrawal, the live account is always checked.
+        await self.sessions.submission_profile(self.session)
+        self.assertEqual(self.sessions.api_request.await_count, requests + 1)
+        later = __import__("time").monotonic() + REUSE_SECONDS + 1
+        with patch("app.browser.time.monotonic", return_value=later):
+            self.assertIsNone(self.sessions.recent_profile(self.session))
+            await self.sessions.submission_profile(self.session, reuse=True)
+        self.assertEqual(self.sessions.api_request.await_count, requests + 2)
+
+    async def test_a_failed_account_check_or_a_changed_account_leaves_nothing_to_reuse(self):
+        self.sessions.api_request = AsyncMock(side_effect=self.observer_api())
+        await self.sessions.profile(self.session, include_equipment=False)
+        self.session.observer_code = "OTHER"
+        self.assertIsNone(self.sessions.recent_profile(self.session))
+        self.session.observer_code = "RVBA"
+        self.assertIsNotNone(self.sessions.recent_profile(self.session))
+        self.sessions.api_request = AsyncMock(return_value=self.response({}, status=401))
+        with self.assertRaises(SubmissionError):
+            await self.sessions.profile(self.session, include_equipment=False)
+        self.assertIsNone(self.sessions.recent_profile(self.session))
+
+    async def test_a_verified_setup_stands_for_the_same_browser_and_exact_setup_only(self):
+        from app.browser import REUSE_SECONDS
+        other = ConnectedBrowser("other", uuid4(), MagicMock(), MagicMock(), "RVBA")
+        self.sessions.remember_setup(self.session, "cecilia", {"siteId": "42"})
+        self.assertEqual(self.sessions.recent_setup(self.session, "cecilia"), {"siteId": "42"})
+        self.assertIsNone(self.sessions.recent_setup(self.session, "donald"))
+        self.assertIsNone(self.sessions.recent_setup(other, "cecilia"))
+        with patch("app.browser.time.monotonic", return_value=__import__("time").monotonic() + REUSE_SECONDS + 1):
+            self.assertIsNone(self.sessions.recent_setup(self.session, "cecilia"))
+        for index in range(40):
+            self.sessions.remember_setup(self.session, f"setup-{index}", {})
+        self.assertEqual(len(self.sessions.checks[self.session.token].setups), 32)
+        self.sessions.forget_checks(self.session)
+        self.assertIsNone(self.sessions.recent_setup(self.session, "setup-39"))
 
 
 class ApiProgressTests(unittest.IsolatedAsyncioTestCase):

@@ -55,24 +55,39 @@ def load(owner):
         return None
 
 
-def save_device(owner, storage_state: dict) -> None:
-    """Keep AAVSO's cookies only for a login the user chose to remember."""
+def save_device(owner, storage_state: dict, observer_identity: dict | None = None) -> None:
+    """Keep AAVSO's cookies only for a login the user chose to remember.
+
+    `observer_identity` is the observer-code lookup tied to a digest of AAVSO's API token.
+    A renewed login repeats the lookup unless its live token has the same digest."""
     saved = load(owner)
     if not saved:
         return
     _write(device_path(owner), {"owner": str(owner), "username": saved["username"].strip().lower(),
-                                "saved_at": time.time(), "storage_state": storage_state})
+                                "saved_at": time.time(), "storage_state": storage_state,
+                                **({"observer_identity": observer_identity} if observer_identity else {})})
 
 
-def load_device(owner, username: str):
+def _device(owner, username: str):
     try:
         saved = json.loads(cipher().decrypt(device_path(owner).read_bytes()))
         if (saved["owner"] != str(owner) or saved["username"] != username.strip().lower()
                 or not 0 <= time.time() - saved["saved_at"] <= DEVICE_SECONDS or not isinstance(saved["storage_state"], dict)):
             return None
-        return saved["storage_state"]
+        return saved
     except (OSError, ValueError, KeyError, TypeError, AttributeError, InvalidToken):
         return None
+
+
+def load_device(owner, username: str):
+    saved = _device(owner, username)
+    return saved["storage_state"] if saved else None
+
+
+def load_identity(owner, username: str) -> dict | None:
+    saved = _device(owner, username)
+    identity = saved.get("observer_identity") if saved else None
+    return identity if isinstance(identity, dict) else None
 
 
 def delete(owner):
@@ -84,8 +99,9 @@ def claim(owner, user):
     saved = load(owner)
     if saved:
         device = load_device(owner, saved["username"])
+        identity = load_identity(owner, saved["username"])
         save(user, saved["username"], saved["password"], saved["observer_code"])
         if device is not None:
-            save_device(user, device)
+            save_device(user, device, identity)
         if owner != user:
             delete(owner)

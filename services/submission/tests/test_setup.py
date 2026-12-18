@@ -11,6 +11,46 @@ from app.automation import SubmissionError
 from app.setup import _signing_in, existing_entries, open_create, open_settings, save_form, settle_form_change, matching_site, matching_equipment, form_option, SetupField, equipment_fields, match_field, numeric_match, saved_entry_id, setup_for_job, confirm_saved_entry
 
 
+class MatchHintTests(unittest.TestCase):
+    def test_matches_survive_a_new_browser_page_and_malformed_hints_are_ignored(self):
+        from app.setup import match_key, remember_match, restore_matches, saved_matches, _last_matches, SETTINGS
+        setup = {"site_name": "MicroObservatory", "latitude": "31.68", "longitude": "-110.88", "altitude": "1268",
+                 "equipment_name": "MicroObservatory (Cecilia)", "aperture": "152", "focal_length": "560", "filters": "CV"}
+        first = MagicMock(url=f"{SETTINGS}sites/42/")
+        remember_match(first, match_key(setup), "42")
+        first.url = f"{SETTINGS}equipment/"
+        remember_match(first, match_key(setup, "42"), "84")
+        saved = json.loads(json.dumps(saved_matches(first)))
+        second = MagicMock()
+        restore_matches(second, {**saved, "not json": ["1", True], '["elsewhere", "x"]': ["1", True], '["sites", 5]': ["1", True],
+                                 '["sites", "a"]': ["../7", True], '["sites", "b"]': "7", '["sites", "c"]': [7, True], "[]": ["1", True]})
+        self.assertEqual(_last_matches[second], {match_key(setup): ("42", True), match_key(setup, "42"): ("84", False)})
+        # What this page matched itself is newer than a saved hint.
+        remember_match(second, match_key(setup), "43")
+        restore_matches(second, saved)
+        self.assertEqual(_last_matches[second][match_key(setup)][0], "43")
+        self.assertEqual(saved_matches(MagicMock()), {})
+
+    def test_hints_are_private_bound_to_the_account_and_removed_with_it(self):
+        import os
+        from app import setup_hints
+        owner = uuid4()
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXORELAY_AAVSO_SESSION_ROOT": root}):
+            self.assertEqual(setup_hints.load(owner, "TEST"), {})
+            matches = {f'["sites", "{index}"]': [str(index + 1), True] for index in range(70)}
+            setup_hints.save(owner, "TEST", matches)
+            self.assertEqual(setup_hints.path(owner).stat().st_mode & 0o777, 0o600)
+            self.assertEqual(setup_hints.load(owner, "TEST"), dict(list(matches.items())[-64:]))
+            self.assertEqual(setup_hints.load(owner, "OTHER"), {})
+            self.assertEqual(setup_hints.load(uuid4(), "TEST"), {})
+            self.assertEqual([path.name for path in Path(root).iterdir()], [setup_hints.path(owner).name])
+            setup_hints.path(owner).write_text("not json")
+            self.assertEqual(setup_hints.load(owner, "TEST"), {})
+            setup_hints.delete(owner)
+            setup_hints.delete(owner)
+            self.assertFalse(setup_hints.path(owner).exists())
+
+
 class SetupTests(unittest.TestCase):
     def test_uses_uploaded_site_metadata_and_recognized_nasa_hardware(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -24,6 +24,10 @@ MAX_SECONDS = 12 * 60 * 60
 # The live token check runs before every action; the observer-code lookup it
 # gates is reused for the session's life, also after the service restarts.
 OBSERVER_CACHE_SECONDS = MAX_SECONDS
+# A queue of submissions checks the account and each observing setup once. A check
+# made in this browser stands for this long; whatever AAVSO then refuses before an
+# upload is checked again in full.
+REUSE_SECONDS = 15 * 60
 
 
 @dataclass(frozen=True)
@@ -32,6 +36,14 @@ class VerifiedObserver:
     checked_at: float
     code: str
     payload: object
+    max_age: float = OBSERVER_CACHE_SECONDS
+
+
+@dataclass
+class RecentChecks:
+    """What one signed-in browser last verified at AAVSO, with monotonic times."""
+    account: tuple[float, dict] | None = None
+    setups: dict[str, tuple[float, object]] = field(default_factory=dict)
 
 
 @dataclass
@@ -69,13 +81,13 @@ def read_observer_code(payload) -> str | None:
     return None
 
 
-def saved_identity(saved: dict) -> VerifiedObserver | None:
+def saved_identity(saved: dict, max_age: float = OBSERVER_CACHE_SECONDS) -> VerifiedObserver | None:
     identity = saved.get("observer_identity")
     try:
         age = time.time() - identity["checked_at"]
-        if identity["code"] != saved["observer_code"] or not 0 <= age < OBSERVER_CACHE_SECONDS:
+        if identity["code"] != saved["observer_code"] or not 0 <= age < max_age:
             return None
-        return VerifiedObserver(bytes.fromhex(identity["token_sha256"]), time.monotonic() - age, identity["code"], identity["payload"])
+        return VerifiedObserver(bytes.fromhex(identity["token_sha256"]), time.monotonic() - age, identity["code"], identity["payload"], max_age)
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -90,6 +102,32 @@ class BrowserSessions:
         self.cleanup_task = None
         self.api_lock = asyncio.Lock()
         self.next_api_at = 0.0
+        self.checks: dict[str, RecentChecks] = {}
+
+    def recent_profile(self, session: ConnectedBrowser) -> dict | None:
+        """The account as verified in this browser within REUSE_SECONDS."""
+        checks = self.checks.get(session.token)
+        if not checks or not checks.account:
+            return None
+        checked_at, profile = checks.account
+        fresh = 0 <= time.monotonic() - checked_at < REUSE_SECONDS
+        return profile if fresh and profile.get("observerCode") == session.observer_code else None
+
+    def recent_setup(self, session: ConnectedBrowser, key: str):
+        """What was remembered when this exact setup was verified within REUSE_SECONDS."""
+        checks = self.checks.get(session.token)
+        checked_at, setup = checks.setups.get(key, (None, None)) if checks else (None, None)
+        return setup if checked_at is not None and 0 <= time.monotonic() - checked_at < REUSE_SECONDS else None
+
+    def remember_setup(self, session: ConnectedBrowser, key: str, setup) -> None:
+        setups = self.checks.setdefault(session.token, RecentChecks()).setups
+        setups.pop(key, None)
+        while len(setups) >= 32:
+            del setups[next(iter(setups))]
+        setups[key] = (time.monotonic(), setup)
+
+    def forget_checks(self, session: ConnectedBrowser) -> None:
+        self.checks.pop(session.token, None)
 
     async def close(self) -> None:
         if self.cleanup_task:
@@ -155,21 +193,22 @@ class BrowserSessions:
         age = time.monotonic() - session.created_at
         state = await session.context.storage_state()
         identity = session.observer_identity
+        # A digest of the live token, never the token itself.
+        lookup = {"token_sha256": identity.token_digest.hex(), "code": identity.code, "payload": identity.payload,
+                  "checked_at": time.time() - (time.monotonic() - identity.checked_at)
+                  } if identity and identity.code == session.observer_code else None
         session_storage.save(session.token, {
             "owner_id": str(session.owner_id), "observer_code": session.observer_code,
             "expires_at": time.time() + min(MAX_SECONDS - age, IDLE_SECONDS),
             "created_at": time.time() - age, "profile": profile,
             "storage_state": state,
-            # A digest of the live token, never the token itself.
-            **({"observer_identity": {"token_sha256": identity.token_digest.hex(), "code": identity.code, "payload": identity.payload,
-                                      "checked_at": time.time() - (time.monotonic() - identity.checked_at)}}
-               if identity and identity.code == session.observer_code else {}),
+            **({"observer_identity": lookup} if lookup else {}),
         })
         session.persisted_at = time.monotonic()
         session.saved_profile = profile
         from . import credentials
         try:
-            credentials.save_device(session.owner_id, state)
+            credentials.save_device(session.owner_id, state, lookup)
         except (OSError, ValueError):
             pass  # A remembered device is a convenience; the session itself is saved.
 
@@ -208,6 +247,7 @@ class BrowserSessions:
         session_storage.delete(token, str(owner_id))
         session = self.sessions.get(token)
         if session and session.owner_id == owner_id:
+            self.checks.pop(token, None)
             if session.verification:
                 session.verification.cancel()
             async with session.lock:
@@ -274,7 +314,10 @@ class BrowserSessions:
             session.verification = previous_gate
             await context.close()
 
-    async def submission_profile(self, session: ConnectedBrowser, *, progress=None) -> dict:
+    async def submission_profile(self, session: ConnectedBrowser, *, progress=None, reuse: bool = False) -> dict:
+        recent = self.recent_profile(session) if reuse else None
+        if recent:
+            return recent
         try:
             return await self.profile(session, include_equipment=False, progress=progress)
         except SubmissionError as exc:
@@ -299,6 +342,7 @@ class BrowserSessions:
         # context before we ask the API for a token. Exosite login alone cannot.
         # authenticate() already navigated here. Reuse only that immediate
         # return, with the settings controls present and a fresh token check below.
+        self.checks.setdefault(session.token, RecentChecks()).account = None
         if after_login and await account_settings_ready(session.page):
             await verify_if_needed(session.page)
         else:
@@ -334,7 +378,7 @@ class BrowserSessions:
         # reused, within this browser, for a bounded time; no token is persisted.
         token_digest = hashlib.sha256(token.encode()).digest()
         identity = session.observer_identity
-        if identity and identity.token_digest == token_digest and 0 <= time.monotonic() - identity.checked_at < OBSERVER_CACHE_SECONDS:
+        if identity and identity.token_digest == token_digest and 0 <= time.monotonic() - identity.checked_at < identity.max_age:
             observer, code = identity.payload, identity.code
         else:
             session.observer_identity = None
@@ -373,4 +417,6 @@ class BrowserSessions:
             equipment = await equipment_response.json() if equipment_response.ok else []
         session.observer_code = code
         session.observer_identity = identity
-        return {"observerCode": code, "observer": observer, "equipment": equipment}
+        profile = {"observerCode": code, "observer": observer, "equipment": equipment}
+        self.checks.setdefault(session.token, RecentChecks()).account = (time.monotonic(), profile)
+        return profile

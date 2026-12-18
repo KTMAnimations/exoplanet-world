@@ -55,12 +55,37 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(attempt.state, "connected")
         self.assertFalse(self.browsers.profile.call_args.kwargs["include_equipment"])
 
+    async def test_renewing_a_remembered_login_offers_its_saved_observer_lookup_for_the_live_token_check(self):
+        import time
+        from app import credentials
+        saved = {"username": "observer@example.com", "password": "saved-private-password", "observer_code": "RVBA"}
+        lookup = {"token_sha256": "ab" * 32, "code": "RVBA", "payload": {"obscode": "RVBA"}, "checked_at": time.time() - 3 * 86400}
+        for stored, kept in ((lookup, True), ({**lookup, "code": "OTHER"}, False),
+                             ({**lookup, "checked_at": time.time() - credentials.DEVICE_SECONDS - 60}, False), (None, False)):
+            with self.subTest(stored=stored), patch("app.credentials.load", return_value=saved), patch("app.credentials.load_device", return_value=None), \
+                    patch("app.credentials.load_identity", return_value=stored), patch("app.credentials.save"), \
+                    patch("app.connections.authenticate", new_callable=AsyncMock):
+                self.session.observer_identity = "unset"
+                attempt = await self.connections.resume(self.owner, "RVBA")
+                await attempt.task
+                await self.connections.delete(attempt.token, self.owner)
+                identity = self.session.observer_identity
+                self.assertEqual(identity is not None, kept)
+                if kept:
+                    # Three days old: still offered for a remembered device, and only ever
+                    # used when AAVSO's live token has this digest.
+                    self.assertEqual((identity.code, identity.token_digest, identity.max_age), ("RVBA", bytes.fromhex("ab" * 32), credentials.DEVICE_SECONDS))
+
     async def test_a_typed_password_never_signs_in_from_saved_cookies(self):
         with patch("app.credentials.load_device") as remembered, patch("app.connections.authenticate", new_callable=AsyncMock):
             attempt = await self.connections.start(self.owner, "observer@example.com", SecretStr("typed-password"), "RVBA", None, remember_login=True)
             await attempt.task
         remembered.assert_not_called()
         self.assertIsNone(self.browsers.create.call_args.kwargs["storage_state"])
+        with patch("app.credentials.load_identity") as lookup, patch("app.connections.authenticate", new_callable=AsyncMock):
+            attempt = await self.connections.start(self.owner, "observer@example.com", SecretStr("typed-password"), "RVBA", None, remember_login=True)
+            await attempt.task
+        lookup.assert_not_called()
 
     async def test_authenticates_on_the_backend_without_exposing_credentials_or_browser_controls(self):
         with patch("app.connections.authenticate", new_callable=AsyncMock) as login:
