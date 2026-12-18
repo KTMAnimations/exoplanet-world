@@ -54,6 +54,14 @@ export const appendAutoNote = (existing: string | undefined, note: string | unde
 export const retryStoppedAuto = (items: AutoQueueItem[]) => items.some(item => item.state === "review" || item.state === "failed")
   ? items.filter(item => item.state !== "review" && item.state !== "failed") : items;
 
+/** A person asked for what failed to be run again. Each goes back to waiting with a fresh count of tries.
+ *  Bad data stays failed: the same frames give the same answer. */
+export const retryFailedAuto = (items: AutoQueueItem[]): AutoQueueItem[] => items.some(item => item.state === "failed" && !item.bad)
+  ? items.map(item => item.state === "failed" && !item.bad ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" } : item) : items;
+/** The same for datasets the server would not import. */
+export const retryFailedImports = (items: AutoImport[]): AutoImport[] => items.some(item => item.state === "failed")
+  ? items.map(({ note, refusals, ...item }) => item.state === "failed" ? { ...item, state: "waiting" } : { ...item, ...(note === undefined ? {} : { note }), ...(refusals === undefined ? {} : { refusals }) }) : items;
+
 export function autoQueueCounts(items: AutoQueueItem[]) {
   const count = (state: AutoQueueState) => items.filter(item => item.state === state).length;
   const bad = items.filter(item => item.state === "failed" && item.bad).length;

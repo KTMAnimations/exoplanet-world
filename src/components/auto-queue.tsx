@@ -12,7 +12,7 @@ import type { JobRecord } from "@/lib/jobs";
 import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
-import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoCandidate, autoImportOutcome, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, reconcileAuto, removeAutoImport, retryStoppedAuto,
+import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoCandidate, autoImportOutcome, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
   settleAutoImport, updateAutoItem, type AutoFacts, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoStage, useAutoHost, useAutoImports, useAutoMode, useAutoQueue, useAutoReviewMessage, useAutoStage } from "@/lib/auto-mode";
@@ -314,17 +314,20 @@ export function useAutoDriving(id: string) {
  *  row in Observations carries its progress. Away from that list the line names the one running and links there. */
 export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: string; jobs: JobRecord[]; away?: boolean }) {
   const { enabled } = useAutoMode();
-  const { items } = useAutoQueue(userId);
-  const imports = useAutoImports(userId).items;
+  const { items, change } = useAutoQueue(userId);
+  const { items: imports, change: changeImports } = useAutoImports(userId);
   const stage = useAutoStage();
   if (!enabled || !userId) return null;
   const summary = queueSummary(items, imports);
+  // Bad data is not offered again: the same frames fail the same way.
+  const failed = items.some(item => item.state === "failed" && !item.bad) || imports.some(item => item.state === "failed");
   if (!summary) return away ? <p className="auto-queue-note" role="status">Auto mode is on.</p> : null;
   const running = away ? items.find(item => item.state === "working" && stage?.id === item.id) : undefined;
   const name = running && (jobs.find(job => job.id === running.id)?.target ?? running.name);
   return <p className="auto-queue-note" role="status">Auto queue: {summary}{running && stage?.message ? ` · ${name}: ${stage.message}` : ""}
     {stage?.elsewhere ? " · Running in another tab." : ""}{away && <> <Link href="/observations">Observations<NavigationProgress /></Link></>}
-    {(items.some(item => item.state === "waiting" || item.state === "working") || imports.some(item => item.state === "waiting")) && !stage?.elsewhere && <> <ProgressWindowButton /></>}</p>;
+    {(items.some(item => item.state === "waiting" || item.state === "working") || imports.some(item => item.state === "waiting")) && !stage?.elsewhere && <> <ProgressWindowButton /></>}
+    {failed && !away && <> <button type="button" className="text-button" onClick={() => { change(retryFailedAuto); changeImports(retryFailedImports); }}>Try failed again</button></>}</p>;
 }
 
 const ARCHIVE_NAME: Record<AutoImportProvider, string> = { microobservatory: "MicroObservatory", lco: "Las Cumbres Observatory", liverpool: "Liverpool Telescope" };

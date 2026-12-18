@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
+import { retryFailedAuto, retryFailedImports, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
@@ -175,6 +175,28 @@ test("a run cut off by a reload is restored each time, and a failed run is run a
   // The page holds program files a release replaced: the queue holds until it is reloaded, then restores the run.
   assert.deepEqual(autoStep(working, { state: "failed", error: "Scientific files unavailable. Reload this page." }, undefined), { kind: "wait", message: "Reload this page to continue" });
   assert.deepEqual(autoFailure({ error: "The site was updated while this observation was open. Try again to restore it.", message: "Browser science stopped" }), { kind: "retry" });
+});
+
+test("Try again puts failed observations and refused imports back in the queue, and leaves bad data and reviews alone", () => {
+  const items = [
+    { id: "a", name: "A", addedAt: 1, state: "failed", execution: "browser", note: "The archive did not answer. Tried 3 times.", attempts: 2, retriedAt: 5, interruptions: 3 },
+    { id: "b", name: "B", addedAt: 2, state: "failed", execution: "browser", note: "At least five frames are needed for a reduction.", bad: "Too few frames" },
+    { id: "c", name: "C", addedAt: 3, state: "review", execution: "browser", note: "Planet not identified." },
+    { id: "d", name: "D", addedAt: 4, state: "done", execution: "server" },
+  ];
+  const again = retryFailedAuto(items);
+  assert.deepEqual(again[0], { id: "a", name: "A", addedAt: 1, state: "waiting", execution: "browser" });
+  assert.deepEqual(again.slice(1), items.slice(1));
+  assert.equal(retryFailedAuto(again), again);
+  // The account still holds the failed import: with its count of tries cleared, the queue asks for it again.
+  assert.deepEqual(autoStep(again[0], undefined, { state: "failed", progress: 3, error: "This complete sequence needs about 1.5 GB free for import, review and reduction; 1.4 GB is available." }), { kind: "again" });
+  const picks = [
+    { key: "liverpool:x", provider: "liverpool", runId: "x", name: "X", addedAt: 1, state: "failed", note: "The archive did not answer.", refusals: 120 },
+    { key: "liverpool:y", provider: "liverpool", runId: "y", name: "Y", addedAt: 2, state: "waiting", refusals: 4, query: { target: "Y" } },
+  ];
+  const picked = retryFailedImports(picks);
+  assert.deepEqual(picked, [{ key: "liverpool:x", provider: "liverpool", runId: "x", name: "X", addedAt: 1, state: "waiting" }, picks[1]]);
+  assert.equal(retryFailedImports(picked), picked);
 });
 
 test("a server observation follows the account's record", () => {

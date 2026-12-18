@@ -55,6 +55,8 @@ async def main():
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.on('console', lambda message: message.type == 'error' and print('CONSOLE:', message.text[:300], flush=True))
 
+        retried = []
+
         async def handle(route):
             request = route.request
             address = urllib.parse.urlparse(request.url)
@@ -135,6 +137,10 @@ async def main():
                 jobid, rest = match.groups()
                 if not rest: return await reply({'job': jobs[jobid]}) if jobid in jobs else await reply({'error': 'Observation not found'}, 404)
                 if rest == '/inputs': return await reply({'expired': False, 'restore': 'upload', 'expires_at': None})
+                if rest == '/retry' and request.method == 'POST' and jobs.get(jobid, {}).get('state') == 'failed':
+                    retried.append(jobid)
+                    jobs[jobid].update(state='queued', progress=3, message='Queued for inspection', error=None)
+                    return await reply({'job': jobs[jobid]})
                 if rest.startswith('/artifacts/'): return await reply({'error': 'Not saved to the account in this test'}, 404)
             unexpected.append(f'{request.method} {path}')
             return await reply({'error': 'Unexpected test request: ' + path}, 404)
@@ -194,6 +200,27 @@ async def main():
                 assert [body['runId'] for body in posts['bodies']] == ['run-0', 'run-0', 'run-1', 'run-2', 'run-3', 'run-4'], posts['bodies']
                 assert all(body.get('confirmImport') is False for body in posts['bodies'])
                 await page.screenshot(path=str(args.output / 'picks-after.png'), full_page=True)
+                # An import that failed for a reason other than its data, and was given up on, stays failed until
+                # "Try failed again" is pressed. Bad data is left as it is.
+                stuck = list(jobs)[2]
+                jobs[stuck].update(state='failed', message='Import failed', error='This complete sequence needs about 1.5 GB free for import, review and reduction; 1.4 GB is available.')
+                await page.evaluate("""([key, id, note]) => localStorage.setItem(key, JSON.stringify(JSON.parse(localStorage.getItem(key)).map(item => item.id === id ? { ...item, state: 'failed', note, attempts: 2 } : item)))""",
+                                    [f"exoplanet-world:auto-queue:2:{user['id']}", stuck, jobs[stuck]['error'] + ' Tried 3 times.'])
+                await page.reload()
+                line = page.locator('.auto-queue-note').filter(has_text='Auto queue:')
+                await page.wait_for_function("() => /1 failed · 2 bad data/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=120000)
+                await asyncio.sleep(5)
+                assert not retried, retried
+                print('Stuck:', await line.inner_text(), flush=True)
+                await page.screenshot(path=str(args.output / 'picks-failed.png'), full_page=True)
+                await page.get_by_role('button', name='Try failed again', exact=True).click()
+                await page.wait_for_function("() => !/ failed/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=30000)
+                for _ in range(60):
+                    if retried: break
+                    await asyncio.sleep(1)
+                text = await line.inner_text()
+                print('After Try failed again:', text, 'retried:', len(retried), flush=True)
+                assert retried == [stuck] and '2 bad data' in text and 'Try failed again' not in text, (retried, text)
                 assert not unexpected, unexpected
                 print('PASS', flush=True)
                 return

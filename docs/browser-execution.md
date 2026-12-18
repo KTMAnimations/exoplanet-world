@@ -304,6 +304,11 @@ not import stays as a "not imported" row with the reason. In the archive list a
 dataset whose observation is waiting or running reads "In the queue" and cannot be
 added again; one already in the workspace reads "Import again" and asks first.
 
+An observation or pick that stays failed is not run again unprompted. "Try failed
+again" on the queue line in Observations puts every failed observation and every pick
+that was not imported back in the queue with a fresh count of tries. Bad data and
+observations that need review are left as they are.
+
 The pop-out progress window shows one "Auto queue" entry for as long as the queue has
 work, beside the running observation's own entry, so it stays open from the first
 observation to the last. Browsers open it only after a click: adding to the queue
