@@ -323,6 +323,56 @@ class InputRetentionTests(unittest.TestCase):
             for index, root in enumerate(jobs):
                 self.assertEqual((root / 'dataset').exists(), index not in (1, 2))
 
+    def test_expiry_takes_the_worker_locks_one_observation_at_a_time(self):
+        from threading import Lock
+
+        class CountingLock:
+            def __init__(self, refuse=()):
+                self.inner, self.calls, self.refuse = Lock(), 0, set(refuse)
+            def acquire(self, blocking=True, timeout=-1):
+                self.calls += 1
+                return False if self.calls in self.refuse else self.inner.acquire(blocking, timeout)
+            def release(self):
+                self.inner.release()
+            def locked(self):
+                return self.inner.locked()
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXORELAY_WORK_ROOT': folder}):
+            from app import main
+            store = JobStore()
+            roots = []
+            for _ in range(3):
+                root, _ = self.observation(folder); roots.append(root)
+                store.create(ReductionStatus(job_id=root.name, state=JobState.READY, progress=18, message='Saved'))
+            held = []
+            expire = retention.expire
+
+            def watched(root, **kwargs):
+                held.append(main.job_lock.locked())
+                return expire(root, **kwargs)
+
+            lock = CountingLock()
+            with patch.object(main, 'store', store), patch.object(main, 'job_lock', lock), patch.object(main.input_retention, 'expire', watched):
+                result = main.cleanup_inactive_inputs()
+                self.assertEqual(result['expired_jobs'], 3)
+                self.assertEqual(lock.calls, 3, 'one turn per observation, not one for the whole pass')
+                self.assertEqual(held, [True, True, True], 'each expiry still runs under the locks')
+                self.assertFalse(lock.locked())
+                # Expired observations hold no source bytes: a later pass passes them by without taking the locks.
+                main.cleanup_inactive_inputs()
+                self.assertEqual(lock.calls, 3)
+
+            store2 = JobStore()
+            more = []
+            for _ in range(3):
+                root, _ = self.observation(folder); more.append(root)
+                store2.create(ReductionStatus(job_id=root.name, state=JobState.READY, progress=18, message='Saved'))
+            # A busy lock skips only that observation; the others are still expired in the same pass.
+            with patch.object(main, 'store', store2), patch.object(main, 'job_lock', CountingLock(refuse={2})):
+                result = main.cleanup_inactive_inputs()
+            self.assertEqual((result['expired_jobs'], result['busy_jobs']), (2, 1))
+            self.assertEqual(sum((root / 'dataset').exists() for root in more), 1)
+
     def test_opening_stale_inputs_expires_before_touch_and_restore_reuses_same_cancelled_id(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXORELAY_WORK_ROOT': folder}):
             from app import main

@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import asyncio
 import logging
-from contextlib import asynccontextmanager, suppress, ExitStack
+from contextlib import asynccontextmanager, contextmanager, suppress, ExitStack
 import json
 import secrets
 import sqlite3
@@ -130,40 +130,66 @@ def submit_job(job_id, operation, request, *, executor=None, previous=None):
         raise HTTPException(status_code=503, detail="The worker could not accept this observation. Retry in a moment.") from exc
 
 
-def cleanup_storage() -> dict:
-    # The nonblocking lock set excludes every producer/reader of cached pixels.
-    # If any reduction, preparation or image aid is busy, wait for the next pass.
-    locks = [job_lock, preview_lock, executions.lock, frame_preparation.lock,
-             plate_solver.lock, comparison_suggester.lock, diagnostics.lock]
+@contextmanager
+def storage_turn(*, idle_only: bool = False):
+    """Every worker lock, taken without waiting, for one observation's share of a storage pass.
+
+    A pass used to hold these for its whole scan of the work folder, minutes after a restart, and every import,
+    deletion and review waited behind it. Holding them per observation keeps the same exclusion for the files being
+    changed while the rest of the worker carries on between observations. Yields False when any lock is busy, and with
+    idle_only also while any reduction, preparation or image aid is running."""
     with ExitStack() as held:
-        for lock in locks:
+        for lock in (job_lock, preview_lock, executions.lock, frame_preparation.lock,
+                     plate_solver.lock, comparison_suggester.lock, diagnostics.lock):
             if not lock.acquire(blocking=False):
-                return {"skipped": "busy"}
+                yield False
+                return
             held.callback(lock.release)
-        if executions.jobs or any(manager.tasks for manager in (frame_preparation, plate_solver, comparison_suggester, diagnostics)):
+        yield not (idle_only and (executions.jobs or any(
+            manager.tasks for manager in (frame_preparation, plate_solver, comparison_suggester, diagnostics))))
+
+
+class _LiveStates:
+    """An observation's state read when its turn comes, not from a list taken before the pass."""
+    def get(self, job: str, default=None):
+        return job_states([job]).get(job, default)
+
+
+def cleanup_storage() -> dict:
+    # The locks exclude every producer/reader of cached pixels. While any reduction, preparation or image aid is
+    # busy the pass stops, and the next one starts over.
+    with storage_turn(idle_only=True) as free:
+        if not free:
             return {"skipped": "busy"}
-        with store._connect() as connection:
-            states = {row["job_id"]: row["state"] for row in connection.execute("SELECT job_id, state FROM jobs")}
-        return cleanup_generated(store.path.parent, states,
-            budget=int(os.environ.get("EXOPLANET_WORLD_PREVIEW_CACHE_BYTES", os.environ.get("EXORELAY_PREVIEW_CACHE_BYTES", 2 * 1024**3))))
+    return cleanup_generated(store.path.parent, _LiveStates(), turn=lambda: storage_turn(idle_only=True),
+        budget=int(os.environ.get("EXOPLANET_WORLD_PREVIEW_CACHE_BYTES", os.environ.get("EXORELAY_PREVIEW_CACHE_BYTES", 2 * 1024**3))))
+
+
+EXPIRABLE = {"ready", "failed", "cancelled", "succeeded"}
 
 
 def cleanup_inactive_inputs(job_id: str | None = None) -> dict:
-    locks = [job_lock, preview_lock, executions.lock, frame_preparation.lock,
-             plate_solver.lock, comparison_suggester.lock, diagnostics.lock]
-    with ExitStack() as held:
-        for lock in locks:
-            if not lock.acquire(blocking=False):
-                return {"skipped": "busy"}
-            held.callback(lock.release)
-        with store._connect() as connection:
-            states = {row["job_id"]: row["state"] for row in connection.execute(
-                "SELECT job_id,state FROM jobs" + (" WHERE job_id=?" if job_id is not None else ""),
-                (job_id,) if job_id is not None else ())}
-        removed, count = 0, 0
-        for job, state in states.items():
-            root = store.path.parent / job
-            if state not in {"ready", "failed", "cancelled", "succeeded"} or executions.active(job):
+    removed, count, busy = 0, 0, 0
+    for job, listed in job_states(None if job_id is None else [job_id]).items():
+        root = store.path.parent / job
+        # A first look without locks: most observations are in use, not idle yet, or hold no source bytes any more.
+        # Only the rest take the locks, one observation at a time.
+        if listed not in EXPIRABLE or root.is_symlink() or not root.is_dir():
+            continue
+        try:
+            saved = input_retention.record(root)
+            if time.time() - input_retention.last_used(root, saved) < input_retention.idle_seconds(listed, root):
+                continue
+            if saved.get("expired_at") and next(input_retention.sources(root), None) is None:
+                continue
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # Looked at again under the locks, where a failure is logged.
+        with storage_turn() as free:
+            if not free:
+                busy += 1
+                continue
+            state = job_states([job]).get(job)
+            if state not in EXPIRABLE or executions.active(job):
                 continue
             paths = [path for manager in (frame_preparation, plate_solver, comparison_suggester, diagnostics)
                      for path in [*manager.tasks, *getattr(manager, "catalog_tasks", {})]]
@@ -176,7 +202,7 @@ def cleanup_inactive_inputs(job_id: str | None = None) -> dict:
                     count += bool(size)
                 except (OSError, ValueError, KeyError, TypeError):
                     logging.getLogger(__name__).exception("Could not expire inputs for %s", job)
-        return {"expired_bytes": removed, "expired_jobs": count}
+    return {"expired_bytes": removed, "expired_jobs": count, **({"busy_jobs": busy} if busy else {})}
 
 
 def job_states(job_ids: list[str] | None = None) -> dict[str, str]:

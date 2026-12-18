@@ -96,6 +96,56 @@ class StorageTests(unittest.TestCase):
         stop.assert_called_once_with(process)
         process.wait.assert_not_called()
 
+    def test_generated_cleanup_takes_one_turn_per_observation_and_stops_when_busy(self):
+        from contextlib import contextmanager
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            names = [f'0000000{i}-0000-0000-0000-000000000000' for i in range(3)]
+            for name in names:
+                (root / name / 'preview-calibration').mkdir(parents=True)
+                (root / name / 'preview-calibration' / 'frame.npy').write_bytes(b'x' * 10)
+            turns = []
+
+            @contextmanager
+            def turn():
+                turns.append(1)
+                yield len(turns) != 2
+
+            result = cleanup_generated(root, {name: 'ready' for name in names}, turn=turn)
+            self.assertEqual(result.get('skipped'), 'busy')
+            self.assertEqual(len(turns), 2, 'the pass stops at the first busy turn')
+
+            turns.clear()
+
+            @contextmanager
+            def free():
+                turns.append(1)
+                yield True
+
+            cleanup_generated(root, {name: 'ready' for name in names}, turn=free)
+            self.assertEqual(len(turns), 3)
+
+    def test_a_cache_reopened_during_the_pass_is_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            job = root / '00000000-0000-0000-0000-000000000000'
+            cache = job / 'preview-calibration'; cache.mkdir(parents=True)
+            (cache / 'frame.npy').write_bytes(b'x' * 100)
+            (job / 'dataset').mkdir(); (job / 'dataset' / 'frame.fits').write_bytes(b'original')
+            old = time.time() - 10 * 86400
+            os.utime(cache, (old, old))
+
+            class Reopened:
+                calls = 0
+                def get(self, name, default=None):
+                    self.calls += 1
+                    return 'ready' if self.calls == 1 else 'running'
+
+            with patch('app.storage.has_originals', return_value=True):
+                result = cleanup_generated(root, Reopened(), budget=0)
+            self.assertTrue(cache.exists())
+            self.assertEqual(result['preview_jobs'], 0)
+
     def test_worker_maintenance_defers_while_a_cache_producer_is_active(self):
         from app import main
         from unittest.mock import MagicMock

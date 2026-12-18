@@ -6,7 +6,9 @@ import json
 import re
 import shutil
 import time
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
+from typing import Callable
 
 GIB = 1024 ** 3
 JOB_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
@@ -134,9 +136,21 @@ def remove_science_input(job: Path) -> int:
     return size
 
 
-def cleanup_generated(work_root: Path, states: dict[str, str], *, budget: int = 2 * GIB,
-                      max_age: float = 7 * 86400, idle_age: float = 3600, now: float | None = None) -> dict:
-    """Caller must exclude concurrent review/solver/reduction work with its locks.
+@contextmanager
+def _caller_holds_locks():
+    yield True
+
+
+def _cache_access(job: Path, cache: Path) -> float:
+    return max(cache.stat().st_mtime, (job / ".cache-access").stat().st_mtime if (job / ".cache-access").exists() else 0)
+
+
+def cleanup_generated(work_root: Path, states, *, budget: int = 2 * GIB,
+                      max_age: float = 7 * 86400, idle_age: float = 3600, now: float | None = None,
+                      turn: Callable[[], AbstractContextManager[bool]] = _caller_holds_locks) -> dict:
+    """Each observation is handled inside `turn()`, which excludes concurrent review/solver/reduction work and
+    yields False while any is busy; the pass then stops and the next one starts over. By default the caller holds
+    the locks for the whole pass. `states.get(job)` is read inside the turn, so it may look the state up live.
 
     Cache eviction preserves unknown jobs, symlinks and missing originals.
     Submitted FITS expiration additionally requires a durable receipt marker.
@@ -151,35 +165,50 @@ def cleanup_generated(work_root: Path, states: dict[str, str], *, budget: int = 
     for job in work_root.iterdir():
         if not JOB_ID.fullmatch(job.name) or job.is_symlink() or not job.is_dir():
             continue
-        state = states.get(job.name)
-        if state == "succeeded":
-            removed["submitted_input_bytes"] += release_submitted_inputs(job)
-            marker = job / "submitted-input-retention.json"
-            if marker.is_file() and not marker.is_symlink() and RECEIPT.fullmatch(json.loads(marker.read_text()).get("receipt_url", "")):
-                from .result_storage import compact_results
-                record = job / "results-storage.json"
-                saved = json.loads(record.read_text()) if record.is_file() and not record.is_symlink() else {}
-                # A package/refit can materialize files for submission. Leave them
-                # available for an hour; submission itself times out at 20 minutes.
-                if now - saved.get("restored_at", 0) >= 3600:
-                    result = compact_results(job)
-                    if result:
-                        removed["result_bytes_saved"] += result["original_allocated_bytes"] - result["archive_allocated_bytes"] - result["metadata_allocated_bytes"]
-                        removed["result_jobs_compacted"] += 1
-        cache = job / "preview-calibration"
-        if cache.is_dir() and not cache.is_symlink():
-            size = tree_size(cache)
-            total += size
-            access = max(cache.stat().st_mtime, (job / ".cache-access").stat().st_mtime if (job / ".cache-access").exists() else 0)
-            if state in TERMINAL | {"ready"} and now - access >= idle_age and has_originals(job):
-                candidates.append((access, job.name, cache, size))
-        if state == "succeeded":
-            removed["science_input_bytes"] += remove_science_input(job)
-    for access, _name, cache, size in sorted(candidates):
+        with turn() as free:
+            if not free:
+                return {**removed, "skipped": "busy"}
+            total += _cleanup_job(job, states.get(job.name), now, idle_age, removed, candidates)
+    for access, name, cache, size in sorted(candidates):
         if total <= budget and now - access < max_age:
             continue
-        shutil.rmtree(cache)
+        with turn() as free:
+            if not free:
+                return {**removed, "preview_bytes_remaining": total, "skipped": "busy"}
+            # Checked again: the observation may have been opened or rerun since it was measured.
+            if (cache.is_symlink() or not cache.is_dir() or states.get(name) not in TERMINAL | {"ready"}
+                    or now - _cache_access(cache.parent, cache) < idle_age):
+                continue
+            shutil.rmtree(cache)
         total -= size
         removed["preview_bytes"] += size
         removed["preview_jobs"] += 1
     return {**removed, "preview_bytes_remaining": total}
+
+
+def _cleanup_job(job: Path, state, now: float, idle_age: float, removed: dict, candidates: list) -> int:
+    """One observation's share of cleanup_generated; returns the size of its preview cache."""
+    size = 0
+    if state == "succeeded":
+        removed["submitted_input_bytes"] += release_submitted_inputs(job)
+        marker = job / "submitted-input-retention.json"
+        if marker.is_file() and not marker.is_symlink() and RECEIPT.fullmatch(json.loads(marker.read_text()).get("receipt_url", "")):
+            from .result_storage import compact_results
+            record = job / "results-storage.json"
+            saved = json.loads(record.read_text()) if record.is_file() and not record.is_symlink() else {}
+            # A package/refit can materialize files for submission. Leave them
+            # available for an hour; submission itself times out at 20 minutes.
+            if now - saved.get("restored_at", 0) >= 3600:
+                result = compact_results(job)
+                if result:
+                    removed["result_bytes_saved"] += result["original_allocated_bytes"] - result["archive_allocated_bytes"] - result["metadata_allocated_bytes"]
+                    removed["result_jobs_compacted"] += 1
+    cache = job / "preview-calibration"
+    if cache.is_dir() and not cache.is_symlink():
+        size = tree_size(cache)
+        access = _cache_access(job, cache)
+        if state in TERMINAL | {"ready"} and now - access >= idle_age and has_originals(job):
+            candidates.append((access, job.name, cache, size))
+    if state == "succeeded":
+        removed["science_input_bytes"] += remove_science_input(job)
+    return size
