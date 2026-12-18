@@ -6,7 +6,6 @@ import logging
 from contextlib import asynccontextmanager, suppress, ExitStack
 import json
 import secrets
-import shutil
 import sqlite3
 import time
 import zipfile
@@ -27,6 +26,7 @@ from .storage import cleanup_generated, remove_science_input, require_space, Sto
 from .store import JobStore
 from .executions import JobExecutions, ReductionCancelled, check_cancelled
 from .runner import _safe_child
+from . import removal
 from .exotic_fit_validation import MINIMUM_FIT_FRAMES, validate_frame_count
 from .inspector import calibration_review, refresh_review_settings, validate_calibration_inputs, validate_selection
 from .reference_context import reference_context, review_revision
@@ -71,6 +71,8 @@ async def lifespan(_app):
         # Reductions fall back to this copy only while NASA is offline.
         Thread(target=nasa_snapshot.maintain, args=(nasa_snapshot.folder(store.path.parent), catalog_stopping),
                name="nasa-catalog-copy", daemon=True).start()
+    # Folders of observations deleted just before the last restart.
+    removal.sweep(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve())
     task = asyncio.create_task(maintain())
     try:
         yield
@@ -1403,7 +1405,8 @@ def delete_upload(job_id: UUID, _: Auth) -> None:
                 plate_solver.cancel_all(job_path / "dataset")
                 comparison_suggester.cancel_all(job_path / "dataset")
                 diagnostics.cancel_all(job_path / "dataset")
-                shutil.rmtree(job_path)
+                # Out of its place at once; its files are removed after the locks are released.
+                removal.remove(job_path)
         store.delete_upload(job)
 
 

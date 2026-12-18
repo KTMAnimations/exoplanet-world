@@ -56,6 +56,7 @@ async def main():
         page.on('console', lambda message: message.type == 'error' and print('CONSOLE:', message.text[:300], flush=True))
 
         retried = []
+        deletions = {'open': 0, 'most': 0, 'asked': []}
 
         async def handle(route):
             request = route.request
@@ -135,6 +136,13 @@ async def main():
             match = re.fullmatch(r'/api/jobs/([^/]+)(/.*)?', path)
             if match:
                 jobid, rest = match.groups()
+                if not rest and request.method == 'DELETE' and jobid in jobs:
+                    # The account takes a while over each deletion; the page must not wait for it.
+                    deletions['open'] += 1; deletions['most'] = max(deletions['most'], deletions['open']); deletions['asked'].append(jobid)
+                    await asyncio.sleep(6)
+                    deletions['open'] -= 1
+                    jobs.pop(jobid, None)
+                    return await reply({'removed': True})
                 if not rest: return await reply({'job': jobs[jobid]}) if jobid in jobs else await reply({'error': 'Observation not found'}, 404)
                 if rest == '/inputs': return await reply({'expired': False, 'restore': 'upload', 'expires_at': None})
                 if rest == '/retry' and request.method == 'POST' and jobs.get(jobid, {}).get('state') == 'failed':
@@ -243,6 +251,25 @@ async def main():
                 text = await line.inner_text()
                 print('After Try failed again:', text, 'retried:', len(retried), flush=True)
                 assert set(retried) == set(stuck) and '2 bad data' in text and 'Try failed again' not in text, (retried, text)
+                # Deleting: each bad-data row has a delete button. Both rows go at once, and the second
+                # deletion starts while the account is still working on the first.
+                before = await page.locator('.observation-row').count()
+                buttons = page.locator('a.observation-row button[aria-label^="Delete "]')
+                assert await buttons.count() == 2, await buttons.count()
+                started = time.monotonic()
+                await buttons.first.click()
+                await page.wait_for_function("count => document.querySelectorAll('.observation-row').length === count", arg=before - 1, timeout=1500)
+                await buttons.first.click()
+                await page.wait_for_function("count => document.querySelectorAll('.observation-row').length === count", arg=before - 2, timeout=1500)
+                gone = time.monotonic() - started
+                for _ in range(40):
+                    if len(deletions['asked']) == 2: break
+                    await asyncio.sleep(0.1)
+                print(f'Deleted: both rows gone after {gone:.1f}s; requests open at once: {deletions["most"]}', flush=True)
+                assert len(deletions['asked']) == 2 and deletions['most'] == 2 and deletions['open'] == 2, deletions
+                await page.wait_for_function("() => !/bad data/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=30000)
+                await asyncio.sleep(8)
+                assert await page.locator('.observation-row').count() == before - 2 and deletions['open'] == 0, deletions
                 assert not unexpected, unexpected
                 print('PASS', flush=True)
                 return

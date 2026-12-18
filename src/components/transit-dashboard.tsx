@@ -139,6 +139,8 @@ function Wordmark() {
   return <BrandLogo />;
 }
 
+const NO_JOBS: ReadonlySet<string> = new Set();
+
 export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -168,16 +170,23 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   // location chosen for it, else the usual one for its kind.
   const queueExecution = (job: JobRecord): ReductionExecution => browser.jobs.some(item => item.id === job.id && !item.serverMode) ? "browser"
     : (user && storedExecutionChoice(user.id, job.id)) || defaultAccountExecution(job);
+  // Deletions under way, by observation. Each one leaves the page at once and finishes by itself, so a slow
+  // one never holds up the next. One that fails shows its observation again.
+  const removingJobs = useRef(new Set<string>());
+  const [hiddenJobs, setHiddenJobs] = useState<ReadonlySet<string>>(NO_JOBS);
+  // Observations being deleted are left out everywhere a person or the auto queue would see them.
+  const listedJobs = useMemo(() => hiddenJobs.size ? jobs.filter(job => !hiddenJobs.has(job.id)) : jobs, [jobs, hiddenJobs]);
+  const listedBrowserJobs = useMemo(() => hiddenJobs.size ? browser.jobs.filter(job => !hiddenJobs.has(job.id)) : browser.jobs, [browser.jobs, hiddenJobs]);
   const visibleJobs = useMemo(() => {
-    const local = new Map(browser.jobs.filter(item => !item.serverMode).map(item => [item.id, item]));
-    if (!local.size) return jobs;
-    const combined = jobs.map(job => {
+    const local = new Map(listedBrowserJobs.filter(item => !item.serverMode).map(item => [item.id, item]));
+    if (!local.size) return listedJobs;
+    const combined = listedJobs.map(job => {
       const saved = local.get(job.id);
       local.delete(job.id);
       return saved && job.state !== "succeeded" && !(!job.execution && ["uploading", "queued", "running", "deleting"].includes(job.state)) ? saved : job;
     });
     return combined.concat(Array.from(local.values()));
-  }, [jobs, browser.jobs]);
+  }, [listedJobs, listedBrowserJobs]);
   const activeJob = visibleJobs.find(job => job.id === routeJobId) ?? null;
   const browserJob = browser.jobs.find(job => job.id === routeJobId && !job.serverMode);
   const [observationError, setObservationError] = useState<{ id: string; message: string } | null>(null);
@@ -214,7 +223,6 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const jobActionBusy = jobAction !== null;
   const mutatingJob = useRef<string | null>(null);
   const [deleteCandidate, setDeleteCandidate] = useState<JobRecord | null>(null);
-  const [deleteError, setDeleteError] = useState("");
   const [authOpen, setAuthOpen] = useState(false);
 
   const [connectOpen, setConnectOpen] = useState(false);
@@ -444,8 +452,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         const updates = new Map(payload.jobs.map(job => [job.id, job]));
         setJobs(current => {
           const currentIds = new Set(current.map(job => job.id));
-          const next = [...payload.jobs.filter(job => !previous.has(job.id) && !currentIds.has(job.id)),
-            ...current.map(job => previous.get(job.id) === job && mutatingJob.current !== job.id
+          const next = [...payload.jobs.filter(job => !previous.has(job.id) && !currentIds.has(job.id) && !removingJobs.current.has(job.id)),
+            ...current.map(job => previous.get(job.id) === job && mutatingJob.current !== job.id && !removingJobs.current.has(job.id)
               ? updates.get(job.id) ?? job : job)];
           lastListing.current.jobs = next;
           return next;
@@ -513,19 +521,19 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     const controller = new AbortController();
     const polling = new Set<string>();
     const pollJob = async (id: string) => {
-      if (polling.has(id) || mutatingJob.current === id) return;
+      if (polling.has(id) || mutatingJob.current === id || removingJobs.current.has(id)) return;
       polling.add(id);
       const snapshot = latestJobs.current.find(job => job.id === id);
       try {
         const response = await fetch(`/api/jobs/${encodeURIComponent(id)}`, { cache: "no-store", signal: controller.signal });
-        if (response.status === 404 && snapshot && !snapshot.execution && !controller.signal.aborted && mutatingJob.current !== id) {
+        if (response.status === 404 && snapshot && !snapshot.execution && !controller.signal.aborted && mutatingJob.current !== id && !removingJobs.current.has(id)) {
           setJobs(current => current.filter(job => job !== snapshot));
           setObservationError({ id, message: "Observation not found." });
           return;
         }
         if (!response.ok) return;
         const payload = (await response.json()) as { job: JobRecord };
-        if (!payload.job || controller.signal.aborted || mutatingJob.current === id) return;
+        if (!payload.job || controller.signal.aborted || mutatingJob.current === id || removingJobs.current.has(id)) return;
         setJobs(current => current.map(job => job.id === id && job === snapshot ? payload.job : job));
       } catch {
         // Keep the last durable status and poll again.
@@ -823,22 +831,33 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     return () => abort.abort();
   }, [unlistedCopies, browserDiscard]);
 
-  const requestDeletion = (job: JobRecord) => { setDeleteError(""); setDeleteCandidate(job); };
+  const requestDeletion = (job: JobRecord) => setDeleteCandidate(job);
 
   const stopObservation = async (job: JobRecord, remove: boolean, markBadData = false) => {
-    if (jobActionBusy) return;
-    const finishDeletion = () => {
-      clearObservationDrafts(job.id);
-      setJobs(current => current.filter(item => item.id !== job.id));
-      setDeleteCandidate(null);
+    // A deletion waits for nothing but the same observation; stopping a run is still one action at a time.
+    if (removingJobs.current.has(job.id) || (remove ? mutatingJob.current === job.id : jobActionBusy)) return;
+    const leavePage = () => {
       if (window.location.pathname !== observationPath(job.id)) return;
       // The source picker and the upload form share /observations/new.
       setCheckoutOpened(false);
       router.replace(job.progress >= 19 ? "/observations" : "/observations/new");
     };
-    setJobAction(remove ? "removing" : "cancelling");
-    if (remove) setDeleteError("");
-    mutatingJob.current = job.id;
+    let removed = false;
+    const finishDeletion = () => {
+      removed = true;
+      clearObservationDrafts(job.id);
+      setJobs(current => current.filter(item => item.id !== job.id));
+    };
+    if (remove) {
+      // Gone from the page now. The account and this browser finish removing it in the background.
+      removingJobs.current.add(job.id);
+      setHiddenJobs(current => new Set(current).add(job.id));
+      setDeleteCandidate(current => current?.id === job.id ? null : current);
+      leavePage();
+    } else {
+      setJobAction("cancelling");
+      mutatingJob.current = job.id;
+    }
     try {
       await browser.cancelPrefetch(job.id);
       let workspace = browser.workspace;
@@ -897,11 +916,17 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       }
     } catch (error) {
       const message = apiErrorMessage(error, remove ? "Could not delete this observation" : "Could not stop this observation");
-      setToast(message);
-      if (remove) setDeleteError(message);
+      // Several deletions can be under way, so a failed one is named.
+      setToast(remove ? `${job.target ?? job.sourceName}: ${message}` : message);
     } finally {
-      mutatingJob.current = null;
-      setJobAction(null);
+      if (!remove) {
+        mutatingJob.current = null;
+        setJobAction(null);
+      } else if (!removed) {
+        // Not deleted: it is shown again as it was. A deleted one stays out, whatever a list read in the meantime says.
+        removingJobs.current.delete(job.id);
+        setHiddenJobs(current => { const next = new Set(current); next.delete(job.id); return next; });
+      }
     }
   };
 
@@ -1252,7 +1277,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const pages: Record<View, React.ReactNode> = {
     observations: <ObservationsIndex loading={loading} user={user} jobs={visibleJobs} accountJobIds={jobs.map(job => job.id)}
       submission={{ submit: openSubmission, busy: submissionBusy || submissionPreparation === "connecting", progress: submissionProgress, error: submissionError, connectOpen }} browserJobIds={browser.jobs.filter(job => !job.serverMode).map(job => job.id)} onNew={beginNew} onSignIn={openSignIn}
-      deleting={jobActionBusy} onDelete={job => void stopObservation(job, true, /^(MicroObservatory|LCO|Liverpool)-/.test(job.sourceName))}
+      onDelete={job => void stopObservation(job, true, /^(MicroObservatory|LCO|Liverpool)-/.test(job.sourceName))}
       onJobUpdated={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); if (job.submission?.state === "submitted") void loadGallery(); }} onReconnect={() => setConnectOpen(true)} />,
     workbench: routeJobId && (loading || (user && !activeJob))
       ? <div className="product-page page-enter"><header className="page-head"><h1>Observation</h1></header><section className="records-empty records-empty--message" aria-live="polite">
@@ -1268,7 +1293,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   return (
     <div className="app-shell">
       <JobActivity jobs={visibleJobs} signedIn={Boolean(user)} choosing={Boolean(user && isNewObservationPath(pathname))} />
-      <AutoQueueRunner user={user} jobs={jobs} browserJobs={browser.jobs} visible={visibleJobs} loaded={!loading && browser.savedLoaded} executionFor={queueExecution} onImported={adoptQueuedImport} onChanged={job => setJobs(current => current.map(item => item.id === job.id ? job : item))}
+      <AutoQueueRunner user={user} jobs={listedJobs} browserJobs={listedBrowserJobs} visible={visibleJobs} loaded={!loading && browser.savedLoaded} executionFor={queueExecution} onImported={adoptQueuedImport} onChanged={job => setJobs(current => current.map(item => item.id === job.id ? job : item))}
         acquire={browser.acquire} release={browser.release} startServer={startReadyJob} />
       <header className="site-header">
         <div className="workspace-brand">
@@ -1347,8 +1372,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         </Modal>
       )}
 
-      {deleteCandidate && <Modal onClose={() => { if (!jobActionBusy) setDeleteCandidate(null); }}>
-        <DeleteObservationOptions key={deleteCandidate.id} job={deleteCandidate} busy={jobActionBusy} error={deleteError} onCancel={() => setDeleteCandidate(null)} onDelete={markBadData => void stopObservation(deleteCandidate, true, markBadData)} />
+      {deleteCandidate && <Modal onClose={() => setDeleteCandidate(null)}>
+        <DeleteObservationOptions key={deleteCandidate.id} job={deleteCandidate} busy={false} onCancel={() => setDeleteCandidate(null)} onDelete={markBadData => void stopObservation(deleteCandidate, true, markBadData)} />
       </Modal>}
       {toast && <div className="toast">{toast}</div>}
     </div>
@@ -1360,8 +1385,8 @@ function NavItem({ children, active, href, pinned = false, onNavigate, onIntent 
   return <Link className={`nav-item${active ? " nav-item--active" : ""}${pinned ? " nav-item--pinned" : ""}`} href={href} onFocus={onIntent} onPointerEnter={onIntent} aria-current={active ? "page" : undefined} onNavigate={onNavigate}>{children}<NavigationProgress /></Link>;
 }
 
-function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds = [], deleting = false, onDelete, onNew, onSignIn, onJobUpdated, submission = { submit: async () => {}, busy: false, progress: null, error: "", connectOpen: false } }: { submission?: SubmissionPipeline; loading: boolean; user: User | null; jobs: JobRecord[]; accountJobIds?: string[]; browserJobIds?: string[]; onNew: () => void; onSignIn: () => void;
-  onJobUpdated: (job: JobRecord) => void; onReconnect: () => void; deleting?: boolean; onDelete?: (job: JobRecord) => void }) {
+function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds = [], onDelete, onNew, onSignIn, onJobUpdated, submission = { submit: async () => {}, busy: false, progress: null, error: "", connectOpen: false } }: { submission?: SubmissionPipeline; loading: boolean; user: User | null; jobs: JobRecord[]; accountJobIds?: string[]; browserJobIds?: string[]; onNew: () => void; onSignIn: () => void;
+  onJobUpdated: (job: JobRecord) => void; onReconnect: () => void; onDelete?: (job: JobRecord) => void }) {
   const [section, setSection] = useState<"archive" | "activity">("activity");
   const [expiryNow, setExpiryNow] = useState(() => Date.now());
   // Auto mode: queued datasets not imported yet are listed with the observations.
@@ -1377,7 +1402,7 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
   const visible = jobs.filter((job) => job.submission?.state !== "submitted")
     .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id));
   return <div className="product-page page-enter">
-    <header className="page-head"><h1>Observations</h1><div className="page-head-actions">{user?.observerCode && section === "activity" && <SubmitAll jobs={accountJobIds ? jobs.filter(job => accountJobIds.includes(job.id)) : jobs} observerCode={user.observerCode} onUpdated={onJobUpdated} pipeline={submission} />}{user?.observerCode && <AavsoSubmissionsLink observerCode={user.observerCode} />}</div></header>
+    <header className="page-head"><h1>Observations</h1><div className="page-head-actions">{user?.observerCode && section === "activity" && <SubmitAll jobs={accountJobIds ? jobs.filter(job => accountJobIds.includes(job.id)) : jobs} observerCode={user.observerCode} onUpdated={onJobUpdated} pipeline={submission} onDelete={onDelete} />}{user?.observerCode && <AavsoSubmissionsLink observerCode={user.observerCode} />}</div></header>
     {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button></div>}
     {user && section === "activity" && <AutoQueueStatus userId={user.id} jobs={jobs} />}
     {loading ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading observations</strong></section>
@@ -1390,7 +1415,7 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
         const bad = badDataReason(job) ?? (["ready", "failed", "cancelled"].includes(job.state) ? queueBad.get(job.id) : undefined) ?? null;
         return <Link key={job.id} onFocus={warmReview} onPointerEnter={warmReview} className="observation-row" href={observationPath(job.id)}>{job.state === "failed" && retrying.has(job.id) ? <span className="job-state job-state--ready">ready</span>
           : <span className={`job-state job-state--${bad ? "failed" : job.state}`} title={bad ?? undefined}>{bad ? "bad data" : jobStatusLabel(job)}</span>}<div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (job.state === "failed" && retrying.has(job.id) ? "Waiting to run again" : ["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{user && <AutoQueueRow userId={user.id} id={job.id} bad={badDataReason(job)} />}{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : ""}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time>{bad && onDelete
-          ? <button type="button" className="observation-row__remove observation-row__remove--delete" disabled={deleting} aria-label={`Delete ${job.target ?? job.sourceName}`} title="Delete"
+          ? <button type="button" className="observation-row__remove observation-row__remove--delete" aria-label={`Delete ${job.target ?? job.sourceName}`} title="Delete"
               onClick={event => { event.preventDefault(); event.stopPropagation(); onDelete(job); }}><Trash2 aria-hidden="true" /></button>
           : <ArrowRight />}<NavigationProgress /></Link>; })}</section>}
   </div>;

@@ -19,6 +19,21 @@ released after that tab closes. The account's saved result, the browser's output
 review snapshot and settings stay; TXT reports used for refits are kept. Frame
 review then needs the observation again, as on the server.
 
+## Deleting an observation
+
+Deleting is something a person asks for; retention never does it. The worker renames
+the observation's folder into `.deleting/` in the work root, which is immediate and
+takes it out of reach under its id, and one background thread removes the files
+(`services/worker/app/removal.py`). The delete request no longer holds the worker's
+job lock while gigabytes are unlinked, so one deletion does not hold up the next.
+Disk space comes back when the background removal finishes, not when the request
+returns. The holding folder's name is not an observation id, so retention, input
+expiry and the listings skip it. Folders a restart leaves there are removed at the
+next startup.
+
+In the page a deleted observation leaves the lists at once and each deletion runs by
+itself. If the account refuses one, its row comes back with the reason.
+
 ## Account allowance
 
 An account whose observations **not yet reduced** hold more than **3 GB** of source

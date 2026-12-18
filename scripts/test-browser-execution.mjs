@@ -1254,7 +1254,7 @@ test('Stop routes a browser-owned run to its workspace even when the view prefer
   for (const localPresent of [true, false]) {
     const job = { id: 'job', state: 'running', execution: { kind: 'local', runtime: 'browser' } };
     const stopped = [], notices = [];
-    const context = { jobActionBusy: false, browserView:false, mutatingJob: { current: null }, jobs: [job],
+    const context = { jobActionBusy: false, browserView:false, mutatingJob: { current: null }, removingJobs: { current: new Set() }, setHiddenJobs() {}, jobs: [job],
       browser: { cancelPrefetch: async () => {}, jobs: localPresent ? [job] : [], workspace: null, stop: async id => { stopped.push(id); return null; } },
       setJobAction() {}, setToast: value => notices.push(value), apiErrorMessage: error => error.message,
       fetch() { throw Error('Browser Stop must never call the server cancellation endpoint'); },
@@ -1273,7 +1273,7 @@ test('Deleting a finished browser run stops only an outstanding server sync befo
     const job = { id: 'job', state: 'succeeded', progress: 100, execution: { kind: 'local', runtime: 'browser', phase: 'complete' } };
     const calls = [], notices = [];
     let remaining = [job];
-    const context = { jobActionBusy: false, browserView: false, mutatingJob: { current: null }, jobs: serverRecord ? [{ ...job, state: serverState }] : [],
+    const context = { jobActionBusy: false, browserView: false, mutatingJob: { current: null }, removingJobs: { current: new Set() }, setHiddenJobs() {}, jobs: serverRecord ? [{ ...job, state: serverState }] : [],
       browser: { cancelPrefetch: async () => {}, jobs: localPresent ? [job] : [], workspace: null,
         stop: async id => {
           calls.push(['stop', id]);
@@ -1281,36 +1281,42 @@ test('Deleting a finished browser run stops only an outstanding server sync befo
           return otherTab ? null : { jobs: new Map([['job', job]]) };
         },
         discard: async id => { calls.push(['discard', id]); return !otherTab; } },
-      setJobAction() {}, setDeleteError() {}, setToast: value => notices.push(value), apiErrorMessage: error => error.message,
+      setJobAction() {}, setToast: value => notices.push(value), apiErrorMessage: error => error.message,
       readApiResponse: async response => response.json(), clearObservationDrafts() {}, setJobs: update => { remaining = update(remaining); },
       setCheckoutOpened() {}, setDeleteCandidate() {}, observationPath: id => `/observations/${id}`,
       window: { location: { pathname: '/observations/job' } }, router: { replace: path => calls.push(['route', path]) }, AbortSignal,
       fetch: async (url, init) => { calls.push([init.method, url]); return Response.json({ removed: true }); },
     };
     vm.createContext(context); vm.runInContext(body + '\nglobalThis.remove = stopObservation;', context);
+    // Whether the observation is hidden: true once deletion starts, false again only if it was not deleted.
+    const shown = [];
+    let hidden = new Set();
+    context.setHiddenJobs = update => { const next = update(hidden); if (next.has('job') !== hidden.has('job')) shown.push(next.has('job')); hidden = next; };
     await context.remove(job, true, true);
-    return { calls, notice: notices.at(-1), remaining };
+    return { calls, notice: notices.at(-1), remaining, shown: shown.slice(1), hidden: hidden.has('job') };
   };
   // Another browser, such as a second device, has no local copy to stop or remove.
   let result = await run({ localPresent: false });
-  assert.deepEqual(result.calls, [['DELETE', '/api/jobs/job?badData=true'], ['route', '/observations']]);
+  // The page is left at once, before the account has answered.
+  assert.deepEqual(result.calls, [['route', '/observations'], ['DELETE', '/api/jobs/job?badData=true']]);
   assert.equal(result.remaining.length, 0); assert.match(result.notice, /marked as bad/);
   // This browser's copy is removed without cancelling the finished result.
   result = await run({ localPresent: true });
-  assert.deepEqual(result.calls.slice(0, 2), [['DELETE', '/api/jobs/job?badData=true'], ['discard', 'job']]);
+  assert.deepEqual(result.calls.slice(0, 3), [['route', '/observations'], ['DELETE', '/api/jobs/job?badData=true'], ['discard', 'job']]);
   // An open tab keeps its copy; the account record is still removed.
   result = await run({ localPresent: true, otherTab: true });
   assert.equal(result.remaining.length, 0); assert.match(result.notice, /Close its other tab/);
   // A browser-only result has no account record to delete.
   result = await run({ localPresent: true, serverRecord: false });
-  assert.deepEqual(result.calls.slice(0, 1), [['discard', 'job']]);
+  assert.deepEqual(result.calls.slice(0, 2), [['route', '/observations'], ['discard', 'job']]);
   // EXOTIC is complete but the account still has the 98% syncing snapshot.
   result = await run({ localPresent: true, serverState: 'running' });
-  assert.deepEqual(result.calls.slice(0, 3), [['stop', 'job'], ['DELETE', '/api/jobs/job?badData=true'], ['discard', 'job']]);
+  assert.deepEqual(result.calls.slice(0, 4), [['route', '/observations'], ['stop', 'job'], ['DELETE', '/api/jobs/job?badData=true'], ['discard', 'job']]);
   assert.equal(result.remaining.length, 0);
   for (const options of [{ stopError: true }, { otherTab: true }]) {
     result = await run({ localPresent: true, serverState: 'running', ...options });
-    assert.deepEqual(result.calls, [['stop', 'job']]);
+    assert.deepEqual(result.calls, [['route', '/observations'], ['stop', 'job']]);
+    assert.deepEqual(result.shown, [false], 'Its row is shown again');
     assert.equal(result.remaining.length, 1, 'Do not remove either copy before Stop is confirmed');
     assert.match(result.notice, /stopped/);
   }
@@ -1375,7 +1381,7 @@ test('Stop keeps server-owned running jobs on the existing server cancellation e
   const start = source.indexOf('  const stopObservation = async');
   const body = ts.transpileModule(source.slice(start, source.indexOf('\n  const retryObservation', start)), {}).outputText;
   const job = {id:'job',state:'running',progress:30}; const calls=[];
-  const context = {jobActionBusy:false,browserView:false,mutatingJob:{current:null},jobs:[job],
+  const context = {jobActionBusy:false,browserView:false,mutatingJob:{current:null},removingJobs:{current:new Set()},setHiddenJobs(){},jobs:[job],
     browser:{cancelPrefetch:async()=>{},jobs:[],workspace:null,stop(){throw Error('A server run cannot be stopped in the browser');}},
     setJobAction(){},setToast(){},setJobs(){},setDeleteError(){},AbortSignal,apiErrorMessage:error=>error.message,
     fetch:async(url,init)=>{calls.push([url,init.method]);return Response.json({job:{...job,state:'cancelled'}});},
@@ -2171,7 +2177,7 @@ test('removing a failed upload returns to the source picker unless the user has 
     const job = { id: 'job', state: 'failed', progress: 18, execution: local ? { kind: 'local', runtime: 'browser' } : null };
     const calls = [];
     const context = {
-      jobActionBusy: false, browserView: local, mutatingJob: { current: null }, jobs: [job], AbortSignal,
+      jobActionBusy: false, browserView: local, mutatingJob: { current: null }, removingJobs: { current: new Set() }, setHiddenJobs() {}, jobs: [job], AbortSignal,
       browser: { cancelPrefetch: async () => {}, jobs: [], workspace: null },
       fetch: async () => Response.json({ removed: true }), readApiResponse: response => response.json(),
       clearObservationDrafts() {}, setJobs() {}, setJobAction() {}, setDeleteError() {}, setDeleteCandidate() {}, setToast() {},
@@ -2192,7 +2198,7 @@ test('deletion finishes local cleanup when its account copy is already gone',asy
   const job={id:'job',progress:18,execution:{kind:'local',runtime:'browser'}};
   const calls=[],errors=[];
   const workspace={jobs:new Map([['job',job]]),fetch:async(url,init)=>{calls.push(['local',init.method]);return Response.json({deleted:true});}};
-  const context={jobActionBusy:false,browserView:true,mutatingJob:{current:null},jobs:[job],
+  const context={jobActionBusy:false,browserView:true,mutatingJob:{current:null},removingJobs:{current:new Set()},setHiddenJobs(){},jobs:[job],
     browser:{cancelPrefetch:async()=>{},jobs:[job],workspace,stop:async()=>workspace},AbortSignal,
     fetch:async(url,init)=>{calls.push(['server',init.method]);assert.ok(init.signal);return new Response(null,{status:404});},
     readApiResponse:response=>response.json(),setJobAction(){},setDeleteError:value=>errors.push(value),setToast(){},setJobs(){},
@@ -2201,8 +2207,8 @@ test('deletion finishes local cleanup when its account copy is already gone',asy
     apiErrorMessage:error=>error.message,encodeURIComponent};
   vm.createContext(context);vm.runInContext(body+'\nglobalThis.stop=stopObservation;',context);
   await context.stop(job,true);
-  assert.deepEqual(calls,[['server','DELETE'],['local','DELETE'],['checkout',false],['route','/observations/new']]);
-  assert.deepEqual(errors,['']);assert.equal(context.mutatingJob.current,null);
+  assert.deepEqual(calls,[['checkout',false],['route','/observations/new'],['server','DELETE'],['local','DELETE']]);
+  assert.deepEqual(errors,[]);assert.equal(context.mutatingJob.current,null);assert.ok(context.removingJobs.current.has('job'),'A deleted observation is never listed again');
 });
 
 test('browser frame preparation is paced by worker messages that hidden tabs do not throttle', async () => {

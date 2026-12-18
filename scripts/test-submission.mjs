@@ -588,7 +588,8 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/components/result-plot': { ResultPlot: 'ResultPlot' },
     '@/components/result-caution': { ResultCaution: 'ResultCaution' },
     '@/components/observation-inputs': { useObservationInputs: () => windowMocks.inputs ?? ({ checking: false }), ObservationInputRecovery: 'ObservationInputRecovery' },
-    '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ preparation: {}, prepare: windowMocks.prepareBrowser ?? (async () => {}), jobs: windowMocks.browserJobs ?? [], workspace: windowMocks.workspace ?? null, error: '', cancelOpening: windowMocks.cancelOpening ?? (async () => windowMocks.workspace ?? null), open: windowMocks.openBrowser ?? (async () => {}) }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
+    '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ preparation: {}, prepare: windowMocks.prepareBrowser ?? (async () => {}), jobs: windowMocks.browserJobs ?? [], workspace: windowMocks.workspace ?? null, error: '', cancelOpening: windowMocks.cancelOpening ?? (async () => windowMocks.workspace ?? null), open: windowMocks.openBrowser ?? (async () => {}), cancelPrefetch: async () => {}, discard: windowMocks.discardBrowser ?? (async () => true), stop: windowMocks.stopBrowser ?? (async () => null) }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
+    '@/lib/observation-review-draft': { clearObservationDrafts: () => {} },
     '@/lib/gallery': windowMocks.gallery ?? { publicGraphs: () => [] },
     '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),
     '@/lib/aavso-observations': compile('../src/lib/aavso-observations.ts', {}, { URLSearchParams }),
@@ -1899,6 +1900,54 @@ test('auto mode drives the normal review page while it is open, and hands it bac
   const handing = stage({ autoStage: { userId: 'user', id: 'night', message: 'Checking frames', percent: null, reviewing: true, headless: true, elsewhere: false } });
   assert.equal(review(handing), undefined);
   assert.ok(handing.some(node => node.type === 'AutoHost' && node.props.id === 'night'), 'The page still announces itself so the hidden copy lets go');
+});
+
+test('a deleted observation leaves the list at once, deletions do not wait for one another, and a failed one comes back', async () => {
+  const run = id => ({ id, state: 'succeeded', progress: 100, sourceName: id === 'b' ? 'Liverpool-WASP-b-2026-11-04.zip' : `${id}.zip`, target: `WASP-${id} b`, createdAt: '2026-12-17T00:00:00Z', updatedAt: '2026-12-17T00:00:00Z', artifacts: [] });
+  const requests = [], answers = {};
+  const fetcher = (url, options = {}) => {
+    if (options.method !== 'DELETE') return Promise.resolve(Response.json({ jobs: [] }));
+    requests.push(String(url));
+    // The server answers each deletion only when the test says so.
+    return new Promise(resolve => { answers[String(url)] = resolve; });
+  };
+  const d = dashboard({ jobs: [run('a'), run('b'), run('c')], user: { id: 'user', observerCode: 'DOEJ' }, loading: false }, fetcher);
+  const index = () => d.render().find(node => node.props?.value?.observations).props.value.observations;
+  const listed = () => index().props.jobs.map(job => job.id);
+  const turn = async () => { for (let i = 0; i < 6; i++) await new Promise(setImmediate); };
+  assert.deepEqual(listed(), ['a', 'b', 'c']);
+  // No answer from the server yet, and the row is already gone.
+  index().props.onDelete(d.states.jobs[0]);
+  await turn();
+  assert.deepEqual(listed(), ['b', 'c']);
+  assert.deepEqual(requests, ['/api/jobs/a']);
+  assert.equal(d.states.jobAction, null, 'Nothing else on the page is held up');
+  // A second deletion starts while the first is still under way. The archive import is marked as bad data.
+  index().props.onDelete(d.states.jobs[1]);
+  await turn();
+  assert.deepEqual(listed(), ['c']);
+  assert.deepEqual(requests, ['/api/jobs/a', '/api/jobs/b?badData=true']);
+  // Pressing delete again on one already going sends nothing more.
+  index().props.onDelete(d.states.jobs[0]);
+  await turn();
+  assert.equal(requests.length, 2);
+  // A list read that still holds both does not bring either back.
+  assert.deepEqual(d.states.jobs.map(job => job.id), ['a', 'b', 'c']);
+  assert.deepEqual(listed(), ['c']);
+  // The second finishes first; the first is refused and its row returns with the reason.
+  answers['/api/jobs/b?badData=true'](Response.json({ removed: true }));
+  await turn();
+  assert.deepEqual(d.states.jobs.map(job => job.id), ['a', 'c']);
+  assert.match(d.states.toast, /Dataset marked as bad/);
+  answers['/api/jobs/a'](Response.json({ error: 'Cancel the reduction before deleting it.' }, { status: 409 }));
+  await turn();
+  assert.deepEqual(listed(), ['a', 'c']);
+  assert.equal(d.states.toast, 'WASP-a b: Cancel the reduction before deleting it.');
+  // It can be deleted again after the refusal.
+  index().props.onDelete(d.states.jobs[0]);
+  await turn();
+  assert.deepEqual(listed(), ['c']);
+  assert.equal(requests.length, 3);
 });
 
 test('a failed observation back in the auto queue is opened as waiting to run again, and its row says so', () => {

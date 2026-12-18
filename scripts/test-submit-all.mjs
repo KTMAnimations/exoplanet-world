@@ -50,7 +50,7 @@ function mount(path, name, props, mocks = {}, globals = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   const modules = { react, "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
-    "lucide-react": { ArrowUpRight: "ArrowUpRight", Check: "Check", LoaderCircle: "LoaderCircle", X: "X" }, ...mocks };
+    "lucide-react": { ArrowUpRight: "ArrowUpRight", Check: "Check", LoaderCircle: "LoaderCircle", Trash2: "Trash2", X: "X" }, ...mocks };
   vm.runInNewContext(source, { exports, require: module => modules[module] ?? {}, setTimeout, clearTimeout, AbortController, AbortSignal,
     document: { activeElement: null, addEventListener() {}, removeEventListener() {} }, ...globals });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === "object" ? [tree, ...nodes(tree.props?.children)] : [];
@@ -73,7 +73,7 @@ const run = (id, changes = {}) => ({ id, state: "succeeded", target: `WASP-${id}
 /** The Observations page's Submit all control, with the single-submission pipeline replaced by a recorder. */
 function page(initial) {
   let jobs = initial;
-  const sent = [], requests = [];
+  const sent = [], requests = [], deleted = [];
   const pipeline = { busy: false, progress: null, error: "", connectOpen: false,
     // AAVSO accepts each run the pipeline is given, and the page's list shows it.
     submit: async job => {
@@ -81,7 +81,9 @@ function page(initial) {
       jobs = jobs.map(item => item.id === job.id ? { ...item, submission: { state: "submitted", attemptedAt: "2026-11-03T00:00:00Z", message: "Submitted." } } : item);
       h.view({ jobs });
     } };
-  const h = mount("../src/components/submit-all.tsx", "SubmitAll", { jobs, observerCode: "DOEJ", onUpdated() {}, pipeline }, {
+  const h = mount("../src/components/submit-all.tsx", "SubmitAll", { jobs, observerCode: "DOEJ", onUpdated() {}, pipeline,
+    // The page removes a deleted run from its list at once.
+    onDelete: job => { deleted.push(job.id); jobs = jobs.filter(item => item.id !== job.id); h.view({ jobs }); } }, {
     "@/lib/submit-all": submitAll, "@/lib/fit-snr": fitSnr, "@/lib/support": support, "@/components/result-plot": { ResultPlot: "ResultPlot" },
   }, { fetch: async (...request) => { requests.push(request); return Response.json({}); } });
   const view = () => h.view();
@@ -95,7 +97,7 @@ function page(initial) {
   const plots = statuses => {
     for (const [id, row] of Object.entries(rows())) row.plots.forEach((plot, index) => plot.onStatus([].concat(statuses[id] ?? "ready")[index] ?? "ready"));
   };
-  return { sent, requests, view, button, rows, plots, dialog: () => view().find(node => node.props?.role === "dialog"),
+  return { sent, requests, deleted, view, button, rows, plots, dialog: () => view().find(node => node.props?.role === "dialog"),
     open: () => button("Submit all").props.onClick() };
 }
 
@@ -147,6 +149,42 @@ test("Submit all opens the review list every time and sends nothing by itself", 
   assert.deepEqual(p.sent, []);
   assert.deepEqual(p.requests, []);
   assert.equal(text(p.button("Submit all")), "Submit all (2)");
+});
+
+test("a run left unticked can be deleted from the review list with a second press; a ticked one cannot", async () => {
+  const p = page([run("a"), run("b", { sourceName: "Liverpool-WASP-b-2026-11-04.zip" }), run("c")]);
+  p.open(); await settle(); p.plots({});
+  const trash = () => Object.fromEntries(p.view().filter(node => node.type === "li").map(row => [row.key,
+    p.view().filter(node => node.type === "button" && /^Delete /.test(node.props["aria-label"] ?? "")).find(button => button.props["aria-label"] === `Delete ${text({ props: { children: `WASP-${row.key} b` } })}`)]));
+  // Every run starts ticked, so nothing offers deletion.
+  assert.deepEqual(Object.values(trash()), [undefined, undefined, undefined]);
+  p.rows().b.box.onChange(); p.rows().c.box.onChange();
+  assert.deepEqual(Object.entries(trash()).map(([id, button]) => [id, Boolean(button)]), [["a", false], ["b", true], ["c", true]]);
+  // An archive import's dataset is marked as bad as well, and the button says so.
+  assert.equal(trash().b.props.title, "Delete and mark as bad data");
+  assert.equal(trash().c.props.title, "Delete");
+  // The first press deletes nothing.
+  trash().b.props.onClick();
+  assert.deepEqual(p.deleted, []);
+  assert.equal(trash().b, undefined);
+  p.button("Keep").props.onClick();
+  assert.ok(trash().b);
+  assert.deepEqual(p.deleted, []);
+  trash().b.props.onClick();
+  p.button("Delete and mark as bad data").props.onClick();
+  assert.deepEqual(p.deleted, ["b"]);
+  assert.deepEqual(Object.keys(p.rows()), ["a", "c"]);
+  // Ticking a run again takes its delete control away.
+  p.rows().c.box.onChange();
+  assert.equal(trash().c, undefined);
+  assert.equal(p.button("Submit 2 to AAVSO").props.disabled, false);
+  // Deleting the last run in the list closes it.
+  p.rows().a.box.onChange(); p.rows().c.box.onChange();
+  for (const id of ["a", "c"]) { trash()[id].props.onClick(); p.button("Delete run").props.onClick(); }
+  await settle();
+  assert.deepEqual(p.deleted, ["b", "a", "c"]);
+  assert.equal(p.dialog(), undefined);
+  assert.deepEqual(p.sent, []);
 });
 
 test("only the runs left ticked are sent, through the single-submission pipeline", async () => {

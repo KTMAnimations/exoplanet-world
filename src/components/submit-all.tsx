@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, LoaderCircle, X } from "lucide-react";
+import { ArrowUpRight, Check, LoaderCircle, Trash2, X } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
 import { fitSnr } from "@/lib/fit-snr";
 import { plotKey, plotsShown, resultsUnsaved, reviewPlots, submittable, type PlotStatus } from "@/lib/submit-all";
@@ -38,8 +38,10 @@ export type SubmissionPipeline = {
   connectOpen: boolean;
 };
 
-export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
+export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete }: {
   jobs: readonly JobRecord[]; observerCode: string; onUpdated: (job: JobRecord) => void; pipeline: SubmissionPipeline;
+  /** Deletes a run left unticked in the review list. An archive import's dataset is marked as bad as well. */
+  onDelete?: (job: JobRecord) => void;
 }) {
   const candidates = submittable(jobs);
   const [open, setOpen] = useState(false);
@@ -52,6 +54,8 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
   const [sending, setSending] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [stopped, setStopped] = useState(false);
+  /** The unticked run whose deletion is waiting for a second press. Its results cannot be brought back. */
+  const [deleting, setDeleting] = useState<string | null>(null);
   const stopping = useRef(false);
   // The queue outlives many renders. It reads the page's current jobs and pipeline, never a stale copy.
   const live = useRef({ jobs, pipeline });
@@ -79,7 +83,15 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
 
   const begin = () => {
     setQueue(candidates); setChosen(new Set(candidates.filter(job => !resultsUnsaved(job)).map(job => job.id)));
-    setPlots({}); setOutcomes({}); setNotice(""); setOpen(true);
+    setPlots({}); setOutcomes({}); setNotice(""); setDeleting(null); setOpen(true);
+  };
+  const remove = (job: JobRecord) => {
+    onDelete?.(job);
+    setDeleting(null);
+    setChosen(current => { const next = new Set(current); next.delete(job.id); return next; });
+    const rest = queue.filter(item => item.id !== job.id);
+    setQueue(rest);
+    if (!rest.length) setOpen(false);
   };
   const plotStatus = (key: string, status: PlotStatus) => setPlots(current => current[key] === status ? current : { ...current, [key]: status });
   /** Ticked, saved to the account, and both plots on screen. Only these are sent. */
@@ -215,6 +227,9 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
           const name = job.target ?? job.sourceName;
           // The plots are for choosing. Once sending starts the rows show progress only.
           const review = !started && !resultsUnsaved(job);
+          const archive = /^(MicroObservatory|LCO|Liverpool)-/.test(job.sourceName);
+          // A run the person has unticked can be deleted from here. Deleting takes a second press.
+          const removable = review && !running && Boolean(onDelete) && !(chosen.has(job.id) && choosable(job));
           return <li key={job.id}>
             <label><input type="checkbox" checked={chosen.has(job.id) && choosable(job)} disabled={running || started || !choosable(job)}
               onChange={() => setChosen(current => { const next = new Set(current); if (!next.delete(job.id)) next.add(job.id); return next; })} />
@@ -227,6 +242,12 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline }: {
                   <a href={supportUrl(job.id, "submission")}>Contact support</a></small>}</span></label>
             {outcome && <span className="submit-all-state" role="status">{outcome.state === "submitting" ? <><LoaderCircle className="spin" aria-hidden="true" />{step?.message ?? "Submitting"}</>
               : outcome.state === "submitted" ? <><Check aria-hidden="true" />Submitted</> : outcome.state === "waiting" ? (running ? "Waiting" : "Not sent") : outcome.state === "uncertain" ? "Unconfirmed" : "Not submitted"}</span>}
+            {removable && (deleting === job.id
+              ? <span className="submit-all-delete" role="group" aria-label={`Delete ${name}?`}>
+                  <button type="button" className="text-button submit-all-delete__confirm" onClick={() => remove(job)}>{archive ? "Delete and mark as bad data" : "Delete run"}</button>
+                  <button type="button" className="text-button" onClick={() => setDeleting(null)}>Keep</button></span>
+              : <button type="button" className="observation-row__remove observation-row__remove--delete" aria-label={`Delete ${name}`} title={archive ? "Delete and mark as bad data" : "Delete"}
+                  onClick={() => setDeleting(job.id)}><Trash2 aria-hidden="true" /></button>)}
             {review && <div className="submit-all-plots">
               {reviewPlots(job).map(plot => <div key={plot.key}>{plot.url
                 ? <ResultPlot key={plot.url} url={plot.url} label={plot.label} target={name} thumbnail onStatus={status => plotStatus(plotKey(job, plot), status)} />

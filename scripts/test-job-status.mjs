@@ -112,7 +112,7 @@ test("live polling updates all pending pills independently and preserves local a
   vm.runInNewContext(effect, {
     jobs, latestJobs, useRef: current => ({ current }), activeJob: { id: "selected", state: "succeeded" }, reloadCheckJobId: null,
     submissionBusy: false, submissionProgress: null,
-    mutatingJob: { current: null }, AbortController,
+    mutatingJob: { current: null }, removingJobs: { current: new Set() }, AbortController,
     useEffect: callback => { cleanup = callback(); },
     setJobs: update => { jobs = update(jobs); latestJobs.current = jobs; },
     fetch: async url => {
