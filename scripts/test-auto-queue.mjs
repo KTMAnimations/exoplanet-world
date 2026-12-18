@@ -369,9 +369,11 @@ test("a row stopped because the account no longer listed it as this browser's ru
   const [again] = parseAutoQueue(JSON.stringify([stopped]));
   assert.deepEqual(again, { id: "night", name: "night.zip", addedAt: 1, execution: "browser", state: "waiting", rechecked: true, resynced: true });
   const second = { ...again, state: "review", note: "Plate solving failed. Local observation not found." };
-  assert.deepEqual(parseAutoQueue(JSON.stringify([second])), [second], "A second stop for the same reason stays for the person");
-  const other = item("other", { state: "review", note: "Plate solving failed. No stars detected." });
-  assert.deepEqual(parseAutoQueue(JSON.stringify([other])), [other]);
+  // It also stopped at plate solving, which earns one more run of its own; after that it stays for the person.
+  const [third] = parseAutoQueue(JSON.stringify([second]));
+  assert.deepEqual(third, { ...again, presolved: true });
+  const last = { ...third, state: "review", note: "Plate solving failed. Local observation not found." };
+  assert.deepEqual(parseAutoQueue(JSON.stringify([last])), [last]);
 });
 
 test("auto mode does not offer a NASA request among the ways to get data", async () => {
@@ -389,4 +391,17 @@ test("auto mode does not offer a NASA request among the ways to get data", async
   const links = queueing => flat(exports.step({ queueing, onCheckout() {}, onHaveData() {}, onBrowse() {} })).filter(node => node.type === "a" || node.type === "Link").map(node => node.props.href);
   assert.deepEqual(links(false), ["/observations/new/archive", "https://nasa.example/checkout"]);
   assert.deepEqual(links(true), ["/observations/new/archive"]);
+});
+
+test("a row that stopped at plate solving runs once more, so a sequence too short for a transit can be closed first", () => {
+  for (const note of ["Plate solving failed. Local Astrometry.net could not match this star field.", "The target star was not located on the solved image. Select it yourself.",
+    "Plate solving did not finish. Select the target and comparison stars yourself."]) {
+    const stopped = item("night", { state: "review", rechecked: true, note });
+    const [again] = parseAutoQueue(JSON.stringify([stopped]));
+    assert.deepEqual(again, { id: "night", name: "night.zip", addedAt: 1, execution: "browser", state: "waiting", rechecked: true, resynced: undefined, presolved: true }, note);
+    const second = { ...stopped, presolved: true };
+    assert.deepEqual(parseAutoQueue(JSON.stringify([second])), [second], "A second stop at plate solving stays for the person");
+  }
+  const other = item("other", { state: "review", rechecked: true, note: "Choose the observation filter." });
+  assert.deepEqual(parseAutoQueue(JSON.stringify([other])), [other]);
 });

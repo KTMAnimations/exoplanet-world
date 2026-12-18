@@ -1058,6 +1058,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       return none?.noTransit ? unusable("No transit in these frames", none.reason.split(" falls in these frames. ")[1] ?? "") : stop("Planet not identified. Enter the full planet designation.");
     }
     if (isCandidate(planetName) && !settings.planetary_parameters) return stop(candidateParametersRequired);
+    // A sequence far shorter than the transit has nothing to fit whatever the plate solve finds. It is closed here,
+    // before frame checks and plate solving: a solve that fails on it would otherwise leave it for a person.
+    if (tooShort && transitUnusable) return unusable(transitUnusable.bad, transitUnusable.note);
     if (step === "frames") {
       if (review.frame_preparation && framePreparation?.state !== "succeeded") {
         if (framePreparation?.state === "failed") return stop(framePreparation.message || preparationError || "Frame checks failed.");
