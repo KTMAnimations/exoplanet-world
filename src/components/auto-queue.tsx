@@ -9,6 +9,7 @@ import { ExecutionContext, ObservationFetchContext, ObservationLoadingContext } 
 import { ApiResponseError, apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { followJob, stopFollowing, track } from "@/lib/activity-client";
 import type { JobRecord } from "@/lib/jobs";
+import { ARCHIVE_NAME as ARCHIVE_NAMES } from "@/lib/archive-providers";
 import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
@@ -374,7 +375,7 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
     {failed && !away && <> <button type="button" className="secondary-button" onClick={() => { change(retryFailedAuto); changeImports(retryFailedImports); }}><RotateCcw aria-hidden="true" />Try failed again</button></>}</p>;
 }
 
-const ARCHIVE_NAME: Record<AutoImportProvider, string> = { microobservatory: "MicroObservatory", lco: "Las Cumbres Observatory", liverpool: "Liverpool Telescope" };
+const ARCHIVE_NAME: Record<AutoImportProvider, string> = ARCHIVE_NAMES;
 
 const NONE: ReadonlySet<string> = new Set();
 /** Observations the queue is about to run or is running. A failed one among them is being tried again, so its

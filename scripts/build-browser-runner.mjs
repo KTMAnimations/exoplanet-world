@@ -97,7 +97,11 @@ await cp('services/browser_runner/licenses/sqlite-wasm.txt', path.join(directory
 await cp('node_modules/hash-wasm/LICENSE', path.join(directory, 'licenses/hash-wasm-4.12.0.txt'));
 // Pin the whole bootstrap chain: HTML → interface → worker → science manifest.
 // An older cached stable URL must never silently supply a different protocol.
-const workerData = `globalThis.browserRuntimeManifestURL = ${JSON.stringify(manifestUrl)};\nglobalThis.browserDiskRuntimeURL = ${JSON.stringify(diskUrl)};\nglobalThis.browserDiskWasmURL = ${JSON.stringify(diskWasmUrl)};\n` + await readFile("services/browser_runner/worker.js", "utf8");
+// The worker mounts archive directories with the same provider rules as the page.
+const archiveProviders = await build({ entryPoints: ["src/lib/archive-providers.ts"], bundle: true,
+  minify: true, write: false, format: "iife", globalName: "ArchiveProviders", platform: "browser", target: ["es2022"] });
+const workerData = `globalThis.browserRuntimeManifestURL = ${JSON.stringify(manifestUrl)};\nglobalThis.browserDiskRuntimeURL = ${JSON.stringify(diskUrl)};\nglobalThis.browserDiskWasmURL = ${JSON.stringify(diskWasmUrl)};\n`
+  + new TextDecoder().decode(archiveProviders.outputFiles[0].contents) + await readFile("services/browser_runner/worker.js", "utf8");
 const alignmentBuild = await build({ entryPoints: ["services/worker/app/exotic_alignment_kernel.mjs"], bundle: true,
   minify: true, write: false, format: "iife", globalName: "AlignmentMedianKernel", platform: "browser", target: ["es2022"] });
 const workerWithKernel = workerData + "\n" + new TextDecoder().decode(alignmentBuild.outputFiles[0].contents);

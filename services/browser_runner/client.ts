@@ -8,6 +8,7 @@ import { checkBrowserArchive, browserArchiveSize } from "@/lib/browser-archive-l
 import { browserDiskAvailable, browserStorageBudget, localStorageKey, readLocalSource, writeLocalSource, removeLocalSource, removeLocalObservation,
   removeLocalSources, removeUnreferencedObservations, type LocalSource, type LocalDirectory, type LocalDirectoryDescriptor } from "@/lib/browser-disk-storage";
 import { downloadDirectoryFrames } from "@/lib/browser-directory-transfer";
+import { archiveFrameName, directoryProvider } from "@/lib/archive-providers";
 import { prefetchArchive, type ArchivePrefetch, type ArchivePrefetchStatus } from "@/lib/browser-import-prefetch";
 import { backgroundTimeout } from "@/lib/background-timer";
 import type { ObservationResponse } from "@/lib/execution-context";
@@ -1480,7 +1481,7 @@ export class BrowserWorkspace {
       let refreshed: LocalDirectory | undefined;
       if (directory && !usingCachedOriginal && response.headers.get('content-type')?.includes('application/json')) {
         const descriptor = await readApiResponse<LocalDirectoryDescriptor>(response, 'Could not verify the restored original sequence');
-        if (descriptor.version !== 1 || !['lco-directory', 'liverpool-directory'].includes(descriptor.kind) || descriptor.source_size !== saved.sourceSize
+        if (descriptor.version !== 1 || !directoryProvider(descriptor.kind) || descriptor.source_size !== saved.sourceSize
           || !/^[a-f0-9]{64}$/.test(descriptor.source_sha256) || !Array.isArray(descriptor.files)
           || descriptor.files.length !== directory.descriptor.files.length || descriptor.files.some((frame, index) => {
             const old = directory.descriptor.files[index];
@@ -1529,7 +1530,7 @@ export class BrowserWorkspace {
     catch (error) { await response.body?.cancel(); throw error; }
     if (directoryTransfer) {
       const descriptor = await readApiResponse<LocalDirectoryDescriptor>(response, "Could not transfer the original frame manifest");
-      if (descriptor.version !== 1 || !["lco-directory", "liverpool-directory"].includes(descriptor.kind) || descriptor.source_size !== size
+      if (descriptor.version !== 1 || !directoryProvider(descriptor.kind) || descriptor.source_size !== size
         || !/^[a-f0-9]{64}$/.test(descriptor.source_sha256) || !Array.isArray(descriptor.files)
         || !descriptor.files.length || descriptor.files.length > 10_000) throw new Error("Invalid original frame manifest");
       if (previousDirectory && (descriptor.files.length !== previousDirectory.descriptor.files.length || descriptor.files.some((frame, index) => {
@@ -1539,7 +1540,7 @@ export class BrowserWorkspace {
       const key = await localStorageKey(this.user.id, saved?.localGeneration ?? currentGeneration(id));
       const cachedFrame = (frame: LocalDirectoryDescriptor["files"][number]) => {
         const cached = prefetch?.files[frame.path];
-        return cached?.key === key && cached.sha256 === frame.sha256 && cached.size === frame.bytes && cached.name === frame.path.slice(8) ? cached : null;
+        return cached?.key === key && cached.sha256 === frame.sha256 && cached.size === frame.bytes && cached.name === archiveFrameName(frame.path) ? cached : null;
       };
       const transferId = `download:${this.user.id}:${saved?.localGeneration ?? id}`;
       let pending = await stored<DirectoryTransfer | undefined>("readonly", store => store.get(transferId), "observation-state");
@@ -1578,7 +1579,7 @@ export class BrowserWorkspace {
             const original = await this.network(`/api/jobs/${id}/browser-source?disk=true&frame=${frame.index}&source=${descriptor.source_sha256}${preparedOnly ? "&prepare=true" : ""}`, { cache: "no-store", signal: transferSignal });
             if (!original.ok) { await readApiResponse(original, "Could not download this original frame"); throw new Error("Original frame unavailable"); }
             try {
-              return await writeLocalSource(key, frame.path.slice(8), original.body!, frame.bytes, transferSignal, frame.sha256, false,
+              return await writeLocalSource(key, archiveFrameName(frame.path), original.body!, frame.bytes, transferSignal, frame.sha256, false,
                 received => { arriving.set(frame.index, received); reportTransfer(); });
             } finally { arriving.delete(frame.index); }
           },

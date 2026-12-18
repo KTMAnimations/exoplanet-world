@@ -2,6 +2,7 @@
 // The queue only orders the work. Each observation still goes through the same review and run as any other,
 // in its own worker.
 import { scienceRuntimeNeedsReload } from "./api-response.ts";
+import { archiveProviderOf, type ArchiveProvider } from "./archive-providers.ts";
 
 /** waiting: not started. working: being opened, reviewed or reduced. done: EXOTIC finished.
  *  review: auto mode stopped and a person has to continue. failed: the import or the run failed. */
@@ -51,15 +52,16 @@ const SERIAL: AutoCapacity = { lanes: 1, memory: Infinity };
 
 /** Roughly what one observation's worker comes to hold, in GiB. EXOTIC reads each frame as 8-byte numbers and
  *  aligns it against another, so the peak follows the pixels in a frame, judged here from the bytes per frame:
- *  MicroObservatory frames are stored whole, LCO and Liverpool frames compressed about two to one against
- *  16-bit pixels, and an uploaded ZIP may be packed tighter than either. The account records an archive
- *  import's size only once this browser has registered its copy, so a night not opened yet is judged by its
- *  archive: MicroObservatory frames are small and LCO frames large. Any other unknown size counts as mid-sized. */
+ *  MicroObservatory frames are stored whole, LCO, Liverpool, ESO and NOIRLab frames compressed losslessly
+ *  (counted as about one byte a pixel), and an uploaded ZIP may be packed tighter than either. The account records
+ *  an archive import's size only once this browser has registered its copy, so a night not opened yet is judged by
+ *  its archive: MicroObservatory and NOIRLab frames are small, LCO frames large and ESO frames mid-sized. Any other
+ *  unknown size counts as mid-sized. */
 export function autoWeight(job: { sourceName?: string; sourceSize?: number | null; frameCount?: number | null } | undefined): number {
-  const frames = job?.frameCount ?? 0, bytes = job?.sourceSize ?? 0, name = job?.sourceName ?? "";
-  if (!(frames > 0) || !(bytes > 0)) return name.startsWith("MicroObservatory-") ? 0.6 : name.startsWith("LCO-") ? 2.5 : 1.2;
+  const frames = job?.frameCount ?? 0, bytes = job?.sourceSize ?? 0, archive = archiveProviderOf(job?.sourceName);
+  if (!(frames > 0) || !(bytes > 0)) return archive === "microobservatory" || archive === "noirlab" ? 0.6 : archive === "lco" ? 2.5 : 1.2;
   const perFrame = bytes / frames / 1048576;
-  const megapixels = name.startsWith("MicroObservatory-") ? perFrame / 2 : /^(LCO|Liverpool)-/.test(name) ? perFrame : perFrame * 2;
+  const megapixels = archive === "microobservatory" ? perFrame / 2 : archive ? perFrame : perFrame * 2;
   return megapixels <= 1.5 ? 0.6 : megapixels <= 6 ? 1.2 : 2.5;
 }
 /** A run in this browser on its last try after failures that were not about its data, or one that has ended the
@@ -357,10 +359,10 @@ export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, accou
 // Archive datasets picked for the queue but not yet imported. The server takes only a few imports at a time
 // (five waiting on the worker, ten unopened per account), so the queue keeps the rest here and starts each
 // one as the observations ahead of it are run. Picking is never limited by the server's room.
-export type AutoImportProvider = "microobservatory" | "lco" | "liverpool";
+export type AutoImportProvider = ArchiveProvider;
 export type AutoImport = {
   key: string; provider: AutoImportProvider; runId: string; name: string; addedAt: number;
-  /** The archive search that listed the run, which LCO and Liverpool need to find it again. */
+  /** The archive search that listed the run, which LCO, Liverpool, ESO and NOIRLab need to find it again. */
   query?: unknown;
   /** Shown in its Observations row until it is imported. */
   night?: string; frames?: number;
@@ -373,7 +375,8 @@ export type AutoImport = {
 /** Imports are started only this far ahead of the observations being run, so few datasets sit on the server unrun.
  *  The server opens two at a time, which this keeps supplied. */
 export const AUTO_IMPORT_AHEAD = 3;
-export const AUTO_IMPORT_ENDPOINT: Record<AutoImportProvider, string> = { microobservatory: "/api/microobservatory", lco: "/api/lco", liverpool: "/api/liverpool" };
+export const AUTO_IMPORT_ENDPOINT: Record<AutoImportProvider, string> = { microobservatory: "/api/microobservatory", lco: "/api/lco", liverpool: "/api/liverpool",
+  eso: "/api/eso", noirlab: "/api/noirlab" };
 export const AUTO_IMPORT_LIMIT = 2000;
 const IMPORT_REFUSALS = 120;
 export const autoImportKey = (provider: AutoImportProvider, runId: string) => `${provider}:${runId}`;

@@ -13,6 +13,9 @@ import { removeSubmittedArchive } from "../src/lib/submitted-storage.ts";
 import { supportUrl, SUPPORT_EMAIL } from "../src/lib/support.ts";
 import * as reductionExecution from "../src/lib/reduction-execution.ts";
 import * as aavsoReceipt from "../src/lib/aavso-receipt.ts";
+import * as archiveProviders from "../src/lib/archive-providers.ts";
+// Compiled routes and components import the shared archive registry unmocked.
+const archiveRegistry = name => /^(?:@\/lib\/|\.\/)archive-providers(?:\.ts)?$/.test(name) ? archiveProviders : undefined;
 
 test("support requests include the correct observation and stage without account data", () => {
   for (const stage of ["reduction", "submission"]) {
@@ -30,7 +33,7 @@ function compile(path, mocks, globals = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   // Pure shared helpers run unmocked.
-  vm.runInNewContext(source, { exports, require: name => mocks[name] ?? (name === "@/lib/aavso-receipt" ? aavsoReceipt : undefined), Response, Request, URL, ...globals });
+  vm.runInNewContext(source, { exports, require: name => mocks[name] ?? archiveRegistry(name) ?? (name === "@/lib/aavso-receipt" ? aavsoReceipt : undefined), Response, Request, URL, ...globals });
   return exports;
 }
 
@@ -263,6 +266,23 @@ test("LCO submissions refresh original hardware metadata and use the same submis
   assert.equal(r.input().observatory, "Las Cumbres Observatory");
   assert.equal(r.input().telescope, "LCO OGG 2m0a");
   assert.equal(r.sent(), 1);
+});
+test("AAVSO receives the observatory of each archive's telescope", async () => {
+  for (const [source_name, telescope, observatory] of [
+    ["Liverpool-WASP-12-2020-12-21.zip", "Liverpool Telescope", "Liverpool Telescope"],
+    ["ESO-WASP-18-2025-03-04.zip", "Io", "ESO SPECULOOS-South"],
+    ["NOIRLab-WASP-18-2025-03-04.zip", "SOAR", "NOIRLab"],
+    ["MicroObservatory-WASP-52-2026-10-17.zip", "Cecilia", "MicroObservatory"],
+    ["night.zip", "Luke", "Table Mountain Facility"],
+    ["night.zip", "Cecilia", "MicroObservatory"],
+  ]) {
+    const r = route();
+    Object.assign(r.job, { source_name, telescope });
+    assert.equal((await r.post(true)).status, 200);
+    assert.equal(r.input().observatory, observatory, source_name);
+    assert.equal(r.input().telescope, telescope);
+    assert.deepEqual(r.prepared, [["job", "submission-files", "POST"]], "Only LCO refreshes its hardware record");
+  }
 });
 test("an incompatible saved baseline is explained before an upload attempt starts", async () => {
   const reason = "Every measurement is on the same side of the exported model. Reduce the original frames again before submitting.";
@@ -598,7 +618,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '../../services/browser_runner/client': { stageBrowserUpload: windowMocks.stageBrowserUpload, releaseSubmittedOriginals: async () => {} },
   };
   vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.settings = Settings; exports.result = ResultStep; exports.artifacts = ArtifactList; exports.workbench = Workbench; exports.stage = ObservationStage;', {
-    exports, require: name => mocks[name] ?? {}, Error, AbortSignal, AbortController, URL, URLSearchParams, XMLHttpRequest: windowMocks.XMLHttpRequest, fetch: fetcher, setTimeout:(callback,delay)=>{timers.push({callback,delay});return timers.length;},
+    exports, require: name => mocks[name] ?? archiveRegistry(name) ?? {}, Error, AbortSignal, AbortController, URL, URLSearchParams, XMLHttpRequest: windowMocks.XMLHttpRequest, fetch: fetcher, setTimeout:(callback,delay)=>{timers.push({callback,delay});return timers.length;},
     window: { location, addEventListener() {}, removeEventListener() {}, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {}, ...windowMocks },
   });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];

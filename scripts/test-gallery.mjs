@@ -486,7 +486,12 @@ test('source attribution requires explicit provenance and preserves observer cre
     ['Liverpool-TOI-2096-2020-12-21.zip', null, null, 'LT'],
     ['night.zip', 'Liverpool Telescope', null, 'LT'],
     ['night.zip', 'Liverpool backyard telescope', null, null],
+    ['ESO-WASP-18-2025-03-04.zip', 'Io', null, 'ESO'], ['night.zip', 'ESO SPECULOOS-South', null, 'ESO'],
+    ['NOIRLab-WASP-18-2025-03-04.zip', 'SOAR', null, 'NOIRLab'], ['night.zip', 'NOIRLab', null, 'NOIRLab'],
+    ['esoteric.zip', 'Esoteric backyard telescope', null, null],
   ]) assert.equal(gallery.observationSource(name, telescope, secondary), expected);
+  assert.equal(gallery.observerAttribution({observerCode:'RVBA',secondaryObserverCode:null,dataSource:'ESO'}),'RVBA · ESO');
+  assert.equal(gallery.matchesGallerySearch({target:'WASP-18 b',observerCode:'RVBA',secondaryObserverCode:null,dataSource:'NOIRLab'},'rvba noirlab'),true);
   assert.equal(gallery.observerAttribution({observerCode:'RVBA',secondaryObserverCode:null,dataSource:'LCO'}),'RVBA · LCO');
   assert.equal(gallery.observerAttribution({observerCode:'RVBA',secondaryObserverCode:null,dataSource:'LT'}),'RVBA · LT');
   assert.equal(gallery.observerAttribution({observerCode:'SSZA',secondaryObserverCode:'MOBS',dataSource:'MOBS'}),'SSZA · MOBS');

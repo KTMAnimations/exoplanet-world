@@ -4,7 +4,7 @@ export function reductionProgress(message: string): { label: string; percent: nu
     [/^Preparing Local · (\d+) of (\d+) steps · .+$/, "Local startup steps"],
     [/^Loading scientific libraries · (\d+) of (\d+) packages$/, "Scientific libraries"],
     [/^Downloading analysis files · (\d+) of (\d+) bytes$/, "Analysis file download"],
-    [/^(?:Downloading|Checking saved|Retrying) (?:(?:LCO|Liverpool) )?FITS (\d+) of (\d+)$/, "FITS download"],
+    [/^(?:Downloading|Checking saved|Retrying) (?:(?:LCO|Liverpool|ESO|NOIRLab) )?FITS (\d+) of (\d+)$/, "FITS download"],
     [/^Downloaded (\d+) of (\d+) original frames…$/, "Original frame transfer"],
     [/^Downloaded (\d+) of (\d+) MB · \d+ of \d+ original frames$/, "Original frame transfer"],
     [/^Extracting files (\d+) of (\d+)$/, "Archive extraction"],

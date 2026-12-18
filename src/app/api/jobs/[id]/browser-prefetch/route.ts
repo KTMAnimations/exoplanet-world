@@ -1,5 +1,6 @@
 import { query } from "@/lib/db";
 import type { JobRow } from "@/lib/jobs";
+import { isArchiveSource } from "@/lib/archive-providers";
 import { requireUser } from "@/lib/session";
 import { getWorkerBrowserPrefetch } from "@/lib/worker";
 
@@ -14,7 +15,7 @@ export async function GET(request: Request, context: {params: Promise<{id: strin
     if (!job) throw new Response("Observation not found.", {status:404});
     if ((process.env.EXOPLANET_WORLD_LOCAL_EXECUTION_ENABLED ?? process.env.EXORELAY_LOCAL_EXECUTION_ENABLED) !== "true") throw new Response("Local execution unavailable.", {status:503});
     if (job.execution || job.progress >= 19 || !["queued","running","ready","failed","cancelled"].includes(job.state)
-      || !/^(LCO|Liverpool|MicroObservatory)-/.test(job.source_name)
+      || !isArchiveSource(job.source_name)
       || job.submission && !["failed","removed"].includes(job.submission.state)) throw new Response("Only an archive import can be copied while downloading.", {status:409});
     const params = new URL(request.url).searchParams;
     if ([...params.keys()].some(key => !["frame","selection","token"].includes(key))

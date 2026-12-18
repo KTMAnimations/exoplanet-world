@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
+import { jobStatusLabel } from "../src/lib/jobs.ts";
 
 function load(path, mocks, extra = {}) {
   const exports = {};
@@ -150,7 +151,8 @@ test("inspection bars use download, extraction, verification and header counts",
     ? [tree, ...nodes(tree.props?.children)] : [];
   const meter = message => nodes(exports.InspectStep({ job: { message, progress: 11, sourceName: "archive.zip" } }))
     .find(node => node.props?.role === "progressbar");
-  for (const prefix of ["Downloading FITS", "Downloading LCO FITS", "Downloading Liverpool FITS", "Checking saved LCO FITS", "Retrying LCO FITS", "Extracting files", "Verifying imported FITS", "Reading FITS headers"]) {
+  for (const prefix of ["Downloading FITS", "Downloading LCO FITS", "Downloading Liverpool FITS", "Downloading ESO FITS", "Downloading NOIRLab FITS",
+    "Checking saved LCO FITS", "Checking saved ESO FITS", "Retrying NOIRLab FITS", "Retrying LCO FITS", "Extracting files", "Verifying imported FITS", "Reading FITS headers"]) {
     for (const [count, percent] of [[0, 0], [22, 25], [66, 75], [88, 100]]) {
       const bar = meter(`${prefix} ${count} of 88`);
       assert.equal(bar.props["aria-valuenow"], percent);
@@ -364,4 +366,15 @@ test("waiting import status preserves log changes without writing an identical j
   assert.equal(updates, 0);
   assert.equal((await status.refreshWorkerJob({ ...row, progress: 0 })).refreshed, true);
   assert.equal(updates, 1);
+});
+
+test("every archive import is labelled importing until EXOTIC starts", () => {
+  for (const prefix of ["MicroObservatory", "LCO", "Liverpool", "ESO", "NOIRLab"]) {
+    const job = { state: "running", progress: 5, sourceName: `${prefix}-WASP-18-2025-03-04.zip` };
+    assert.equal(jobStatusLabel(job), "importing", prefix);
+    assert.equal(jobStatusLabel({ ...job, progress: 19 }), "running");
+  }
+  for (const sourceName of ["frames.zip", "ESO.zip", "eso-WASP-18.zip", "NOIRLAB-WASP-18.zip"]) {
+    assert.equal(jobStatusLabel({ state: "running", progress: 5, sourceName }), "inspecting", sourceName);
+  }
 });

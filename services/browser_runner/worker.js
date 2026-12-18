@@ -328,24 +328,35 @@ warm_archive_frame(Path(_warm_root), _runtime_digest, _warm_path, _warm_sha, Pat
       // Outputs, review choices and settings remain on the disk-backed filesystem.
       if (!diskStore) throw new Error('Saved browser results need local disk storage. Reload this observation.');
     } else if (message.directory) {
-      if (!diskStore || !['lco-directory', 'liverpool-directory'].includes(message.directory.kind) || message.directory.version !== 1
+      // The build prepends src/lib/archive-providers.ts as ArchiveProviders: each
+      // provider's original filenames and the role folders its directory holds.
+      const archives = globalThis.ArchiveProviders;
+      const provider = archives?.directoryProvider(message.directory.kind);
+      if (!diskStore || !provider || message.directory.version !== 1
         || !Array.isArray(message.directoryFiles) || !message.directoryFiles.length
         || message.directoryFiles.length !== message.directory.files?.length || message.directoryFiles.length > 10000) {
         throw new Error('Invalid disk-backed original sequence');
       }
-      const provider = message.directory.kind === 'liverpool-directory' ? 'liverpool' : 'lco';
-      const framePattern = provider === 'lco' ? /^science\/[A-Za-z0-9-]+-e91\.fits\.fz$/i : /^science\/[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?$/;
       const fs = python.FS;
-      fs.mkdirTree(`${root}/dataset/science`);
-      try { fs.unmount(`${root}/dataset/science`); } catch { /* First mount. */ }
-      const blobs = message.directory.files.map((frame, index) => {
-        if (!framePattern.test(frame.path)
+      // Science frames, and a raw archive's bias, dark and flat frames, are each
+      // read-only mounts of the original blobs at their dataset-relative paths.
+      const folders = new Map();
+      message.directory.files.forEach((frame, index) => {
+        if (typeof frame.path !== 'string' || !archives.archiveFramePath(provider, frame.path)
           || !(message.directoryFiles[index] instanceof Blob) || message.directoryFiles[index].size !== frame.bytes) {
           throw new Error('An original frame is unavailable. Download the observation again.');
         }
-        return { name: frame.path.slice(8), data: message.directoryFiles[index] };
+        const folder = archives.archiveFrameFolder(frame.path);
+        if (!folders.has(folder)) folders.set(folder, []);
+        folders.get(folder).push({ name: archives.archiveFrameName(frame.path), data: message.directoryFiles[index] });
       });
-      fs.mount(fs.filesystems.WORKERFS, { blobs }, `${root}/dataset/science`);
+      for (const folder of Object.values(archives.ROLE_FOLDERS)) {
+        try { fs.unmount(`${root}/dataset/${folder}`); } catch { /* Not mounted. */ }
+      }
+      for (const [folder, blobs] of folders) {
+        fs.mkdirTree(`${root}/dataset/${folder}`);
+        fs.mount(fs.filesystems.WORKERFS, { blobs }, `${root}/dataset/${folder}`);
+      }
       fs.writeFile(`${root}/${provider}-source.json`, message.directory.manifest_json);
       fs.writeFile(`${root}/dataset/${provider}-provenance.json`, message.directory.provenance_json);
     } else {
@@ -362,7 +373,7 @@ warm_archive_frame(Path(_warm_root), _runtime_digest, _warm_path, _warm_sha, Pat
     if (message.directory) {
       send({ event: "progress", message: `Checking ${message.directory.files.length.toLocaleString()} original frames` });
       python.globals.set('_directory_root', root);
-      python.globals.set('_directory_provider', message.directory.kind === 'liverpool-directory' ? 'liverpool' : 'lco');
+      python.globals.set('_directory_provider', globalThis.ArchiveProviders.directoryProvider(message.directory.kind));
       const checksum = python.runPython("from app.browser_lco_inputs import directory_source\ndirectory_source(__import__('pathlib').Path(_directory_root), check_files=False, provider=_directory_provider)['source_sha256']");
       if (checksum !== message.directory.source_sha256 || message.expectedSha256 && checksum !== message.expectedSha256) {
         throw new Error('The original sequence does not match this observation. Download it again; your saved review choices are preserved.');

@@ -7,6 +7,7 @@ import { awaitingAavsoReceipt, NO_MATCHING_RECORD, RECEIPT_PENDING, SUBMISSION_W
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { cancelAavsoSubmission, submissionProgress, submitAavso, type SubmissionServiceResult } from "@/lib/submission";
 import { workerAction } from "@/lib/worker";
+import { ARCHIVE_NAME, archiveProviderOf } from "@/lib/archive-providers";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -226,9 +227,9 @@ export async function POST(request: Request, context: Context) {
       [attemptId, user.id, jobId],
     );
     requestStarted = true;
-    const observatory = lco ? "Las Cumbres Observatory" : /table mountain|luke/i.test(job.telescope ?? "")
-      ? "Table Mountain Facility"
-      : "MicroObservatory";
+    const provider = archiveProviderOf(job.source_name);
+    const observatory = lco ? ARCHIVE_NAME.lco : provider && provider !== "microobservatory" ? ARCHIVE_NAME[provider]
+      : /table mountain|luke/i.test(job.telescope ?? "") ? "Table Mountain Facility" : ARCHIVE_NAME.microobservatory;
     const result = await submitAavso({
       jobId,
       attemptId,

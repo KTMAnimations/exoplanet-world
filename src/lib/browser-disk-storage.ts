@@ -1,8 +1,10 @@
 /** Original files live in OPFS; IndexedDB contains only their small references. */
 import { createSHA256 } from "hash-wasm";
+import type { DirectoryKind } from "./archive-providers.ts";
 export type LocalSource = { key: string; file: string; name: string; size: number; sha256?: string };
-export type LocalDirectoryDescriptor = { version: 1; kind: "lco-directory" | "liverpool-directory"; source_sha256: string; source_size: number;
-  manifest_json: string; provenance_json: string; files: { index: number; path: string; bytes: number; sha256: string }[] };
+/** Frame paths are `<role folder>/<original filename>`; raw archives also record each frame's role. */
+export type LocalDirectoryDescriptor = { version: 1; kind: DirectoryKind; source_sha256: string; source_size: number;
+  manifest_json: string; provenance_json: string; files: { index: number; path: string; bytes: number; sha256: string; role?: string }[] };
 export type LocalDirectory = { key: string; descriptor: LocalDirectoryDescriptor; files: LocalSource[] };
 export const browserDiskAvailable = () => typeof navigator !== "undefined" && !!navigator.storage?.getDirectory;
 

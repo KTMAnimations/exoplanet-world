@@ -14,7 +14,7 @@ export type ArchiveRun = {
   science_files?: string[];
   badData?: boolean;
   timing?: import("./archive-candidates").ArchiveTiming;
-  provider?: "microobservatory" | "lco" | "liverpool";
+  provider?: import("./archive-providers").ArchiveProvider;
   dataset_scope?: string;
   request_ids?: string[];
   calibrated?: boolean;
