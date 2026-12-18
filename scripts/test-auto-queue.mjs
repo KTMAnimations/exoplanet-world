@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
+import { AUTO_HELD_NOTE, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
@@ -136,4 +136,77 @@ test("a server observation follows the account's record", () => {
   assert.deepEqual(autoStep(server, undefined, { state: "ready", progress: 18 }), { kind: "review" });
   assert.deepEqual(autoStep(server, undefined, { state: "succeeded", progress: 100 }), { kind: "settle", state: "done" });
   assert.deepEqual(autoStep(server, undefined, { state: "failed", progress: 60, error: "EXOTIC stopped." }), { kind: "settle", state: "failed", note: "EXOTIC stopped." });
+});
+
+test("any number of archive datasets can be picked, each once, without asking the server", () => {
+  let picks = [];
+  for (let index = 0; index < 60; index++) picks = addAutoImport(picks, { provider: "liverpool", runId: `run-${index}`, name: `TRAPPIST-1 ${index}`, query: { target: "TRAPPIST-1" } }, index);
+  assert.equal(picks.length, 60);
+  assert.equal(addAutoImport(picks, { provider: "liverpool", runId: "run-3", name: "again" }), picks, "A dataset already waiting is not added twice");
+  assert.equal(addAutoImport(picks, { provider: "lco", runId: "run-3", name: "LCO run" }).length, 61, "The same id in another archive is a different dataset");
+  assert.deepEqual(removeAutoImport(picks, autoImportKey("liverpool", "run-3")).map(pick => pick.runId).slice(2, 5), ["run-2", "run-4", "run-5"]);
+  assert.equal(removeAutoImport(picks, "liverpool:absent"), picks);
+  assert.deepEqual(parseAutoImports(JSON.stringify(picks)), picks);
+  assert.deepEqual(parseAutoImports(JSON.stringify([{ ...picks[0], provider: "elsewhere" }, { ...picks[1], key: "liverpool:other" }, null, picks[2]])), [picks[2]]);
+  assert.deepEqual(parseAutoImports("not json"), []);
+  let full = [];
+  for (let index = 0; index < AUTO_IMPORT_LIMIT + 5; index++) full = addAutoImport(full, { provider: "microobservatory", runId: `run-${index}`, name: "night" });
+  assert.equal(full.length, AUTO_IMPORT_LIMIT);
+});
+
+test("a refused import keeps its place, and only a real refusal fails it", () => {
+  const job = { id: "job-1" };
+  assert.deepEqual(autoImportOutcome(202, { job }), { kind: "imported", job });
+  assert.equal(autoImportOutcome(200, {}).kind, "failed");
+  // The server's two limits on waiting imports, and passing faults, are waited out.
+  assert.deepEqual(autoImportOutcome(409, "The worker queue is full. Try importing in a moment."), { kind: "later", message: "The worker queue is full. Try importing in a moment." });
+  assert.equal(autoImportOutcome(409, { error: "Ten of your observations are still opening. Wait for one to finish, or remove one from Observations." }).kind, "later");
+  for (const status of [429, 500, 502, 503, 504]) assert.equal(autoImportOutcome(status, "").kind, "later");
+  // A dataset already imported is not imported again without a person saying so.
+  assert.deepEqual(autoImportOutcome(409, { confirmationRequired: true, history: [] }), { kind: "failed", message: "Already in your workspace." });
+  assert.deepEqual(autoImportOutcome(422, { error: "At least five frames are needed for a reduction." }), { kind: "failed", message: "At least five frames are needed for a reduction." });
+  assert.equal(autoImportOutcome(401, "").kind, "failed");
+
+  let picks = addAutoImport(addAutoImport([], { provider: "lco", runId: "a", name: "A" }, 1), { provider: "lco", runId: "b", name: "B" }, 2);
+  picks = settleAutoImport(picks, "lco:a", { kind: "later", message: "The worker queue is full." });
+  assert.deepEqual(picks.map(pick => [pick.runId, pick.state, pick.refusals]), [["a", "waiting", 1], ["b", "waiting", undefined]]);
+  picks = settleAutoImport(picks, "lco:a", { kind: "imported" });
+  assert.deepEqual(picks.map(pick => pick.runId), ["b"]);
+  picks = settleAutoImport(picks, "lco:b", { kind: "failed", message: "Too few frames." });
+  assert.deepEqual(picks.map(pick => [pick.state, pick.note]), [["failed", "Too few frames."]]);
+  // Adding it again from the archive list tries it again.
+  assert.deepEqual(addAutoImport(picks, { provider: "lco", runId: "b", name: "B" }, 9).map(pick => [pick.state, pick.note]), [["waiting", undefined]]);
+  // An import the server keeps refusing does not hold the rest back for ever.
+  let stuck = addAutoImport([], { provider: "lco", runId: "c", name: "C" });
+  for (let attempt = 0; attempt < 200 && stuck[0].state === "waiting"; attempt++) stuck = settleAutoImport(stuck, "lco:c", { kind: "later", message: "The worker queue is full." });
+  assert.deepEqual([stuck[0].state, stuck[0].note], ["failed", "The worker queue is full."]);
+});
+
+test("an observation this browser lost mid-open is taken back, and one on another device is left alone", () => {
+  const held = (deviceId, changes = {}) => ({ state: "ready", sourceName: "Liverpool-night.zip", execution: { runtime: "browser", deviceId, attempt: "attempt-1" }, ...changes });
+  const working = item("a", { state: "working" });
+  // A tab crashed while opening: the account points at this browser, which has no copy.
+  assert.deepEqual(autoStep(working, undefined, held("here"), false, "here"), { kind: "reclaim", attempt: "attempt-1" });
+  assert.equal(autoReady(item("a"), { account: held("here"), stored: false }, "here"), true);
+  assert.equal(autoCandidate(held("here"), false, "here"), true);
+  // Another device, an unknown device, or a helper on this computer still holds it: a person decides.
+  for (const [account, device] of [[held("there"), "here"], [held("here"), null], [held("here", { execution: { kind: "local", deviceId: "here", attempt: "attempt-1" } }), "here"]]) {
+    assert.deepEqual(autoStep(working, undefined, account, false, device), { kind: "settle", state: "review", note: AUTO_HELD_NOTE });
+    assert.equal(autoReady(item("a"), { account, stored: false }, device), false);
+    assert.equal(autoCandidate(account, false, device), false);
+  }
+  // A copy still running in another tab of this browser is not idle, so it is not taken.
+  assert.equal(autoStep(working, undefined, held("here", { state: "running", progress: 40 }), false, "here").kind, "settle");
+  // Taken back once: if the account still says it is held, the queue stops there.
+  assert.deepEqual(autoStep({ ...working, reclaimed: true }, undefined, held("here"), false, "here"), { kind: "settle", state: "review", note: AUTO_HELD_NOTE });
+  assert.equal(autoReady(item("a", { reclaimed: true }), { account: held("here"), stored: false }, "here"), false);
+  // Released: it opens like any observation the account has ready.
+  assert.deepEqual(autoStep({ ...working, reclaimed: true }, undefined, { state: "ready", execution: null }, false, "here"), { kind: "open" });
+
+  // An entry an earlier version stopped on this way goes back to waiting; one held elsewhere stays.
+  const stopped = [item("a", { state: "review", note: AUTO_HELD_NOTE }), item("b", { state: "review", note: AUTO_HELD_NOTE }), item("c", { state: "review", note: "Choose an EXOTIC filter." })];
+  const facts = id => ({ account: id === "b" ? held("there") : held("here"), stored: false });
+  assert.deepEqual(reconcileAuto(stopped, facts, 1, "here").map(entry => [entry.id, entry.state, entry.note]),
+    [["a", "waiting", undefined], ["b", "review", AUTO_HELD_NOTE], ["c", "review", "Choose an EXOTIC filter."]]);
+  assert.equal(reconcileAuto(stopped, facts, 1, null), stopped);
 });

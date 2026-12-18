@@ -56,8 +56,10 @@ type Props = {
   disabled: boolean;
   onConnect: () => void;
   onStart: (selection: ReductionSelection) => Promise<void>;
-  /** Auto mode: the review takes each step itself, the way a person accepting every default would, and shows nothing. */
+  /** Auto mode: the review takes each step itself, the way a person accepting every default would. */
   auto?: boolean;
+  /** With `auto`: show nothing. The auto queue runs the review this way when its page is not open. */
+  headless?: boolean;
   onAuto?: (status: AutoReviewStatus) => void;
 };
 
@@ -74,7 +76,7 @@ function preferredMicroObservatoryReference(frames: ObservationReview["frames"],
   return retained[best].path;
 }
 
-export function ObservationSelection({ job, connected, disabled, onConnect, onStart, localHelper = false, auto = false, onAuto }: Props) {
+export function ObservationSelection({ job, connected, disabled, onConnect, onStart, localHelper = false, auto = false, headless = false, onAuto }: Props) {
   const fetch = useObservationFetch();
   const execution = useContext(ExecutionContext);
   const loadingMessage = useContext(ObservationLoadingContext);
@@ -775,9 +777,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     return warnings.length ? [{ index: frameIndex, path: item.path, warnings }] : [];
   }), [reviewedFrames, excludedSet, reference, transitWarnings]);
   const frameOptions = useMemo(() => navigationIndices.map(i => <option key={i} value={i}>{i + 1} · {review!.frames[i].name}</option>), [navigationIndices, review]);
-  if (auto && (!review || !settings)) return <AutoReview onStatus={onAuto} decision={loadError ? { kind: "blocked", message: loadError }
-    : { kind: "wait", message: loadingMessage || "Opening images", patience: 20 * 60_000, giveUp: "The observation's images did not open." }} />;
-  if (!review || !settings) return <section className="single-task"><span className="micro-label">OBSERVATION REVIEW</span><h2>{loadError ? "Images unavailable" : "Loading observation images"}</h2>{loadError ? <><p className="field-note field-note--error">{loadError}</p><button className="secondary-button" onClick={() => setLoadAttempt((value) => value + 1)}>Try again</button></> : <><LoaderCircle className="spin" /><p role="status">{loadingMessage || "Opening saved image review…"}</p><ActivityElapsed key={`${job.id}:${loadAttempt}`} label="Waiting" /></>}</section>;
+  const autoLoading = auto && (!review || !settings) ? <AutoReview onStatus={onAuto} decision={loadError ? { kind: "blocked", message: loadError }
+    : { kind: "wait", message: loadingMessage || "Opening images", patience: 20 * 60_000, giveUp: "The observation's images did not open." }} /> : null;
+  if (autoLoading && headless) return autoLoading;
+  if (!review || !settings) return <section className="single-task">{autoLoading}<span className="micro-label">OBSERVATION REVIEW</span><h2>{loadError ? "Images unavailable" : "Loading observation images"}</h2>{loadError ? <><p className="field-note field-note--error">{loadError}</p><button className="secondary-button" onClick={() => setLoadAttempt((value) => value + 1)}>Try again</button></> : <><LoaderCircle className="spin" /><p role="status">{loadingMessage || "Opening saved image review…"}</p><ActivityElapsed key={`${job.id}:${loadAttempt}`} label="Waiting" /></>}</section>;
 
   const frame = reviewedFrames[index];
   const previousFrame = navigationIndices.findLast(i => i < index);
@@ -858,7 +861,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     setFramesReviewed(true);
     setStep("stars");
     setFinderCollapsed(false);
-    if (!auto) requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "instant" }));
+    if (!headless) requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "instant" }));
     setConfirmed(false);
     setError("");
   };
@@ -1102,11 +1105,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     else if (name === "confirm") setConfirmed(true);
     else { setAutoStarts(count => count + 1); void start(); }
   };
-  if (autoDecision) return <div hidden>{referenceAids}{step === "stars" && targetCheckProbe}<AutoReview decision={autoDecision} onStep={takeAutoStep} onStatus={onAuto} /></div>;
+  const autoDriver = autoDecision && <AutoReview decision={autoDecision} onStep={takeAutoStep} onStatus={onAuto} />;
+  if (autoDecision && headless) return <div hidden>{referenceAids}{step === "stars" && targetCheckProbe}{autoDriver}</div>;
 
   // Plate solving and the comparison-star check start during frame review and show no banner there.
   const aheadActivity = !activity && step === "frames" && (execution === "browser" || localHelper) ? referenceActivity ?? diagnosticActivity : null;
   return <section className="observation-review">
+    {autoDriver}
     <BackgroundStep activity={aheadActivity ? { title: job.target || job.sourceName, message: aheadActivity.message, percent: null, runtime: localHelper ? "helper" : "browser" } : null} />
     {activity && createPortal(<div className="star-preparation" role="status" aria-live="polite">
       <LoaderCircle className="spin" aria-hidden="true" /><span>{activity.message}{progressSummary && <> {progressSummary}</>}</span>

@@ -17,9 +17,10 @@ function renderModule(name) {
 const sessions = renderModule("lco-session-list");
 const frames = renderModule("archive-frame-filter");
 const search = renderModule("archive-search-field");
-for (const view of [sessions.LcoSessionList, frames.ArchiveFrameFilter, search.ArchiveSearchField]) components.add(view);
+const picks = renderModule("auto-picks");
+for (const view of [sessions.LcoSessionList, frames.ArchiveFrameFilter, search.ArchiveSearchField, picks.AutoPickNote]) components.add(view);
 export const lcoSessionMocks = {
   "@/lib/activity-client": { track: () => {} },
   "@/lib/lco-sessions": { lcoBandLabel, lcoSessions },
-  "./lco-session-list": sessions, "./archive-frame-filter": frames, "./archive-search-field": search,
+  "./lco-session-list": sessions, "./archive-frame-filter": frames, "./archive-search-field": search, "./auto-picks": picks,
 };

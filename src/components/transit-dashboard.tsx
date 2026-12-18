@@ -77,9 +77,9 @@ import { GalleryPlots } from "@/components/gallery-plots";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import { ResultCaution } from "@/components/result-caution";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
-import { AutoModeSettings, AutoQueueRow, AutoQueueRunner, AutoQueueStatus } from "@/components/auto-queue";
+import { AutoHost, AutoModeSettings, AutoQueueRow, AutoQueueRunner, AutoQueueStatus, useAutoDriving } from "@/components/auto-queue";
 import { enqueueAuto } from "@/lib/auto-queue";
-import { releaseAutoItem, useAutoMode, useAutoQueue, useAutoStage } from "@/lib/auto-mode";
+import { releaseAutoItem, reportAutoReview, useAutoMode, useAutoPicks, useAutoQueue, useAutoStage } from "@/lib/auto-mode";
 
 const ReportRefit = dynamic(() => import("./report-refit").then(module => module.ReportRefit), { loading: () => <p role="status">Opening report…</p> });
 const LcoFilterRefit = dynamic(() => import("./lco-filter-refit").then(module => module.LcoFilterRefit), { loading: () => <p role="status">Loading filters…</p> });
@@ -157,7 +157,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const browser = useBrowserWorkspace(user);
   // Auto mode: a dataset added while it is on joins a queue and is not opened for review.
   const queueing = useAutoMode().enabled;
-  const changeQueue = useAutoQueue(user?.id).change;
+  const { items: queueItems, change: changeQueue } = useAutoQueue(user?.id);
+  const picks = useAutoPicks(user?.id);
   const addToQueue = (id: string, name: string, execution: ReductionExecution) => {
     let added = false;
     changeQueue(list => { const next = enqueueAuto(list, { id, name, execution }); added = next !== list; return next; });
@@ -189,8 +190,10 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const [executionChoices, setExecutionChoices] = useState<Record<string, ReductionExecution>>({});
   const accountJob = jobs.find(job => job.id === routeJobId);
   const serverActive = Boolean(accountJob && !accountJob.execution && ["uploading", "queued", "running", "deleting"].includes(accountJob.state));
+  // An observation the auto queue will run in this browser opens here, without asking where to run it.
+  const queuedLocal = queueing && queueItems.some(item => item.id === routeJobId && item.execution === "browser" && (item.state === "waiting" || item.state === "working"));
   const preferredExecution = activeJob ? executionChoices[activeJob.id]
-    ?? (browserJob || activeJob.execution?.runtime === "browser" ? "browser" : accountJob ? defaultAccountExecution(activeJob) : DEFAULT_REDUCTION_EXECUTION) : execution;
+    ?? (queuedLocal || browserJob || activeJob.execution?.runtime === "browser" ? "browser" : accountJob ? defaultAccountExecution(activeJob) : DEFAULT_REDUCTION_EXECUTION) : execution;
   const currentExecution = runningExecution(activeJob, preferredExecution, Boolean(browserJob && !serverActive));
   const prefetchImportId = canPrefetchArchive(accountJob,preferredExecution) ? accountJob!.id : null;
   const prepareImportId = preferredExecution === "browser" && accountJob?.state === "ready" && !accountJob.execution
@@ -393,7 +396,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const browserView = Boolean(!recoverInputs && user && activeJob && !serverActive && currentExecution === "browser" && (
     ["ready", "failed", "cancelled"].includes(activeJob.state) || browserJob && jobs.find(job => job.id === routeJobId)?.state !== "succeeded"
     || activeJob.execution?.runtime === "browser" && activeJob.state !== "succeeded"));
-  const awaitingLocalChoice = Boolean(browserView && !browserJob && activeJob?.execution?.runtime !== "browser" && !localOpenRequests.has(routeJobId ?? ""));
+  const awaitingLocalChoice = Boolean(browserView && !browserJob && activeJob?.execution?.runtime !== "browser" && !queuedLocal && !localOpenRequests.has(routeJobId ?? ""));
   const openBrowser = browser.open;
   useEffect(() => {
     if (routeJobId && browserView && !awaitingLocalChoice) void openBrowser(routeJobId).catch(() => {});
@@ -662,6 +665,14 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     if (account.user?.displayName) setToast("Signed in with AAVSO.");
   }, [loadAccount, setAuthOpen, setToast]);
   const savedName = useCallback((name: string) => setUser(current => current ? { ...current, displayName: name } : current), []);
+
+  // The auto queue started importing a dataset it was holding. It runs in this browser, like any queued import.
+  const adoptQueuedImport = (job: JobRecord) => {
+    if (user) saveExecutionChoice(user.id, job.id, DEFAULT_REDUCTION_EXECUTION);
+    setExecutionChoices(current => ({ ...current, [job.id]: DEFAULT_REDUCTION_EXECUTION }));
+    setJobs(current => [job, ...current.filter(item => item.id !== job.id)]);
+    addToQueue(job.id, job.target ?? job.sourceName, DEFAULT_REDUCTION_EXECUTION);
+  };
 
   const signOut = async () => {
     try {
@@ -1247,7 +1258,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             ? <><div><strong>Observation unavailable</strong><p>{observationError.message}</p><Link className="text-button" href="/observations">Back to observations<NavigationProgress /></Link></div><button className="secondary-button" onClick={() => setObservationAttempt(attempt => attempt + 1)}>Try again</button></>
             : <strong><LoaderCircle className="spin" /> Loading observation</strong>}
         </section></div>
-      : <Workbench awaitingExecutionChoice={awaitingLocalChoice} inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} waitingForLock={browser.waitingForLock} onTakeControl={() => routeJobId ? browser.takeControl(routeJobId) : Promise.resolve()} awaitingChoice={awaitingLocalChoice} preparation={routeJobId ? browser.preparation[routeJobId] : undefined} onOpenLocal={() => void chooseExecution("browser")} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage local job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onRetrySubmission={() => void retrySubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={openImportedObservation} queueing={queueing} queue={<AutoQueueStatus userId={user?.id} jobs={visibleJobs} away />} user={user} job={workbenchJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onReopen={job => void reopenObservation(job)} canReopen={job => jobs.some(item => item.id === job.id)} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={() => { track("nasa"); prepareDataUpload(); }} onBrowse={() => { track("browse"); setCheckoutOpened(false); }} onHaveData={() => { track("zip_choice"); prepareDataUpload(); }} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onRetrySubmission={retrySubmission} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
+      : <Workbench awaitingExecutionChoice={awaitingLocalChoice} inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} waitingForLock={browser.waitingForLock} onTakeControl={() => routeJobId ? browser.takeControl(routeJobId) : Promise.resolve()} awaitingChoice={awaitingLocalChoice} preparation={routeJobId ? browser.preparation[routeJobId] : undefined} onOpenLocal={() => void chooseExecution("browser")} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage local job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onRetrySubmission={() => void retrySubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={openImportedObservation} queueing={queueing} picks={queueing ? picks : undefined} queue={<AutoQueueStatus userId={user?.id} jobs={visibleJobs} away />} user={user} job={workbenchJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onReopen={job => void reopenObservation(job)} canReopen={job => jobs.some(item => item.id === job.id)} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={() => { track("nasa"); prepareDataUpload(); }} onBrowse={() => { track("browse"); setCheckoutOpened(false); }} onHaveData={() => { track("zip_choice"); prepareDataUpload(); }} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onRetrySubmission={retrySubmission} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
     gallery: <Gallery open={loadGallery} contributions={contributions} ownCode={user?.observerCode} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
     settings: <Settings user={user} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onNameSaved={savedName} />,
   };
@@ -1255,7 +1266,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   return (
     <div className="app-shell">
       <JobActivity jobs={visibleJobs} signedIn={Boolean(user)} choosing={Boolean(user && isNewObservationPath(pathname))} />
-      <AutoQueueRunner user={user} jobs={jobs} browserJobs={browser.jobs} visible={visibleJobs} loaded={!loading && browser.savedLoaded} openId={routeJobId} executionFor={queueExecution}
+      <AutoQueueRunner user={user} jobs={jobs} browserJobs={browser.jobs} visible={visibleJobs} loaded={!loading && browser.savedLoaded} executionFor={queueExecution} onImported={adoptQueuedImport} onChanged={job => setJobs(current => current.map(item => item.id === job.id ? job : item))}
         acquire={browser.acquire} release={browser.release} startServer={startReadyJob} />
       <header className="site-header">
         <div className="workspace-brand">
@@ -1373,7 +1384,7 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
   </div>;
 }
 
-function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedExecution, browserView, operationBusy, onActivity, browserContent, execution, onExecution, archiveView = false, onImported, queueing = false, queue, user, job, uploadProgress, checkoutOpened, jobAction, onDelete, onReopen, canReopen, onStop, onCheckout, onHaveData, onBrowse, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onRetrySubmission, onCheckSubmission, checkingSubmission, submissionJobId }: { awaitingExecutionChoice?: boolean; inputRecovery?: React.ReactNode; displayedExecution?: ReductionExecution; browserView: boolean; operationBusy: boolean; onActivity: (active: boolean) => void; browserContent: React.ReactNode; execution: ReductionExecution; onExecution: (value: ReductionExecution) => void; archiveView?: boolean; onImported: (job: JobRecord) => void; queueing?: boolean; queue?: React.ReactNode; user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "retrying" | "removing" | "cancelling" | null; onDelete: (job: JobRecord) => void; onReopen?: (job: JobRecord) => void; canReopen?: (job: JobRecord) => boolean; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void; onSignIn: () => void; onUpload: (file: File) => void | Promise<void>; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection | RefitSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onRetrySubmission: (job: JobRecord) => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null }) {
+function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedExecution, browserView, operationBusy, onActivity, browserContent, execution, onExecution, archiveView = false, onImported, queueing = false, picks, queue, user, job, uploadProgress, checkoutOpened, jobAction, onDelete, onReopen, canReopen, onStop, onCheckout, onHaveData, onBrowse, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onRetrySubmission, onCheckSubmission, checkingSubmission, submissionJobId }: { awaitingExecutionChoice?: boolean; inputRecovery?: React.ReactNode; displayedExecution?: ReductionExecution; browserView: boolean; operationBusy: boolean; onActivity: (active: boolean) => void; browserContent: React.ReactNode; execution: ReductionExecution; onExecution: (value: ReductionExecution) => void; archiveView?: boolean; onImported: (job: JobRecord) => void; queueing?: boolean; picks?: import("@/lib/auto-mode").AutoPicks; queue?: React.ReactNode; user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "retrying" | "removing" | "cancelling" | null; onDelete: (job: JobRecord) => void; onReopen?: (job: JobRecord) => void; canReopen?: (job: JobRecord) => boolean; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void; onSignIn: () => void; onUpload: (file: File) => void | Promise<void>; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection | RefitSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onRetrySubmission: (job: JobRecord) => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null }) {
   const jobActionBusy = jobAction !== null;
   const step = !user
     ? 1
@@ -1402,7 +1413,7 @@ function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedEx
       {executionControl}
       {user && !job && queue}
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your AAVSO account</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
-      {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data<NavigationProgress /></Link><PublicArchiveBrowser key={user?.id} onImported={onImported} queueing={queueing} /></> : <RequestStep key={user?.id} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
+      {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data<NavigationProgress /></Link><PublicArchiveBrowser key={user?.id} onImported={onImported} queueing={queueing} picks={picks} /></> : <RequestStep key={user?.id} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
       {!browserView && step === 3 && !job && <UploadStep execution={execution} progress={uploadProgress} queueing={queueing} onUpload={onUpload} onCheckout={onCheckout} onBrowse={onBrowse} />}
       <ObservationActivityContext value={onActivity}>{browserView && browserContent}</ObservationActivityContext>
       <ObservationActivityContext value={onActivity}>{!browserView && job && <ObservationStage job={job} observerCode={user?.observerCode ?? null} disabled={jobActionBusy} onConnect={onConnect} onStart={selection => onStart(job, selection)} onRetry={() => onRetry(job)} onEdit={() => onStop(job, false)} onReset={onReset} onSubmit={() => void onSubmit(job)} onRetrySubmission={() => void onRetrySubmission(job)} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} submissionJobId={submissionJobId} />}</ObservationActivityContext>
@@ -1463,19 +1474,25 @@ function ObservationStage({ local, job, observerCode, disabled, onConnect, onSta
   onSubmit: () => void; onRetrySubmission: () => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null;
 }) {
   const autoStage = useAutoStage();
+  const reviewable = job.state === "ready" && !job.sourceName.toLowerCase().endsWith(".txt");
+  // Auto mode takes this review's steps on the page itself while it is open, so they can be watched.
+  const driving = useAutoDriving(job.id);
   const start = async (selection: ReductionSelection | RefitSelection) => {
     track(local ? "run_local" : "run_server");
     followJob(job.id, "run");
     try { await onStart(selection); }
     catch (error) { stopFollowing(job.id); track("start_error"); throw error; }
   };
-  // The auto queue is taking this observation's review steps; offering them here too would run them twice.
-  if (job.state === "ready" && autoStage?.reviewing && autoStage.id === job.id) return <section className="single-task"><span className="single-task__icon"><LoaderCircle className="spin" /></span>
-    <h2>Auto mode is reviewing this observation</h2><p role="status">{autoStage.message}</p>
-    <button className="secondary-button single-task__action" onClick={() => releaseAutoItem(autoStage.userId, job.id)}>Review it myself</button></section>;
-  if (job.state === "ready") return job.sourceName.toLowerCase().endsWith(".txt")
-    ? <ReportRefit key={job.id} job={job} observerCode={observerCode} disabled={disabled} onStart={start} />
-    : <ObservationSelection key={job.id} job={job} connected={Boolean(observerCode)} disabled={disabled} onConnect={onConnect} onStart={start} />;
+  // The queue's hidden copy of this review hands over to the page within a render. Until it has, the page
+  // must not offer the same steps, or they would be taken twice.
+  // `AutoHost` keeps its place in both branches, so the hand-over does not announce the page a second time.
+  if (reviewable) return <><AutoHost id={job.id} />
+    {autoStage?.reviewing && autoStage.headless && autoStage.id === job.id
+      ? <section className="single-task"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>Opening review</h2><p role="status">{autoStage.message}</p></section>
+      : <>{driving && <p className="auto-queue-note" role="status">Auto mode is taking these steps. <button type="button" className="text-button" onClick={() => releaseAutoItem(driving, job.id)}>Review it myself</button></p>}
+        <ObservationSelection key={job.id} job={job} connected={Boolean(observerCode)} disabled={disabled} onConnect={onConnect} onStart={start}
+          auto={Boolean(driving)} onAuto={status => { if (driving) reportAutoReview(driving, job.id, status); }} /></>}</>;
+  if (job.state === "ready") return <ReportRefit key={job.id} job={job} observerCode={observerCode} disabled={disabled} onStart={start} />;
   if (job.state === "failed") return <FailureStep job={job} disabled={disabled} onRetry={onRetry} onReset={onReset} />;
   if (job.state === "cancelled") return <section className="single-task"><span className="single-task__icon"><Square /></span><h2>Reduction stopped</h2><p>{job.sourceName}</p><button className="primary-button single-task__action" disabled={disabled} onClick={onEdit}>Edit observation</button></section>;
   if (job.state === "succeeded") return <ResultStep job={job} connected={Boolean(observerCode)} onConnect={onConnect} onSubmit={onSubmit} onRetrySubmission={onRetrySubmission} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} submissionJobId={submissionJobId} onReset={onReset} />;

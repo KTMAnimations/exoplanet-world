@@ -576,11 +576,13 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/observation-inputs': { inputExpiryLabel },
     '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },
     '@/components/submit-all': { SubmitAll: 'SubmitAll' },
-    '@/components/auto-queue': { AutoModeSettings: 'AutoModeSettings', AutoQueueRow: 'AutoQueueRow', AutoQueueRunner: 'AutoQueueRunner', AutoQueueStatus: 'AutoQueueStatus' },
+    '@/components/auto-queue': { AutoHost: 'AutoHost', AutoModeSettings: 'AutoModeSettings', AutoQueueRow: 'AutoQueueRow', AutoQueueRunner: 'AutoQueueRunner', AutoQueueStatus: 'AutoQueueStatus',
+      useAutoDriving: id => windowMocks.autoDriving === id ? 'user' : null },
     '@/lib/auto-queue': compile('../src/lib/auto-queue.ts', {}, { Date }),
     '@/lib/auto-mode': { useAutoMode: () => ({ unlocked: Boolean(windowMocks.autoMode), enabled: Boolean(windowMocks.autoMode), setEnabled() {}, setUnlocked() {} }),
       useAutoQueue: () => ({ items: windowMocks.autoQueue ?? [], change: update => { windowMocks.autoQueue = update(windowMocks.autoQueue ?? []); } }),
-      useAutoStage: () => windowMocks.autoStage ?? null, releaseAutoItem: (...released) => windowMocks.releaseAutoItem?.(...released) },
+      useAutoStage: () => windowMocks.autoStage ?? null, releaseAutoItem: (...released) => windowMocks.releaseAutoItem?.(...released),
+      useAutoPicks: () => windowMocks.autoPicks ?? { find() {}, job() {}, add() {}, remove() {} }, reportAutoReview: (...reported) => windowMocks.reportAutoReview?.(...reported) },
     '@/components/account-name': { AccountNameForm: 'AccountNameForm' },
     '@/components/result-plot': { ResultPlot: 'ResultPlot' },
     '@/components/result-caution': { ResultCaution: 'ResultCaution' },
@@ -593,7 +595,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/browser-archive-limit': { checkBrowserArchive: windowMocks.checkBrowserArchive ?? (async () => 'fits') },
     '../../services/browser_runner/client': { stageBrowserUpload: windowMocks.stageBrowserUpload, releaseSubmittedOriginals: async () => {} },
   };
-  vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.settings = Settings; exports.result = ResultStep; exports.artifacts = ArtifactList; exports.workbench = Workbench;', {
+  vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.settings = Settings; exports.result = ResultStep; exports.artifacts = ArtifactList; exports.workbench = Workbench; exports.stage = ObservationStage;', {
     exports, require: name => mocks[name] ?? {}, Error, AbortSignal, AbortController, URL, URLSearchParams, XMLHttpRequest: windowMocks.XMLHttpRequest, fetch: fetcher, setTimeout:(callback,delay)=>{timers.push({callback,delay});return timers.length;},
     window: { location, addEventListener() {}, removeEventListener() {}, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {}, ...windowMocks },
   });
@@ -1836,6 +1838,59 @@ test('reconnecting never resumes an upload whose status or owning account change
   assert.deepEqual(opened, []);
   assert.deepEqual(cancelled, ['archive']);
   assert.equal(d.nodes(d.exports.workbench(workbench().props)).filter(node => node.type === 'ExecutionChoice').length, 1, 'The execution selector remains available after choosing Server');
+});
+
+test('an observation the auto queue will run locally opens in this browser without asking where to run it', async () => {
+  const job = { id: 'archive', state: 'ready', sourceName: 'LCO-night.zip', artifacts: [] };
+  const queued = state => [{ id: 'archive', name: 'LCO-night.zip', addedAt: 1, state, execution: 'browser' }];
+  const open = async (windowMocks) => {
+    const opened = [];
+    const d = dashboard({ loading: false, pathname: '/observations/archive', jobs: [job], user: { id: 'owner' } }, async url => Response.json(url === '/api/auth/session' ? { user: { id: 'owner' } } : (url === '/api/jobs' || url === '/api/jobs?snapshot=1') ? { jobs: [job] } : { job }), {
+      openBrowser: async id => opened.push(id), location: { pathname: '/observations/archive', href: 'https://example.test/observations/archive', search: '' }, history: { replaceState() {} }, ...windowMocks,
+    });
+    const workbench = d.render().find(node => node.props.value?.workbench).props.value.workbench;
+    d.flushEffects();
+    await new Promise(setImmediate);
+    return { awaiting: workbench.props.awaitingExecutionChoice, card: workbench.props.browserContent.props.awaitingChoice, opened };
+  };
+  assert.deepEqual(await open({ autoMode: true, autoQueue: queued('waiting') }), { awaiting: false, card: false, opened: ['archive'] });
+  assert.deepEqual(await open({ autoMode: true, autoQueue: queued('working') }), { awaiting: false, card: false, opened: ['archive'] });
+  // A queue entry auto mode has stopped on, a server entry, and auto mode switched off all leave the choice to the person.
+  assert.deepEqual(await open({ autoMode: true, autoQueue: queued('review') }), { awaiting: true, card: true, opened: [] });
+  assert.deepEqual(await open({ autoMode: true, autoQueue: [{ ...queued('waiting')[0], execution: 'server' }] }), { awaiting: true, card: true, opened: [] });
+  assert.deepEqual(await open({ autoMode: false, autoQueue: queued('waiting') }), { awaiting: true, card: true, opened: [] });
+});
+
+test('auto mode drives the normal review page while it is open, and hands it back on request', () => {
+  const job = { id: 'night', state: 'ready', sourceName: 'night.zip', artifacts: [] };
+  const released = [], reported = [];
+  const stage = windowMocks => {
+    const d = dashboard({}, async () => Response.json({}), { releaseAutoItem: (...args) => released.push(args), reportAutoReview: (...args) => reported.push(args), ...windowMocks });
+    return d.nodes(d.exports.stage({ job, observerCode: 'DOEJ', disabled: false, onConnect() {}, onStart: async () => {} }));
+  };
+  const review = tree => tree.find(node => node.props && 'onStart' in node.props && 'connected' in node.props);
+  const text = tree => tree.map(node => typeof node.props?.children === 'string' ? node.props.children : Array.isArray(node.props?.children) ? node.props.children.filter(child => typeof child === 'string').join('') : '').join(' ');
+
+  // Not the queue's current observation: the ordinary review, with nothing taken for the person.
+  const plain = stage({});
+  assert.equal(review(plain).props.auto, false);
+  assert.ok(plain.some(node => node.type === 'AutoHost' && node.props.id === 'night'), 'The page tells the queue its review is on screen');
+  assert.doesNotMatch(text(plain), /Auto mode/);
+
+  // The queue's turn, page open: the same review page, taking its own steps and reporting them to the queue.
+  const driven = stage({ autoDriving: 'night', autoStage: { userId: 'user', id: 'night', message: 'Excluding flagged frames', percent: null, reviewing: true, headless: false, elsewhere: false } });
+  assert.equal(review(driven).props.auto, true);
+  assert.notEqual(review(driven).props.headless, true);
+  review(driven).props.onAuto({ state: 'working', message: 'Choosing stars' });
+  assert.deepEqual(reported, [['user', 'night', { state: 'working', message: 'Choosing stars' }]]);
+  assert.match(text(driven), /Auto mode is taking these steps\./);
+  driven.find(node => node.type === 'button' && node.props.children === 'Review it myself').props.onClick();
+  assert.deepEqual(released, [['user', 'night']]);
+
+  // The queue's hidden copy still holds the review: the page offers no steps until it has let go.
+  const handing = stage({ autoStage: { userId: 'user', id: 'night', message: 'Checking frames', percent: null, reviewing: true, headless: true, elsewhere: false } });
+  assert.equal(review(handing), undefined);
+  assert.ok(handing.some(node => node.type === 'AutoHost' && node.props.id === 'night'), 'The page still announces itself so the hidden copy lets go');
 });
 
 test('a completed fit with no predicted transit in the frames shows a warning and can still be submitted', () => {

@@ -670,6 +670,56 @@ test('LCO results stay usable during history checks and late history cannot over
   assert.equal(states[0].runs[1], refined, 'Late broad history must retain history from a newly loaded full sequence');
 });
 
+test('auto mode adds a dataset to the queue at once, with no import request, and takes it back out', async () => {
+  for (const provider of ['microobservatory', 'lco']) {
+    const states = [], busy = { current: false }, calls = [], held = new Map(), imported = [];
+    let cursor = 0;
+    const listing = { runs: [{ ...run, id: 'first', night: '2026-10-21' }, { ...run, id: 'second', night: '2026-10-18' }, { ...run, id: 'seen', night: '2026-10-19', history: [{ id: 'existing', overlap: 2, sameFrames: true }] }],
+      query: provider === 'lco' ? { target: run.target } : undefined, fetched_at: '2026-10-20' };
+    const exports = {};
+    const mocks = {
+      react: { useState: initial => {
+        const index = cursor++;
+        if (!(index in states)) states[index] = index === 0 ? listing : index === 1 ? false : initial;
+        return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
+      }, useEffect() {}, useMemo: callback => callback(), useRef: () => busy },
+      '@/lib/microobservatory': { archivePriority }, 'react/jsx-runtime': { jsx: archiveJsx, jsxs: archiveJsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+      '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
+      '@/components/archive-transit-timing': { useArchiveTransitTiming: () => ({}) }, '@/components/archive-import-confirmation': { ArchiveImportConfirmation: 'ImportConfirmation' },
+      '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
+    };
+    vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText, { exports, require: name => mocks[name] ?? lcoSessionMocks[name], URLSearchParams,
+      fetch: async (endpoint, options) => { calls.push({ endpoint, body: JSON.parse(options.body) }); return { status: 409, clone: () => ({ json: async () => ({ confirmationRequired: true, history: [], matches: [] }) }) }; } });
+    const picks = { find: (archive, id) => held.get(`${archive}:${id}`), job() {}, add: (archive, pick) => held.set(`${archive}:${pick.runId}`, { ...pick, state: 'waiting' }), remove: (archive, id) => held.delete(`${archive}:${id}`) };
+    const render = () => { cursor = 0; return archiveNodes(exports.MicroObservatoryBrowser({ provider, queueing: true, picks, onImported: job => imported.push(job), onCheckout() {}, onHaveData() {} })); };
+    const all = () => render().filter(node => node.type === 'button' && node.props['aria-label']?.startsWith('Import '));
+    const buttons = () => ['2026-10-21', '2026-10-18', '2026-10-19'].map(night => all().find(node => node.props['aria-label'].includes(`night ${night}`)));
+    const label = button => [button.props.children].flat(Infinity).filter(child => typeof child === 'string').join('');
+    assert.deepEqual(buttons().map(label), ['Add to queue', 'Add to queue', 'Add to queue']);
+    // Two picks in a row: neither waits on the server, and neither locks the other rows.
+    buttons()[0].props.onClick(); buttons()[1].props.onClick();
+    assert.equal(calls.length, 0);
+    assert.deepEqual([...held.keys()], [`${provider}:first`, `${provider}:second`]);
+    assert.deepEqual(held.get(`${provider}:first`).query, provider === 'lco' ? { target: run.target } : undefined);
+    assert.deepEqual(buttons().map(button => [label(button), Boolean(button.props.disabled)]), [['Remove from queue', false], ['Remove from queue', false], ['Add to queue', false]]);
+    assert.equal(render().filter(node => node.type === 'small' && node.props.children === 'Queued to import').length, 2);
+    buttons()[0].props.onClick();
+    assert.deepEqual([...held.keys()], [`${provider}:second`]);
+    // A dataset already in the workspace is not queued silently: it asks first, as an ordinary import does.
+    buttons()[2].props.onClick(); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, 1);
+    assert.equal(held.has(`${provider}:seen`), false);
+    assert.equal(render().some(node => node.type === 'ImportConfirmation'), true);
+    // A dataset the queue could not import says why in its row and can be added again.
+    held.set(`${provider}:first`, { state: 'failed', note: 'At least five frames are needed for a reduction.' });
+    assert.ok(render().some(node => node.type === 'small' && [node.props.children].flat().join('') === 'Not imported: At least five frames are needed for a reduction.'));
+    assert.equal(label(buttons()[0]), 'Add to queue');
+    assert.equal(imported.length, 0);
+  }
+});
+
 test('both archive browsers show the duplicate confirmation and only an explicit continue imports again', async () => {
   for (const provider of ['microobservatory', 'lco']) {
     const states = [], busy = { current: false }, calls = [], imported = [];

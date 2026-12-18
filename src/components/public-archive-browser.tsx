@@ -4,13 +4,14 @@ import { useContext, useEffect, useState } from "react";
 import { MicroObservatoryBrowser } from "@/components/microobservatory-browser";
 import { LiverpoolBrowser } from "./liverpool-browser";
 import type { JobRecord } from "@/lib/jobs";
+import type { AutoPicks } from "@/lib/auto-mode";
 
 import { ListingPreloadsContext } from "./listing-preloads-context";
 import { firstLcoSessions, whenIdle } from "@/lib/listing-preloads";
 
 type Provider = "microobservatory" | "lco" | "liverpool";
 
-export function PublicArchiveBrowser(props: { onImported: (job: JobRecord) => void; queueing?: boolean }) {
+export function PublicArchiveBrowser(props: { onImported: (job: JobRecord) => void; queueing?: boolean; picks?: AutoPicks }) {
   const [provider, setProvider] = useState<Provider>("microobservatory");
   const [visited, setVisited] = useState<Provider[]>(["microobservatory"]);
   const preloads = useContext(ListingPreloadsContext);

@@ -274,17 +274,37 @@ unlocks the switch in that browser. It hides an unfinished feature and grants no
 an account cannot already do by hand.
 
 With the switch on, every observation that has its data and has not been run joins a
-queue (`src/lib/auto-queue.ts`), and so does each ZIP or archive import added, which
-stays on the import page instead of opening. The queue has no list of its own: each
-observation's row in Observations shows its place, its live progress, or why auto mode
-stopped, under one summary line. The dashboard runs one item at a time
-(`src/components/auto-queue.tsx`), taking downloaded observations before ones the
-account is still downloading and leaving alone the one whose page is open. It mounts
-the ordinary review page hidden with its `auto` prop: flagged frames are excluded, the
-plate solution is awaited, the located target and suggested comparison stars are kept,
-each confirmation is ticked and EXOTIC starts. Where the page needs a person, such as
-an unlisted filter or no plate solution, the row says "Needs review" and the queue
-moves on; switching auto mode on again retries those. The queue never submits.
+queue (`src/lib/auto-queue.ts`), and so does each ZIP added, which stays on the import
+page instead of opening. The queue has no list of its own: each observation's row in
+Observations shows its place, its live progress, or why auto mode stopped, under one
+summary line. The dashboard runs one item at a time (`src/components/auto-queue.tsx`),
+taking downloaded observations before ones the account is still downloading.
+
+Auto mode takes the ordinary review's steps through its `auto` prop: flagged frames are
+excluded, the plate solution is awaited, the located target and suggested comparison
+stars are kept, each confirmation is ticked and EXOTIC starts. While the observation's
+page is open, the page itself takes them, in view, with a "Review it myself" button;
+otherwise the queue mounts the same review hidden (`headless`). Only one copy takes
+steps: the page announces itself (`AutoHost`), the hidden copy unmounts, and the page
+starts once the queue's stage says the hidden copy has let go. Opening an observation
+the queue will run locally opens it in this browser without the Local/Server choice.
+Where the review needs a person, such as an unlisted filter or no plate solution, the
+row says "Needs review" and the queue moves on; switching auto mode on again retries
+those. The queue never submits.
+
+"Add to queue" in an archive list sends nothing to the server. The dataset joins a list
+of picks in the browser (`AutoImport`, up to 2,000), and the queue imports them one
+request at a time, keeping at most three unrun observations ahead of the one it is
+running. The server accepts only a few waiting imports (five on the worker across all
+accounts, ten unopened per account); a refusal for lack of room leaves the pick in
+place and is tried again after 30 seconds. A dataset already in the workspace is not
+queued this way: its button imports it the usual way, with the confirmation. A pick
+the server will not import is listed under the summary line with its reason.
+
+The pop-out progress window shows one "Auto queue" entry for as long as the queue has
+work, beside the running observation's own entry, so it stays open from the first
+observation to the last. Browsers open it only after a click: adding to the queue
+counts, and the summary line has a "Pop out" button.
 
 An archive import's files reach the browser only after the account has downloaded and
 inspected them. The queue waits for the account's record to say "ready" before asking;

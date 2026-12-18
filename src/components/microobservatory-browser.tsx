@@ -13,6 +13,8 @@ import { ArrowLeft, ArrowUpRight, Download, Flag, LoaderCircle, RefreshCw, Searc
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { archivePriority, type ArchiveListing, type ArchiveRun } from "@/lib/microobservatory";
 import type { JobRecord } from "@/lib/jobs";
+import type { AutoPicks } from "@/lib/auto-mode";
+import { AutoPickNote, autoPickAction } from "./auto-picks";
 import Link from "next/link";
 import { ArchiveImportConfirmation } from "@/components/archive-import-confirmation";
 import type { AavsoObservation } from "@/lib/aavso-observations";
@@ -30,10 +32,12 @@ async function fetchListing(signal?: AbortSignal, search?: LcoQuery, checks = fa
   return readApiResponse<ArchiveListing>(response, "Could not load the archive");
 }
 
-export function MicroObservatoryBrowser({ onImported, queueing = false, provider = "microobservatory", onChooseLco, preloads, active = true }: {
+export function MicroObservatoryBrowser({ onImported, queueing = false, picks, provider = "microobservatory", onChooseLco, preloads, active = true }: {
   onImported: (job: JobRecord) => void;
   /** Auto mode: an import joins the queue. */
   queueing?: boolean;
+  /** Auto mode: the queue's own list of datasets to import. Picking one does not wait on the server. */
+  picks?: AutoPicks;
   provider?: "microobservatory" | "lco";
   onChooseLco?: () => void;
   active?: boolean; preloads?: ListingPreloads;
@@ -202,12 +206,19 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, provider
     } catch (error) { track("archive_error"); setRowError({ id: run.id, message: apiErrorMessage(error, "Could not import this observation") }); } // Shown beside the pressed Import button.
     finally { busy.current = false; setImporting(null); }
   };
+  // Auto mode: the queue imports a picked dataset when its turn comes.
+  const press = (run: ArchiveRun) => {
+    const action = autoPickAction(picks, provider, run.id, Boolean(run.history?.length || run.submissions?.length));
+    if (action === "add") picks!.add(provider, { runId: run.id, name: run.target, ...(isLco ? { query: run.query ?? listing?.query } : {}) });
+    else if (action === "remove") picks!.remove(provider, run.id);
+    else void importRun(run);
+  };
   const renderRun = (run: ArchiveRun, grouped: boolean) => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>
         <div className="archive-run__identity"><strong>{grouped ? lcoBandLabel(run.filter) : run.target}{isLco && run.status === "candidate" && <span className="lco-host-badge lco-host-badge--candidate">TESS candidate</span>}</strong><span>{run.night} <span aria-hidden="true">·</span> {run.telescope}</span><small>{timeRange(run)}</small>{run.timing && !transitNotes[run.id]?.length && <small>{run.timing.label}</small>}{transitNotes[run.id]?.map(note => <small key={note.text} className={`archive-run__timing${note.level === "warning" ? " archive-run__timing--warning" : ""}`}>{note.text}</small>)}{run.submissions?.map(item=><a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!run.submissions?.length && run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>{item.submitted ? "Submission receipt in your workspace" : "In your workspace"}</Link>)}</div>
-        <div className="archive-run__frames"><strong>{run.frames} frames{isLco && run.incomplete ? " found" : ""}</strong><span className={!run.calibrated && !run.darks ? "archive-no-darks" : undefined}>{run.calibrated ? "LCO calibrated" : run.darks ? `${run.darks} matching darks` : "No matching darks"}</span><small>{run.exposure}s · {run.filter} · {run.camera}</small>{rowError?.id === run.id && <small className="archive-no-darks" role="alert">{rowError.message}</small>}{run.import_error && <small className="archive-no-darks">{isLco && run.refine_query ? "Partial sequence" : run.import_error}</small>}</div>
+        <div className="archive-run__frames"><strong>{run.frames} frames{isLco && run.incomplete ? " found" : ""}</strong><span className={!run.calibrated && !run.darks ? "archive-no-darks" : undefined}>{run.calibrated ? "LCO calibrated" : run.darks ? `${run.darks} matching darks` : "No matching darks"}</span><small>{run.exposure}s · {run.filter} · {run.camera}</small>{rowError?.id === run.id && <small className="archive-no-darks" role="alert">{rowError.message}</small>}<AutoPickNote picks={picks} provider={provider} runId={run.id} known={run.history} />{run.import_error && <small className="archive-no-darks">{isLco && run.refine_query ? "Partial sequence" : run.import_error}</small>}</div>
         <div className="archive-run__actions">
           {isLco && run.refine_query ? <button className="secondary-button" aria-label={`Load full sequence for ${run.target}, night ${run.night}`} disabled={loading || importing !== null || flagging !== null || run.badData} onClick={() => void refineRun(run)}>{refining === run.id ? <LoaderCircle className="spin" /> : <Search />}{refining === run.id ? "Loading…" : "Load full sequence"}</button>
-            : <button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}${isLco ? `, ${run.filter}, ${run.camera}, ${run.exposure}s` : ""}${(run.history?.length || run.submissions?.length) ? " again" : ""}`} disabled={loading || importing !== null || flagging !== null || run.badData || Boolean(run.import_error) || (!isLco && run.frames + run.darks > 599)} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => void importRun(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? <span role="status">Checking import…</span> : queueing ? "Add to queue" : (run.history?.length || run.submissions?.length) ? "Import again" : "Import"}</button>}
+            : <button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}${isLco ? `, ${run.filter}, ${run.camera}, ${run.exposure}s` : ""}${(run.history?.length || run.submissions?.length) ? " again" : ""}`} disabled={loading || importing !== null || flagging !== null || run.badData || Boolean(run.import_error) || (!isLco && run.frames + run.darks > 599)} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => press(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? <span role="status">Checking import…</span> : picks?.find(provider, run.id)?.state === "waiting" ? "Remove from queue" : queueing ? "Add to queue" : (run.history?.length || run.submissions?.length) ? "Import again" : "Import"}</button>}
           <button className="archive-run__flag" aria-label={`${run.badData ? "Undo bad-data flag for" : "Mark as bad data:"} ${run.target}, night ${run.night}`} aria-pressed={Boolean(run.badData)} title={run.badData ? "Undo your flag for this dataset" : "Flag only this observing dataset for your account"} disabled={loading || importing !== null || flagging !== null} onClick={() => void flagRun(run)}>{flagging === run.id ? <LoaderCircle className="spin" /> : <Flag fill={run.badData ? "currentColor" : "none"} />}</button>
         </div>
       </li>;
@@ -244,7 +255,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, provider
       {listing.previous_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.previous_query!, listing.cached === false)}>Newer observations</button>}
       {listing.next_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.next_query!, listing.cached === false)}>{loading ? "Loading…" : "Older observations"}</button>}
     </>}
-    {isLco && !listing && <LcoRecentTargets queueing={queueing} imported={imported} range={range} onRangeChange={setRange} preloads={preloads} active={active} onChoose={chooseRecentTarget} onImport={run => void importRun(run)} importError={rowError}
+    {isLco && !listing && <LcoRecentTargets queueing={queueing} picks={picks} imported={imported} range={range} onRangeChange={setRange} preloads={preloads} active={active} onChoose={chooseRecentTarget} onImport={press} importError={rowError}
       onFlag={flagRun} importing={importing} flagging={flagging}
       disabled={loading || importing !== null || flagging !== null} />}
     <footer className="archive-browser__foot"><a href={isLco ? "https://archive.lco.global/" : "https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php?SortBy=Date&SortPos=DESC&SearchFor=ExoPlanets&Type=Object&SortRange=30"} target="_blank" rel="noreferrer">Open source directory <ArrowUpRight size={12} /></a>{listing?.fetched_at && <small>Listing checked {new Date(listing.fetched_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>}</footer>

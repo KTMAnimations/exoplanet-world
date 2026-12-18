@@ -18,6 +18,8 @@ parser.add_argument('--output', type=Path, default=Path('output/playwright/auto-
 parser.add_argument('--filter', default='Johnson V', help='FITS FILTER to write into the frames; the fixture\'s own V is not an EXOTIC filter name, so with an empty value every observation stops for review')
 parser.add_argument('--account', action='store_true', help='Instead of uploading, start with an archive import the account is still downloading')
 parser.add_argument('--no-solve', action='store_true', help='Leave plate solving unavailable, so every observation needs review')
+parser.add_argument('--picks', type=int, default=0, help='Instead of uploading, hold this many archive datasets picked for the queue and check they are imported a few at a time')
+parser.add_argument('--watch', action='store_true', help='Open the observation auto mode is working on and watch its review page take the steps')
 parser.add_argument('--minutes', type=float, default=25)
 args = parser.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)
@@ -27,6 +29,7 @@ user = dict(id='00000000-0000-4000-8000-000000000777', email='test@example.test'
 jobs, errors, unexpected, solves, started = {}, [], [], [], []
 imported = '77777777-7777-4777-8777-777777777777'
 download = dict(until=None, refused=0)
+posts = dict(count=0, open=0, overlapped=False, refuse=1, bodies=[])
 def account_job():
     done = download['until'] is not None and time.time() >= download['until']
     return dict(id=imported, sourceName='Liverpool-WASP-12-2024-11-27.zip', sourceSize=(args.fixture / 'fixture.zip').stat().st_size, target='WASP-12 b' if done else None, frameCount=45 if done else None,
@@ -59,6 +62,20 @@ async def main():
             if path == '/api/auth/session': return await reply({'user': user})
             if path == '/api/gallery': return await reply({'contributions': []})
             if path in ('/api/activity', '/api/aavso/connection', '/api/eclipsing-binary'): return await reply({})
+            if args.picks and path == '/api/microobservatory' and request.method == 'POST':
+                # The server's side of an import: no room the first time, then an observation the account starts downloading.
+                posts['overlapped'] = posts['overlapped'] or posts['open'] > 0
+                posts['open'] += 1; posts['count'] += 1; posts['bodies'].append(request.post_data_json)
+                await asyncio.sleep(1)
+                posts['open'] -= 1
+                if posts['refuse']:
+                    posts['refuse'] -= 1
+                    return await route.fulfill(status=409, body='The worker queue is full. Try importing in a moment.')
+                run = request.post_data_json['runId']
+                jobid = f'88888888-8888-4888-8888-{int(run.split("-")[1]):012d}'
+                jobs[jobid] = dict(id=jobid, sourceName=f'MicroObservatory-{run}.zip', sourceSize=0, state='queued', progress=3, message='Downloading frames', target=f'Night {run}',
+                    createdAt='2026-12-17T12:00:00Z', updatedAt='2026-12-17T12:00:00Z', artifacts=[], quality=None, submission=None, error=None)
+                return await reply({'job': jobs[jobid]}, 202)
             if path.startswith(('/api/microobservatory', '/api/lco', '/api/liverpool', '/api/finder-chart')): return await reply({'error': 'Not available in this test'}, 503)
             if path == '/api/account/astrometry': return await reply({'configured': False})
             if args.account and imported not in jobs and (path == '/api/jobs' or path.startswith(f'/api/jobs/{imported}')):
@@ -138,6 +155,34 @@ async def main():
             await toggle.check()
             print('Settings: wrong token refused, admintoken unlocks, auto mode starts off: PASS', flush=True)
 
+            if args.picks:
+                picked = [dict(key=f'microobservatory:run-{index}', provider='microobservatory', runId=f'run-{index}', name=f'Night run-{index}', addedAt=index, state='waiting') for index in range(args.picks)]
+                await page.evaluate("([key, value]) => localStorage.setItem(key, value)", [f"exoplanet-world:auto-imports:{user['id']}", json.dumps(picked)])
+                await page.goto(f'{origin}/observations')
+                line = page.locator('.auto-queue-note').filter(has_text='Auto queue:')
+                await line.wait_for(timeout=120000)
+                print('Picked:', await line.inner_text(), flush=True)
+                # Refused once for lack of room, then three imported, and no more while those three are unrun.
+                await page.wait_for_function("() => /3 waiting/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=120000)
+                await asyncio.sleep(40)
+                text = await line.inner_text()
+                print('Holding:', text, 'import requests:', posts['count'], flush=True)
+                assert posts['count'] == 4 and f'{args.picks - 3} to import' in text and '3 waiting' in text, (posts, text)
+                assert len(await rows()) == 3
+                # Two of them stop needing the queue; two more are imported in their place.
+                for jobid in list(jobs)[:2]: jobs[jobid].update(state='failed', error='The archive did not return this night.', message='Import failed')
+                await page.wait_for_function("() => /2 failed/.test(document.querySelector('.auto-queue-note')?.innerText ?? '') && /3 waiting/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=120000)
+                await asyncio.sleep(15)
+                text = await line.inner_text()
+                print('After two left the queue:', text, 'import requests:', posts['count'], flush=True)
+                assert posts['count'] == 6 and f'{args.picks - 5} to import' in text, (posts, text)
+                assert not posts['overlapped'], 'two import requests were open at once'
+                assert [body['runId'] for body in posts['bodies']] == ['run-0', 'run-0', 'run-1', 'run-2', 'run-3', 'run-4'], posts['bodies']
+                assert all(body.get('confirmImport') is False for body in posts['bodies'])
+                await page.screenshot(path=str(args.output / 'picks.png'), full_page=True)
+                assert not unexpected, unexpected
+                print('PASS', flush=True)
+                return
             expected = 1 if args.account else 2
             if args.account:
                 # An import made earlier that the account is still downloading. Nothing was queued by hand.
@@ -177,6 +222,31 @@ async def main():
                 await status.get_by_role('link', name='Observations', exact=True).click()
                 await page.locator('.observation-row').nth(1).wait_for(timeout=120000)
                 assert not await page.locator('.auto-queue').count()
+
+            if args.watch:
+                # Opening the observation auto mode is on shows its ordinary review page, in this browser, taking its own steps.
+                working = page.locator('.observation-row').filter(has_text='Auto mode:').first
+                await working.wait_for(timeout=180000)
+                await working.click()
+                await page.wait_for_url(re.compile(r'/observations/[0-9a-f-]{36}'))
+                note = page.get_by_text('Auto mode is taking these steps.', exact=False)
+                await note.wait_for(timeout=300000)
+                assert not await page.get_by_role('button', name='Open locally', exact=False).count(), 'asked where to run a queued observation'
+                assert not await page.get_by_text('Auto mode is reviewing this observation', exact=False).count()
+                watched, until = [], time.time() + 600
+                while time.time() < until and await note.count():
+                    headings = [text.strip() for text in await page.locator('main h1, main h2').all_inner_texts()][:3]
+                    if headings != (watched[-1] if watched else None):
+                        watched.append(headings); print(time.strftime('%H:%M:%S'), 'review page:', headings, flush=True)
+                        await page.screenshot(path=str(args.output / f'watched-{len(watched)}.png'), full_page=True)
+                    await asyncio.sleep(0.5)
+                assert not await note.count(), 'the review page never finished its steps'
+                assert any('Exclude' in ' '.join(entry) or 'stars' in ' '.join(entry).lower() for entry in watched), watched
+                await asyncio.sleep(3)
+                print('After the steps:', [text.strip() for text in await page.locator('main h1, main h2').all_inner_texts()][:3], flush=True)
+                await page.screenshot(path=str(args.output / 'watched-after.png'), full_page=True)
+                await page.get_by_role('link', name='Observations', exact=True).first.click()
+                await page.locator('.observation-row').nth(1).wait_for(timeout=120000)
 
             seen, deadline, shot, began = [], time.time() + args.minutes * 60, False, False
             while time.time() < deadline:
