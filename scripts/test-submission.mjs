@@ -1740,6 +1740,26 @@ test('dashboard polls coalesce submitted cleanup and back off on both success an
   assert.equal(released, 4, 'A changed receipt is reconciled independently');
 });
 
+test('an account with many submissions sends the worker two releases at a time', async () => {
+  let open = 0, most = 0;
+  const finish = [];
+  const { cleanSubmittedInputs } = compile('../src/lib/aavso-submission-state.ts', {
+    'server-only': {},
+    '@/lib/worker': { releaseSubmittedInputs: async () => { open++; most = Math.max(most, open); await new Promise(resolve => finish.push(resolve)); open--; } },
+    '@/lib/submitted-storage': { removeSubmittedArchive: async () => {} },
+    '@/lib/db': { query: async () => ({ rows: [] }) },
+  }, { console: { error() {} } });
+  const jobs = Array.from({ length: 30 }, (_, i) => ({ id: `job-${i}`, state: 'succeeded', submission: { state: 'submitted', receiptUrl: `https://apps.aavso.org/exosite/g/${i + 1}` } }));
+  const all = Promise.all(jobs.map(job => cleanSubmittedInputs(job)));
+  for (let i = 0; i < 30; i++) {
+    await new Promise(setImmediate);
+    assert.ok(open <= 2, `at most two at once, saw ${open}`);
+    finish.shift()?.();
+  }
+  await all;
+  assert.equal(most, 2);
+});
+
 
 test('a reconnect survives temporary read failures and only sends one report', async () => {
   const job = { id: 'job', state: 'succeeded', artifacts: [{kind:'report'}, {kind:'plot'}] };

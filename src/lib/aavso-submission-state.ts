@@ -11,6 +11,16 @@ import { receiptUrl } from "@/lib/aavso-receipt";
 // again for every completed observation every five seconds. Coalesce concurrent
 // callers and retry failures after a short cooldown; a restart safely retries.
 const cleanups = new Map<string, { until: number; pending?: Promise<void> }>();
+// A request waits for the worker's lock, and after a restart that lock is held for minutes. At most this many are
+// sent at once, so an account with hundreds of submissions cannot tie up the worker with them.
+const RELEASES_AT_ONCE = 2;
+let releasing = 0;
+const turns: (() => void)[] = [];
+async function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  if (releasing >= RELEASES_AT_ONCE) await new Promise<void>(resolve => turns.push(resolve));
+  releasing += 1;
+  try { return await work(); } finally { releasing -= 1; turns.shift()?.(); }
+}
 
 export async function cleanSubmittedInputs(job: JobRow) {
   const receipt = job.submission?.state === "submitted" && receiptUrl(job.submission.receiptUrl);
@@ -30,8 +40,10 @@ export async function cleanSubmittedInputs(job: JobRow) {
   // Reconciliation retries; the worker durably queues cleanup while it is busy.
   entry.pending = (async () => {
     try {
-      await releaseSubmittedInputs(job.id, receipt);
-      await removeSubmittedArchive(job.id);
+      await inTurn(async () => {
+        await releaseSubmittedInputs(job.id, receipt);
+        await removeSubmittedArchive(job.id);
+      });
       entry.until = Date.now() + 60 * 60_000;
     } catch (error) {
       entry.until = Date.now() + 60_000;
