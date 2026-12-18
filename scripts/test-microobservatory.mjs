@@ -46,7 +46,9 @@ test("Retry import keeps the observation ID, uses the server and prevents duplic
 test("archive retry authorizes the owner and resumes inspection under the existing observation ID", async () => {
   const source=ts.transpileModule(readFileSync(new URL('../src/app/api/jobs/[id]/retry/route.ts',import.meta.url),'utf8'),
     {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
-  for (const options of [{},{signedIn:false},{sameOrigin:false},{owned:false},{state:'running'},{local:true},{workerFailure:true}]) {
+  const night={target:'WASP-10',night:'2026-11-11',telescope:'Cecilia',site:'AZ',camera:'Main',exposure:60,filter:'Clear'};
+  for (const options of [{},{signedIn:false},{sameOrigin:false},{owned:false},{state:'running'},{local:true},{workerFailure:true},
+    {unstarted:night,run:'a'.repeat(64)},{unstarted:night,gone:true},{unstarted:night,down:true},{unstarted:{...night,provider:'lco',dataset_scope:'night'},gone:true}]) {
     const exports={},calls=[],job={id:'saved-observation',user_id:'owner',source_name:'MicroObservatory-WASP-10-2026-11-11.zip',
       state:options.state??'failed',progress:9,...(options.local?{execution:{kind:'local'}}:{})};
     const mocks={
@@ -58,18 +60,22 @@ test("archive retry authorizes the owner and resumes inspection under the existi
       '@/lib/db':{async query(sql,values){calls.push({sql,values});
         if(sql.startsWith('SELECT'))return {rows:options.owned===false?[]:[{...job}]};
         Object.assign(job,{state:values[1],progress:values[2],message:values[3],error:null});return {rows:[]};}},
-      '@/lib/worker':{async createWorkerJob(body){calls.push({worker:body});
+      '@/lib/archive-flags':{archiveDatasetKey,async unstartedArchiveImport(owner,id){calls.push({receipt:[owner,id]});return options.unstarted??null;}},
+      '@/lib/worker':{async browseMicroObservatory(){calls.push({listing:true});return {...(options.down?{available:false}:{}),runs:options.run?[{...night,night:'2026-11-12',id:'b'.repeat(64)},{...night,id:options.run}]:[]};},
+        async createWorkerJob(body){calls.push({worker:body});
         if(options.workerFailure)throw new Response('Worker queue is full',{status:409});return {state:'queued',progress:0,message:'Queued for inspection'};}},
     };
     vm.runInNewContext(source,{exports,require:name=>mocks[name],Response,console:{error(){}}});
     const response=await exports.POST(new Request('https://example.test/api/jobs/saved-observation/retry',{method:'POST'}),
       {params:Promise.resolve({id:job.id})});
-    const expected=options.signedIn===false?401:options.sameOrigin===false?403:options.owned===false?404:options.state||options.local||options.workerFailure?409:202;
+    const expected=options.signedIn===false?401:options.sameOrigin===false?403:options.owned===false?404:options.down?503:options.state||options.local||options.workerFailure||options.gone?409:202;
     assert.equal(response.status,expected);
     if(expected===202){
       assert.equal((await response.json()).job.id,job.id);
       const worker=calls.find(call=>call.worker).worker;
-      assert.deepEqual(JSON.parse(JSON.stringify(worker)),{jobId:job.id,archivePath:`${job.id}/input.zip`,observerCode:'TEST',inspectOnly:true});
+      // An import the worker never received is asked for again by its night; any other retry resumes what the worker has.
+      assert.deepEqual(JSON.parse(JSON.stringify(worker)),{jobId:job.id,archivePath:`${job.id}/input.zip`,observerCode:'TEST',inspectOnly:true,...(options.run?{microObservatoryRun:options.run}:{})});
+      assert.deepEqual(calls.find(call=>call.receipt).receipt,['owner',job.id]);assert.equal(calls.some(call=>call.listing),Boolean(options.run));
       assert.ok(calls.filter(call=>call.sql?.startsWith('SELECT')).every(call=>call.values[0]===job.id&&call.values[1]==='owner'));
       assert.equal(calls.some(call=>call.sql?.startsWith('INSERT')),false);
     }else if(!options.workerFailure)assert.equal(calls.some(call=>call.worker),false);
@@ -105,6 +111,7 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
       archiveDatasetKey,
       badArchiveDatasets: async userId => { calls.push({ flagsOwner: userId }); if (flagsError) throw flagsError; return new Set(bad); },
       rememberArchiveImport: async (userId, jobId, dataset) => { calls.push({ importOwner: userId, jobId, dataset }); if (receiptError) throw receiptError; },
+      forgetArchiveImport: async (userId, jobId) => { calls.push({ forgotOwner: userId, jobId }); },
       flagArchiveDataset: async (userId, dataset, bad) => calls.push({ flagOwner: userId, dataset, bad }),
     },
     "@/lib/aavso-observations": { matchingAavsoObservations, recentAavsoObservations: () => undefined, aavsoObservations: async code => { calls.push({aavsoCode:code}); if(aavsoError)throw Error("Offline"); return submissions; } },
@@ -266,7 +273,14 @@ test(`${imported.provider ?? "mobs"} flags survive deleted import receipts and s
   await flags.rememberArchiveImport(owner, jobId, run);
   assert.equal((await flags.importedArchiveDataset(owner, jobId)).target, run.target);
   assert.equal(await flags.importedArchiveDataset(other, jobId), null);
+  assert.equal((await flags.unstartedArchiveImport(owner, jobId)).night, run.night, "A receipt with no worker manifest is an import that never started");
+  assert.equal(await flags.unstartedArchiveImport(other, jobId), null);
+  await fs.mkdir(path.join(root, "work", jobId), { recursive: true });
+  await fs.writeFile(path.join(root, "work", jobId, "microobservatory-source.json"), "{}");
+  assert.equal(await flags.unstartedArchiveImport(owner, jobId), null, "The worker has this import's selection");
+  await fs.rm(path.join(root, "work", jobId), { recursive: true });
   await flags.forgetArchiveImport(owner, jobId);
+  assert.equal(await flags.unstartedArchiveImport(owner, jobId), null);
   assert.equal((await flags.badArchiveDatasets(owner)).size, 2, "Deleting a run must retain its flag");
   await flags.flagArchiveDataset(owner, run, false);
   assert.deepEqual([...(await flags.badArchiveDatasets(owner))], [archiveDatasetKey(next)]);
@@ -326,6 +340,10 @@ test("an unavailable worker leaves a visible failed job and browsing is private"
   const result = await full.post();
   assert.equal(result.status, 409);
   assert.match(result.body.error, /worker queue is full/);
+  // Nothing started: no failed observation or import record stays to make the next attempt "already in your workspace".
+  assert.deepEqual([...full.calls.find(call => call.sql?.startsWith("DELETE FROM jobs")).values], ["new-job-id", "owner"]);
+  assert.deepEqual(full.calls.find(call => call.forgotOwner), { forgotOwner: "owner", jobId: "new-job-id" });
+  assert.equal(full.calls.some(call => call.sql?.startsWith("UPDATE jobs SET state = 'failed'")), false);
 });
 
 test('a source outage returns a private availability notice without gateway errors, empty results or unrelated history checks', async () => {

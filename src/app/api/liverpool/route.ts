@@ -9,7 +9,7 @@ import { query } from "@/lib/db";
 import { serializeJob, type JobRow } from "@/lib/jobs";
 import { compareLiverpoolRuns, liverpoolQuery, type LiverpoolListing } from "@/lib/liverpool";
 import { browseLiverpool, browseRecentLiverpool, createWorkerJob } from "@/lib/worker";
-import { archiveDatasetKey, flagArchiveDataset, rememberArchiveImport, badArchiveDatasets, isBadArchiveDataset, knownSubmittedDatasets, rememberSubmittedDatasets } from "@/lib/archive-flags";
+import { archiveDatasetKey, flagArchiveDataset, rememberArchiveImport, forgetArchiveImport, badArchiveDatasets, isBadArchiveDataset, knownSubmittedDatasets, rememberSubmittedDatasets } from "@/lib/archive-flags";
 import { aavsoObservations, recentAavsoObservations } from "@/lib/aavso-observations";
 import { archiveImportHistory } from "@/lib/observation-history";
 
@@ -116,6 +116,12 @@ export async function POST(request: Request) {
         inspectOnly: true, liverpoolRun: run.id, liverpoolQuery: search }));
     } catch (error) {
       const message = error instanceof Response ? await error.text() : "Could not start the Liverpool import. Try again.";
+      if (error instanceof Response && error.status === 409) {
+        // The worker had no room. Nothing started, so no observation is left behind and the same night can be asked for again.
+        await query("DELETE FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
+        await forgetArchiveImport(user.id, id).catch(() => {});
+        throw new Response(message, { status: 409 });
+      }
       await query("UPDATE jobs SET state = 'failed', error = $2, message = 'Import could not start' WHERE id = $1", [id, message]);
       throw new Response(message, { status: 502 });
     }

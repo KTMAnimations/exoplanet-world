@@ -12,7 +12,7 @@ import { browseMicroObservatory, createWorkerJob } from "@/lib/worker";
 import { archiveImportHistory, observationHistory } from "@/lib/observation-history";
 import { archiveHistory } from "@/lib/microobservatory";
 import { aavsoObservations, matchingAavsoObservations, recentAavsoObservations } from "@/lib/aavso-observations";
-import { archiveDatasetKey, badArchiveDatasets, knownSubmittedDatasets, rememberArchiveImport, rememberSubmittedDatasets } from "@/lib/archive-flags";
+import { archiveDatasetKey, badArchiveDatasets, knownSubmittedDatasets, rememberArchiveImport, forgetArchiveImport, rememberSubmittedDatasets } from "@/lib/archive-flags";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -120,6 +120,12 @@ export async function POST(request: Request) {
       const cannotSave = ["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException)?.code ?? "");
       const message = error instanceof Response ? await error.text() : cannotSave ? "Could not save this import. Contact support."
         : "The archive import service is unavailable. Choose this observation again from the archive.";
+      if (error instanceof Response && error.status === 409) {
+        // The worker had no room. Nothing started, so no observation is left behind and the same night can be asked for again.
+        await query("DELETE FROM jobs WHERE id = $1 AND user_id = $2", [jobId, user.id]);
+        await forgetArchiveImport(user.id, jobId).catch(() => {});
+        throw new Response(message, { status: 409 });
+      }
       await query("UPDATE jobs SET state = 'failed', message = 'Import could not start', error = $2 WHERE id = $1", [jobId, message]);
       throw new Response(message, { status: error instanceof Response ? error.status : cannotSave ? 503 : 502 });
     }

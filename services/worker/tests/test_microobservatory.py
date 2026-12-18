@@ -277,6 +277,39 @@ class ImportLifecycleTests(unittest.TestCase):
                 self.assertEqual(store.get(request.job_id).state, JobState.QUEUED)
                 self.assertIs(submit.call_args.kwargs["executor"], main.import_executor)
 
+    def test_a_retry_supplies_the_selection_an_import_never_received(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": tmp}):
+            from app import main
+            store = JobStore()
+            run = group_runs([image()])[0]
+            plain = ReductionRequest(job_id="import-unstarted", archive_path="import-unstarted/input.zip", inspect_only=True)
+            chosen = ReductionRequest(job_id=plain.job_id, archive_path=plain.archive_path, inspect_only=True, microobservatory_run=run["id"])
+            root = Path(tmp)/plain.job_id
+            with patch.object(main, "store", store), patch.object(main.microobservatory, "select", return_value=run) as select, \
+                    patch.object(main.executions, "submit") as submit, patch.object(main.executions, "count", return_value=0), \
+                    patch.object(main.executions, "active", return_value=False), patch.object(main, "require_capacity"):
+                main.create_job(plain, None)  # The web retried a refused import without naming its night.
+                self.assertFalse((root/MANIFEST).exists())
+                # While that attempt is still queued the job is left alone.
+                main.create_job(chosen, None)
+                self.assertFalse((root/MANIFEST).exists())
+                self.assertEqual((select.call_count, submit.call_count), (0, 1))
+                store.update(plain.job_id, state=JobState.FAILED, error="The observation archive does not exist.")
+                with patch.object(main.executions, "count", return_value=5), self.assertRaises(main.HTTPException) as full:
+                    main.create_job(chosen, None)
+                self.assertEqual(full.exception.status_code, 409)
+                self.assertFalse((root/MANIFEST).exists())
+                queued = main.create_job(chosen, None)
+                self.assertEqual(json.loads((root/MANIFEST).read_text())["id"], run["id"])
+                self.assertEqual(queued.state, JobState.QUEUED)
+                self.assertIsNone(store.get(plain.job_id).error)
+                self.assertIs(submit.call_args.kwargs["executor"], main.import_executor)
+                self.assertEqual(submit.call_count, 2)
+                # Its selection is now saved: later retries keep that snapshot.
+                store.update(plain.job_id, state=JobState.FAILED)
+                main.create_job(chosen, None)
+                self.assertEqual(select.call_count, 1)
+
     def test_imported_zip_is_read_from_work_without_writing_to_upload_storage(self):
         from app.runner import inspect_observation
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": tmp, "EXORELAY_DATA_ROOT": "/does-not-exist"}):

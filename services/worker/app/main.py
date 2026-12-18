@@ -1244,7 +1244,12 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
     )
     manifest = None
     manifest_name = LIVERPOOL_MANIFEST if request.liverpool_run else LCO_MANIFEST if request.lco_run else MANIFEST
-    if (request.microobservatory_run is not None or request.lco_run is not None or request.liverpool_run is not None) and store.get(request.job_id) is None:
+    selected = request.microobservatory_run is not None or request.lco_run is not None or request.liverpool_run is not None
+    known = store.get(request.job_id)
+    # An earlier attempt that never received its selection left a failed job with no manifest: this one supplies it.
+    unstarted = (selected and known is not None and known.state == JobState.FAILED
+                 and not any((store.path.parent / request.job_id / name).is_file() for name in input_retention.MANIFESTS))
+    if selected and (known is None or unstarted):
         if not request.inspect_only:
             raise HTTPException(status_code=422, detail="Review the imported observation before running EXOTIC.")
         if executions.count() >= 5:
@@ -1257,7 +1262,7 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
     with job_lock:
         root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), request.job_id)
         importing = request.microobservatory_run is not None or request.lco_run is not None or request.liverpool_run is not None or any((root / name).is_file() for name in input_retention.MANIFESTS)
-        if importing and store.get(request.job_id) is None:
+        if importing and (store.get(request.job_id) is None or manifest is not None):
             if executions.count() >= 5:
                 raise HTTPException(status_code=409, detail="The worker queue is full. Try importing in a moment.")
             if not request.inspect_only or manifest is None:

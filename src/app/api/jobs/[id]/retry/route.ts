@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
-import { createWorkerJob } from "@/lib/worker";
+import { browseMicroObservatory, createWorkerJob } from "@/lib/worker";
+import { archiveDatasetKey, unstartedArchiveImport } from "@/lib/archive-flags";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,11 +26,22 @@ export async function POST(request: Request, context: Context) {
       return NextResponse.json({ error: "Only a stopped observation can be retried." }, { status: 409 });
     }
 
+    // An import the worker never received has nothing to retry from: the night is asked for again.
+    const unstarted = await unstartedArchiveImport(user.id, id);
+    let microObservatoryRun: string | undefined;
+    if (unstarted) {
+      if (unstarted.provider) return NextResponse.json({ error: "This import never started. Remove this observation and import the night again." }, { status: 409 });
+      const listing = await browseMicroObservatory();
+      if (listing.available === false) return NextResponse.json({ error: "MicroObservatory is unavailable. Try again later." }, { status: 503 });
+      microObservatoryRun = listing.runs.find(run => archiveDatasetKey(run) === archiveDatasetKey(unstarted))?.id;
+      if (!microObservatoryRun) return NextResponse.json({ error: "This night is no longer in the MicroObservatory archive. Remove this observation." }, { status: 409 });
+    }
     const status = await createWorkerJob({
       jobId: id,
       archivePath: `${id}/${job.source_name.toLowerCase().endsWith(".txt") ? "input.txt" : "input.zip"}`,
       observerCode: user.observerCode,
       inspectOnly: true,
+      ...(microObservatoryRun ? { microObservatoryRun } : {}),
     });
     await query(
       `UPDATE jobs SET state = $2, progress = $3, message = $4, error = NULL, updated_at = now()

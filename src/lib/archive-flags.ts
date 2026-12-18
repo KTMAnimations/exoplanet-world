@@ -87,6 +87,18 @@ export async function importedArchiveDataset(userId: string, jobId: string): Pro
   return null;
 }
 
+/** The dataset of an import the worker never received: it has a receipt here and no worker manifest. */
+export async function unstartedArchiveImport(userId: string, jobId: string): Promise<Dataset | null> {
+  let receipt: Dataset;
+  try { receipt = dataset(JSON.parse(await readFile(importPath(userId, jobId), "utf8"))); }
+  catch { return null; }
+  const work = resolve(/* turbopackIgnore: true */ (process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"));
+  for (const manifest of ["microobservatory-source.json", "lco-source.json", "liverpool-source.json"]) {
+    if (await stat(/* turbopackIgnore: true */ join(/* turbopackIgnore: true */ work, jobId, manifest)).then(() => true, error => (error as NodeJS.ErrnoException).code !== "ENOENT")) return null;
+  }
+  return receipt;
+}
+
 export async function forgetArchiveImport(userId: string, jobId: string) {
   await rm(importPath(userId, jobId), { force: true });
 }

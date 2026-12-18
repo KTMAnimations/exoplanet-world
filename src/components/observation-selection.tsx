@@ -1035,7 +1035,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       || Boolean(currentPlanetLookup && (["resolved", "saved", "ambiguous"].includes(currentPlanetLookup.state)
         || currentPlanetLookup.state === "unavailable" && catalogHost(planetName)));
     if (!lookupSettled) return wait("Checking the observed planet", 5 * 60_000, "Could not verify the planet in NASA’s catalog. Enter the full planet designation.");
-    if (!catalogHost(planetName)) return stop("Planet not identified. Enter the full planet designation.");
+    if (!catalogHost(planetName)) return stop(currentPlanetLookup?.recommendation?.noTransit ? currentPlanetLookup.recommendation.reason : "Planet not identified. Enter the full planet designation.");
     if (isCandidate(planetName) && !settings.planetary_parameters) return stop(candidateParametersRequired);
     if (step === "frames") {
       if (review.frame_preparation && framePreparation?.state !== "succeeded") {

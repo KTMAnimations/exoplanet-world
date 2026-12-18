@@ -13,6 +13,7 @@ function route(name, { owned = true, signedIn = true, origin = true, state = "re
     "@/lib/jobs": { serializeJob: row => row },
     "@/lib/db": { query: async (sql, values) => { calls.push({sql,values}); return {rows:owned ? [{id,state,execution,source_name:"report.txt"}] : []}; } },
     "@/lib/reference-aids": { catalogHost: value => / [b-z]$/.test(value) },
+    "@/lib/archive-flags": { archiveDatasetKey: () => "", unstartedArchiveImport: async () => null },
     "@/lib/worker": Object.fromEntries(["referenceAid", "workerAction", "startWorkerJob", "createWorkerJob", "workerFramePreparation", "getWorkerFrame", "getWorkerReview", "saveWorkerExclusions"].map(name => [name, async (...args) => { calls.push({worker:args}); if (workerError) throw workerError; if (name === "getWorkerFrame") return Response.json({ pixels: "fixture" }); return workerReply ?? {state:"queued",progress:19,message:"Queued"}; }])),
   };
   const source = ts.transpileModule(readFileSync(new URL(`../src/app/api/jobs/[id]/${name}/route.ts`, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
