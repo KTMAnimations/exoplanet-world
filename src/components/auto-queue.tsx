@@ -360,6 +360,7 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   const { items, change } = useAutoQueue(userId);
   const { items: imports, change: changeImports } = useAutoImports(userId);
   const stage = useAutoStage();
+  const updating = useSiteUpdating();
   if (!enabled || !userId) return null;
   const summary = queueSummary(items, imports);
   // Bad data is not offered again: the same frames fail the same way.
@@ -370,7 +371,8 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   const running = only && items.find(item => item.state === "working" && item.id === only.id);
   const name = running && (jobs.find(job => job.id === running.id)?.target ?? running.name);
   return <p className="auto-queue-note" role="status">Auto queue: {summary}{running && only?.message ? ` · ${name}: ${only.message}` : ""}
-    {stage?.elsewhere ? " · Running in another tab." : ""}{away && <> <Link href="/observations">Observations<NavigationProgress /></Link></>}
+    {stage?.elsewhere ? " · Running in another tab." : ""}
+    {updating && !stage?.elsewhere && !items.some(item => item.state === "working") ? " · Paused while the site updates." : ""}{away && <> <Link href="/observations">Observations<NavigationProgress /></Link></>}
     {(items.some(item => item.state === "waiting" || item.state === "working") || imports.some(item => item.state === "waiting")) && !stage?.elsewhere && <> <ProgressWindowButton /></>}
     {failed && !away && <> <button type="button" className="secondary-button" onClick={() => { change(retryFailedAuto); changeImports(retryFailedImports); }}><RotateCcw aria-hidden="true" />Try failed again</button></>}</p>;
 }

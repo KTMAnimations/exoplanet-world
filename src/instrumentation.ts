@@ -14,6 +14,8 @@ export async function register() {
     && (process.env.EXOPLANET_WORLD_WORKER_TOKEN ?? process.env.EXORELAY_WORKER_TOKEN)) {
     const { startInputMaintenance } = await import("@/lib/input-maintenance");
     startInputMaintenance();
+    const { startJobSync } = await import("@/lib/job-sync");
+    startJobSync();
     const { startGalleryIndexNow } = await import("@/lib/gallery-indexnow");
     startGalleryIndexNow();
   }

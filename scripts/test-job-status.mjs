@@ -89,6 +89,41 @@ test("a concurrent cancellation wins over a worker status response", async () =>
   assert.equal(result.job.state, "cancelled");
 });
 
+test("the server sweep copies a finished run's worker status into the database with no page open", async () => {
+  const quietSince = new Date("2026-12-18T17:56:50Z");
+  const rows = [
+    { id: "finished", state: "running", progress: 11, updated_at: quietSince, execution: null },
+    { id: "lost", state: "queued", progress: 0, updated_at: quietSince, execution: null },
+  ];
+  const selects = [], warned = [];
+  const db = { query: async (sql, values = []) => {
+    if (sql.startsWith("UPDATE")) {
+      const index = rows.findIndex(row => row.id === values[0]);
+      rows[index] = { ...rows[index], state: values[1], progress: values[2], message: values[3], frame_count: values[7], updated_at: new Date() };
+      return { rows: [rows[index]] };
+    }
+    if (sql.includes("WHERE id")) return { rows: rows.filter(row => row.id === values[0]) };
+    selects.push(sql);
+    return { rows: rows.filter(row => ["queued", "running"].includes(row.state)) };
+  } };
+  const worker = { getWorkerJob: async id => id === "finished"
+    ? { state: "ready", progress: 18, message: "Data identified", frame_count: 100, artifacts: [], quality: null, error: null } : null };
+  const status = load("../src/lib/job-status.ts", { "@/lib/db": db, "@/lib/worker": worker });
+  const sync = load("../src/lib/job-sync.ts", { "@/lib/db": db, "@/lib/job-status": status },
+    { console: { warn: (...args) => warned.push(args.join(" ")), error: () => {} } });
+  const now = new Date("2026-12-18T18:30:00Z").getTime();
+  assert.deepEqual({ ...await sync.syncServerJobs(now) }, { checked: 2, changed: 1 });
+  assert.match(selects[0], /execution IS NULL AND state IN \('queued', 'running'\)/);
+  assert.equal(rows[0].state, "ready");
+  assert.equal(rows[0].frame_count, 100);
+  // A run the worker has no record of keeps its saved state and is named in the log once.
+  assert.equal(rows[1].state, "queued");
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /Server run unchanged.*"lost".*"minutes":33/);
+  await sync.syncServerJobs(now + 60_000);
+  assert.equal(warned.length, 1);
+});
+
 test("cancelled, deleting and input-uploading runs never query the worker", async () => {
   const f = fixture();
   for (const state of ["cancelled", "deleting", "uploading"]) {
