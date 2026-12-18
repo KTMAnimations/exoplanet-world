@@ -43,7 +43,13 @@ def settings_from_header(header):
 
     key, value = read(("OBJECT", "OBJNAME", "TARGET", "TARGNAME"))
     if value is not None:
-        name = re.sub(r"[_\s]+", " ", str(value).strip())
+        name = str(value).strip()
+        from . import eso_metadata
+        if eso_metadata.is_speculoos(header):
+            # SPECULOOS labels prefix the target, e.g. "Ch_Wasp-163" or "CH_HATS-24B".
+            name = re.sub(r"^ch[_\s]+", "", name, flags=re.I)
+            name = re.sub(r"(?<=\d)([B-Z])$", lambda letter: letter[1].lower(), name)
+        name = re.sub(r"[_\s]+", " ", name)
         # Archive labels such as "WASP-3_field_center" name an offset pointing at the same host.
         name = re.sub(r" (?:field cent(?:er|re)|fld\d+)$", "", name, flags=re.I)
         name = re.sub(r"(?<=\d)([b-z])$", r" \1", name)
@@ -129,13 +135,6 @@ def settings_from_header(header):
                 assign(name, bound, "assumed", profile["basis"] + "; confirm for this dataset", profile["source"])
         else:
             assign("filter_name", str(header.get("FILTER", "")), "missing", eso_metadata.FILTER_ERROR)
-        if sources["planet_name"]["kind"] == "missing" and header.get("OBJECT"):
-            from .eso import label_host
-            identity = label_host(str(header["OBJECT"]))
-            if identity and planet_host(identity["target"]):
-                assign("planet_name", identity["target"], "header", f"FITS OBJECT: {header['OBJECT']}")
-            elif identity:
-                assign("planet_name", identity["target"], "missing", f"FITS OBJECT: {header['OBJECT']}; select the planet of {identity['host']}")
         return settings, sources, "eso"
     return settings, sources, "micro" if micro else "table" if luke else None
 

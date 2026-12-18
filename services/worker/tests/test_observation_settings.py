@@ -123,3 +123,27 @@ class SettingsProvenanceTests(unittest.TestCase):
             header = fits.Header() if value is None else fits.Header({"IM_SCALE": value})
             self.assertIsNone(_number(header, ("IM_SCALE", "PIXSCALE")))
         self.assertEqual(_number(fits.Header({"IM_SCALE": 5.210}), ("IM_SCALE",)), 5.210)
+
+
+class SpeculoosSettingsTests(unittest.TestCase):
+    def header(self, **changes):
+        import json
+        from pathlib import Path
+        values = json.loads((Path(__file__).with_name("fixtures") / "eso" / "headers.json").read_text())["headers"]["science"]
+        return {**values, **changes}
+
+    def test_speculoos_frames_get_the_verified_site_and_sloan_passband(self):
+        settings, sources, instrument = settings_from_header(self.header())
+        self.assertEqual(instrument, "eso")
+        self.assertEqual((settings["latitude"], settings["longitude"], settings["elevation"]), (-24.6161111111, -70.3905555556, 2482))
+        self.assertEqual((settings["filter_name"], settings["filter_min_nm"], settings["filter_max_nm"]), ("Sloan r", 553.1, 693.1))
+        self.assertEqual(settings["pixel_binning"], "1x1")
+        unverified, sources, _ = settings_from_header(self.header(FILTER="I+z"))
+        self.assertEqual(sources["filter_name"]["kind"], "missing")
+
+    def test_speculoos_labels_name_the_planet_without_the_programme_prefix(self):
+        for label, name, kind in (("CH_WASP-144B", "WASP-144 b", "header"), ("Ch_Wasp-163", "Wasp-163", "missing"),
+                                  ("CH_HATS-48 A", "HATS-48 A", "missing")):
+            with self.subTest(label=label):
+                settings, sources, _ = settings_from_header(self.header(OBJECT=label))
+                self.assertEqual((settings["planet_name"], sources["planet_name"]["kind"]), (name, kind))
