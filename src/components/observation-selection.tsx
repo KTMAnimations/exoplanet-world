@@ -335,6 +335,15 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     : transitTiming.partial === "ingress"
       ? `These frames end about ${gap(transitTiming.next)} before the predicted mid-transit of ${planetName}, so they cover only the start of the transit. EXOTIC fits around the previous predicted transit, a full orbit earlier, so it cannot fit this one; use an observation that includes the mid-transit.`
       : `No predicted mid-transit of ${planetName} falls in these frames; the nearest is about ${gap(transitTiming.distance)} ${transitTiming.after ? "after" : "before"} them. EXOTIC fits a transit near its predicted midpoint, so check the planet and its mid-transit time and period, or use an observation taken during a transit.`;
+  // The same cases as the warning above, as auto mode records them: no choice a person makes gives these frames a
+  // transit to fit, so the queue closes the observation with the reason and moves on.
+  const transitUnusable: { bad: string; note: string } | null = !transitWarning || pairing && forecastTransit?.period !== undefined ? null
+    : pairing && spanStart !== undefined && spanEnd !== undefined && (pairing.midpoint < spanStart || pairing.midpoint > spanEnd)
+      ? { bad: "No transit in these frames", note: `${pairing.reference ?? "The publication"}’s own period puts the nearest mid-transit about ${gap(pairing.midpoint < spanStart ? spanStart - pairing.midpoint : pairing.midpoint - spanEnd)} ${pairing.midpoint < spanStart ? "before" : "after"} them.` }
+    : !transitTiming ? null
+    : transitTiming.partial === "ingress"
+      ? { bad: "Mid-transit not in these frames", note: `They end about ${gap(transitTiming.next)} before the predicted mid-transit of ${planetName}.` }
+      : { bad: "No transit in these frames", note: `The nearest predicted mid-transit of ${planetName} is about ${gap(transitTiming.distance)} ${transitTiming.after ? "after" : "before"} them.` };
   // How far NASA's prediction sits from the published time, stated beside the published-time choice.
   const forecastOffset = predictionOffsetMinutes(transitEphemeris, forecastTransit?.midpoint);
 
@@ -1026,7 +1035,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const wait = (message: string, patience?: number, giveUp?: string): AutoDecision<AutoStepName> => ({ kind: "wait", message, patience, giveUp });
     const stop = (message: string): AutoDecision<AutoStepName> => ({ kind: "blocked", message });
     // Frames with no transit cannot give a light curve. Auto mode records that and moves on; nobody is asked to review them.
-    const noTransit = (message: string): AutoDecision<AutoStepName> => ({ kind: "blocked", message, bad: "No transit in these frames" });
+    const unusable = (bad: string, message: string): AutoDecision<AutoStepName> => ({ kind: "blocked", message, bad });
     if (!connected) return stop("Connect your AAVSO observer code.");
     if (disabled) return wait("Starting EXOTIC", 10 * 60_000, "EXOTIC did not start.");
     if (autoStarts && error) return stop(error);
@@ -1039,7 +1048,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (!lookupSettled) return wait("Checking the observed planet", 5 * 60_000, "Could not verify the planet in NASA’s catalog. Enter the full planet designation.");
     if (!catalogHost(planetName)) {
       const none = currentPlanetLookup?.recommendation;
-      return none?.noTransit ? noTransit(none.reason.split(" falls in these frames. ")[1] ?? "") : stop("Planet not identified. Enter the full planet designation.");
+      return none?.noTransit ? unusable("No transit in these frames", none.reason.split(" falls in these frames. ")[1] ?? "") : stop("Planet not identified. Enter the full planet designation.");
     }
     if (isCandidate(planetName) && !settings.planetary_parameters) return stop(candidateParametersRequired);
     if (step === "frames") {
@@ -1089,9 +1098,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (autoPublished && settings.mid_transit !== autoPublished.midpoint) {
       return { kind: "act", step: "published", key: `published:${autoPublished.midpoint}`, message: "Using the published transit time", note: "Search started at the published transit time" };
     }
-    if (transitWarning) return transitTiming && transitWarning.startsWith("No predicted mid-transit of ")
-      ? noTransit(`The nearest predicted mid-transit of ${planetName} is about ${gap(transitTiming.distance)} ${transitTiming.after ? "after" : "before"} them.`)
-      : stop(transitWarning);
+    if (transitWarning) return transitUnusable ? unusable(transitUnusable.bad, transitUnusable.note) : stop(transitWarning);
     if (targetWarningUnaccepted) {
       return { kind: "act", step: "warning", key: `warning:${targetWarningKey}`, message: "Accepting the target warning", note: `Target warning accepted: ${targetWarning?.message ?? ""}`.trim() };
     }

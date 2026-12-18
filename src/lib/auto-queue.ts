@@ -21,6 +21,8 @@ export type AutoQueueItem = {
   bad?: string;
   /** The account's assignment to a copy this browser lost was released once, to open the observation again. */
   reclaimed?: boolean;
+  /** Stopped under the current rules. A stop saved without this came from older rules and is run once more. */
+  rechecked?: boolean;
 };
 
 export const AUTO_QUEUE_LIMIT = 200;
@@ -63,8 +65,8 @@ export const retryFailedImports = (items: AutoImport[]): AutoImport[] => items.s
   ? items.map(({ note, refusals, ...item }) => item.state === "failed" ? { ...item, state: "waiting" } : { ...item, ...(note === undefined ? {} : { note }), ...(refusals === undefined ? {} : { refusals }) }) : items;
 
 /** Where a review that stopped leaves its queue entry. Unusable data ends it there; anything else waits for a person. */
-export const autoReviewStop = (status: { message: string; bad?: string }): Pick<AutoQueueItem, "state" | "note" | "bad"> =>
-  status.bad ? { state: "failed", bad: status.bad, ...(status.message ? { note: status.message } : {}) } : { state: "review", note: status.message };
+export const autoReviewStop = (status: { message: string; bad?: string }): Pick<AutoQueueItem, "state" | "note" | "bad" | "rechecked"> =>
+  status.bad ? { state: "failed", bad: status.bad, ...(status.message ? { note: status.message } : {}) } : { state: "review", note: status.message, rechecked: true };
 
 export function autoQueueCounts(items: AutoQueueItem[]) {
   const count = (state: AutoQueueState) => items.filter(item => item.state === state).length;
@@ -111,6 +113,7 @@ export function badDataReason(job: { state: string; error?: string | null; messa
   return failure.kind === "data" ? failure.reason : null;
 }
 
+const OLDER_STOP = /^(Planet not identified\. Enter the full planet designation\.$|No predicted mid-transit of |These frames end about |NASA’s entry pairs .* use an observation that includes it\.$)/;
 /** Reads a saved queue, dropping anything that is not a queue entry. */
 export function parseAutoQueue(text: string | null): AutoQueueItem[] {
   if (!text) return [];
@@ -119,7 +122,10 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
     if (!Array.isArray(value)) return [];
     return value.filter((item): item is AutoQueueItem => Boolean(item) && typeof item.id === "string" && typeof item.name === "string"
       && typeof item.addedAt === "number" && ["waiting", "working", "done", "review", "failed"].includes(item.state)
-      && (item.execution === "browser" || item.execution === "server")).slice(0, 600);
+      && (item.execution === "browser" || item.execution === "server")).slice(0, 600)
+      // These stops were for a person under older rules. The current ones settle most of them, so each runs once more.
+      .map(item => item.state === "review" && !item.rechecked && OLDER_STOP.test(item.note ?? "")
+        ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: true } : item);
   } catch { return []; }
 }
 
@@ -272,18 +278,27 @@ export function parseAutoImports(text: string | null): AutoImport[] {
     const value: unknown = JSON.parse(text);
     if (!Array.isArray(value)) return [];
     return value.filter((item): item is AutoImport => Boolean(item) && typeof item.runId === "string" && typeof item.name === "string" && typeof item.addedAt === "number"
-      && item.provider in AUTO_IMPORT_ENDPOINT && item.key === autoImportKey(item.provider, item.runId) && (item.state === "waiting" || item.state === "failed")).slice(0, AUTO_IMPORT_LIMIT);
+      && item.provider in AUTO_IMPORT_ENDPOINT && item.key === autoImportKey(item.provider, item.runId) && (item.state === "waiting" || item.state === "failed")
+      // An older version kept a pick whose dataset was already in the workspace as a failure.
+      && !(item.state === "failed" && item.note === "Already in your workspace.")).slice(0, AUTO_IMPORT_LIMIT);
   } catch { return []; }
 }
 
 /** What the server's answer to an import request means for the queue. */
-export type AutoImportOutcome<Job> = { kind: "imported"; job: Job } | { kind: "later"; message: string; hold?: boolean } | { kind: "failed"; message: string };
+export type AutoImportOutcome<Job> = { kind: "imported"; job: Job } | { kind: "present" } | { kind: "later"; message: string; hold?: boolean } | { kind: "failed"; message: string };
 export function autoImportOutcome<Job extends { id: string }>(status: number, body: unknown): AutoImportOutcome<Job> {
-  const fields = body && typeof body === "object" ? body as { job?: Job; error?: unknown; confirmationRequired?: unknown; storageLimit?: unknown; updating?: unknown } : null;
+  const fields = body && typeof body === "object" ? body as { job?: Job; error?: unknown; confirmationRequired?: unknown; storageLimit?: unknown; updating?: unknown;
+    history?: unknown; matches?: unknown; submissionCheckError?: unknown } : null;
   const message = typeof fields?.error === "string" && fields.error ? fields.error : typeof body === "string" && body.trim() && body.length < 300 ? body.trim() : "";
   if (status >= 200 && status < 300) return fields?.job && typeof fields.job.id === "string" ? { kind: "imported", job: fields.job } : { kind: "failed", message: "The import did not start." };
   // The queue does not import a dataset a second time; that stays a person's choice, from the archive list.
-  if (status === 409 && fields?.confirmationRequired) return { kind: "failed", message: "Already in your workspace." };
+  if (status === 409 && fields?.confirmationRequired) {
+    const listed = (value: unknown) => Array.isArray(value) && value.length > 0;
+    // The check for an earlier copy did not finish, so nothing is known yet.
+    if (fields.submissionCheckError && !listed(fields.history) && !listed(fields.matches)) return { kind: "later", message: "Checking for an earlier copy." };
+    // Already in the workspace or at AAVSO: the pick has nothing left to do and leaves the list.
+    return { kind: "present" };
+  }
   // The account holds its allowance of unreduced data. The queue reduces what it has, so the pick waits for as long as that takes.
   if (status === 409 && fields?.storageLimit) return { kind: "later", hold: true, message: message || "Waiting for room in your account." };
   // A deployment is letting running work finish. The pick waits for it without using up its tries.
@@ -295,8 +310,8 @@ export function autoImportOutcome<Job extends { id: string }>(status: number, bo
 }
 
 /** Records the outcome on the waiting list: imported ones leave it, refused ones wait, the rest say why they failed. */
-export function settleAutoImport(items: AutoImport[], key: string, outcome: { kind: "imported" } | { kind: "later" | "failed"; message: string; hold?: boolean }): AutoImport[] {
-  if (outcome.kind === "imported") return removeAutoImport(items, key);
+export function settleAutoImport(items: AutoImport[], key: string, outcome: { kind: "imported" } | { kind: "present" } | { kind: "later" | "failed"; message: string; hold?: boolean }): AutoImport[] {
+  if (outcome.kind === "imported" || outcome.kind === "present") return removeAutoImport(items, key);
   if (outcome.kind === "later" && outcome.hold) return items;
   return items.map(item => {
     if (item.key !== key) return item;

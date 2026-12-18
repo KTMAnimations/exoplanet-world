@@ -189,10 +189,25 @@ test("a review that finds no transit ends the queue entry as bad data, and any o
   const none = autoReviewStop({ message: "The nearest is TRAPPIST-1 e, about 3.4 h outside them.", bad: "No transit in these frames" });
   assert.deepEqual(none, { state: "failed", bad: "No transit in these frames", note: "The nearest is TRAPPIST-1 e, about 3.4 h outside them." });
   assert.deepEqual(autoReviewStop({ message: "", bad: "No transit in these frames" }), { state: "failed", bad: "No transit in these frames" });
-  assert.deepEqual(autoReviewStop({ message: "Choose the observation filter." }), { state: "review", note: "Choose the observation filter." });
+  assert.deepEqual(autoReviewStop({ message: "Choose the observation filter." }), { state: "review", note: "Choose the observation filter.", rechecked: true });
   const items = [{ id: "a", name: "TRAPPIST-1", addedAt: 1, execution: "browser", ...none }, { id: "b", name: "B", addedAt: 2, state: "review", execution: "browser", note: "Choose the observation filter." }];
   assert.deepEqual(autoQueueCounts(items), { waiting: 0, working: 0, done: 0, review: 1, failed: 0, bad: 1 });
   assert.equal(retryFailedAuto(items), items, "Try failed again does not run a night with no transit a second time");
+});
+
+test("a review stopped under older rules runs once more, and a stop under the current rules stays", () => {
+  const entry = (id, note, more = {}) => ({ id, name: id, addedAt: 1, execution: "browser", state: "review", note, ...more });
+  const older = ["Planet not identified. Enter the full planet designation.",
+    "No predicted mid-transit of HAT-P-1 b falls in these frames; the nearest is about 20.4 hours after them. EXOTIC fits a transit near its predicted midpoint, so check the planet and its mid-transit time and period, or use an observation taken during a transit.",
+    "NASA’s entry pairs the period from Knudstrup et al. 2024 with the transit time from Yalçınkaya et al. 2024, so EXOTIC’s predicted time for WASP-50 b is one no publication gives. Yalçınkaya et al. 2024’s own period puts the nearest mid-transit about 21.1 hours after these frames; use an observation that includes it.",
+    "These frames end about 1.2 hours before the predicted mid-transit of WASP-52 b, so they cover only the start of the transit. EXOTIC fits around the previous predicted transit, a full orbit earlier, so it cannot fit this one; use an observation that includes the mid-transit."];
+  const read = parseAutoQueue(JSON.stringify([...older.map((note, index) => entry(`old-${index}`, note)),
+    entry("kept", "Choose the observation filter."), entry("current", older[0], { rechecked: true })]));
+  assert.deepEqual(read.slice(0, 4).map(item => [item.state, item.note, item.rechecked]), older.map(() => ["waiting", undefined, true]));
+  assert.deepEqual(read.slice(4).map(item => item.state), ["review", "review"]);
+  // Once it has run again, whatever it stops on is the current rules' answer.
+  const again = parseAutoQueue(JSON.stringify(read.map(item => item.state === "waiting" ? { ...item, ...autoReviewStop({ message: older[0] }) } : item)));
+  assert.ok(again.every(item => item.state === "review"));
 });
 
 test("Try again puts failed observations and refused imports back in the queue, and leaves bad data and reviews alone", () => {
@@ -260,7 +275,16 @@ test("a refused import keeps its place, and only a real refusal fails it", () =>
   assert.equal(held[0].state, "waiting");
   assert.equal(held[0].refusals, undefined);
   // A dataset already imported is not imported again without a person saying so.
-  assert.deepEqual(autoImportOutcome(409, { confirmationRequired: true, history: [] }), { kind: "failed", message: "Already in your workspace." });
+  // It is in the workspace or at AAVSO already, so the pick has nothing left to do and leaves the list.
+  assert.deepEqual(autoImportOutcome(409, { confirmationRequired: true, history: [{ id: "there" }], matches: [] }), { kind: "present" });
+  assert.deepEqual(autoImportOutcome(409, { confirmationRequired: true }), { kind: "present" });
+  assert.deepEqual(settleAutoImport(addAutoImport([], { provider: "lco", runId: "a", name: "A" }, 1), "lco:a", { kind: "present" }), []);
+  // When the check for an earlier copy did not finish, nothing is known yet and the pick is asked for again.
+  assert.equal(autoImportOutcome(409, { confirmationRequired: true, history: [], matches: [], submissionCheckError: "AAVSO did not answer." }).kind, "later");
+  // A pick an older version kept as a failure for the same reason is dropped when the list is read.
+  const saved = [{ provider: "lco", runId: "a", key: "lco:a", name: "A", addedAt: 1, state: "failed", note: "Already in your workspace." },
+    { provider: "lco", runId: "b", key: "lco:b", name: "B", addedAt: 2, state: "failed", note: "This dataset cannot be imported." }];
+  assert.deepEqual(parseAutoImports(JSON.stringify(saved)).map(item => item.runId), ["b"]);
   assert.deepEqual(autoImportOutcome(422, { error: "At least five frames are needed for a reduction." }), { kind: "failed", message: "At least five frames are needed for a reduction." });
   assert.equal(autoImportOutcome(401, "").kind, "failed");
 
