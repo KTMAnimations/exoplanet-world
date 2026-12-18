@@ -7,7 +7,9 @@ import vm from "node:vm";
 import ts from "typescript";
 
 const realRequire = createRequire(import.meta.url);
+const activity = [];
 function load(name, env, mocks = {}, extra = {}) {
+  mocks = { "@/lib/sign-in-audit": { recordActivity: async (headers, code) => { activity.push([headers.get("cf-connecting-ip"), code]); } }, ...mocks };
   const exports = {};
   const source = ts.transpileModule(readFileSync(new URL("../src/lib/" + name + ".ts", import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS },
@@ -47,10 +49,12 @@ test("existing login cookies retain the same database session and current cookie
   ]) {
     const calls = [];
     const api = load("session", {}, {
-      "next/headers": { cookies: async () => jar(values) },
+      "next/headers": { cookies: async () => jar(values), headers: async () => new Headers({ "cf-connecting-ip": "192.0.2.7" }) },
       "@/lib/db": { query: async (_sql, parameters) => { calls.push(parameters); return { rows: [{ id: "owner", email: "observer@example.test", observer_code: "TEST" }] }; } },
     });
+    activity.length = 0;
     assert.equal((await api.currentUser()).id, "owner");
+    assert.deepEqual(activity, [["192.0.2.7", "TEST"]], "a signed-in request records the account's address");
     assert.equal(calls[0][0], createHash("sha256").update("same-session").digest("hex"));
     await api.deleteCurrentSession();
     assert.equal(calls[1][0], calls[0][0]);
@@ -88,7 +92,8 @@ test("logins do not expire: no expiry filter, far-future rows, and a long refres
   const queries = [];
   const db = { query: async (sql) => { queries.push(sql); return { rows: [{ id: "u", email: "e", display_name: null, observer_code: "RVBA", aavso_profile: null }] }; } };
   const api = load("session", { NODE_ENV: "production", NEXT_PUBLIC_APP_URL: "https://exoplanet.world" },
-    { "@/lib/db": db, "next/headers": { cookies: async () => jar({ exoplanet_world_session: "live" }) } });
+    { "@/lib/db": db, "next/headers": { cookies: async () => jar({ exoplanet_world_session: "live" }), headers: async () => new Headers() },
+      "@/lib/sign-in-audit": { recordActivity: async () => { throw Error("Disk full"); } } });
   await api.createSession("u");
   assert.match(queries.at(-1), /INSERT INTO sessions/);
   assert.doesNotMatch(queries.at(-1), /30 days/, "sessions are no longer created with a 30-day limit");
