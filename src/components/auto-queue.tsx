@@ -295,7 +295,7 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   const stage = useAutoStage();
   if (!enabled || !userId) return null;
   const summary = queueSummary(items, imports);
-  if (!summary) return away ? <p className="auto-queue-note" role="status">Auto mode is on. Datasets you add are queued and run one at a time.</p> : null;
+  if (!summary) return away ? <p className="auto-queue-note" role="status">Auto mode is on.</p> : null;
   const running = away ? items.find(item => item.state === "working" && stage?.id === item.id) : undefined;
   const name = running && (jobs.find(job => job.id === running.id)?.target ?? running.name);
   // A dataset that could not be imported never became an observation, so it has no row of its own to say so.
