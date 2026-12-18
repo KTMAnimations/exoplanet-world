@@ -837,6 +837,17 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const stopObservation = async (job: JobRecord, remove: boolean, markBadData = false) => {
     // A deletion waits for nothing but the same observation; stopping a run is still one action at a time.
     if (removingJobs.current.has(job.id) || (remove ? mutatingJob.current === job.id : jobActionBusy)) return;
+    // The worker refuses a deletion it cannot start within seconds, and it can start none for minutes while its
+    // storage upkeep runs after a restart. Such a refusal deletes nothing, so the account is asked again after a
+    // pause, about five minutes in all, while the row stays out of the list.
+    const deleteOnAccount = async (id: string, badData: boolean): Promise<Response> => {
+      for (let attempt = 0; ; attempt += 1) {
+        const response = await fetch(`/api/jobs/${encodeURIComponent(id)}${badData ? "?badData=true" : ""}`, { method: "DELETE", signal: AbortSignal.timeout(60_000) });
+        if (response.status !== 503 || attempt >= 8) return response;
+        await response.body?.cancel();
+        await new Promise(resolve => setTimeout(resolve, Math.min(60_000, 5_000 * 2 ** attempt)));
+      }
+    };
     const leavePage = () => {
       if (window.location.pathname !== observationPath(job.id)) return;
       // The source picker and the upload form share /observations/new.
@@ -874,7 +885,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           if (!stopped) throw new Error("The run was stopped in its other tab. Delete it from that tab.");
         }
         if (serverJob) {
-          const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}${markBadData ? "?badData=true" : ""}`, { method: "DELETE", signal: AbortSignal.timeout(60_000) });
+          const response = await deleteOnAccount(job.id, markBadData);
           if (response.status === 404) await response.body?.cancel();
           else if (!(await readApiResponse<{ removed?: boolean }>(response, "Could not delete this observation"))?.removed) throw new Error("The worker did not confirm this action.");
         }
@@ -894,7 +905,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         if (!workspace && remove) throw new Error("The run was stopped in its open tab. Remove the upload from that tab.");
         if (!remove) { setToast("Reduction stopped. You can edit and restart."); return; }
         if (jobs.some(item => item.id === job.id)) {
-          const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}${markBadData ? "?badData=true" : ""}`, { method: "DELETE", signal: AbortSignal.timeout(60_000) });
+          const response = await deleteOnAccount(job.id, markBadData);
           if (response.status === 404) await response.body?.cancel();
           else await readApiResponse(response, "Could not delete this observation");
         }
@@ -903,7 +914,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         setToast(job.progress >= 19 ? "Run deleted." : "Upload removed.");
         return;
       }
-      const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}${remove ? markBadData ? "?badData=true" : "" : "/cancel"}`, { method: remove ? "DELETE" : "POST", signal: AbortSignal.timeout(60_000) });
+      const response = remove ? await deleteOnAccount(job.id, markBadData)
+        : await fetch(`/api/jobs/${encodeURIComponent(job.id)}/cancel`, { method: "POST", signal: AbortSignal.timeout(60_000) });
       const payload = await readApiResponse<{ job?: JobRecord; removed?: boolean }>(response, remove ? "Could not delete this observation" : "Could not cancel the reduction");
       if (remove && payload?.removed) {
         finishDeletion();

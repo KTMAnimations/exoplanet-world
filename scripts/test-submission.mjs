@@ -1962,6 +1962,35 @@ test('a deleted observation leaves the list at once, deletions do not wait for o
   assert.equal(requests.length, 3);
 });
 
+test('a deletion the server refuses as busy is asked for again while its row stays out of the list', async () => {
+  const run = id => ({ id, state: 'failed', progress: 100, sourceName: `Liverpool-HAT-P-1-2012-05-${id}.zip`, target: 'HAT-P-1', createdAt: '2026-12-17T00:00:00Z', updatedAt: '2026-12-17T00:00:00Z', artifacts: [] });
+  const requests = [];
+  // The worker is busy with its storage upkeep for the first three tries.
+  const fetcher = (url, options = {}) => {
+    if (options.method !== 'DELETE') return Promise.resolve(Response.json({ jobs: [] }));
+    requests.push(String(url));
+    return Promise.resolve(requests.length <= 3 ? Response.json({ error: 'The server is busy. Try deleting it again in a moment.' }, { status: 503 }) : Response.json({ removed: true }));
+  };
+  const d = dashboard({ jobs: [run('10'), run('keep')], user: { id: 'user', observerCode: 'DOEJ' }, loading: false }, fetcher);
+  const index = () => d.render().find(node => node.props?.value?.observations).props.value.observations;
+  const listed = () => index().props.jobs.map(job => job.id);
+  const turn = async () => { for (let i = 0; i < 6; i++) await new Promise(setImmediate); };
+  index().props.onDelete(d.states.jobs[0]);
+  await turn();
+  const pauses = [];
+  for (let i = 0; i < 40 && requests.length < 4; i++) {
+    const delay = d.advanceTimer();
+    if (delay >= 5_000) pauses.push(delay);
+    await turn();
+    // While it is asked again, the row stays out and nothing is said about it.
+    assert.deepEqual(listed(), ['keep']);
+  }
+  assert.equal(requests.length, 4);
+  assert.deepEqual(pauses, [5_000, 10_000, 20_000]);
+  assert.deepEqual(d.states.jobs.map(job => job.id), ['keep']);
+  assert.match(d.states.toast, /Dataset marked as bad/);
+});
+
 test('deleting many observations at once hides them all immediately and asks the account for four at a time', async () => {
   const run = id => ({ id, state: 'failed', progress: 100, sourceName: `Liverpool-HAT-P-1-2012-05-${id}.zip`, target: 'HAT-P-1', createdAt: '2026-12-17T00:00:00Z', updatedAt: '2026-12-17T00:00:00Z', artifacts: [] });
   const ids = ['10', '11', '12', '13', '14', '15', '16'];
