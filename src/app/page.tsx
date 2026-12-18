@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
+import { Suspense } from "react";
 import { NavigationProgress } from "@/components/navigation-progress";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { AavsoShare } from "@/components/aavso-share";
@@ -55,7 +56,7 @@ export default function Home() {
           </div>
         </section>
 
-        <AavsoShare />
+        <Suspense fallback={null}><AavsoShare /></Suspense>
 
         <section id="our-work" className={styles.work} aria-labelledby="work-heading">
           <ExampleCurves headingId="work-heading" />
