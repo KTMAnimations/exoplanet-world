@@ -373,3 +373,20 @@ test("a row stopped because the account no longer listed it as this browser's ru
   const other = item("other", { state: "review", note: "Plate solving failed. No stars detected." });
   assert.deepEqual(parseAutoQueue(JSON.stringify([other])), [other]);
 });
+
+test("auto mode does not offer a NASA request among the ways to get data", async () => {
+  const { readFileSync } = await import("node:fs");
+  const ts = (await import("typescript")).default, vm = await import("node:vm");
+  const source = readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8");
+  const start = source.indexOf("function RequestStep("), end = source.indexOf("\nfunction UploadStep(", start);
+  const jsx = (type, props) => ({ type, props }), exports = {};
+  vm.runInNewContext(ts.transpileModule(source.slice(start, end) + "\nexports.step = RequestStep;", { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
+    exports, require: () => ({ jsx, jsxs: jsx }), useContext: () => null, useCallback: fn => fn, useEffect() {}, whenIdle() {}, ListingPreloadsContext: {},
+    Link: "Link", Telescope: "Telescope", FileArchive: "FileArchive", ArrowRight: "ArrowRight", ArrowUpRight: "ArrowUpRight", NavigationProgress: "NavigationProgress",
+    SubmittedObservationHistory: "SubmittedObservationHistory", PUBLIC_ARCHIVE_PATH: "/observations/new/archive", NASA_CHECKOUT_URL: "https://nasa.example/checkout", openNasaCheckout() {},
+  });
+  const flat = tree => Array.isArray(tree) ? tree.flatMap(flat) : tree && typeof tree === "object" ? [tree, ...flat(tree.props?.children)] : [];
+  const links = queueing => flat(exports.step({ queueing, onCheckout() {}, onHaveData() {}, onBrowse() {} })).filter(node => node.type === "a" || node.type === "Link").map(node => node.props.href);
+  assert.deepEqual(links(false), ["/observations/new/archive", "https://nasa.example/checkout"]);
+  assert.deepEqual(links(true), ["/observations/new/archive"]);
+});

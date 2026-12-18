@@ -1477,7 +1477,7 @@ function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedEx
       {executionControl}
       {user && !job && queue}
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your AAVSO account</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
-      {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data<NavigationProgress /></Link><PublicArchiveBrowser key={user?.id} onImported={onImported} queueing={queueing} picks={picks} /></> : <RequestStep key={user?.id} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
+      {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data<NavigationProgress /></Link><PublicArchiveBrowser key={user?.id} onImported={onImported} queueing={queueing} picks={picks} /></> : <RequestStep key={user?.id} queueing={queueing} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
       {!browserView && step === 3 && !job && <UploadStep execution={execution} progress={uploadProgress} queueing={queueing} onUpload={onUpload} onCheckout={onCheckout} onBrowse={onBrowse} />}
       <ObservationActivityContext value={onActivity}>{browserView && browserContent}</ObservationActivityContext>
       <ObservationActivityContext value={onActivity}>{!browserView && job && <ObservationStage job={job} userId={user?.id} observerCode={user?.observerCode ?? null} disabled={jobActionBusy} onConnect={onConnect} onStart={selection => onStart(job, selection)} onRetry={() => onRetry(job)} onEdit={() => onStop(job, false)} onReset={onReset} onSubmit={() => void onSubmit(job)} onRetrySubmission={() => void onRetrySubmission(job)} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} submissionJobId={submissionJobId} />}</ObservationActivityContext>
@@ -1488,7 +1488,8 @@ function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedEx
 }
 
 
-function RequestStep({ onCheckout, onHaveData, onBrowse }: { onCheckout: () => void; onHaveData: () => void; onBrowse: () => void }) {
+// A NASA request is filled by hand and arrives later, so auto mode, which queues data that is ready now, does not offer it.
+function RequestStep({ queueing = false, onCheckout, onHaveData, onBrowse }: { queueing?: boolean; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void }) {
   const preloads = useContext(ListingPreloadsContext);
   const warm = useCallback(() => preloads?.warmArchives(), [preloads]);
   useEffect(() => whenIdle(warm), [warm]);
@@ -1496,7 +1497,7 @@ function RequestStep({ onCheckout, onHaveData, onBrowse }: { onCheckout: () => v
     <span className="single-task__icon"><Telescope /></span>
     <h2>Request a dataset</h2>
     <Link className="primary-button single-task__action dataset-source" href={PUBLIC_ARCHIVE_PATH} onTouchStart={warm} onPointerEnter={warm} onFocus={warm} onClick={onBrowse}><FileArchive /> Browse public archive <ArrowRight /><NavigationProgress /></Link>
-    <a className="secondary-button single-task__action dataset-source" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={event => { openNasaCheckout(event); onCheckout(); }}><Telescope /> Request from NASA <ArrowUpRight /></a>
+    {!queueing && <a className="secondary-button single-task__action dataset-source" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={event => { openNasaCheckout(event); onCheckout(); }}><Telescope /> Request from NASA <ArrowUpRight /></a>}
     <button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button>
     <SubmittedObservationHistory />
   </section>;
@@ -1529,7 +1530,7 @@ function UploadStep({ execution, progress, queueing = false, onUpload, onCheckou
     setDragging(false);
     take(event.dataTransfer.files);
   };
-  return <section className="single-task single-task--upload"><h2>{progress === null ? "Open a ZIP or refit a report" : execution === "browser" ? "Saving observation" : "Uploading observation"}</h2>{progress === null ? <>{execution === "server" && <p>Server files expire after 24 hours of inactivity. Keep your original.</p>}<label className={dragging ? "task-drop task-drop--active" : "task-drop"} onDragEnter={holdDrop} onDragOver={holdDrop} onDragLeave={leaveDrop} onDrop={drop}><input type="file" accept=".zip,.txt,application/zip,text/plain" multiple={queueing} onChange={handle} /><span><CloudUpload /></span><strong>{dragging ? "Release to upload" : queueing ? "Drop ZIPs here to queue them" : "Drop ZIP or report here"}</strong><small>{queueing ? "or click to choose them" : "or click to choose it"}</small></label><button className="text-button task-skip" onClick={onBrowse}>Back to request data</button><a className="text-button" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={event => { openNasaCheckout(event); onCheckout(); }}>Reopen NASA checkout <ArrowUpRight /></a></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open.</small>{execution === "browser" && <KeepRunningNote activity={{ title: "Saving observation", message: "Reading file", percent: progress }} />}</div>}</section>;
+  return <section className="single-task single-task--upload"><h2>{progress === null ? "Open a ZIP or refit a report" : execution === "browser" ? "Saving observation" : "Uploading observation"}</h2>{progress === null ? <>{execution === "server" && <p>Server files expire after 6 hours of inactivity. Keep your original.</p>}<label className={dragging ? "task-drop task-drop--active" : "task-drop"} onDragEnter={holdDrop} onDragOver={holdDrop} onDragLeave={leaveDrop} onDrop={drop}><input type="file" accept=".zip,.txt,application/zip,text/plain" multiple={queueing} onChange={handle} /><span><CloudUpload /></span><strong>{dragging ? "Release to upload" : queueing ? "Drop ZIPs here to queue them" : "Drop ZIP or report here"}</strong><small>{queueing ? "or click to choose them" : "or click to choose it"}</small></label><button className="text-button task-skip" onClick={onBrowse}>Back to request data</button>{!queueing && <a className="text-button" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={event => { openNasaCheckout(event); onCheckout(); }}>Reopen NASA checkout <ArrowUpRight /></a>}</> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open.</small>{execution === "browser" && <KeepRunningNote activity={{ title: "Saving observation", message: "Reading file", percent: progress }} />}</div>}</section>;
 }
 
 function ObservationStage({ local, job, userId, observerCode, disabled, onConnect, onStart, onRetry, onEdit, onReset, onSubmit, onRetrySubmission, onCheckSubmission, checkingSubmission, submissionJobId }: {
