@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { backgroundTimeout } from "@/lib/background-timer";
+import { useSiteUpdating } from "@/lib/auto-mode";
 
 /** `note` records a choice auto mode made for the observation, kept on its queue row. */
 export type AutoReviewStatus = { state: "working" | "blocked"; message: string; note?: string; bad?: string };
@@ -21,9 +22,13 @@ const STEP_SETTLE = 20_000;
 const STEP_REPEATS = 5;
 
 /** Carries out the review's decisions for an observation in the auto queue. Renders nothing. */
-export function AutoReview<Step extends string>({ decision, onStep, onStatus }: {
+export function AutoReview<Step extends string>({ decision: asked, onStep, onStatus }: {
   decision: AutoDecision<Step>; onStep?: (step: Step) => void; onStatus?: (status: AutoReviewStatus) => void;
 }) {
+  // A deployment is letting running work finish. No further step is taken until it is through, so nothing new starts.
+  const updating = useSiteUpdating();
+  const decision: AutoDecision<Step> = updating && asked.kind === "act"
+    ? { kind: "wait", message: "Waiting for a site update", patience: 90 * 60_000, giveUp: "The site update did not finish." } : asked;
   const latest = useRef(decision);
   const take = useRef(onStep);
   // The caller's handler may be a new function on every render; only a change of decision restarts the work.

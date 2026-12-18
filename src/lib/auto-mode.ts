@@ -138,6 +138,17 @@ export function useAutoHost() {
   return useSyncExternalStore(subscribeStage, () => host, () => null);
 }
 
+// True while a deployment is letting running work finish. The job list reports it, and the queue starts nothing new until it clears.
+let updating = false;
+export function setSiteUpdating(value: boolean) {
+  if (updating === value) return;
+  updating = value;
+  for (const listener of [...stageListeners]) listener();
+}
+export function useSiteUpdating() {
+  return useSyncExternalStore(subscribeStage, () => updating, () => false);
+}
+
 // What the review being driven last reported, for the queue's progress line.
 let reviewMessage: { id: string; message: string } | null = null;
 export function useAutoReviewMessage(id: string | undefined) {

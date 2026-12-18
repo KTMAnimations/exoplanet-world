@@ -79,7 +79,7 @@ import { ResultCaution } from "@/components/result-caution";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 import { AutoHost, AutoModeSettings, AutoPickRows, AutoQueueRow, AutoQueueRunner, AutoQueueStatus, useAutoDriving, useAutoPickCount, useAutoRetrying } from "@/components/auto-queue";
 import { badDataReason, enqueueAuto } from "@/lib/auto-queue";
-import { releaseAutoItem, reportAutoReview, useAutoMode, useAutoPicks, useAutoQueue, useAutoStage } from "@/lib/auto-mode";
+import { releaseAutoItem, reportAutoReview, setSiteUpdating, useAutoMode, useAutoPicks, useAutoQueue, useAutoStage } from "@/lib/auto-mode";
 
 const ReportRefit = dynamic(() => import("./report-refit").then(module => module.ReportRefit), { loading: () => <p role="status">Opening report…</p> });
 const LcoFilterRefit = dynamic(() => import("./lco-filter-refit").then(module => module.LcoFilterRefit), { loading: () => <p role="status">Loading filters…</p> });
@@ -438,7 +438,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         const applied = text === lastListing.current.text && snapshot === lastListing.current.jobs;
         lastListing.current = { ...lastListing.current, text, at: Date.now() };
         if (applied) return;
-        const payload = JSON.parse(text) as { jobs: JobRecord[] };
+        const payload = JSON.parse(text) as { jobs: JobRecord[]; updating?: boolean };
+        setSiteUpdating(payload.updating === true);
         const previous = new Map(snapshot.map(job => [job.id, job]));
         const updates = new Map(payload.jobs.map(job => [job.id, job]));
         setJobs(current => {

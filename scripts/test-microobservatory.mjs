@@ -90,7 +90,7 @@ function flagModule(dataRoot, workRoot) {
   return exports;
 }
 const { archiveDatasetKey } = flagModule();
-function route({ signedIn = true, origin = true, active = false, workerError = false, receiptError = null, runs = [run], history = [], submissions = [], aavsoError = false, bad = [], flagsError = null, unavailable = false } = {}) {
+function route({ signedIn = true, origin = true, active = false, updating = false, workerError = false, receiptError = null, runs = [run], history = [], submissions = [], aavsoError = false, bad = [], flagsError = null, unavailable = false } = {}) {
   const calls = [];
   const exports = {};
   const mocks = {
@@ -99,6 +99,7 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
     "@/lib/archive-candidates": { archiveTiming },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
     "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null },
+    "@/lib/site-update": { SITE_UPDATING: "The site is updating. Try again in a few minutes.", siteUpdating: async () => updating },
     "@/lib/session": {
       requireUser: async () => { if (!signedIn) throw new Response("Sign in", { status: 401 }); return { id: "owner", observerCode: "REAL" }; },
       assertSameOrigin: () => { if (!origin) throw new Response("Wrong origin", { status: 403 }); },
@@ -329,6 +330,14 @@ test("invalid, stale and overlapping requests never reach the import worker", as
     assert.match(result.body.error, message);
     assert.equal(r.calls.some(call => call.worker || call.sql?.startsWith("INSERT")), false);
   }
+});
+
+test("an import asked for while a deployment waits is refused before anything is recorded", async () => {
+  const r = route({ updating: true }), result = await r.post();
+  assert.equal(result.status, 503);
+  assert.deepEqual({ ...result.body }, { error: "The site is updating. Try again in a few minutes.", updating: true });
+  assert.equal(r.calls.some(call => call.sql?.startsWith("INSERT") || call.worker || call.listing || call.importOwner), false);
+  assert.equal((await route({ updating: true }).get()).status, 200, "Browsing the archive is not held back");
 });
 
 test("an unavailable worker leaves a visible failed job and browsing is private", async () => {

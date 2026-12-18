@@ -25,6 +25,7 @@ function routes({ signedIn = true, sameOrigin = true, active = false, truncated 
     "@/lib/microobservatory": { archivePriority },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
     "@/lib/request-body": { jsonBody: async request => request.json() },
+    "@/lib/site-update": { SITE_UPDATING: "The site is updating. Try again in a few minutes.", siteUpdating: async () => false },
     "@/lib/source-allowance": { sourceAllowanceRefusal: async owner => { calls.push({ allowance: owner }); return over; } },
     "@/lib/session": { requireUser: async () => { calls.push({ signIn: true }); if (!signedIn) throw new Response("Authentication required.", { status: 401 }); return { id: "owner", observerCode: "TEST" }; },
       assertSameOrigin: () => { if (!sameOrigin) throw new Response("Wrong origin", { status: 403 }); } },

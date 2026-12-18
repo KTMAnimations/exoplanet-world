@@ -25,6 +25,7 @@ function routes({ signedIn = true, origin = true, active = false, bad = false, r
     "node:crypto": { randomUUID: () => "new-job" },
     "@/lib/archive-candidates": { archiveTiming },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
+    "@/lib/site-update": { SITE_UPDATING: "The site is updating. Try again in a few minutes.", siteUpdating: async () => false },
     "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null },
     "@/lib/session": { requireUser: async () => { if (!signedIn) throw new Response("Sign in", { status: 401 }); return { id: "owner", observerCode: "REAL" }; },
       assertSameOrigin: () => { if (!origin) throw new Response("Wrong origin", { status: 403 }); } },

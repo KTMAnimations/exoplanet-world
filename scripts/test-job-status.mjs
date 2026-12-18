@@ -49,6 +49,7 @@ function fixture({ unavailable = false, missing = false, concurrent = false } = 
   const route = load("../src/app/api/jobs/route.ts", {
     "@/lib/import-queue": { withImportQueuePosition: async row => row },
     "next/server": { NextResponse: { json: body => body } },
+    "@/lib/site-update": { SITE_UPDATING: "The site is updating. Try again in a few minutes.", siteUpdating: async () => false },
     "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null },
     "@/lib/session": { requireUser: async () => ({ id: "owner" }) },
     "@/lib/db": db, "@/lib/job-status": status,
@@ -292,6 +293,7 @@ test("a low-space upload returns 507 before creating a directory, job or worker 
     "node:crypto":{randomUUID:unexpected,createHash:unexpected},"node:path":path,
     "node:fs/promises":{mkdir:unexpected,open:unexpected,rename:unexpected,rm:unexpected},
     "next/server":{NextResponse:{json:(body,options={})=>({body,status:options.status??200})}},
+    "@/lib/site-update": { SITE_UPDATING: "The site is updating. Try again in a few minutes.", siteUpdating: async () => false },
     "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null },
     "@/lib/session":{assertSameOrigin(){},requireUser:async()=>({id:"owner"})},
     "@/lib/db":{query:unexpected},"@/lib/worker":{createWorkerJob:unexpected},
@@ -312,6 +314,7 @@ test("a ZIP upload is refused while the account holds more unreduced data than i
     "node:crypto": { randomUUID: unexpected, createHash: unexpected }, "node:path": path,
     "node:fs/promises": { mkdir: unexpected, open: unexpected, rename: unexpected, rm: unexpected },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: options.status ?? 200 }) } },
+    "@/lib/site-update": { SITE_UPDATING: "The site is updating. Try again in a few minutes.", siteUpdating: async () => false },
     "@/lib/source-allowance": { sourceAllowanceRefusal: async owner => { asked.push(owner); return "Your unreduced observations hold 4.2 GB of source data. Reduce or delete one to get more."; } },
     "@/lib/session": { assertSameOrigin() {}, requireUser: async () => ({ id: "owner" }) },
     "@/lib/db": { query: unexpected }, "@/lib/worker": { createWorkerJob: unexpected },

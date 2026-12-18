@@ -15,7 +15,7 @@ import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoCandidate, autoImportOutcome, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
   settleAutoImport, updateAutoItem, type AutoFacts, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
-import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoStage, useAutoHost, useAutoImports, useAutoMode, useAutoQueue, useAutoReviewMessage, useAutoStage } from "@/lib/auto-mode";
+import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoStage, useAutoHost, useAutoImports, useAutoMode, useAutoQueue, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
 import { ProgressWindowButton, useKeepRunningTasks } from "./keep-running";
 import { NavigationProgress } from "@/components/navigation-progress";
 import type { AutoReviewStatus } from "./auto-review";
@@ -133,7 +133,10 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [owner, enabled, loaded, importKey, ahead, importTick, changeImports]);
 
-  const current = owner ? currentAutoItem(items, item => autoReady(item, facts(item.id), device, now)) : null;
+  // While a deployment waits for running work to finish, the observation in hand carries on and no other is begun.
+  const updating = useSiteUpdating();
+  const next = owner ? currentAutoItem(items, item => autoReady(item, facts(item.id), device, now)) : null;
+  const current = next && updating && next.state === "waiting" ? null : next;
   const id = current?.id;
   const controlled = id ? browserJobs.find(job => job.id === id && job.controlledHere && !job.serverMode) : undefined;
   const account = id ? jobs.find(job => job.id === id) : undefined;

@@ -177,6 +177,14 @@ test("a run cut off by a reload is restored each time, and a failed run is run a
   assert.deepEqual(autoFailure({ error: "The site was updated while this observation was open. Try again to restore it.", message: "Browser science stopped" }), { kind: "retry" });
 });
 
+test("a pick refused while the site updates waits without using up its tries", () => {
+  for (const status of [503, 409]) {
+    assert.deepEqual(autoImportOutcome(status, { error: "The site is updating. Try again in a few minutes.", updating: true }),
+      { kind: "later", hold: true, message: "Waiting for a site update." });
+  }
+  assert.equal(autoImportOutcome(503, { error: "Unavailable" }).hold, undefined);
+});
+
 test("a review that finds no transit ends the queue entry as bad data, and any other stop waits for a person", () => {
   const none = autoReviewStop({ message: "The nearest is TRAPPIST-1 e, about 3.4 h outside them.", bad: "No transit in these frames" });
   assert.deepEqual(none, { state: "failed", bad: "No transit in these frames", note: "The nearest is TRAPPIST-1 e, about 3.4 h outside them." });

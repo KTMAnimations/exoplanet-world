@@ -216,8 +216,16 @@ have time limits. Do not enable automatic push/PR jobs without an explicit reque
   running reductions and plate solves; submission changes wait for submissions.
   This service-aware behavior requires explicit operator review and installation
   of the updated receiver; a normal application release does not install it.
-  The idle check is not a maintenance lock; a request arriving in the restart
-  window may need retrying.
+- While a deployment waits, and through the restart, the receiver asks for no new
+  work: it writes the time its request lapses to `runtime/work/.draining` and
+  renews it every 20 seconds. The worker then refuses new imports, inspections,
+  runs, refits and input restores with "The site is updating", the site refuses
+  uploads and archive imports the same way, and auto mode begins no further
+  observation. Work already running finishes. The receiver removes the file when
+  it is done or gives up; a receiver that dies stops being obeyed within two
+  minutes. A job database the worker is writing counts as busy, not as a failure.
+  A browser tab loaded before this behavior shipped keeps starting browser runs
+  until it is reloaded, and the deployment waits for those as before.
 - Restarting the submission service ends active human verification screens. Verified
   cookie sessions can be restored; completed submission outcomes are kept privately
   under `runtime/submission-cache/submission-outcomes`. Reopening observations

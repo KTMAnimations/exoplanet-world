@@ -61,6 +61,36 @@ class DeploymentTests(unittest.TestCase):
             deploy.wait_until_idle()
             sleep.assert_called_once_with(20)
 
+    def test_a_wait_asks_for_no_new_work_before_each_check_and_only_for_services_that_take_work(self):
+        with tempfile.TemporaryDirectory() as directory:
+            flag = Path(directory)/'.draining'
+            seen = []
+            def jobs(_):
+                seen.append(int(flag.read_text()) if flag.exists() else None)
+                return 2 - len(seen)
+            with patch.object(deploy, 'DRAIN', flag), patch.object(deploy, 'active_jobs', side_effect=jobs), \
+                 patch.object(deploy.time, 'sleep'), patch.object(deploy.time, 'time', side_effect=[1000, 1020]):
+                deploy.wait_until_idle(['worker'])
+            self.assertEqual(seen, [1120, 1140], 'The request is in place before work is counted and renewed while waiting')
+            self.assertEqual(flag.stat().st_mode & 0o777, 0o644)
+            with patch.object(deploy, 'DRAIN', flag):
+                deploy.accept_new_work()
+                self.assertFalse(flag.exists())
+                deploy.accept_new_work()
+                deploy.hold_new_work(['submission'], 120)
+                self.assertFalse(flag.exists(), 'Restarting the submitter alone holds no imports or runs back')
+            with patch.object(deploy, 'DRAIN', Path(directory)/'missing'/'.draining'):
+                deploy.hold_new_work(['worker'], 120)  # An unwritable request must not stop a deployment.
+
+    def test_a_job_database_the_worker_is_writing_counts_as_busy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'runtime/work').mkdir(parents=True)
+            (root/'runtime/work/jobs.sqlite3').write_bytes(b'')
+            with patch.object(deploy, 'APP', root), patch.object(deploy, 'run', return_value='0'), \
+                 patch.object(deploy.sqlite3, 'connect', side_effect=sqlite3.OperationalError('database is locked')):
+                self.assertEqual(deploy.active_jobs(['worker']), 1)
+
     def test_frontend_ignores_worker_reductions_and_plate_solves(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -195,7 +225,8 @@ class DeploymentTests(unittest.TestCase):
             root = Path(directory)
             release = root / ('a'*40)
             release.mkdir()
-            with patch.object(deploy, 'RELEASES', root), patch.object(deploy, 'SYSTEMD', root / 'units'), \
+            (root / '.draining').write_text('9999999999')
+            with patch.object(deploy, 'RELEASES', root), patch.object(deploy, 'SYSTEMD', root / 'units'), patch.object(deploy, 'DRAIN', root / '.draining'), \
                  patch.object(deploy, 'prepare_release', return_value={}), \
                  patch.object(deploy, 'wait_until_idle', side_effect=RuntimeError('active jobs')), \
                  patch.object(deploy, 'configure_service') as configure, patch.object(deploy, 'run') as run:
@@ -203,6 +234,7 @@ class DeploymentTests(unittest.TestCase):
                     deploy.deploy(release, 'a'*40)
                 configure.assert_not_called()
                 run.assert_not_called()
+                self.assertFalse((root / '.draining').exists(), 'A deferred deployment lets work start again')
 
     def test_failed_release_restores_native_service_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -215,14 +247,18 @@ class DeploymentTests(unittest.TestCase):
                 file = units / f'exoplanet-world-{service}.service.d/release.conf'
                 file.parent.mkdir(parents=True)
                 file.write_text('previous-native-configuration')
-            with patch.object(deploy, 'RELEASES', root), patch.object(deploy, 'SYSTEMD', units), \
+            held = []
+            with patch.object(deploy, 'RELEASES', root), patch.object(deploy, 'SYSTEMD', units), patch.object(deploy, 'DRAIN', root / '.draining'), \
                  patch.object(deploy, 'prepare_release', return_value={}), \
                  patch.object(deploy, 'service_signature', side_effect=['new','old']*3), \
-                 patch.object(deploy, 'configure_service'), patch.object(deploy, 'run'), \
+                 patch.object(deploy, 'configure_service'), \
+                 patch.object(deploy, 'run', side_effect=lambda *args, **kwargs: held.append((root / '.draining').exists()) or ''), \
                  patch.object(deploy, 'wait_until_idle'), \
                  patch.object(deploy, 'wait_healthy', side_effect=[RuntimeError('test failure'), None]):
                 with self.assertRaisesRegex(RuntimeError, 'test failure'):
                     deploy.deploy(new, 'a'*40)
+                self.assertTrue(held and all(held), 'No new work is taken while services restart')
+                self.assertFalse((root / '.draining').exists(), 'Work starts again once the previous release is back')
                 self.assertEqual((root / 'current').resolve(), old.resolve())
                 for service in deploy.SERVICES:
                     self.assertEqual((units / f'exoplanet-world-{service}.service.d/release.conf').read_text(), 'previous-native-configuration')

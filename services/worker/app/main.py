@@ -36,6 +36,7 @@ from .frame_preparation import frame_preparation
 from .astrometry import plate_solver
 from . import browser_plate_solve
 from . import input_retention
+from . import drain
 from .comparison_stars import comparison_suggester
 from .comparison_diagnostics import diagnostics
 from .frame_exclusions import load_exclusions, save_exclusions
@@ -195,6 +196,12 @@ def require_capacity(additional: int = 0) -> None:
             raise HTTPException(status_code=507, detail=str(exc)) from exc
 
 
+def require_open() -> None:
+    """Refuses work that a restart would cut off while a deployment waits for the worker to finish what it has."""
+    if drain.draining(store.path.parent):
+        raise HTTPException(status_code=409, detail=drain.MESSAGE)
+
+
 def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
     expected = os.environ.get("EXOPLANET_WORLD_WORKER_TOKEN", os.environ.get("EXORELAY_WORKER_TOKEN", ""))
     if not expected:
@@ -299,6 +306,7 @@ def queue_input_restore(job: str, observer_code: str | None, workspace=None):
 
 @app.post("/jobs/{job_id}/inputs/restore", response_model=ReductionStatus, status_code=202)
 def restore_observation_inputs(job_id: UUID, _: Auth, observer_code: Annotated[str | None, Body(embed=True)] = None):
+    require_open()
     require_capacity(128 * 1024**2)
     return queue_input_restore(str(job_id), observer_code)
 
@@ -566,6 +574,7 @@ def accept_workspace(job_id: UUID, _: Auth, payload: dict = Body(...)):
 @app.post("/jobs/{job_id}/reopen", response_model=ReductionStatus)
 def reopen_job(job_id: UUID, _: Auth) -> ReductionStatus:
     """Open a finished observation for another run with its saved frames, settings and stars."""
+    require_open()
     job = str(job_id)
     root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job)
     with job_lock:
@@ -1149,6 +1158,7 @@ def transit_model(job_id: UUID, _: Auth, planet_name: PlanetName, refresh: bool 
 
 @app.post("/jobs/{job_id}/refit", response_model=ReductionStatus, status_code=202)
 def start_refit(job_id: UUID, request: StartRefitRequest, _: Auth):
+    require_open()
     require_capacity(128 * 1024**2)
     job = str(job_id)
     with job_lock:
@@ -1218,6 +1228,7 @@ def _run_filter_refit(request: ReductionRequest, cancelled: Event):
 
 @app.post("/jobs/{job_id}/refit-filter", response_model=ReductionStatus, status_code=202)
 def start_filter_refit(job_id: UUID, request: FilterRefitRequest, _: Auth):
+    require_open()
     require_capacity(128 * 1024**2)
     job = str(job_id)
     with job_lock:
@@ -1233,6 +1244,7 @@ def start_filter_refit(job_id: UUID, request: FilterRefitRequest, _: Auth):
 
 @app.post("/jobs", response_model=ReductionStatus, status_code=202)
 def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
+    require_open()
     require_capacity(128 * 1024**2)
     if input_retention.status(store.path.parent / request.job_id)["expired"]:
         return queue_input_restore(request.job_id, request.observer_code)
@@ -1298,6 +1310,7 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
 
 @app.post("/jobs/{job_id}/run", response_model=ReductionStatus, status_code=202)
 def start_job(job_id: str, request: StartReductionRequest, _: Auth) -> ReductionStatus:
+    require_open()
     require_capacity(128 * 1024**2)
     from .planet_parameters import require_parameters
     try:

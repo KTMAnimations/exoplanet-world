@@ -70,6 +70,7 @@ test('observation lists batch expiry checks for this owner without changing sour
   const route=compile('../src/app/api/jobs/route.ts',{
     '@/lib/import-queue': { withImportQueuePosition: async row => row },
     'next/server':{NextResponse:{json:(value,options)=>Response.json(value,options)}},
+    "@/lib/site-update": { SITE_UPDATING: "The site is updating. Try again in a few minutes.", siteUpdating: async () => false },
     "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null },
     '@/lib/session':{requireUser:async()=>({id:'owner'})},
     '@/lib/db':{query:async(sql,values)=>{assert.deepEqual(Array.from(values),['owner']);assert.match(sql,/WHERE user_id = \$1/);return{rows:owner?jobs:[]};}},
@@ -185,6 +186,7 @@ async function inputsRoute({ owned = true, signedIn = true, state = 'ready', kin
   };
   const mocks = {
     '@/lib/db': { query, transaction: async operation => { calls.push({ transaction: true }); return operation({ query }); } },
+    "@/lib/site-update": { SITE_UPDATING: "The site is updating. Try again in a few minutes.", siteUpdating: async () => false },
     "@/lib/source-allowance": { sourceAllowanceRefusal: async owner => { calls.push({ allowance: owner }); return over; } },
     '@/lib/session': { assertSameOrigin() {}, requireUser: async () => { if (!signedIn) throw new Response('Sign in', { status: 401 }); return { id: 'owner', observerCode: 'TEST' }; } },
     '@/lib/jobs': { serializeJob: job => job },

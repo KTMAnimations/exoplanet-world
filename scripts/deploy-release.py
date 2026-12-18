@@ -27,6 +27,8 @@ SERVICES = ('worker', 'submission', 'web')
 MAX_ARCHIVE = 100 * 1024**2
 MAX_EXTRACTED = 250 * 1024**2
 KEEP_RELEASES = 3
+# While this file names a time still ahead, the worker and the site take no new imports, uploads or runs.
+DRAIN = APP / 'runtime/work/.draining'
 
 
 def parse_command(command: str) -> tuple[str, str, str]:
@@ -101,17 +103,45 @@ def active_jobs(services=SERVICES) -> int:
                     capture=True, timeout=15))
     database = APP / 'runtime/work/jobs.sqlite3'
     if 'worker' in services and database.exists():
-        with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as connection:
-            count += connection.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
+        try:
+            with sqlite3.connect(f'file:{database}?mode=ro', uri=True, timeout=30) as connection:
+                count += connection.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
+        except sqlite3.OperationalError:
+            count += 1  # The worker holds its job database: it is busy.
     # Solves live in the worker; a frontend restart only reconnects their polling.
     if 'worker' in services:
         count += active_plate_solves(APP / 'runtime/work')
     return count
 
 
+def hold_new_work(services, seconds: int) -> None:
+    """Ask the worker and the site to finish what they have and take nothing new for `seconds`.
+
+    The time is renewed while the deployment waits, so a receiver that stops also stops asking."""
+    if not set(services) & {'worker', 'web'}:
+        return
+    try:
+        pending = DRAIN.with_name(DRAIN.name + '.next')
+        pending.write_text(str(int(time.time()) + seconds))
+        pending.chmod(0o644)
+        pending.replace(DRAIN)
+    except OSError:
+        pass  # Without the request the deployment still waits for an idle moment.
+
+
+def accept_new_work() -> None:
+    try:
+        DRAIN.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def wait_until_idle(services=SERVICES) -> None:
     deadline = time.monotonic() + 30 * 60
-    while active_jobs(services):
+    while True:
+        hold_new_work(services, 120)
+        if not active_jobs(services):
+            return
         if time.monotonic() >= deadline:
             raise RuntimeError('Users are still processing data. Deployment deferred; rerun after their jobs finish.')
         work = []
@@ -230,21 +260,25 @@ def deploy(directory: Path, sha: str) -> None:
     saved = {service: (SYSTEMD / f'exoplanet-world-{service}.service.d/release.conf').read_text()
              for service in changed if (SYSTEMD / f'exoplanet-world-{service}.service.d/release.conf').exists()}
     if changed:
-        wait_until_idle(changed)
-        for service in changed:
-            configure_service(directory, service, runtime)
-        run('systemctl', 'daemon-reload')
         try:
-            run('systemctl', 'restart', *(f'exoplanet-world-{service}.service' for service in changed), timeout=180)
-            wait_healthy()
-        except Exception:
-            for service, content in saved.items():
-                (SYSTEMD / f'exoplanet-world-{service}.service.d/release.conf').write_text(content)
-            if len(saved) == len(changed):
-                run('systemctl', 'daemon-reload')
+            wait_until_idle(changed)
+            hold_new_work(changed, 600)  # through the restart and its health check
+            for service in changed:
+                configure_service(directory, service, runtime)
+            run('systemctl', 'daemon-reload')
+            try:
                 run('systemctl', 'restart', *(f'exoplanet-world-{service}.service' for service in changed), timeout=180)
                 wait_healthy()
-            raise
+            except Exception:
+                for service, content in saved.items():
+                    (SYSTEMD / f'exoplanet-world-{service}.service.d/release.conf').write_text(content)
+                if len(saved) == len(changed):
+                    run('systemctl', 'daemon-reload')
+                    run('systemctl', 'restart', *(f'exoplanet-world-{service}.service' for service in changed), timeout=180)
+                    wait_healthy()
+                raise
+        finally:
+            accept_new_work()
     else:
         wait_healthy()
     if previous and previous != directory:

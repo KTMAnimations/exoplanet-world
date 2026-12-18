@@ -1,4 +1,5 @@
 import { sourceAllowanceRefusal } from "@/lib/source-allowance";
+import { SITE_UPDATING, siteUpdating } from "@/lib/site-update";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import { mkdir, open, rename, rm } from "node:fs/promises";
@@ -59,7 +60,9 @@ export async function GET(request?: Request) {
     // One bounded read for this owner's list. Browsing never touches last-used time.
     const inputs: Record<string, ObservationInputs> = expiring.length
       ? await observationInputStatuses(expiring.map(job => job.id)).catch(() => ({})) : {};
-    return NextResponse.json({ jobs: jobs.map(job => showsInputExpiry(job) ? { ...job, inputs: inputs[job.id] ?? null } : job) }, { headers: { "Cache-Control": "private, no-store" } });
+    // Auto mode starts nothing new while a deployment waits for running work to finish.
+    const updating = await siteUpdating();
+    return NextResponse.json({ jobs: jobs.map(job => showsInputExpiry(job) ? { ...job, inputs: inputs[job.id] ?? null } : job), ...(updating ? { updating } : {}) }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof Response) return error;
     return NextResponse.json({ error: "Could not load observations." }, { status: 500 });
@@ -87,6 +90,7 @@ export async function POST(request: Request) {
     }
 
     // A report is a few kilobytes; only frames count against the account's allowance.
+    if (await siteUpdating()) return NextResponse.json({ error: SITE_UPDATING, updating: true }, { status: 503 });
     const over = isReport ? null : await sourceAllowanceRefusal(user.id);
     if (over) return NextResponse.json({ error: over, storageLimit: true }, { status: 409 });
     await requireStorageSpace(dataRoot(), declaredSize);
