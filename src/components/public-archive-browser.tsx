@@ -18,8 +18,8 @@ export function PublicArchiveBrowser(props: { onImported: (job: JobRecord) => vo
   useEffect(() => {
     if (!preloads) return;
     return whenIdle(() => {
-      if (!visited.includes("lco")) void preloads.warm(firstLcoSessions);
       if (!visited.includes("liverpool")) void preloads.warm("/api/liverpool");
+      if (!visited.includes("lco")) void preloads.warm(firstLcoSessions);
     });
   }, [preloads, visited]);
   const warm = (tab: Provider, url: string) => { if (!visited.includes(tab)) preloads?.warm(url); };
@@ -30,11 +30,11 @@ export function PublicArchiveBrowser(props: { onImported: (job: JobRecord) => vo
   return <>
     <div className="record-tabs archive-providers" role="group" aria-label="Data archive">
       <button className={provider === "microobservatory" ? "active" : ""} aria-pressed={provider === "microobservatory"} onClick={() => choose("microobservatory")}>MicroObservatory</button>
-      <button className={provider === "lco" ? "active" : ""} aria-pressed={provider === "lco"} onPointerEnter={() => warm("lco", firstLcoSessions)} onFocus={() => warm("lco", firstLcoSessions)} onTouchStart={() => warm("lco", firstLcoSessions)} onClick={() => choose("lco")}>Las Cumbres Observatory</button>
       <button className={provider === "liverpool" ? "active" : ""} aria-pressed={provider === "liverpool"} onPointerEnter={() => warm("liverpool", "/api/liverpool")} onFocus={() => warm("liverpool", "/api/liverpool")} onTouchStart={() => warm("liverpool", "/api/liverpool")} onClick={() => choose("liverpool")}>Liverpool Telescope</button>
+      <button className={provider === "lco" ? "active" : ""} aria-pressed={provider === "lco"} onPointerEnter={() => warm("lco", firstLcoSessions)} onFocus={() => warm("lco", firstLcoSessions)} onTouchStart={() => warm("lco", firstLcoSessions)} onClick={() => choose("lco")}>Las Cumbres Observatory</button>
     </div>
     <div hidden={provider !== "microobservatory"}><MicroObservatoryBrowser {...props} preloads={preloads ?? undefined} onChooseLco={() => choose("lco")} /></div>
-    {visited.includes("lco") && <div hidden={provider !== "lco"}><MicroObservatoryBrowser {...props} preloads={preloads ?? undefined} provider="lco" active={provider === "lco"} /></div>}
     {visited.includes("liverpool") && <div hidden={provider !== "liverpool"}><LiverpoolBrowser {...props} preloads={preloads ?? undefined} active={provider === "liverpool"} /></div>}
+    {visited.includes("lco") && <div hidden={provider !== "lco"}><MicroObservatoryBrowser {...props} preloads={preloads ?? undefined} provider="lco" active={provider === "lco"} /></div>}
   </>;
 }

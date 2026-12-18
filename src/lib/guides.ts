@@ -353,7 +353,7 @@ export const researchGuides: ResearchGuide[] = [
   {
     slug: "exoplanet-transit-data-sources",
     title: "Exoplanet Watch data checkout and other public transit data",
-    description: "Where to get telescope images of exoplanet transits: NASA Exoplanet Watch data checkout, MicroObservatory, Las Cumbres Observatory and the Liverpool Telescope.",
+    description: "Where to get telescope images of exoplanet transits: NASA Exoplanet Watch data checkout, MicroObservatory, the Liverpool Telescope and Las Cumbres Observatory.",
     published: "2026-11-26",
     updated: "2026-11-26",
     sections: [
@@ -365,13 +365,13 @@ export const researchGuides: ResearchGuide[] = [
         "MicroObservatory is a network of robotic telescopes run by the Center for Astrophysics | Harvard & Smithsonian. Its public image directory lists recent exoplanet images as FITS files and keeps them for about four weeks.",
         "Browse public archive lists that directory by observing night. Each row is one target, telescope, night, exposure and filter, with its count of matching dark frames. Search by target or telescope and filter by night.",
       ] },
-      { id: "lco", title: "Las Cumbres Observatory archive", paragraphs: [
-        "Las Cumbres Observatory (LCO) runs a global network of robotic telescopes and publishes observations in its science archive after a proprietary period.",
-        "The Las Cumbres Observatory tab searches public, pipeline-calibrated images by planet or host-star name, with optional first and last nights. For a result marked incomplete, choose Load full sequence, then Import.",
-      ] },
       { id: "liverpool", title: "Liverpool Telescope archive", paragraphs: [
         "The Liverpool Telescope is a 2-metre robotic telescope on La Palma, operated by Liverpool John Moores University, with a public archive search.",
         "The Liverpool Telescope tab lists public calibrated images from the IO:O and RISE cameras. Browse the saved list, or use Search by night with a planet or host-star name and a date. Sequences need at least five frames to appear.",
+      ] },
+      { id: "lco", title: "Las Cumbres Observatory archive", paragraphs: [
+        "Las Cumbres Observatory (LCO) runs a global network of robotic telescopes and publishes observations in its science archive after a proprietary period.",
+        "The Las Cumbres Observatory tab searches public, pipeline-calibrated images by planet or host-star name, with optional first and last nights. For a result marked incomplete, choose Load full sequence, then Import.",
       ] },
       { id: "choose-a-night", title: "Choose a night", paragraphs: [
         "Sign in with an AAVSO account to use the three archive tabs. Each row shows the frame count, the exposure time and whether the frames cover the predicted transit. Import copies the original FITS files into your workspace.",
@@ -382,8 +382,8 @@ export const researchGuides: ResearchGuide[] = [
       { title: "NASA Exoplanet Watch data checkout", url: "https://epw.ipac.caltech.edu/checkout/" },
       { title: "NASA Exoplanet Watch: how to contribute", url: "https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/" },
       { title: "MicroObservatory image directory", url: "https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php" },
-      { title: "Las Cumbres Observatory science archive", url: "https://archive.lco.global/" },
       { title: "Liverpool Telescope archive search", url: "https://telescope.ljmu.ac.uk/cgi-bin/lt_search" },
+      { title: "Las Cumbres Observatory science archive", url: "https://archive.lco.global/" },
     ],
     next: "exotic-in-your-browser",
   },
