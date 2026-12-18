@@ -14,7 +14,7 @@ import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { archivePriority, type ArchiveListing, type ArchiveRun } from "@/lib/microobservatory";
 import type { JobRecord } from "@/lib/jobs";
 import type { AutoPicks } from "@/lib/auto-mode";
-import { AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
+import { ARCHIVE_PAGE, AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
 import Link from "next/link";
 import { ArchiveImportConfirmation } from "@/components/archive-import-confirmation";
 import type { AavsoObservation } from "@/lib/aavso-observations";
@@ -51,7 +51,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [night, setNight] = useState("");
-  const [count, setCount] = useState(6);
+  const [count, setCount] = useState(ARCHIVE_PAGE);
   const [importing, setImporting] = useState<string | null>(null);
   const [flagging, setFlagging] = useState<string | null>(null);
   const [refining, setRefining] = useState<string | null>(null);
@@ -66,10 +66,10 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
     if (isLco && !live && listing?.cached && previous && Date.now() - listingLoadedAt.current < 300_000
       && previous.target.toLowerCase() === search.trim().toLowerCase() && previous.start === start && previous.end === end
       && !["request_id","camera","filter","site","telescope_id"].some(key => previous[key as keyof LcoQuery])
-      && (!previous.page || previous.page === "0")) { setError(""); setNight(""); setCount(6); return; }
+      && (!previous.page || previous.page === "0")) { setError(""); setNight(""); setCount(ARCHIVE_PAGE); return; }
     setLoading(true);
     setError("");
-    if (isLco) { setNight(""); setCount(6); }
+    if (isLco) { setNight(""); setCount(ARCHIVE_PAGE); }
     const controller = new AbortController();
     listingRequest.current = controller;
     void fetchListing(controller.signal, isLco ? { target: search.trim(), start, end, page: "0" } : undefined, false, live)
@@ -128,7 +128,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
     try {
       const next = await fetchListing(controller.signal, query, false, live);
       if (controller.signal.aborted) return;
-      listingLoadedAt.current = Date.now(); setListing(next); setNight(""); setCount(6);
+      listingLoadedAt.current = Date.now(); setListing(next); setNight(""); setCount(ARCHIVE_PAGE);
     }
     catch (error) { if (!controller.signal.aborted) setError(apiErrorMessage(error, "Could not load the archive page")); }
     finally { if (!controller.signal.aborted) { busy.current = false; setLoading(false); } }
@@ -144,7 +144,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
     listingRequest.current = null;
     busy.current = false;
     setLoading(false); setRefining(null); setConfirmation(null);
-    setListing(null); setError(""); setNight(""); setCount(6);
+    setListing(null); setError(""); setNight(""); setCount(ARCHIVE_PAGE);
     if (resetSearch) { setSearch(""); setStart(""); setEnd(""); }
   };
   const refineRun = async (run: ArchiveRun) => {
@@ -217,7 +217,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
   };
   const queue = (run: ArchiveRun) => picks?.add(provider, { runId: run.id, name: run.target, night: run.night, frames: run.frames, ...(isLco ? { query: run.query ?? listing?.query } : {}) });
   const addable = visibleRuns.filter(run => !(isLco && run.refine_query) && (isLco || run.frames + run.darks <= 599)
-    && autoPickAddable(picks, provider, run, run.history, Boolean(run.submissions?.length)));
+    && autoPickAddable(picks, provider, run, run.history, Boolean(run.submissions?.length))).slice(0, ARCHIVE_PAGE);
   const renderRun = (run: ArchiveRun, grouped: boolean) => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>
         <div className="archive-run__identity"><strong>{grouped ? lcoBandLabel(run.filter) : run.target}{isLco && run.status === "candidate" && <span className="lco-host-badge lco-host-badge--candidate">TESS candidate</span>}</strong><span>{run.night} <span aria-hidden="true">·</span> {run.telescope}</span><small>{timeRange(run)}</small>{run.timing && !transitNotes[run.id]?.length && <small>{run.timing.label}</small>}{transitNotes[run.id]?.map(note => <small key={note.text} className={`archive-run__timing${note.level === "warning" ? " archive-run__timing--warning" : ""}`}>{note.text}</small>)}{run.submissions?.map(item=><a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!run.submissions?.length && run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>{item.submitted ? "Submission receipt in your workspace" : "In your workspace"}</Link>)}</div>
         <div className="archive-run__frames"><strong>{run.frames} frames{isLco && run.incomplete ? " found" : ""}</strong><span className={!run.calibrated && !run.darks ? "archive-no-darks" : undefined}>{run.calibrated ? "LCO calibrated" : run.darks ? `${run.darks} matching darks` : "No matching darks"}</span><small>{run.exposure}s · {run.filter} · {run.camera}</small>{rowError?.id === run.id && <small className="archive-no-darks" role="alert">{rowError.message}</small>}<AutoPickNote picks={picks} provider={provider} runId={run.id} known={run.history} />{run.import_error && <small className="archive-no-darks">{isLco && run.refine_query ? "Partial sequence" : run.import_error}</small>}</div>
@@ -241,14 +241,14 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
     <header className="archive-browser__head">{isLco && (listing || loading || error) && <button type="button" className="text-button archive-back" disabled={importing !== null || flagging !== null} onClick={() => showRecentTargets()}><ArrowLeft size={16} aria-hidden="true" />Back to datasets</button>}<h2>{isLco ? "Choose an LCO observation" : "Choose a recent night"}</h2><p>{isLco ? "Choose an observing dataset below, or search by planet or host name." : "Import original MicroObservatory FITS and the available matching darks directly into your workspace."}</p></header>
     <form className="archive-browser__filters" onSubmit={event => { event.preventDefault(); if (isLco) reload(); }}>
       <ArchiveSearchField label={isLco ? undefined : "Search target or telescope"} placeholder={isLco ? undefined : "Search target or telescope"}
-        required={isLco} maxLength={isLco ? 80 : undefined} value={search} onChange={event => { setSearch(event.target.value); setCount(6); if (isLco && !event.target.value.trim()) showRecentTargets(false); }} />
-      {(!isLco || nights.length > 1) && <label><span className="sr-only">Observing night</span><select aria-label="Observing night" value={night} onChange={event => { setNight(event.target.value); setCount(6); }}><option value="">{isLco ? "All observing nights" : "All recent nights"}</option>{nights.map(night => <option key={night} value={night}>{night}</option>)}</select></label>}
+        required={isLco} maxLength={isLco ? 80 : undefined} value={search} onChange={event => { setSearch(event.target.value); setCount(ARCHIVE_PAGE); if (isLco && !event.target.value.trim()) showRecentTargets(false); }} />
+      {(!isLco || nights.length > 1) && <label><span className="sr-only">Observing night</span><select aria-label="Observing night" value={night} onChange={event => { setNight(event.target.value); setCount(ARCHIVE_PAGE); }}><option value="">{isLco ? "All observing nights" : "All recent nights"}</option>{nights.map(night => <option key={night} value={night}>{night}</option>)}</select></label>}
       {isLco ? <button type="submit" className="secondary-button archive-find" disabled={loading || importing !== null || flagging !== null || !search.trim()}>{loading ? <LoaderCircle className="spin" /> : <Search />}Find data</button> : <button type="button" className="archive-refresh" title="Reload archive listing" aria-label="Reload archive listing" disabled={loading || importing !== null || flagging !== null} onClick={() => reload()}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button>}
     </form>
     {/* One row of filters under the one search box. The index below adds its own to it; the night range belongs to Find data. */}
     {isLco && <div className="lco-host-controls">
       <div className="archive-filter-slot" ref={setIndexControls} />
-      {listing && <ArchiveFrameFilter range={range} onChange={value => { setRange(value); setCount(6); }} />}
+      {listing && <ArchiveFrameFilter range={range} onChange={value => { setRange(value); setCount(ARCHIVE_PAGE); }} />}
       <>
         <label className="archive-date-bound">From night<input type="date" aria-label="LCO first observing night" value={start} min="2000-01-01" max={end || "2100-12-31"} onChange={event => setStart(event.target.value)} /></label>
         <label className="archive-date-bound">To night<input type="date" aria-label="LCO last observing night" value={end} min={start || "2000-01-01"} max="2100-12-31" onChange={event => setEnd(event.target.value)} /></label>

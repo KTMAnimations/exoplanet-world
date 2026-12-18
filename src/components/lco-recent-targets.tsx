@@ -12,7 +12,7 @@ import { ArrowRight, Download, Flag, LoaderCircle, RefreshCw } from "lucide-reac
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { ArchiveRun } from "@/lib/microobservatory";
 import type { AutoPicks } from "@/lib/auto-mode";
-import { AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
+import { ARCHIVE_PAGE, AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
 import type { LcoQuery, LcoRecentListing } from "@/lib/lco";
 
 export function LcoRecentTargets({ query = "", controls, queueing = false, picks, imported, onChoose, onImport, onQueue, onFlag, importing, importError, flagging, disabled, range, onRangeChange, preloads, active = true }: {
@@ -156,7 +156,7 @@ export function LcoRecentTargets({ query = "", controls, queueing = false, picks
     return job && !known?.some(item => item.id === job) ? [...(known ?? []), { id: job, submitted: false, overlap: 1, sameFrames: true }] : known;
   };
   const addable = view === "sessions" && onQueue ? sessions.slice(0, count).flatMap(group => expanded.has(group.key) ? group.runs : [group.runs[0]])
-    .filter(run => autoPickAddable(picks, "lco", run, past(run), Boolean(history[run.id]?.submissions?.length))) : [];
+    .filter(run => autoPickAddable(picks, "lco", run, past(run), Boolean(history[run.id]?.submissions?.length))).slice(0, ARCHIVE_PAGE) : [];
   const shown = (row: ReactNode) => controls ? createPortal(row, controls) : <div className="lco-host-controls">{row}</div>;
   const reload = () => { generation.current += 1; checking.current.clear(); setHistory({}); setHistoryFailure(null); setSubmissionError(""); setLoading(true); setError(""); setAttempt(value => value + 1); };
   return <div aria-label="LCO exoplanet hosts" aria-busy={loading}>

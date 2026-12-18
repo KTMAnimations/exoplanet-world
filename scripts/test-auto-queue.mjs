@@ -360,6 +360,7 @@ test("add all takes only shown datasets the queue can add and the list does not 
   button.props.onClick();
   assert.equal(added, 1);
   assert.equal(exports.AutoPickAll({ count: 0, onAdd() {} }), null);
+  assert.equal(exports.ARCHIVE_PAGE, 12, "Lists open with a dozen rows and one press queues a dozen at most");
   assert.equal(exports.AutoPickAll({ count: 2, disabled: true, onAdd() {} }).props.disabled, true);
 });
 

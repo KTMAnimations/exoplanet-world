@@ -31,7 +31,9 @@ export function autoPickAddable(picks: AutoPicks | undefined, provider: AutoImpo
   run: { id: string; badData?: boolean; import_error?: string | null; timing?: { rank: number } }, known?: { id: string }[], submitted = false) {
   return !run.badData && !run.import_error && (run.timing?.rank ?? 0) < 4 && autoPickAction(picks, provider, run.id, known, submitted) === "add";
 }
-/** In auto mode, above a list: queues every dataset shown that `autoPickAddable` takes, in the order shown. */
+/** How many datasets a list shows at first, and the most "add all" queues in one press. */
+export const ARCHIVE_PAGE = 12;
+/** In auto mode, above a list: queues the first `ARCHIVE_PAGE` datasets shown that `autoPickAddable` takes, in the order shown. */
 export function AutoPickAll({ count, disabled = false, onAdd }: { count: number; disabled?: boolean; onAdd: () => void }) {
   return count ? <button type="button" className="text-button archive-add-all" disabled={disabled} onClick={onAdd}>Add {count.toLocaleString()} to queue</button> : null;
 }
