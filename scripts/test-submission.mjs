@@ -1016,7 +1016,9 @@ test('settings lets a signed-in person save a name that only they see', () => {
   assert.equal(form.props.name, 'Jane');
   form.props.onSaved('Jane Doe');
   assert.deepEqual(saved, ['Jane Doe']);
-  assert.match(JSON.stringify(settings), /Public pages show your observer code/);
+  // The heading says what the name is for. It no longer claims that only the account holder sees it.
+  assert.match(JSON.stringify(settings), /Name for scientific publication/);
+  assert.doesNotMatch(JSON.stringify(settings), /Only you see/);
   assert.equal(d.nodes(d.exports.settings({ user: null, onSignOut() {} })).some(node => node.type === 'AccountNameForm'), false);
 });
 
@@ -1033,6 +1035,8 @@ test('an account without a name is asked for one and cannot dismiss the request'
     assert.equal(Boolean(form), prompted);
     if (!prompted) continue;
     assert.equal(form.props.name, null);
+    assert.ok(nodes.some(node => node.type === 'h2' && node.props.children === 'Name for scientific publication'));
+    assert.doesNotMatch(JSON.stringify(nodes.filter(node => node.type === 'p').map(node => node.props.children)), /Only you see/);
     // No close button, no backdrop dismissal and no "Later": the only other way out is signing out.
     const modal = nodes.find(node => typeof node.type === 'function' && d.nodes(node.props.children).includes(form));
     assert.equal(modal.type.name, 'Modal');

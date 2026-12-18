@@ -1312,8 +1312,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 
       {user && !user.displayName && !authOpen && (
         <Modal>
-          <h2>Your name</h2>
-          <p className="settings-note">Only you see it, in Settings. Public pages show your observer code.</p>
+          <h2>Name for scientific publication</h2>
           <AccountNameForm name={null} autoFocus onSaved={name => { savedName(name); setToast("Name saved."); }}>
             <button type="button" className="text-button" onClick={() => void signOut()}>Sign out</button>
           </AccountNameForm>
@@ -1686,8 +1685,7 @@ function Settings({ user, onConnect, onSignIn, onSignOut, onNameSaved }: { user:
     <div className="settings-layout">
       <div className="settings-main">
         {user && <section className="settings-section" aria-labelledby="name-settings-heading">
-          <header className="settings-section-heading"><h2 id="name-settings-heading">Name</h2></header>
-          <p className="settings-note">Only you see your name. Public pages show your observer code.</p>
+          <header className="settings-section-heading"><h2 id="name-settings-heading">Name for scientific publication</h2></header>
           <AccountNameForm key={`name-${user.id}`} name={user.displayName} onSaved={onNameSaved} />
         </section>}
         <section className="settings-section" aria-labelledby="account-settings-heading">
