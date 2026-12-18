@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AUTO_STALL_MS, AUTO_WATCH_GAP_MS, WHOLE_QUEUE, autoWatchTick, parseAutoWatch, watchedJob } from "../src/lib/auto-watchdog.ts";
+import { readFileSync } from "node:fs";
+import { AUTO_STALL_MS, AUTO_WATCH_GAP_MS, WHOLE_QUEUE, autoFitting, autoMoveStep, autoStatusLine, autoWatchTick, parseAutoWatch, watchedJob } from "../src/lib/auto-watchdog.ts";
 
 const MINUTE = 60_000;
 /** Looks once a minute, as the page does, and returns the first action with the minute it came in. */
@@ -101,4 +102,40 @@ test("a saved watch that cannot be read starts afresh", () => {
   assert.equal(parseAutoWatch('{"at":"x","entries":{}}'), null);
   assert.deepEqual(parseAutoWatch('{"at":5,"entries":{"a":{"mark":"m","since":1,"stalls":2},"b":{"mark":3}}}'), { at: 5, entries: { a: { mark: "m", since: 1, stalls: 2 } } });
   assert.equal(autoWatchTick(null, [{ id: "a", mark: "stuck" }], ["a"], 1e12).action, null, "The first look only records what it sees");
+});
+
+test("a page moves onto a newer release only when nobody is using it, and not while a fit runs in it", () => {
+  assert.equal(autoMoveStep({ outdated: false, idle: true, fitting: false }), "stay");
+  // Someone is using the page: it stays as it is, and the queue carries on under it.
+  assert.equal(autoMoveStep({ outdated: true, idle: false, fitting: false }), "stay");
+  assert.equal(autoMoveStep({ outdated: true, idle: false, fitting: true }), "stay");
+  // A fit here would start over: nothing new is begun until it ends, then the page reloads.
+  assert.equal(autoMoveStep({ outdated: true, idle: true, fitting: true }), "hold");
+  assert.equal(autoMoveStep({ outdated: true, idle: true, fitting: false }), "reload");
+});
+
+test("only a fit this tab runs holds the page back", () => {
+  assert.equal(autoFitting([{ state: "running", progress: 40, controlledHere: true }]), true);
+  assert.equal(autoFitting([{ state: "queued", progress: 19, controlledHere: true }]), true);
+  // Opening and inspecting can start again after a reload; a server run carries on without the page.
+  assert.equal(autoFitting([{ state: "running", progress: 12, controlledHere: true }]), false);
+  assert.equal(autoFitting([{ state: "running", progress: 60, controlledHere: true, serverMode: true }]), false);
+  assert.equal(autoFitting([{ state: "running", progress: 60 }]), false);
+  assert.equal(autoFitting([{ state: "succeeded", progress: 100, controlledHere: true }]), false);
+});
+
+test("the queue's summary line counts every state", () => {
+  const items = [{ state: "working" }, { state: "waiting" }, { state: "waiting" }, { state: "done" }, { state: "review" }, { state: "failed" }, { state: "failed", bad: "Too short for a transit" }];
+  assert.equal(autoStatusLine(items, [{ state: "waiting" }, { state: "failed" }]), "1 running, 2 waiting, 1 to import, 1 done, 1 need review, 1 failed, 1 bad data");
+});
+
+test("auto mode decides nothing past the frame checks before the transit's length is known", () => {
+  // A review resumed from a saved draft has its plate solve and stars already. Unless every step waits for the
+  // transit-window lookup, it reaches EXOTIC before a sequence of two minutes can be told from a usable one.
+  const source = readFileSync(new URL("../src/components/observation-selection.tsx", import.meta.url), "utf8");
+  const decision = source.slice(source.indexOf("const autoDecision = "), source.indexOf("const takeAutoStep = "));
+  const gate = decision.indexOf("siblingsChecked !== siblingKey"), short = decision.indexOf("if (tooShort && transitUnusable)");
+  assert.ok(gate > 0 && short > gate, "the lookup is waited for before the too-short check");
+  for (const later of ['if (step === "frames")', 'step: "stars"', 'step: "confirm"', 'step: "start"']) assert.ok(decision.indexOf(later) > gate, later);
+  assert.equal(decision.split("siblingsChecked !== siblingKey").length, 2, "one wait, outside any one step");
 });

@@ -11,6 +11,33 @@ export const AUTO_WATCH_GAP_MS = 3 * 60_000;
 /** The queue as a whole, beside each observation being worked on. */
 export const WHOLE_QUEUE = "";
 
+/** What the queue holds goes to the service log this often while it has work, so a queue kept in a browser can
+ *  be followed from the server. */
+export const AUTO_STATUS_MS = 10 * 60_000;
+/** A page nobody has touched for this long, or one out of sight, may be reloaded onto a newer release. */
+export const AUTO_MOVE_IDLE_MS = 10 * 60_000;
+
+/** A run of EXOTIC in progress in this tab. A reload would start the fit over, so the page does not move under it. */
+export const autoFitting = (jobs: { state?: string | null; progress?: number | null; controlledHere?: boolean; serverMode?: boolean }[]) =>
+  jobs.some(job => job.controlledHere && !job.serverMode && ["queued", "running"].includes(job.state ?? "") && (job.progress ?? 0) >= 19);
+
+/** What to do about a newer release on the server. An open page keeps the code it loaded, so without this a
+ *  queue left running overnight carries on under rules a release has since replaced.
+ *  stay: nothing to do, or someone is using the page. hold: start nothing new until the fits here finish.
+ *  reload: move onto the new release now. */
+export function autoMoveStep({ outdated, idle, fitting }: { outdated: boolean; idle: boolean; fitting: boolean }): "stay" | "hold" | "reload" {
+  if (!outdated || !idle) return "stay";
+  return fitting ? "hold" : "reload";
+}
+
+/** One line of counts for the service log. */
+export function autoStatusLine(items: { state: string; bad?: string }[], imports: { state: string }[]): string {
+  const count = (state: string, bad = false) => items.filter(item => item.state === state && Boolean(item.bad) === bad).length;
+  return [[count("working"), "running"], [count("waiting"), "waiting"], [imports.filter(pick => pick.state === "waiting").length, "to import"],
+    [count("done"), "done"], [count("review"), "need review"], [count("failed"), "failed"], [count("failed", true), "bad data"]]
+    .map(([n, label]) => `${n} ${label}`).join(", ");
+}
+
 /** What an observation last reported. `log` is the end of its run log, which moves while a fit is sampling.
  *  The time a record was last saved is left out: this browser's heartbeat moves it every two minutes. */
 export type WatchedJob = { state?: string | null; progress?: number | null; message?: string | null; error?: string | null; log?: string | null };

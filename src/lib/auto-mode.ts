@@ -194,6 +194,29 @@ export function useSiteUpdating() {
   return useSyncExternalStore(subscribeStage, () => updating, () => false);
 }
 
+/** The release this page's code came from, and the one the server now runs, as its health check reports it. */
+export const PAGE_BUILD = process.env.EXOPLANET_WORLD_BUILD ?? null;
+let siteBuild: string | null = null;
+export function setSiteBuild(value: string | null) {
+  if (siteBuild === value) return;
+  siteBuild = value;
+  for (const listener of [...stageListeners]) listener();
+}
+/** True once the server runs a newer release than this page. */
+export const siteOutdated = () => Boolean(PAGE_BUILD && siteBuild && siteBuild !== PAGE_BUILD);
+export const currentSiteBuild = () => siteBuild;
+// Set while auto mode waits to reload this page onto a newer release: the queue starts nothing new meanwhile, so
+// the runs in hand can finish and the page can go between them.
+let moving = false;
+export function setAutoMoving(value: boolean) {
+  if (moving === value) return;
+  moving = value;
+  for (const listener of [...stageListeners]) listener();
+}
+export function useAutoMoving() {
+  return useSyncExternalStore(subscribeStage, () => moving, () => false);
+}
+
 /** What the review being driven for an observation last reported, for its row's progress line. */
 export function useAutoReviewMessage(id: string | undefined) {
   return useSyncExternalStore(subscribeStage, () => id ? reviewMessages.get(id) ?? null : null, () => null);

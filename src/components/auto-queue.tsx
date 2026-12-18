@@ -15,7 +15,7 @@ import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoCandidate, autoImportOutcome, autoQueueCounts, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
   settleAutoImport, updateAutoItem, type AutoFacts, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
-import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
+import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
 import { setConcurrentObservations } from "@/lib/local-compute-budget";
 import { ProgressWindowButton, useKeepRunningTasks } from "./keep-running";
 import { NavigationProgress } from "@/components/navigation-progress";
@@ -147,11 +147,12 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
 
   // Each observation in hand has its own lane below. As many are taken as this computer's cores and memory
   // allow. While a deployment waits for running work to finish, those in hand carry on and no other is begun.
-  const updating = useSiteUpdating();
+  // The same holds while this page waits to reload onto a newer release.
+  const updating = useSiteUpdating(), moving = useAutoMoving();
   const capacity = useAutoCapacity();
   const weight = (item: AutoQueueItem) => autoWeight(jobs.find(job => job.id === item.id) ?? browserJobs.find(job => job.id === item.id));
   const chosen = owner ? currentAutoItems(items, item => autoReady(item, facts(item.id), device, now), capacity, weight) : [];
-  const lanes = updating ? chosen.filter(item => item.state === "working") : chosen;
+  const lanes = updating || moving ? chosen.filter(item => item.state === "working") : chosen;
   // The extra interpreters one observation may start are judged against the cores left for each.
   const local = lanes.filter(item => item.execution === "browser").length;
   useEffect(() => { setConcurrentObservations(local); return () => setConcurrentObservations(1); }, [local]);

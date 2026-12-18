@@ -337,7 +337,7 @@ def native_build_archive(sha, source_archive):
             bundle.extractall(source, filter='data')
         env = {key:value for key,value in os.environ.items() if key in {'PATH','HOME','LANG','LC_ALL','TMPDIR','TZ'}}
         env.update(NEXT_TELEMETRY_DISABLED='1', NPM_CONFIG_USERCONFIG='/dev/null',
-                   NPM_CONFIG_CACHE=str(cache/'npm'))
+                   NPM_CONFIG_CACHE=str(cache/'npm'), EXOPLANET_WORLD_BUILD=sha[:12])
         run([sys.executable, 'scripts/audit-lco-instruments.py', '--offline'], cwd=source, env=env, stdout=sys.stderr)
         dependency_key = hashlib.sha256(f'node{node["major"]}-linux-arm64\0'.encode()+(source/'package.json').read_bytes()
                                          +(source/'package-lock.json').read_bytes()).hexdigest()

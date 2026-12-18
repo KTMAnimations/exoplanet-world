@@ -32,6 +32,8 @@ export async function GET() {
     {
       service: "exoplanet-world-web",
       status: healthy ? "ok" : "degraded",
+      // The release serving this request. An open page compares it with its own to tell that it is older.
+      build: process.env.EXOPLANET_WORLD_BUILD ?? null,
       checks,
       time: new Date().toISOString(),
     },

@@ -7,6 +7,8 @@ const opened = Date.now();
 
 async function environment(): Promise<Record<string, string | number | boolean | null>> {
   const facts: Record<string, string | number | boolean | null> = {
+    // The release this page's code came from.
+    release: process.env.EXOPLANET_WORLD_BUILD ?? null,
     tabMinutes: Math.round((Date.now() - opened) / 60_000), visible: typeof document !== "undefined" ? document.visibilityState === "visible" : null,
     online: typeof navigator !== "undefined" ? navigator.onLine : null,
     cores: typeof navigator !== "undefined" ? navigator.hardwareConcurrency ?? null : null,

@@ -1065,6 +1065,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       return none?.noTransit ? unusable("No transit in these frames", none.reason.split(" falls in these frames. ")[1] ?? "") : stop("Planet not identified. Enter the full planet designation.");
     }
     if (isCandidate(planetName) && !settings.planetary_parameters) return stop(candidateParametersRequired);
+    // The transit's length comes with the transit-window lookup, and until it has answered a sequence far too short
+    // for a transit looks like any other. Nothing past here waits on it otherwise: a review resumed from a saved
+    // draft, with its plate solve already done, would reach EXOTIC first.
+    const siblingKey = `${review.revision}\n${planetName}`;
+    if (!isCandidate(planetName) && planetTimingTimes.length && siblingsChecked !== siblingKey) {
+      return wait("Checking for other planets’ transits", 3 * 60_000, "Could not check for other planets’ transits in these frames.");
+    }
     // A sequence far shorter than the transit has nothing to fit whatever the plate solve finds. It is closed here,
     // before frame checks and plate solving: a solve that fails on it would otherwise leave it for a person.
     if (tooShort && transitUnusable) return unusable(transitUnusable.bad, transitUnusable.note);
@@ -1074,9 +1081,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         if (preparationError) return wait(preparationError, 2 * 60_000, preparationError);
         return wait(framePreparation?.total ? `Checking frames ${framePreparation.completed} of ${framePreparation.total}` : "Checking frames", 20 * 60_000, "Frame checks stopped making progress.");
       }
-      const siblingKey = `${review.revision}\n${planetName}`;
       if (!isCandidate(planetName) && planetTimingTimes.length) {
-        if (siblingsChecked !== siblingKey) return wait("Checking for other planets’ transits", 3 * 60_000, "Could not check for other planets’ transits in these frames.");
         const timing = siblingTiming;
         if (timing && timing.revision === review.revision && timing.planet === planetName && autoSiblings !== siblingKey) {
           return { kind: "act", step: "siblings", key: `siblings:${siblingKey}`, message: "Checking for other planets’ transits" };

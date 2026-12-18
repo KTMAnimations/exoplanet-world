@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 import { realpathSync } from "node:fs";
 
 const projectRoot = realpathSync(__dirname);
+// Names this build. An open page compares its own with the server's to tell that a newer release is live. A
+// release build is named by its commit; any other build by the time it began, kept for every pass of the build.
+process.env.EXOPLANET_WORLD_BUILD ||= Date.now().toString(36);
 
 const nextConfig: NextConfig = {
   distDir: process.env.EXOPLANET_WORLD_NEXT_DIST_DIR ?? ".next",
@@ -9,6 +12,7 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: projectRoot,
   turbopack: { root: projectRoot },
   poweredByHeader: false,
+  env: { EXOPLANET_WORLD_BUILD: process.env.EXOPLANET_WORLD_BUILD },
   outputFileTracingExcludes: {
     "/*": ["./runtime/**/*", "./output/**/*", "./.local-build/**/*", "./.browser-build/**/*",
       "./.playwright-cli/**/*", "./.playwright-mcp/**/*", "./docs/reports/**/*", "./services/*/tests/**/*"],
