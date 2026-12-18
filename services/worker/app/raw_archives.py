@@ -33,7 +33,9 @@ def listing(provider: str, fields: dict, selected: str = "") -> dict:
     search = query(provider, fields)
     if selected:
         return {"runs": [archive.select(selected, search)], "truncated": False}
-    return archive.listing(**search)
+    result = archive.listing(target=search["target"], night=search["night"])
+    same = lambda run: all(run["query"].get(key) == search[key] for key in ("instrument", "telescope") if key in search)
+    return {**result, "runs": [run for run in result["runs"] if same(run)]}
 
 
 def select(provider: str, run_id: str, fields: dict) -> dict:

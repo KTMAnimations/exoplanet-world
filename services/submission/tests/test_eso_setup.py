@@ -26,15 +26,15 @@ class SpeculoosSubmissionTests(unittest.TestCase):
         stored = {**header, "NAXIS2": 2048, "RAWSEC": _profiles.RAW_SECTION}
         self.metadata = {**_profiles.metadata(stored), **SITE}
 
-    def test_equipment_comes_from_the_original_telescope_filter_and_programme(self):
+    def test_equipment_comes_from_the_original_telescope_and_filter(self):
         setup = setup_from_metadata(self.metadata)
-        self.assertEqual(setup["equipment_name"], "SPECULOOS-South Ganymede SR 0107.A-9009(C)")
+        self.assertEqual(setup["equipment_name"], "SPECULOOS-South Ganymede SR")
         self.assertEqual((setup["site_name"], setup["telescope"], setup["camera"]),
                          ("SPECULOOS-South Observatory (Paranal)", "SPECULOOS-South Ganymede", "Andor iKon-L 936"))
         description = equipment_description(setup)
         self.assertLessEqual(len(description), COMMENTS_LIMIT)
-        self.assertTrue(description.startswith("Public ESO archive data, programme 0107.A-9009(C); "))
-        self.assertTrue(description.endswith("under ESO programme 0107.A-9009(C)."))
+        self.assertTrue(description.startswith("Public ESO archive data; calibrated with the archive's bias, dark and flat frames; "))
+        self.assertNotIn("0107", description)
         for change in ({"FILTER": "I+z"}, {"TELESCOP": "SPECULOOS-IO"}, {"XBINNING": 2}):
             with self.subTest(change=change), self.assertRaises(SubmissionError):
                 setup_from_metadata({**self.metadata, "eso": {**self.metadata["eso"], **change}})

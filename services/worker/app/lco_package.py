@@ -7,8 +7,22 @@ from .observing_setup import LCO_KEYS
 
 VERSION = 1
 MAX_METADATA = 16 * 1024**2
-FRAME_KEYS = ("id", "filename", "target", "observed_at", "night", "site", "telescope_id", "camera",
-              "filter", "exposure", "request", "proposal", "path", "bytes", "sha256")
+FRAME_KEYS = ("id", "role", "filename", "target", "observed_at", "night", "site", "telescope_id", "camera",
+              "filter", "exposure", "request", "proposal", "path", "bytes", "sha256", "source_sha256", "transform")
+# Archives whose packages carry setup, equipment and provenance, with each archive's public source.
+SOURCES = {"lco": "https://archive.lco.global/", "liverpool": "https://telescope.livjm.ac.uk/DataProd/",
+           "eso": "https://archive.eso.org/", "noirlab": "https://astroarchive.noirlab.edu/"}
+RAW_README = (
+    "{label} / EXOTIC observation package\n\n"
+    "AAVSO_*.txt and the light-curve/field plots are the submission products. "
+    "equipment.json records the original detector and observing site. "
+    "{provider}-provenance.json lists the public archive frame IDs with the checksums of the downloaded files "
+    "and of the stored copies, including the bias, dark and flat frames used. "
+    "Retrieve originals at {source}.\n\n"
+    "The archive serves raw frames. Overscan was removed without changing pixel values, and the frames were "
+    "calibrated with CCDProc using the archive's own bias, dark and flat frames before EXOTIC. "
+    "Exposure timestamps use the original DATE-OBS and EXPTIME; selection.json records each midpoint offset.\n\n"
+    "{acknowledgement}\n")
 SETUP_KEYS = ("instrument", "telescope", "observatory", "latitude", "longitude", "elevation", "filter", "width", "height")
 SELECTION_KEYS = ("planet_name", "pixel_binning", "filter_name", "filter_min_nm", "filter_max_nm",
                   "latitude", "longitude", "elevation", "reference_frame", "target", "comparisons", "excluded_frames")
@@ -24,7 +38,7 @@ def read_metadata(path):
 
 def portable_provenance(root):
     setup = read_metadata(root / "observing-setup.json")
-    if not setup or setup.get("instrument") not in {"lco", "liverpool"}:
+    if not setup or setup.get("instrument") not in SOURCES:
         return None
     provider = setup["instrument"]
     value = read_metadata(root / f"dataset/{provider}-provenance.json")
@@ -32,23 +46,25 @@ def portable_provenance(root):
         value = read_metadata(root / f"{provider}-provenance.json")
     if value is None:
         return None
-    return {"provider": provider, "source_url": "https://archive.lco.global/" if provider == "lco" else "https://telescope.livjm.ac.uk/DataProd/", "id": value.get("id"),
+    return {"provider": provider, "source_url": SOURCES[provider], "id": value.get("id"),
             "imported_at": value.get("imported_at"),
+            **({"acknowledgement": value["acknowledgement"]} if value.get("acknowledgement") else {}),
             "files": [{key: frame[key] for key in FRAME_KEYS if key in frame} for frame in value.get("files", [])]}
 
 
 def supplemental_files(root):
     metadata = read_metadata(root / "observing-setup.json")
-    if not metadata or metadata.get("instrument") not in {"lco", "liverpool"}:
+    if not metadata or metadata.get("instrument") not in SOURCES:
         return {}
     setup = {key: metadata[key] for key in SETUP_KEYS if key in metadata}
     provider = metadata["instrument"]
-    from .liverpool_metadata import KEYS as LIVERPOOL_KEYS, equipment_from_metadata
-    keys = LCO_KEYS if provider == "lco" else LIVERPOOL_KEYS
+    from importlib import import_module
+    profiles = None if provider == "lco" else import_module(f".{provider}_metadata", __package__)
+    keys = LCO_KEYS if provider == "lco" else profiles.KEYS
     setup[provider] = {key: metadata.get(provider, {})[key] for key in keys if key in metadata.get(provider, {})}
     files = {"observing-setup.json": setup}
     try:
-        files["equipment.json"] = {"status": "automatic", **(setup_from_metadata(setup) if provider == "lco" else equipment_from_metadata(setup))}
+        files["equipment.json"] = {"status": "automatic", **(setup_from_metadata(setup) if provider == "lco" else profiles.equipment_from_metadata(setup))}
     except ValueError as error:
         files["equipment.json"] = {"status": "manual", "reason": str(error), "original_setup": setup}
     provenance = portable_provenance(root)
@@ -74,6 +90,11 @@ def supplemental_files(root):
             "EXPTIME and DATE-OBS; selection.json records each midpoint offset. "
             "No additional shutter correction or time resampling is applied.\n"
         ).encode()
+        return encoded
+    if provider in ("eso", "noirlab"):
+        encoded["README.txt"] = RAW_README.format(
+            label="ESO SPECULOOS-South" if provider == "eso" else "NOIRLab", provider=provider, source=SOURCES[provider],
+            acknowledgement=(provenance or {}).get("acknowledgement", "")).encode()
         return encoded
     encoded["README.txt"] = (
         f"{provider.upper()} / EXOTIC observation package\n\n"

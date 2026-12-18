@@ -181,19 +181,16 @@ def equipment_from_metadata(setup):
     name = TELESCOPES[instrument][1]
     band = _text(header, "FILTER")
     profile = filter_profile(header)
-    prog_id = programme(header.get("ESO OBS PROG ID"))
-    # The description names the programme, so one equipment record per programme
-    # keeps AAVSO from matching a record whose comments differ.
-    equipment = f"SPECULOOS-South {name} {profile['code']} {prog_id}"
-    if len(equipment) > 45:
-        raise ValueError("The ESO programme identifier needs verification.")
+    # One AAVSO equipment record per telescope and filter. The ESO programme is
+    # credited in each observation's notes, not in the shared equipment record.
+    equipment = f"SPECULOOS-South {name} {profile['code']}"
     return {"instrument": "eso", "site_name": SITE["name"], "equipment_name": equipment,
             "latitude": str(setup["latitude"]), "longitude": str(setup["longitude"]), "altitude": str(setup["elevation"]),
             "telescope": f"SPECULOOS-South {name}", "aperture": "1000", "focal_length": "8000",
             "camera": "Andor iKon-L 936", "gain": "1.04", "readout_noise": "6.2",
             "dark_current": "", "linearity": "", "width": str(TRIMMED_SHAPE[0]), "height": str(TRIMMED_SHAPE[1]),
             "pixel_width": "13.5", "pixel_height": "13.5", "filters": f"Sloan {band}", "source": MURRAY_2020,
-            "program": f"Public ESO archive data, programme {prog_id}",
+            "program": "Public ESO archive data; calibrated with the archive's bias, dark and flat frames",
             "extra_comments": (f"{instrument}; deep-depletion e2v CCD; gain 1.04 e-/ADU and read noise 6.2 e- are the "
                                f"published 1 MHz values (Delrez et al. 2018; Murray et al. 2020), not FITS values; "
-                               f"overscan rows removed, pixels unchanged. {acknowledgement(prog_id)}")}
+                               f"overscan rows removed, pixels unchanged.")}

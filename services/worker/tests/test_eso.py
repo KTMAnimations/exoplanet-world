@@ -601,3 +601,46 @@ class ImportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class StoredDatasetTests(unittest.TestCase):
+    """An import with the real role-folder store, read back as the browser and the inspector read it."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.manifest = selected()
+        (self.root / eso.MANIFEST).write_text(json.dumps(self.manifest))
+        Session.plan, Session.calls = {}, []
+        for target in (patch.object(eso.requests, "Session", Session),
+                       patch.object(eso, "transcode", side_effect=fake_transcode),
+                       patch.object(eso, "stored_header", side_effect=fake_stored_header),
+                       patch("app.lco_resources.check_import_space", return_value={}),
+                       patch("app.archive_downloads.download_workers", return_value=1)):
+            target.start()
+        self.addCleanup(patch.stopall)
+
+    def test_published_dataset_is_a_verified_raw_archive_directory(self):
+        from app.archive_inputs import directory_members
+        from app.archive_providers import archive_dataset, calibrated_dataset, calibration_files
+        from app.browser_lco_inputs import directory_source, input_file
+        eso.import_archive(self.root, lambda *_: None, Event())
+        dataset = self.root / "dataset"
+        self.assertEqual((archive_dataset(dataset), calibrated_dataset(dataset)), ("eso", False))
+        self.assertEqual(sorted(path.name for path in dataset.iterdir() if path.is_dir()), ["bias", "darks", "flats", "science"])
+        self.assertEqual(len(calibration_files(dataset)), sum(f["role"] != "science" for f in self.manifest["files"]))
+        source = directory_source(self.root, provider="eso")
+        self.assertEqual(source["kind"], "eso-directory")
+        folders = {"science": "science", "bias": "bias", "dark": "darks", "flat": "flats"}
+        self.assertEqual([record["path"].split("/")[0] for record in source["files"]],
+                         [folders[f["role"]] for f in self.manifest["files"]])
+        flat = next(record for record in source["files"] if record["path"].startswith("flats/"))
+        path, _ = input_file(self.root, flat["index"], source["source_sha256"], provider="eso")
+        self.assertTrue(path.read_bytes().startswith(b"stored:"))
+        self.assertTrue(directory_members(dataset / eso.PROVENANCE, dataset))
+        dark = next(f for f in self.manifest["files"] if f["role"] == "dark")
+        (dataset / "darks" / dark["filename"]).write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            directory_members(dataset / eso.PROVENANCE, dataset)

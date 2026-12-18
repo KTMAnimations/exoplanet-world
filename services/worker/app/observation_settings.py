@@ -116,6 +116,27 @@ def settings_from_header(header):
         else:
             assign("filter_name", str(header.get("FILTER1", "")), "missing", "This Liverpool filter configuration is not verified yet")
         return settings, sources, "liverpool"
+    from . import eso_metadata
+    if eso_metadata.is_speculoos(header):
+        site = eso_metadata.observing_site()
+        for name in ("latitude", "longitude", "elevation"):
+            assign(name, site[name], "assumed", "SPECULOOS-South site; confirm for this dataset", eso_metadata.DELREZ_2018)
+        profile = eso_metadata.filter_profile(header)
+        if profile:
+            assign("filter_name", profile["name"], "header", f"FITS FILTER: {profile['archive_filter']}", profile["source"])
+            sources["filter_name"]["aliases"] = profile["aliases"]
+            for name, bound in zip(("filter_min_nm", "filter_max_nm"), profile["bounds_nm"]):
+                assign(name, bound, "assumed", profile["basis"] + "; confirm for this dataset", profile["source"])
+        else:
+            assign("filter_name", str(header.get("FILTER", "")), "missing", eso_metadata.FILTER_ERROR)
+        if sources["planet_name"]["kind"] == "missing" and header.get("OBJECT"):
+            from .eso import label_host
+            identity = label_host(str(header["OBJECT"]))
+            if identity and planet_host(identity["target"]):
+                assign("planet_name", identity["target"], "header", f"FITS OBJECT: {header['OBJECT']}")
+            elif identity:
+                assign("planet_name", identity["target"], "missing", f"FITS OBJECT: {header['OBJECT']}; select the planet of {identity['host']}")
+        return settings, sources, "eso"
     return settings, sources, "micro" if micro else "table" if luke else None
 
 

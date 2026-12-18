@@ -93,15 +93,16 @@ class MetadataTests(unittest.TestCase):
         equipment = equipment_from_metadata(setup)
         self.assertEqual(equipment["site_name"], "SPECULOOS-South Observatory (Paranal)")
         self.assertEqual(equipment["telescope"], "SPECULOOS-South Ganymede")
-        self.assertEqual(equipment["equipment_name"], "SPECULOOS-South Ganymede SR 0107.A-9009(C)")
+        self.assertEqual(equipment["equipment_name"], "SPECULOOS-South Ganymede SR")
         self.assertLessEqual(len(equipment["equipment_name"]), 45)
         self.assertEqual((equipment["aperture"], equipment["focal_length"], equipment["camera"]), ("1000", "8000", "Andor iKon-L 936"))
         self.assertEqual((equipment["gain"], equipment["readout_noise"]), ("1.04", "6.2"))
         self.assertEqual((equipment["width"], equipment["height"], equipment["pixel_width"]), ("2048", "2048", "13.5"))
         self.assertEqual((equipment["latitude"], equipment["longitude"], equipment["altitude"]),
                          ("-24.6161111111", "-70.3905555556", "2482"))
-        self.assertEqual(equipment["program"], "Public ESO archive data, programme 0107.A-9009(C)")
-        self.assertIn(acknowledgement("0107.A-9009(C)"), equipment["extra_comments"])
+        # One equipment record per telescope and filter: the programme is credited in each observation's notes.
+        self.assertEqual(equipment["program"], "Public ESO archive data; calibrated with the archive's bias, dark and flat frames")
+        self.assertNotIn("0107", equipment["extra_comments"])
         self.assertEqual(acknowledgement("113.26XW.001"), "Based on observations collected at the European Southern "
                                                           "Observatory under ESO programme 113.26XW.001.")
         for bad in ("", "0107.A-9009(C); DROP", None):
@@ -115,7 +116,7 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(observing_site(), {"name": "SPECULOOS-South Observatory (Paranal)", **SITE})
         callisto = {**setup, "eso": {**setup["eso"], "INSTRUME": "SPECULOOS4", "TELESCOP": "SPECULOOS-CALLISTO",
                                      "ESO OBS PROG ID": "116.29GM.001", "FILTER": "z'"}}
-        self.assertEqual(equipment_from_metadata(callisto)["equipment_name"], "SPECULOOS-South Callisto SZ 116.29GM.001")
+        self.assertEqual(equipment_from_metadata(callisto)["equipment_name"], "SPECULOOS-South Callisto SZ")
 
     def test_selection_must_use_the_verified_band_site_and_binning(self):
         header = trimmed(HEADERS["science"])

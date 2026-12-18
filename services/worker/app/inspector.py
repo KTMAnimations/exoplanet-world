@@ -347,6 +347,10 @@ def prepare_observation(
     telescope = str(_header_value(header, ("TELESCOP", "OBSERVAT", "INSTRUME"), "Unknown telescope"))
     if str(header.get("ORIGIN", "")).upper() == "LCOGT" and header.get("SITEID") and header.get("TELID"):
         telescope = f"LCO {str(header['SITEID']).upper()} {header['TELID']}"
+    from . import eso_metadata
+    if eso_metadata.is_speculoos(header):
+        # The archive list names the telescope the same way.
+        telescope = f"SPECULOOS-South {eso_metadata.TELESCOPES[str(header['INSTRUME']).strip().upper()][1]}"
     observatory = str(_header_value(header, ("OBSERVAT",), ""))
     latitude, longitude, elevation = (settings[name] for name in ("latitude", "longitude", "elevation"))
     filter_name = settings["filter_name"]
@@ -358,10 +362,12 @@ def prepare_observation(
     setup.update(lco_metadata(header))
     from .liverpool_metadata import metadata as liverpool_metadata
     setup.update(liverpool_metadata(header))
+    setup.update(eso_metadata.metadata(header))
     from .lco_equipment import equipment_readiness
     submission_setup = equipment_readiness(setup)
-    if setup.get("instrument") == "liverpool":
-        from .liverpool_metadata import equipment_from_metadata
+    if setup.get("instrument") in {"liverpool", "eso"}:
+        from importlib import import_module
+        equipment_from_metadata = import_module(f".{setup['instrument']}_metadata", __package__).equipment_from_metadata
         try:
             submission_setup = {"status": "automatic", "camera": equipment_from_metadata(setup)["camera"]}
         except ValueError as error:
@@ -388,9 +394,12 @@ def prepare_observation(
         calibration_report = {"counts": {kind: len(files) for kind, files in calibration_files.items()}, "skipped": skipped_calibrations}
         reference = headers[selection.reference_frame]
         from .liverpool_metadata import is_liverpool, is_rise, validate_selection as validate_liverpool
+        from .eso_metadata import is_speculoos, validate_selection as validate_eso
         for frame in included:
             if is_liverpool(headers[frame["path"]]):
                 validate_liverpool(headers[frame["path"]], selection)
+            if is_speculoos(headers[frame["path"]]):
+                validate_eso(headers[frame["path"]], selection)
         from .color_camera import bayer_pattern
         patterns = {bayer_pattern(headers[frame["path"]]) for frame in included}
         if len(patterns) != 1:
@@ -532,6 +541,13 @@ def prepare_observation(
                     " Original FITS UTC timestamps and nominal EXPTIME retained; published RISE integration excess is 18 ms"
                     " and individual timestamps have approximately 90 ms accuracy. No time interpolation applied."
                 )
+        if is_speculoos(reference):
+            from .eso_metadata import acknowledgement
+            initialization["user_info"]["Observing Notes"] += (
+                f" Public ESO archive data from {reference.get('INSTRUME')}; raw frames calibrated here with the archive's"
+                f" bias, dark and flat frames; overscan rows removed. {acknowledgement(reference.get('ESO OBS PROG ID'))}"
+                " Source: https://archive.eso.org/."
+            )
         if str(reference.get("ORIGIN", "")).upper() == "LCOGT":
             initialization["user_info"]["Observing Notes"] += (
                 f" Public LCO archival data; BANZAI calibration preserved. Proposal {reference.get('PROPID', 'not recorded')};"
