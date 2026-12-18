@@ -576,7 +576,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/observation-inputs': { inputExpiryLabel },
     '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },
     '@/components/submit-all': { SubmitAll: 'SubmitAll' },
-    '@/components/auto-queue': { AutoPickRows: 'AutoPickRows', useAutoPickCount: () => windowMocks.autoPickCount ?? 0, useAutoRetrying: () => windowMocks.autoRetrying ?? new Set(), useAutoBad: () => windowMocks.autoBad ?? new Map(), AutoHost: 'AutoHost', AutoModeSettings: 'AutoModeSettings', AutoQueueRow: 'AutoQueueRow', AutoQueueRunner: 'AutoQueueRunner', AutoQueueStatus: 'AutoQueueStatus',
+    '@/components/auto-queue': { AutoPickRows: 'AutoPickRows', useAutoPickCount: () => windowMocks.autoPickCount ?? 0, useAutoRetrying: () => windowMocks.autoRetrying ?? new Set(), useAutoOpening: () => windowMocks.autoOpening ?? new Set(), useAutoBad: () => windowMocks.autoBad ?? new Map(), AutoHost: 'AutoHost', AutoModeSettings: 'AutoModeSettings', AutoQueueRow: 'AutoQueueRow', AutoQueueRunner: 'AutoQueueRunner', AutoQueueStatus: 'AutoQueueStatus',
       useAutoDriving: id => windowMocks.autoDriving === id ? 'user' : null },
     '@/lib/auto-queue': compile('../src/lib/auto-queue.ts', { './api-response.ts': compile('../src/lib/api-response.ts', {}) }, { Date }),
     '@/lib/auto-mode': { useAutoMode: () => ({ unlocked: Boolean(windowMocks.autoMode), enabled: Boolean(windowMocks.autoMode), setEnabled() {}, setUnlocked() {} }),
@@ -2075,6 +2075,11 @@ test('a run that failed because of its data is labelled bad data with the reason
   // Back in the auto queue to be run again: the row stops saying failed, whatever its last error was.
   queue.autoRetrying = new Set(['night']);
   assert.deepEqual(row(failed('This complete sequence needs about 1.5 GB free for import, review and reduction; 1.4 GB is available.')), ['ready', undefined, null]);
+  assert.deepEqual(row({ ...failed(null), state: 'succeeded' }), ['succeeded', undefined, null]);
+  // Auto mode is opening it in this tab: the pill shows it running, not ready or failed.
+  queue.autoOpening = new Set(['night']);
+  assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['running', undefined, null]);
+  assert.deepEqual(row(failed('The browser science worker stopped. Retry to restore the observation.')), ['running', undefined, null]);
   assert.deepEqual(row({ ...failed(null), state: 'succeeded' }), ['succeeded', undefined, null]);
 });
 

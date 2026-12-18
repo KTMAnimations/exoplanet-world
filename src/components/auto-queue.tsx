@@ -385,6 +385,12 @@ export function useAutoRetrying(userId: string | undefined): ReadonlySet<string>
   return useMemo(() => enabled ? new Set(items.filter(item => item.state === "waiting" || item.state === "working").map(item => item.id)) : NONE, [enabled, items]);
 }
 
+/** Observations this tab's queue is working on right now: opening, checking or running them. */
+export function useAutoOpening(): ReadonlySet<string> {
+  const stage = useAutoStage();
+  return useMemo(() => stage?.lanes.length ? new Set(stage.lanes.map(lane => lane.id)) : NONE, [stage]);
+}
+
 /** Observations the queue closed because their data cannot give a light curve, with the short reason. */
 export function useAutoBad(userId: string | undefined): ReadonlyMap<string, string> {
   const { items } = useAutoQueue(userId);

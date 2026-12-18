@@ -77,7 +77,7 @@ import { GalleryPlots } from "@/components/gallery-plots";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import { ResultCaution } from "@/components/result-caution";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
-import { AutoHost, AutoModeSettings, AutoPickRows, AutoQueueRow, AutoQueueRunner, AutoQueueStatus, useAutoBad, useAutoDriving, useAutoPickCount, useAutoRetrying } from "@/components/auto-queue";
+import { AutoHost, AutoModeSettings, AutoPickRows, AutoQueueRow, AutoQueueRunner, AutoQueueStatus, useAutoBad, useAutoDriving, useAutoOpening, useAutoPickCount, useAutoRetrying } from "@/components/auto-queue";
 import { AutoWatchdog } from "@/components/auto-watchdog";
 import { badDataReason, enqueueAuto } from "@/lib/auto-queue";
 import { releaseAutoItem, reportAutoReview, setSiteUpdating, useAutoLane, useAutoMode, useAutoPicks, useAutoQueue } from "@/lib/auto-mode";
@@ -1419,6 +1419,8 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
   const picked = useAutoPickCount(user?.id);
   // A failed observation the queue is about to run again is no longer shown as failed.
   const retrying = useAutoRetrying(user?.id);
+  // The account still says ready while auto mode opens and checks an observation in this tab. Its pill shows it running.
+  const opening = useAutoOpening();
   // Data the queue found unusable is labelled as such and can be deleted from its row.
   const queueBad = useAutoBad(user?.id);
   useEffect(() => {
@@ -1442,7 +1444,8 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
         const expiry = inputExpiryLabel(job, expiryNow, browserJobIds.includes(job.id));
         const warmReview = () => { if (job.state === "ready" && allowListingPreload()) void import("./observation-selection").catch(() => {}); };
         const bad = badData(job);
-        return <Link key={job.id} onFocus={warmReview} onPointerEnter={warmReview} className="observation-row" href={observationPath(job.id)}>{job.state === "failed" && retrying.has(job.id) ? <span className="job-state job-state--ready">ready</span>
+        return <Link key={job.id} onFocus={warmReview} onPointerEnter={warmReview} className="observation-row" href={observationPath(job.id)}>{opening.has(job.id) && ["ready", "failed", "cancelled"].includes(job.state) ? <span className="job-state job-state--running">running</span>
+          : job.state === "failed" && retrying.has(job.id) ? <span className="job-state job-state--ready">ready</span>
           : <span className={`job-state job-state--${bad ? "failed" : job.state}`} title={bad ?? undefined}>{bad ? "bad data" : jobStatusLabel(job)}</span>}<div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (job.state === "failed" && retrying.has(job.id) ? "Waiting to run again" : ["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{user && <AutoQueueRow userId={user.id} id={job.id} bad={badDataReason(job)} />}{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : ""}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time>{bad && onDelete
           ? <button type="button" className="observation-row__remove observation-row__remove--delete" aria-label={`Delete ${job.target ?? job.sourceName}`} title="Delete"
               onClick={event => { event.preventDefault(); event.stopPropagation(); onDelete(job); }}><Trash2 aria-hidden="true" /></button>
