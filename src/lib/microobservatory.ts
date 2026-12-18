@@ -75,6 +75,14 @@ export function archivePriority(run: Pick<ArchiveRun, "badData" | "import_error"
   return run.timing?.rank ?? 3;
 }
 
+/** The list itself finds no transit to measure in this night: none predicted, a sequence far shorter than the
+ *  transit, or only the host stars' own eclipse (ranks 4 to 6). Auto mode closes these as bad data, so a list
+ *  of suggestions leaves them out until asked. Nights already submitted or flagged are not counted: they stay listed. */
+export function archiveNoTransit(run: Parameters<typeof archivePriority>[0]) {
+  const priority = archivePriority(run);
+  return priority >= 4 && priority < 7;
+}
+
 type RankedObservation = Parameters<typeof archivePriority>[0] & Pick<ArchiveRun, "host" | "target" | "start">;
 
 export function compareArchiveObservations(a: RankedObservation, b: RankedObservation, sort = "coverage",

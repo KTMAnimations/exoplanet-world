@@ -234,6 +234,25 @@ test("LT observing-field aliases use the right planet before sorting, without re
   assert.equal(liverpoolTiming({...wasp, target:"TIC 123.02", host:"WASP-3"}).rank, 3);
 });
 
+test("the cached list leaves out nights with no transit to measure, and keeps submitted and flagged ones", async () => {
+  const { archiveNoTransit } = await import("../src/lib/microobservatory.ts");
+  const { liverpoolTiming } = await import("../src/lib/archive-candidates.ts");
+  // One of the two-minute sequences Liverpool took on HAT-P-1 every night in spring 2012.
+  const brief = { ...run, id: "brief", target: "HAT-P-1", host: "HAT-P-1", start: "2012-05-30T05:08:45Z", end: "2012-05-30T05:10:43Z", frames: 40 };
+  const timing = liverpoolTiming(brief);
+  assert.equal(timing.rank, 5);
+  assert.match(timing.label, /^HAT-P-1 b · only 2 min of data; the transit lasts \d\.\d h$/);
+  assert.equal(archiveNoTransit({ ...brief, timing }), true);
+  for (const rank of [0, 0.5, 1, 2.5, 3, 3.5]) assert.equal(archiveNoTransit({ ...brief, timing: { rank, label: "" } }), false, String(rank));
+  for (const rank of [4, 5, 6]) assert.equal(archiveNoTransit({ ...brief, timing: { rank, label: "" } }), true, String(rank));
+  // Unknown timing is not a verdict.
+  assert.equal(archiveNoTransit({ ...brief, timing: undefined }), false);
+  // A night the person flagged or already submitted stays listed, at the bottom, with its mark.
+  assert.equal(archiveNoTransit({ ...brief, timing, badData: true }), false);
+  assert.equal(archiveNoTransit({ ...brief, timing, submissions: [{ id: "1" }] }), false);
+  assert.equal(archiveNoTransit({ ...brief, timing, import_error: "Unknown filter" }), false);
+});
+
 test("LT uses the LCO session sort order for coverage, date, and host name", () => {
   const base = {...run, start:"2019-01-25T23:30:00Z", end:"2019-01-26T03:30:00Z", timing:{rank:1}};
   const short = {...base,id:"short",start:"2025-01-01T00:00:00Z",end:"2025-01-01T00:04:00Z", frames:800};
