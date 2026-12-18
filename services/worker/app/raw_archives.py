@@ -8,19 +8,19 @@ keeps the background index the archive tab lists.
 from importlib import import_module
 from pathlib import Path
 
-PROVIDERS = ("eso", "noirlab")
+PROVIDERS = ("eso",)
 MANIFESTS = {provider: f"{provider}-source.json" for provider in PROVIDERS}
 
 
 def module(provider: str):
     if provider not in PROVIDERS:
-        raise ValueError("Choose ESO or NOIRLab.")
+        raise ValueError("This archive is not available.")
     return import_module(f".{provider}", __package__)
 
 
 def recent(provider: str):
     if provider not in PROVIDERS:
-        raise ValueError("Choose ESO or NOIRLab.")
+        raise ValueError("This archive is not available.")
     return import_module(f".{provider}_recent", __package__)
 
 

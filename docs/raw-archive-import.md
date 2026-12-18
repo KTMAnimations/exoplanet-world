@@ -1,18 +1,23 @@
-# ESO and NOIRLab public imports
+# Raw-frame archive imports (ESO)
 
-Open **New reduction → Access public archive directly → ESO SPECULOOS** or
-**NOIRLab**. Both tabs list a saved index of public sequences of known
+Open **New reduction → Access public archive directly → ESO SPECULOOS**. The tab
+lists a saved index of public sequences of known
 transiting-planet hosts and TESS candidates (the shared NASA host catalogue in
 `lco_host_catalog.py`), with the same filters, ranking, bad-data flags,
 duplicate checks and auto mode as the Liverpool Telescope tab.
 
-Unlike LCO and Liverpool, both archives serve raw frames. An import therefore
+Unlike LCO and Liverpool, ESO serves raw frames. An import therefore
 stores the science frames together with bias, dark and flat frames from the same
 telescope and night, in `dataset/science`, `dataset/bias`, `dataset/darks` and
 `dataset/flats`. The shared CCDProc calibration applies them before EXOTIC, in the
 worker and in the browser alike. `archive_providers.py` and
 `src/lib/archive-providers.ts` describe each archive's directory layout,
 filenames and whether its frames are already calibrated.
+
+A calibration session builds the night's bias, dark-rate and flat masters once
+and reuses them for every frame (`CalibrationSession.masters`); a frame then costs
+about 0.3 s instead of rebuilding seven-frame stacks each time. Results are
+byte-identical to rebuilding them.
 
 ## Selection and early rejection
 
@@ -25,7 +30,7 @@ allows, so unusable data is refused before any download:
 |---|---|---|
 | Fewer than 10 frames | index | not importable |
 | Filter without a verified passband (ESO `I+z`) | index | not importable, reason shown |
-| Missing bias, dark (ESO) or bias/flat (NOIRLab) for the night | background screening, then again at import | not importable, reason shown |
+| Missing bias, dark or flat frames for the night | background screening, then again at import | not importable, reason shown |
 | Frame list changed since listing | import | refused; search again |
 | Header disagrees with the listing (instrument, time, exposure, filter, target) | each downloaded frame | import fails, nothing published |
 | Mixed detector geometry | import | import fails, nothing published |

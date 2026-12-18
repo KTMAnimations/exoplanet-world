@@ -353,9 +353,9 @@ export const researchGuides: ResearchGuide[] = [
   {
     slug: "exoplanet-transit-data-sources",
     title: "Exoplanet Watch data checkout and other public transit data",
-    description: "Where to get telescope images of exoplanet transits: NASA Exoplanet Watch data checkout, MicroObservatory, the Liverpool Telescope and Las Cumbres Observatory.",
+    description: "Where to get telescope images of exoplanet transits: NASA Exoplanet Watch data checkout, MicroObservatory, the Liverpool Telescope, Las Cumbres Observatory and ESO's SPECULOOS-South telescopes.",
     published: "2026-11-26",
-    updated: "2026-11-26",
+    updated: "2026-12-18",
     sections: [
       { id: "exoplanet-watch", title: "NASA Exoplanet Watch data checkout", paragraphs: [
         "NASA Exoplanet Watch gives telescope images to participants without a telescope. Request a dataset on its data checkout page; NASA assigns the dataset and sends a ZIP.",
@@ -373,8 +373,12 @@ export const researchGuides: ResearchGuide[] = [
         "Las Cumbres Observatory (LCO) runs a global network of robotic telescopes and publishes observations in its science archive after a proprietary period.",
         "The Las Cumbres Observatory tab searches public, pipeline-calibrated images by planet or host-star name, with optional first and last nights. For a result marked incomplete, choose Load full sequence, then Import.",
       ] },
+      { id: "eso", title: "ESO SPECULOOS-South archive", paragraphs: [
+        "SPECULOOS-South is four robotic 1-metre telescopes at ESO's Paranal Observatory in Chile. The ESO Science Archive publishes their images, including transits of known planets observed in ESO programmes.",
+        "The ESO SPECULOOS tab lists public sequences of known planet hosts and TESS candidates, best predicted transit coverage first. The archive serves raw images, so each import also brings bias, dark and flat frames from the same telescope and night, applied before EXOTIC. A night without them, or taken through the I+z filter, cannot be imported yet; its row says why.",
+      ] },
       { id: "choose-a-night", title: "Choose a night", paragraphs: [
-        "Sign in with an AAVSO account to use the three archive tabs. Each row shows the frame count, the exposure time and whether the frames cover the predicted transit. Import copies the original FITS files into your workspace.",
+        "Sign in with an AAVSO account to use the archive tabs. Each row shows the frame count, the exposure time and whether the frames cover the predicted transit. Import copies the original FITS files into your workspace.",
         "The list reports timing, not weather. Frame review shows whether the sky was clear; if it was cloudy, import another night. Credit the observatory that took the images. The EXOTIC guide continues from the imported night.",
       ] },
     ],
@@ -384,6 +388,7 @@ export const researchGuides: ResearchGuide[] = [
       { title: "MicroObservatory image directory", url: "https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php" },
       { title: "Liverpool Telescope archive search", url: "https://telescope.ljmu.ac.uk/cgi-bin/lt_search" },
       { title: "Las Cumbres Observatory science archive", url: "https://archive.lco.global/" },
+      { title: "ESO Science Archive", url: "https://archive.eso.org/" },
     ],
     next: "exotic-in-your-browser",
   },
