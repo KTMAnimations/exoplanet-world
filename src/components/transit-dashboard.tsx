@@ -955,6 +955,16 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const archiveImport = (job: JobRecord) => /^(MicroObservatory|LCO|Liverpool)-/.test(job.sourceName);
+  /** Deletes several observations: all leave the list now, and the account is asked for four at a time. */
+  const deleteObservations = (targets: JobRecord[]) => {
+    const waiting = targets.filter(job => !removingJobs.current.has(job.id) && mutatingJob.current !== job.id);
+    if (!waiting.length) return;
+    setHiddenJobs(current => { const next = new Set(current); for (const job of waiting) next.add(job.id); return next; });
+    const lane = async () => { for (let job = waiting.shift(); job; job = waiting.shift()) await stopObservation(job, true, archiveImport(job)); };
+    for (let lanes = Math.min(4, waiting.length); lanes > 0; lanes--) void lane();
+  };
+
   const retryObservation = async (job: JobRecord) => {
     if (jobActionBusy || mutatingJob.current) return;
     mutatingJob.current = job.id;
@@ -1277,7 +1287,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const pages: Record<View, React.ReactNode> = {
     observations: <ObservationsIndex loading={loading} user={user} jobs={visibleJobs} accountJobIds={jobs.map(job => job.id)}
       submission={{ submit: openSubmission, busy: submissionBusy || submissionPreparation === "connecting", progress: submissionProgress, error: submissionError, connectOpen }} browserJobIds={browser.jobs.filter(job => !job.serverMode).map(job => job.id)} onNew={beginNew} onSignIn={openSignIn}
-      onDelete={job => void stopObservation(job, true, /^(MicroObservatory|LCO|Liverpool)-/.test(job.sourceName))}
+      onDelete={job => void stopObservation(job, true, archiveImport(job))} onDeleteAll={deleteObservations}
       onJobUpdated={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); if (job.submission?.state === "submitted") void loadGallery(); }} onReconnect={() => setConnectOpen(true)} />,
     workbench: routeJobId && (loading || (user && !activeJob))
       ? <div className="product-page page-enter"><header className="page-head"><h1>Observation</h1></header><section className="records-empty records-empty--message" aria-live="polite">
@@ -1385,8 +1395,10 @@ function NavItem({ children, active, href, pinned = false, onNavigate, onIntent 
   return <Link className={`nav-item${active ? " nav-item--active" : ""}${pinned ? " nav-item--pinned" : ""}`} href={href} onFocus={onIntent} onPointerEnter={onIntent} aria-current={active ? "page" : undefined} onNavigate={onNavigate}>{children}<NavigationProgress /></Link>;
 }
 
-function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds = [], onDelete, onNew, onSignIn, onJobUpdated, submission = { submit: async () => {}, busy: false, progress: null, error: "", connectOpen: false } }: { submission?: SubmissionPipeline; loading: boolean; user: User | null; jobs: JobRecord[]; accountJobIds?: string[]; browserJobIds?: string[]; onNew: () => void; onSignIn: () => void;
-  onJobUpdated: (job: JobRecord) => void; onReconnect: () => void; onDelete?: (job: JobRecord) => void }) {
+function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds = [], onDelete, onDeleteAll, onNew, onSignIn, onJobUpdated, submission = { submit: async () => {}, busy: false, progress: null, error: "", connectOpen: false } }: { submission?: SubmissionPipeline; loading: boolean; user: User | null; jobs: JobRecord[]; accountJobIds?: string[]; browserJobIds?: string[]; onNew: () => void; onSignIn: () => void;
+  onJobUpdated: (job: JobRecord) => void; onReconnect: () => void; onDelete?: (job: JobRecord) => void;
+  /** Deletes every observation given. An archive import's dataset is marked as bad as well. */
+  onDeleteAll?: (jobs: JobRecord[]) => void }) {
   const [section, setSection] = useState<"archive" | "activity">("activity");
   const [expiryNow, setExpiryNow] = useState(() => Date.now());
   // Auto mode: queued datasets not imported yet are listed with the observations.
@@ -1401,8 +1413,11 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
   }, []);
   const visible = jobs.filter((job) => job.submission?.state !== "submitted")
     .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id));
+  // Why a row's data is unusable: its own failure, or what the auto queue found while reviewing it.
+  const badData = (job: JobRecord) => badDataReason(job) ?? (["ready", "failed", "cancelled"].includes(job.state) ? queueBad.get(job.id) : undefined) ?? null;
+  const badRows = visible.filter(job => badData(job));
   return <div className="product-page page-enter">
-    <header className="page-head"><h1>Observations</h1><div className="page-head-actions">{user?.observerCode && section === "activity" && <SubmitAll jobs={accountJobIds ? jobs.filter(job => accountJobIds.includes(job.id)) : jobs} observerCode={user.observerCode} onUpdated={onJobUpdated} pipeline={submission} onDelete={onDelete} />}{user?.observerCode && <AavsoSubmissionsLink observerCode={user.observerCode} />}</div></header>
+    <header className="page-head"><h1>Observations</h1><div className="page-head-actions">{user && section === "activity" && onDeleteAll && <DeleteBadData jobs={badRows} onDelete={onDeleteAll} />}{user?.observerCode && section === "activity" && <SubmitAll jobs={accountJobIds ? jobs.filter(job => accountJobIds.includes(job.id)) : jobs} observerCode={user.observerCode} onUpdated={onJobUpdated} pipeline={submission} onDelete={onDelete} />}{user?.observerCode && <AavsoSubmissionsLink observerCode={user.observerCode} />}</div></header>
     {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button></div>}
     {user && section === "activity" && <AutoQueueStatus userId={user.id} jobs={jobs} />}
     {loading ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading observations</strong></section>
@@ -1412,13 +1427,25 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
       : <section className="observation-list"><AutoPickRows userId={user.id} />{visible.map((job) => {
         const expiry = inputExpiryLabel(job, expiryNow, browserJobIds.includes(job.id));
         const warmReview = () => { if (job.state === "ready" && allowListingPreload()) void import("./observation-selection").catch(() => {}); };
-        const bad = badDataReason(job) ?? (["ready", "failed", "cancelled"].includes(job.state) ? queueBad.get(job.id) : undefined) ?? null;
+        const bad = badData(job);
         return <Link key={job.id} onFocus={warmReview} onPointerEnter={warmReview} className="observation-row" href={observationPath(job.id)}>{job.state === "failed" && retrying.has(job.id) ? <span className="job-state job-state--ready">ready</span>
           : <span className={`job-state job-state--${bad ? "failed" : job.state}`} title={bad ?? undefined}>{bad ? "bad data" : jobStatusLabel(job)}</span>}<div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (job.state === "failed" && retrying.has(job.id) ? "Waiting to run again" : ["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{user && <AutoQueueRow userId={user.id} id={job.id} bad={badDataReason(job)} />}{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : ""}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time>{bad && onDelete
           ? <button type="button" className="observation-row__remove observation-row__remove--delete" aria-label={`Delete ${job.target ?? job.sourceName}`} title="Delete"
               onClick={event => { event.preventDefault(); event.stopPropagation(); onDelete(job); }}><Trash2 aria-hidden="true" /></button>
           : <ArrowRight />}<NavigationProgress /></Link>; })}</section>}
   </div>;
+}
+
+/** Above the list: deletes every row labelled bad data. A second press confirms, because nothing deleted comes back. */
+function DeleteBadData({ jobs, onDelete }: { jobs: JobRecord[]; onDelete: (jobs: JobRecord[]) => void }) {
+  const [confirming, setConfirming] = useState(false);
+  if (!jobs.length) return null;
+  const count = jobs.length.toLocaleString();
+  if (!confirming) return <button type="button" className="secondary-button" onClick={() => setConfirming(true)}><Trash2 aria-hidden="true" />Delete bad data ({count})</button>;
+  return <span className="page-head-confirm" role="group" aria-label={`Delete ${count} bad-data ${jobs.length === 1 ? "observation" : "observations"}?`}>
+    <button type="button" className="secondary-button page-head-confirm__delete" onClick={() => { setConfirming(false); onDelete(jobs); }}>Delete {count}</button>
+    <button type="button" className="text-button" onClick={() => setConfirming(false)}>Keep</button>
+  </span>;
 }
 
 function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedExecution, browserView, operationBusy, onActivity, browserContent, execution, onExecution, archiveView = false, onImported, queueing = false, picks, queue, user, job, uploadProgress, checkoutOpened, jobAction, onDelete, onReopen, canReopen, onStop, onCheckout, onHaveData, onBrowse, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onRetrySubmission, onCheckSubmission, checkingSubmission, submissionJobId }: { awaitingExecutionChoice?: boolean; inputRecovery?: React.ReactNode; displayedExecution?: ReductionExecution; browserView: boolean; operationBusy: boolean; onActivity: (active: boolean) => void; browserContent: React.ReactNode; execution: ReductionExecution; onExecution: (value: ReductionExecution) => void; archiveView?: boolean; onImported: (job: JobRecord) => void; queueing?: boolean; picks?: import("@/lib/auto-mode").AutoPicks; queue?: React.ReactNode; user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "retrying" | "removing" | "cancelling" | null; onDelete: (job: JobRecord) => void; onReopen?: (job: JobRecord) => void; canReopen?: (job: JobRecord) => boolean; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void; onSignIn: () => void; onUpload: (file: File) => void | Promise<void>; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection | RefitSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onRetrySubmission: (job: JobRecord) => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null }) {

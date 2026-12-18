@@ -15,7 +15,7 @@ import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from
 import type { JobRecord } from "@/lib/jobs";
 import type { FramePreparation, ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
 import type { FramePreview } from "@/lib/frames";
-import { exoticMidpoint, predictionOffsetMinutes, siblingSummary, siblingTransits, siblingWarning, type TransitWindowMatch } from "@/lib/transit-window";
+import { exoticMidpoint, predictionOffsetMinutes, sequenceTooShort, siblingSummary, siblingTransits, siblingWarning, type TransitWindowMatch } from "@/lib/transit-window";
 import { mayPrefillPlanet, recommendPlanet, restoredPlanetChoice, type PlanetChoice, type PlanetRecommendation } from "@/lib/planet-recommendation";
 import type { PlanetIdentity } from "@/lib/planet-identity";
 import { planetCatalogKey } from "@/lib/finder-chart";
@@ -318,6 +318,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const searchEphemeris = useMemo(() => transitEphemeris && chosenMidTransit ? { ...transitEphemeris, tranmid: chosenMidTransit, period: chosenPeriod ?? transitEphemeris.period } : transitEphemeris,
     [transitEphemeris, chosenMidTransit, chosenPeriod]);
   const transitTiming = useMemo(() => exoticMidpoint(keptTimes, searchEphemeris), [keptTimes, searchEphemeris]);
+  // A few minutes of frames show no transit wherever a predicted midpoint falls, even inside them.
+  const tooShort = useMemo(() => sequenceTooShort(keptTimes, searchEphemeris), [keptTimes, searchEphemeris]);
+  const shortSpan = tooShort ? tooShort.span * 1440 < 90 ? `${Math.max(1, Math.round(tooShort.span * 1440))} minutes` : `${(tooShort.span * 24).toFixed(1)} hours` : "";
   const gap = (days: number) => days < 2 ? `${(days * 24).toFixed(1)} hours` : `${days.toFixed(1)} days`;
   // Frames after the predicted midpoint still hold the transit's end, which
   // EXOTIC fits; the start of a later transit is a full orbit from its fit.
@@ -327,7 +330,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   // EXOTIC's search pairs two publications' values and misses the transit one of them predicts.
   const pairing = pairedTransit && !chosenMidTransit && !ownParameters ? pairedTransit : null;
   const pairedSources = pairing ? `the period from ${pairing.periodReference ?? "one publication"} with the transit time from ${pairing.tranmidReference ?? "another"}` : "";
-  const transitWarning = pairing && forecastTransit?.period !== undefined
+  const transitWarning = tooShort
+    ? `These frames span ${shortSpan}; the transit of ${planetName} lasts about ${tooShort.duration.toFixed(1)} hours. That is too short to show the transit against the star’s normal brightness, so EXOTIC has nothing to fit. Use an observation that covers the transit.`
+    : pairing && forecastTransit?.period !== undefined
     ? `EXOTIC will search about ${gap(Math.abs(pairing.searched - pairing.midpoint))} ${pairing.searched < pairing.midpoint ? "before" : "after"} this transit: NASA’s entry pairs ${pairedSources}. ${pairing.reference ?? "The publication"}’s own period puts the mid-transit at ${utcTime(pairing.midpoint)} UT, in these frames. Tick “Start EXOTIC’s search at the published time” below.`
     : pairing && spanStart !== undefined && spanEnd !== undefined && (pairing.midpoint < spanStart || pairing.midpoint > spanEnd)
       ? `NASA’s entry pairs ${pairedSources}, so EXOTIC’s predicted time for ${planetName} is one no publication gives. ${pairing.reference ?? "The publication"}’s own period puts the nearest mid-transit about ${gap(pairing.midpoint < spanStart ? spanStart - pairing.midpoint : pairing.midpoint - spanEnd)} ${pairing.midpoint < spanStart ? "before" : "after"} these frames; use an observation that includes it.`
@@ -337,7 +342,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       : `No predicted mid-transit of ${planetName} falls in these frames; the nearest is about ${gap(transitTiming.distance)} ${transitTiming.after ? "after" : "before"} them. EXOTIC fits a transit near its predicted midpoint, so check the planet and its mid-transit time and period, or use an observation taken during a transit.`;
   // The same cases as the warning above, as auto mode records them: no choice a person makes gives these frames a
   // transit to fit, so the queue closes the observation with the reason and moves on.
-  const transitUnusable: { bad: string; note: string } | null = !transitWarning || pairing && forecastTransit?.period !== undefined ? null
+  const transitUnusable: { bad: string; note: string } | null = tooShort
+    ? { bad: "Too short for a transit", note: `These frames span ${shortSpan}; the transit of ${planetName} lasts about ${tooShort.duration.toFixed(1)} hours.` }
+    : !transitWarning || pairing && forecastTransit?.period !== undefined ? null
     : pairing && spanStart !== undefined && spanEnd !== undefined && (pairing.midpoint < spanStart || pairing.midpoint > spanEnd)
       ? { bad: "No transit in these frames", note: `${pairing.reference ?? "The publication"}’s own period puts the nearest mid-transit about ${gap(pairing.midpoint < spanStart ? spanStart - pairing.midpoint : pairing.midpoint - spanEnd)} ${pairing.midpoint < spanStart ? "before" : "after"} them.` }
     : !transitTiming ? null

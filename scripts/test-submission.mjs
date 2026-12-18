@@ -1962,6 +1962,40 @@ test('a deleted observation leaves the list at once, deletions do not wait for o
   assert.equal(requests.length, 3);
 });
 
+test('deleting many observations at once hides them all immediately and asks the account for four at a time', async () => {
+  const run = id => ({ id, state: 'failed', progress: 100, sourceName: `Liverpool-HAT-P-1-2012-05-${id}.zip`, target: 'HAT-P-1', createdAt: '2026-12-17T00:00:00Z', updatedAt: '2026-12-17T00:00:00Z', artifacts: [] });
+  const ids = ['10', '11', '12', '13', '14', '15', '16'];
+  const requests = [], answers = {};
+  const fetcher = (url, options = {}) => {
+    if (options.method !== 'DELETE') return Promise.resolve(Response.json({ jobs: [] }));
+    requests.push(String(url));
+    return new Promise(resolve => { answers[String(url)] = resolve; });
+  };
+  const d = dashboard({ jobs: [...ids.map(run), { ...run('keep'), state: 'ready' }], user: { id: 'user', observerCode: 'DOEJ' }, loading: false }, fetcher);
+  const index = () => d.render().find(node => node.props?.value?.observations).props.value.observations;
+  const listed = () => index().props.jobs.map(job => job.id);
+  const turn = async () => { for (let i = 0; i < 6; i++) await new Promise(setImmediate); };
+  index().props.onDeleteAll(d.states.jobs.filter(job => job.id !== 'keep'));
+  await turn();
+  // Every row is gone before the account has answered anything, and each archive dataset is marked as bad.
+  assert.deepEqual(listed(), ['keep']);
+  assert.deepEqual(requests, ['10', '11', '12', '13'].map(id => `/api/jobs/${id}?badData=true`));
+  // Each answer lets the next one start.
+  answers['/api/jobs/11?badData=true'](Response.json({ removed: true }));
+  await turn();
+  assert.equal(requests.at(-1), '/api/jobs/14?badData=true');
+  assert.equal(requests.length, 5);
+  // One the account refuses comes back; the rest carry on.
+  answers['/api/jobs/10?badData=true'](Response.json({ error: 'Could not delete this observation.' }, { status: 502 }));
+  for (const id of ['12', '13', '14']) answers[`/api/jobs/${id}?badData=true`](Response.json({ removed: true }));
+  await turn();
+  for (const id of ['15', '16']) answers[`/api/jobs/${id}?badData=true`](Response.json({ removed: true }));
+  await turn();
+  assert.equal(requests.length, 7);
+  assert.deepEqual(listed(), ['10', 'keep']);
+  assert.deepEqual(d.states.jobs.map(job => job.id), ['10', 'keep']);
+});
+
 test('a failed observation back in the auto queue is opened as waiting to run again, and its row says so', () => {
   const queue = {};
   const d = dashboard({}, async () => Response.json({}), queue);

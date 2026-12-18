@@ -251,15 +251,15 @@ async def main():
                 text = await line.inner_text()
                 print('After Try failed again:', text, 'retried:', len(retried), flush=True)
                 assert set(retried) == set(stuck) and '2 bad data' in text and 'Try failed again' not in text, (retried, text)
-                # Deleting: each bad-data row has a delete button. Both rows go at once, and the second
-                # deletion starts while the account is still working on the first.
+                # Deleting: one button above the list takes every bad-data row after a second press. Both rows go
+                # at once, and the second deletion starts while the account is still working on the first.
                 before = await page.locator('.observation-row').count()
-                buttons = page.locator('a.observation-row button[aria-label^="Delete "]')
-                assert await buttons.count() == 2, await buttons.count()
+                assert await page.locator('a.observation-row button[aria-label^="Delete "]').count() == 2
+                await page.get_by_role('button', name='Delete bad data (2)').click()
+                await asyncio.sleep(0.3)
+                assert await page.locator('.observation-row').count() == before and not deletions['asked'], 'The first press only asks'
                 started = time.monotonic()
-                await buttons.first.click()
-                await page.wait_for_function("count => document.querySelectorAll('.observation-row').length === count", arg=before - 1, timeout=1500)
-                await buttons.first.click()
+                await page.get_by_role('button', name='Delete 2', exact=True).click()
                 await page.wait_for_function("count => document.querySelectorAll('.observation-row').length === count", arg=before - 2, timeout=1500)
                 gone = time.monotonic() - started
                 for _ in range(40):

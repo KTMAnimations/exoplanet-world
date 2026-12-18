@@ -42,7 +42,7 @@ test('browser-owned jobs without server execution metadata never acquire a serve
   }
 });
 
-function observationsIndex(queueBad = new Map()) {
+function observationsIndex(queueBad = new Map(), hooks = {}) {
   const source = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
   const start = source.indexOf('function ObservationsIndex('), end = source.indexOf('\nfunction Workbench(', start);
   const jsx = (type, props) => ({ type, props });
@@ -51,12 +51,48 @@ function observationsIndex(queueBad = new Map()) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText, {
     exports, require: () => ({ jsx, jsxs: jsx }),
-    useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}], useEffect() {},
+    useState: hooks.useState ?? (initial => [typeof initial === 'function' ? initial() : initial, () => {}]), useEffect() {},
     Date, inputExpiryLabel, jobStatusLabel: job => job.state,
     Link: 'Link', NavigationProgress: 'NavigationProgress', ArrowRight: 'ArrowRight', AutoQueueStatus: 'AutoQueueStatus', AutoQueueRow: 'AutoQueueRow', AutoPickRows: 'AutoPickRows', useAutoPickCount: () => 0, useAutoRetrying: () => new Set(), useAutoBad: () => queueBad, Trash2: 'Trash2', badDataReason: () => null, observationPath: id => `/observations/${id}`,
   });
   return exports.index;
 }
+
+test('one button above the list deletes every bad-data row after a second press', () => {
+  const jobs = [{ id: 'short', state: 'ready', target: 'HAT-P-1', sourceName: 'Liverpool-HAT-P-1-2012-05-30.zip', createdAt: '2026-12-18', inputs: null },
+    { id: 'fine', state: 'ready', target: 'WASP-52', sourceName: 'frames.zip', createdAt: '2026-12-17', inputs: null },
+    { id: 'none', state: 'failed', target: 'HAT-P-12', sourceName: 'Liverpool-HAT-P-12-2012-06-01.zip', createdAt: '2026-12-16', inputs: null },
+    // A finished reduction is never counted as bad data, whatever the queue recorded for it earlier.
+    { id: 'done', state: 'succeeded', target: 'HAT-P-1 b', sourceName: 'frames.zip', createdAt: '2026-12-15', inputs: null }];
+  const bad = new Map([['short', 'Too short for a transit'], ['none', 'No transit in these frames'], ['done', 'No transit in these frames']]);
+  // The button keeps whether it is asking for confirmation.
+  let confirming;
+  const hooks = { useState: initial => initial === false ? [confirming ?? false, value => { confirming = value; }] : [typeof initial === 'function' ? initial() : initial, () => {}] };
+  const deleted = [];
+  const control = () => {
+    const tree = observationsIndex(bad, hooks)({ loading: false, user: { id: 'owner' }, jobs, onDelete() {}, onDeleteAll: targets => deleted.push(targets.map(job => job.id)) });
+    const node = nodes(tree).find(item => item.type?.name === 'DeleteBadData');
+    return { jobs: node.props.jobs.map(job => job.id), view: nodes(node.type(node.props)) };
+  };
+  assert.deepEqual(control().jobs, ['short', 'none']);
+  const words = node => [].concat(node.props.children).flat(Infinity).filter(part => typeof part === 'string' || typeof part === 'number').join('');
+  let buttons = control().view.filter(node => node.type === 'button');
+  assert.deepEqual(buttons.map(words), ['Delete bad data (2)']);
+  // The first press deletes nothing and asks.
+  buttons[0].props.onClick();
+  assert.deepEqual(deleted, []);
+  buttons = control().view.filter(node => node.type === 'button');
+  assert.deepEqual(buttons.map(words), ['Delete 2', 'Keep']);
+  buttons[1].props.onClick();
+  assert.deepEqual([deleted, control().view.filter(node => node.type === 'button').map(words)], [[], ['Delete bad data (2)']]);
+  control().view.find(node => node.type === 'button').props.onClick();
+  control().view.find(node => node.type === 'button').props.onClick();
+  assert.deepEqual(deleted, [['short', 'none']]);
+  // No bad-data rows, no button. Without a way to delete, the page does not offer one.
+  const none = nodes(observationsIndex(new Map(), hooks)({ loading: false, user: { id: 'owner' }, jobs, onDelete() {}, onDeleteAll() {} })).find(item => item.type?.name === 'DeleteBadData');
+  assert.equal(none.type(none.props), null);
+  assert.equal(nodes(observationsIndex(bad, hooks)({ loading: false, user: { id: 'owner' }, jobs })).some(item => item.type?.name === 'DeleteBadData'), false);
+});
 
 test('data the auto queue found unusable is labelled bad data and deleted from its row in one click', () => {
   const jobs = [{ id: 'none', state: 'ready', target: 'TRAPPIST-1', sourceName: 'Liverpool-TRAPPIST-1-2016-09-19.zip', createdAt: '2026-12-17', inputs: null },

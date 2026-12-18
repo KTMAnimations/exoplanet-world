@@ -307,6 +307,18 @@ export function exoticMidpoint(times: string[], ephemeris: ExoticEphemeris | nul
   return { inside: false, nearest: after ? upcoming : previous, distance: after ? next : before, after, before, next, partial };
 }
 
+/** Frames spanning under a tenth of the transit cannot show its dip against the star's normal brightness,
+ * wherever they fall: there is nothing for EXOTIC to fit. Archives hold many such sequences (a few minutes on
+ * a planet host each night). The archive lists rank a night low from half the transit down; the review calls
+ * the frames unusable only at this clear-cut size. `span` is in days, `duration` in hours. */
+export const TOO_SHORT_FRACTION = 0.1;
+export function sequenceTooShort(times: string[], ephemeris: Pick<ExoticEphemeris, "duration"> | null | undefined): { span: number; duration: number } | null {
+  const observed = coverage(times), duration = ephemeris?.duration;
+  if (!observed || !positive(duration)) return null;
+  const span = observed.points.at(-1)! - observed.points[0];
+  return span < duration / 24 * TOO_SHORT_FRACTION ? { span, duration } : null;
+}
+
 /** Minutes from the linear-ephemeris prediction nearest a published transit time to that time;
  * negative when the prediction is earlier. Null without a usable ephemeris or time. */
 export function predictionOffsetMinutes(ephemeris: ExoticEphemeris | null | undefined, published: number | null | undefined): number | null {

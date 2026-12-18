@@ -814,18 +814,18 @@ test("MAST finder links encode host names and prefer verified coordinates", () =
 });
 
 test('review shows timing advice when no predicted mid-transit falls in the kept frames', async () => {
-  const { exoticMidpoint } = await import('../src/lib/transit-window.ts');
+  const { exoticMidpoint, sequenceTooShort } = await import('../src/lib/transit-window.ts');
   const { planetCatalogKey } = await import('../src/lib/finder-chart.ts');
   const source = readFileSync(new URL('../src/components/observation-selection.tsx', import.meta.url), 'utf8');
   const start = source.indexOf('  // EXOTIC fits a transit near its linear-ephemeris prediction.');
   const end = source.indexOf('  const forecastOffset =', start);
   assert.ok(start >= 0 && end > start);
-  const code = ts.transpileModule(source.slice(start, end) + '\nglobalThis.result = { transitWarning, transitNote };',
+  const code = ts.transpileModule(source.slice(start, end) + '\nglobalThis.result = { transitWarning, transitNote, transitUnusable };',
     { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const timedFrames = Array.from({ length: 90 }, (_, i) => ({ path: `science/${i}.fits`, time: new Date(Date.parse('2025-08-12T03:00:55.737Z') + i * 50000).toISOString() }));
   const firstJd = Date.parse(timedFrames[0].time) / 86400000 + 2440587.5, lastJd = Date.parse(timedFrames.at(-1).time) / 86400000 + 2440587.5;
   const run = changes => {
-    const context = { useMemo: callback => callback(), exoticMidpoint, planetCatalogKey, timedFrames, excluded: [], planetName: 'Kepler-47 b',
+    const context = { useMemo: callback => callback(), exoticMidpoint, sequenceTooShort, planetCatalogKey, timedFrames, excluded: [], planetName: 'Kepler-47 b',
       settings: { planet_name: 'Kepler-47 b' }, pairedTransit: null, forecastTransit: null, spanStart: firstJd, spanEnd: lastJd,
       siblingTiming: { planet: 'Kepler-47 b', match: { ephemerides: { 'Kepler-47 b': { period: 49.4643, tranmid: 2454968.6427 } } } }, ...changes };
     vm.runInNewContext(code, context);
@@ -856,6 +856,22 @@ test('review shows timing advice when no predicted mid-transit falls in the kept
   // The publication's transit is outside the frames: there is nothing to choose, only another night to use.
   const elsewhere = run({ pairedTransit: { ...paired, midpoint: lastJd + 22.8 / 24, inside: false, searched: firstJd + 0.02 } });
   assert.match(elsewhere.transitWarning, /^NASA’s entry pairs the period from Weisserman et al\. 2026 with the transit time from Schwarz et al\. 2026, so EXOTIC’s predicted time for Kepler-47 b is one no publication gives\. Schwarz et al\. 2026’s own period puts the nearest mid-transit about 22\.8 hours after these frames; use an observation that includes it\.$/);
+  // A few minutes on a planet host show no transit, even when a predicted mid-transit falls inside them.
+  // Liverpool's archive holds dozens of these: 40 frames in two minutes, night after night.
+  const minutes = Array.from({ length: 40 }, (_, i) => ({ path: `science/${i}.fits`, time: new Date(Date.parse('2012-05-30T05:08:45Z') + i * 3000).toISOString() }));
+  const middle = (Date.parse(minutes[20].time)) / 86400000 + 2440587.5;
+  const brief = run({ timedFrames: minutes, planetName: 'HAT-P-1 b', settings: { planet_name: 'HAT-P-1 b' },
+    siblingTiming: { planet: 'HAT-P-1 b', match: { ephemerides: { 'HAT-P-1 b': { period: 4.4652968, tranmid: middle, duration: 2.5 } } } } });
+  assert.match(brief.transitWarning, /^These frames span 2 minutes; the transit of HAT-P-1 b lasts about 2\.5 hours\. That is too short to show the transit/);
+  assert.deepEqual({ ...brief.transitUnusable }, { bad: 'Too short for a transit', note: 'These frames span 2 minutes; the transit of HAT-P-1 b lasts about 2.5 hours.' });
+  // The same two minutes hours from any transit are too short as well; that is the reason given.
+  assert.equal(run({ timedFrames: minutes, planetName: 'HAT-P-1 b', settings: { planet_name: 'HAT-P-1 b' },
+    siblingTiming: { planet: 'HAT-P-1 b', match: { ephemerides: { 'HAT-P-1 b': { period: 4.4652968, tranmid: middle + 1, duration: 2.5 } } } } }).transitUnusable.bad, 'Too short for a transit');
+  // Frames covering a good part of the transit are judged on where the mid-transit falls, as before.
+  assert.equal(sequenceTooShort(timedFrames.map(frame => frame.time), { duration: 7.54 }), null);
+  assert.equal(sequenceTooShort(minutes.map(frame => frame.time), { duration: null }), null);
+  assert.equal(warned.transitUnusable.bad, 'No transit in these frames');
+  assert.equal(inside.transitUnusable, null);
   // Show no warning without a catalogue answer for this planet.
   assert.equal(run({ siblingTiming: null }).transitWarning, '');
   assert.equal(run({ siblingTiming: { planet: 'Kepler-47 c', match: { ephemerides: {} } } }).transitWarning, '');
