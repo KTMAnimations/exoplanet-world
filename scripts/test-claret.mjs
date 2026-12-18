@@ -66,15 +66,22 @@ for ecc in (0., .12):
             trial, t2, c2 = cli["fit_lightcurve"](*args)
             assert "transit_upsample" not in vars(trial)
             actual = copy.deepcopy(trial)
+            # The same clipped measurements again are not fitted a second time.
+            reuse = cli["fit_lightcurve"].__wrapped__.__wrapped__.__globals__["lc_fitter"].__wrapped__
+            np.random.seed(42)
+            again, t3, c3 = cli["fit_lightcurve"](*args)
+            assert (reuse.hits, reuse.misses, reuse.unkeyed) == (1, 1, 0) and again is not trial
+            repeated = copy.deepcopy(again)
         assert type(actual) is fitter and cli["lc_fitter"] is fitter
         assert cli["fit_lightcurve"] is original and state == np.random.bytes(4096)
-        assert t1.tobytes() == t2.tobytes() and c1.tobytes() == c2.tobytes()
-        assert vars(expected).keys() == vars(actual).keys()
-        for key, value in vars(expected).items():
-            got = getattr(actual, key)
-            if isinstance(value, np.ndarray):
-                assert got.tobytes() == value.tobytes(), key
-            else:
-                assert got == value, key
-print("Verified 1000 Claret geometries, clipping, retained rows and full circular and eccentric fits.")
+        assert t1.tobytes() == t2.tobytes() == t3.tobytes() and c1.tobytes() == c2.tobytes() == c3.tobytes()
+        for retained in (actual, repeated):
+            assert type(retained) is fitter and vars(expected).keys() == vars(retained).keys()
+            for key, value in vars(expected).items():
+                got = getattr(retained, key)
+                if isinstance(value, np.ndarray):
+                    assert got.tobytes() == value.tobytes(), key
+                else:
+                    assert got == value, key
+print("Verified 1000 Claret geometries, clipping, retained rows, reused fits and full circular and eccentric fits.")
 `);

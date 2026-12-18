@@ -10,11 +10,17 @@ from pathlib import Path
 PROTOCOL = "exotic-4.3.1-full-wasm-v2"
 
 
+@lru_cache(maxsize=1)
+def _library_versions():
+    # Each lookup parses the package's installed metadata, and frame checks ask
+    # three times per frame. A running interpreter's libraries do not change.
+    return tuple((name, version(name)) for name in ("numpy", "astropy", "ccdproc"))
+
+
 def calibration_runtime():
     # A native preview cache must not supply pixels to a WASM reduction (or
     # vice versa). Keep old caches intact, but never reuse them across engines.
-    return {"platform": "wasm" if sys.platform == "emscripten" else "native",
-            **{name: version(name) for name in ("numpy", "astropy", "ccdproc")}}
+    return {"platform": "wasm" if sys.platform == "emscripten" else "native", **dict(_library_versions())}
 
 
 def configure():

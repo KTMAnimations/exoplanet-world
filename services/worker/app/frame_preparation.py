@@ -182,8 +182,12 @@ class FramePreparation:
         future.result()
 
     @staticmethod
-    def measure(frame, session, revision, *, overview=None):
-        """One independent frame; sequence screening runs only after collection."""
+    def measure(frame, session, revision, *, overview=None, playback=True):
+        """One independent frame; sequence screening runs only after collection.
+
+        With playback off, `overview` stays empty. The checks read the same
+        pixels; the playback image is made when a viewer first asks for it.
+        """
         info = {"view": "uploaded", "warning": frame.get("warning"), "uploaded_warning": frame.get("warning")}
         if frame.get("error"):
             return {**info, "error": frame["error"]}, {"unavailable": frame["error"]}
@@ -205,7 +209,7 @@ class FramePreparation:
                 try:
                     if overview is None:
                         warm_lco_preview(file, session.dataset.parent / "preview-calibration", display_pixels, header, statistics, analysis=analysis)
-                    else:
+                    elif playback:
                         overview.update(_pixel_preview(display_pixels, header, max_size=512, statistics=statistics,
                                                        analysis=analysis, lossless_full=True))
                 except (OSError, ValueError):
@@ -219,8 +223,9 @@ class FramePreparation:
                     from .preview import _pixel_preview
                     try:
                         pixels, header = read_image(file, calibrated=True)
-                        overview.update(_pixel_preview(identification_pixels(pixels, header), header, max_size=512,
-                                                       lossless_full=True))
+                        if playback:
+                            overview.update(_pixel_preview(identification_pixels(pixels, header), header, max_size=512,
+                                                           lossless_full=True))
                     except (OSError, ValueError, TypeError):
                         pass
             info.update(view=preview_view(report), calibration=report, warning=warning)

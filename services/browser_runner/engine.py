@@ -612,11 +612,17 @@ def reduce(root, request):
 
 
 def snapshot(root, destination):
+    # Originals, prepared images and previews are never archived, and they hold
+    # several entries per frame. Skip those folders without listing them: a
+    # review saves a snapshot at every step.
+    skipped = {"source", "dataset", "science-input", "preview-calibration", "calibration-input", "previews", "previous-attempts"}
     with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted(root.rglob("*")):
-            relative = path.relative_to(root)
-            if path.is_file() and relative.parts[0] not in {"source", "dataset", "science-input", "preview-calibration", "calibration-input", "previews", "previous-attempts"}:
-                archive.write(path, relative.as_posix())
+        for top in sorted(root.iterdir()):
+            if top.name in skipped:
+                continue
+            for path in [top, *sorted(top.rglob("*"))] if top.is_dir() and not top.is_symlink() else [top]:
+                if path.is_file():
+                    archive.write(path, path.relative_to(root).as_posix())
 
 
 def dispatch(request):
@@ -635,10 +641,12 @@ def dispatch(request):
         if command == "preparation-source":
             return preparation.source(root, request)
         context = preparation.context_for(root, request)
+        # A review nobody is watching asks for the checks without playback images.
+        playback = request.get("playback") is not False
         if command == "preparation-local":
-            return context.commit(context.measure(request["index"]))
+            return context.commit(context.measure(request["index"], playback=playback))
         if command == "preparation-measure":
-            return context.measure(request["index"])
+            return context.measure(request["index"], playback=playback)
         if command == "preparation-validate":
             context.validate_result(request)
             return True

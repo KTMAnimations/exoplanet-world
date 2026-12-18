@@ -191,6 +191,8 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     '@/lib/activity-client': { track: () => {} },
     '@/lib/execution-context': { ExecutionContext: { value:execution }, ObservationLoadingContext: { value: "" }, useObservationFetch: () => globals.fetch, useObservationActivity() {} },
     '@/components/activity-elapsed': child('ActivityElapsed'), '@/components/keep-running': child('KeepRunningAction'),
+    // The review paces its debounces from a worker; here they run on this test's clock.
+    '@/lib/background-timer': { backgroundTimeout: (callback, delay) => { const id = globals.setTimeout(callback, delay); return () => globals.clearTimeout(id); } },
   };
   const globals = {
     document: { body: {} },

@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import subprocess
 import tempfile
@@ -239,7 +240,8 @@ class TargetCheckTests(unittest.TestCase):
             selection = self.selection()
             class PreparationReached(Exception):
                 pass
-            with patch.dict(sys.modules, {"browser_support": browser_support}), \
+            # The engine names the job's folder in the environment, as its own interpreter expects.
+            with patch.dict(os.environ), patch.dict(sys.modules, {"browser_support": browser_support}), \
                  patch("app.target_check.check_reference_target", side_effect=RuntimeError("Advisory unavailable")) as advisory, \
                  patch("app.runner.inspect_observation", side_effect=PreparationReached) as inspect:
                 with self.assertRaises(PreparationReached):

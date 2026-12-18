@@ -5,9 +5,9 @@ import vm from 'node:vm';
 import ts from 'typescript';
 
 const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
-function harness({memory=8, remoteFailure=false, startupDelay=0, size=1024} = {}) {
+function harness({memory=8, remoteFailure=false, startupDelay=0, size=1024, playback} = {}) {
   const frames = Array.from({length:20}, (_, index) => ({path:`science/${index}.fits`,error:null,width:size,height:size}));
-  const completed = new Set(), owners = [], remote = [], progress = [];
+  const completed = new Set(), owners = [], remote = [], progress = [], requests = [];
   let active = 0, peak = 0, cancelled = false, terminated = 0;
   const measure = async (index, lane) => {
     active++; peak = Math.max(peak, active); lane.push(index);
@@ -22,6 +22,7 @@ function harness({memory=8, remoteFailure=false, startupDelay=0, size=1024} = {}
         let result, error;
         if (message.command === 'preparation-setup') { await delay(startupDelay); result = true; }
         else {
+          requests.push(message);
           await measure(message.index, remote);
           if (remoteFailure) error = 'Interpreter stopped';
           else result = {...message, files:[], artifacts:[]};
@@ -35,15 +36,16 @@ function harness({memory=8, remoteFailure=false, startupDelay=0, size=1024} = {}
   const source = ts.transpileModule(readFileSync(new URL('../services/browser_runner/frame-preparation.ts', import.meta.url),'utf8'),
     {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   vm.runInNewContext(source,{exports,Worker,Blob,Uint8Array,navigator:{hardwareConcurrency:8,deviceMemory:memory},location:{origin:'https://example.test'},setTimeout,clearTimeout});
-  const runner = new exports.BrowserFramePreparation({jobId:'job',workerURL:'/worker.js',current:()=>!cancelled,progress:value=>progress.push(value),
+  const runner = new exports.BrowserFramePreparation({jobId:'job',workerURL:'/worker.js',current:()=>!cancelled,progress:value=>progress.push(value),playback,
     rpc:async (command, body) => {
+      if (command === 'preparation-local') requests.push(body);
       if (command === 'preparation-plan') return {token:'token',revision:'revision',identity:'identity',review:{frames},remaining:frames.map((_,index)=>index),calibrations:[],status:status()};
       if (command === 'preparation-source') return new Uint8Array([body.index]);
       if (command === 'preparation-local') await measure(body.index,owners);
       if (command === 'preparation-commit' || command === 'preparation-local') {completed.add(body.index);return status();}
       throw new Error(command);
     }});
-  return {runner,completed,owners,remote,progress,get peak(){return peak;},get terminated(){return terminated;},cancel(){cancelled=true;runner.cancel();}};
+  return {runner,completed,owners,remote,progress,requests,get peak(){return peak;},get terminated(){return terminated;},cancel(){cancelled=true;runner.cancel();}};
 }
 
 test('two processing lanes overlap, stay bounded, and collect every original frame once', async () => {
@@ -82,6 +84,16 @@ test('short observations finish without waiting for an unused interpreter to sta
   await Promise.race([run.runner.run('revision'), delay(500).then(() => { throw Error('Waited for unused worker'); })]);
   assert.equal(run.completed.size,20); assert.equal(run.remote.length,0);
   assert.equal(run.terminated,1);
+});
+
+test('a review nobody is watching has both lanes check frames without making playback images', async () => {
+  const hidden = harness({playback:false}); await hidden.runner.run('revision');
+  assert.ok(hidden.owners.length && hidden.remote.length);
+  assert.equal(hidden.requests.length,20);
+  assert.ok(hidden.requests.every(request => request.playback === false));
+  const shown = harness(); await shown.runner.run('revision');
+  assert.equal(shown.requests.length,20);
+  assert.ok(shown.requests.every(request => !('playback' in request)));
 });
 
 test('cancellation stops new work and ignores late progress', async () => {

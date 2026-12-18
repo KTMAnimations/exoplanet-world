@@ -36,14 +36,14 @@ class BrowserParallelPreparationTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def remote_frame(self, index):
+    def remote_frame(self, index, playback=True):
         name = self.review["frames"][index]["path"]
         source = self.owner / "dataset" / name
         destination = self.remote / "dataset" / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, destination)
         self.context.source_hashes[index] = self.context.session.digest(source)
-        result = self.remote_context.measure(index)
+        result = self.remote_context.measure(index, playback=playback)
         self.context.validate_result(result)
         for path in result["artifacts"]:
             destination = self.owner / path
@@ -80,6 +80,55 @@ class BrowserParallelPreparationTests(unittest.TestCase):
                 full = engine.frame(self.owner, {"index": 0, "revision": self.revision}, calibrated=True)
             self.assertEqual(full["histogram"], preview["histogram"])
             self.assertEqual(full["auto_limits"], preview["auto_limits"])
+
+    def test_checks_without_playback_images_match_and_the_image_is_made_when_first_viewed(self):
+        expected = engine.prepare_frames(self.expected)
+        shown = Preparation(self.expected, self.revision)
+        with patch("app.preview._pixel_preview", side_effect=AssertionError("playback image made during the checks")):
+            for index in [3, 0, 5, 1, 4, 2]:
+                result = self.remote_frame(index, playback=False) if index % 2 else self.context.measure(index, playback=False)
+                self.assertNotIn("preview", result)
+                actual = self.context.commit(result)
+        self.assertEqual(actual["state"], "succeeded")
+        self.assertEqual(actual["frames"], expected["frames"])
+        self.assertFalse((self.owner / "previews").exists())
+        for index in range(6):
+            with_image = shown.measure(index)
+            self.assertIn("preview", with_image)
+            checked = actual["frames"][self.review["frames"][index]["path"]]
+            self.assertEqual(with_image["info"], {key: value for key, value in checked.items() if key != "screening"})
+            self.assertIsNone(cached_preview(self.owner, index, self.revision))
+            request = {"index": index, "revision": self.revision, "resolution": "preview"}
+            self.assertEqual(engine.frame(self.owner, request, calibrated=True), engine.frame(self.expected, request, calibrated=True))
+
+    def test_unchanged_pixels_are_checked_the_same_without_playback_images(self):
+        # No calibration frames: the branch that reads the original pixels as they are.
+        plain = self.root / "plain"
+        fixtures.BrowserFramePreviewTests.preparation_dataset(plain, 6)
+        shutil.rmtree(plain / "dataset" / "darks")
+        with_images, without = Preparation(plain, self.revision), Preparation(plain, self.revision)
+        for index in range(6):
+            shown = with_images.measure(index)
+            with patch("app.preview._pixel_preview", side_effect=AssertionError("playback image made during the checks")):
+                hidden = without.measure(index, playback=False)
+            self.assertEqual(shown["info"]["calibration"]["applied"], [])
+            self.assertIn("preview", shown)
+            self.assertNotIn("preview", hidden)
+            for key in ("info", "measurement", "artifacts"):
+                self.assertEqual(hidden[key], shown[key])
+
+    def test_a_request_without_playback_reaches_the_frame_check(self):
+        from app import browser_frame_preparation
+        request = {"jobId": "job", "command": "preparation-local", "revision": self.revision, "token": self.context.token}
+        with patch.object(engine, "root_for", return_value=self.owner), \
+                patch.dict(browser_frame_preparation.contexts, {str(self.owner): self.context}), \
+                patch.object(self.context, "measure", wraps=self.context.measure) as measure:
+            engine.dispatch({**request, "index": 0, "playback": False})
+            measure.assert_called_with(0, playback=False)
+            engine.dispatch({**request, "index": 1})
+            measure.assert_called_with(1, playback=True)
+        self.assertIsNone(cached_preview(self.owner, 0, self.revision))
+        self.assertIsNotNone(cached_preview(self.owner, 1, self.revision))
 
     def test_partial_checkpoint_resumes_without_repeating_completed_frames(self):
         self.context.commit(self.remote_frame(4))

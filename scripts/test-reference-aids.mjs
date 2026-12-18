@@ -12,6 +12,12 @@ function moduleAt(path, mocks, globals = {}) {
     mocks['@/lib/execution-context'] ??= { ExecutionContext: { value: 'server' } };
     mocks['@/lib/execution-context'].useObservationFetch ??= () => globals.fetch;
   }
+  // The review paces its debounces from a worker (src/lib/background-timer.ts). A test that does not
+  // supply that timer receives them through its own setTimeout.
+  mocks['@/lib/background-timer'] ??= { backgroundTimeout: (callback, delay) => {
+    const timer = (globals.setTimeout ?? setTimeout)(callback, delay);
+    return () => (globals.clearTimeout ?? clearTimeout)(timer);
+  } };
   const source = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
@@ -659,6 +665,51 @@ test('quick frame browsing cancels delayed solves and submits only the final ref
   assert.equal(solves.length, 1);
   assert.equal(solves[0].reference_file, 'third.fits');
   harness.cleanup();
+});
+
+test('the waits before the automatic solve and the target check keep their length in a hidden tab', async () => {
+  // Chrome holds a hidden tab's page timers back to the next whole second, and auto mode reviews in a
+  // tab nobody is looking at. Both waits are paced from a worker instead, at their usual length.
+  const worker = [], page = [], solves = [];
+  const background = { backgroundTimeout: (callback, delay) => {
+    const timer = { callback, delay, cancelled: false }; worker.push(timer);
+    return () => { timer.cancelled = true; };
+  } };
+  const harness = hookHarness('../src/components/reference-aids.tsx', aidProps, async (url, options) => {
+    if (options.method === 'POST') { solves.push(JSON.parse(options.body)); return new Response(JSON.stringify(solution('queued'))); }
+    return new Response(JSON.stringify(solution('idle')));
+  }, { '@/lib/background-timer': background }, { setTimeout: (callback, delay) => { page.push(delay); return page.length; }, clearTimeout() {} });
+  await harness.settle();
+  assert.deepEqual(worker.filter(timer => !timer.cancelled).map(timer => timer.delay), [500]);
+  assert.equal(page.includes(500), false, 'No page timer stands between the restored status and the solve');
+  assert.deepEqual(solves, []);
+  worker.find(timer => !timer.cancelled).callback(); await harness.settle();
+  assert.equal(solves.length, 1);
+  // Changing the reference before the wait ends withdraws that solve.
+  const before = worker.length;
+  await harness.settle({ ...aidProps, reference: { ...aidReference, reference_file: 'second.fits' } });
+  const second = worker.slice(before).filter(timer => !timer.cancelled);
+  assert.equal(second.length, 1);
+  await harness.settle({ ...aidProps, reference: { ...aidReference, reference_file: 'third.fits' } });
+  assert.equal(second[0].cancelled, true);
+  harness.cleanup();
+
+  const effects = [], delays = [];
+  let cancelled = 0, requests = 0;
+  const check = moduleAt('../src/components/reference-target-check.tsx', {
+    react: { useEffect: callback => effects.push(callback), useState: value => [value, () => {}] },
+    'react/jsx-runtime': { jsx: () => null, jsxs: () => null },
+    '@/lib/api-response': moduleAt('../src/lib/api-response.ts', {}, { Error }),
+    '@/lib/target-check': moduleAt('../src/lib/target-check.ts', {}),
+    '@/lib/background-timer': { backgroundTimeout: (callback, delay) => { delays.push(delay); return () => { cancelled++; }; } },
+  }, { fetch: async () => { requests++; return Response.json({}); }, AbortController, AbortSignal, Error,
+    setTimeout: () => assert.fail('The target check must not wait on a page timer'), clearTimeout() {} }).ReferenceTargetCheck;
+  check({ jobId: 'job', reference: 'frame.fits.fz', revision: 'a'.repeat(64), target: [1112, 1209], paused: false, disabled: false, onCheck() {} });
+  const cleanup = effects[0]();
+  assert.deepEqual(delays, [350]);
+  assert.equal(requests, 0);
+  cleanup();
+  assert.equal(cancelled, 1);
 });
 
 test('a catalog outage does not claim that a successfully solved frame is missing its target', async () => {

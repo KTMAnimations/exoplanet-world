@@ -1063,6 +1063,20 @@ test('frame preparation continues to completion without status polling',async()=
   h.workspace.dispose();
 });
 
+test('a hidden review has frames checked without playback images, under the same status as a visible one',async()=>{
+  const url='/api/jobs/job/review/preparation?revision=rev';
+  for(const [headers,playback] of [[{'x-frame-playback':'none'},[false,false,false]],[undefined,[undefined,undefined,undefined]]]){
+    const h=browserAdapter();
+    assert.equal((await h.workspace.fetch(url,headers?{headers}:undefined)).status,200);
+    for(let i=0;i<30&&h.workspace.preparation;i++)await new Promise(resolve=>setImmediate(resolve));
+    // A request without the header reads the status the hidden review's request started.
+    assert.equal((await(await h.workspace.fetch(url)).json()).state,'succeeded');
+    assert.deepEqual(h.commands.filter(item=>item.command==='preparation-local').map(item=>item.playback),playback);
+    assert.equal(h.commands.filter(item=>item.command==='preparation-plan').length,1);
+    h.workspace.dispose();
+  }
+});
+
 test('foreground computation cancels optional preparation and ignores its late status',async()=>{
   const h=browserAdapter({holdPreparation:true});
   const url='/api/jobs/job/review/preparation?revision=rev';

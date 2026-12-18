@@ -8,9 +8,11 @@ import numpy as np
 
 try:
     from .exotic_candidates import candidate_clip, candidate_fitter
+    from .exotic_fit_reuse import ReusedFits
     from .exotic_fit_validation import guarded_fitter
 except ImportError:
     from exotic_candidates import candidate_clip, candidate_fitter
+    from exotic_fit_reuse import ReusedFits
     from exotic_fit_validation import guarded_fitter
 
 
@@ -43,8 +45,12 @@ def capture_fit_rows(original, *, optimize=False):
     code = next(item for item in compiled.co_consts if isinstance(item, CodeType) and item.co_name == original.__name__)
     namespace = original.__globals__
     if optimize:
+        fitter = namespace["lc_fitter"]
+        trial = candidate_fitter(fitter)
+        # Validation stays outside the reuse, so it checks every trial's inputs
+        # and result. Any fitter other than the pinned search class is untouched.
         namespace = dict(namespace, sigma_clip=candidate_clip(tree, namespace["sigma_clip"]),
-                         lc_fitter=guarded_fitter(candidate_fitter(namespace["lc_fitter"])))
+                         lc_fitter=guarded_fitter(trial if trial is fitter else ReusedFits(trial)))
     return wraps(original)(FunctionType(code, namespace, original.__name__, original.__defaults__))
 
 

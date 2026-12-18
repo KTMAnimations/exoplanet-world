@@ -18,7 +18,7 @@ test('frame preparation reconnects after exhausted network retries without reope
   const timers = new Map(), states = [], errors = [], events = new EventTarget();
   let calls = 0, serial = 0, cleanup;
   vm.runInNewContext(body, { useEffect: callback => { cleanup = callback(); }, preparationRevision: 'revision', preparationRetry: 0,
-    job: { id: 'job' }, execution: 'server', review: { on_demand_calibration: true }, AbortController, Error, URLSearchParams, window: events,
+    job: { id: 'job' }, execution: 'server', headless: false, review: { on_demand_calibration: true }, AbortController, Error, URLSearchParams, window: events,
     fetch: async () => ++calls <= 3 ? Response.json({ error: 'Service unavailable.' }, { status: 503 })
       : Response.json({ revision: 'revision', state: 'succeeded', frames: {} }),
     setFramePreparation: next => states.push(next), setPreparationError: error => errors.push(error), readApiResponse, apiErrorMessage,
@@ -44,7 +44,7 @@ test('browser preparation progress updates in hidden tabs while server status re
   const body = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   for (const [execution, visibilityState] of [['browser', 'visible'], ['browser', 'hidden'], ['server', 'visible']]) {
     const delays = [], states = []; let next, calls = 0, cleanup, cancelled = 0;
-    vm.runInNewContext(body, { execution, document: { visibilityState }, review: { on_demand_calibration: true }, useEffect: callback => { cleanup = callback(); },
+    vm.runInNewContext(body, { execution, headless: false, document: { visibilityState }, review: { on_demand_calibration: true }, useEffect: callback => { cleanup = callback(); },
       preparationRevision: 'revision', preparationRetry: 0, job: { id: 'job' },
       AbortController, Error, URLSearchParams, window: new EventTarget(),
       fetch: async () => Response.json({ revision: 'revision', state: ++calls === 1 ? 'preparing' : 'succeeded', frames: {} }),
@@ -66,6 +66,83 @@ test('browser preparation progress updates in hidden tabs while server status re
     assert.equal(calls, 2); cleanup();
     if (execution === 'browser') assert.ok(cancelled >= 1, 'Leaving the review cancels the pending tick');
   }
+});
+
+test('only a hidden Local review asks for frame checks without playback images', async () => {
+  const source = readFileSync(new URL('../src/components/observation-selection.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  useEffect(() => {\n    if (!preparationRevision)');
+  const end = source.indexOf('\n\n  const aidReference', start);
+  const body = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const asked = {};
+  for (const [execution, headless] of [['browser', true], ['browser', false], ['server', true]]) {
+    let cleanup;
+    vm.runInNewContext(body, { execution, headless, document: { visibilityState: 'hidden' }, review: { on_demand_calibration: true },
+      useEffect: callback => { cleanup = callback(); }, preparationRevision: 'revision', preparationRetry: 0, job: { id: 'job' },
+      AbortController, Error, URLSearchParams, window: new EventTarget(),
+      fetch: async (url, options) => { asked[`${execution}:${headless}`] = [url, options.headers]; return Response.json({ revision: 'revision', state: 'succeeded', frames: {} }); },
+      setFramePreparation() {}, setPreparationError() {}, readApiResponse, apiErrorMessage, setTimeout() {}, clearTimeout() {}, backgroundTimeout: () => () => {} });
+    await new Promise(setImmediate);
+    cleanup();
+  }
+  // The same address either way: the browser workspace keys a night's check status by it.
+  for (const [url] of Object.values(asked)) assert.equal(url, '/api/jobs/job/review/preparation?revision=revision');
+  assert.deepEqual({ ...asked['browser:true'][1] }, { 'x-frame-playback': 'none' });
+  assert.equal(asked['browser:false'][1], undefined);
+  assert.equal(asked['server:true'][1], undefined);
+});
+
+test('the waits before the planet lookup and the other-planet check keep their length in a hidden tab', async () => {
+  // Auto mode reviews in a hidden tab, where Chrome holds page timers back to the next whole second.
+  const source = readFileSync(new URL('../src/components/observation-selection.tsx', import.meta.url), 'utf8');
+  const slice = (from, to) => {
+    const start = source.indexOf(from), end = source.indexOf(to, start);
+    assert.ok(start >= 0 && end > start, from);
+    return ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  };
+  const timers = () => {
+    const made = [];
+    return { made, setTimeout: (callback, delay) => { made.push({ kind: 'page', delay, callback }); return made.length; }, clearTimeout() {},
+      backgroundTimeout: (callback, delay) => { const timer = { kind: 'worker', delay, callback, cancelled: false }; made.push(timer); return () => { timer.cancelled = true; }; } };
+  };
+  const flush = () => new Promise(setImmediate);
+
+  const lookup = timers(), lookups = [], requests = [];
+  let cleanup;
+  vm.runInNewContext(slice('  useEffect(() => {\n    if (disabled || !review || !lookupName', '\n\n  const reviewRevision = review?.revision;'), {
+    ...lookup, useEffect: callback => { cleanup = callback(); }, disabled: false, manualParameters: false, lookupName: 'WASP-12 b',
+    review: { settings: { planet_name: 'WASP-12 b' } }, job: { id: 'job' }, planetTimingTimes: [], choosePlanet() {}, choiceRef: { current: null },
+    AbortController, AbortSignal, URLSearchParams, Error,
+    setPlanetLookup: state => lookups.push(state), fetch: async url => { requests.push(url); throw new Error('offline'); } });
+  assert.deepEqual(lookup.made.map(timer => [timer.kind, timer.delay]), [['worker', 250]]);
+  assert.deepEqual(requests, []);
+  lookup.made[0].callback(); await flush();
+  assert.deepEqual(requests, ['/api/planet-identity?name=WASP-12+b']);
+  assert.deepEqual(lookups.map(state => state.state), ['loading', 'unavailable']);
+  // A failed lookup is asked again after its usual, longer wait.
+  assert.deepEqual(lookup.made.slice(1).map(timer => [timer.kind, timer.delay]), [['page', 5000]]);
+  cleanup();
+
+  const pending = timers();
+  vm.runInNewContext(slice('  useEffect(() => {\n    if (disabled || !review || !lookupName', '\n\n  const reviewRevision = review?.revision;'), {
+    ...pending, useEffect: callback => { cleanup = callback(); }, disabled: false, manualParameters: false, lookupName: 'WASP-12 b',
+    review: { settings: { planet_name: 'WASP-12 b' } }, job: { id: 'job' }, planetTimingTimes: [], choosePlanet() {}, fetch() {}, AbortController });
+  cleanup();
+  assert.equal(pending.made[0].cancelled, true, 'Leaving the review withdraws a lookup that has not started');
+
+  const sibling = timers(), checked = [], found = [];
+  const match = { candidates: [] };
+  vm.runInNewContext(slice('  useEffect(() => {\n    const host = catalogHost(planetName);', '\n  const siblings = useMemo('), {
+    ...sibling, useEffect: callback => { cleanup = callback(); }, disabled: false, reviewRevision: 'rev', planetName: 'WASP-12 b',
+    planetTimingTimes: [2460000.5, 2460000.6], catalogHost, isCandidate: () => false, planetCatalogKey: name => name, AbortController,
+    timingMatches: { current: new Map([['WASP-12\n2460000.5,2460000.6', match]]) },
+    setSiblingTiming: value => found.push(value), setSiblingsChecked: value => checked.push(value),
+    fetch: async () => assert.fail('The lookup already answered this') });
+  assert.deepEqual(sibling.made.map(timer => [timer.kind, timer.delay]), [['worker', 500]]);
+  sibling.made[0].callback(); await flush();
+  assert.deepEqual(checked, ['rev\nWASP-12 b']);
+  assert.equal(found[0].match, match);
+  cleanup();
+  assert.equal(sibling.made[0].cancelled, true);
 });
 
 test("reduction image view is unavailable when a frame has no applicable calibration", () => {

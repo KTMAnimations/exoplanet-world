@@ -10,6 +10,7 @@ import type { FramePreview } from "@/lib/frames";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { DetectedSourcesPreview } from "./detected-sources-preview";
 import { pixelsForFrame } from "@/lib/fits-display";
+import { backgroundTimeout } from "@/lib/background-timer";
 import { ComparisonSuggestions, type SuggestedMarker, type SuggestionRequest } from "./comparison-suggestions";
 import type { Pixel } from "@/lib/reduction-selection";
 import { catalogHost, needsAstrometryKey, plateSolutionMessage, plateSolveActive, solvedTargetPixel, validateAidReference, type CalibrationReport, type CalibratedPreview, type PlateSolution, type PlateSolverName, type ReferenceActivity } from "@/lib/reference-aids";
@@ -272,12 +273,12 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     if (!needsSolve && !retryEarlyFailure) return;
     if (plateSolveActive(currentSolution.state) && !otherVersion && !currentSolution.superseded) return;
     if (currentSolution.solver === "header" && automaticAttempt.current !== attempt) onSolution(null);
-    const timer = setTimeout(() => {
+    // Paced from a worker: a hidden tab holds a page timer back to the next whole second.
+    return backgroundTimeout(() => {
       if (automaticAttempt.current === attempt) return;
       automaticAttempt.current = attempt;
       void solve(solver, false, reusable, preparingDuringReview, preparingDuringReview && suggestDuringReview);
     }, 500);
-    return () => clearTimeout(timer);
   }, [browser, autoStart, preparingDuringReview, suggestDuringReview, disabled, calibrating, starting, stopping, solver, currentSolution, jobId, reference, planetName, showCalibrated, solve, needsSolve, reusable, otherVersion, automaticIdentity, automaticKey, onSolution]);
   const stop = async () => {
     solveGeneration.current += 1;

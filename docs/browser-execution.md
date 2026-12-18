@@ -325,6 +325,14 @@ Where the review needs a person, such as an unlisted filter or no plate solution
 row says "Needs review" and the queue moves on; switching auto mode on again retries
 those. The queue never submits.
 
+A hidden tab holds page timers back to the next whole second, so the review's short
+waits (before the planet lookup, the other-planet check, the automatic plate solve and
+the target check) are paced by `backgroundTimeout`, as its frame-check polling is.
+The hidden review asks for frame checks without playback images (`x-frame-playback:
+none` on its preparation request, `playback: false` to the interpreter): the checks,
+warnings and background measurements are the same, and a frame's playback image is
+made when a viewer first asks for it.
+
 "Add to queue" in an archive list sends nothing to the server. The dataset joins a list
 of picks in the browser (`AutoImport`, up to 2,000), and the queue imports them one
 request at a time, keeping at most three unrun observations ahead of the one it is

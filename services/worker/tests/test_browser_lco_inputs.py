@@ -1,6 +1,7 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -36,7 +37,8 @@ class BrowserLcoInputTests(unittest.TestCase):
                     print('EXOTIC startup diagnostics')
                     print(failure, flush=True)
                     return 1
-                with patch.dict(sys.modules, {'browser_support': SimpleNamespace(browser_progress=lambda _: nullcontext())}), \
+                # The engine names the job's folder in the environment, as its own interpreter expects.
+                with patch.dict(os.environ), patch.dict(sys.modules, {'browser_support': SimpleNamespace(browser_progress=lambda _: nullcontext())}), \
                         patch('app.runner.inspect_observation', return_value=SimpleNamespace(initialization_path=str(initialization))), \
                         patch('app.science_protocol.record'), patch('app.planet_parameters.catalog_mode', return_value='-nasa'), \
                         patch('app.exotic_process.reduction_main', side_effect=failed_run), \

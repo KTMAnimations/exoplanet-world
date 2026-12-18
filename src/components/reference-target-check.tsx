@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useObservationFetch } from "@/lib/execution-context";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
+import { backgroundTimeout } from "@/lib/background-timer";
 import type { Pixel } from "@/lib/reduction-selection";
 import { nightTargetNotice, targetCheckIdentity, targetFrameFlags, type TargetCheckNotice, type TargetCheckResult, type TargetFrameFlag } from "@/lib/target-check";
 
@@ -30,8 +31,9 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
     let failures = 0, reported = false;
     const publish = (next: TargetCheckNotice) => { setNotice(next); onCheck(next); };
     publish({ identity, state: "checking", message: "Checking target star…" });
-    let timer: ReturnType<typeof setTimeout>;
-    const later = (delay: number) => { if (!controller.signal.aborted) timer = setTimeout(() => void check(), delay); };
+    // Paced from a worker: a hidden tab holds a page timer back to the next whole second.
+    let cancel = () => {};
+    const later = (delay: number) => { if (!controller.signal.aborted) cancel = backgroundTimeout(() => void check(), delay); };
     // Ask for a decision once, then keep trying quietly: the engine was usually
     // busy or starting, and the answer arrives without anyone pressing Retry.
     const report = (reason: unknown) => {
@@ -81,8 +83,8 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
         later(QUIET_RETRY);
       }
     };
-    timer = setTimeout(() => void check(), 350);
-    return () => { controller.abort(); clearTimeout(timer); };
+    later(350);
+    return () => { controller.abort(); cancel(); };
     // The stable serialized identity includes the target coordinates.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetch, identity, paused, disabled, attempt, onCheck]);

@@ -2358,6 +2358,9 @@ export class BrowserWorkspace {
             current: () => this.preparation?.runner === runner && !this.disposed && !this.active && !this.mounting,
             progress: status => { this.cache.set(key, status); },
             cores: coresPerObservation,
+            // A review nobody is watching (auto mode's hidden one) shows no frames. It says so in a plain header
+            // object; anything else keeps the playback images.
+            playback: (init?.headers as Record<string, string> | undefined)?.["x-frame-playback"] !== "none",
           });
           const preparation = this.preparation = {jobId:id, revision, runner, done: Promise.resolve()};
           const unwatch = job.preparedOnly ? watchForegroundComputation(busy => { if (busy && job.preparedOnly) runner.cancel(); }) : () => {};

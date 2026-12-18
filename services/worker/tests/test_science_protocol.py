@@ -64,6 +64,22 @@ def test_native_and_wasm_calibration_caches_cannot_collide():
         key: value for key, value in portable.items() if key != 'platform'}
 
 
+def test_frame_checks_read_the_installed_library_versions_once():
+    from app import science_protocol
+    science_protocol._library_versions.cache_clear()
+    try:
+        with patch("app.science_protocol.version", wraps=science_protocol.version) as lookup:
+            first = calibration_runtime()
+            assert [calibration_runtime() for _ in range(3)] == [first] * 3
+        assert sorted(call.args[0] for call in lookup.call_args_list) == ["astropy", "ccdproc", "numpy"]
+        assert list(first) == ["platform", "numpy", "astropy", "ccdproc"]
+        # Each caller stores its own copy in a calibration report.
+        first["numpy"] = "changed"
+        assert calibration_runtime()["numpy"] != "changed"
+    finally:
+        science_protocol._library_versions.cache_clear()
+
+
 def test_native_host_rejects_a_stale_science_bundle_before_starting_a_calculation(tmp_path):
     (tmp_path/'runtime.json').write_text(json.dumps({'workerSha256': 'old'}))
     with patch('app.exotic_portable.runtime_directory', return_value=tmp_path), patch('app.exotic_reduction.shutil.which', return_value='/node'):

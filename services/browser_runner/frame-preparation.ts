@@ -21,6 +21,8 @@ export class BrowserFramePreparation {
     progress: (status: FramePreparation) => void;
     /** Processor cores this observation can count on, when the tab works on several at once. */
     cores?: () => number;
+    /** False when no viewer will show these frames: check them without making playback images. */
+    playback?: boolean;
   }) {}
 
   cancel() {
@@ -73,7 +75,7 @@ export class BrowserFramePreparation {
     const warmed = plan.remaining.filter(index => prepared.has(index));
     const queue = plan.remaining.filter(index => !prepared.has(index));
     let secondaryBusy = false;
-    const request = (index: number) => ({index, revision, token:plan.token});
+    const request = (index: number) => ({index, revision, token:plan.token, ...(this.options.playback === false ? {playback:false} : {})});
     const local = async (index: number) => {
       if (!this.current()) return;
       const status = await rpc<FramePreparation>("preparation-local", request(index));

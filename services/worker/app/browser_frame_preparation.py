@@ -160,7 +160,7 @@ class Preparation:
             raise ValueError("Invalid preparation frame")
         return self.review["frames"][index]
 
-    def measure(self, index):
+    def measure(self, index, playback=True):
         frame = self.review["frames"][index]
         overview = {}
         saved = read_archive_preview(self.warmed[frame["path"]]) if frame["path"] in self.warmed and not frame.get("error") else None
@@ -175,7 +175,7 @@ class Preparation:
             measurement = saved.pop("measurement")
             overview = saved
         else:
-            info, measurement = FramePreparation.measure(frame, self.session, self.revision, overview=overview)
+            info, measurement = FramePreparation.measure(frame, self.session, self.revision, overview=overview, playback=playback)
         result = {"index": index, "token": self.token, "revision": self.revision,
                   "info": info, "measurement": measurement, "artifacts": []}
         if not frame.get("error") and not info.get("calibration_error"):

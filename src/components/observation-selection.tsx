@@ -273,8 +273,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         }
       })();
     };
-    const timer = setTimeout(() => { setPlanetLookup({ query: lookupName, state: "loading" }); lookup(); }, 250);
-    return () => { controller.abort(); clearTimeout(timer); clearTimeout(retry); };
+    // Paced from a worker, as the frame checks are: a hidden tab holds a page timer back to the next whole second.
+    const cancel = backgroundTimeout(() => { setPlanetLookup({ query: lookupName, state: "loading" }); lookup(); }, 250);
+    return () => { controller.abort(); cancel(); clearTimeout(retry); };
     // An automatic prefill must not restart this lookup with its own guess.
     // Manual edits are fenced by choiceRef before either result is applied.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -286,7 +287,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (disabled || !reviewRevision || !host || isCandidate(planetName) || !planetTimingTimes.length) return;
     const key = `${planetCatalogKey(host)}\n${planetTimingTimes.join()}`;
     const controller = new AbortController();
-    const timer = setTimeout(() => void (async () => {
+    const cancel = backgroundTimeout(() => void (async () => {
       try {
         let match = timingMatches.current.get(key);
         if (!match) {
@@ -299,7 +300,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         if (!controller.signal.aborted) { setSiblingTiming({ revision: reviewRevision, planet: planetName, match }); setSiblingsChecked(`${reviewRevision}\n${planetName}`); }
       } catch { if (!controller.signal.aborted) setSiblingsChecked(`${reviewRevision}\n${planetName}`); /* Other planets' transit windows are advisory; frames stay as reviewed. */ }
     })(), 500);
-    return () => { controller.abort(); clearTimeout(timer); };
+    return () => { controller.abort(); cancel(); };
   }, [fetch, disabled, reviewRevision, planetName, planetTimingTimes]);
   const siblings = useMemo(() => siblingTiming && siblingTiming.revision === reviewRevision && planetCatalogKey(siblingTiming.planet) === planetCatalogKey(planetName)
     ? siblingTransits(siblingTiming.match, siblingTiming.planet, timedFrames) : null, [siblingTiming, reviewRevision, planetName, timedFrames]);
@@ -527,6 +528,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       try {
         const response = await fetch(`/api/jobs/${job.id}/review/preparation?${new URLSearchParams({ revision: preparationRevision })}`, {
           method: retry ? "POST" : "GET", cache: "no-store", signal: abort.signal,
+          // A hidden review shows no frames: have Local check them without making playback images.
+          ...(headless && execution === "browser" ? { headers: { "x-frame-playback": "none" } } : {}),
         });
         const next = await readApiResponse<FramePreparation>(response, "Could not check frame preparation");
         if (next.revision !== preparationRevision) throw new Error("The observation changed. Reload its review.");
@@ -556,7 +559,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       timer = setTimeout(() => void poll(), 0);
     else void poll(preparationRetry > 0);
     return () => { abort.abort(); clearTimeout(timer); stopTick(); window.removeEventListener("online", reconnect); window.removeEventListener("focus", reconnect); };
-  }, [fetch, job.id, preparationRevision, preparationRetry, execution, review?.on_demand_calibration]);
+  }, [fetch, job.id, preparationRevision, preparationRetry, execution, review?.on_demand_calibration, headless]);
 
   const aidReference = useMemo(() => referencePreview && referencePreview.file === referencePath && referencePreview.frame_review_revision === review?.revision
     ? { width: referencePreview.width, height: referencePreview.height, reference_file: referencePreview.file,
