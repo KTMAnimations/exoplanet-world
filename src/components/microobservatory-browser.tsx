@@ -216,7 +216,9 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
     else void importRun(run);
   };
   const queue = (run: ArchiveRun) => picks?.add(provider, { runId: run.id, name: run.target, night: run.night, frames: run.frames, ...(isLco ? { query: run.query ?? listing?.query } : {}) });
-  const addable = visibleRuns.filter(run => !(isLco && run.refine_query) && (isLco || run.frames + run.darks <= 599)
+  // "Add N to queue" works down the whole list, a page at a time, whether or not those rows are on screen yet.
+  const queueable = isLco ? sessions.flatMap(group => expanded.has(group.key) ? group.runs : [group.runs[0]]) : matches;
+  const addable = queueable.filter(run => !(isLco && run.refine_query) && (isLco || run.frames + run.darks <= 599)
     && autoPickAddable(picks, provider, run, run.history, Boolean(run.submissions?.length))).slice(0, ARCHIVE_PAGE);
   const renderRun = (run: ArchiveRun, grouped: boolean) => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>
         <div className="archive-run__identity"><strong>{grouped ? lcoBandLabel(run.filter) : run.target}{isLco && run.status === "candidate" && <span className="lco-host-badge lco-host-badge--candidate">TESS candidate</span>}</strong><span>{run.night} <span aria-hidden="true">·</span> {run.telescope}</span><small>{timeRange(run)}</small>{run.timing && !transitNotes[run.id]?.length && <small>{run.timing.label}</small>}{transitNotes[run.id]?.map(note => <small key={note.text} className={`archive-run__timing${note.level === "warning" ? " archive-run__timing--warning" : ""}`}>{note.text}</small>)}{run.submissions?.map(item=><a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!run.submissions?.length && run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>{item.submitted ? "Submission receipt in your workspace" : "In your workspace"}</Link>)}</div>

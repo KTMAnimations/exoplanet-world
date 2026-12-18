@@ -155,12 +155,19 @@ export function LcoRecentTargets({ query = "", controls, queueing = false, picks
     const known = history[run.id]?.history ?? run.history, job = imported?.[run.id];
     return job && !known?.some(item => item.id === job) ? [...(known ?? []), { id: job, submitted: false, overlap: 1, sameFrames: true }] : known;
   };
-  const addable = view === "sessions" && onQueue ? sessions.slice(0, count).flatMap(group => expanded.has(group.key) ? group.runs : [group.runs[0]])
-    .filter(run => autoPickAddable(picks, "lco", run, past(run), Boolean(history[run.id]?.submissions?.length))).slice(0, ARCHIVE_PAGE) : [];
+  const queueable = view === "sessions" && onQueue ? sessions.slice(0, count).flatMap(group => expanded.has(group.key) ? group.runs : [group.runs[0]])
+    .filter(run => autoPickAddable(picks, "lco", run, past(run), Boolean(history[run.id]?.submissions?.length))) : [];
+  const addable = queueable.slice(0, ARCHIVE_PAGE);
+  // "Add N to queue" works down the list. Rows are checked against the workspace only once shown, so a press
+  // that takes the last of the sessions on screen also shows the next page, ready for the next press.
+  const queueNext = () => {
+    onQueue?.(addable);
+    if (queueable.length <= ARCHIVE_PAGE && sessions.length > count) setCount(count + ARCHIVE_PAGE);
+  };
   const shown = (row: ReactNode) => controls ? createPortal(row, controls) : <div className="lco-host-controls">{row}</div>;
   const reload = () => { generation.current += 1; checking.current.clear(); setHistory({}); setHistoryFailure(null); setSubmissionError(""); setLoading(true); setError(""); setAttempt(value => value + 1); };
   return <div aria-label="LCO exoplanet hosts" aria-busy={loading}>
-    <div className="archive-browser__caption"><span>Importable LCO observations</span><AutoPickAll count={addable.length} disabled={disabled || checkingHistory} onAdd={() => onQueue?.(addable)} /><button type="button" className="archive-refresh" aria-label="Refresh LCO host index" disabled={loading || disabled} onClick={reload}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button></div>
+    <div className="archive-browser__caption"><span>Importable LCO observations</span><AutoPickAll count={addable.length} disabled={disabled || checkingHistory} onAdd={queueNext} /><button type="button" className="archive-refresh" aria-label="Refresh LCO host index" disabled={loading || disabled} onClick={reload}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button></div>
     {loading && !listing && <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading the LCO host index…</p></div>}
     {error && <p className="archive-browser__error" role="alert">{error} Search is still available above.</p>}
     {view === "sessions" && checkingHistory && <p className="lco-host-index-status" role="status">Checking your previous observations…</p>}
