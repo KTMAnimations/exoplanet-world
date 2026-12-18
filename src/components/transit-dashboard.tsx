@@ -1278,8 +1278,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           <NavItem active={view === "gallery"} href="/gallery">Gallery</NavItem>
           <NavItem active={view === "settings"} href="/settings">Settings</NavItem>
         </nav>
-        <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
         <div className="header-actions">
+          <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
           <a className="icon-button" href="https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/" target="_blank" rel="noreferrer" aria-label="NASA Exoplanet Watch help"><CircleHelp /></a>
           {user ? <Link className="account-button account-button--active" href="/settings">{user.observerCode ?? "Account"}<NavigationProgress /></Link>
             : <button className="account-button" onClick={openSignIn}>Sign in</button>}
