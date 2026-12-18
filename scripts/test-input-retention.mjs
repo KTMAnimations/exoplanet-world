@@ -42,7 +42,7 @@ test('browser-owned jobs without server execution metadata never acquire a serve
   }
 });
 
-test('the observation list suppresses expiry only for the browser-owned entries', () => {
+function observationsIndex(queueBad = new Map()) {
   const source = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
   const start = source.indexOf('function ObservationsIndex('), end = source.indexOf('\nfunction Workbench(', start);
   const jsx = (type, props) => ({ type, props });
@@ -53,10 +53,38 @@ test('the observation list suppresses expiry only for the browser-owned entries'
     exports, require: () => ({ jsx, jsxs: jsx }),
     useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}], useEffect() {},
     Date, inputExpiryLabel, jobStatusLabel: job => job.state,
-    Link: 'Link', NavigationProgress: 'NavigationProgress', ArrowRight: 'ArrowRight', AutoQueueStatus: 'AutoQueueStatus', AutoQueueRow: 'AutoQueueRow', AutoPickRows: 'AutoPickRows', useAutoPickCount: () => 0, useAutoRetrying: () => new Set(), badDataReason: () => null, observationPath: id => `/observations/${id}`,
+    Link: 'Link', NavigationProgress: 'NavigationProgress', ArrowRight: 'ArrowRight', AutoQueueStatus: 'AutoQueueStatus', AutoQueueRow: 'AutoQueueRow', AutoPickRows: 'AutoPickRows', useAutoPickCount: () => 0, useAutoRetrying: () => new Set(), useAutoBad: () => queueBad, Trash2: 'Trash2', badDataReason: () => null, observationPath: id => `/observations/${id}`,
   });
+  return exports.index;
+}
+
+test('data the auto queue found unusable is labelled bad data and deleted from its row in one click', () => {
+  const jobs = [{ id: 'none', state: 'ready', target: 'TRAPPIST-1', sourceName: 'Liverpool-TRAPPIST-1-2016-09-19.zip', createdAt: '2026-12-17', inputs: null },
+    { id: 'fine', state: 'ready', target: 'WASP-52', sourceName: 'frames.zip', createdAt: '2026-12-17', inputs: null },
+    { id: 'done', state: 'succeeded', target: 'HAT-P-1 b', sourceName: 'frames.zip', createdAt: '2026-12-17', inputs: null }];
+  const deleted = [], events = [];
+  const tree = observationsIndex(new Map([['none', 'No transit in these frames'], ['done', 'No transit in these frames']]))({
+    loading: false, user: { id: 'owner' }, jobs, onDelete: job => deleted.push(job.id) });
+  const rows = Object.fromEntries(nodes(tree).filter(node => node.type === 'Link').map(row => [row.props.href.split('/').at(-1), nodes(row)]));
+  const pill = row => row.find(node => String(node.props.className).startsWith('job-state'));
+  assert.deepEqual([pill(rows.none).props.children, pill(rows.none).props.className, pill(rows.none).props.title], ['bad data', 'job-state job-state--failed', 'No transit in these frames']);
+  assert.equal(pill(rows.fine).props.children, 'ready');
+  assert.equal(pill(rows.done).props.children, 'succeeded', 'A finished reduction keeps its own label');
+  const remove = rows.none.find(node => node.type === 'button');
+  assert.equal(remove.props['aria-label'], 'Delete TRAPPIST-1');
+  // The row is a link: the button deletes without opening the observation.
+  remove.props.onClick({ preventDefault: () => events.push('prevented'), stopPropagation: () => events.push('stopped') });
+  assert.deepEqual([deleted, events], [['none'], ['prevented', 'stopped']]);
+  for (const id of ['fine', 'done']) {
+    assert.equal(rows[id].some(node => node.type === 'button'), false);
+    assert.ok(rows[id].some(node => node.type === 'ArrowRight'));
+  }
+  assert.equal(rows.none.some(node => node.type === 'ArrowRight'), false);
+});
+
+test('the observation list suppresses expiry only for the browser-owned entries', () => {
   const jobs = ['browser', 'server'].map(id => ({ id, state: 'ready', createdAt: '2026-10-24', inputs: null }));
-  const tree = exports.index({ loading: false, user: { id: 'owner' }, jobs, browserJobIds: ['browser'] });
+  const tree = observationsIndex()({ loading: false, user: { id: 'owner' }, jobs, browserJobIds: ['browser'] });
   const rows = nodes(tree).filter(node => node.type === 'Link');
   assert.equal(nodes(rows.find(row => row.props.href.endsWith('/browser'))).some(node => node.props.className === 'observation-expiry'), false);
   assert.equal(nodes(rows.find(row => row.props.href.endsWith('/server'))).find(node => node.props.className === 'observation-expiry').props.children, 'Could not check source expiry');

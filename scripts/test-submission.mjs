@@ -576,7 +576,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/observation-inputs': { inputExpiryLabel },
     '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },
     '@/components/submit-all': { SubmitAll: 'SubmitAll' },
-    '@/components/auto-queue': { AutoPickRows: 'AutoPickRows', useAutoPickCount: () => windowMocks.autoPickCount ?? 0, useAutoRetrying: () => windowMocks.autoRetrying ?? new Set(), AutoHost: 'AutoHost', AutoModeSettings: 'AutoModeSettings', AutoQueueRow: 'AutoQueueRow', AutoQueueRunner: 'AutoQueueRunner', AutoQueueStatus: 'AutoQueueStatus',
+    '@/components/auto-queue': { AutoPickRows: 'AutoPickRows', useAutoPickCount: () => windowMocks.autoPickCount ?? 0, useAutoRetrying: () => windowMocks.autoRetrying ?? new Set(), useAutoBad: () => windowMocks.autoBad ?? new Map(), AutoHost: 'AutoHost', AutoModeSettings: 'AutoModeSettings', AutoQueueRow: 'AutoQueueRow', AutoQueueRunner: 'AutoQueueRunner', AutoQueueStatus: 'AutoQueueStatus',
       useAutoDriving: id => windowMocks.autoDriving === id ? 'user' : null },
     '@/lib/auto-queue': compile('../src/lib/auto-queue.ts', { './api-response.ts': compile('../src/lib/api-response.ts', {}) }, { Date }),
     '@/lib/auto-mode': { useAutoMode: () => ({ unlocked: Boolean(windowMocks.autoMode), enabled: Boolean(windowMocks.autoMode), setEnabled() {}, setUnlocked() {} }),

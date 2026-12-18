@@ -77,7 +77,7 @@ import { GalleryPlots } from "@/components/gallery-plots";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import { ResultCaution } from "@/components/result-caution";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
-import { AutoHost, AutoModeSettings, AutoPickRows, AutoQueueRow, AutoQueueRunner, AutoQueueStatus, useAutoDriving, useAutoPickCount, useAutoRetrying } from "@/components/auto-queue";
+import { AutoHost, AutoModeSettings, AutoPickRows, AutoQueueRow, AutoQueueRunner, AutoQueueStatus, useAutoBad, useAutoDriving, useAutoPickCount, useAutoRetrying } from "@/components/auto-queue";
 import { badDataReason, enqueueAuto } from "@/lib/auto-queue";
 import { releaseAutoItem, reportAutoReview, setSiteUpdating, useAutoMode, useAutoPicks, useAutoQueue, useAutoStage } from "@/lib/auto-mode";
 
@@ -1252,6 +1252,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const pages: Record<View, React.ReactNode> = {
     observations: <ObservationsIndex loading={loading} user={user} jobs={visibleJobs} accountJobIds={jobs.map(job => job.id)}
       submission={{ submit: openSubmission, busy: submissionBusy || submissionPreparation === "connecting", progress: submissionProgress, error: submissionError, connectOpen }} browserJobIds={browser.jobs.filter(job => !job.serverMode).map(job => job.id)} onNew={beginNew} onSignIn={openSignIn}
+      deleting={jobActionBusy} onDelete={job => void stopObservation(job, true, /^(MicroObservatory|LCO|Liverpool)-/.test(job.sourceName))}
       onJobUpdated={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); if (job.submission?.state === "submitted") void loadGallery(); }} onReconnect={() => setConnectOpen(true)} />,
     workbench: routeJobId && (loading || (user && !activeJob))
       ? <div className="product-page page-enter"><header className="page-head"><h1>Observation</h1></header><section className="records-empty records-empty--message" aria-live="polite">
@@ -1360,14 +1361,16 @@ function NavItem({ children, active, href, pinned = false, onNavigate, onIntent 
   return <Link className={`nav-item${active ? " nav-item--active" : ""}${pinned ? " nav-item--pinned" : ""}`} href={href} onFocus={onIntent} onPointerEnter={onIntent} aria-current={active ? "page" : undefined} onNavigate={onNavigate}>{children}<NavigationProgress /></Link>;
 }
 
-function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds = [], onNew, onSignIn, onJobUpdated, submission = { submit: async () => {}, busy: false, progress: null, error: "", connectOpen: false } }: { submission?: SubmissionPipeline; loading: boolean; user: User | null; jobs: JobRecord[]; accountJobIds?: string[]; browserJobIds?: string[]; onNew: () => void; onSignIn: () => void;
-  onJobUpdated: (job: JobRecord) => void; onReconnect: () => void }) {
+function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds = [], deleting = false, onDelete, onNew, onSignIn, onJobUpdated, submission = { submit: async () => {}, busy: false, progress: null, error: "", connectOpen: false } }: { submission?: SubmissionPipeline; loading: boolean; user: User | null; jobs: JobRecord[]; accountJobIds?: string[]; browserJobIds?: string[]; onNew: () => void; onSignIn: () => void;
+  onJobUpdated: (job: JobRecord) => void; onReconnect: () => void; deleting?: boolean; onDelete?: (job: JobRecord) => void }) {
   const [section, setSection] = useState<"archive" | "activity">("activity");
   const [expiryNow, setExpiryNow] = useState(() => Date.now());
   // Auto mode: queued datasets not imported yet are listed with the observations.
   const picked = useAutoPickCount(user?.id);
   // A failed observation the queue is about to run again is no longer shown as failed.
   const retrying = useAutoRetrying(user?.id);
+  // Data the queue found unusable is labelled as such and can be deleted from its row.
+  const queueBad = useAutoBad(user?.id);
   useEffect(() => {
     const timer = window.setInterval(() => setExpiryNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
@@ -1385,8 +1388,12 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
       : <section className="observation-list"><AutoPickRows userId={user.id} />{visible.map((job) => {
         const expiry = inputExpiryLabel(job, expiryNow, browserJobIds.includes(job.id));
         const warmReview = () => { if (job.state === "ready" && allowListingPreload()) void import("./observation-selection").catch(() => {}); };
+        const bad = badDataReason(job) ?? (["ready", "failed", "cancelled"].includes(job.state) ? queueBad.get(job.id) : undefined) ?? null;
         return <Link key={job.id} onFocus={warmReview} onPointerEnter={warmReview} className="observation-row" href={observationPath(job.id)}>{job.state === "failed" && retrying.has(job.id) ? <span className="job-state job-state--ready">ready</span>
-          : <span className={`job-state job-state--${job.state}`} title={badDataReason(job) ?? undefined}>{badDataReason(job) ? "bad data" : jobStatusLabel(job)}</span>}<div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (job.state === "failed" && retrying.has(job.id) ? "Waiting to run again" : ["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{user && <AutoQueueRow userId={user.id} id={job.id} bad={badDataReason(job)} />}{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : ""}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /><NavigationProgress /></Link>; })}</section>}
+          : <span className={`job-state job-state--${bad ? "failed" : job.state}`} title={bad ?? undefined}>{bad ? "bad data" : jobStatusLabel(job)}</span>}<div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (job.state === "failed" && retrying.has(job.id) ? "Waiting to run again" : ["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{user && <AutoQueueRow userId={user.id} id={job.id} bad={badDataReason(job)} />}{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : ""}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time>{bad && onDelete
+          ? <button type="button" className="observation-row__remove observation-row__remove--delete" disabled={deleting} aria-label={`Delete ${job.target ?? job.sourceName}`} title="Delete"
+              onClick={event => { event.preventDefault(); event.stopPropagation(); onDelete(job); }}><Trash2 aria-hidden="true" /></button>
+          : <ArrowRight />}<NavigationProgress /></Link>; })}</section>}
   </div>;
 }
 

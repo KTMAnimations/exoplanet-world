@@ -346,6 +346,12 @@ export function useAutoRetrying(userId: string | undefined): ReadonlySet<string>
   return useMemo(() => enabled ? new Set(items.filter(item => item.state === "waiting" || item.state === "working").map(item => item.id)) : NONE, [enabled, items]);
 }
 
+/** Observations the queue closed because their data cannot give a light curve, with the short reason. */
+export function useAutoBad(userId: string | undefined): ReadonlyMap<string, string> {
+  const { items } = useAutoQueue(userId);
+  return useMemo(() => new Map(items.flatMap(item => item.state === "failed" && item.bad ? [[item.id, item.bad] as const] : [])), [items]);
+}
+
 /** How many queued datasets have no observation yet, so the list is not called empty while it holds them. */
 export function useAutoPickCount(userId: string | undefined) {
   const { enabled } = useAutoMode();
