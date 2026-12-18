@@ -241,11 +241,20 @@ def coordinated_release(args):
 
 
 def deployed_and_healthy(args, sha):
-    script = '''import json,pathlib,urllib.request
+    # The worker takes a while to answer after a restart, and until it does the health check says 503 "degraded".
+    # That is waited out for up to two minutes; a check still failing then is reported as unhealthy.
+    script = '''import json,pathlib,time,urllib.error,urllib.request
 manifest=json.loads(pathlib.Path('/opt/exoplanet-world-releases/current/.native/web/release.json').read_text())
-with urllib.request.urlopen('http://127.0.0.1:3000/api/health',timeout=15) as response:
- health=json.load(response)
-print(json.dumps({'sha':manifest['sha'],'healthy':health.get('status')=='ok'}))
+healthy=False
+for attempt in range(24):
+ try:
+  with urllib.request.urlopen('http://127.0.0.1:3000/api/health',timeout=15) as response:
+   healthy=json.load(response).get('status')=='ok'
+ except (urllib.error.URLError,OSError,ValueError):
+  healthy=False
+ if healthy: break
+ time.sleep(5)
+print(json.dumps({'sha':manifest['sha'],'healthy':healthy}))
 '''
     result = json.loads(subprocess.check_output(ssh_args(args.host, args.identity) + [shlex.join(['python3','-c',script])], text=True))
     return result.get('sha') == sha and result.get('healthy') is True
