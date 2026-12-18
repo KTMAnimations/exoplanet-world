@@ -3,13 +3,14 @@
 import { useContext, useEffect, useState } from "react";
 import { MicroObservatoryBrowser } from "@/components/microobservatory-browser";
 import { LiverpoolBrowser } from "./liverpool-browser";
+import { RawArchiveBrowser } from "./raw-archive-browser";
 import type { JobRecord } from "@/lib/jobs";
 import type { AutoPicks } from "@/lib/auto-mode";
 
 import { ListingPreloadsContext } from "./listing-preloads-context";
 import { firstLcoSessions, whenIdle } from "@/lib/listing-preloads";
 
-type Provider = "microobservatory" | "lco" | "liverpool";
+type Provider = "microobservatory" | "lco" | "liverpool" | "eso" | "noirlab";
 
 export function PublicArchiveBrowser(props: { onImported: (job: JobRecord) => void; queueing?: boolean; picks?: AutoPicks }) {
   const [provider, setProvider] = useState<Provider>("microobservatory");
@@ -32,9 +33,11 @@ export function PublicArchiveBrowser(props: { onImported: (job: JobRecord) => vo
       <button className={provider === "microobservatory" ? "active" : ""} aria-pressed={provider === "microobservatory"} onClick={() => choose("microobservatory")}>MicroObservatory</button>
       <button className={provider === "liverpool" ? "active" : ""} aria-pressed={provider === "liverpool"} onPointerEnter={() => warm("liverpool", "/api/liverpool")} onFocus={() => warm("liverpool", "/api/liverpool")} onTouchStart={() => warm("liverpool", "/api/liverpool")} onClick={() => choose("liverpool")}>Liverpool Telescope</button>
       <button className={provider === "lco" ? "active" : ""} aria-pressed={provider === "lco"} onPointerEnter={() => warm("lco", firstLcoSessions)} onFocus={() => warm("lco", firstLcoSessions)} onTouchStart={() => warm("lco", firstLcoSessions)} onClick={() => choose("lco")}>Las Cumbres Observatory</button>
+      {(["eso", "noirlab"] as const).map(tab => <button key={tab} className={provider === tab ? "active" : ""} aria-pressed={provider === tab} onPointerEnter={() => warm(tab, `/api/${tab}`)} onFocus={() => warm(tab, `/api/${tab}`)} onTouchStart={() => warm(tab, `/api/${tab}`)} onClick={() => choose(tab)}>{tab === "eso" ? "ESO SPECULOOS" : "NOIRLab"}</button>)}
     </div>
     <div hidden={provider !== "microobservatory"}><MicroObservatoryBrowser {...props} preloads={preloads ?? undefined} onChooseLco={() => choose("lco")} /></div>
     {visited.includes("liverpool") && <div hidden={provider !== "liverpool"}><LiverpoolBrowser {...props} preloads={preloads ?? undefined} active={provider === "liverpool"} /></div>}
     {visited.includes("lco") && <div hidden={provider !== "lco"}><MicroObservatoryBrowser {...props} preloads={preloads ?? undefined} provider="lco" active={provider === "lco"} /></div>}
+    {(["eso", "noirlab"] as const).map(tab => visited.includes(tab) && <div key={tab} hidden={provider !== tab}><RawArchiveBrowser {...props} provider={tab} preloads={preloads ?? undefined} active={provider === tab} /></div>)}
   </>;
 }

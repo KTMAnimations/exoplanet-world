@@ -576,6 +576,11 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
                         from .lco_setup import validate_report
                         metadata = json.loads((work_root / str(request.job_id) / "observing-setup.json").read_text())
                         validate_report(metadata, report)
+                    if observing_setup.get("instrument") in {"eso", "noirlab"}:
+                        from importlib import import_module
+                        validate_archive_report = import_module(f".{observing_setup['instrument']}_setup", __package__).validate_report
+                        metadata = json.loads((work_root / str(request.job_id) / "observing-setup.json").read_text())
+                        validate_archive_report(metadata, report)
                     from . import setup_hints
                     from .credentials import load as load_credentials
                     setup_key = json.dumps(observing_setup, sort_keys=True, default=str)

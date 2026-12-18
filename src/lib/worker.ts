@@ -172,7 +172,11 @@ export async function createWorkerJob(input: {
   liverpoolRun?: string;
   liverpoolQuery?: import("@/lib/liverpool").LiverpoolQuery;
   lcoQuery?: import("@/lib/lco").LcoQuery;
+  archiveProvider?: import("@/lib/raw-archives").RawArchiveProvider;
+  archiveRun?: string;
+  archiveQuery?: import("@/lib/raw-archives").RawArchiveQuery;
 }) {
+  const archive = Boolean(input.microObservatoryRun || input.lcoRun || input.liverpoolRun || input.archiveRun);
   const response = await workerFetch("/jobs", {
     method: "POST",
     headers: headers(),
@@ -184,13 +188,14 @@ export async function createWorkerJob(input: {
       ...(input.microObservatoryRun ? { microobservatory_run: input.microObservatoryRun } : {}),
       ...(input.liverpoolRun ? { liverpool_run: input.liverpoolRun, liverpool_query: input.liverpoolQuery } : {}),
       ...(input.lcoRun ? { lco_run: input.lcoRun, lco_query: input.lcoQuery } : {}),
+      ...(input.archiveRun ? { archive_provider: input.archiveProvider, archive_run: input.archiveRun, archive_query: input.archiveQuery } : {}),
     }),
     cache: "no-store",
-  }, 3, (input.lcoRun || input.liverpoolRun) ? 90_000 : 15_000);
+  }, 3, (input.lcoRun || input.liverpoolRun || input.archiveRun) ? 90_000 : 15_000);
   const payload = (await workerPayload(response, "Could not read the worker response")) as WorkerStatus | { detail?: string } | null;
   if (!response.ok) {
     const detail = payload && "detail" in payload ? payload.detail : null;
-    if (input.microObservatoryRun || input.lcoRun || input.liverpoolRun) throw new Response(detail || "Could not start the archive import.", { status: response.status < 500 ? response.status : 502 });
+    if (archive) throw new Response(detail || "Could not start the archive import.", { status: response.status < 500 ? response.status : 502 });
     throw new Error(detail || `EXOTIC worker returned ${response.status}.`);
   }
   return payload as WorkerStatus;
@@ -403,6 +408,20 @@ export async function browseRecentLiverpool() {
   const payload = await workerPayload(response, "Could not load Liverpool observations.");
   if (!response.ok) throw new Response(payload.detail ?? "Could not load Liverpool observations.", { status: 502 });
   return payload as import("@/lib/liverpool").LiverpoolListing;
+}
+
+export async function browseRawArchive(provider: import("@/lib/raw-archives").RawArchiveProvider, search: import("@/lib/raw-archives").RawArchiveQuery, selected?: string) {
+  const response = await workerFetch(`/archives/${provider}?${new URLSearchParams({ ...search, ...(selected ? { selected } : {}) })}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
+  const payload = await workerPayload(response, "Could not read archive search results.");
+  if (!response.ok) throw new Response(payload.detail ?? "Could not search this archive.", { status: response.status < 500 ? response.status : 502 });
+  return payload as import("@/lib/raw-archives").RawArchiveListing;
+}
+
+export async function browseRecentRawArchive(provider: import("@/lib/raw-archives").RawArchiveProvider) {
+  const response = await workerFetch(`/archives/${provider}/recent`, { headers: headers(), cache: "no-store" }, 1, 15_000);
+  const payload = await workerPayload(response, "Could not load archive observations.");
+  if (!response.ok) throw new Response(payload.detail ?? "Could not load archive observations.", { status: 502 });
+  return payload as import("@/lib/raw-archives").RawArchiveListing;
 }
 
 export type AavsoRecordCount = { first: number; through: number; records: number; excluded: number[]; checked: number | null };

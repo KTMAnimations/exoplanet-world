@@ -2,7 +2,7 @@
 // or per-dataset operations belong in this list.
 export const firstLcoSessions = "/api/lco/recent?limit=12&view=sessions&status=confirmed&search=&sort=coverage&minimum_frames=25";
 export const galleryPreviewURL = "/api/gallery?view=preview";
-const listingURLs = new Set(["/api/microobservatory", firstLcoSessions, "/api/liverpool", galleryPreviewURL]);
+const listingURLs = new Set(["/api/microobservatory", firstLcoSessions, "/api/liverpool", "/api/eso", "/api/noirlab", galleryPreviewURL]);
 
 export function allowListingPreload() {
   const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;

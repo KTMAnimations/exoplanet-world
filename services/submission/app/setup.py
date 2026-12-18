@@ -93,7 +93,7 @@ def setup_for_job(work_root: Path, job_id: UUID) -> dict:
             "telescope": "MicroObservatory" if "MOBS" in secondary else "",
         }
     instrument = metadata.get("instrument")
-    if instrument not in {"micro", "table", "lco", "liverpool"}:
+    if instrument not in {"micro", "table", "lco", "liverpool", "eso", "noirlab"}:
         raise SubmissionError(
             SubmissionStatus.SETUP_MISMATCH,
             "This ZIP uses an unrecognized instrument. Review its hardware specifications in AAVSO account settings.",
@@ -111,6 +111,12 @@ def setup_for_job(work_root: Path, job_id: UUID) -> dict:
         return setup_from_metadata(metadata)
     if instrument == "lco":
         from .lco_setup import setup_from_metadata
+        return setup_from_metadata(metadata)
+    if instrument == "eso":
+        from .eso_setup import setup_from_metadata
+        return setup_from_metadata(metadata)
+    if instrument == "noirlab":
+        from .noirlab_setup import setup_from_metadata
         return setup_from_metadata(metadata)
     micro = instrument == "micro"
     telescope = str(metadata.get("telescope") or ("MicroObservatory" if micro else "Luke"))

@@ -1,0 +1,160 @@
+import { randomUUID } from "node:crypto";
+import { NextResponse } from "next/server";
+import { sourceAllowanceRefusal } from "@/lib/source-allowance";
+import { SITE_UPDATING, siteUpdating } from "@/lib/site-update";
+import { ArchiveTiming } from "@/lib/archive-timing";
+import { liverpoolTiming } from "@/lib/archive-candidates";
+import { jsonBody } from "@/lib/request-body";
+import { assertSameOrigin, requireUser } from "@/lib/session";
+import { query } from "@/lib/db";
+import { serializeJob, type JobRow } from "@/lib/jobs";
+import { browseRawArchive, browseRecentRawArchive, createWorkerJob } from "@/lib/worker";
+import { archiveDatasetKey, flagArchiveDataset, rememberArchiveImport, forgetArchiveImport, badArchiveDatasets, isBadArchiveDataset, knownSubmittedDatasets, rememberSubmittedDatasets } from "@/lib/archive-flags";
+import { aavsoObservations, recentAavsoObservations } from "@/lib/aavso-observations";
+import { archiveImportHistory } from "@/lib/observation-history";
+import { RAW_ARCHIVES, compareRawArchiveRuns, rawArchiveQuery, rawArchiveSourceName, type RawArchiveListing, type RawArchiveProvider } from "@/lib/raw-archives";
+
+const headers = { "Cache-Control": "private, no-store" };
+
+type Snapshot = { listing: RawArchiveListing; savedAt: number };
+const snapshots = new Map<RawArchiveProvider, Snapshot>();
+const refreshes = new Map<RawArchiveProvider, Promise<RawArchiveListing>>();
+const nextRefresh = new Map<RawArchiveProvider, number>();
+
+/** Cache only the worker's public index. Each request still reads the signed-in observer's history and flags. */
+async function recentIndex(provider: RawArchiveProvider) {
+  const now = Date.now();
+  const saved = snapshots.get(provider);
+  const usable = saved && now - saved.savedAt < 5 * 60_000 ? saved.listing : undefined;
+  if (usable && now < (nextRefresh.get(provider) ?? 0)) return usable;
+  let refreshing = refreshes.get(provider);
+  if (!refreshing) {
+    nextRefresh.set(provider, now + 30_000);
+    refreshing = browseRecentRawArchive(provider).then(listing => {
+      const savedAt = Date.now();
+      snapshots.set(provider, { listing, savedAt });
+      nextRefresh.set(provider, savedAt + 30_000);
+      return listing;
+    }).finally(() => { refreshes.delete(provider); });
+    refreshes.set(provider, refreshing);
+    if (usable) void refreshing.catch(error => console.warn(`${RAW_ARCHIVES[provider].label} index refresh failed`, error instanceof Response ? error.status : error));
+  }
+  if (usable) return usable;
+  // Several cold requests can share one rejection. Give each caller its own response body.
+  try { return await refreshing; }
+  catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError")
+      throw new Response(`The ${RAW_ARCHIVES[provider].label} index took too long to load. Try again.`, { status: 504 });
+    throw error instanceof Response ? error.clone() : error;
+  }
+}
+
+async function failure(error: unknown, fallback: string, label: string) {
+  if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status, headers });
+  if (error instanceof SyntaxError) return NextResponse.json({ error: `Invalid ${label} request.` }, { status: 422, headers });
+  console.error(fallback, error);
+  return NextResponse.json({ error: fallback }, { status: 502, headers });
+}
+
+/** GET lists the cached index (or one night), POST imports a sequence, PUT flags one as bad data. */
+export function rawArchiveRoutes(provider: RawArchiveProvider) {
+  const { label } = RAW_ARCHIVES[provider];
+
+  async function GET(request: Request) {
+    try {
+      const user = await requireUser();
+      const params = new URL(request.url).searchParams;
+      const checks = params.get("checks") === "1" && params.size === 1;
+      const recent = !params.size;
+      const listingRequest = checks || recent ? recentIndex(provider) : browseRawArchive(provider, rawArchiveQuery(provider, Object.fromEntries(params)));
+      const [listing, history, bad, known] = await Promise.all([listingRequest, archiveImportHistory(user.id), badArchiveDatasets(user.id), knownSubmittedDatasets(user.id)]);
+      const hasReceipts = listing.runs.some(run => history.get(archiveDatasetKey(run))?.some(item => item.receiptId));
+      const saved = recentAavsoObservations(user.observerCode, 60_000);
+      const submissions = saved ?? (hasReceipts && !recent ? await aavsoObservations(user.observerCode, 60_000).catch(() => null) : []);
+      const live = saved ?? (checks || hasReceipts && !recent ? submissions : null);
+      const runs = listing.runs.map(run => {
+        const { files: _files, science_files: _names, ...visible } = run;
+        void _files; void _names;
+        const owned = history.get(archiveDatasetKey(run)) ?? [];
+        const receipts = new Set(owned.map(item => item.receiptId).filter(Boolean));
+        return { ...visible, timing: liverpoolTiming(run), badData: isBadArchiveDataset(run, bad),
+          history: owned.map(item => ({ ...item, submitted: Boolean(item.receiptId) })),
+          // A live AAVSO list decides. Without one, show the last completed check.
+          submissions: live ? live.filter(item => receipts.has(item.id)) : known.get(archiveDatasetKey(run)) ?? [] };
+      });
+      if (checks && submissions !== null) await rememberSubmittedDatasets(user.id, listing.runs.map((run, index) => [archiveDatasetKey(run), runs[index].submissions] as const)).catch(() => {});
+      if (checks) return NextResponse.json({ runs: runs.map(({ id, history, submissions }) => ({ id, history, submissions })),
+        submissionCheckError: submissions === null ? "Could not check AAVSO submissions." : null }, { headers });
+      return NextResponse.json({ ...listing, historyPending: recent && hasReceipts && !saved, runs: runs.sort(compareRawArchiveRuns) }, { headers });
+    } catch (error) { return failure(error, `Could not search ${label}. Try again.`, label); }
+  }
+
+  async function POST(request: Request) {
+    const timing = new ArchiveTiming(provider);
+    try {
+      assertSameOrigin(request);
+      const user = await timing.measure("access", requireUser());
+      const body = await jsonBody(request, 1024);
+      const search = rawArchiveQuery(provider, body?.query);
+      if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId))
+        throw new Response(`Choose a ${label} sequence from the results.`, { status: 422 });
+      // Imports wait their turn on the worker. Ten unopened ones per account keeps one person from filling the queue.
+      const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 10", [user.id]);
+      if (active.rows.length >= 10) throw new Response("Ten of your observations are still opening. Wait for one to finish, or remove one from Observations.", { status: 409 });
+      if (await siteUpdating()) return NextResponse.json({ error: SITE_UPDATING, updating: true }, { status: 503, headers });
+      const over = await sourceAllowanceRefusal(user.id);
+      if (over) return NextResponse.json({ error: over, storageLimit: true }, { status: 409, headers });
+      const [listing, bad, imports] = await Promise.all([
+        timing.measure("listing", browseRawArchive(provider, search, body.runId)), timing.measure("flags", badArchiveDatasets(user.id)),
+        body.confirmImport === true ? null : timing.measure("receipts", archiveImportHistory(user.id)),
+      ]);
+      const run = listing.runs.find(item => item.id === body.runId);
+      if (!run) throw new Response(`This ${label} sequence changed. Search again.`, { status: 409 });
+      if (listing.truncated || run.import_error) throw new Response(run.import_error || "The complete sequence could not be verified.", { status: 422 });
+      if (isBadArchiveDataset(run, bad)) throw new Response("You marked this dataset as bad. Undo its flag before importing.", { status: 409 });
+      if (imports?.get(archiveDatasetKey(run))?.length)
+        return NextResponse.json({ confirmationRequired: true }, { status: 409, headers });
+      const id = randomUUID();
+      await query(`INSERT INTO jobs (id, user_id, source_name, state, progress, message, target, telescope, frame_count)
+        VALUES ($1, $2, $3, 'queued', 1, $4, $5, $6, $7)`,
+      [id, user.id, rawArchiveSourceName(provider, run), `Queued for ${label} import`, run.target, run.telescope, run.frames]);
+      try {
+        await rememberArchiveImport(user.id, id, run);
+        await timing.measure("worker", createWorkerJob({ jobId: id, archivePath: `${id}/input.zip`, observerCode: user.observerCode,
+          inspectOnly: true, archiveProvider: provider, archiveRun: run.id, archiveQuery: search }));
+      } catch (error) {
+        const message = error instanceof Response ? await error.text() : `Could not start the ${label} import. Try again.`;
+        if (error instanceof Response && error.status === 409) {
+          // The worker had no room. Nothing started, so no observation is left behind and the same night can be asked for again.
+          await query("DELETE FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
+          await forgetArchiveImport(user.id, id).catch(() => {});
+          throw new Response(message, { status: 409 });
+        }
+        await query("UPDATE jobs SET state = 'failed', error = $2, message = 'Import could not start' WHERE id = $1", [id, message]);
+        throw new Response(message, { status: 502 });
+      }
+      const saved = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
+      return NextResponse.json({ job: serializeJob(saved.rows[0]) }, { status: 202, headers });
+    } catch (error) { return failure(error, `Could not import this ${label} sequence. Try again.`, label); } finally {
+      timing.finish();
+    }
+  }
+
+  async function PUT(request: Request) {
+    try {
+      assertSameOrigin(request);
+      const user = await requireUser();
+      const body = await jsonBody(request, 1024);
+      const search = rawArchiveQuery(provider, body?.query);
+      if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId) || typeof body?.bad !== "boolean")
+        throw new Response(`Choose a ${label} dataset to flag.`, { status: 422 });
+      const listing = await browseRawArchive(provider, search);
+      const run = listing.runs.find(item => item.id === body.runId);
+      if (!run) throw new Response(`This ${label} sequence changed. Search again.`, { status: 409 });
+      await flagArchiveDataset(user.id, run, body.bad);
+      return NextResponse.json({ badData: body.bad }, { headers });
+    } catch (error) { return failure(error, "Could not save your flag. Try again.", label); }
+  }
+
+  return { GET, POST, PUT };
+}
