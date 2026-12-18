@@ -6,15 +6,20 @@ import { LcoSessionList } from "./lco-session-list";
 import type { ListingPreloads } from "@/lib/listing-preloads";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, Download, Flag, LoaderCircle, RefreshCw, Search } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { ArrowRight, Download, Flag, LoaderCircle, RefreshCw } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { ArchiveRun } from "@/lib/microobservatory";
 import type { AutoPicks } from "@/lib/auto-mode";
 import { AutoPickNote } from "./auto-picks";
 import type { LcoQuery, LcoRecentListing } from "@/lib/lco";
 
-export function LcoRecentTargets({ queueing = false, picks, imported, onChoose, onImport, onFlag, importing, importError, flagging, disabled, range, onRangeChange, preloads, active = true }: {
+export function LcoRecentTargets({ query = "", controls, queueing = false, picks, imported, onChoose, onImport, onFlag, importing, importError, flagging, disabled, range, onRangeChange, preloads, active = true }: {
+  /** The browser's one search box: what is typed there filters this index by host, night or telescope. */
+  query?: string;
+  /** Where this index's sort and filter controls are shown: the browser's one filter row. Left out, they are shown here. */
+  controls?: HTMLElement | null;
   range: ArchiveFrameRange; onRangeChange: (value: ArchiveFrameRange) => void;
   importError?: { id: string; message: string } | null;
   onChoose: (query: LcoQuery) => void;
@@ -30,11 +35,14 @@ export function LcoRecentTargets({ queueing = false, picks, imported, onChoose, 
   const [listing, setListing] = useState<LcoRecentListing | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [count, setCount] = useState(12);
+  const filter = query.trim();
+  // A new search starts from the first page again.
+  const [paging, setPaging] = useState({ filter, count: 12 });
+  const count = paging.filter === filter ? paging.count : 12;
+  const setCount = (next: number | ((value: number) => number)) => setPaging({ filter, count: typeof next === "function" ? next(count) : next });
   const [attempt, setAttempt] = useState(0);
   const [sort, setSort] = useState("coverage");
   const [status, setStatus] = useState("confirmed");
-  const [filter, setFilter] = useState("");
   const [view, setView] = useState("sessions");
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [history, setHistory] = useState<Record<string, Pick<ArchiveRun, "history" | "submissions">>>({});
@@ -55,7 +63,7 @@ export function LcoRecentTargets({ queueing = false, picks, imported, onChoose, 
     let timer: ReturnType<typeof setTimeout>;
     async function load(force = false, maintenance = false) {
       try {
-        const cached = !force && !maintenance && (loaded.current || !!filter.trim());
+        const cached = !force && !maintenance && (loaded.current || !!filter);
         const url = `/api/lco/recent?${requestQuery}${force ? "&refresh=true" : cached ? "&cached=true" : ""}`;
         const response = await (preloads && !force && !maintenance ? preloads.read(url, controller.signal) : fetch(url, { signal: controller.signal, cache: "no-store" }));
         const payload = await readApiResponse<LcoRecentListing>(response, "Could not load LCO hosts");
@@ -145,6 +153,7 @@ export function LcoRecentTargets({ queueing = false, picks, imported, onChoose, 
     const known = history[run.id]?.history ?? run.history, job = imported?.[run.id];
     return job && !known?.some(item => item.id === job) ? [...(known ?? []), { id: job, submitted: false, overlap: 1, sameFrames: true }] : known;
   };
+  const shown = (row: ReactNode) => controls ? createPortal(row, controls) : <div className="lco-host-controls">{row}</div>;
   const reload = () => { generation.current += 1; checking.current.clear(); setHistory({}); setHistoryFailure(null); setSubmissionError(""); setLoading(true); setError(""); setAttempt(value => value + 1); };
   return <div aria-label="LCO exoplanet hosts" aria-busy={loading}>
     <div className="archive-browser__caption"><span>Importable LCO observations</span><button type="button" className="archive-refresh" aria-label="Refresh LCO host index" disabled={loading || disabled} onClick={reload}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button></div>
@@ -158,12 +167,11 @@ export function LcoRecentTargets({ queueing = false, picks, imported, onChoose, 
         <button type="button" className="text-button" aria-pressed={view === "sessions"} onClick={() => { setView("sessions"); setCount(12); }}>Observing sessions</button>
         <button type="button" className="text-button" aria-pressed={view === "hosts"} onClick={() => { setView("hosts"); setCount(12); }}>Browse hosts</button>
       </div>
-      <div className="lco-host-controls">
-        <label className="archive-search"><Search size={15} /><input aria-label={view === "sessions" ? "Filter indexed datasets" : "Filter indexed hosts"} placeholder={view === "sessions" ? "Filter by host, night or telescope" : "Filter these hosts"} value={filter} onChange={event => { setFilter(event.target.value); setCount(12); }} /></label>
+      {controls !== null && shown(<>
         <label>Sort by<select aria-label="Sort LCO hosts" value={sort} onChange={event => { setSort(event.target.value); setCount(12); }}><option value="coverage">{view === "sessions" ? "Best transit coverage" : "Default (newest)"}</option><option value="newest">Newest observation first</option><option value="name">Host name A–Z</option></select></label>
         <label>Systems<select aria-label="Filter LCO host status" value={status} onChange={event => { setStatus(event.target.value); setCount(12); }}><option value="all">Confirmed + candidates</option><option value="confirmed">Confirmed hosts</option><option value="candidate">TESS candidates</option></select></label>
         {view === "sessions" && <ArchiveFrameFilter range={range} onChange={value => { onRangeChange(value); setCount(12); }} />}
-      </div>
+      </>)}
       <p className="lco-host-index-status" role="status">{view === "sessions" ? sessionTotal.toLocaleString() + (sessionTotal === 1 ? " session · " : " sessions · ") + datasetTotal.toLocaleString() + (datasetTotal === 1 ? " dataset across " : " datasets across ") + hostTotal.toLocaleString() + (hostTotal === 1 ? " host" : " hosts") : targetTotal.toLocaleString() + " hosts with public data"}{listing.refreshing && " · Checking archive…"}{listing.fetched_at && <> · Index updated <time dateTime={listing.fetched_at}>{new Date(listing.fetched_at).toLocaleString()}</time></>}</p>
       {view === "sessions" ? <>
         <LcoSessionList sessions={sessions.slice(0, count)} expanded={expanded} setExpanded={setExpanded} renderRun={(run, grouped) => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>

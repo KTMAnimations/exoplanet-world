@@ -184,6 +184,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
   };
   // Runs imported on this visit, by the observation each became.
   const [imported, setImported] = useState<Record<string, string>>({});
+  const [indexControls, setIndexControls] = useState<HTMLElement | null>(null);
   const importRun = async (run: ArchiveRun, confirmImport = false) => {
     if (busy.current) return;
     busy.current = true;
@@ -239,14 +240,21 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
         required={isLco} maxLength={isLco ? 80 : undefined} value={search} onChange={event => { setSearch(event.target.value); setCount(6); if (isLco && !event.target.value.trim()) showRecentTargets(false); }} />
       {(!isLco || nights.length > 1) && <label><span className="sr-only">Observing night</span><select aria-label="Observing night" value={night} onChange={event => { setNight(event.target.value); setCount(6); }}><option value="">{isLco ? "All observing nights" : "All recent nights"}</option>{nights.map(night => <option key={night} value={night}>{night}</option>)}</select></label>}
       {isLco ? <button type="submit" className="secondary-button archive-find" disabled={loading || importing !== null || flagging !== null || !search.trim()}>{loading ? <LoaderCircle className="spin" /> : <Search />}Find data</button> : <button type="button" className="archive-refresh" title="Reload archive listing" aria-label="Reload archive listing" disabled={loading || importing !== null || flagging !== null} onClick={() => reload()}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button>}
-      {isLco && <div className="archive-lco-dates"><label>From night<input type="date" aria-label="LCO first observing night" value={start} min="2000-01-01" max={end || "2100-12-31"} onChange={event => setStart(event.target.value)} /></label><label>To night<input type="date" aria-label="LCO last observing night" value={end} min={start || "2000-01-01"} max="2100-12-31" onChange={event => setEnd(event.target.value)} /></label></div>}
     </form>
+    {/* One row of filters under the one search box. The index below adds its own to it; the night range belongs to Find data. */}
+    {isLco && <div className="lco-host-controls">
+      <div className="archive-filter-slot" ref={setIndexControls} />
+      {listing && <ArchiveFrameFilter range={range} onChange={value => { setRange(value); setCount(6); }} />}
+      <>
+        <label className="archive-date-bound">From night<input type="date" aria-label="LCO first observing night" value={start} min="2000-01-01" max={end || "2100-12-31"} onChange={event => setStart(event.target.value)} /></label>
+        <label className="archive-date-bound">To night<input type="date" aria-label="LCO last observing night" value={end} min={start || "2000-01-01"} max="2100-12-31" onChange={event => setEnd(event.target.value)} /></label>
+      </>
+    </div>}
     {error && <div className="archive-browser__error" role="alert"><p>{error}</p><button className="text-button" disabled={loading || importing !== null || flagging !== null} onClick={() => reload()}>Reload archive</button></div>}
     {isLco && listing?.cached && <div className="archive-browser__caption"><span>Cached results</span><button type="button" className="text-button" disabled={loading || importing !== null || flagging !== null} onClick={() => reload(true)}>Search LCO archive</button></div>}
     {listing?.submissionCheckError && <p className="archive-browser__error" role="status">{listing.submissionCheckError}</p>}
     {listing?.truncated && <p className="archive-browser__error" role="status">More observations match this search.</p>}
     {loading && !listing ? <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading recent observations…</p></div> : listing && <>
-      {isLco && <div className="lco-host-controls"><ArchiveFrameFilter range={range} onChange={value => { setRange(value); setCount(6); }} /></div>}
       <div className="archive-browser__caption"><span>{matches.length} observation{matches.length === 1 ? "" : "s"}{listing.query ? ` · ${listing.query.target}` : ""}</span>{listing.historyPending && <span role="status">Checking your previous observations…</span>}</div>
       {isLco ? <LcoSessionList sessions={sessions.slice(0, count)} expanded={expanded} setExpanded={setExpanded} renderRun={renderRun} />
         : <ul className="archive-runs" aria-label="Available observations">{visibleRuns.map(run => renderRun(run, false))}</ul>}
@@ -255,7 +263,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
       {listing.previous_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.previous_query!, listing.cached === false)}>Newer observations</button>}
       {listing.next_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.next_query!, listing.cached === false)}>{loading ? "Loading…" : "Older observations"}</button>}
     </>}
-    {isLco && !listing && <LcoRecentTargets queueing={queueing} picks={picks} imported={imported} range={range} onRangeChange={setRange} preloads={preloads} active={active} onChoose={chooseRecentTarget} onImport={press} importError={rowError}
+    {isLco && !listing && <LcoRecentTargets query={search} controls={indexControls} queueing={queueing} picks={picks} imported={imported} range={range} onRangeChange={setRange} preloads={preloads} active={active} onChoose={chooseRecentTarget} onImport={press} importError={rowError}
       onFlag={flagRun} importing={importing} flagging={flagging}
       disabled={loading || importing !== null || flagging !== null} />}
     <footer className="archive-browser__foot"><a href={isLco ? "https://archive.lco.global/" : "https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php?SortBy=Date&SortPos=DESC&SearchFor=ExoPlanets&Type=Object&SortRange=30"} target="_blank" rel="noreferrer">Open source directory <ArrowUpRight size={12} /></a>{listing?.fetched_at && <small>Listing checked {new Date(listing.fetched_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>}</footer>

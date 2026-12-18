@@ -328,6 +328,14 @@ test("frame limits default to 25 and unbounded, and include both endpoints for c
   assert.equal(rows().length,5,'Candidates remain available through the Systems selector');
   systems().props.onChange({target:{value:'confirmed'}});
   assert.equal(rows().length, 4);
+  // The browser's one search box filters this list; the list has no text box of its own.
+  assert.ok(!nodes(render()).some(node => node.type === 'input' && node.props.type !== 'number'));
+  props.query = ' no such host ';
+  assert.equal(rows().length, 0);
+  props.query = run.target.toLowerCase();
+  nodes(render()).find(node => node.type === 'details')?.props.onToggle({ currentTarget: { open: true } });
+  assert.equal(rows().length, 4);
+  delete props.query;
   const flagged = nodes(render()).find(node => node.props.className === 'archive-run--bad');
   assert.ok(flagged, 'Flagged datasets stay visible alongside unflagged datasets');
   assert.equal(nodes(flagged).find(node => node.props['aria-label']?.startsWith('Import ')).props.disabled, true);

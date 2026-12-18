@@ -538,6 +538,8 @@ test('LCO opens a selectable recent-host list and choosing a host browses its ob
   const recent = render().find(node => node.type === 'LcoRecentTargets');
   assert.ok(recent);
   assert.ok(!render().some(node => node.type === 'select'), 'The host index has no empty nights dropdown');
+  assert.equal(render().filter(node => node.type === 'input' && !['number', 'date'].includes(node.props.type)).length, 1, 'One search box');
+  assert.equal(recent.props.query, '', 'The search box filters the host index');
   assert.equal(recent.props.disabled, false);
   recent.props.onChoose(query);
   await new Promise(resolve => setImmediate(resolve));
