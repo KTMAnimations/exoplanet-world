@@ -1071,6 +1071,14 @@ test('a saved name is tidied, bounded and stored only for the signed-in account'
   assert.deepEqual(await (await put({ name: 'Alex Blake Smith' })).json(), { name: 'Alex Blake Smith' });
   assert.equal(writes.at(-1)[1], 'Alex Blake Smith');
   assert.deepEqual(await (await put({ name: 'Vaid' })).json(), { name: 'Vaid' });
+  // A name typed without capitals gets them. One typed with any capital is the person's own spelling.
+  const rules = compile('../src/lib/account-name.ts', {});
+  for (const [typed, saved] of [['agent meow', 'Agent Meow'], ['mary-jane o\'brien', 'Mary-Jane O\'Brien'], ['élodie d’arcy', 'Élodie D’Arcy'],
+    ['Ludwig van Beethoven', 'Ludwig van Beethoven'], ['Ronald McDonald', 'Ronald McDonald'], ['jane Doe', 'jane Doe'], ['JANE DOE', 'JANE DOE'], ['李 娜', '李 娜']]) {
+    assert.equal(rules.normalizeAccountName(typed), saved);
+  }
+  assert.deepEqual(await (await put({ name: ' agent   meow ' })).json(), { name: 'Agent Meow' });
+  assert.equal(writes.pop()[1], 'Agent Meow');
   for (const name of ['', '   ', 'x'.repeat(81), 'Jane\u202eDoe', 42, null]) assert.equal((await put({ name })).status, 422, String(name));
   assert.equal((await put('{broken')).status, 400);
   assert.equal(writes.length, 3, 'only the three valid names write; rejected inputs never do');
@@ -1095,6 +1103,10 @@ test('the name field opens with the complete saved name for editing', () => {
   const input = tree => tree.find(node => node.type === 'input');
   assert.equal(input(render('Alex Blake Smith')).props.value, 'Alex Blake Smith');
   assert.equal(input(render(null)).props.value, '');
+  // The name goes on publications, so the field asks for every name written out and shows one, not initials.
+  const label = render(null).find(node => node.type === 'label');
+  assert.equal([].concat(label.props.children).find(part => typeof part === 'string'), 'Full name, including middle names');
+  assert.equal(input(render(null)).props.placeholder, 'Jane Marie Doe');
 });
 
 test('settings shows the observer code and direct contact links without service or equipment clutter', () => {

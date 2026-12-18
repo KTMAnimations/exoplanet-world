@@ -22,7 +22,7 @@ export function AccountNameForm({ name, onSaved, autoFocus = false, children }: 
   };
   return <>
     <form className="settings-key-form" onSubmit={event => { event.preventDefault(); void save(); }}>
-      <label>Full name<input type="text" autoComplete="name" maxLength={ACCOUNT_NAME_LIMIT} autoFocus={autoFocus} value={value} onChange={event => setValue(event.target.value)} disabled={saving} /></label>
+      <label>Full name, including middle names<input type="text" autoComplete="name" placeholder="Jane Marie Doe" maxLength={ACCOUNT_NAME_LIMIT} autoFocus={autoFocus} value={value} onChange={event => setValue(event.target.value)} disabled={saving} /></label>
       <div className="settings-account-actions">
         <button className="secondary-button" disabled={saving || !typed || typed === name}>Save name</button>
         {children}
