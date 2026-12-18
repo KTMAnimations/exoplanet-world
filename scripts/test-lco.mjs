@@ -156,6 +156,13 @@ test("initial LCO results include local receipts without waiting for AAVSO", asy
   for (const page of ["-1", "00", "1000", "1&limit=9999", 1, null]) assert.throws(() => lcoQuery({ ...search, page }));
 });
 
+test("an LCO import that failed before its frames were listed still marks its dataset as in the workspace after the history check", async () => {
+  for (const checks of [false, true]) {
+    const listing = (await routes({ history: [{ id: "failed-import", submitted: false, dataset: run }] }).get(search, checks)).body;
+    assert.deepEqual(Array.from(listing.runs[0].history, item => item.id), ["failed-import"], checks ? "after the check" : "first listing");
+  }
+});
+
 test("direct LCO results preserve candidate dispositions before and after history checks", async () => {
   const candidates = [
     { ...run, target: "TOI-7094.01", host: "TOI-7094", status: "candidate" },

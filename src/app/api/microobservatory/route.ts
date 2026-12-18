@@ -39,11 +39,15 @@ export async function GET(request: Request) {
     }
     const [history, bad, submissions] = await Promise.all([observationHistory(user.id), badArchiveDatasets(user.id),
       aavsoObservations(user.observerCode, 60_000).then(observations=>({observations,error:null})).catch(()=>({observations:[],error:"Could not check your AAVSO submissions. Import will check again."}))]);
+    const imports = await archiveImportHistory(user.id, history);
     const checked = await Promise.all(listing.runs.map(async run => {
-      const matches = archiveHistory(run, history);
+      const matches = archiveHistory(run, history).map(item=>({...item,submitted:false}));
+      // An import that failed or is still downloading has no frame list to compare; its import record still places the dataset in the workspace.
+      const recorded = (imports.get(archiveDatasetKey(run)) ?? []).filter(item => !matches.some(match => match.id === item.id))
+        .map(item => ({ id: item.id, submitted: false, overlap: item.overlap, sameFrames: item.sameFrames }));
       const { science_files: _files, ...visible } = run;
       void _files;
-      return { ...visible, timing: archiveTiming(run), badData: bad.has(archiveDatasetKey(run)), history: matches.map(item=>({...item,submitted:false})), submissions: (await archiveSubmissionMatches(run, submissions.observations)).matches };
+      return { ...visible, timing: archiveTiming(run), badData: bad.has(archiveDatasetKey(run)), history: [...matches, ...recorded], submissions: (await archiveSubmissionMatches(run, submissions.observations)).matches };
     }));
     if (!submissions.error) await rememberSubmittedDatasets(user.id, listing.runs.map((run, index) => [archiveDatasetKey(run), checked[index].submissions] as const)).catch(() => {});
     return NextResponse.json({ ...listing, runs: checked.sort((a,b) => archivePriority(a) - archivePriority(b)), submissionCheckError:submissions.error }, { headers });

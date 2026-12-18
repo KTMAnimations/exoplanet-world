@@ -384,8 +384,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .submit-all-plots > small.star-error { color: var(--red); }
 .submit-all-plots > a { justify-self: start; color: var(--ink); text-decoration: underline; }
 @media (max-width: 600px) { .modal.submit-all { padding: 24px 16px; } .submit-all-plots { padding-left: 0; } }
-.auto-queue-note { margin: 0 0 16px; color: var(--muted); font-size: 12px; }
-.auto-queue-note a { margin-left: 6px; color: var(--green-dark); font-weight: 600; }
+.auto-queue-note { margin: 0 0 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; color: var(--muted); font-size: 12px; }
+.auto-queue-note a { color: var(--green-dark); font-weight: 600; }
+.auto-queue-note .keep-running-action { margin-left: 0; }
+.auto-queue-note .secondary-button { min-height: 32px; padding: 4px 12px; font-size: 12px; }
 .observation-row--pick { cursor: default; }
 .observation-row__remove { width: 18px; height: 18px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
 .observation-row__remove:hover { color: var(--red); }

@@ -29,6 +29,8 @@ vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.observat
     if (name === "@/lib/observation-inputs") return { inputExpiryLabel };
     if (name === "@/lib/gallery") return gallery;
     if (name === "@/lib/reduction-failure") return { reductionFailure };
+    // No observation is in the auto queue in these tests.
+    if (name === "@/components/auto-queue") return new Proxy({}, { get: (_, key) => key === "useAutoRetrying" ? () => new Set() : noop });
     return new Proxy({}, { get: () => noop });
   },
 });

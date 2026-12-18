@@ -39,7 +39,11 @@ export async function GET(request: Request) {
     const checked = await Promise.all(listing.runs.map(async run => {
       const { science_files: _files, ...visible } = run;
       void _files;
-      return { ...visible, timing: archiveTiming(run), badData: isBadArchiveDataset(run, bad), history: archiveHistory(run, history).map(match => ({ ...match, submitted: false })),
+      const inspected = archiveHistory(run, history).map(match => ({ ...match, submitted: false }));
+      // An import that failed or is still downloading has no frame list to compare; its import record still places the dataset in the workspace.
+      const recorded = (imports.get(archiveDatasetKey(run)) ?? []).filter(item => !inspected.some(match => match.id === item.id))
+        .map(item => ({ id: item.id, submitted: false, overlap: item.overlap, sameFrames: item.sameFrames }));
+      return { ...visible, timing: archiveTiming(run), badData: isBadArchiveDataset(run, bad), history: [...inspected, ...recorded],
         submissions: (await archiveSubmissionMatches(run, submissions.records, imports)).matches };
     }));
     if (!submissions.error) await rememberSubmittedDatasets(user.id, listing.runs.map((run, index) => [archiveDatasetKey(run), checked[index].submissions] as const)).catch(() => {});

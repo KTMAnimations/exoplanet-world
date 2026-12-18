@@ -576,7 +576,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/observation-inputs': { inputExpiryLabel },
     '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },
     '@/components/submit-all': { SubmitAll: 'SubmitAll' },
-    '@/components/auto-queue': { AutoPickRows: 'AutoPickRows', useAutoPickCount: () => windowMocks.autoPickCount ?? 0, AutoHost: 'AutoHost', AutoModeSettings: 'AutoModeSettings', AutoQueueRow: 'AutoQueueRow', AutoQueueRunner: 'AutoQueueRunner', AutoQueueStatus: 'AutoQueueStatus',
+    '@/components/auto-queue': { AutoPickRows: 'AutoPickRows', useAutoPickCount: () => windowMocks.autoPickCount ?? 0, useAutoRetrying: () => windowMocks.autoRetrying ?? new Set(), AutoHost: 'AutoHost', AutoModeSettings: 'AutoModeSettings', AutoQueueRow: 'AutoQueueRow', AutoQueueRunner: 'AutoQueueRunner', AutoQueueStatus: 'AutoQueueStatus',
       useAutoDriving: id => windowMocks.autoDriving === id ? 'user' : null },
     '@/lib/auto-queue': compile('../src/lib/auto-queue.ts', { './api-response.ts': compile('../src/lib/api-response.ts', {}) }, { Date }),
     '@/lib/auto-mode': { useAutoMode: () => ({ unlocked: Boolean(windowMocks.autoMode), enabled: Boolean(windowMocks.autoMode), setEnabled() {}, setUnlocked() {} }),
@@ -1894,7 +1894,8 @@ test('auto mode drives the normal review page while it is open, and hands it bac
 });
 
 test('a run that failed because of its data is labelled bad data with the reason; other failures keep the failed label', () => {
-  const d = dashboard({}, async () => Response.json({}));
+  const queue = {};
+  const d = dashboard({}, async () => Response.json({}), queue);
   const row = job => {
     const tree = d.nodes(d.exports.index({ jobs: [job], browserJobIds: [], loading: false, user: { id: 'user' }, section: 'activity', onSection() {}, onNew() {}, onSignIn() {} }));
     const pill = tree.find(node => node.type === 'span' && String(node.props.className).startsWith('job-state'));
@@ -1904,6 +1905,10 @@ test('a run that failed because of its data is labelled bad data with the reason
   assert.deepEqual(row(failed('No usable target measurement was found in any retained frame.')), ['bad data', 'Target not measurable', 'Target not measurable']);
   assert.deepEqual(row(failed('The browser science worker stopped. Retry to restore the observation.')), ['failed', undefined, null]);
   assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['ready', undefined, null]);
+  // Back in the auto queue to be run again: the row stops saying failed, whatever its last error was.
+  queue.autoRetrying = new Set(['night']);
+  assert.deepEqual(row(failed('This complete sequence needs about 1.5 GB free for import, review and reduction; 1.4 GB is available.')), ['ready', undefined, null]);
+  assert.deepEqual(row({ ...failed(null), state: 'succeeded' }), ['succeeded', undefined, null]);
 });
 
 test('a completed fit with no predicted transit in the frames shows a warning and can still be submitted', () => {

@@ -2,8 +2,8 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { RotateCcw, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { BrowserJob, BrowserWorkspace } from "../../services/browser_runner/client";
 import { ExecutionContext, ObservationFetchContext, ObservationLoadingContext } from "@/lib/execution-context";
 import { ApiResponseError, apiErrorMessage, readApiResponse } from "@/lib/api-response";
@@ -327,10 +327,19 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   return <p className="auto-queue-note" role="status">Auto queue: {summary}{running && stage?.message ? ` · ${name}: ${stage.message}` : ""}
     {stage?.elsewhere ? " · Running in another tab." : ""}{away && <> <Link href="/observations">Observations<NavigationProgress /></Link></>}
     {(items.some(item => item.state === "waiting" || item.state === "working") || imports.some(item => item.state === "waiting")) && !stage?.elsewhere && <> <ProgressWindowButton /></>}
-    {failed && !away && <> <button type="button" className="text-button" onClick={() => { change(retryFailedAuto); changeImports(retryFailedImports); }}>Try failed again</button></>}</p>;
+    {failed && !away && <> <button type="button" className="secondary-button" onClick={() => { change(retryFailedAuto); changeImports(retryFailedImports); }}><RotateCcw aria-hidden="true" />Try failed again</button></>}</p>;
 }
 
 const ARCHIVE_NAME: Record<AutoImportProvider, string> = { microobservatory: "MicroObservatory", lco: "Las Cumbres Observatory", liverpool: "Liverpool Telescope" };
+
+const NONE: ReadonlySet<string> = new Set();
+/** Observations the queue is about to run or is running. A failed one among them is being tried again, so its
+ *  row in Observations stops saying failed as soon as it is back in the queue. */
+export function useAutoRetrying(userId: string | undefined): ReadonlySet<string> {
+  const { enabled } = useAutoMode();
+  const { items } = useAutoQueue(userId);
+  return useMemo(() => enabled ? new Set(items.filter(item => item.state === "waiting" || item.state === "working").map(item => item.id)) : NONE, [enabled, items]);
+}
 
 /** How many queued datasets have no observation yet, so the list is not called empty while it holds them. */
 export function useAutoPickCount(userId: string | undefined) {

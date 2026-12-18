@@ -139,6 +139,7 @@ async def main():
                 if rest == '/inputs': return await reply({'expired': False, 'restore': 'upload', 'expires_at': None})
                 if rest == '/retry' and request.method == 'POST' and jobs.get(jobid, {}).get('state') == 'failed':
                     retried.append(jobid)
+                    await asyncio.sleep(4)
                     jobs[jobid].update(state='queued', progress=3, message='Queued for inspection', error=None)
                     return await reply({'job': jobs[jobid]})
                 if rest.startswith('/artifacts/'): return await reply({'error': 'Not saved to the account in this test'}, 404)
@@ -202,25 +203,35 @@ async def main():
                 await page.screenshot(path=str(args.output / 'picks-after.png'), full_page=True)
                 # An import that failed for a reason other than its data, and was given up on, stays failed until
                 # "Try failed again" is pressed. Bad data is left as it is.
-                stuck = list(jobs)[2]
-                jobs[stuck].update(state='failed', message='Import failed', error='This complete sequence needs about 1.5 GB free for import, review and reduction; 1.4 GB is available.')
-                await page.evaluate("""([key, id, note]) => localStorage.setItem(key, JSON.stringify(JSON.parse(localStorage.getItem(key)).map(item => item.id === id ? { ...item, state: 'failed', note, attempts: 2 } : item)))""",
-                                    [f"exoplanet-world:auto-queue:2:{user['id']}", stuck, jobs[stuck]['error'] + ' Tried 3 times.'])
+                stuck = [list(jobs)[2], list(jobs)[4]]
+                space = 'This complete sequence needs about 1.5 GB free for import, review and reduction; 1.4 GB is available.'
+                for jobid in stuck: jobs[jobid].update(state='failed', message='Import failed', error=space)
+                await page.evaluate("""([key, ids, note]) => localStorage.setItem(key, JSON.stringify(JSON.parse(localStorage.getItem(key)).map(item => ids.includes(item.id) ? { ...item, state: 'failed', note, attempts: 2 } : item)))""",
+                                    [f"exoplanet-world:auto-queue:2:{user['id']}", stuck, space + ' Tried 3 times.'])
                 await page.reload()
                 line = page.locator('.auto-queue-note').filter(has_text='Auto queue:')
-                await page.wait_for_function("() => /1 failed · 2 bad data/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=120000)
+                await page.wait_for_function("() => /2 failed · 2 bad data/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=120000)
+                pills = "() => [...document.querySelectorAll('a.observation-row .job-state')].map(pill => pill.textContent).sort().join(',')"
                 await asyncio.sleep(5)
                 assert not retried, retried
-                print('Stuck:', await line.inner_text(), flush=True)
+                print('Stuck:', await line.inner_text(), '| pills:', await page.evaluate(pills), flush=True)
+                before = (await page.evaluate(pills)).split(',')
+                assert (before.count('failed'), before.count('ready'), before.count('bad data')) == (2, 0, 2), before
                 await page.screenshot(path=str(args.output / 'picks-failed.png'), full_page=True)
+                await page.locator('.auto-queue-note').first.screenshot(path=str(args.output / 'queue-line.png'))
                 await page.get_by_role('button', name='Try failed again', exact=True).click()
+                # Every failed label turns to ready at once, before the queue has reached each observation.
                 await page.wait_for_function("() => !/ failed/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=30000)
-                for _ in range(60):
-                    if retried: break
+                after = await page.evaluate(pills)
+                print('Pressed:', await line.inner_text(), '| pills:', after, flush=True)
+                assert (after.split(',').count('failed'), after.split(',').count('ready'), after.split(',').count('bad data')) == (0, 2, 2), after
+                await page.screenshot(path=str(args.output / 'picks-retried.png'), full_page=True)
+                for _ in range(90):
+                    if len(retried) == 2: break
                     await asyncio.sleep(1)
                 text = await line.inner_text()
                 print('After Try failed again:', text, 'retried:', len(retried), flush=True)
-                assert retried == [stuck] and '2 bad data' in text and 'Try failed again' not in text, (retried, text)
+                assert sorted(retried) == sorted(stuck) and '2 bad data' in text and 'Try failed again' not in text, (retried, text)
                 assert not unexpected, unexpected
                 print('PASS', flush=True)
                 return

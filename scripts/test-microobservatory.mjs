@@ -98,7 +98,7 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
       assertSameOrigin: () => { if (!origin) throw new Response("Wrong origin", { status: 403 }); },
     },
     "@/lib/jobs": { serializeJob: row => row },
-    "@/lib/observation-history": { archiveImportHistory: async () => new Map(), observationHistory: async userId => { calls.push({ historyOwner: userId }); return history; } },
+    "@/lib/observation-history": { archiveImportHistory: async () => { const found = new Map(); for (const item of history.filter(item => item.dataset)) { const key = archiveDatasetKey(item.dataset); found.set(key, [...found.get(key) ?? [], { id: item.id, submitted: false, overlap: 0, sameFrames: false, datasetKey: key }]); } return found; }, observationHistory: async userId => { calls.push({ historyOwner: userId }); return history; } },
     "@/lib/microobservatory": { archiveHistory, archivePriority },
     "@/lib/archive-submission-matches": { archiveSubmissionMatches: async (run, records) => ({ matches: matchingAavsoObservations(run, records), error: null }) },
     "@/lib/archive-flags": { knownSubmittedDatasets: async () => new Map(), rememberSubmittedDatasets: async () => {}, 
@@ -353,6 +353,16 @@ test("archive history recognizes NASA gzip prefixes and partial overlaps across 
   assert.equal(archiveHistory({ ...run, science_files: [filename] }, previous)[0].sameFrames, true);
   assert.deepEqual(archiveHistory({ ...run, telescope: "Donald", science_files: [filename] }, previous), []);
   assert.deepEqual(archiveHistory({ ...run, science_files: ["different.FITS"] }, previous), []);
+});
+
+test("an import that failed before its frames were listed still marks its dataset as in the workspace after the history check", async () => {
+  const night = { ...run, science_files: ["a.FITS"] };
+  // No frame list was ever written for it: only its import record names the dataset.
+  const r = route({ runs: [night], history: [{ id: "failed-import", submitted: false, telescope: "Cecilia", dataset: night }, { id: "inspected", submitted: false, telescope: "Cecilia", files: ["a.FITS"], dataset: night }] });
+  for (const checks of [false, true]) {
+    const listed = Array.from((await r.get(checks)).body.runs[0].history, item => item.id).sort();
+    assert.deepEqual(listed, ["failed-import", "inspected"], checks ? "after the check" : "first listing");
+  }
 });
 
 test("a repeated archive import requires confirmation even after the owner sees their history", async () => {
