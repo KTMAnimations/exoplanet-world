@@ -67,10 +67,13 @@ def read_archive_preview(file):
 
 
 def warm_archive_frame(root, runtime, path, checksum, source):
-    from app.browser_lco_inputs import NAME, SHA256
+    from app.archive_providers import PROVIDERS, filename_pattern
+    from app.browser_lco_inputs import SHA256
     name = Path(path).name
+    # Only pipeline-calibrated science frames can be measured before the whole
+    # sequence arrives; raw frames need the import's calibration frames.
     if (path != f"science/{name}" or not SHA256.fullmatch(checksum) or not SHA256.fullmatch(runtime)
-            or not (NAME.fullmatch(name) or re.fullmatch(r"[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?", name))):
+            or not any(filename_pattern(provider).fullmatch(name) for provider, spec in PROVIDERS.items() if spec["calibrated"])):
         raise ValueError("Invalid archive frame identity")
     destination = archive_cache(root, runtime) / f"{name}.gz"
     if destination.exists():
@@ -111,9 +114,8 @@ class Preparation:
         self.session = CalibrationSession(self.dataset)
         self.warmed = {}
         if runtime and re.fullmatch("[0-9a-f]{64}", runtime) and not self.session.files:
-            from app.lco_archive import native_dataset
-            from app.liverpool_inputs import native_dataset as liverpool_dataset
-            if native_dataset(self.dataset) or liverpool_dataset(self.dataset):
+            from app.archive_providers import calibrated_dataset
+            if calibrated_dataset(self.dataset):
                 self.warmed = {"science/" + file.name[:-3]: file for file in archive_cache(root, runtime).glob("*.gz")}
         manager = FramePreparation()
         try:

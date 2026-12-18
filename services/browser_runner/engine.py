@@ -107,10 +107,11 @@ def inspect(root, request):
     from app.models import ReductionRequest
     from app.runner import inspect_observation
     source = root / "source" / ("input.txt" if request.get("report") else "input.zip")
-    provider = 'liverpool' if (root / 'liverpool-source.json').is_file() else 'lco'
-    directory = disk_backed and (root / f'{provider}-source.json').is_file()
+    from app.archive_providers import PROVIDERS, provider_for_root
+    provider = provider_for_root(root)
+    directory = bool(disk_backed and provider)
     if directory:
-        source = root / f'dataset/{provider}-provenance.json'
+        source = root / 'dataset' / PROVIDERS[provider]['provenance']
     if not source.is_file():
         raise ValueError("Reopen the original observation file to continue")
     if source.suffix == ".zip":

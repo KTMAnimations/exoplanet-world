@@ -134,10 +134,9 @@ def prepare(request, *, cancelled=None, inspection_progress=None):
     archive = _safe_child(data_root, request.archive_path)
     if (root / "microobservatory-source.json").is_file():
         archive = root / "microobservatory.zip"
-    elif (root / "liverpool-source.json").is_file():
-        archive = root / "dataset/liverpool-provenance.json"
-    elif (root / "lco-source.json").is_file():
-        archive = root / "lco.zip" if (root / "lco.zip").is_file() else root / "dataset/lco-provenance.json"
+    else:
+        from .archive_providers import import_archive
+        archive = import_archive(root) or archive
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="science-prepare-") as directory:
         args, result = command({"operation": "prepare", "root": str(root), "archive": str(archive),

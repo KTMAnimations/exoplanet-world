@@ -4,11 +4,11 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-import re
 import shutil
 import time
 from uuid import uuid4
 
+from .archive_providers import MANIFESTS as ARCHIVE_MANIFESTS, PROVENANCE as ARCHIVE_PROVENANCE, PROVIDERS, staging_directory
 from .storage import JOB_ID, tree_size
 
 # Frames wait six hours without use to be reduced.
@@ -18,7 +18,7 @@ FINISHED_IDLE_SECONDS = 3600
 # A refit's source is its few-kilobyte report, which another refit needs.
 REPORT_IDLE_SECONDS = 86400
 MARKER = "input-retention.json"
-MANIFESTS = ("lco-source.json", "microobservatory-source.json", "liverpool-source.json")
+MANIFESTS = (*ARCHIVE_MANIFESTS, "microobservatory-source.json")
 DIRECTORIES = ("dataset", "science-input", "calibration-input", "preview-calibration")
 
 
@@ -57,10 +57,11 @@ def idle_seconds(state, root=None):
 
 def sources(root):
     """The source bytes expiry removes: extracted and staged pixels, unfinished downloads and archive copies."""
-    for directory in [*(root / name for name in DIRECTORIES), *root.glob(".lco-downloading-*"), *root.glob(".lco-checksums-*"), *root.glob(".liverpool-downloading-*"), *root.glob(".liverpool-checksums-*")]:
+    staging = [path for provider in PROVIDERS for stage in ("downloading", "checksums") for path in root.glob(f".{provider}-{stage}-*")]
+    for directory in [*(root / name for name in DIRECTORIES), *staging]:
         if directory.is_symlink() or not directory.is_dir():
             continue
-        if directory.name.startswith((".lco-", ".liverpool-")) and not re.fullmatch(r"\.(?:lco|liverpool)-(?:downloading|checksums)-(?:[a-f0-9]{64}|[a-z0-9_]{8})", directory.name):
+        if directory.name.startswith(".") and not staging_directory(directory.name):
             continue
         yield directory
     for name in ("lco.zip", "microobservatory.zip", ".microobservatory-downloading", "refit-input.txt"):
@@ -127,7 +128,7 @@ def expire(root, *, now=None, idle=IDLE_SECONDS):
             refresh_lco_setup(root)  # Preserve verified hardware for later submission.
         write(root / "input-restore-setup.json", json.loads(setup.read_text()))
     provenance = root / "input-provenance.json"
-    for name in ("lco-provenance.json", "microobservatory-provenance.json", "liverpool-provenance.json"):
+    for name in (*ARCHIVE_PROVENANCE, "microobservatory-provenance.json"):
         original = root / "dataset" / name
         if not saved.get("expired_at") and original.is_file() and not original.is_symlink():
             write(provenance, json.loads(original.read_text()))

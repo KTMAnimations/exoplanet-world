@@ -401,8 +401,9 @@ def export_browser_source(job_id: UUID, _auth: Auth, disk: bool = False, frame: 
                 raise HTTPException(status_code=409, detail="Stop server star analysis before moving this observation to the browser.")
     data = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))).resolve(), str(job_id))
     try:
-        provider = "liverpool" if (root / LIVERPOOL_MANIFEST).is_file() else "lco"
-        if disk and (root / f"{provider}-source.json").is_file() and (root / f"dataset/{provider}-provenance.json").is_file():
+        from .archive_providers import PROVIDERS, provider_for_root
+        provider = provider_for_root(root)
+        if disk and provider and (root / "dataset" / PROVIDERS[provider]["provenance"]).is_file():
             from .browser_lco_inputs import directory_source, input_file
             input_retention.touch(root)
             if frame is not None:
@@ -416,7 +417,8 @@ def export_browser_source(job_id: UUID, _auth: Auth, disk: bool = False, frame: 
             raise ValueError('This observation does not have individually downloadable originals.')
         source, checksum, temporary = browser_source(root, data)
     except SourceUnavailableError as error:
-        if any((root / name).is_file() for name in (MANIFEST, LCO_MANIFEST, LIVERPOOL_MANIFEST)):
+        from .archive_providers import MANIFESTS as ARCHIVE_MANIFESTS
+        if any((root / name).is_file() for name in (MANIFEST, *ARCHIVE_MANIFESTS)):
             reason = job.error or "The archive import did not finish."
             raise HTTPException(status_code=409, detail=f"{reason} Retry the archive import to download its original frames.") from error
         raise HTTPException(status_code=409, detail=str(error)) from error

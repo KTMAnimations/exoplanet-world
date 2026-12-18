@@ -7,7 +7,9 @@ import re
 import time
 from uuid import uuid4
 
+from .archive_providers import PROVIDERS, filename_pattern, frame_path
 from .browser_lco_inputs import frame_index, metadata_version
+from .lco_downloads import checksum_name
 
 PROGRESS = ".browser-import-zip.json"
 SHA = re.compile(r"[a-f0-9]{64}")
@@ -41,7 +43,7 @@ class SelectionPending(ValueError):
 def manifest(root):
     if root.is_symlink():
         raise ValueError("Invalid observation input path.")
-    for provider in ("lco", "liverpool", "microobservatory"):
+    for provider in (*PROVIDERS, "microobservatory"):
         path = root / f"{provider}-source.json"
         if path.is_file() and not path.is_symlink() and path.stat().st_size <= 16 * 1024**2:
             return provider, _selection(path, metadata_version(path))
@@ -55,18 +57,19 @@ def _regular(path, parent):
 
 def _record(root, provider, selected, index, selection):
     name = selected["filename"]
-    pattern = r"[A-Za-z0-9-]+-e91\.fits\.fz" if provider == "lco" else r"[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?"
-    if not re.fullmatch(pattern, name, re.I):
+    if not isinstance(name, str) or not filename_pattern(provider).fullmatch(name):
         raise ValueError("Invalid archive original filename.")
+    relative = frame_path(provider, selected)
     staging = root / f".{provider}-downloading-{selection}"
-    checksum = root / f".{provider}-checksums-{selection}" / (name + ".sha256")
-    original = staging / "science" / name
+    checksum = root / f".{provider}-checksums-{selection}" / (checksum_name(relative) + ".sha256")
+    original = staging / relative
     if not _regular(checksum, root) or checksum.stat().st_size != 64 or not _regular(original, staging):
         return None
     digest = checksum.read_text(encoding="ascii")
     if not SHA.fullmatch(digest) or original.stat().st_size <= 0:
         return None
-    return original, {"index": index, "path": "science/" + name, "bytes": original.stat().st_size, "sha256": digest}
+    role = {"role": selected.get("role", "science")} if len(PROVIDERS[provider]["roles"]) > 1 else {}
+    return original, {"index": index, "path": relative, "bytes": original.stat().st_size, "sha256": digest, **role}
 
 
 def status(root, state):
