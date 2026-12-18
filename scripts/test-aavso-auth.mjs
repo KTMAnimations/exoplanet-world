@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
 import { PGlite } from "@electric-sql/pglite";
-import { expireSignIns, recordSignIn, signInHistory } from "../src/lib/sign-in-audit.ts";
+import { expireSignIns, recordActivity, recordSignIn, signInHistory } from "../src/lib/sign-in-audit.ts";
 const realRequire = createRequire(import.meta.url);
 const signInRequest = new Request("https://exoplanet.world/api/auth/aavso", {
   headers: { host: "exoplanet.world", "cf-connecting-ip": "192.0.2.44" },
@@ -180,8 +180,9 @@ test("private encrypted sign-in history supports IPv4, IPv6, concurrent events, 
   assert.deepEqual(await signInHistory("OTHER"), []);
   await assert.rejects(signInHistory("../bad"));
   const report = execFileSync(process.execPath, ["--experimental-strip-types", "scripts/sign-in-history.mjs", "--read"],
-    { input: "test", encoding: "utf8", env: { ...process.env, NODE_NO_WARNINGS: "1" } });
-  assert.match(report, /signup\t192\.0\.2\.44/);
+    { input: "other\ntest", encoding: "utf8", env: { ...process.env, NODE_NO_WARNINGS: "1" } });
+  assert.match(report, /^TEST\t\S+\tsignup\t192\.0\.2\.44$/m);
+  assert.doesNotMatch(report, /^OTHER/m);
   const changed = first.replace(String(start), String(start + 1));
   await rename(join(dir, first), join(dir, changed));
   await assert.rejects(signInHistory("TEST"));
@@ -195,6 +196,40 @@ test("private encrypted sign-in history supports IPv4, IPv6, concurrent events, 
   now.mock.mockImplementation(() => start + 31 * 86400000);
   await expireSignIns();
   assert.deepEqual(await readdir(dir), ["unrelated"]);
+});
+
+test("a signed-in account's address is recorded once per address each UTC day", async (t) => {
+  const dir = await auditDirectory(t);
+  const start = Date.UTC(2026, 11, 17, 23, 0);
+  const now = t.mock.method(Date, "now", () => start);
+  const from = ip => new Headers({ host: "exoplanet.world", "cf-connecting-ip": ip, "x-forwarded-for": "198.51.100.9" });
+  await Promise.all([1, 2, 3].map(() => recordActivity(from("192.0.2.44"), "SEEN")));
+  await recordActivity(from("192.0.2.44"), "SEEN");
+  assert.equal((await readdir(dir)).length, 1);
+  now.mock.mockImplementation(() => start + 1000);
+  await recordActivity(from("192.0.2.45"), "SEEN");
+  await recordActivity(from("192.0.2.44"), "ELSE");
+  await recordActivity(new Headers({ host: "exoplanet.world" }), "SEEN");
+  await recordActivity(from("not-an-ip"), "SEEN");
+  now.mock.mockImplementation(() => start + 3600_000);
+  await recordActivity(from("192.0.2.44"), "SEEN");
+  assert.deepEqual((await signInHistory("SEEN")).map(row => [row.at.slice(0, 10), row.event, row.ip]),
+    [["2026-12-18", "active", "192.0.2.44"], ["2026-12-17", "active", "192.0.2.45"], ["2026-12-17", "active", "192.0.2.44"]]);
+  assert.deepEqual((await signInHistory("ELSE")).map(row => row.ip), ["192.0.2.44"]);
+  process.env.NEXT_PUBLIC_APP_URL = "http://localhost:3000";
+  await recordActivity(from("192.0.2.46"), "SEEN");
+  assert.equal((await signInHistory("SEEN")).length, 3);
+});
+
+test("a failed address write is retried by the account's next request", async (t) => {
+  const dir = await auditDirectory(t);
+  const request = new Headers({ host: "exoplanet.world", "cf-connecting-ip": "192.0.2.50" });
+  const secret = process.env.EXOPLANET_WORLD_SESSION_SECRET;
+  process.env.EXOPLANET_WORLD_SESSION_SECRET = "short";
+  await assert.rejects(recordActivity(request, "RETRY"));
+  process.env.EXOPLANET_WORLD_SESSION_SECRET = secret;
+  await recordActivity(request, "RETRY");
+  assert.equal((await readdir(dir)).length, 1);
 });
 
 function loginCookies() {

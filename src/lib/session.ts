@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { recordActivity } from "@/lib/sign-in-audit";
 
 const COOKIE_NAME = "exoplanet_world_session";
 const LEGACY_COOKIE_NAME = "exorelay_session";
@@ -45,6 +46,7 @@ export async function currentUser(): Promise<SessionUser | null> {
   );
   const row = result.rows[0];
   if (!row) return null;
+  if (row.observer_code) await recordActivity(await headers(), row.observer_code).catch(() => console.error("Could not save address history."));
   return {
     id: row.id,
     email: row.email,

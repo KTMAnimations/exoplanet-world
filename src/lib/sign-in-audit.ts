@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 const retention = 30 * 24 * 60 * 60 * 1000;
 const filename = /^(\d{13})-([a-f0-9]{64})-([a-f0-9]{24})\.signin(\.tmp)?$/;
-type SignIn = { at: string; event: "signup" | "login"; ip: string };
+type SignIn = { at: string; event: "signup" | "login" | "active"; ip: string };
 
 function directory() {
   const root = process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT;
@@ -35,13 +35,38 @@ function visitorIP(headers: Headers) {
   return ip;
 }
 
-export async function recordSignIn(headers: Headers, code: string, event: SignIn["event"]) {
-  if (process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_APP_URL !== "https://exoplanet.world") return;
+const recording = () => process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_APP_URL === "https://exoplanet.world";
+
+export async function recordSignIn(headers: Headers, code: string, event: "signup" | "login") {
+  if (!recording()) return;
   const ip = visitorIP(headers);
   if (!ip) {
     console.warn("Sign-in address unavailable from the tunnel.");
     return;
   }
+  await save(code, event, ip);
+}
+
+// Logins never expire, so sign-ins alone say little about where an account is used. Every signed-in
+// request reaches this; it keeps one record per account and address each UTC day.
+const active = new Map<string, string>();
+export async function recordActivity(headers: Headers, code: string) {
+  if (!recording()) return;
+  const ip = visitorIP(headers);
+  if (!ip) return;
+  const day = new Date(Date.now()).toISOString().slice(0, 10);
+  const seen = `${code} ${ip}`;
+  if (active.get(seen) === day) return;
+  if (active.size >= 20_000) active.clear();
+  active.set(seen, day);
+  try { await save(code, "active", ip); }
+  catch (error) {
+    active.delete(seen);
+    throw error;
+  }
+}
+
+async function save(code: string, event: SignIn["event"], ip: string) {
   const { index, key } = accountKeys(code);
   const iv = randomBytes(12);
   const name = `${Date.now()}-${index}-${iv.toString("hex")}.signin`;
