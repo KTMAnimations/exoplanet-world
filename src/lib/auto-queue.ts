@@ -231,6 +231,8 @@ export type AutoImport = {
   key: string; provider: AutoImportProvider; runId: string; name: string; addedAt: number;
   /** The archive search that listed the run, which LCO and Liverpool need to find it again. */
   query?: unknown;
+  /** Shown in its Observations row until it is imported. */
+  night?: string; frames?: number;
   state: "waiting" | "failed";
   /** Why it could not be imported. */
   note?: string;
@@ -245,7 +247,7 @@ const IMPORT_REFUSALS = 120;
 export const autoImportKey = (provider: AutoImportProvider, runId: string) => `${provider}:${runId}`;
 
 /** Adds a dataset once. One that failed before is tried again. */
-export function addAutoImport(items: AutoImport[], added: Pick<AutoImport, "provider" | "runId" | "name" | "query">, now = Date.now()): AutoImport[] {
+export function addAutoImport(items: AutoImport[], added: Pick<AutoImport, "provider" | "runId" | "name" | "query" | "night" | "frames">, now = Date.now()): AutoImport[] {
   const key = autoImportKey(added.provider, added.runId);
   if (items.some(item => item.key === key && item.state === "waiting") || items.length >= AUTO_IMPORT_LIMIT) return items;
   return [...items.filter(item => item.key !== key), { ...added, key, addedAt: now, state: "waiting" }];

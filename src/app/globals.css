@@ -386,8 +386,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (max-width: 600px) { .modal.submit-all { padding: 24px 16px; } .submit-all-plots { padding-left: 0; } }
 .auto-queue-note { margin: 0 0 16px; color: var(--muted); font-size: 12px; }
 .auto-queue-note a { margin-left: 6px; color: var(--green-dark); font-weight: 600; }
-.auto-queue-refused { margin: -8px 0 16px; padding: 0; list-style: none; color: var(--red); font-size: 12px; overflow-wrap: anywhere; }
-.auto-queue-refused li + li { margin-top: 4px; }
+.observation-row--pick { cursor: default; }
+.observation-row__remove { width: 18px; height: 18px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
+.observation-row__remove:hover { color: var(--red); }
+.observation-row__remove svg { width: 14px; height: 14px; }
 .observation-row .auto-queue-line { color: var(--green-dark); }
 .observation-row .auto-queue-line--stopped { color: var(--red); white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 .observation-row .auto-queue-meter { width: min(100%, 360px); margin-top: 6px; }

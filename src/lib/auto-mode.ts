@@ -79,18 +79,22 @@ export type AutoPicks = {
   find(provider: AutoImportProvider, runId: string): AutoImport | undefined;
   /** The observation the queue made from this dataset, once it is imported. */
   job(provider: AutoImportProvider, runId: string): string | undefined;
-  add(provider: AutoImportProvider, run: { runId: string; name: string; query?: unknown }): void;
+  /** Whether any of these observations is in the queue, waiting to run or running. */
+  queued(ids: string[]): boolean;
+  add(provider: AutoImportProvider, run: { runId: string; name: string; query?: unknown; night?: string; frames?: number }): void;
   remove(provider: AutoImportProvider, runId: string): void;
 };
 export function useAutoPicks(userId: string | undefined): AutoPicks {
   const { items, change } = useAutoImports(userId);
+  const queue = useAutoQueue(userId).items;
   const version = useSyncExternalStore(subscribeStage, () => importedVersion, () => 0);
   return useMemo(() => ({
+    queued: ids => queue.some(item => (item.state === "waiting" || item.state === "working") && ids.includes(item.id)),
     find: (provider, runId) => items.find(item => item.key === autoImportKey(provider, runId)),
     job: (provider, runId) => version >= 0 && userId ? importedRuns.get(`${userId}:${autoImportKey(provider, runId)}`) : undefined,
     add: (provider, run) => change(list => addAutoImport(list, { provider, ...run })),
     remove: (provider, runId) => change(list => removeAutoImport(list, autoImportKey(provider, runId))),
-  }), [items, change, version, userId]);
+  }), [items, queue, change, version, userId]);
 }
 
 /** The id this browser's local runs are registered under, once it has made one. */

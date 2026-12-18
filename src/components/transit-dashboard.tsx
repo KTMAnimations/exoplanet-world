@@ -77,7 +77,7 @@ import { GalleryPlots } from "@/components/gallery-plots";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import { ResultCaution } from "@/components/result-caution";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
-import { AutoHost, AutoModeSettings, AutoQueueRow, AutoQueueRunner, AutoQueueStatus, useAutoDriving } from "@/components/auto-queue";
+import { AutoHost, AutoModeSettings, AutoPickRows, AutoQueueRow, AutoQueueRunner, AutoQueueStatus, useAutoDriving, useAutoPickCount } from "@/components/auto-queue";
 import { badDataReason, enqueueAuto } from "@/lib/auto-queue";
 import { releaseAutoItem, reportAutoReview, useAutoMode, useAutoPicks, useAutoQueue, useAutoStage } from "@/lib/auto-mode";
 
@@ -1363,6 +1363,8 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
   onJobUpdated: (job: JobRecord) => void; onReconnect: () => void }) {
   const [section, setSection] = useState<"archive" | "activity">("activity");
   const [expiryNow, setExpiryNow] = useState(() => Date.now());
+  // Auto mode: queued datasets not imported yet are listed with the observations.
+  const picked = useAutoPickCount(user?.id);
   useEffect(() => {
     const timer = window.setInterval(() => setExpiryNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
@@ -1376,8 +1378,8 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
     {loading ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading observations</strong></section>
       : !user ? <section className="records-empty records-empty--message"><strong>Sign in with AAVSO to see your observations</strong><button className="secondary-button" onClick={onSignIn}>Sign in</button></section>
       : section === "archive" ? <AccountSubmittedObservations key={user.id} jobs={jobs} />
-      : !visible.length ? <section className="records-empty records-empty--message"><strong>No active reductions</strong><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section>
-      : <section className="observation-list">{visible.map((job) => {
+      : !visible.length && !picked ? <section className="records-empty records-empty--message"><strong>No active reductions</strong><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section>
+      : <section className="observation-list"><AutoPickRows userId={user.id} />{visible.map((job) => {
         const expiry = inputExpiryLabel(job, expiryNow, browserJobIds.includes(job.id));
         const warmReview = () => { if (job.state === "ready" && allowListingPreload()) void import("./observation-selection").catch(() => {}); };
         return <Link key={job.id} onFocus={warmReview} onPointerEnter={warmReview} className="observation-row" href={observationPath(job.id)}><span className={`job-state job-state--${job.state}`} title={badDataReason(job) ?? undefined}>{badDataReason(job) ? "bad data" : jobStatusLabel(job)}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{user && <AutoQueueRow userId={user.id} id={job.id} bad={badDataReason(job)} />}{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : ""}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /><NavigationProgress /></Link>; })}</section>}

@@ -14,7 +14,7 @@ import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { archivePriority, type ArchiveListing, type ArchiveRun } from "@/lib/microobservatory";
 import type { JobRecord } from "@/lib/jobs";
 import type { AutoPicks } from "@/lib/auto-mode";
-import { AutoPickNote, autoPickAction } from "./auto-picks";
+import { AutoPickNote, autoPickAction, autoPickLabel } from "./auto-picks";
 import Link from "next/link";
 import { ArchiveImportConfirmation } from "@/components/archive-import-confirmation";
 import type { AavsoObservation } from "@/lib/aavso-observations";
@@ -209,8 +209,9 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
   };
   // Auto mode: the queue imports a picked dataset when its turn comes.
   const press = (run: ArchiveRun) => {
-    const action = autoPickAction(picks, provider, run.id, Boolean(run.history?.length || run.submissions?.length));
-    if (action === "add") picks!.add(provider, { runId: run.id, name: run.target, ...(isLco ? { query: run.query ?? listing?.query } : {}) });
+    const action = autoPickAction(picks, provider, run.id, run.history, Boolean(run.submissions?.length));
+    if (action === "queued") return;
+    if (action === "add") picks!.add(provider, { runId: run.id, name: run.target, night: run.night, frames: run.frames, ...(isLco ? { query: run.query ?? listing?.query } : {}) });
     else if (action === "remove") picks!.remove(provider, run.id);
     else void importRun(run);
   };
@@ -219,7 +220,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
         <div className="archive-run__frames"><strong>{run.frames} frames{isLco && run.incomplete ? " found" : ""}</strong><span className={!run.calibrated && !run.darks ? "archive-no-darks" : undefined}>{run.calibrated ? "LCO calibrated" : run.darks ? `${run.darks} matching darks` : "No matching darks"}</span><small>{run.exposure}s · {run.filter} · {run.camera}</small>{rowError?.id === run.id && <small className="archive-no-darks" role="alert">{rowError.message}</small>}<AutoPickNote picks={picks} provider={provider} runId={run.id} known={run.history} />{run.import_error && <small className="archive-no-darks">{isLco && run.refine_query ? "Partial sequence" : run.import_error}</small>}</div>
         <div className="archive-run__actions">
           {isLco && run.refine_query ? <button className="secondary-button" aria-label={`Load full sequence for ${run.target}, night ${run.night}`} disabled={loading || importing !== null || flagging !== null || run.badData} onClick={() => void refineRun(run)}>{refining === run.id ? <LoaderCircle className="spin" /> : <Search />}{refining === run.id ? "Loading…" : "Load full sequence"}</button>
-            : <button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}${isLco ? `, ${run.filter}, ${run.camera}, ${run.exposure}s` : ""}${(run.history?.length || run.submissions?.length) ? " again" : ""}`} disabled={loading || importing !== null || flagging !== null || run.badData || Boolean(run.import_error) || (!isLco && run.frames + run.darks > 599)} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => press(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? <span role="status">Checking import…</span> : picks?.find(provider, run.id)?.state === "waiting" ? "Remove from queue" : queueing ? "Add to queue" : (run.history?.length || run.submissions?.length) ? "Import again" : "Import"}</button>}
+            : <button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}${isLco ? `, ${run.filter}, ${run.camera}, ${run.exposure}s` : ""}${(run.history?.length || run.submissions?.length) ? " again" : ""}`} disabled={loading || importing !== null || flagging !== null || run.badData || Boolean(run.import_error) || (!isLco && run.frames + run.darks > 599) || autoPickAction(picks, provider, run.id, run.history, Boolean(run.submissions?.length)) === "queued"} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => press(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? <span role="status">Checking import…</span> : autoPickLabel(autoPickAction(picks, provider, run.id, run.history, Boolean(run.submissions?.length)), Boolean(picks), Boolean(run.history?.length || run.submissions?.length), queueing)}</button>}
           <button className="archive-run__flag" aria-label={`${run.badData ? "Undo bad-data flag for" : "Mark as bad data:"} ${run.target}, night ${run.night}`} aria-pressed={Boolean(run.badData)} title={run.badData ? "Undo your flag for this dataset" : "Flag only this observing dataset for your account"} disabled={loading || importing !== null || flagging !== null} onClick={() => void flagRun(run)}>{flagging === run.id ? <LoaderCircle className="spin" /> : <Flag fill={run.badData ? "currentColor" : "none"} />}</button>
         </div>
       </li>;

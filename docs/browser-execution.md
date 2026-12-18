@@ -297,9 +297,12 @@ of picks in the browser (`AutoImport`, up to 2,000), and the queue imports them 
 request at a time, keeping at most three unrun observations ahead of the one it is
 running. The server accepts only a few waiting imports (five on the worker across all
 accounts, ten unopened per account); a refusal for lack of room leaves the pick in
-place and is tried again after 30 seconds. A dataset already in the workspace is not
-queued this way: its button imports it the usual way, with the confirmation. A pick
-the server will not import is listed under the summary line with its reason.
+place and is tried again after 30 seconds. The queue is the observations waiting to
+run, so a pick is a row in Observations from the moment it is added: "queued", with a
+remove button, until its import turns it into an observation. A pick the server will
+not import stays as a "not imported" row with the reason. In the archive list a
+dataset whose observation is waiting or running reads "In the queue" and cannot be
+added again; one already in the workspace reads "Import again" and asks first.
 
 The pop-out progress window shows one "Auto queue" entry for as long as the queue has
 work, beside the running observation's own entry, so it stays open from the first

@@ -694,18 +694,19 @@ test('auto mode adds a dataset to the queue at once, with no import request, and
       compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
     }).outputText, { exports, require: name => mocks[name] ?? lcoSessionMocks[name], URLSearchParams,
       fetch: async (endpoint, options) => { calls.push({ endpoint, body: JSON.parse(options.body) }); return { status: 409, clone: () => ({ json: async () => ({ confirmationRequired: true, history: [], matches: [] }) }) }; } });
-    const picks = { find: (archive, id) => held.get(`${archive}:${id}`), job() {}, add: (archive, pick) => held.set(`${archive}:${pick.runId}`, { ...pick, state: 'waiting' }), remove: (archive, id) => held.delete(`${archive}:${id}`) };
+    const made = new Map(), queue = new Set();
+    const picks = { find: (archive, id) => held.get(`${archive}:${id}`), job: (archive, id) => made.get(`${archive}:${id}`), queued: ids => ids.some(id => queue.has(id)), add: (archive, pick) => held.set(`${archive}:${pick.runId}`, { ...pick, state: 'waiting' }), remove: (archive, id) => held.delete(`${archive}:${id}`) };
     const render = () => { cursor = 0; return archiveNodes(exports.MicroObservatoryBrowser({ provider, queueing: true, picks, onImported: job => imported.push(job), onCheckout() {}, onHaveData() {} })); };
     const all = () => render().filter(node => node.type === 'button' && node.props['aria-label']?.startsWith('Import '));
     const buttons = () => ['2026-10-21', '2026-10-18', '2026-10-19'].map(night => all().find(node => node.props['aria-label'].includes(`night ${night}`)));
     const label = button => [button.props.children].flat(Infinity).filter(child => typeof child === 'string').join('');
-    assert.deepEqual(buttons().map(label), ['Add to queue', 'Add to queue', 'Add to queue']);
+    assert.deepEqual(buttons().map(label), ['Add to queue', 'Add to queue', 'Import again']);
     // Two picks in a row: neither waits on the server, and neither locks the other rows.
     buttons()[0].props.onClick(); buttons()[1].props.onClick();
     assert.equal(calls.length, 0);
     assert.deepEqual([...held.keys()], [`${provider}:first`, `${provider}:second`]);
     assert.deepEqual(held.get(`${provider}:first`).query, provider === 'lco' ? { target: run.target } : undefined);
-    assert.deepEqual(buttons().map(button => [label(button), Boolean(button.props.disabled)]), [['Remove from queue', false], ['Remove from queue', false], ['Add to queue', false]]);
+    assert.deepEqual(buttons().map(button => [label(button), Boolean(button.props.disabled)]), [['Remove from queue', false], ['Remove from queue', false], ['Import again', false]]);
     assert.equal(render().filter(node => node.type === 'small' && node.props.children === 'Queued to import').length, 2);
     buttons()[0].props.onClick();
     assert.deepEqual([...held.keys()], [`${provider}:second`]);
@@ -719,6 +720,17 @@ test('auto mode adds a dataset to the queue at once, with no import request, and
     assert.ok(render().some(node => node.type === 'small' && [node.props.children].flat().join('') === 'Not imported: At least five frames are needed for a reduction.'));
     assert.equal(label(buttons()[0]), 'Add to queue');
     assert.equal(imported.length, 0);
+    // Once the queue has imported a dataset, its observation is the queue entry: the row offers nothing to add
+    // while that observation waits or runs, and "Import again" afterwards.
+    held.delete(`${provider}:first`); held.delete(`${provider}:second`);
+    made.set(`${provider}:second`, 'job-second'); queue.add('job-second'); queue.add('existing');
+    assert.deepEqual(buttons().map(button => [label(button), Boolean(button.props.disabled)]), [['Add to queue', false], ['In the queue', true], ['In the queue', true]]);
+    const before = calls.length;
+    buttons()[1].props.onClick(); buttons()[2].props.onClick(); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, before);
+    assert.equal(held.size, 0);
+    queue.clear();
+    assert.deepEqual(buttons().map(label), ['Add to queue', 'Import again', 'Import again']);
   }
 });
 

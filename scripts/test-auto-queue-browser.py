@@ -161,30 +161,39 @@ async def main():
             print('Settings: wrong token refused, admintoken unlocks, auto mode starts off: PASS', flush=True)
 
             if args.picks:
-                picked = [dict(key=f'microobservatory:run-{index}', provider='microobservatory', runId=f'run-{index}', name=f'Night run-{index}', addedAt=index, state='waiting') for index in range(args.picks)]
+                picked = [dict(key=f'microobservatory:run-{index}', provider='microobservatory', runId=f'run-{index}', name=f'Night run-{index}', addedAt=index, state='waiting', night='2026-12-01', frames=40) for index in range(args.picks)]
                 await page.evaluate("([key, value]) => localStorage.setItem(key, value)", [f"exoplanet-world:auto-imports:{user['id']}", json.dumps(picked)])
                 await page.goto(f'{origin}/observations')
                 line = page.locator('.auto-queue-note').filter(has_text='Auto queue:')
                 await line.wait_for(timeout=120000)
                 print('Picked:', await line.inner_text(), flush=True)
+                # Every queued dataset is a row in Observations, imported or not.
+                await page.wait_for_function("count => document.querySelectorAll('.observation-row').length === count", arg=args.picks, timeout=120000)
                 # Refused once for lack of room, then three imported, and no more while those three are unrun.
-                await page.wait_for_function("() => /3 waiting/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=120000)
+                await page.wait_for_function("() => document.querySelectorAll('a.observation-row').length === 3", timeout=120000)
                 await asyncio.sleep(40)
-                text = await line.inner_text()
-                print('Holding:', text, 'import requests:', posts['count'], flush=True)
-                assert posts['count'] == 4 and f'{args.picks - 3} to import' in text and '3 waiting' in text, (posts, text)
-                assert len(await rows()) == 3
-                # Two of them stop needing the queue; two more are imported in their place.
-                for jobid in list(jobs)[:2]: jobs[jobid].update(state='failed', error='The archive did not return this night.', message='Import failed')
-                await page.wait_for_function("() => /2 failed/.test(document.querySelector('.auto-queue-note')?.innerText ?? '') && /3 waiting/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=120000)
+                text, listed = await line.inner_text(), await rows()
+                print('Holding:', text, 'import requests:', posts['count'], 'rows:', len(listed), flush=True)
+                assert posts['count'] == 4 and f'{args.picks} waiting' in text and 'to import' not in text, (posts, text)
+                assert len(listed) == args.picks and await page.locator('a.observation-row').count() == 3 and await page.locator('.observation-row--pick').count() == args.picks - 3, listed
+                assert all('QUEUED' in row and 'In the auto queue' in row for row in listed), listed
+                await page.screenshot(path=str(args.output / 'picks.png'), full_page=True)
+                # A pending row can be taken out of the queue from the list.
+                await page.get_by_role('button', name=f'Remove Night run-{args.picks - 1}, 2026-12-01, from the queue', exact=True).click()
+                await page.wait_for_function("count => document.querySelectorAll('.observation-row--pick').length === count", arg=args.picks - 4, timeout=30000)
+                # Two imports fail because of their data: they leave the queue as bad data, and two more are imported in their place.
+                for jobid in list(jobs)[:2]: jobs[jobid].update(state='failed', error='At least five frames are needed for a reduction.', message='Import failed')
+                await page.wait_for_function("() => /2 bad data/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=120000)
+                await page.wait_for_function("() => document.querySelectorAll('a.observation-row').length === 5", timeout=120000)
                 await asyncio.sleep(15)
-                text = await line.inner_text()
+                text, listed = await line.inner_text(), await rows()
                 print('After two left the queue:', text, 'import requests:', posts['count'], flush=True)
-                assert posts['count'] == 6 and f'{args.picks - 5} to import' in text, (posts, text)
+                assert posts['count'] == 6 and f'{args.picks - 3} waiting' in text, (posts, text)
+                assert sum('BAD DATA' in row and 'Too few frames' in row for row in listed) == 2, listed
                 assert not posts['overlapped'], 'two import requests were open at once'
                 assert [body['runId'] for body in posts['bodies']] == ['run-0', 'run-0', 'run-1', 'run-2', 'run-3', 'run-4'], posts['bodies']
                 assert all(body.get('confirmImport') is False for body in posts['bodies'])
-                await page.screenshot(path=str(args.output / 'picks.png'), full_page=True)
+                await page.screenshot(path=str(args.output / 'picks-after.png'), full_page=True)
                 assert not unexpected, unexpected
                 print('PASS', flush=True)
                 return

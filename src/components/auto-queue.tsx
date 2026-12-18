@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
+import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { BrowserJob, BrowserWorkspace } from "../../services/browser_runner/client";
 import { ExecutionContext, ObservationFetchContext, ObservationLoadingContext } from "@/lib/execution-context";
@@ -12,7 +13,7 @@ import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoCandidate, autoImportOutcome, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, reconcileAuto, removeAutoImport, retryStoppedAuto,
-  settleAutoImport, updateAutoItem, type AutoFacts, type AutoImport, type AutoQueueItem } from "@/lib/auto-queue";
+  settleAutoImport, updateAutoItem, type AutoFacts, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoStage, useAutoHost, useAutoImports, useAutoMode, useAutoQueue, useAutoReviewMessage, useAutoStage } from "@/lib/auto-mode";
 import { ProgressWindowButton, useKeepRunningTasks } from "./keep-running";
@@ -290,8 +291,9 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
 
 function queueSummary(items: AutoQueueItem[], imports: AutoImport[]) {
   const counts = autoQueueCounts(items);
+  // A dataset not imported yet is in the queue like any other: it waits its turn.
   const toImport = imports.filter(item => item.state === "waiting").length, notImported = imports.length - toImport;
-  return ([[counts.working, "running"], [counts.waiting, "waiting"], [toImport, "to import"], [counts.review, counts.review === 1 ? "needs review" : "need review"], [counts.failed, "failed"],
+  return ([[counts.working, "running"], [counts.waiting + toImport, "waiting"], [counts.review, counts.review === 1 ? "needs review" : "need review"], [counts.failed, "failed"],
     [counts.bad, "bad data"], [notImported, "not imported"]] as const).filter(([count]) => count).map(([count, label]) => `${count} ${label}`).join(" · ");
 }
 
@@ -313,20 +315,42 @@ export function useAutoDriving(id: string) {
 export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: string; jobs: JobRecord[]; away?: boolean }) {
   const { enabled } = useAutoMode();
   const { items } = useAutoQueue(userId);
-  const { items: imports, change: changeImports } = useAutoImports(userId);
+  const imports = useAutoImports(userId).items;
   const stage = useAutoStage();
   if (!enabled || !userId) return null;
   const summary = queueSummary(items, imports);
   if (!summary) return away ? <p className="auto-queue-note" role="status">Auto mode is on.</p> : null;
   const running = away ? items.find(item => item.state === "working" && stage?.id === item.id) : undefined;
   const name = running && (jobs.find(job => job.id === running.id)?.target ?? running.name);
-  // A dataset that could not be imported never became an observation, so it has no row of its own to say so.
-  const refused = away ? [] : imports.filter(item => item.state === "failed");
-  return <><p className="auto-queue-note" role="status">Auto queue: {summary}{running && stage?.message ? ` · ${name}: ${stage.message}` : ""}
+  return <p className="auto-queue-note" role="status">Auto queue: {summary}{running && stage?.message ? ` · ${name}: ${stage.message}` : ""}
     {stage?.elsewhere ? " · Running in another tab." : ""}{away && <> <Link href="/observations">Observations<NavigationProgress /></Link></>}
-    {(items.some(item => item.state === "waiting" || item.state === "working") || imports.some(item => item.state === "waiting")) && !stage?.elsewhere && <> <ProgressWindowButton /></>}</p>
-    {refused.length > 0 && <ul className="auto-queue-refused">{refused.map(item => <li key={item.key}>{item.name} was not imported: {item.note}{" "}
-      <button type="button" className="text-button" onClick={() => changeImports(list => removeAutoImport(list, item.key))}>Dismiss</button></li>)}</ul>}</>;
+    {(items.some(item => item.state === "waiting" || item.state === "working") || imports.some(item => item.state === "waiting")) && !stage?.elsewhere && <> <ProgressWindowButton /></>}</p>;
+}
+
+const ARCHIVE_NAME: Record<AutoImportProvider, string> = { microobservatory: "MicroObservatory", lco: "Las Cumbres Observatory", liverpool: "Liverpool Telescope" };
+
+/** How many queued datasets have no observation yet, so the list is not called empty while it holds them. */
+export function useAutoPickCount(userId: string | undefined) {
+  const { enabled } = useAutoMode();
+  const count = useAutoImports(userId).items.length;
+  return enabled ? count : 0;
+}
+
+/** Queued archive datasets the server has not been asked for yet, as rows of the observation list. They are
+ *  part of the queue like the observations below them; each becomes an observation when its turn comes. */
+export function AutoPickRows({ userId }: { userId: string }) {
+  const { enabled } = useAutoMode();
+  const { items, change } = useAutoImports(userId);
+  if (!enabled) return null;
+  // Newest first, like the observations.
+  return <>{[...items].reverse().map(item => <div key={item.key} className="observation-row observation-row--pick">
+    <span className={`job-state job-state--${item.state === "failed" ? "failed" : "queued"}`}>{item.state === "failed" ? "not imported" : "queued"}</span>
+    <div><strong>{item.name}</strong><small>{ARCHIVE_NAME[item.provider]}{item.night ? ` · ${item.night}` : ""}</small>
+      {item.state === "failed" ? <small className="auto-queue-line auto-queue-line--stopped">{item.note}</small> : <small className="auto-queue-line">In the auto queue</small>}</div>
+    <span>{item.frames ? `${item.frames} frames` : ""}</span><time>{new Date(item.addedAt).toLocaleDateString()}</time>
+    <button type="button" className="observation-row__remove" aria-label={`Remove ${item.name}${item.night ? `, ${item.night},` : ""} from the queue`} title="Remove from the queue"
+      onClick={() => change(list => removeAutoImport(list, item.key))}><X /></button>
+  </div>)}</>;
 }
 
 /** An observation's place in the auto queue, shown in its row in Observations: waiting, what auto mode is
