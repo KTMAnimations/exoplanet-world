@@ -43,6 +43,20 @@ class LcoRecentTests(unittest.TestCase):
             {**run, "id": f"{i:064x}", "frames": 5 + i} for i in range(40)]}}
         return archive
 
+    def test_encoded_listing_is_the_same_listing_as_json_text(self):
+        from fastapi.encoders import jsonable_encoder
+        archive = self.populated_archive()
+        for filters in ({}, {"view": "sessions", "limit": 50000, "minimum_frames": 20}, {"ids": [f"{3:064x}", f"{9:064x}"]}):
+            with patch("app.lco_recent.time.time", return_value=1_800_000_000):
+                plain, text = archive.listing(**filters, cached_only=True), archive.listing(**filters, cached_only=True, encoded=True)
+            self.assertIsInstance(text, str)
+            # What the framework would have sent for the same listing.
+            self.assertEqual(json.loads(text), jsonable_encoder(plain))
+        # The listing is written out from the index's own rows; the index is left as it was.
+        before = json.dumps(archive.sequences, sort_keys=True)
+        archive.listing(view="sessions", limit=50000, cached_only=True, encoded=True)
+        self.assertEqual(json.dumps(archive.sequences, sort_keys=True), before)
+
     def test_filtered_pages_keep_full_counts_and_requested_history_ids(self):
         archive = self.populated_archive()
         full = archive.listing()["runs"]

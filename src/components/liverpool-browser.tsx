@@ -13,7 +13,7 @@ import { ApiResponseError, apiErrorMessage, readApiResponse } from "@/lib/api-re
 import { compareLiverpoolRuns, liverpoolSpanMinutes } from "@/lib/liverpool";
 import { archiveNoTransit } from "@/lib/microobservatory";
 import type { LiverpoolQuery, LiverpoolRun, LiverpoolListing } from "@/lib/liverpool";
-import { ARCHIVE_PAGE, AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
+import { ARCHIVE_PAGE, autoPickShown, AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
 import type { AutoPicks } from "@/lib/auto-mode";
 import type { JobRecord } from "@/lib/jobs";
 import { useArchiveTransitTiming } from "@/components/archive-transit-timing";
@@ -171,8 +171,10 @@ export function LiverpoolBrowser({ onImported, queueing = false, picks, preloads
   const runs = (mode === "recent" ? matching.filter(run => !archiveNoTransit(run)) : matching)
     .sort((a, b) => compareLiverpoolRuns(a, b, mode === "recent" ? sort : "coverage"));
   // "Add N to queue" works down the whole list, a page at a time, whether or not those rows are on screen yet.
-  const addable = runs.filter(run => autoPickAddable(picks, "liverpool", run, run.history, Boolean(run.submissions?.length))).slice(0, ARCHIVE_PAGE);
-  const transitNotes = useArchiveTransitTiming(runs.slice(0, limit).filter(run => !run.timing || run.timing.label === "Transit timing unavailable"));
+  const takes = (run: LiverpoolRun) => autoPickAddable(picks, "liverpool", run, run.history, Boolean(run.submissions?.length));
+  const addable = runs.filter(takes).slice(0, ARCHIVE_PAGE);
+  const shown = autoPickShown(limit, picks ? runs.findIndex(takes) : -1);
+  const transitNotes = useArchiveTransitTiming(runs.slice(0, shown).filter(run => !run.timing || run.timing.label === "Transit timing unavailable"));
   return <section className="archive-browser archive-browser--liverpool" aria-label="Liverpool data browser" aria-busy={Boolean(busy)}>
     <header className="archive-browser__head">
       {mode === "manual" && <button type="button" className="text-button archive-back" disabled={Boolean(busy)} onClick={changeMode}><ArrowLeft size={16} />Browse cached</button>}
@@ -200,17 +202,17 @@ export function LiverpoolBrowser({ onImported, queueing = false, picks, preloads
     {error && <p className="archive-browser__error" role="alert">{error}</p>}
     {confirmation && <div className="archive-browser__error" role="alert"><p>This dataset is already in your workspace. Import again?</p><button className="secondary-button" disabled={Boolean(busy)} onClick={() => setConfirmation(null)}>Cancel</button> <button className="primary-button" disabled={Boolean(busy)} onClick={() => void importRun(confirmation, true)}>Import again</button></div>}
     {mode === "recent" && !listing && !error && <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" size={16} /><p>Loading observations…</p></div>}
-    {mode === "recent" && listing && <div className="archive-browser__caption"><span role="status">{runs.length.toLocaleString()} cached {runs.length === 1 ? "observation" : "observations"}{listing.updating ? " · Updating index…" : ""}</span>{checkingSubmissions && <span role="status">Checking submissions…</span>}<AutoPickAll count={addable.length} disabled={Boolean(busy) || checkingSubmissions} onAdd={() => addable.forEach(press)} /></div>}
+    {mode === "recent" && listing && <div className="archive-browser__caption"><span role="status">{runs.length.toLocaleString()} cached {runs.length === 1 ? "observation" : "observations"}{listing.updating ? " · Updating index…" : ""}</span>{checkingSubmissions && <span role="status">Checking submissions…</span>}<AutoPickAll count={addable.length} disabled={Boolean(busy)} onAdd={() => { addable.forEach(press); setLimit(shown); }} /></div>}
     {submissionError && <p className="archive-browser__error" role="status">{submissionError}</p>}
     {listing?.unavailable_reason && <p className="archive-browser__error" role="status">{listing.unavailable_reason}</p>}
     {listing?.truncated && <p className="archive-browser__error" role="status">Too many frames to verify this night. Import is unavailable.</p>}
-    <ul className="archive-runs" aria-label="Liverpool observations">{runs.slice(0, limit).map(run => <li className={run.badData ? "archive-run--bad" : undefined} key={run.id}>
+    <ul className="archive-runs" aria-label="Liverpool observations">{runs.slice(0, shown).map(run => <li className={run.badData ? "archive-run--bad" : undefined} key={run.id}>
       <div className="archive-run__identity"><strong>{run.host ?? run.target}</strong>{(run.status === "candidate" || run.host_status === "candidate") && <small>Candidate</small>}<span>{run.night} · {run.camera}</span><small>{run.start.slice(11, 16)}–{run.end.slice(11, 16)} UT · {Math.round(liverpoolSpanMinutes(run))} min</small>{run.timing && !transitNotes[run.id]?.length && <small>{run.timing.label}</small>}{transitNotes[run.id]?.map(note => <small key={note.text} className={`archive-run__timing${note.level === "warning" ? " archive-run__timing--warning" : ""}`}>{note.text}</small>)}{run.submissions?.map(item => <a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!run.submissions?.length && run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>{item.submitted ? "Submission receipt in your workspace" : "In your workspace"}</Link>)}<AutoPickNote picks={picks} provider="liverpool" runId={run.id} known={run.history} /></div>
       <div className="archive-run__frames"><strong>{run.frames.toLocaleString()} frames</strong><span>Liverpool calibrated</span><small>{run.exposure}s · {run.filter}</small>{run.import_error && <small className="archive-no-darks">{run.import_error}</small>}{rowError?.id === run.id && <small className="archive-no-darks" role="alert">{rowError.message}</small>}</div>
       <div className="archive-run__actions"><button aria-label={`Import ${run.target}, ${run.filter}, ${run.night}`} className="secondary-button" disabled={Boolean(busy) || Boolean(run.import_error) || run.badData || autoPickAction(picks, "liverpool", run.id, run.history, Boolean(run.submissions?.length)) === "queued"} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => press(run)}>{busy === run.id ? <LoaderCircle className="spin" /> : <Download />}{busy === run.id ? <span role="status">Checking import…</span> : autoPickLabel(autoPickAction(picks, "liverpool", run.id, run.history, Boolean(run.submissions?.length)), Boolean(picks), Boolean(run.history?.length), queueing)}</button><button className="archive-run__flag" aria-label={`${run.badData ? "Undo bad-data flag for" : "Mark as bad data:"} ${run.target}, ${run.filter}, ${run.night}`} aria-pressed={Boolean(run.badData)} title={run.badData ? "Undo your flag for this dataset" : "Flag only this observing dataset for your account"} disabled={Boolean(busy)} onClick={() => void flag(run)}>{busy === "flag:" + run.id ? <LoaderCircle className="spin" /> : <Flag fill={run.badData ? "currentColor" : "none"} />}</button></div>
     </li>)}</ul>
     {listing && !runs.length && <p className="archive-browser__empty">{mode === "recent" ? "No cached observations match these filters." : listing.runs.length ? "No observations match the frame limits." : "No public calibrated images match this search."}</p>}
-    {runs.length > limit && <button className="secondary-button" onClick={() => setLimit(previous => previous + 2 * ARCHIVE_PAGE)}>Show more</button>}
+    {runs.length > shown && <button type="button" className="secondary-button archive-more" onClick={() => setLimit(shown + 2 * ARCHIVE_PAGE)}>Show more</button>}
     <footer className="archive-browser__foot">
       {mode === "recent" && listing && <div role="status">
         <p>{(listing.searched_hosts ?? 0).toLocaleString()} of {(listing.catalogue_hosts ?? 0).toLocaleString()} catalogue hosts searched so far.</p>

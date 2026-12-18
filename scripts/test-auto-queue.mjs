@@ -362,6 +362,13 @@ test("add all takes only shown datasets the queue can add and the list does not 
   assert.equal(exports.AutoPickAll({ count: 0, onAdd() {} }), null);
   assert.equal(exports.ARCHIVE_PAGE, 12, "Lists open with a dozen rows and one press queues a dozen at most");
   assert.equal(exports.AutoPickAll({ count: 2, disabled: true, onAdd() {} }).props.disabled, true);
+  // A screen whose rows are all queued gives way to the page holding the next dataset to add.
+  assert.equal(exports.autoPickShown(12, 0), 12, "Something on screen can still be added");
+  assert.equal(exports.autoPickShown(12, 11), 12);
+  assert.equal(exports.autoPickShown(12, 12), 24, "The first dozen are queued: the next page is shown");
+  assert.equal(exports.autoPickShown(12, 100), 108, "Shown through the page holding the next dataset");
+  assert.equal(exports.autoPickShown(36, 13), 36, "Rows a person asked for stay shown");
+  assert.equal(exports.autoPickShown(12, -1), 12, "Nothing left to add: the list is not opened to its end");
 });
 
 test("a row stopped because the account no longer listed it as this browser's runs once more", () => {

@@ -583,7 +583,9 @@ class RecentTargets:
                 self.next_refresh = time.monotonic() + (FAILURE_COOLDOWN if self.error else REFRESH_SECONDS)
 
     def listing(self, refresh=False, *, limit=None, view="datasets", status="all", search="", sort="newest", minimum_frames=5,
-                maximum_frames=None, ids=None, cached_only=False):
+                maximum_frames=None, ids=None, cached_only=False, encoded=False):
+        """`encoded` returns the listing as JSON text. A session list holds every dataset; written out here,
+        while the index is held, it needs no copy and the response skips the framework's walk over each row."""
         if (limit is not None and not 1 <= limit <= 50000 or view not in ("datasets", "hosts", "sessions")
                 or status not in ("all", "confirmed", "candidate") or sort not in ("newest", "name")
                 or len(search) > 100 or minimum_frames < 5
@@ -646,7 +648,7 @@ class RecentTargets:
                 if view != "sessions":
                     runs = runs[:limit] if view == "datasets" else []
                 records = records[:limit] if view == "hosts" else []
-            return {"targets": records, "runs": deepcopy(runs), "ready_hosts": ready_hosts,
+            listing = {"targets": records, "runs": runs if encoded else deepcopy(runs), "ready_hosts": ready_hosts,
                     "matching_datasets": matching_datasets, "matching_hosts": matching_hosts, "matching_targets": matching_targets,
                     "pending_sequences": sum(not item["checked"] for item in self.sequences.values()),
                     "excluded_sequences": sum(item.get("excluded", 0) for item in self.sequences.values()), "fetched_at": self.updated_at, "source_url": SOURCE,
@@ -656,6 +658,7 @@ class RecentTargets:
                     "catalog_updated_at": data["retrieved"], "request_budget_remaining": remaining,
                     "credential_configured": credentials_configured(), "request_budget_daily": daily_requests(),
                     "notice": self.error}
+            return json.dumps(listing, ensure_ascii=False, allow_nan=False, separators=(",", ":")) if encoded else listing
 
     def search(self, **search):
         """Search every saved dataset, including after a worker restart."""

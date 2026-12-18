@@ -14,7 +14,7 @@ import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { archivePriority, type ArchiveListing, type ArchiveRun } from "@/lib/microobservatory";
 import type { JobRecord } from "@/lib/jobs";
 import type { AutoPicks } from "@/lib/auto-mode";
-import { ARCHIVE_PAGE, AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
+import { ARCHIVE_PAGE, autoPickShown, AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
 import Link from "next/link";
 import { ArchiveImportConfirmation } from "@/components/archive-import-confirmation";
 import type { AavsoObservation } from "@/lib/aavso-observations";
@@ -116,7 +116,10 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
   const [expanded, setExpanded] = useState(new Set<string>());
   // Declared after the other state so their order is unchanged.
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
-  const visibleRuns = isLco ? sessions.slice(0, count).flatMap(group => expanded.has(group.key) ? group.runs : [group.runs[0]]) : matches.slice(0, count);
+  const takes = (run: ArchiveRun) => !(isLco && run.refine_query) && (isLco || run.frames + run.darks <= 599)
+    && autoPickAddable(picks, provider, run, run.history, Boolean(run.submissions?.length));
+  const shown = autoPickShown(count, !picks ? -1 : isLco ? sessions.findIndex(group => (expanded.has(group.key) ? group.runs : [group.runs[0]]).some(takes)) : matches.findIndex(takes));
+  const visibleRuns = isLco ? sessions.slice(0, shown).flatMap(group => expanded.has(group.key) ? group.runs : [group.runs[0]]) : matches.slice(0, shown);
   const transitNotes = useArchiveTransitTiming(visibleRuns.filter(run => !run.timing || run.timing.label === "Transit timing unavailable"));
   const updateFlag = (runId: string, bad: boolean) => setListing(current => current && ({ ...current,
     runs: current.runs.map(run => run.id === runId ? { ...run, badData: bad } : run) }));
@@ -218,8 +221,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
   const queue = (run: ArchiveRun) => picks?.add(provider, { runId: run.id, name: run.target, night: run.night, frames: run.frames, ...(isLco ? { query: run.query ?? listing?.query } : {}) });
   // "Add N to queue" works down the whole list, a page at a time, whether or not those rows are on screen yet.
   const queueable = isLco ? sessions.flatMap(group => expanded.has(group.key) ? group.runs : [group.runs[0]]) : matches;
-  const addable = queueable.filter(run => !(isLco && run.refine_query) && (isLco || run.frames + run.darks <= 599)
-    && autoPickAddable(picks, provider, run, run.history, Boolean(run.submissions?.length))).slice(0, ARCHIVE_PAGE);
+  const addable = queueable.filter(takes).slice(0, ARCHIVE_PAGE);
   const renderRun = (run: ArchiveRun, grouped: boolean) => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>
         <div className="archive-run__identity"><strong>{grouped ? lcoBandLabel(run.filter) : run.target}{isLco && run.status === "candidate" && <span className="lco-host-badge lco-host-badge--candidate">TESS candidate</span>}</strong><span>{run.night} <span aria-hidden="true">·</span> {run.telescope}</span><small>{timeRange(run)}</small>{run.timing && !transitNotes[run.id]?.length && <small>{run.timing.label}</small>}{transitNotes[run.id]?.map(note => <small key={note.text} className={`archive-run__timing${note.level === "warning" ? " archive-run__timing--warning" : ""}`}>{note.text}</small>)}{run.submissions?.map(item=><a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!run.submissions?.length && run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>{item.submitted ? "Submission receipt in your workspace" : "In your workspace"}</Link>)}</div>
         <div className="archive-run__frames"><strong>{run.frames} frames{isLco && run.incomplete ? " found" : ""}</strong><span className={!run.calibrated && !run.darks ? "archive-no-darks" : undefined}>{run.calibrated ? "LCO calibrated" : run.darks ? `${run.darks} matching darks` : "No matching darks"}</span><small>{run.exposure}s · {run.filter} · {run.camera}</small>{rowError?.id === run.id && <small className="archive-no-darks" role="alert">{rowError.message}</small>}<AutoPickNote picks={picks} provider={provider} runId={run.id} known={run.history} />{run.import_error && <small className="archive-no-darks">{isLco && run.refine_query ? "Partial sequence" : run.import_error}</small>}</div>
@@ -261,11 +263,11 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
     {listing?.submissionCheckError && <p className="archive-browser__error" role="status">{listing.submissionCheckError}</p>}
     {listing?.truncated && <p className="archive-browser__error" role="status">More observations match this search.</p>}
     {loading && !listing ? <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading recent observations…</p></div> : listing && <>
-      <div className="archive-browser__caption"><span>{matches.length} observation{matches.length === 1 ? "" : "s"}{listing.query ? ` · ${listing.query.target}` : ""}</span>{listing.historyPending && <span role="status">Checking your previous observations…</span>}<AutoPickAll count={addable.length} disabled={loading || importing !== null || flagging !== null || Boolean(listing.historyPending)} onAdd={() => addable.forEach(queue)} /></div>
-      {isLco ? <LcoSessionList sessions={sessions.slice(0, count)} expanded={expanded} setExpanded={setExpanded} renderRun={renderRun} />
+      <div className="archive-browser__caption"><span>{matches.length} observation{matches.length === 1 ? "" : "s"}{listing.query ? ` · ${listing.query.target}` : ""}</span>{listing.historyPending && <span role="status">Checking your previous observations…</span>}<AutoPickAll count={addable.length} disabled={loading || importing !== null || flagging !== null} onAdd={() => { addable.forEach(queue); setCount(shown); }} /></div>
+      {isLco ? <LcoSessionList sessions={sessions.slice(0, shown)} expanded={expanded} setExpanded={setExpanded} renderRun={renderRun} />
         : <ul className="archive-runs" aria-label="Available observations">{visibleRuns.map(run => renderRun(run, false))}</ul>}
       {!matches.length && <p className="archive-browser__empty">{listing.runs.length ? isLco && (listing.next_query || listing.previous_query) ? "No observations on this page match these filters." : "No observations match these filters." : isLco ? listing.cached ? "No cached observations match. Search the LCO archive for more data." : "No public sequences found. Try another planet name or date range." : "No recent observations are available. Try again later or request data from NASA."}</p>}
-      {(isLco ? sessions.length : matches.length) > count && <button className="text-button archive-more" onClick={() => setCount(count + 12)}>{isLco ? "Show more sessions" : "Show more observations"}</button>}
+      {(isLco ? sessions.length : matches.length) > shown && <button type="button" className="text-button archive-more" onClick={() => setCount(shown + 12)}>{isLco ? "Show more sessions" : "Show more observations"}</button>}
       {listing.previous_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.previous_query!, listing.cached === false)}>Newer observations</button>}
       {listing.next_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.next_query!, listing.cached === false)}>{loading ? "Loading…" : "Older observations"}</button>}
     </>}

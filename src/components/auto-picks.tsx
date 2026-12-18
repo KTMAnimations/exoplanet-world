@@ -33,6 +33,12 @@ export function autoPickAddable(picks: AutoPicks | undefined, provider: AutoImpo
 }
 /** How many datasets a list shows at first, and the most "add all" queues in one press. */
 export const ARCHIVE_PAGE = 12;
+/** In auto mode, how many rows a list shows: `shown`, or enough to reach the next dataset "add all" takes,
+ *  so a screen whose rows are all queued gives way to the next page without a press. `next` is that
+ *  dataset's place in the list, -1 when none is left. */
+export function autoPickShown(shown: number, next: number) {
+  return next >= shown ? (Math.floor(next / ARCHIVE_PAGE) + 1) * ARCHIVE_PAGE : shown;
+}
 /** In auto mode, above a list: queues the first `ARCHIVE_PAGE` datasets shown that `autoPickAddable` takes, in the order shown. */
 export function AutoPickAll({ count, disabled = false, onAdd }: { count: number; disabled?: boolean; onAdd: () => void }) {
   return count ? <button type="button" className="text-button archive-add-all" disabled={disabled} onClick={onAdd}>Add {count.toLocaleString()} to queue</button> : null;
