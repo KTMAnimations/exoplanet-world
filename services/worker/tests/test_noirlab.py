@@ -1,0 +1,771 @@
+"""NOIRLab archive provider: search rows, sequences, calibration, transcoding and import (no network)."""
+import copy
+from datetime import date
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+import warnings
+
+import numpy as np
+import requests
+from astropy.io import fits
+
+from app import noirlab
+from app.executions import ReductionCancelled
+from app.noirlab_metadata import ACKNOWLEDGEMENT, FILTER_ERROR, GEOMETRY_ERROR, LAYOUTS
+
+FIXTURES = Path(__file__).parent / "fixtures" / "noirlab"
+TODAY = date(2026, 12, 18)
+MARK = 999  # Synthetic overscan, prescan and unread pixels; never part of a transcoded image.
+HEADERS = {"ct09m-roi1024": "headers-ct09m.json", "y4kcam-2x2": "headers-y4kcam-2x2.json",
+           "y4kcam-1x1": "headers-y4kcam-1x1.json", "soi-563": "headers-soi-563.json", "soi-568": "headers-soi-568.json"}
+# Light-sensitive (HDU, rows, columns) measured on real archive frames, written out
+# independently of the module's layout table.
+REGIONS = {
+    "ct09m-roi1024": [(1, slice(0, 1023), slice(0, 1024))],
+    "y4kcam-2x2": [(1, rows, columns) for rows in (slice(0, 1016), slice(1056, 2072)) for columns in (slice(3, 1017), slice(1055, 2069))],
+    "y4kcam-1x1": [(1, rows, columns) for rows in (slice(0, 2032), slice(2072, 4104)) for columns in (slice(3, 2032), slice(2072, 4101))],
+    "soi-563": [(index, slice(20, 2048), slice(28, 540) if index % 2 else slice(23, 535)) for index in (1, 2, 3, 4)],
+    "soi-568": [(index, slice(20, 2048), slice(28, 540)) for index in (1, 2, 3, 4)],
+}
+SKIP = re.compile(r"(SIMPLE|BITPIX|NAXIS\d*|EXTEND|XTENSION|PCOUNT|GCOUNT|BZERO|BSCALE|BLANK|CHECKSUM|DATASUM|"
+                  r"Z\w+|COMMENT|HISTORY|TFIELDS|TTYPE\d+|TFORM\d+)")
+
+
+def fixture(name):
+    return json.loads((FIXTURES / name).read_text())
+
+
+def night(name):
+    return fixture(name)[1:]
+
+
+def fits_header(values):
+    header = fits.Header()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for key, value in values.items():
+            if not SKIP.fullmatch(key) and value is not None and not isinstance(value, (list, dict)):
+                header[key] = value
+    return header
+
+
+def expected_image(layout, arrays):
+    """The transcoded image, assembled by hand from the measured regions."""
+    pieces = [arrays[index][rows, columns] for index, rows, columns in REGIONS[layout]]
+    if layout.startswith("y4kcam"):
+        return np.vstack([np.hstack(pieces[:2]), np.hstack(pieces[2:])])
+    return np.hstack(pieces)
+
+
+def synthetic(layout, role="science", seed=0, changes=None, level=None):
+    """A .fits.fz in the archive's layout: original headers, MARK outside the light-sensitive regions."""
+    headers = copy.deepcopy(fixture(HEADERS[layout]))
+    image = 1 if len(headers) > 1 and "DATE-OBS" in headers[1] else 0
+    updates = {"bias": {"EXPTIME": 0.}, "flat": {}, "science": {}}[role]
+    for key, value in {**updates, **(changes or {})}.items():
+        for header in headers:
+            if key in header or header is headers[image]:
+                header[key] = value
+    rng = np.random.default_rng(seed)
+    arrays = {index: np.full((values["NAXIS2"], values["NAXIS1"]), MARK, np.uint16) for index, values in enumerate(headers) if index}
+    signal = {"science": 400, "bias": 0, "flat": 20000}[role] if level is None else level
+    for index, rows, columns in REGIONS[layout]:
+        region = arrays[index][rows, columns]
+        arrays[index][rows, columns] = rng.integers(1001, 1200, size=region.shape, dtype=np.uint16) + np.uint16(signal)
+    hdus = [fits.PrimaryHDU(header=fits_header(headers[0]))]
+    hdus += [fits.CompImageHDU(data=arrays[index], header=fits_header(headers[index]), compression_type="RICE_1")
+             for index in sorted(arrays)]
+    buffer = io.BytesIO()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fits.HDUList(hdus).writeto(buffer, checksum=True)
+    merged = {**headers[0], **headers[1]}
+    return buffer.getvalue(), arrays, merged
+
+
+def file_entry(merged, role, md5=None, band="Cousins R"):
+    md5 = md5 or hashlib.md5(json.dumps(merged, sort_keys=True, default=str).encode() + role.encode()).hexdigest()
+    observed = noirlab.started(merged)
+    return {"id": md5, "role": role, "filename": noirlab.filename(md5), "url": noirlab.retrieve_url(md5),
+            "observed_at": noirlab.iso(observed), "exposure": float(merged["EXPTIME"]),
+            "filter": band if role in {"science", "flat"} else "", "bytes_expected": 1}
+
+
+class FakeClient:
+    def __init__(self, nights=None, headers=None, rows=None):
+        self.nights, self.headers, self.rows = nights or {}, headers or {}, rows or []
+        self.searches = []
+        self.header_calls = []
+
+    def find(self, search, outfields, limit=1000):
+        self.searches.append(search)
+        return list(self.rows), False
+
+    def position_search(self, ra, dec, radius, night=None):
+        self.searches.append((ra, dec, radius, night))
+        return [{**row, "obs_type": "object"} for (_, _, day), rows in self.nights.items() if day == night
+                for row in rows if row["obs_type"] == "object"], False
+
+    def night_rows(self, telescope, instrument, day):
+        return copy.deepcopy(self.nights[(telescope, instrument, day)])
+
+    def header(self, md5):
+        self.header_calls.append(md5)
+        return self.headers[md5]
+
+
+class SearchTests(unittest.TestCase):
+    def test_position_search_keeps_only_the_three_raw_imagers_inside_the_radius(self):
+        rows = night("position-mixed.json")
+        self.assertEqual({row["instrument"] for row in rows},
+                         {"ccd_imager", "y4kcam", "spartan", "goodman", "andicam", "decam"})
+        client = noirlab.Client()
+        with patch.object(client, "find", return_value=(rows, False)) as find:
+            found, truncated = client.position_search(148.4166, -45.659, .05)
+        self.assertFalse(truncated)
+        self.assertEqual({(row["telescope"], row["instrument"]) for row in found}, {("ct09m", "ccd_imager"), ("ct1m", "y4kcam")})
+        search = find.call_args.args[0]
+        self.assertIn(["instrument", "ccd_imager", "y4kcam", "soi"], search)
+        self.assertIn(["proc_type", "raw"], search)
+        self.assertIn(["obs_type", "object"], search)
+        self.assertIn(["prod_type", "image"], search)
+        ra, dec = search[0], search[1]
+        self.assertEqual(ra[0], "ra_center")
+        self.assertAlmostEqual(dec[1], -45.709)
+        self.assertGreater(ra[2] - ra[1], .1)  # Widened by 1/cos(dec).
+
+    def test_position_search_splits_the_box_at_ra_zero(self):
+        client = noirlab.Client()
+        with patch.object(client, "find", return_value=([], False)) as find:
+            client.position_search(.01, -30, .05)
+        spans = [call.args[0][0] for call in find.call_args_list]
+        self.assertEqual(len(spans), 2)
+        self.assertEqual(spans[0][1], 0)
+        self.assertEqual(spans[1][2], 360)
+
+    def test_find_sends_json_and_flags_full_pages(self):
+        calls = []
+
+        class Session:
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+            def request(self, method, url, **arguments):
+                calls.append((method, url, arguments))
+                body = json.dumps([{"META": {}, "PARAMETERS": {}}] + [{"md5sum": "a" * 32}] * 2).encode()
+                return Response(200, body)
+
+        client = noirlab.Client(Session)
+        rows, truncated = client.find([["telescope", "ct09m"]], ["md5sum"], 2)
+        self.assertTrue(truncated)
+        self.assertEqual(len(rows), 2)
+        method, url, arguments = calls[0]
+        self.assertEqual((method, url), ("POST", noirlab.FIND + "?rectype=file&limit=2"))
+        self.assertEqual(arguments["json"], {"outfields": ["md5sum"], "search": [["telescope", "ct09m"]]})
+        self.assertEqual(arguments["timeout"], (10, 60))
+
+    def test_archive_errors_are_temporary_and_bad_searches_are_not(self):
+        for status, error in ((503, noirlab.ArchiveUnavailable), (429, noirlab.ArchiveUnavailable), (400, ValueError)):
+            client = noirlab.Client(lambda: SessionReturning(Response(status, b"{}")))
+            with self.assertRaises(error):
+                client.find([["telescope", "ct09m"]], ["md5sum"])
+        client = noirlab.Client(lambda: SessionReturning(Response(200, b"<html>")))
+        with self.assertRaises(noirlab.ArchiveUnavailable):
+            client.find([["telescope", "ct09m"]], ["md5sum"])
+        with self.assertRaises(ValueError):
+            noirlab.Client().find([["telescope", "ct09m"]], ["md5sum"], 0)
+
+    def test_header_requests_json_once_per_file(self):
+        urls = []
+
+        def session():
+            urls.append(1)
+            return SessionReturning(Response(200, json.dumps([{"SIMPLE": True}, {"EXTNAME": "im1"}]).encode()))
+
+        client = noirlab.Client(session)
+        self.assertEqual(client.header("b" * 32), client.header("b" * 32))
+        self.assertEqual(len(urls), 1)
+        self.assertEqual(SessionReturning.last[1], f"{noirlab.API}/header/{'b' * 32}/?format=json")
+
+    def test_candidate_nights_need_several_frames(self):
+        rows = [{"md5sum": f"{i:032x}", "telescope": "ct09m", "instrument": "ccd_imager", "caldat": "2018-01-06"} for i in range(5)]
+        rows += [{"md5sum": f"{i + 9:032x}", "telescope": "soar", "instrument": "goodman", "caldat": "2018-01-06"} for i in range(9)]
+        rows += [{"md5sum": f"{i + 30:032x}", "telescope": "ct1m", "instrument": "y4kcam", "caldat": "2009-10-28"} for i in range(4)]
+        self.assertEqual(noirlab.candidate_nights(rows), [{"telescope": "ct09m", "instrument": "ccd_imager", "night": "2018-01-06", "frames": 5}])
+
+
+class Response:
+    def __init__(self, status, body=b""):
+        self.status_code, self.body = status, body
+        self.headers = {"Content-Length": str(len(body))}
+
+    def __enter__(self): return self
+    def __exit__(self, *_): return False
+
+    def iter_content(self, size):
+        for start in range(0, len(self.body), size):
+            yield self.body[start:start + size]
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code}", response=self)
+
+
+class SessionReturning:
+    last = None
+
+    def __init__(self, response):
+        self.response = response
+
+    def __enter__(self): return self
+    def __exit__(self, *_): return False
+
+    def request(self, method, url, **_):
+        SessionReturning.last = (method, url)
+        return self.response
+
+
+class SequenceTests(unittest.TestCase):
+    def runs(self, name, **arguments):
+        return noirlab.group_runs(night(name), today=TODAY, **arguments)
+
+    def test_ct09m_night_groups_one_importable_wasp19_sequence(self):
+        runs = self.runs("night-ct09m-2018-01-06.json")
+        ready = [run for run in runs if not run["import_error"]]
+        self.assertEqual(len(ready), 1)
+        run = ready[0]
+        science = [row["md5sum"] for row in night("night-ct09m-2018-01-06.json") if row["md5sum"] in run["science_md5"]]
+        self.assertEqual(run["id"], hashlib.sha256("\n".join(sorted(science)).encode()).hexdigest())
+        self.assertRegex(run["id"], r"^[a-f0-9]{64}$")
+        expected = {"provider": "noirlab", "target": "wasp19b", "host": "WASP-19", "host_status": "confirmed", "status": "confirmed",
+                    "night": "2018-01-06", "telescope": "CTIO 0.9 m", "site": "CTIO", "camera": "Tek2K", "filter": "Cousins R",
+                    "band": "R", "archive_filter": "dia r", "exposure": 15.0, "dataset_scope": "smarts:ccd_imager", "frames": 14,
+                    "darks": 0, "calibrated": False, "layout": "ct09m-roi1024", "screened": True,
+                    "query": {"target": "wasp19b", "night": "2018-01-06", "telescope": "ct09m", "instrument": "ccd_imager"},
+                    "calibration": {"bias": 7, "dark": 0, "flat": 5}}
+        self.assertEqual({key: run[key] for key in expected}, expected)
+        self.assertRegex(run["start"], r"^2018-01-07T04:\d\d:\d\d\.\d{3}Z$")
+        self.assertLess(run["start"], run["end"])
+        self.assertGreater(run["span_minutes"], 0)
+        self.assertLessEqual(1, run["airmass_min"])
+        self.assertLessEqual(run["airmass_min"], run["airmass_max"])
+        self.assertGreater(run["seeing"], 0)
+        self.assertEqual(run["science_files"], [noirlab.filename(md5) for md5 in run["science_md5"]])
+        self.assertTrue(all(noirlab.NAME.fullmatch(name) for name in run["science_files"]))
+        entry = run["files"][0]
+        self.assertEqual(set(entry), {"id", "role", "filename", "url", "observed_at", "exposure", "filter", "bytes_expected"})
+        self.assertEqual(entry["url"], f"https://astroarchive.noirlab.edu/api/retrieve/{entry['id']}/")
+        self.assertTrue(entry["observed_at"].endswith("Z"))
+        self.assertEqual([item["observed_at"] for item in run["files"]], sorted(item["observed_at"] for item in run["files"]))
+
+    def test_short_sequences_and_other_targets_are_listed_with_reasons(self):
+        runs = self.runs("night-ct09m-2018-01-06.json")
+        short = [run for run in runs if run["frames"] < 10]
+        self.assertTrue(short)
+        self.assertTrue(all(run["import_error"] == "Fewer than 10 frames in this sequence." for run in short))
+        nebula = [run for run in runs if run["target"] == "horsehead nebula"]
+        self.assertTrue(nebula and all("host" not in run for run in nebula))
+
+    def test_host_identity_comes_from_the_pointing_not_the_label(self):
+        wasp4 = {"key": "wasp4", "name": "WASP-4", "status": "confirmed", "ra": 353.5629149, "dec": -42.0617794}
+        runs = self.runs("night-soi-2008-08-22.json", host=wasp4)
+        self.assertTrue(runs)
+        self.assertTrue(all(run["host"] == "WASP-4" and run["target"].startswith("science_wasp") for run in runs))
+        elsewhere = {**wasp4, "ra": 10.0}
+        self.assertEqual(self.runs("night-soi-2008-08-22.json", host=elsewhere), [])
+
+    def test_spectrograph_infrared_and_reduced_rows_are_never_sequences(self):
+        rows = night("night-ct09m-2018-01-06.json")
+        foreign = []
+        for instrument, telescope in (("goodman", "soar"), ("spartan", "soar"), ("andicam", "ct13m"), ("decam", "ct4m")):
+            for row in rows[:12]:
+                foreign.append({**row, "md5sum": hashlib.md5((instrument + row["md5sum"]).encode()).hexdigest(),
+                                "instrument": instrument, "telescope": telescope})
+        reduced = [{**row, "md5sum": hashlib.md5(("r" + row["md5sum"]).encode()).hexdigest(), "proc_type": "instcal"} for row in rows[:12]]
+        self.assertEqual([run["id"] for run in noirlab.group_runs(rows + foreign + reduced, today=TODAY)],
+                         [run["id"] for run in noirlab.group_runs(rows, today=TODAY)])
+
+    def test_embargoed_frames_are_excluded(self):
+        rows = night("night-ct09m-2018-01-06.json")
+        run = next(run for run in noirlab.group_runs(rows, today=TODAY) if not run["import_error"])
+        late = set(run["science_md5"][:3])
+        changed = [{**row, "release_date": "4641-11-08"} if row["md5sum"] in late else row for row in rows]
+        after = next(item for item in noirlab.group_runs(changed, today=TODAY) if item["target"] == "wasp19b" and item["exposure"] == 15)
+        self.assertEqual(after["frames"], run["frames"] - 3)
+        self.assertNotEqual(after["id"], run["id"])
+        self.assertTrue(late.isdisjoint(after["science_md5"]))
+        everything = [{**row, "release_date": "2027-06-01"} for row in rows]
+        self.assertEqual(noirlab.group_runs(everything, today=TODAY), [])
+
+    def test_unverified_filters_and_geometries_are_listed_but_not_importable(self):
+        rows = night("night-ct09m-2018-01-06.json")
+        run = next(run for run in noirlab.group_runs(rows, today=TODAY) if not run["import_error"])
+        science = set(run["science_md5"])
+        for change, error in (({"FILTERS": "dia u", "FILTER2": "u"}, FILTER_ERROR),
+                              ({"FILTERS": "cb r", "FILTER1": "cb"}, FILTER_ERROR),
+                              ({"NAXIS1": 2216}, GEOMETRY_ERROR), ({"CCDSUM": "2 2"}, GEOMETRY_ERROR)):
+            changed = [{**row, **change} if row["md5sum"] in science else row for row in rows]
+            after = next(item for item in noirlab.group_runs(changed, today=TODAY) if set(item["science_md5"]) == science)
+            self.assertEqual(after["import_error"], error, change)
+
+    def test_y4kcam_filter_labels_are_case_sensitive(self):
+        rows = night("night-y4kcam-2009-10-28.json")
+        run = next(run for run in noirlab.group_runs(rows, today=TODAY) if not run["import_error"])
+        self.assertEqual((run["filter"], run["telescope"], run["camera"], run["layout"]), ("Cousins I", "CTIO 1.0 m", "Y4KCam", "y4kcam-2x2"))
+        self.assertEqual(run["airmass_min"] >= 1, True)  # SECZ, the camera's only airmass record.
+        science = set(run["science_md5"])
+        changed = [{**row, "FILTERID": "b"} if row["md5sum"] in science else row for row in rows]
+        after = next(item for item in noirlab.group_runs(changed, today=TODAY) if set(item["science_md5"]) == science)
+        self.assertEqual(after["import_error"], FILTER_ERROR)
+
+    def test_soi_sequences_wait_for_one_header_before_a_verdict(self):
+        rows = night("night-soi-2008-08-22.json")
+        run = next(run for run in noirlab.group_runs(rows, today=TODAY) if run["frames"] >= 10)
+        self.assertEqual((run["layout"], run["screened"]), ("", False))
+        headers = fixture("headers-soi-563.json")
+        client = FakeClient(headers={md5: headers for md5 in run["science_md5"]})
+        screened = next(item for item in noirlab.group_runs(rows, today=TODAY, header=client.header) if item["id"] == run["id"])
+        self.assertEqual((screened["layout"], screened["screened"], screened["import_error"]), ("soi-563", True, None))
+        self.assertEqual(client.header_calls, [run["science_md5"][0]])
+        self.assertEqual((screened["telescope"], screened["site"], screened["camera"], screened["filter"]),
+                         ("SOAR 4.1 m", "Cerro Pachón", "SOI", "Cousins I"))
+
+
+class CalibrationTests(unittest.TestCase):
+    def setUp(self):
+        self.rows = night("night-ct09m-2018-01-06.json")
+        self.run = next(run for run in noirlab.group_runs(self.rows, today=TODAY) if not run["import_error"])
+
+    def test_chooses_at_most_seven_frames_nearest_the_sequence(self):
+        chosen = noirlab.calibration_for(self.run, self.rows, today=TODAY)
+        biases = [row for row in self.rows if row["obs_type"] == "zero"]
+        self.assertGreater(len(biases), 7)
+        self.assertEqual(len(chosen["bias"]), 7)
+        middle = (noirlab.stamp(self.run["start"]) + noirlab.stamp(self.run["end"])) / 2
+        distances = sorted(abs(noirlab.started(row) - middle) for row in biases)
+        self.assertLessEqual(max(abs(item["observed"] - middle) for item in chosen["bias"]), distances[6])
+        self.assertEqual(chosen["dark"], [])
+        self.assertTrue(chosen["flat"])
+        self.assertTrue(all(item["band"] == "R" and "flat" in item["object"].lower() for item in chosen["flat"]))
+
+    def test_sky_flat_rows_that_are_not_flats_are_ignored(self):
+        flats = [row for row in self.rows if row["obs_type"] == "sflat"]
+        galaxy = {**flats[0], "md5sum": "c" * 32, "OBJECT": "ngc1365"}
+        chosen = noirlab.calibration_for(self.run, self.rows + [galaxy], today=TODAY)
+        self.assertNotIn("c" * 32, [item["md5"] for item in chosen["flat"]])
+
+    def test_flats_must_share_passband_and_readout(self):
+        changed = [{**row, "FILTERS": "dia i", "FILTER2": "i"} if row["obs_type"] == "sflat" else row for row in self.rows]
+        with self.assertRaisesRegex(ValueError, "^NOIRLab bias or flat frames are missing for this night.$"):
+            noirlab.calibration_for(self.run, changed, today=TODAY)
+        changed = [{**row, "CCDSUM": "2 2"} if row["obs_type"] == "zero" else row for row in self.rows]
+        with self.assertRaisesRegex(ValueError, "bias or flat frames are missing"):
+            noirlab.calibration_for(self.run, changed, today=TODAY)
+        embargoed = [{**row, "release_date": "2099-01-01"} if row["obs_type"] == "zero" else row for row in self.rows]
+        with self.assertRaisesRegex(ValueError, "bias or flat frames are missing"):
+            noirlab.calibration_for(self.run, embargoed, today=TODAY)
+
+    def test_group_size_respects_the_shared_stack_limit(self):
+        self.assertEqual(32_000_000 // noirlab.layout_pixels("y4kcam-1x1"), 1)
+        self.assertEqual(min(7, 32_000_000 // noirlab.layout_pixels("y4kcam-2x2")), 7)
+        rows = night("night-y4kcam-2009-10-28.json")
+        run = next(run for run in noirlab.group_runs(rows, today=TODAY) if not run["import_error"])
+        chosen = noirlab.calibration_for({**run, "layout": "y4kcam-1x1"},
+                                         [{**row, "NAXIS1": 4104, "NAXIS2": 4104, "CCDSUM": "1 1"} for row in rows], today=TODAY)
+        self.assertEqual((len(chosen["bias"]), len(chosen["flat"])), (1, 1))
+
+    def test_select_relists_the_night_and_attaches_roles(self):
+        client = FakeClient({("ct09m", "ccd_imager", "2018-01-06"): self.rows})
+        manifest = noirlab.select(self.run["id"], self.run["query"], source=client, today=TODAY)
+        roles = [item["role"] for item in manifest["files"]]
+        self.assertEqual(roles, ["science"] * 14 + ["bias"] * 7 + ["flat"] * 5)
+        self.assertEqual(manifest["id"], self.run["id"])
+        self.assertEqual(manifest["calibration"], {"bias": 7, "dark": 0, "flat": 5})
+        self.assertEqual(manifest["acknowledgement"], ACKNOWLEDGEMENT)
+        self.assertNotIn("science_md5", manifest)
+        self.assertEqual(noirlab.check_manifest(manifest), manifest["files"])
+        self.assertEqual(client.header_calls, [])
+
+    def test_select_refuses_changed_sequences(self):
+        rows = [row for row in self.rows if row["md5sum"] != self.run["science_md5"][0]]
+        client = FakeClient({("ct09m", "ccd_imager", "2018-01-06"): rows})
+        with self.assertRaisesRegex(ValueError, "changed"):
+            noirlab.select(self.run["id"], self.run["query"], source=client, today=TODAY)
+        with self.assertRaisesRegex(ValueError, "results"):
+            noirlab.select("x", self.run["query"], source=client, today=TODAY)
+        with self.assertRaisesRegex(ValueError, "results"):
+            noirlab.select(self.run["id"], {**self.run["query"], "instrument": "goodman"}, source=client, today=TODAY)
+
+    def test_select_reads_each_soi_calibration_header(self):
+        rows = night("night-soi-2008-08-22.json")
+        headers = fixture("headers-soi-563.json")
+        run = next(run for run in noirlab.group_runs(rows, today=TODAY) if run["frames"] >= 10)
+        md5s = {row["md5sum"] for row in rows}
+        other = fixture("headers-soi-568.json")
+        flats = [row["md5sum"] for row in rows if row["obs_type"] == "flat"]
+        client = FakeClient({("soar", "soi", "2008-08-22"): rows},
+                            {md5: (other if md5 == flats[0] else headers) for md5 in md5s})
+        manifest = noirlab.select(run["id"], run["query"], source=client, today=TODAY)
+        self.assertEqual(manifest["layout"], "soi-563")
+        self.assertNotIn(flats[0], [item["id"] for item in manifest["files"]])
+        self.assertGreater(len(client.header_calls), 2)
+        client = FakeClient({("soar", "soi", "2008-08-22"): rows},
+                            {md5: (other if md5 in flats else headers) for md5 in md5s})
+        with self.assertRaisesRegex(ValueError, "bias or flat frames are missing"):
+            noirlab.select(run["id"], run["query"], source=client, today=TODAY)
+
+
+class ArchiveTests(unittest.TestCase):
+    def setUp(self):
+        self.client = FakeClient({("ct09m", "ccd_imager", "2018-01-06"): night("night-ct09m-2018-01-06.json"),
+                                  ("ct1m", "y4kcam", "2018-01-06"): [], ("soar", "soi", "2018-01-06"): []})
+        self.archive = noirlab.Archive(self.client)
+
+    def test_catalogue_hosts_are_found_by_position_on_that_night(self):
+        with patch("app.archive_host_positions.position", return_value=(148.4167672, -45.6591078)):
+            result = self.archive.listing(target="WASP-19 b", night="2018-01-06", today=TODAY)
+        self.assertEqual(self.client.searches[0], (148.4167672, -45.6591078, .05, "2018-01-06"))
+        self.assertEqual(result["query"], {"target": "WASP-19 b", "night": "2018-01-06"})
+        self.assertIs(result["truncated"], False)
+        ready = [run for run in result["runs"] if not run["import_error"]]
+        self.assertEqual(len(ready), 1)
+        run = ready[0]
+        self.assertEqual(run["host"], "WASP-19")
+        self.assertNotIn("files", run)
+        self.assertNotIn("science_md5", run)
+        self.assertEqual(noirlab.query(**run["query"]), run["query"])  # The dispatcher validates it again.
+        self.assertEqual(set(run["query"]), {"target", "night", "telescope", "instrument"})
+        manifest = self.archive.select(run["id"], noirlab.query(**run["query"]), today=TODAY)
+        self.assertEqual(manifest["id"], run["id"])
+        self.assertEqual(len(manifest["files"]), 14 + 7 + 5)
+
+    def test_other_targets_match_the_archive_label(self):
+        with patch("app.archive_host_positions.position", return_value=None):
+            result = self.archive.listing(target="Horsehead Nebula", night="2018-01-06", today=TODAY)
+        self.assertTrue(result["runs"])
+        self.assertTrue(all(run["target"] == "horsehead nebula" for run in result["runs"]))
+        self.assertEqual(len(self.client.searches), 0)
+
+    def test_listing_validates_its_input(self):
+        for target, day in (("", "2018-01-06"), ("WASP-19", "2018-13-01"), ("<script>", "2018-01-06"), ("WASP-19", "1980-01-01")):
+            with self.assertRaises(ValueError):
+                self.archive.listing(target=target, night=day)
+        with self.assertRaisesRegex(ValueError, "results"):
+            noirlab.query("wasp19b", "2018-01-06", "ct09m", "y4kcam")
+
+
+class TranscodeTests(unittest.TestCase):
+    def check(self, layout, role="science", band="Cousins R", **changes):
+        data, arrays, merged = synthetic(layout, role, changes=changes)
+        entry = file_entry(merged, role, band=band)
+        stored, header = noirlab.transcode(data, entry, target=merged.get("OBJECT"), layout=layout)
+        with fits.open(io.BytesIO(stored)) as hdus:
+            self.assertEqual(len(hdus), 2)
+            self.assertIsInstance(hdus[1], fits.CompImageHDU)
+            self.assertEqual(hdus[1].compression_type, "RICE_1")
+            pixels = hdus[1].data
+        expected = expected_image(layout, arrays)
+        self.assertEqual(pixels.shape, LAYOUTS[layout]["shape"])
+        self.assertEqual(pixels.dtype, expected.dtype)
+        self.assertTrue(np.array_equal(pixels, expected))  # Lossless and in the measured geometry.
+        self.assertFalse((pixels == MARK).any())  # No overscan, prescan or unread rows.
+        self.assertEqual((header["NAXIS2"], header["NAXIS1"]), LAYOUTS[layout]["shape"])
+        self.assertEqual(header["NLLAYOUT"], layout)
+        self.assertEqual(header["NLROLE"], role)
+        self.assertEqual(header["NLMD5"], entry["id"])
+        self.assertEqual(header["NLSRCSHA"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(header["TIMESYS"], "UTC")
+        for key in ("CTYPE1", "CRVAL1", "CD1_1", "WAT0_001", "DATASEC", "BIASSEC", "TRIMSEC", "DETSEC", "LATITUDE", "LONGITUD"):
+            self.assertNotIn(key, header)
+        self.assertTrue(any("Exoplanet World: NOIRLab" in str(line) for line in header["HISTORY"]))
+        return header, merged
+
+    def test_ct09m_keeps_the_1024_region_without_overscan_or_the_charge_row(self):
+        header, _ = self.check("ct09m-roi1024")
+        self.assertEqual((header["FILTER"], header["NLBAND"], header["OBJECT"]), ("Cousins R", "R", "wasp19b"))
+        self.assertEqual((header["SITELAT"], header["SITELONG"], header["SITEELEV"]), (-30.1697, -70.8065, 2207))
+        self.assertEqual(header["PIXSCALE"], .401)
+        self.assertEqual(header["DATE-OBS"], "2018-01-07T04:39:59.936")
+        self.assertTrue(1 <= header["AIRMASS"] <= 3)
+        self.check("ct09m-roi1024", "bias")
+        self.check("ct09m-roi1024", "flat")
+
+    def test_y4kcam_assembles_four_amplifiers_for_both_binnings(self):
+        header, merged = self.check("y4kcam-2x2", band="Cousins I")
+        self.assertEqual(header["FILTER"], "Cousins I")
+        self.assertEqual(header["FILTPOS"], merged["FILTER"])  # The wheel position is kept under another key.
+        self.assertEqual(header["AIRMASS"], merged["SECZ"])
+        self.assertEqual(header["PIXSCALE"], .578)
+        self.check("y4kcam-2x2", "bias")
+        self.check("y4kcam-1x1", "flat", band="Cousins R")
+
+    def test_soi_places_four_amplifiers_by_detector_section(self):
+        header, merged = self.check("soi-563", band="Cousins I")
+        self.assertEqual(merged["TIMESYS"], "UTC approximate")
+        self.assertNotIn("MJD-OBS", header)  # The archive copy records only the integer day.
+        self.assertNotIn("GAIN", header)  # "unknown"
+        self.assertNotIn("CCDNAME", header)  # Differs between the two CCDs.
+        self.assertEqual((header["SITELAT"], header["SITEELEV"]), (-30.2379, 2713))
+        self.check("soi-563", "bias")
+        self.check("soi-568", "flat", band="Cousins I")
+
+    def test_frames_that_do_not_match_the_selection_are_refused(self):
+        data, _, merged = synthetic("ct09m-roi1024")
+        entry = file_entry(merged, "science")
+        for change in ({"observed_at": noirlab.iso(noirlab.started(merged) + 1.5)}, {"exposure": 30.0}, {"filter": "Cousins I"}):
+            with self.assertRaisesRegex(ValueError, "does not match the selected sequence"):
+                noirlab.transcode(data, {**entry, **change}, target="wasp19b")
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            noirlab.transcode(data, entry, target="wasp4")
+        with self.assertRaisesRegex(ValueError, "mixes detector configurations"):
+            noirlab.transcode(data, entry, layout="y4kcam-2x2")
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            noirlab.transcode(data, {**entry, "role": "bias", "filter": ""})
+
+    def test_calibration_frames_must_look_like_their_role(self):
+        data, _, merged = synthetic("ct09m-roi1024", "flat", level=60000)
+        with self.assertRaisesRegex(ValueError, "saturated or underexposed"):
+            noirlab.transcode(data, file_entry(merged, "flat"))
+        data, _, merged = synthetic("ct09m-roi1024", "flat", level=100)
+        with self.assertRaisesRegex(ValueError, "saturated or underexposed"):
+            noirlab.transcode(data, file_entry(merged, "flat"))
+        data, _, merged = synthetic("ct09m-roi1024", "bias", level=5000)
+        with self.assertRaisesRegex(ValueError, "bias frame records light"):
+            noirlab.transcode(data, file_entry(merged, "bias"))
+
+    def test_damaged_truncated_and_unknown_files_are_refused(self):
+        data, _, merged = synthetic("ct09m-roi1024")
+        entry = file_entry(merged, "science")
+        damaged = bytearray(data)
+        damaged[-5000] ^= 0xFF
+        with self.assertRaises(noirlab.DamagedImage):
+            noirlab.transcode(bytes(damaged), entry)
+        with self.assertRaises(noirlab.DamagedImage):
+            noirlab.transcode(data[:-6000], entry)
+        with self.assertRaises(noirlab.DamagedImage):
+            noirlab.transcode(b"SIMPLE  = T", entry)
+        changed, _, merged = synthetic("ct09m-roi1024", changes={"AMPLIST": "11 12 21 22"})
+        with self.assertRaisesRegex(ValueError, "geometry is not verified"):
+            noirlab.transcode(changed, file_entry(merged, "science"))
+        changed, _, merged = synthetic("y4kcam-2x2", changes={"CLIENTRC": "/home/dts/Config/osu4k_1amp.icf"})
+        with self.assertRaisesRegex(ValueError, "geometry is not verified"):
+            noirlab.transcode(changed, file_entry(merged, "science", band="Cousins I"))
+
+
+class FakeCache:
+    saved = {}
+    last = None
+
+    def __init__(self, root, manifest, *, provider="lco"):
+        if provider != "noirlab":
+            raise AssertionError(provider)
+        self.root, self.manifest = root, manifest
+        self.written, self.written_bytes, self.published = {}, 0, None
+        FakeCache.last = self
+
+    def read_verified(self, frame, limit):
+        data = FakeCache.saved.get(frame["filename"])
+        return (data, hashlib.sha256(data).hexdigest()) if data else None
+
+    def write(self, frame, data, digest):
+        assert hashlib.sha256(data).hexdigest() == digest
+        self.written[frame["filename"]] = data
+        self.written_bytes += len(data)
+
+    def publish(self, manifest):
+        self.published = manifest
+        (self.root / "dataset").mkdir()
+        (self.root / "dataset" / noirlab.PROVENANCE).write_text(json.dumps(manifest))
+
+
+class FakeSession:
+    responses = {}
+    requested = []
+    lock = threading.Lock()
+
+    def __enter__(self): return self
+    def __exit__(self, *_): return False
+
+    def get(self, url, **arguments):
+        assert arguments["allow_redirects"] is False and arguments["stream"] is True
+        with FakeSession.lock:
+            FakeSession.requested.append(url)
+            queue = FakeSession.responses[url]
+            status, body = queue.pop(0) if len(queue) > 1 else queue[0]
+        return Response(status, body)
+
+
+class ImportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        frames, bodies = [], {}
+        base = noirlab.stamp("2018-01-07T04:39:59.936Z")
+        for index in range(12):
+            moment = noirlab.iso(base + 20 * index)[:-1]
+            data, _, merged = synthetic("ct09m-roi1024", seed=index, changes={"DATE-OBS": moment})
+            frames.append({**file_entry(merged, "science", md5=hashlib.md5(b"s%d" % index).hexdigest()), "bytes_expected": len(data)})
+            bodies[frames[-1]["url"]] = data
+        for role, md5 in (("bias", "b" * 32), ("flat", "f" * 32)):
+            data, _, merged = synthetic("ct09m-roi1024", role, seed=50)
+            frames.append({**file_entry(merged, role, md5=md5), "bytes_expected": len(data)})
+            bodies[frames[-1]["url"]] = data
+        science = [item["id"] for item in frames if item["role"] == "science"]
+        cls.manifest = {"id": noirlab.run_id(science), "provider": "noirlab", "target": "wasp19b", "layout": "ct09m-roi1024",
+                        "night": "2018-01-06", "files": frames}
+        cls.bodies = bodies
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        (self.root / noirlab.MANIFEST).write_text(json.dumps(self.manifest))
+        FakeSession.responses = {url: [(200, body)] for url, body in self.bodies.items()}
+        FakeSession.requested = []
+        FakeCache.saved = {}
+        self.progress = []
+        self.patches = [patch("app.lco_downloads.DownloadCache", FakeCache), patch("app.noirlab.requests.Session", FakeSession),
+                        patch("app.archive_downloads.download_workers", return_value=1),
+                        patch("app.lco_resources.check_import_space"), patch.object(noirlab, "DOWNLOAD_WAITS", (0, 0, 0))]
+        for item in self.patches:
+            item.start()
+
+    def tearDown(self):
+        for item in self.patches:
+            item.stop()
+        self.directory.cleanup()
+
+    def run_import(self, cancelled=None):
+        noirlab.import_archive(self.root, lambda percent, message: self.progress.append(message), cancelled or threading.Event())
+        return FakeCache.last
+
+    def test_imports_every_frame_in_manifest_order_and_publishes_provenance(self):
+        cache = self.run_import()
+        files = self.manifest["files"]
+        self.assertEqual(FakeSession.requested, [item["url"] for item in files])
+        self.assertEqual(list(cache.written), [item["filename"] for item in files])
+        published = cache.published
+        self.assertEqual(published["acknowledgement"], ACKNOWLEDGEMENT)
+        self.assertNotIn("files", {key for key in self.manifest if key != "files"})
+        self.assertEqual(len(published["files"]), len(files))
+        folders = {"science": "science", "bias": "bias", "flat": "flats"}
+        for item, record in zip(files, published["files"]):
+            self.assertEqual({key: record[key] for key in item if key != "url"}, {key: item[key] for key in item if key != "url"})
+            self.assertNotIn("url", record)
+            self.assertEqual(record["path"], f"{folders[item['role']]}/{item['filename']}")
+            stored = cache.written[item["filename"]]
+            self.assertEqual((record["bytes"], record["sha256"]), (len(stored), hashlib.sha256(stored).hexdigest()))
+            self.assertEqual(record["source_sha256"], hashlib.sha256(self.bodies[item["url"]]).hexdigest())
+            self.assertIn("ct09m-roi1024", record["transform"])
+        self.assertIn("Downloading NOIRLab FITS 0 of 14", self.progress)
+        self.assertIn("Downloading NOIRLab FITS 14 of 14", self.progress)
+        self.run_import()  # Published: nothing more to do.
+        self.assertEqual(len(FakeSession.requested), len(files))
+
+    def test_temporary_failures_are_retried(self):
+        url = self.manifest["files"][3]["url"]
+        FakeSession.responses[url] = [(503, b""), (429, b""), (200, self.bodies[url])]
+        cache = self.run_import()
+        self.assertEqual(FakeSession.requested.count(url), 3)
+        self.assertIsNotNone(cache.published)
+        self.assertIn("Retrying NOIRLab FITS 3 of 14", self.progress)
+
+    def test_damaged_downloads_are_retried_then_refused(self):
+        url = self.manifest["files"][0]["url"]
+        broken = self.bodies[url][:-6000]
+        FakeSession.responses[url] = [(200, broken), (200, self.bodies[url])]
+        self.assertIsNotNone(self.run_import().published)
+        self.tearDown()
+        self.setUp()
+        FakeSession.responses[url] = [(200, broken)]
+        with self.assertRaises(noirlab.DamagedImage):
+            self.run_import()
+
+    def test_files_of_another_size_are_retried_then_refused(self):
+        item = self.manifest["files"][4]
+        manifest = copy.deepcopy(self.manifest)
+        manifest["files"][4]["bytes_expected"] = item["bytes_expected"] + 2880
+        (self.root / noirlab.MANIFEST).write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(noirlab.DamagedImage, "incomplete"):
+            self.run_import()
+        self.assertEqual(FakeSession.requested.count(item["url"]), noirlab.DOWNLOAD_ATTEMPTS)
+
+    def test_persistent_outage_keeps_completed_frames(self):
+        url = self.manifest["files"][2]["url"]
+        FakeSession.responses[url] = [(502, b"")]
+        with self.assertRaisesRegex(ValueError, r"Verified 2 of 14 frames\. Retry; completed frames are saved\."):
+            self.run_import()
+        self.assertEqual(FakeSession.requested.count(url), noirlab.DOWNLOAD_ATTEMPTS)
+        self.assertEqual(len(FakeCache.last.written), 2)
+        self.assertIsNone(FakeCache.last.published)
+
+    def test_embargoed_and_missing_files_stop_the_import(self):
+        url = self.manifest["files"][1]["url"]
+        FakeSession.responses[url] = [(403, b"")]
+        with self.assertRaisesRegex(ValueError, "^This NOIRLab file is not public yet.$"):
+            self.run_import()
+        self.assertEqual(FakeSession.requested.count(url), 1)
+        FakeSession.responses[url] = [(404, b"")]
+        with self.assertRaisesRegex(ValueError, "no longer serves"):
+            self.run_import()
+        FakeSession.responses[url] = [(401, b"")]
+        with self.assertRaisesRegex(ValueError, "refused"):
+            self.run_import()
+
+    def test_saved_frames_are_reused_without_downloading(self):
+        first = self.manifest["files"][0]
+        stored, _ = noirlab.transcode(self.bodies[first["url"]], first, target="wasp19b", layout="ct09m-roi1024")
+        FakeCache.saved = {first["filename"]: stored}
+        cache = self.run_import()
+        self.assertNotIn(first["url"], FakeSession.requested)
+        self.assertNotIn(first["filename"], cache.written)
+        record = cache.published["files"][0]
+        self.assertEqual(record["source_sha256"], hashlib.sha256(self.bodies[first["url"]]).hexdigest())
+        self.assertIn("Checking saved NOIRLab FITS 1 of 14", self.progress)
+        self.tearDown()
+        self.setUp()
+        FakeCache.saved = {first["filename"]: noirlab.transcode(self.bodies[self.manifest["files"][1]["url"]], self.manifest["files"][1])[0]}
+        with self.assertRaisesRegex(ValueError, "Saved NOIRLab frames differ"):
+            self.run_import()
+
+    def test_cancellation_stops_before_publication(self):
+        cancelled = threading.Event()
+        cancelled.set()
+        with self.assertRaises(ReductionCancelled):
+            self.run_import(cancelled)
+        self.assertFalse((self.root / "dataset").exists())
+
+    def test_tampered_manifests_are_refused(self):
+        for change in (lambda m: m["files"][0].update(url="https://example.org/x"),
+                       lambda m: m["files"][0].update(filename="noirlab-" + "0" * 32 + ".fits.fz"),
+                       lambda m: m.update(id="0" * 64),
+                       lambda m: m.update(files=[item for item in m["files"] if item["role"] != "flat"]),
+                       lambda m: m.update(files=m["files"][:9] + m["files"][12:]),
+                       lambda m: m.update(layout="ct09m-quad"),
+                       lambda m: m["files"][13].update(role="dark-flat")):
+            manifest = copy.deepcopy(self.manifest)
+            change(manifest)
+            (self.root / noirlab.MANIFEST).write_text(json.dumps(manifest))
+            with self.assertRaises(ValueError):
+                self.run_import()
+        self.assertEqual(FakeSession.requested, [])
+
+    def test_mixed_detector_configurations_are_refused(self):
+        url = self.manifest["files"][5]["url"]
+        item = self.manifest["files"][5]
+        data, _, merged = synthetic("y4kcam-2x2", changes={"DATE-OBS": item["observed_at"][:-1], "EXPTIME": item["exposure"],
+                                                           "OBJECT": "wasp19b", "FILTERID": "R"})
+        FakeSession.responses[url] = [(200, data)]
+        manifest = copy.deepcopy(self.manifest)
+        manifest["files"][5]["bytes_expected"] = len(data)
+        (self.root / noirlab.MANIFEST).write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "mixes detector configurations"):
+            self.run_import()
+
+
+if __name__ == "__main__":
+    unittest.main()
