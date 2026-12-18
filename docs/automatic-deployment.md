@@ -69,12 +69,13 @@ source or private environment settings into a build. Logs identify cache hits
 and report build-stage timings. The first build primes these caches.
 The production host has two disks. The 45 GB system disk holds the releases, the
 native toolchain and other projects; `/opt/exoplanet-world/runtime` is a separate
-49 GB data disk. Since 25 Nov 2026 the build cache
-(`~/.cache/exoplanet-world-native-build`) is a link to
-`/opt/exoplanet-world/runtime/release-build-cache` on the data disk, so the
-3 GiB free-space check before a build measures that disk. When a release reports
-too little space, run `df -h / /opt/exoplanet-world/runtime` first: runtime data
-never fills the system disk.
+49 GB data disk. The build cache (`~/.cache/exoplanet-world-native-build`, about
+3.6 GB) is on the system disk, so the 3 GiB free-space check before a build
+measures that disk. From 25 Nov to 18 Dec 2026 it was a link to the data disk; it
+moved back when observation data left that disk under 3 GiB free. When a release
+reports too little space, run `df -h / /opt/exoplanet-world/runtime` first to see
+which disk is short: runtime data never fills the system disk, and the build cache
+can move to whichever disk has room.
 
 Only four completed archives and two versions of each build-stage cache are kept;
 these are disposable operator-owned build files, never runtime observations.
