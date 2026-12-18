@@ -134,11 +134,11 @@ def _science_files(root: Path) -> list[Path]:
 
 def _calibration_files(root: Path, cancelled: Event | None = None) -> dict[str, list[Path]]:
     files = {kind: [] for kind in CALIBRATION_FOLDERS}
-    from .lco_archive import native_dataset
-    from .liverpool_inputs import native_dataset as liverpool_dataset
-    if native_dataset(root) or liverpool_dataset(root):
-        return files
-    for candidate in sorted(root.rglob("*")):
+    from .archive_providers import calibration_files
+    # Pipeline-calibrated archive imports carry no raw calibration frames; raw
+    # archive imports keep theirs in bias/, darks/ and flats/.
+    archived = calibration_files(root)
+    for candidate in sorted(root.rglob("*")) if archived is None else archived:
         check_cancelled(cancelled)
         if candidate.is_file() and candidate.name.lower().endswith(FITS_SUFFIXES):
             kind = _frame_kind(candidate, root)
@@ -277,13 +277,18 @@ def prepare_observation(
     inspection_progress: Callable[[float, str], None] | None = None,
 ) -> ObservationMetadata:
     check_cancelled(cancelled)
-    from .lco_archive import directory_members, is_lco_archive
-    from .liverpool_inputs import directory_members as liverpool_members, native_dataset as liverpool_dataset
-    native = is_lco_archive(archive, dataset) or liverpool_dataset(dataset)
+    from .lco_archive import directory_members as lco_members, is_lco_archive
+    from .archive_inputs import directory_members
+    from .archive_providers import PROVIDERS, archive_dataset
+    provider = archive_dataset(dataset)
+    # Archive imports keep science frames in dataset/science; raw archives add
+    # calibration folders beside it.
+    native = is_lco_archive(archive, dataset) or provider is not None
+    calibrated = native and (provider is None or PROVIDERS[provider]["calibrated"])
     def verified(completed, total):
         if inspection_progress:
             inspection_progress(.4 * (completed / total), f"Verifying imported FITS {completed} of {total}")
-    if not directory_members(archive, dataset, cancelled, progress=verified) and not liverpool_members(archive, dataset, cancelled, progress=verified):
+    if not lco_members(archive, dataset, cancelled, progress=verified) and not directory_members(archive, dataset, cancelled, progress=verified):
         _safe_extract(archive, dataset, cancelled, progress=lambda completed, total:
                       inspection_progress(.4 * completed / total, f"Extracting files {completed} of {total}")
                       if inspection_progress else None)
@@ -295,7 +300,7 @@ def prepare_observation(
         raise ValueError("The ZIP does not contain any science FITS images.")
     frames = []
     headers = {}
-    inspected = _inspected_warnings(output.parent) if build_initialization and not native else {}
+    inspected = _inspected_warnings(output.parent) if build_initialization and not calibrated else {}
     if inspection_progress:
         inspection_progress(.4, f"Reading FITS headers 0 of {len(science)}")
     for index, image in enumerate(science):
@@ -322,7 +327,7 @@ def prepare_observation(
                            # Full-frame LCO pixel checks run once in background
                            # review, with counts, rather than blocking import or
                            # repeating the whole scan before EXOTIC can start.
-                           "warning": None if native or is_banzai(header) else inspected[saved] if saved in inspected else frame_warning(image),
+                           "warning": None if calibrated or is_banzai(header) else inspected[saved] if saved in inspected else frame_warning(image),
                            **({"bayer_pattern": pattern} if pattern else {})})
         except (OSError, ValueError, KeyError) as exc:
             reason = str(exc)

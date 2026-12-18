@@ -3,8 +3,12 @@ import assert from 'node:assert/strict';
 import {prefetchArchive} from '../src/lib/browser-import-prefetch.ts';
 import {canPrefetchArchive} from '../src/lib/reduction-execution.ts';
 import {readFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
 import vm from 'node:vm';
 import ts from 'typescript';
+import * as archiveProviders from "../src/lib/archive-providers.ts";
+// Compiled routes and components import the shared archive registry unmocked.
+const archiveRegistry = name => /^(?:@\/lib\/|\.\/)archive-providers(?:\.ts)?$/.test(name) ? archiveProviders : undefined;
 
 const selection='a'.repeat(64),digest='b'.repeat(64);
 const frames=Array.from({length:6},(_,index)=>({index,path:`science/elp0m414-sq31-20261112-${index}-e91.fits.fz`,bytes:100,sha256:digest}));
@@ -14,7 +18,7 @@ const status=(files,complete=false)=>({version:1,provider:'lco',selection,state:
 const defaults=saved=>({saved,signal:new AbortController().signal,read:async()=>{},remove:async()=>{},checkpoint:async()=>{},pause:async()=>{}});
 
 test('Local archive imports prefetch during download; Server choices and reductions do not',()=>{
-  for(const provider of ['LCO','Liverpool','MicroObservatory']){
+  for(const provider of ['LCO','Liverpool','MicroObservatory','ESO','NOIRLab']){
     const job={sourceName:`${provider}-night.zip`,sourceSize:0,state:'running',progress:3};
     assert.equal(canPrefetchArchive(job,'browser'),true);
     assert.equal(canPrefetchArchive({...job,state:'queued'},'browser'),true);
@@ -134,7 +138,7 @@ test('prefetch endpoints enforce owner, archive phase and feature flag before ac
       '@/lib/session':{requireUser:async()=>{if(changes.signedIn===false)throw new Response('Sign in',{status:401});return {id:'owner'};}},
       '@/lib/worker':{getWorkerBrowserPrefetch:async(...args)=>{calls.push(args);return Response.json(status([frames[0]]));}},
     };
-    vm.runInNewContext(code,{exports,require:name=>mocks[name],Response,Headers,URL,process:{env:{EXORELAY_LOCAL_EXECUTION_ENABLED:changes.enabled===false?'false':'true'}}});
+    vm.runInNewContext(code,{exports,require:name=>mocks[name]??archiveRegistry(name),Response,Headers,URL,process:{env:{EXORELAY_LOCAL_EXECUTION_ENABLED:changes.enabled===false?'false':'true'}}});
     const response=await exports.GET(new Request(`https://example.test/api/jobs/${id}/browser-prefetch${changes.search??''}`),{params:Promise.resolve({id})});
     assert.equal(response.status,expected,JSON.stringify(changes));assert.equal(calls.length,expected===200?1:0);
     assert.equal(response.headers.get('x-browser-source-receipt'),null);
@@ -153,4 +157,54 @@ test('growing manifests open a resumed original only once and never reopen newly
   }});
   assert.deepEqual(reads, ['file-0']);
   assert.deepEqual(downloads, [1,2,3,4,5]);
+});
+
+test('raw archive prefetch copies calibration frames at their role paths and measures none early',async()=>{
+  const names=['SPECU3.2025-03-04T05-06-30.000.fits.fz','SPECU3.2025-03-04T01-00-00.000.fits.fz','SPECU3.2025-03-04T01-10-00.000.fits.fz','SPECU3.2025-03-04T01-20-00.000.fits.fz'];
+  const raw=['science','bias','darks','flats'].map((folder,index)=>({index,path:`${folder}/${names[index]}`,bytes:100,sha256:digest,role:['science','bias','dark','flat'][index]}));
+  const saved=initial(),requested=[],offered=[];
+  await prefetchArchive({...defaults(saved),
+    status:async()=>({version:1,provider:'eso',selection,state:'running',total:raw.length,files:raw,complete:true}),
+    download:async(query,name)=>{requested.push([Number(query.get('frame')),name]);const frame=raw[Number(query.get('frame'))];return {key:'key',file:`file-${frame.index}`,name,size:frame.bytes,sha256:frame.sha256};},
+    frameReady:path=>offered.push(path),
+  });
+  assert.deepEqual(requested,raw.map((frame,index)=>[index,names[index]]));
+  assert.deepEqual(Object.keys(saved.files).sort(),raw.map(frame=>frame.path).sort());
+  assert.deepEqual(offered,[],'Raw frames need their calibrations before measurement');
+  // A resumed copy reuses every verified original, calibration frames included.
+  await prefetchArchive({...defaults(saved),
+    status:async()=>({version:1,provider:'eso',selection,state:'running',total:raw.length,files:raw,complete:true}),
+    download:async()=>{throw Error('Verified originals should be reused');}});
+  for(const [provider,path] of [['eso','arcs/'+names[1]],['lco','bias/elp0m414-sq31-20261112-0-e91.fits.fz'],['noirlab','darks/'+names[2]],['unknown','science/'+names[0]]]){
+    await assert.rejects(prefetchArchive({...defaults(initial()),
+      status:async()=>({version:1,provider,selection,state:'running',total:1,files:[{index:0,path,bytes:100,sha256:digest}],complete:true}),
+      download:async()=>{throw Error('An invalid path must not be requested');}}),/Invalid archive/);
+  }
+});
+
+test('the browser and worker archive registries agree',()=>{
+  const script=`import json, sys
+sys.path.insert(0, 'services/worker')
+from app.archive_providers import PROVIDERS, ROLE_FOLDERS
+print(json.dumps({'roles': ROLE_FOLDERS, 'providers': {key: {'kind': spec['kind'], 'name': spec['name'], 'ignore_case': spec['ignore_case'],
+  'roles': list(spec['roles']), 'calibrated': spec['calibrated'], 'manifest': spec['manifest'], 'provenance': spec['provenance']}
+  for key, spec in PROVIDERS.items()}}))`;
+  const python=JSON.parse(execFileSync('python3',['-I','-c',script],{cwd:new URL('..',import.meta.url),encoding:'utf8'}));
+  assert.deepEqual(python.roles,archiveProviders.ROLE_FOLDERS);
+  assert.deepEqual(Object.keys(python.providers),Object.keys(archiveProviders.ARCHIVE_DIRECTORIES));
+  for(const [provider,spec] of Object.entries(archiveProviders.ARCHIVE_DIRECTORIES)){
+    const worker=python.providers[provider];
+    assert.equal(spec.kind,worker.kind,provider);
+    assert.equal(spec.name.source,`^${worker.name}$`,provider);
+    assert.equal(spec.name.flags,worker.ignore_case?'i':'',provider);
+    assert.deepEqual([...spec.roles],worker.roles,provider);
+    assert.equal(spec.calibrated,worker.calibrated,provider);
+    assert.equal(worker.manifest,`${provider}-source.json`);
+    assert.equal(worker.provenance,`${provider}-provenance.json`);
+  }
+  assert.deepEqual([...archiveProviders.ARCHIVE_PROVIDERS],['microobservatory',...Object.keys(python.providers)]);
+  for(const provider of archiveProviders.ARCHIVE_PROVIDERS){
+    assert.ok(archiveProviders.ARCHIVE_SOURCE.test(archiveProviders.ARCHIVE_SOURCE_PREFIX[provider]+'WASP-18-2025-03-04.zip'));
+    assert.equal(archiveProviders.archiveProviderOf(archiveProviders.ARCHIVE_SOURCE_PREFIX[provider]+'x.zip'),provider);
+  }
 });

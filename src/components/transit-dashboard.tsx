@@ -15,6 +15,7 @@ import { archiveImportNeedsServer, canPrefetchArchive, defaultAccountExecution, 
 import { BrowserObservationWorkspace, useBrowserWorkspace } from "@/components/browser-observation-workspace";
 import { releaseSubmittedOriginals, removeUnreferencedStorage, stageBrowserUpload } from "../../services/browser_runner/client";
 import { checkBrowserArchive } from "@/lib/browser-archive-limit";
+import { isArchiveSource } from "@/lib/archive-providers";
 import { SupportLink } from "@/components/support-link";
 import dynamic from "next/dynamic";
 import { allowListingPreload, galleryPreviewURL, ListingPreloads, whenIdle } from "@/lib/listing-preloads";
@@ -207,7 +208,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const currentExecution = runningExecution(activeJob, preferredExecution, Boolean(browserJob && !serverActive));
   const prefetchImportId = canPrefetchArchive(accountJob,preferredExecution) ? accountJob!.id : null;
   const prepareImportId = preferredExecution === "browser" && accountJob?.state === "ready" && !accountJob.execution
-    && /^(LCO|Liverpool|MicroObservatory)-/.test(accountJob.sourceName) ? accountJob.id : null;
+    && isArchiveSource(accountJob.sourceName) ? accountJob.id : null;
   const prefetchBrowserImport = browser.prepare;
   useEffect(() => {
     if (prefetchImportId) void prefetchBrowserImport(prefetchImportId, false);
@@ -968,7 +969,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const archiveImport = (job: JobRecord) => /^(MicroObservatory|LCO|Liverpool)-/.test(job.sourceName);
+  const archiveImport = (job: JobRecord) => isArchiveSource(job.sourceName);
   /** Deletes several observations: all leave the list now, and the account is asked for four at a time. */
   const deleteObservations = (targets: JobRecord[]) => {
     const waiting = targets.filter(job => !removingJobs.current.has(job.id) && mutatingJob.current !== job.id);

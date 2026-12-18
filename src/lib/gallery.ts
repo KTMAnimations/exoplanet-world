@@ -38,7 +38,7 @@ export type PublicContribution = {
   residualScatterPercent: number | null;
   observerCode: string;
   secondaryObserverCode: string | null;
-  dataSource: "LCO" | "MOBS" | "LT" | null;
+  dataSource: "LCO" | "MOBS" | "LT" | "ESO" | "NOIRLab" | null;
   submittedAt: string | null;
   receiptUrl: string;
   sourceUrl: string | null;
@@ -130,6 +130,8 @@ export function observationSource(sourceName?: string | null, telescope?: string
   if (/^LCO-/i.test(sourceName ?? "") || /^(?:LCO\b|Las Cumbres\b)/i.test(telescope ?? "")) return "LCO";
   if (/^Liverpool-/i.test(sourceName ?? "") || /^Liverpool Telescope\b/i.test(telescope ?? "")) return "LT";
   if (/^MicroObservatory-/i.test(sourceName ?? "") || /^MicroObservatory\b/i.test(telescope ?? "") || secondary?.split(/[, ]+/).includes("MOBS")) return "MOBS";
+  if (/^ESO-/i.test(sourceName ?? "") || /^ESO\b/i.test(telescope ?? "")) return "ESO";
+  if (/^NOIRLab-/i.test(sourceName ?? "") || /^NOIRLab\b/i.test(telescope ?? "")) return "NOIRLab";
   return null;
 }
 

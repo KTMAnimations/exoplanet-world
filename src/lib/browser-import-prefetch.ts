@@ -1,10 +1,11 @@
 import type { LocalSource } from "./browser-disk-storage";
+import { ARCHIVE_DIRECTORIES, archiveFrameName, archiveFramePath, isDirectoryProvider, type ArchiveProvider } from "./archive-providers.ts";
 
 export type ArchivePrefetch = {id: string; userId: string; key: string; selection?: string;
   files: Record<string, LocalSource>; zip?: LocalSource; zipToken?: string};
-export type ArchivePrefetchStatus = {version: number; provider: "lco" | "liverpool" | "microobservatory";
+export type ArchivePrefetchStatus = {version: number; provider: ArchiveProvider;
   selection: string; state: string; complete: boolean; total: number;
-  files: {index: number; path: string; bytes: number; sha256: string}[];
+  files: {index: number; path: string; bytes: number; sha256: string; role?: string}[];
   zip?: {token: string; bytes: number; complete: boolean}};
 
 /** Prefetch is disposable until the ordinary, completed source receipt binds it. */
@@ -31,7 +32,7 @@ export async function prefetchArchive(options: {
     };
     const current = await options.status();
     if ("pending" in current && current.pending) { await waitForNextPoll(); continue; }
-    if (!("version" in current) || current.version !== 1 || !["lco","liverpool","microobservatory"].includes(current.provider)
+    if (!("version" in current) || current.version !== 1 || !(current.provider === "microobservatory" || isDirectoryProvider(current.provider))
       || !/^[a-f0-9]{64}$/.test(current.selection) || !Number.isSafeInteger(current.total) || current.total < 1 || current.total > 10_000
       || !Array.isArray(current.files) || current.files.length > current.total) throw new Error("Invalid archive transfer manifest");
     if (saved.selection && saved.selection !== current.selection) throw new Error("The selected archive sequence changed.");
@@ -63,12 +64,13 @@ export async function prefetchArchive(options: {
       }
       if (current.state === "ready" && !zip) return; // Older, already completed import.
     } else {
-      const pattern = current.provider === "lco" ? /^science\/[A-Za-z0-9-]+-e91\.fits\.fz$/i
-        : /^science\/[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?$/;
+      const provider = current.provider;
+      // Only pipeline-calibrated science frames can be measured before the whole sequence arrives.
+      const frameReady = ARCHIVE_DIRECTORIES[provider].calibrated ? options.frameReady : undefined;
       const paths = new Set<string>(), indices = new Set<number>();
       for (const file of current.files) {
         if (!Number.isInteger(file.index) || file.index < 0 || file.index >= current.total || indices.has(file.index)
-          || !pattern.test(file.path) || paths.has(file.path) || !Number.isSafeInteger(file.bytes) || file.bytes <= 0
+          || !archiveFramePath(provider, file.path) || paths.has(file.path) || !Number.isSafeInteger(file.bytes) || file.bytes <= 0
           || !/^[a-f0-9]{64}$/.test(file.sha256)) throw new Error("Invalid archive original reference");
         paths.add(file.path); indices.add(file.index);
       }
@@ -80,10 +82,10 @@ export async function prefetchArchive(options: {
         while (next < current.files.length) {
           signal.throwIfAborted(); controller.signal.throwIfAborted();
           const frame = current.files[next++], cached = saved.files[frame.path];
-          let valid = cached?.key === saved.key && cached.size === frame.bytes && cached.sha256 === frame.sha256 && cached.name === frame.path.slice(8);
+          let valid = cached?.key === saved.key && cached.size === frame.bytes && cached.sha256 === frame.sha256 && cached.name === archiveFrameName(frame.path);
           if (valid && !verified.has(cached)) { try { await options.read(cached); verified.add(cached); } catch { valid = false; } }
           if (!valid) {
-            const source = await options.download(new URLSearchParams({frame:String(frame.index),selection:current.selection}), frame.path.slice(8), downloadSignal, frame.bytes, frame.sha256);
+            const source = await options.download(new URLSearchParams({frame:String(frame.index),selection:current.selection}), archiveFrameName(frame.path), downloadSignal, frame.bytes, frame.sha256);
             const commit = saving.then(async () => {
               saved.files[frame.path] = source;
               try { await options.checkpoint(); }
@@ -98,7 +100,7 @@ export async function prefetchArchive(options: {
           const source = saved.files[frame.path];
           if (!offered.has(source)) {
             offered.add(source);
-            options.frameReady?.(frame.path, source);
+            frameReady?.(frame.path, source);
           }
         }
         } catch (error) { controller.abort(error); throw error; }

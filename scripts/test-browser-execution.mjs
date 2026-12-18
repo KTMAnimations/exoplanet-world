@@ -19,6 +19,7 @@ import { receiptUrl } from "../src/lib/aavso-receipt.ts";
 import { createHash } from "node:crypto";
 import { reductionProgress } from "../src/lib/reduction-progress.ts";
 import { backgroundTimeout, resetBackgroundTimerForTests, TICKER_SOURCE } from "../src/lib/background-timer.ts";
+import * as archiveProviders from "../src/lib/archive-providers.ts";
 
 test('artificial Chromium estimates do not impose a false 10 GiB cap, while actual budgets remain checked', () => {
   const gib = 1024 ** 3;
@@ -2557,7 +2558,7 @@ const transferDeferred = () => { let resolve; const promise = new Promise(done =
 const transferTick = () => new Promise(resolve => setImmediate(resolve));
 function directoryTransferFixture(count = 9, kind = 'lco-directory') {
   const descriptor = { version: 1, kind, source_size: count * 10, files: Array.from({ length: count }, (_, index) => ({ index, path: `science/test-${index}-e91.fits.fz`, bytes: 10, sha256: String(index % 10).repeat(64) })) };
-  const source = frame => ({ key: 'key', file: `stored-${frame.index}`, name: frame.path.slice(8), size: frame.bytes, sha256: frame.sha256 });
+  const source = frame => ({ key: 'key', file: `stored-${frame.index}`, name: archiveProviders.archiveFrameName(frame.path), size: frame.bytes, sha256: frame.sha256 });
   const files = [], saved = [], removed = [], progress = [];
   const controller = new AbortController();
   return { descriptor, source, files, saved, removed, progress, controller, options: {
@@ -2613,7 +2614,7 @@ test('browser mounting verifies Liverpool metadata with its own provider and pre
         assert.equal(written.get(`${globals.get('_directory_root')}/dataset/${provider}-provenance.json`), 'provenance');
         return checksum;
       } };
-    const scope = { Blob, postMessage: value => posted.push(value), testPython: python };
+    const scope = { Blob, postMessage: value => posted.push(value), testPython: python, ArchiveProviders: archiveProviders };
     const source = readFileSync(new URL('../services/browser_runner/worker.js', import.meta.url), 'utf8');
     vm.runInNewContext(source + '\nglobalThis.testExecute = execute; globalThis.testDisk = root => { python = testPython; boot = Promise.resolve(); initialized = true; diskStore = { checkpoint() {} }; diskRoot = root; };', scope);
     const jobId = '00000000-0000-4000-8000-000000000001', root = `/observations/${jobId}`;
@@ -2628,6 +2629,73 @@ test('browser mounting verifies Liverpool metadata with its own provider and pre
     assert.equal(mounts[0][1].blobs[0].data, blob);
     await assert.rejects(scope.testExecute({ ...message, expectedSha256: 'd'.repeat(64) }), /does not match this observation/);
   }
+});
+
+test('raw archive originals mount each role folder and place every frame at its path', async () => {
+  const names = { science: ['SPECU1.2025-03-04T05-06-30.000.fits.fz', 'SPECU1.2025-03-04T05-07-30.000.fits.fz'],
+    bias: ['SPECU1.2025-03-04T01-00-00.000.fits.fz'], darks: ['SPECU1.2025-03-04T01-10-00.000.fits.fz'], flats: ['SPECU1.2025-03-04T01-20-00.000.fits.fz'] };
+  const files = Object.entries(names).flatMap(([folder, list]) => list.map(name => `${folder}/${name}`))
+    .map((path, index) => ({ index, path, bytes: 3 + index, role: { science: 'science', bias: 'bias', darks: 'dark', flats: 'flat' }[path.split('/')[0]] }));
+  const blobs = files.map(frame => new Blob(['x'.repeat(frame.bytes)]));
+  const mounts = [], unmounted = [], created = [], written = new Map(), globals = new Map(), posted = [];
+  const checksum = 'e'.repeat(64);
+  const python = { FS: { mkdirTree: path => created.push(path), unmount: path => unmounted.push(path), mount: (...args) => mounts.push(args),
+    writeFile: (path, value) => written.set(path, value), analyzePath: () => ({ exists: true }), filesystems: { WORKERFS: {} } },
+    globals: { set: (key, value) => globals.set(key, value) }, runPython: () => { assert.equal(globals.get('_directory_provider'), 'eso'); return checksum; } };
+  const scope = { Blob, postMessage: value => posted.push(value), testPython: python, ArchiveProviders: archiveProviders };
+  vm.runInNewContext(readFileSync(new URL('../services/browser_runner/worker.js', import.meta.url), 'utf8') + '\nglobalThis.testExecute = execute; globalThis.testDisk = root => { python = testPython; boot = Promise.resolve(); initialized = true; diskStore = { checkpoint() {} }; diskRoot = root; };', scope);
+  const root = '/observations/00000000-0000-4000-8000-000000000002';
+  scope.testDisk(root);
+  const message = { id: 1, command: 'mount', jobId: root.slice(14), storageKey: 'c'.repeat(64), expectedSha256: checksum,
+    directory: { version: 1, kind: 'eso-directory', source_sha256: checksum, manifest_json: 'manifest', provenance_json: 'provenance', files }, directoryFiles: blobs };
+  await scope.testExecute(message);
+  assert.equal(posted.find(item => !item.event).result, true);
+  assert.deepEqual(unmounted.sort(), ['bias', 'darks', 'flats', 'science'].map(folder => `${root}/dataset/${folder}`));
+  assert.deepEqual(mounts.map(([, , point]) => point).sort(), ['bias', 'darks', 'flats', 'science'].map(folder => `${root}/dataset/${folder}`));
+  for (const [, { blobs: mounted }, point] of mounts) {
+    const folder = point.split('/').at(-1);
+    assert.deepEqual(Array.from(mounted, item => item.name), names[folder]);
+    for (const item of mounted) assert.equal(item.data, blobs[files.findIndex(frame => frame.path === `${folder}/${item.name}`)]);
+  }
+  assert.equal(written.get(`${root}/eso-source.json`), 'manifest');
+  assert.equal(written.get(`${root}/dataset/eso-provenance.json`), 'provenance');
+  // A calibration frame outside the provider's folders, or a calibrated archive given a calibration folder, is refused.
+  for (const [kind, path] of [['eso-directory', 'arcs/SPECU1.2025-03-04T01-00-00.000.fits.fz'], ['lco-directory', 'bias/test-0-e91.fits.fz'],
+    ['eso-directory', 'bias/../SPECU1.2025-03-04T01-00-00.000.fits.fz'], ['noirlab-directory', files[2].path]]) {
+    mounts.length = 0;
+    const changed = files.map((frame, index) => index === 2 ? { ...frame, path } : frame);
+    await assert.rejects(scope.testExecute({ ...message, directory: { ...message.directory, kind, files: changed } }), /original frame is unavailable|Invalid disk-backed/);
+    assert.equal(mounts.length, 0);
+  }
+});
+
+test('raw archive transfers verify calibration frames and keep pre-download measurement to calibrated science', async () => {
+  const h = directoryTransferFixture(4, 'eso-directory');
+  const paths = ['science/SPECU2.2025-03-04T05-06-30.000.fits.fz', 'bias/SPECU2.2025-03-04T01-00-00.000.fits.fz',
+    'darks/SPECU2.2025-03-04T01-10-00.000.fits.fz', 'flats/SPECU2.2025-03-04T01-20-00.000.fits.fz'];
+  h.descriptor.files.forEach((frame, index) => { frame.path = paths[index]; });
+  const ready = [];
+  h.options.frameReady = path => ready.push(path);
+  await downloadDirectoryFrames(h.options);
+  assert.deepEqual(h.files.map(file => file.name), paths.map(path => path.split('/')[1]));
+  assert.deepEqual(ready, [], 'Raw frames need their calibrations before measurement');
+  h.options.download = async () => { throw Error('Verified originals should be reused'); };
+  await downloadDirectoryFrames(h.options);
+  const lco = directoryTransferFixture(2);
+  lco.options.frameReady = path => ready.push(path);
+  await downloadDirectoryFrames(lco.options);
+  assert.deepEqual(ready, ['science/test-0-e91.fits.fz', 'science/test-1-e91.fits.fz']);
+  for (const [kind, path] of [['eso-directory', 'arcs/SPECU2.2025-03-04T01-00-00.000.fits.fz'], ['eso-directory', 'darks/noirlab-' + 'a'.repeat(32) + '.fits.fz'],
+    ['noirlab-directory', 'flats/noirlab-' + 'A'.repeat(32) + '.fits.fz'], ['liverpool-directory', 'bias/h_e_20201221_117_1_1_1.fits.gz']]) {
+    const invalid = directoryTransferFixture(1, kind); let downloads = 0;
+    invalid.descriptor.files[0].path = path;
+    invalid.options.download = async () => { downloads++; };
+    await assert.rejects(downloadDirectoryFrames(invalid.options), /original frame manifest/i);
+    assert.equal(downloads, 0);
+  }
+  const noirlab = directoryTransferFixture(1, 'noirlab-directory');
+  noirlab.descriptor.files[0].path = 'darks/noirlab-' + '0123456789abcdef'.repeat(2) + '.fits.fz';
+  await downloadDirectoryFrames(noirlab.options);
 });
 
 test('downloads overlap with a fixed bound and preserve original order despite reversed completion', async () => {

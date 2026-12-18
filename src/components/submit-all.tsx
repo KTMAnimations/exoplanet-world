@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Check, LoaderCircle, Trash2, X } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
+import { isArchiveSource } from "@/lib/archive-providers";
 import { fitSnr } from "@/lib/fit-snr";
 import { plotKey, plotsShown, resultsUnsaved, reviewPlots, submittable, type PlotStatus } from "@/lib/submit-all";
 import { ResultPlot } from "@/components/result-plot";
@@ -240,7 +241,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete }:
           const name = job.target ?? job.sourceName;
           // The plots are for choosing. Once sending starts the rows show progress only.
           const review = !started && !resultsUnsaved(job);
-          const archive = /^(MicroObservatory|LCO|Liverpool)-/.test(job.sourceName);
+          const archive = isArchiveSource(job.sourceName);
           // A run the person has unticked can be deleted from here. Deleting takes a second press.
           const removable = review && !running && Boolean(onDelete) && !(chosen.has(job.id) && choosable(job));
           return <li key={job.id}>

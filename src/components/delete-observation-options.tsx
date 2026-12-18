@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { LoaderCircle, Trash2 } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
+import { isArchiveSource } from "@/lib/archive-providers";
 
 export function DeleteObservationOptions({ job, busy, error, onCancel, onDelete }: {
   job: JobRecord; busy: boolean; error?: string; onCancel: () => void; onDelete: (markBadData: boolean) => void;
@@ -13,7 +14,7 @@ export function DeleteObservationOptions({ job, busy, error, onCancel, onDelete 
     <p>{job.target ?? job.sourceName} · {new Date(job.createdAt).toLocaleString()}</p>
     {job.quality?.residualScatterPercent != null && <p>Residual scatter: {job.quality.residualScatterPercent.toFixed(2)}%</p>}
     <p>{job.progress < 19 ? "The uploaded data will be permanently deleted." : "The uploaded data and results will be permanently deleted."}</p>
-    {/^(MicroObservatory|LCO|Liverpool)-/.test(job.sourceName) && <label className="submission-consent archive-bad-option">
+    {isArchiveSource(job.sourceName) && <label className="submission-consent archive-bad-option">
       <input type="checkbox" checked={markBadData} disabled={busy} onChange={event => setMarkBadData(event.target.checked)} />
       <span>Mark this as bad data (you can undo this in the recent-data list)</span>
     </label>}

@@ -1,4 +1,5 @@
 import type { LocalDirectoryDescriptor, LocalSource } from "./browser-disk-storage";
+import { ARCHIVE_DIRECTORIES, archiveFrameName, archiveFramePath, directoryProvider } from "./archive-providers.ts";
 
 // Each request streams directly to disk. Keep both connections and hashers bounded.
 export const ORIGINAL_DOWNLOAD_CONCURRENCY = 4;
@@ -31,15 +32,16 @@ export async function downloadDirectoryFrames(options: {
   retryDelays?: number[];
 }) {
   const { descriptor, key, files } = options;
-  // Match the native archive descriptor; Liverpool originals use a different
-  // filename convention and may arrive with or without gzip compression.
-  const framePattern = descriptor.kind === "lco-directory" ? /^science\/[A-Za-z0-9-]+-e91\.fits\.fz$/i
-    : descriptor.kind === "liverpool-directory" ? /^science\/[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?$/ : null;
-  if (!framePattern) throw new Error("Invalid original frame manifest");
+  // Match the native archive descriptor: each provider has its own filename
+  // convention, and raw archives add bias, dark and flat folders.
+  const provider = directoryProvider(descriptor.kind);
+  if (!provider) throw new Error("Invalid original frame manifest");
+  // Only pipeline-calibrated science frames can be measured before the whole sequence arrives.
+  const frameReady = ARCHIVE_DIRECTORIES[provider].calibrated ? options.frameReady : undefined;
   const paths = new Set<string>();
   let bytes = 0;
   for (const [index, frame] of descriptor.files.entries()) {
-    if (frame.index !== index || !framePattern.test(frame.path)
+    if (frame.index !== index || !archiveFramePath(provider, frame.path)
       || paths.has(frame.path) || !Number.isSafeInteger(frame.bytes) || frame.bytes <= 0
       || !/^[a-f0-9]{64}$/.test(frame.sha256)) throw new Error("Invalid original frame manifest");
     paths.add(frame.path); bytes += frame.bytes;
@@ -71,7 +73,7 @@ export async function downloadDirectoryFrames(options: {
         const index = next++, frame = descriptor.files[index], cached = files[index];
         let valid = false;
         if (cached?.key === key && cached.size === frame.bytes && cached.sha256 === frame.sha256
-          && cached.name === frame.path.slice(8)) {
+          && cached.name === archiveFrameName(frame.path)) {
           try { await options.readCached(cached); valid = true; } catch { /* Resume missing or evicted originals. */ }
         }
         signal.throwIfAborted();
@@ -90,7 +92,7 @@ export async function downloadDirectoryFrames(options: {
           catch (error) { await options.remove(file).catch(() => {}); throw error; }
           if (cached) await options.remove(cached).catch(() => {});
         }
-        options.frameReady?.(frame.path, files[index]!);
+        frameReady?.(frame.path, files[index]!);
         options.onProgress(++completed, descriptor.files.length);
       }
     } catch (error) {

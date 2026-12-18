@@ -1,5 +1,6 @@
 import { query } from "@/lib/db";
 import type { JobRow } from "@/lib/jobs";
+import { isArchiveSource } from "@/lib/archive-providers";
 import { requireUser } from "@/lib/session";
 import { getWorkerBrowserSource } from "@/lib/worker";
 import { browserSourceReceipt } from "@/lib/browser-source";
@@ -38,7 +39,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         throw new Response("The account has no verified source for this observation.", { status: 409 });
       return sourceMetadata(name, size, checksum, browserSourceReceipt({ owner: user.id, jobId: id, name, size, checksum }, secret));
     }
-    const importing = prepare && ["queued","running"].includes(job.state) && job.progress < 19 && /^(LCO|Liverpool|MicroObservatory)-/.test(job.source_name);
+    const importing = prepare && ["queued","running"].includes(job.state) && job.progress < 19 && isArchiveSource(job.source_name);
     if ((!importing && !["ready", "failed", "cancelled"].includes(job.state)) || job.execution || submissionProtected) throw new Response("Only an observation waiting for review can move to this browser.", { status: 409 });
     const frame = params.has("frame") ? Number(params.get("frame")) : undefined;
     if (frame !== undefined && (!disk || !Number.isInteger(frame) || frame < 0 || frame >= 10_000 || !/^[a-f0-9]{64}$/.test(params.get("source") ?? ""))) {

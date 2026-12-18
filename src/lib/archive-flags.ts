@@ -2,18 +2,21 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import type { ArchiveRun } from "@/lib/microobservatory";
+import { ARCHIVE_PROVIDERS, isDirectoryProvider } from "./archive-providers.ts";
 
 type Dataset = Pick<ArchiveRun, "target" | "night" | "telescope" | "site" | "camera" | "exposure" | "filter" | "provider" | "dataset_scope" | "request_ids">;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** The worker's record of each import's selected run. */
+const SOURCE_MANIFESTS = ARCHIVE_PROVIDERS.map(provider => `${provider}-source.json`);
 
 function dataset(value: Dataset): Dataset {
   const { target, night, telescope, site, camera, exposure, filter } = value;
   if (![target, telescope, site, camera, filter].every(item => typeof item === "string" && item.trim().length > 0 && item.length <= 200)
     || !/^\d{4}-\d{2}-\d{2}$/.test(night) || !Number.isFinite(exposure) || exposure <= 0) throw new Error("Invalid archive dataset.");
   return { target, night, telescope, site, camera, exposure, filter,
-    ...(value.provider === "liverpool" ? { provider: "liverpool" as const, dataset_scope: String(value.dataset_scope ?? "").slice(0, 100) } : {}),
-    ...(value.provider === "lco" ? { provider: "lco" as const, dataset_scope: String(value.dataset_scope ?? "").slice(0, 100),
-      ...(value.request_ids ? { request_ids: value.request_ids.filter(id => typeof id === "string" && /^[1-9][0-9]{0,14}$/.test(id)).slice(0, 10000) } : {}) } : {}) };
+    // Directory archives scope a flag to their own dataset; LCO also records the requests a night combines.
+    ...(isDirectoryProvider(value.provider) ? { provider: value.provider, dataset_scope: String(value.dataset_scope ?? "").slice(0, 100),
+      ...(value.provider === "lco" && value.request_ids ? { request_ids: value.request_ids.filter(id => typeof id === "string" && /^[1-9][0-9]{0,14}$/.test(id)).slice(0, 10000) } : {}) } : {}) };
 }
 
 // The listing ID changes as frames/darks arrive or expire. Keep the flag on
@@ -21,7 +24,7 @@ function dataset(value: Dataset): Dataset {
 export function archiveDatasetKey(value: Dataset) {
   const run = dataset(value);
   return createHash("sha256").update(JSON.stringify([run.night, run.target, run.telescope, run.site, run.camera, run.exposure, run.filter,
-    ...(["lco", "liverpool"].includes(run.provider ?? "") ? [run.provider, run.dataset_scope] : [])]
+    ...(isDirectoryProvider(run.provider) ? [run.provider, run.dataset_scope] : [])]
     .map(item => typeof item === "string" ? item.trim().toLowerCase() : item))).digest("hex");
 }
 
@@ -77,7 +80,7 @@ export async function importedArchiveDataset(userId: string, jobId: string): Pro
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   const work = await realpath(/* turbopackIgnore: true */ resolve(/* turbopackIgnore: true */ (process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"))).catch(() => null);
   if (!work) return null;
-  for (const manifest of ["microobservatory-source.json", "lco-source.json", "liverpool-source.json"]) {
+  for (const manifest of SOURCE_MANIFESTS) {
     try {
       const path = await realpath(/* turbopackIgnore: true */ join(/* turbopackIgnore: true */ work, jobId, manifest));
       if (!path.startsWith(`${work}${sep}${jobId}${sep}`) || (await stat(/* turbopackIgnore: true */ path)).size > 2 * 1024 * 1024) continue;
@@ -93,7 +96,7 @@ export async function unstartedArchiveImport(userId: string, jobId: string): Pro
   try { receipt = dataset(JSON.parse(await readFile(importPath(userId, jobId), "utf8"))); }
   catch { return null; }
   const work = resolve(/* turbopackIgnore: true */ (process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"));
-  for (const manifest of ["microobservatory-source.json", "lco-source.json", "liverpool-source.json"]) {
+  for (const manifest of SOURCE_MANIFESTS) {
     if (await stat(/* turbopackIgnore: true */ join(/* turbopackIgnore: true */ work, jobId, manifest)).then(() => true, error => (error as NodeJS.ErrnoException).code !== "ENOENT")) return null;
   }
   return receipt;

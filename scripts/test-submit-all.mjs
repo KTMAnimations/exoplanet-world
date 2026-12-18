@@ -6,6 +6,9 @@ import ts from "typescript";
 import * as submitAll from "../src/lib/submit-all.ts";
 import * as fitSnr from "../src/lib/fit-snr.ts";
 import * as support from "../src/lib/support.ts";
+import * as archiveProviders from "../src/lib/archive-providers.ts";
+// Compiled routes and components import the shared archive registry unmocked.
+const archiveRegistry = name => /^(?:@\/lib\/|\.\/)archive-providers(?:\.ts)?$/.test(name) ? archiveProviders : undefined;
 
 const { plotsShown, resultsUnsaved, reviewPlots, submittable } = submitAll;
 
@@ -51,7 +54,7 @@ function mount(path, name, props, mocks = {}, globals = {}) {
   }).outputText;
   const modules = { react, "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
     "lucide-react": { ArrowUpRight: "ArrowUpRight", Check: "Check", LoaderCircle: "LoaderCircle", Trash2: "Trash2", X: "X" }, ...mocks };
-  vm.runInNewContext(source, { exports, require: module => modules[module] ?? {}, setTimeout, clearTimeout, AbortController, AbortSignal,
+  vm.runInNewContext(source, { exports, require: module => modules[module] ?? archiveRegistry(module) ?? {}, setTimeout, clearTimeout, AbortController, AbortSignal,
     document: { activeElement: null, addEventListener() {}, removeEventListener() {} }, ...globals });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === "object" ? [tree, ...nodes(tree.props?.children)] : [];
   const once = () => { cursor = 0; const tree = exports[name](props); pending.splice(0).forEach(effect => effect()); return tree; };

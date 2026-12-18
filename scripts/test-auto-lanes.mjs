@@ -25,6 +25,10 @@ test("an observation's share of memory follows the size of its frames", () => {
   assert.equal(autoWeight({ sourceName: "Liverpool-WASP-12.zip", sourceSize: 626 * MB, frameCount: 135 }), 1.2);
   // LCO: 4096 x 4096 pixels, compressed.
   assert.equal(autoWeight({ sourceName: "LCO-TOI-1.zip", sourceSize: 1956 * MB, frameCount: 122 }), 2.5);
+  // ESO SPECULOOS: 2048 x 2088 pixels; NOIRLab cutouts: smaller. Both compressed losslessly like LCO and Liverpool.
+  assert.equal(autoWeight({ sourceName: "ESO-WASP-18.zip", sourceSize: 900 * MB, frameCount: 200 }), 1.2);
+  assert.equal(autoWeight({ sourceName: "NOIRLab-WASP-18.zip", sourceSize: 100 * MB, frameCount: 100 }), 0.6);
+  assert.equal(autoWeight({ sourceName: "NOIRLab-WASP-18.zip", sourceSize: 3000 * MB, frameCount: 300 }), 2.5);
   // An uploaded ZIP may pack its frames tighter, so the same bytes count for more pixels.
   assert.equal(autoWeight({ sourceName: "night.zip", sourceSize: 22 * MB, frameCount: 92 }), 0.6);
   assert.equal(autoWeight({ sourceName: "night.zip", sourceSize: 400 * MB, frameCount: 100 }), 2.5);
@@ -158,6 +162,8 @@ test("an archive night the browser has not opened yet is weighed by its archive"
   assert.equal(autoWeight(imported("MicroObservatory-HAT-P-32-2026-11-02.zip")), 0.6);
   assert.equal(autoWeight(imported("LCO-TOI-1-2026-11-02.zip")), 2.5);
   assert.equal(autoWeight(imported("Liverpool-WASP-12-2026-11-02.zip")), 1.2);
+  assert.equal(autoWeight(imported("ESO-WASP-18-2025-03-04.zip")), 1.2);
+  assert.equal(autoWeight(imported("NOIRLab-WASP-18-2025-03-04.zip")), 0.6);
   assert.equal(autoWeight(imported("night.zip")), 1.2);
   assert.equal(autoWeight({ sourceName: "MicroObservatory-HAT-P-32-2026-11-02.zip" }), 0.6, "No frame count either");
   // A known size decides, whatever the archive.

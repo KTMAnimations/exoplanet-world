@@ -16,6 +16,7 @@ from typing import Callable
 from astropy.io import fits
 from PIL import Image
 
+from .archive_providers import MANIFESTS as ARCHIVE_MANIFESTS
 from .inspector import prepare_observation
 from .models import Artifact, ObservationMetadata, QualityMetrics, ReductionRequest, ReductionResult
 from .executions import check_cancelled
@@ -140,7 +141,7 @@ def _artifacts(job_path: Path) -> list[Artifact]:
         and not path.name.startswith("quick-look.")
         and not path.name.startswith("fit-trials.")
         and not path.name.startswith("photometry-progress.")
-        and path.name not in {"microobservatory-source.json", "microobservatory.zip", "liverpool-source.json"}
+        and path.name not in {"microobservatory-source.json", "microobservatory.zip", *ARCHIVE_MANIFESTS}
         and not path.name.startswith("plate-solve-")
         and not path.name.startswith("input-restore-")
         and path.name not in {"input-retention.json", "input-provenance.json", "results.zip", "results-storage.json"}
@@ -358,10 +359,9 @@ def inspect_observation(
     job_path = _safe_child(work_root, request.job_id)
     if (job_path / "microobservatory-source.json").is_file():
         archive = job_path / "microobservatory.zip"
-    elif (job_path / "liverpool-source.json").is_file():
-        archive = job_path / "dataset/liverpool-provenance.json"
-    elif (job_path / "lco-source.json").is_file():
-        archive = job_path / "lco.zip" if (job_path / "lco.zip").is_file() else job_path / "dataset" / "lco-provenance.json"
+    else:
+        from .archive_providers import import_archive
+        archive = import_archive(job_path) or archive
     dataset = job_path / "dataset"
     output = job_path / "output"
     job_path.mkdir(parents=True, exist_ok=True)

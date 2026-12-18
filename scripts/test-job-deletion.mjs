@@ -7,6 +7,9 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import * as archiveProviders from "../src/lib/archive-providers.ts";
+// Compiled routes and components import the shared archive registry unmocked.
+const archiveRegistry = name => /^(?:@\/lib\/|\.\/)archive-providers(?:\.ts)?$/.test(name) ? archiveProviders : undefined;
 const id = "3ac16b2d-5d61-4475-a507-bb07f62a1663";
 function route({ job = { id, state: "succeeded", progress: 100 }, claim = true, workerError = false, workerSilent = false, workerHolds = true, dataset = { target: "WASP-52" }, flagError = false } = {}) {
   const calls = [];
@@ -25,7 +28,7 @@ function route({ job = { id, state: "succeeded", progress: 100 }, claim = true, 
     "@/lib/worker": { getWorkerJob: async () => { calls.push({ workerGet: true }); return workerHolds ? { state: job?.state ?? "succeeded", progress: job?.progress ?? 100 } : null; }, cancelWorkerJob: async () => calls.push({ workerCancel: true }), removeWorkerUpload: async jobId => { calls.push({ workerDelete: jobId }); if (workerError) throw new Response("Still running", { status: 409 }); if (workerSilent) throw new Error("The operation timed out."); } },
   };
   const source = ts.transpileModule(readFileSync(new URL("../src/app/api/jobs/[id]/route.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-  vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL, process: { env: { EXORELAY_DATA_ROOT: "/test/data" } } });
+  vm.runInNewContext(source, { exports, require: name => mocks[name] ?? archiveRegistry(name), Response, URL, process: { env: { EXORELAY_DATA_ROOT: "/test/data" } } });
   return { remove: (bad = false) => exports.DELETE(new Request(`https://example.test${bad ? "?badData=true" : ""}`), { params: Promise.resolve({ id }) }), calls };
 }
 test("completed deletion claims ownership, removes only the requested files, then deletes its record", async () => {
@@ -131,7 +134,7 @@ const workbenchSource = ts.transpileModule(readFileSync(new URL("../src/componen
 }).outputText;
 vm.runInNewContext(workbenchSource + "\nexports.testWorkbench = Workbench;", {
   exports,
-  require: name => ["react", "react/jsx-runtime", "lucide-react"].includes(name) ? require(name) : stubs,
+  require: name => ["react", "react/jsx-runtime", "lucide-react"].includes(name) ? require(name) : archiveRegistry(name) ?? stubs,
 });
 function workbench(job) {
   const calls = [];
@@ -180,7 +183,7 @@ test('deletion errors appear inside the confirmation dialog with an enabled retr
   const components={};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/delete-observation-options.tsx',import.meta.url),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX},
-  }).outputText,{exports:components,require});
+  }).outputText,{exports:components,require:name=>archiveRegistry(name)??require(name)});
   const html=renderToStaticMarkup(React.createElement(components.DeleteObservationOptions,{job:{id,progress:18,sourceName:'LCO-test.zip',createdAt:'2026-10-21'},
     busy:false,error:'Browser storage is blocked. Close other Exoplanet World tabs and retry.',onDelete(){},onCancel(){}}));
   assert.match(html,/role="alert"/);assert.match(html,/Browser storage is blocked/);
@@ -188,13 +191,13 @@ test('deletion errors appear inside the confirmation dialog with an enabled retr
 });
 
 test('archive deletion dialogs pass the chosen flag through to deletion, including Liverpool', async () => {
-  for (const provider of ['MicroObservatory', 'LCO', 'Liverpool']) {
+  for (const provider of ['MicroObservatory', 'LCO', 'Liverpool', 'ESO', 'NOIRLab']) {
     for (const progress of [3, 100]) {
       let checked = false;
       const components = {}, calls = [];
       vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/delete-observation-options.tsx', import.meta.url), 'utf8'), {
         compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
-      }).outputText, { exports: components, require: name => name === 'react' ? { useState: () => [checked, value => { checked = value; }] } : require(name) });
+      }).outputText, { exports: components, require: name => name === 'react' ? { useState: () => [checked, value => { checked = value; }] } : archiveRegistry(name) ?? require(name) });
       const props = { job: { id, progress, sourceName: `${provider}-test.zip`, createdAt: '2026-10-30' }, busy: false,
         onDelete: bad => calls.push(bad), onCancel() {} };
       const nodes = node => Array.isArray(node) ? node.flatMap(nodes) : React.isValidElement(node) ? [node, ...nodes(node.props.children)] : [];

@@ -4,17 +4,20 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as receipt from '../src/lib/browser-source.ts';
+import * as archiveProviders from "../src/lib/archive-providers.ts";
+// Compiled routes and components import the shared archive registry unmocked.
+const archiveRegistry = name => /^(?:@\/lib\/|\.\/)archive-providers(?:\.ts)?$/.test(name) ? archiveProviders : undefined;
 const id='11111111-1111-4111-8111-111111111111',secret='browser-transfer-test-key-'.repeat(3);
-function route({owned=true,signedIn=true,state='ready',progress=3,execution=null,submission=null,size=3,inputSize,type='application/zip'}={}) {
+function route({owned=true,signedIn=true,state='ready',progress=3,execution=null,submission=null,size=3,inputSize,type='application/zip',sourceName='LCO-night.zip'}={}) {
   const exports={},calls=[];
   const mocks={
-    '@/lib/db':{query:async(sql,values)=>{calls.push({sql,values});return {rows:owned?[{id,state,progress,execution,submission,source_name:'LCO-night.zip',checksum_sha256:'a'.repeat(64),source_size:size}]:[]};}},
+    '@/lib/db':{query:async(sql,values)=>{calls.push({sql,values});return {rows:owned?[{id,state,progress,execution,submission,source_name:sourceName,checksum_sha256:'a'.repeat(64),source_size:size}]:[]};}},
     '@/lib/session':{requireUser:async()=>{if(!signedIn)throw new Response('Sign in',{status:401});return {id:'owner'};}},
     '@/lib/browser-source':receipt,
     '@/lib/worker':{getWorkerBrowserSource:async(jobId,options)=>{calls.push({worker:jobId,options});return new Response('zip',{headers:{'Content-Length':String(size),'Content-Type':type,'X-Browser-Source-Sha256':'a'.repeat(64),...(inputSize?{'X-Browser-Source-Size':String(inputSize)}:{})}});}},
   };
   const source=ts.transpileModule(readFileSync(new URL('../src/app/api/jobs/[id]/browser-source/route.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
-  vm.runInNewContext(source,{exports,require:name=>mocks[name],Response,URL,process:{env:{EXORELAY_LOCAL_EXECUTION_ENABLED:'true',EXORELAY_SESSION_SECRET:secret}}});
+  vm.runInNewContext(source,{exports,require:name=>mocks[name]??archiveRegistry(name),Response,URL,process:{env:{EXORELAY_LOCAL_EXECUTION_ENABLED:'true',EXORELAY_SESSION_SECRET:secret}}});
   return {calls,get:(search='')=>exports.GET(new Request('https://example.test/api/jobs/'+id+'/browser-source'+search),{params:Promise.resolve({id})})};
 }
 test('browser input downloads enforce account ownership and ready server state before reading any files',async()=>{
@@ -207,10 +210,12 @@ test('source transfer rejects wrong ownership, active work, stale attempts, subm
 });
 
 test('private preparation can read a published archive during server inspection without weakening ordinary transfer guards',async()=>{
-  const preparing=route({state:'running'}),response=await preparing.get('?disk=true&prepare=true');
-  assert.equal(response.status,200);
-  assert.equal(preparing.calls.find(call=>call.worker).options.prepare,true);
-  for(const options of [{state:'running',progress:20},{state:'running',execution:{runtime:'native'}},{owned:false}]) {
+  for(const sourceName of ['LCO-night.zip','Liverpool-night.zip','MicroObservatory-night.zip','ESO-night.zip','NOIRLab-night.zip']){
+    const preparing=route({state:'running',sourceName}),response=await preparing.get('?disk=true&prepare=true');
+    assert.equal(response.status,200,sourceName);
+    assert.equal(preparing.calls.find(call=>call.worker).options.prepare,true);
+  }
+  for(const options of [{state:'running',progress:20},{state:'running',execution:{runtime:'native'}},{owned:false},{state:'running',sourceName:'night.zip'}]) {
     const guarded=route(options);
     assert.notEqual((await guarded.get('?prepare=true')).status,200);
     assert.equal(guarded.calls.some(call=>call.worker),false);

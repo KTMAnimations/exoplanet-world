@@ -128,12 +128,13 @@ def calibration_inventory(dataset: Path, reference: dict | None = None, *, sessi
     if session:
         files = session.files
     else:
-        from .lco_archive import native_dataset
-        from .liverpool_inputs import native_dataset as liverpool_dataset
-        # The archive importers have verified these calibrated science datasets.
-        # Raw previews need the same fast inventory as calibrated previews; do
-        # not reopen every science header to search for raw darks/flats.
-        files = [] if native_dataset(dataset) or liverpool_dataset(dataset) else sorted(dataset.rglob("*"))
+        from .archive_providers import calibration_files
+        # The archive importers have verified these datasets. Raw previews need
+        # the same fast inventory as calibrated previews; do not reopen every
+        # science header to search for raw darks/flats. Calibrated archives
+        # carry none; raw archives keep them in bias/, darks/ and flats/.
+        archived = calibration_files(dataset)
+        files = sorted(dataset.rglob("*")) if archived is None else archived
     for file in files:
         if not file.is_file() or not file.name.lower().endswith((*FITS_SUFFIXES, ".fits.fz")):
             continue
@@ -183,11 +184,12 @@ class CalibrationSession:
     """Bounded per-job source cache; never reuse masters from another upload."""
     def __init__(self, dataset: Path):
         self.dataset = dataset
-        from .lco_archive import native_dataset
-        from .liverpool_inputs import native_dataset as liverpool_dataset
-        # Native imports contain only verified calibrated science images. Scanning
-        # all science headers for darks/flats on every preview is unnecessary.
-        self.files = [] if native_dataset(dataset) or liverpool_dataset(dataset) else [file for file in sorted(dataset.rglob("*")) if file.is_file()
+        from .archive_providers import calibration_files
+        # Archive imports are verified. Calibrated ones contain only science
+        # images; raw ones keep calibrations in their own folders. Scanning all
+        # science headers for darks/flats on every preview is unnecessary.
+        archived = calibration_files(dataset)
+        self.files = [file for file in (sorted(dataset.rglob("*")) if archived is None else archived) if file.is_file()
                       and file.name.lower().endswith((*FITS_SUFFIXES, ".fits.fz")) and _kind(file, dataset)[0]]
         self.header = lru_cache(maxsize=1024)(_image_header)
         self.read = lru_cache(maxsize=4)(read_image)

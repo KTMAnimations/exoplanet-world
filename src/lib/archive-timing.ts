@@ -1,3 +1,5 @@
+import type { ArchiveProvider } from "./archive-providers.ts";
+
 type Phase = "access" | "listing" | "flags" | "aavso" | "reviews" | "receipts" | "identity" | "worker";
 
 /** Measure elapsed time, including failed attempts. Parallel phases may overlap.
@@ -5,9 +7,9 @@ type Phase = "access" | "listing" | "flags" | "aavso" | "reviews" | "receipts" |
 export class ArchiveTiming {
   private readonly started = performance.now();
   private readonly phases: Partial<Record<Phase, number>> = {};
-  private readonly provider: "lco" | "liverpool" | "microobservatory";
+  private readonly provider: ArchiveProvider;
 
-  constructor(provider: "lco" | "liverpool" | "microobservatory") { this.provider = provider; }
+  constructor(provider: ArchiveProvider) { this.provider = provider; }
 
   async measure<T>(phase: Phase, work: Promise<T>): Promise<T> {
     const start = performance.now();

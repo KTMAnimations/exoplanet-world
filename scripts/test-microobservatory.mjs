@@ -10,6 +10,9 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { tmpdir } from "node:os";
 import vm from "node:vm";
+import * as archiveProviders from "../src/lib/archive-providers.ts";
+// Compiled routes and components import the shared archive registry unmocked.
+const archiveRegistry = name => /^(?:@\/lib\/|\.\/)archive-providers(?:\.ts)?$/.test(name) ? archiveProviders : undefined;
 import ts from "typescript";
 import * as crypto from "node:crypto";
 import { matchingAavsoObservations } from "../src/lib/aavso-observations.ts";
@@ -85,7 +88,7 @@ test("archive retry authorizes the owner and resumes inspection under the existi
 function flagModule(dataRoot, workRoot) {
   const exports = {};
   const source = ts.transpileModule(readFileSync(new URL("../src/lib/archive-flags.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-  vm.runInNewContext(source, { exports, require: name => ({ "node:fs/promises": fs, "node:path": path, "node:crypto": crypto })[name],
+  vm.runInNewContext(source, { exports, require: name => ({ "node:fs/promises": fs, "node:path": path, "node:crypto": crypto })[name] ?? archiveRegistry(name),
     process: { env: { EXORELAY_DATA_ROOT: dataRoot, EXORELAY_WORK_ROOT: workRoot }, cwd: () => process.cwd() } });
   return exports;
 }
