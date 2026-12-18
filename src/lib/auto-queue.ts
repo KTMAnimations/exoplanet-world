@@ -1,5 +1,6 @@
 // Auto mode: observations queued to be reviewed and reduced without a person, one at a time, in this tab.
 // The queue only orders the work. Each observation still goes through the same review and run as any other.
+import { scienceRuntimeNeedsReload } from "./api-response.ts";
 
 /** waiting: not started. working: being opened, reviewed or reduced. done: EXOTIC finished.
  *  review: auto mode stopped and a person has to continue. failed: the import or the run failed. */
@@ -10,8 +11,14 @@ export type AutoQueueItem = {
   execution: "browser" | "server";
   /** Why it stopped, or what auto mode chose for it. */
   note?: string;
-  /** A run cut off by a reload is restored once. */
-  retried?: boolean;
+  /** How many times auto mode has run it again after a failure that was not about its data. */
+  attempts?: number;
+  /** When it was last run again, so the next try of a failed import waits a little. */
+  retriedAt?: number;
+  /** How many times a run cut off by a reload or a closed tab has been restored. */
+  interruptions?: number;
+  /** Failed because of the data itself: the short reason. Such a run is not tried again. */
+  bad?: string;
   /** The account's assignment to a copy this browser lost was released once, to open the observation again. */
   reclaimed?: boolean;
 };
@@ -49,7 +56,47 @@ export const retryStoppedAuto = (items: AutoQueueItem[]) => items.some(item => i
 
 export function autoQueueCounts(items: AutoQueueItem[]) {
   const count = (state: AutoQueueState) => items.filter(item => item.state === state).length;
-  return { waiting: count("waiting"), working: count("working"), done: count("done"), review: count("review"), failed: count("failed") };
+  const bad = items.filter(item => item.state === "failed" && item.bad).length;
+  return { waiting: count("waiting"), working: count("working"), done: count("done"), review: count("review"), failed: count("failed") - bad, bad };
+}
+
+/** A failed run is tried again this many times before auto mode gives up on it. */
+export const AUTO_RETRIES = 2;
+/** A run cut off by a reload is restored; this many times at most, in case the run itself is what ends the tab. */
+export const AUTO_INTERRUPTIONS = 8;
+const RETRY_PAUSE = 60_000;
+
+/** Why a run failed, as far as auto mode is concerned.
+ *  data: the frames cannot give a light curve, so running again changes nothing.
+ *  person: someone has to supply or choose something.
+ *  reload: this page holds outdated program files and must be reloaded.
+ *  interrupted: the tab closed or reloaded mid-run.
+ *  retry: anything else, such as a dropped connection or a stopped worker. */
+export type AutoFailure = { kind: "data"; reason: string } | { kind: "person" } | { kind: "reload" } | { kind: "interrupted" } | { kind: "retry" };
+const DATA_FAILURES: [RegExp, string][] = [
+  [/No usable target measurement was found in any retained frame|could not measure the selected target in any frame/, "Target not measurable"],
+  [/predicted mid-transit is outside these frames/, "No transit in these frames"],
+  [/Fewer than \d+ usable measurements remain/, "Too few usable measurements"],
+  [/Flux, uncertainty and airmass must be positive/, "Unusable measurements"],
+  [/EXOTIC needs at least \d+ retained science frames|At least five frames are needed/, "Too few frames"],
+  [/missing an observation timestamp|invalid exposure timing metadata/, "Frame times unusable"],
+];
+const PERSON_FAILURES = /no transiting-planet parameter row|Insufficient candidate information: |Report lacks refit metadata|requires comma-separated BJD_TDB|Ambiguous NASA target|Connect your AAVSO observer code/;
+/** `note` is what auto mode recorded while reviewing, which says whether it accepted a saturation warning. */
+export function autoFailure(job: Pick<JobFacts, "error" | "message">, note?: string): AutoFailure {
+  const text = job.error ?? "";
+  const data = DATA_FAILURES.find(([pattern]) => pattern.test(text));
+  if (data) return { kind: "data", reason: data[1] === "Target not measurable" && /saturated/i.test(note ?? "") ? "Target saturated" : data[1] };
+  if (PERSON_FAILURES.test(text)) return { kind: "person" };
+  if (scienceRuntimeNeedsReload(text)) return { kind: "reload" };
+  if (job.message === "Browser run interrupted") return { kind: "interrupted" };
+  return { kind: "retry" };
+}
+/** The reason a failed observation's data is unusable, for its status label; null for any other failure. */
+export function badDataReason(job: { state: string; error?: string | null; message?: string | null }, note?: string): string | null {
+  if (job.state !== "failed") return null;
+  const failure = autoFailure(job, note);
+  return failure.kind === "data" ? failure.reason : null;
 }
 
 /** Reads a saved queue, dropping anything that is not a queue entry. */
@@ -80,15 +127,19 @@ const opening = (job: JobFacts) => ["queued", "running", "uploading"].includes(j
 const reducing = (job: JobFacts) => ["queued", "running"].includes(job.state) && (job.progress ?? 0) >= 19;
 
 /** A waiting observation can start once its files are in this browser or its download to the account has finished. */
-export function autoReady(item: AutoQueueItem, facts: AutoFacts | undefined, device?: string | null): boolean {
+export function autoReady(item: AutoQueueItem, facts: AutoFacts | undefined, device?: string | null, now = Date.now()): boolean {
   if (!facts) return false;
   if (item.execution === "browser" && (facts.local || facts.stored)) return true;
+  // A failed import is the queue's to try again or give up on, after a pause since the last try.
+  if (facts.account?.state === "failed" && !facts.account.execution) return !item.retriedAt || now - item.retriedAt >= RETRY_PAUSE;
   return facts.account?.state === "ready" && (item.execution === "server" || !facts.account.execution || !item.reclaimed && lostHere(facts.account, device));
 }
 
 /** An observation not yet run that auto mode can take: waiting for review, not a report, and not held by another device. */
 export function autoCandidate(job: JobFacts, stored: boolean, device?: string | null): boolean {
   if (job.sourceName?.toLowerCase().endsWith(".txt")) return false;
+  // A run that failed for a reason other than its data is worth another try.
+  if (job.state === "failed" && (stored || !job.execution)) return ["retry", "interrupted"].includes(autoFailure(job).kind);
   if (stored) return job.state === "ready" || opening(job);
   return job.state === "ready" && (!job.execution || lostHere(job, device));
 }
@@ -107,15 +158,13 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     if (!job) return [item];
     const settle = (state: AutoQueueState, note?: string): AutoQueueItem[] => { changed = true; return [{ ...item, state, note }]; };
     if (job.state === "succeeded") return settle("done", item.state === "waiting" ? undefined : item.note);
-    // A person started it: it is no longer the queue's to run.
-    if (reducing(job)) { changed = true; return []; }
+    // A person started it: it is no longer the queue's to run. For one the queue has stopped on, only a run this
+    // tab can see counts: after a reload the account still calls an interrupted run "running".
+    if (reducing(job) && (item.state === "waiting" || known.local || !known.stored)) { changed = true; return []; }
     // Stopped as held elsewhere, when the holder is this browser: its copy is saved here after all (the list of
     // saved copies had not loaded), or was lost mid-open and can be taken back.
     if (item.state === "review" && item.note === AUTO_HELD_NOTE && !item.reclaimed && (known.local || known.stored || lostHere(known.account, device))) return settle("waiting");
-    if (item.state === "waiting" && !known.local && !known.stored) {
-      if (job.state === "failed") return settle("failed", job.error || job.message || "Import failed.");
-      if (job.state === "cancelled") return settle("review", "Stopped.");
-    }
+    if (item.state === "waiting" && !known.local && !known.stored && job.state === "cancelled") return settle("review", "Stopped.");
     return [item];
   });
   return changed ? next : items;
@@ -127,9 +176,23 @@ export type AutoStep =
   | { kind: "wait"; message: string }
   | { kind: "open" }                      // bring the observation into this browser and inspect it
   | { kind: "review" }                    // run the review steps
-  | { kind: "restore" }                   // a run cut off by a reload: restore it once
+  | { kind: "restore"; count: "attempts" | "interruptions" } // a failed run in this browser: restore it and run it again
+  | { kind: "again" }                     // a failed import or server run: ask the account to try it again
   | { kind: "reclaim"; attempt: string }  // release the account's assignment to a copy this browser lost, then open again
-  | { kind: "settle"; state: "done" | "review" | "failed"; note?: string };
+  | { kind: "settle"; state: "done" | "review" | "failed"; note?: string; bad?: string };
+
+/** What to do with a failed run: try it again unless its data is the reason or a person is needed. */
+function failedStep(item: AutoQueueItem, job: JobFacts, where: "local" | "account"): AutoStep {
+  const failure = autoFailure(job, item.note), note = job.error || job.message || (where === "account" && (job.progress ?? 0) < 19 ? "Import failed." : "The run failed.");
+  if (failure.kind === "data") return { kind: "settle", state: "failed", note, bad: failure.reason };
+  if (failure.kind === "person") return { kind: "settle", state: "review", note };
+  if (failure.kind === "reload") return { kind: "wait", message: "Reload this page to continue" };
+  if (failure.kind === "interrupted" && where === "local") {
+    return (item.interruptions ?? 0) < AUTO_INTERRUPTIONS ? { kind: "restore", count: "interruptions" } : { kind: "settle", state: "failed", note };
+  }
+  if ((item.attempts ?? 0) >= AUTO_RETRIES) return { kind: "settle", state: "failed", note: `${note} Tried ${AUTO_RETRIES + 1} times.` };
+  return where === "local" ? { kind: "restore", count: "attempts" } : { kind: "again" };
+}
 
 export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, account: JobFacts | undefined, stored = false, device?: string | null): AutoStep {
   const job = item.execution === "browser" ? local : account;
@@ -141,9 +204,9 @@ export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, accou
     // inspection have finished. Until its record says so, wait: asking early is refused.
     if (!account) return { kind: "wait", message: "Opening" };
     if (!item.reclaimed && lostHere(account, device)) return { kind: "reclaim", attempt: account.execution!.attempt! };
-    if (account.state === "failed") return { kind: "settle", state: "failed", note: account.error || account.message || "Import failed." };
     if (account.state === "cancelled") return { kind: "settle", state: "review", note: "Stopped." };
     if (account.execution) return { kind: "settle", state: "review", note: AUTO_HELD_NOTE };
+    if (account.state === "failed") return failedStep(item, account, "account");
     if (account.state !== "ready") return { kind: "wait", message: account.message || (opening(account) ? "Importing" : "Running EXOTIC") };
     return { kind: "open" };
   }
@@ -154,10 +217,7 @@ export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, accou
     if (item.execution === "browser" && !job.synced && !job.syncError) return { kind: "wait", message: "Saving results" };
     return { kind: "settle", state: "done", ...(job.syncError ? { note: `Results not saved to the account: ${job.syncError}` } : {}) };
   }
-  if (job.state === "failed") {
-    if (item.execution === "browser" && !item.retried && job.message === "Browser run interrupted") return { kind: "restore" };
-    return { kind: "settle", state: "failed", note: job.error || job.message || "The run failed." };
-  }
+  if (job.state === "failed") return failedStep(item, job, item.execution === "browser" ? "local" : "account");
   if (job.state === "cancelled") return { kind: "settle", state: "review", note: "Stopped." };
   if (["queued", "running", "uploading"].includes(job.state)) return { kind: "wait", message: job.message || (opening(job) ? "Opening" : "Running EXOTIC") };
   return { kind: "wait", message: job.message || "Waiting" };

@@ -19,6 +19,7 @@ parser.add_argument('--filter', default='Johnson V', help='FITS FILTER to write 
 parser.add_argument('--account', action='store_true', help='Instead of uploading, start with an archive import the account is still downloading')
 parser.add_argument('--no-solve', action='store_true', help='Leave plate solving unavailable, so every observation needs review')
 parser.add_argument('--picks', type=int, default=0, help='Instead of uploading, hold this many archive datasets picked for the queue and check they are imported a few at a time')
+parser.add_argument('--reload', action='store_true', help='Reload the page while the first observation is being inspected and again while EXOTIC runs')
 parser.add_argument('--watch', action='store_true', help='Open the observation auto mode is working on and watch its review page take the steps')
 parser.add_argument('--minutes', type=float, default=25)
 args = parser.parse_args()
@@ -30,6 +31,7 @@ jobs, errors, unexpected, solves, started = {}, [], [], [], []
 imported = '77777777-7777-4777-8777-777777777777'
 download = dict(until=None, refused=0)
 posts = dict(count=0, open=0, overlapped=False, refuse=1, bodies=[])
+problems = []
 def account_job():
     done = download['until'] is not None and time.time() >= download['until']
     return dict(id=imported, sourceName='Liverpool-WASP-12-2024-11-27.zip', sourceSize=(args.fixture / 'fixture.zip').stat().st_size, target='WASP-12 b' if done else None, frameCount=45 if done else None,
@@ -62,6 +64,9 @@ async def main():
             if path == '/api/auth/session': return await reply({'user': user})
             if path == '/api/gallery': return await reply({'contributions': []})
             if path in ('/api/activity', '/api/aavso/connection', '/api/eclipsing-binary'): return await reply({})
+            if path == '/api/browser/problems':
+                # A run cut off by a reload reports itself; that is expected here.
+                problems.append({key: request.post_data_json.get(key) for key in ('kind', 'message', 'jobId')}); return await reply({})
             if args.picks and path == '/api/microobservatory' and request.method == 'POST':
                 # The server's side of an import: no room the first time, then an observation the account starts downloading.
                 posts['overlapped'] = posts['overlapped'] or posts['open'] > 0
@@ -247,6 +252,21 @@ async def main():
                 await page.screenshot(path=str(args.output / 'watched-after.png'), full_page=True)
                 await page.get_by_role('link', name='Observations', exact=True).first.click()
                 await page.locator('.observation-row').nth(1).wait_for(timeout=120000)
+
+            if args.reload:
+                # The queue, its place in it and the observation's saved copy all outlive the page.
+                for stage, pattern in (('inspection', r'Auto mode: (?!Opening)'), ('EXOTIC', r'Auto mode: (Testing photometry|EXOTIC|Running EXOTIC|Fitting)')):
+                    row = page.locator('.observation-row').filter(has_text=re.compile(pattern)).first
+                    await row.wait_for(timeout=600000)
+                    before = await rows()
+                    await page.reload()
+                    await page.locator('.observation-row').nth(1).wait_for(timeout=120000)
+                    await asyncio.sleep(8)
+                    print(f'Reloaded during {stage}. Before:', before, 'After:', await rows(), 'Summary:', await page.locator('.auto-queue-note').all_inner_texts(), flush=True)
+                    print('  rows:', await page.locator('.observation-row').evaluate_all("items => items.map(item => [item.getAttribute('href').slice(-6), item.innerText.replace(/\\s+/g, ' ').slice(0, 60)])"), flush=True)
+                    print('  queue:', await page.evaluate("() => Object.entries(localStorage).filter(([key]) => key.includes('auto-queue')).map(([, value]) => JSON.parse(value).map(item => [item.id.slice(-6), item.name, item.state, item.note ?? '', item.retried ?? false]))"), flush=True)
+                    print('  account:', {key[-6:]: (job.get('state'), job.get('progress'), job.get('target')) for key, job in jobs.items()}, 'problems:', problems, flush=True)
+                    await page.screenshot(path=str(args.output / f'reloaded-{stage}.png'), full_page=True)
 
             seen, deadline, shot, began = [], time.time() + args.minutes * 60, False, False
             while time.time() < deadline:

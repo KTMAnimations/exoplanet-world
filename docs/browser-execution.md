@@ -306,6 +306,23 @@ work, beside the running observation's own entry, so it stays open from the firs
 observation to the last. Browsers open it only after a click: adding to the queue
 counts, and the summary line has a "Pop out" button.
 
+A failed run is sorted by its error (`autoFailure`). One that failed because of its
+data (target not measurable or saturated, no transit in the frames, too few frames or
+usable measurements, unusable frame times) is not run again: its row is labelled "bad
+data" with the reason, for any failed observation, queued or not. One that needs a
+person, such as missing fit parameters, becomes "Needs review". Any other failure,
+of an import, a server run or a run in the browser, is run again up to two more times,
+a failed import after a one-minute pause; failed observations of that kind already in
+the list join the queue when auto mode is on. A page holding program files a release
+replaced holds the queue with "Reload this page to continue".
+
+The queue, the picks and each observation's saved copy outlive the page. After a
+reload the observation that was being worked on is opened again, and a run cut off
+mid-EXOTIC is restored and started over, each time it happens (up to eight). The
+queue does not act until the list of copies saved in the browser has been read, and
+an entry it stopped on is not dropped because the account's record still says
+"running". `scripts/test-auto-queue-browser.py --reload` checks this in a browser.
+
 An archive import's files reach the browser only after the account has downloaded and
 inspected them. The queue waits for the account's record to say "ready" before asking;
 asking earlier is refused with "Only an observation waiting for review can move to

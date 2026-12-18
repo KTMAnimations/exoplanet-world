@@ -87,7 +87,8 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     && (stored.has(job.id) || jobs.some(account => account.id === job.id)) && autoCandidate(job, stored.has(job.id), device))
     .sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.id.localeCompare(right.id)) : [];
   const candidateKey = candidates.map(job => job.id).join();
-  const settled = loaded ? reconcileAuto(items, facts, Date.now(), device) : items;
+  const now = Date.now();
+  const settled = loaded ? reconcileAuto(items, facts, now, device) : items;
   const stale = settled !== items;
   useEffect(() => {
     if (!loaded || !enabled || !(stale || candidateKey)) return;
@@ -131,7 +132,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [owner, enabled, loaded, importKey, ahead, importTick, changeImports]);
 
-  const current = owner ? currentAutoItem(items, item => autoReady(item, facts(item.id), device)) : null;
+  const current = owner ? currentAutoItem(items, item => autoReady(item, facts(item.id), device, now)) : null;
   const id = current?.id;
   const controlled = id ? browserJobs.find(job => job.id === id && job.controlledHere && !job.serverMode) : undefined;
   const account = id ? jobs.find(job => job.id === id) : undefined;
@@ -145,20 +146,41 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   const hosted = useAutoHost() === id;
   const [starting, setStarting] = useState<string | null>(null);
   const acquiring = useRef<string | null>(null);
-  const restoring = useRef<string | null>(null);
+  const restoring = useRef<{ id: string; count: "attempts" | "interruptions" } | null>(null);
+  const retrying = useRef<string | null>(null);
   const reclaiming = useRef<string | null>(null);
 
-  const execution = current?.execution, itemState = current?.state, itemNote = current?.note, retried = current?.retried;
+  const execution = current?.execution, itemState = current?.state, itemNote = current?.note;
   const controlledState = controlled?.state;
   useEffect(() => {
     if (!id || !userId || !step) return;
     if (step.kind === "settle") {
-      change(list => updateAutoItem(list, id, { state: step.state, note: step.state === "done" ? appendAutoNote(itemNote, step.note) : step.note ?? itemNote }));
+      change(list => updateAutoItem(list, id, { state: step.state, note: step.state === "done" ? appendAutoNote(itemNote, step.note) : step.note ?? itemNote, bad: step.bad }));
+      return;
+    }
+    if (step.kind === "again") {
+      // A failed import or server run: the account starts it over. The observation goes back to waiting, so
+      // the rest of the queue carries on while it is fetched and inspected again.
+      if (retrying.current === id) return;
+      retrying.current = id;
+      void (async () => {
+        try {
+          const { job } = await readApiResponse<{ job?: JobRecord }>(await fetch(`/api/jobs/${id}/retry`, { method: "POST" }), "Could not retry this observation");
+          if (job) onChanged(job);
+          change(list => updateAutoItem(list, id, { state: "waiting", attempts: (list.find(item => item.id === id)?.attempts ?? 0) + 1, retriedAt: Date.now() }));
+        } catch (reason) {
+          change(list => updateAutoItem(list, id, { state: "failed", note: apiErrorMessage(reason, "Could not retry this observation") }));
+        } finally { if (retrying.current === id) retrying.current = null; }
+      })();
       return;
     }
     if (itemState === "waiting") change(list => updateAutoItem(list, id, { state: "working" }));
-    // A restored run has left its interrupted state: do not restore it a second time.
-    if (restoring.current === id && !retried && controlledState && controlledState !== "failed") change(list => updateAutoItem(list, id, { retried: true }));
+    // A restored run has left its failed state: count the restore, so a run that keeps failing is given up on.
+    const restored = restoring.current;
+    if (restored?.id === id && controlledState && controlledState !== "failed") {
+      restoring.current = null;
+      change(list => updateAutoItem(list, id, { [restored.count]: (list.find(item => item.id === id)?.[restored.count] ?? 0) + 1 }));
+    }
     if (execution !== "browser") return;
     if (step.kind === "reclaim") {
       // A tab that closed or crashed while opening this observation left the account pointing at a copy this
@@ -190,14 +212,14 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
         } else change(list => updateAutoItem(list, id, { state: "failed", note: apiErrorMessage(reason, "Could not open this observation") }));
       }).finally(() => { if (acquiring.current === id) acquiring.current = null; });
     }
-    if (step.kind === "restore" && held && restoring.current !== id) {
-      restoring.current = id;
+    if (step.kind === "restore" && held && restoring.current?.id !== id) {
+      restoring.current = { id, count: step.count };
       void held.fetch(`/api/jobs/${id}/retry`, { method: "POST" }).then(response => readApiResponse(response, "Could not restore this observation"))
         .catch(reason => change(list => updateAutoItem(list, id, { state: "failed", note: apiErrorMessage(reason, "Could not restore this observation") })));
     }
     // `step` is compared by value through stepKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, userId, stepKey, itemState, itemNote, retried, execution, controlledState, held, acquire, change]);
+  }, [id, userId, stepKey, itemState, itemNote, execution, controlledState, held, acquire, change]);
 
   // A settled observation gives its worker and memory back before the next one starts. One whose results
   // have not reached the account keeps its workspace, which goes on retrying the save.
@@ -226,7 +248,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     if (id && report) change(list => updateAutoItem(list, id, { state: "review", note: "Open this report to refit it." }));
   }, [id, report, change]);
 
-  const message = !current || !step ? "" : step.kind === "wait" ? step.message : step.kind === "restore" ? "Restoring the interrupted run"
+  const message = !current || !step ? "" : step.kind === "wait" ? step.message : step.kind === "restore" ? step.count === "interruptions" ? "Restoring the interrupted run" : "Running it again after a failure" : step.kind === "again" ? "Trying again"
     : step.kind === "review" && reviewMessage ? reviewMessage : "Opening";
   const percent = step?.kind === "wait" ? reductionProgress(step.message)?.percent ?? null : null;
   const elsewhere = hold === "elsewhere";
@@ -270,7 +292,7 @@ function queueSummary(items: AutoQueueItem[], imports: AutoImport[]) {
   const counts = autoQueueCounts(items);
   const toImport = imports.filter(item => item.state === "waiting").length, notImported = imports.length - toImport;
   return ([[counts.working, "running"], [counts.waiting, "waiting"], [toImport, "to import"], [counts.review, counts.review === 1 ? "needs review" : "need review"], [counts.failed, "failed"],
-    [notImported, "not imported"]] as const).filter(([count]) => count).map(([count, label]) => `${count} ${label}`).join(" · ");
+    [counts.bad, "bad data"], [notImported, "not imported"]] as const).filter(([count]) => count).map(([count, label]) => `${count} ${label}`).join(" · ");
 }
 
 /** Mounted beside an observation's review while it is on screen. */
@@ -309,18 +331,20 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
 
 /** An observation's place in the auto queue, shown in its row in Observations: waiting, what auto mode is
  *  doing to it now, or why auto mode stopped. Shows nothing for one that is not queued or has finished. */
-export function AutoQueueRow({ userId, id }: { userId: string; id: string }) {
+export function AutoQueueRow({ userId, id, bad }: { userId: string; id: string; /** Why the observation's data is unusable, when its run failed for that. */ bad?: string | null }) {
   const { enabled } = useAutoMode();
   const { items } = useAutoQueue(userId);
   const stage = useAutoStage();
   const item = items.find(entry => entry.id === id);
-  if (!item || item.state === "done" || !enabled && (item.state === "waiting" || item.state === "working")) return null;
+  if (!item || item.state === "done" || !enabled && (item.state === "waiting" || item.state === "working")) return bad ? <small className="auto-queue-line auto-queue-line--stopped">{bad}</small> : null;
   const live = item.state === "working" && stage?.id === id ? stage : null;
   if (item.state === "waiting") return <small className="auto-queue-line">In the auto queue</small>;
   if (item.state === "working") return <>
     <small className="auto-queue-line" role="status">Auto mode: {live?.message || "running"}{item.note ? ` · ${item.note}` : ""}</small>
     {live && live.percent !== null && <span className="run-meter auto-queue-meter" role="progressbar" aria-label={live.message} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(live.percent)}><i style={{ width: `${live.percent}%` }} /></span>}
   </>;
+  // The row's own label already says "bad data"; this line gives the reason and EXOTIC's words.
+  if (item.state === "failed" && item.bad) return <small className="auto-queue-line auto-queue-line--stopped">{item.bad}{item.note ? `: ${item.note}` : ""}</small>;
   return <small className="auto-queue-line auto-queue-line--stopped">{item.state === "review" ? "Needs review" : "Auto mode failed"}{item.note ? `: ${item.note}` : ""}</small>;
 }
 

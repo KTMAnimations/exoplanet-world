@@ -578,7 +578,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/components/submit-all': { SubmitAll: 'SubmitAll' },
     '@/components/auto-queue': { AutoHost: 'AutoHost', AutoModeSettings: 'AutoModeSettings', AutoQueueRow: 'AutoQueueRow', AutoQueueRunner: 'AutoQueueRunner', AutoQueueStatus: 'AutoQueueStatus',
       useAutoDriving: id => windowMocks.autoDriving === id ? 'user' : null },
-    '@/lib/auto-queue': compile('../src/lib/auto-queue.ts', {}, { Date }),
+    '@/lib/auto-queue': compile('../src/lib/auto-queue.ts', { './api-response.ts': compile('../src/lib/api-response.ts', {}) }, { Date }),
     '@/lib/auto-mode': { useAutoMode: () => ({ unlocked: Boolean(windowMocks.autoMode), enabled: Boolean(windowMocks.autoMode), setEnabled() {}, setUnlocked() {} }),
       useAutoQueue: () => ({ items: windowMocks.autoQueue ?? [], change: update => { windowMocks.autoQueue = update(windowMocks.autoQueue ?? []); } }),
       useAutoStage: () => windowMocks.autoStage ?? null, releaseAutoItem: (...released) => windowMocks.releaseAutoItem?.(...released),
@@ -1891,6 +1891,19 @@ test('auto mode drives the normal review page while it is open, and hands it bac
   const handing = stage({ autoStage: { userId: 'user', id: 'night', message: 'Checking frames', percent: null, reviewing: true, headless: true, elsewhere: false } });
   assert.equal(review(handing), undefined);
   assert.ok(handing.some(node => node.type === 'AutoHost' && node.props.id === 'night'), 'The page still announces itself so the hidden copy lets go');
+});
+
+test('a run that failed because of its data is labelled bad data with the reason; other failures keep the failed label', () => {
+  const d = dashboard({}, async () => Response.json({}));
+  const row = job => {
+    const tree = d.nodes(d.exports.index({ jobs: [job], browserJobIds: [], loading: false, user: { id: 'user' }, section: 'activity', onSection() {}, onNew() {}, onSignIn() {} }));
+    const pill = tree.find(node => node.type === 'span' && String(node.props.className).startsWith('job-state'));
+    return [pill.props.children, pill.props.title, tree.find(node => node.type === 'AutoQueueRow').props.bad];
+  };
+  const failed = error => ({ id: 'night', state: 'failed', progress: 60, sourceName: 'night.zip', target: 'TRAPPIST-1 e', createdAt: '2026-12-17T00:00:00Z', updatedAt: '2026-12-17T00:00:00Z', artifacts: [], message: 'EXOTIC stopped', error });
+  assert.deepEqual(row(failed('No usable target measurement was found in any retained frame.')), ['bad data', 'Target not measurable', 'Target not measurable']);
+  assert.deepEqual(row(failed('The browser science worker stopped. Retry to restore the observation.')), ['failed', undefined, null]);
+  assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['ready', undefined, null]);
 });
 
 test('a completed fit with no predicted transit in the frames shows a warning and can still be submitted', () => {

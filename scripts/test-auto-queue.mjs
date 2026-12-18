@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AUTO_HELD_NOTE, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
+import { AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
@@ -15,7 +15,8 @@ test("the queue works on one observation at a time, oldest first", () => {
   assert.equal(currentAutoItem(items).id, "b");
   items = updateAutoItem(updateAutoItem(items, "b", { state: "review", note: "Plate solving failed." }), "c", { state: "failed" });
   assert.equal(currentAutoItem(items), null);
-  assert.deepEqual(autoQueueCounts(items), { waiting: 0, working: 0, done: 1, review: 1, failed: 1 });
+  assert.deepEqual(autoQueueCounts(items), { waiting: 0, working: 0, done: 1, review: 1, failed: 1, bad: 0 });
+  assert.deepEqual(autoQueueCounts([...items, { ...items[2], id: "d", bad: "Target saturated" }]), { waiting: 0, working: 0, done: 1, review: 1, failed: 1, bad: 1 });
 });
 
 test("an observation is queued once, and a finished one can be queued again", () => {
@@ -67,7 +68,13 @@ test("observations with their data and no run are taken; reports, runs and other
   assert.equal(autoCandidate({ state: "queued", progress: 2, sourceName: "night.zip" }, true), true);
   assert.equal(autoCandidate({ state: "ready", progress: 18, execution: { runtime: "browser" } }, false), false);
   assert.equal(autoCandidate({ state: "ready", progress: 18, execution: { runtime: "browser" } }, true), true);
-  for (const state of ["succeeded", "failed", "cancelled"]) assert.equal(autoCandidate({ state, progress: 100 }, true), false);
+  for (const state of ["succeeded", "cancelled"]) assert.equal(autoCandidate({ state, progress: 100 }, true), false);
+  // A failed run is taken again unless its data is the reason, a person is needed, or another device holds it.
+  assert.equal(autoCandidate({ state: "failed", progress: 60, error: "The browser science worker stopped. Retry to restore the observation." }, true), true);
+  assert.equal(autoCandidate({ state: "failed", progress: 5, error: "Could not download an LCO image. Retry the import; no frames were skipped." }, false), true);
+  assert.equal(autoCandidate({ state: "failed", progress: 60, error: "No usable target measurement was found in any retained frame." }, true), false);
+  assert.equal(autoCandidate({ state: "failed", progress: 60, error: "NASA recognizes the selected identity but has no transiting-planet parameter row." }, true), false);
+  assert.equal(autoCandidate({ state: "failed", progress: 60, error: "EXOTIC stopped.", execution: { runtime: "browser" } }, false), false);
   assert.equal(autoCandidate({ state: "running", progress: 40 }, true), false);
 });
 
@@ -80,8 +87,19 @@ test("the queue follows the observations: deleted, started by hand, finished or 
     kept: { account: { state: "ready", progress: 18 }, stored: false }, running: { account: { state: "running", progress: 40 }, stored: false } };
   const next = reconcileAuto(items, id => known[id], now);
   assert.deepEqual(next.map(entry => [entry.id, entry.state, entry.note]), [["just-added", "waiting", undefined], ["finished", "done", "Choose the observation filter."],
-    ["import-failed", "failed", "The archive returned no frames."], ["stopped", "review", "Stopped."], ["kept", "waiting", undefined], ["running", "working", undefined]]);
+    ["import-failed", "waiting", undefined], ["stopped", "review", "Stopped."], ["kept", "waiting", undefined], ["running", "working", undefined]]);
   assert.equal(reconcileAuto(next, id => known[id] ?? { stored: true }, now), next);
+  // A failed import stays the queue's: it is tried again, after a pause since the last try.
+  assert.equal(autoReady(item("import-failed"), known["import-failed"], null, now), true);
+  assert.equal(autoReady(item("import-failed", { retriedAt: now - 5_000 }), known["import-failed"], null, now), false);
+  assert.equal(autoReady(item("import-failed", { retriedAt: now - 90_000 }), known["import-failed"], null, now), true);
+  // After a reload the account still calls an interrupted run "running". An entry the queue stopped on is kept
+  // unless this tab can see the run, or the run is on the server.
+  const stopped = [item("a", { state: "failed", note: "The tab closed during computation." }), item("b", { state: "review", note: "Choose an EXOTIC filter." })];
+  const stale = { account: { state: "running", progress: 40, execution: { runtime: "browser" } }, stored: true };
+  assert.equal(reconcileAuto(stopped, () => stale, now), stopped);
+  assert.deepEqual(reconcileAuto(stopped, () => ({ ...stale, local: { state: "running", progress: 40 } }), now), []);
+  assert.deepEqual(reconcileAuto(stopped, () => ({ account: { state: "running", progress: 40 }, stored: false }), now), []);
 });
 
 test("a saved queue is read back and anything else is dropped", () => {
@@ -97,8 +115,13 @@ test("an archive import waits for the account's download, then opens in this bro
   assert.deepEqual(autoStep(queued, undefined, { state: "queued", progress: 4, message: "Downloading FITS 3 of 90" }), { kind: "wait", message: "Downloading FITS 3 of 90" });
   assert.deepEqual(autoStep(queued, undefined, { state: "queued", progress: 2, message: "Waiting for FITS inspection" }), { kind: "wait", message: "Waiting for FITS inspection" });
   assert.deepEqual(autoStep(queued, undefined, { state: "ready", progress: 18 }), { kind: "open" });
-  assert.deepEqual(autoStep(queued, undefined, { state: "failed", progress: 6, error: "The archive returned no frames." }),
-    { kind: "settle", state: "failed", note: "The archive returned no frames." });
+  // A failed import is asked for again, a set number of times.
+  const failedImport = { state: "failed", progress: 6, error: "Could not download an LCO image. Retry the import; no frames were skipped." };
+  assert.deepEqual(autoStep(queued, undefined, failedImport), { kind: "again" });
+  assert.deepEqual(autoStep({ ...queued, attempts: AUTO_RETRIES }, undefined, failedImport),
+    { kind: "settle", state: "failed", note: `Could not download an LCO image. Retry the import; no frames were skipped. Tried ${AUTO_RETRIES + 1} times.` });
+  assert.deepEqual(autoStep(queued, undefined, { state: "failed", progress: 6, error: "At least five frames are needed for a reduction." }),
+    { kind: "settle", state: "failed", note: "At least five frames are needed for a reduction.", bad: "Too few frames" });
   // The account's record has not reached this page yet: asking for the files now would be refused.
   assert.deepEqual(autoStep(queued, undefined, undefined), { kind: "wait", message: "Opening" });
   // A ZIP saved in this browser opens from here, with or without an account record.
@@ -120,13 +143,38 @@ test("a browser observation is reviewed when ready and finished only once its re
   assert.deepEqual(autoStep(working, { state: "cancelled", progress: 40 }, undefined), { kind: "settle", state: "review", note: "Stopped." });
 });
 
-test("a run cut off by a reload is restored once, then reported as failed", () => {
+test("a run cut off by a reload is restored each time, and a failed run is run again unless its data is the reason", () => {
+  const working = item("a", { state: "working" });
   const interrupted = { state: "failed", progress: 40, message: "Browser run interrupted", error: "The tab closed during computation. Retry to restore the observation." };
-  assert.deepEqual(autoStep(item("a", { state: "working" }), interrupted, undefined), { kind: "restore" });
-  assert.deepEqual(autoStep(item("a", { state: "working", retried: true }), interrupted, undefined),
+  assert.deepEqual(autoStep(working, interrupted, undefined), { kind: "restore", count: "interruptions" });
+  // A second and third reload are restored too: an interruption says nothing about the run.
+  assert.deepEqual(autoStep({ ...working, interruptions: 3, attempts: AUTO_RETRIES }, interrupted, undefined), { kind: "restore", count: "interruptions" });
+  assert.deepEqual(autoStep({ ...working, interruptions: AUTO_INTERRUPTIONS }, interrupted, undefined),
     { kind: "settle", state: "failed", note: "The tab closed during computation. Retry to restore the observation." });
-  assert.deepEqual(autoStep(item("a", { state: "working" }), { state: "failed", progress: 83, message: "EXOTIC stopped", error: "The fit did not converge." }, undefined),
-    { kind: "settle", state: "failed", note: "The fit did not converge." });
+
+  // Anything not about the data is run again, then given up on.
+  const stoppedWorker = { state: "failed", progress: 83, message: "EXOTIC stopped", error: "The browser science worker stopped. Retry to restore the observation." };
+  assert.deepEqual(autoStep(working, stoppedWorker, undefined), { kind: "restore", count: "attempts" });
+  assert.deepEqual(autoStep({ ...working, attempts: 1 }, stoppedWorker, undefined), { kind: "restore", count: "attempts" });
+  assert.deepEqual(autoStep({ ...working, attempts: AUTO_RETRIES }, stoppedWorker, undefined),
+    { kind: "settle", state: "failed", note: `The browser science worker stopped. Retry to restore the observation. Tried ${AUTO_RETRIES + 1} times.` });
+
+  // The data is the reason: no second run, and the reason is kept for the row's label.
+  const unmeasurable = { state: "failed", progress: 60, message: "EXOTIC stopped", error: "No usable target measurement was found in any retained frame." };
+  assert.deepEqual(autoStep(working, unmeasurable, undefined), { kind: "settle", state: "failed", note: unmeasurable.error, bad: "Target not measurable" });
+  assert.equal(autoStep({ ...working, note: "Target warning accepted: LCO flags the target as saturated in 9 of 12 frames sampled across the night." }, unmeasurable, undefined).bad, "Target saturated");
+  assert.equal(autoStep(working, { state: "failed", error: "EXOTIC stopped: the predicted mid-transit is outside these frames." }, undefined).bad, "No transit in these frames");
+  assert.equal(autoStep(working, { state: "failed", error: "Fewer than 12 usable measurements remain. Review the selected stars and frame exclusions." }, undefined).bad, "Too few usable measurements");
+  assert.equal(badDataReason(unmeasurable), "Target not measurable");
+  assert.equal(badDataReason({ ...unmeasurable, state: "ready" }), null);
+  assert.equal(badDataReason(stoppedWorker), null);
+
+  // A person has to supply something: the queue stops there without running again.
+  assert.deepEqual(autoStep(working, { state: "failed", error: "NASA recognizes the selected identity but has no transiting-planet parameter row." }, undefined),
+    { kind: "settle", state: "review", note: "NASA recognizes the selected identity but has no transiting-planet parameter row." });
+  // The page holds program files a release replaced: the queue holds until it is reloaded, then restores the run.
+  assert.deepEqual(autoStep(working, { state: "failed", error: "Scientific files unavailable. Reload this page." }, undefined), { kind: "wait", message: "Reload this page to continue" });
+  assert.deepEqual(autoFailure({ error: "The site was updated while this observation was open. Try again to restore it.", message: "Browser science stopped" }), { kind: "retry" });
 });
 
 test("a server observation follows the account's record", () => {
@@ -135,7 +183,9 @@ test("a server observation follows the account's record", () => {
   assert.deepEqual(autoStep(server, undefined, { state: "running", progress: 6, message: "Extracting files 2 of 9" }), { kind: "wait", message: "Extracting files 2 of 9" });
   assert.deepEqual(autoStep(server, undefined, { state: "ready", progress: 18 }), { kind: "review" });
   assert.deepEqual(autoStep(server, undefined, { state: "succeeded", progress: 100 }), { kind: "settle", state: "done" });
-  assert.deepEqual(autoStep(server, undefined, { state: "failed", progress: 60, error: "EXOTIC stopped." }), { kind: "settle", state: "failed", note: "EXOTIC stopped." });
+  assert.deepEqual(autoStep(server, undefined, { state: "failed", progress: 60, error: "EXOTIC stopped." }), { kind: "again" });
+  assert.deepEqual(autoStep({ ...server, attempts: AUTO_RETRIES }, undefined, { state: "failed", progress: 60, error: "EXOTIC stopped." }),
+    { kind: "settle", state: "failed", note: `EXOTIC stopped. Tried ${AUTO_RETRIES + 1} times.` });
 });
 
 test("any number of archive datasets can be picked, each once, without asking the server", () => {
