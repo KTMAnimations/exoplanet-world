@@ -209,4 +209,8 @@ test("an observation this browser lost mid-open is taken back, and one on anothe
   assert.deepEqual(reconcileAuto(stopped, facts, 1, "here").map(entry => [entry.id, entry.state, entry.note]),
     [["a", "waiting", undefined], ["b", "review", AUTO_HELD_NOTE], ["c", "review", "Choose an EXOTIC filter."]]);
   assert.equal(reconcileAuto(stopped, facts, 1, null), stopped);
+  // The copy turned out to be saved in this browser all along (its list had not loaded): queue it again, whoever the account names.
+  const saved = id => ({ account: held("there"), stored: id === "a", local: id === "b" ? { state: "ready" } : undefined });
+  assert.deepEqual(reconcileAuto(stopped, saved, 1, null).map(entry => [entry.id, entry.state]), [["a", "waiting"], ["b", "waiting"], ["c", "review"]]);
+  assert.deepEqual(autoStep(item("a", { state: "working" }), undefined, held("there"), true, null), { kind: "open" });
 });

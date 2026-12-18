@@ -109,8 +109,9 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     if (job.state === "succeeded") return settle("done", item.state === "waiting" ? undefined : item.note);
     // A person started it: it is no longer the queue's to run.
     if (reducing(job)) { changed = true; return []; }
-    // Stopped as held elsewhere when the holder was this browser's own lost copy: the queue can take it back.
-    if (item.state === "review" && item.note === AUTO_HELD_NOTE && !item.reclaimed && !known.local && !known.stored && lostHere(known.account, device)) return settle("waiting");
+    // Stopped as held elsewhere, when the holder is this browser: its copy is saved here after all (the list of
+    // saved copies had not loaded), or was lost mid-open and can be taken back.
+    if (item.state === "review" && item.note === AUTO_HELD_NOTE && !item.reclaimed && (known.local || known.stored || lostHere(known.account, device))) return settle("waiting");
     if (item.state === "waiting" && !known.local && !known.stored) {
       if (job.state === "failed") return settle("failed", job.error || job.message || "Import failed.");
       if (job.state === "cancelled") return settle("review", "Stopped.");

@@ -27,6 +27,8 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   const [openingMessage, setOpeningMessage] = useState("Opening browser storage…");
   const [waitingForLock, setWaitingForLock] = useState(false);
   const [preparation, setPreparation] = useState<Record<string, "preparing" | "ready">>({});
+  // The account whose saved copies were actually read. A failed read leaves the list empty without meaning there are none.
+  const [inventory, setInventory] = useState<string | null>(null);
   const controllers = useRef(new Map<string, { client: BrowserWorkspace; ready: Promise<BrowserWorkspace> }>());
   const opening = useRef(new Map<string, Promise<void>>());
   const cancelledOpenings = useRef(new WeakMap<Promise<void>, { cancelled: boolean }>());
@@ -40,6 +42,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     // that observation. Serialize reads so an old inventory cannot win a race.
     const changes = new Set<string>();
     let reading = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const refreshSaved = async (initial = false) => {
       if (reading) return;
       reading = true;
@@ -62,6 +65,10 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
             ]);
           }
           setOwner(userId ?? null);
+          if (!id) {
+            if (records) setInventory(userId ?? null);
+            else retry = setTimeout(() => void refreshSaved(true), 5000);
+          }
         }
       } finally { reading = false; }
     };
@@ -74,6 +81,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     };
     return () => {
       disposed = true;
+      clearTimeout(retry);
       channel?.close();
       const current = [...clients.values()];
       clients.clear(); pending.clear(); selected.current = null;
@@ -295,7 +303,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   useKeepRunningTasks((owner === userId ? jobs : []).filter(job => job.controlledHere && !job.serverMode && ["queued", "running"].includes(job.state)).map(job => ({
     id: `observation:${job.id}`, title: job.target || job.sourceName, message: job.message, percent: reductionProgress(job.message)?.percent ?? null,
   })));
-  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], savedLoaded: Boolean(userId) && owner === userId, error, requiresServer, openingMessage, waitingForLock, preparation, takeControl, open, acquire, release, prepare, prefetch, cancelPrefetch, cancelOpening, stop, discard };
+  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], savedLoaded: Boolean(userId) && owner === userId && inventory === userId, error, requiresServer, openingMessage, waitingForLock, preparation, takeControl, open, acquire, release, prepare, prefetch, cancelPrefetch, cancelOpening, stop, discard };
 }
 
 // The account refuses a download while it still assigns the observation to a browser copy.
