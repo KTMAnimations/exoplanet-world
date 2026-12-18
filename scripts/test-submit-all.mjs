@@ -97,7 +97,9 @@ function page(initial) {
   const plots = statuses => {
     for (const [id, row] of Object.entries(rows())) row.plots.forEach((plot, index) => plot.onStatus([].concat(statuses[id] ?? "ready")[index] ?? "ready"));
   };
-  return { sent, requests, deleted, view, button, rows, plots, dialog: () => view().find(node => node.props?.role === "dialog"),
+  /** The page's own copy of a run changes, as when this browser finishes saving it to the account. */
+  const update = (id, changes) => { jobs = jobs.map(item => item.id === id ? { ...item, ...changes } : item); h.view({ jobs }); };
+  return { sent, requests, deleted, view, button, rows, plots, update, dialog: () => view().find(node => node.props?.role === "dialog"),
     open: () => button("Submit all").props.onClick() };
 }
 
@@ -247,6 +249,35 @@ test("every saved run starts ticked, a weak fit included, and one not saved to t
   assert.deepEqual([rows.local.box.checked, rows.local.box.disabled, rows.local.plots.length], [false, true, 0]);
   p.button("Submit 3 to AAVSO").props.onClick(); await settle();
   assert.deepEqual(p.sent.toSorted(), ["a", "outside", "weak"]);
+});
+
+test("a run still saving shows that it is saving, and is ticked and sent once its results reach the account", async () => {
+  const p = page([run("a"), run("local", { synced: false })]);
+  p.open(); p.plots({});
+  let rows = p.rows();
+  assert.match(rows.local.words, /Saving results to your account/);
+  assert.doesNotMatch(rows.local.words, /Open the observation/);
+  assert.deepEqual([rows.local.box.checked, rows.local.box.disabled], [false, true]);
+  p.update("local", { syncError: "Request timed out" });
+  assert.match(p.rows().local.words, /Saving results to your account\. Last try: Request timed out/);
+  // The browser saves it by itself. The list notices and ticks it.
+  p.update("local", { synced: true, syncError: "" });
+  p.plots({});
+  rows = p.rows();
+  assert.doesNotMatch(rows.local.words, /Saving results/);
+  assert.deepEqual([rows.local.box.checked, rows.local.box.disabled], [true, false]);
+  p.button("Submit 2 to AAVSO").props.onClick(); await settle();
+  assert.deepEqual(p.sent.toSorted(), ["a", "local"]);
+});
+
+test("a run unticked by hand stays unticked when another run's save lands", async () => {
+  const p = page([run("a"), run("local", { synced: false })]);
+  p.open(); p.plots({});
+  p.rows().a.box.onChange();
+  p.update("local", { synced: true });
+  p.plots({});
+  const rows = p.rows();
+  assert.deepEqual([rows.a.box.checked, rows.local.box.checked], [false, true]);
 });
 
 test("a thumbnail is EXOTIC's image, links to the full-size file and reports whether it is on screen", async () => {

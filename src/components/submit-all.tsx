@@ -65,6 +65,16 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete }:
     receiptChanged.current?.();
   }, [jobs, pipeline]);
   useEffect(() => () => { stopping.current = true; receiptChanged.current = null; }, []);
+  // Runs still saving to the account when the list opened. This browser saves them by itself; each is ticked once it lands.
+  const saving = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!open || Object.keys(outcomes).length || !saving.current.size) return;
+    const landed = queue.map(job => jobs.find(item => item.id === job.id) ?? job)
+      .filter(job => saving.current.has(job.id) && !resultsUnsaved(job)).map(job => job.id);
+    if (!landed.length) return;
+    landed.forEach(id => saving.current.delete(id));
+    setChosen(current => new Set([...current, ...landed]));
+  }, [jobs, open, queue, outcomes]);
   const dialog = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!open) return;
@@ -83,6 +93,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete }:
 
   const begin = () => {
     setQueue(candidates); setChosen(new Set(candidates.filter(job => !resultsUnsaved(job)).map(job => job.id)));
+    saving.current = new Set(candidates.filter(resultsUnsaved).map(job => job.id));
     setPlots({}); setOutcomes({}); setNotice(""); setDeleting(null); setOpen(true);
   };
   const remove = (job: JobRecord) => {
@@ -96,10 +107,12 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete }:
   const plotStatus = (key: string, status: PlotStatus) => setPlots(current => current[key] === status ? current : { ...current, [key]: status });
   /** Ticked, saved to the account, and both plots on screen. Only these are sent. */
   const selectable = (job: JobRecord) => !resultsUnsaved(job) && plotsShown(job, plots) === "ready";
-  const selected = queue.filter(job => chosen.has(job.id) && selectable(job));
+  // Rows show each run as the page has it now, so a save that lands while the list is open shows at once.
+  const rows = queue.map(job => jobs.find(item => item.id === job.id) ?? job);
+  const selected = rows.filter(job => chosen.has(job.id) && selectable(job));
   /** A run can be ticked or unticked unless it cannot be sent at all. Its tick shows while its plots load. */
   const choosable = (job: JobRecord) => !resultsUnsaved(job) && plotsShown(job, plots) !== "unavailable";
-  const loadingPlots = queue.some(job => chosen.has(job.id) && choosable(job) && !selectable(job));
+  const loadingPlots = rows.some(job => chosen.has(job.id) && choosable(job) && !selectable(job));
   const idle = async (limit: number) => {
     for (let waited = 0, quiet = 0; waited < limit; waited += 500) {
       if (stopping.current) return false;
@@ -220,7 +233,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete }:
         <button className="modal-close" onClick={close} aria-label="Close"><X /></button>
         <h2 id="submit-all-title">{started ? "Submit to AAVSO" : "Review before submitting"}</h2>
         <p>Observer {observerCode}{started ? ` · ${sent} submitted` : ""}</p>
-        <ul className="submit-all-list">{queue.map(job => {
+        <ul className="submit-all-list">{rows.map(job => {
           const outcome = outcomes[job.id];
           const problem = outcome?.state === "failed" || outcome?.state === "uncertain";
           const step = outcome?.state === "submitting" && sending === job.id ? progress : null;
@@ -234,7 +247,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete }:
             <label><input type="checkbox" checked={chosen.has(job.id) && choosable(job)} disabled={running || started || !choosable(job)}
               onChange={() => setChosen(current => { const next = new Set(current); if (!next.delete(job.id)) next.add(job.id); return next; })} />
               <span><strong>{name}</strong><small>{detail(job)}</small>
-                {!outcome && resultsUnsaved(job) && <small className="star-error">Its results are not saved to your account yet. <a href={observationPath(job.id)}>Open the observation</a> to save them, then submit.</small>}
+                {!outcome && resultsUnsaved(job) && <small><LoaderCircle className="spin" aria-hidden="true" /> Saving results to your account{(job as JobRecord & { syncError?: string }).syncError ? `. Last try: ${(job as JobRecord & { syncError?: string }).syncError}` : ""}</small>}
                 {(step?.completed ?? outcome?.steps)?.map(done => <small key={done}><Check aria-hidden="true" /> {done}</small>)}
                 {outcome?.message && <small className={problem ? "star-error" : undefined}>{outcome.message}</small>}
                 {problem && <small className="submit-all-links"><a href={observationPath(job.id)}>Open observation</a>
