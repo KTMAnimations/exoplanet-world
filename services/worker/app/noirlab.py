@@ -742,6 +742,9 @@ def import_archive(root: Path, progress, cancelled):
                         if response.status_code in (404, 410):
                             raise ValueError("NOIRLab no longer serves this file. Search again.")
                         data = read_response(response, MAX_FILE, stopped)
+                    if item.get("bytes_expected") and len(data) != item["bytes_expected"]:
+                        # The archive md5sum predates header updates; its file size still holds.
+                        raise DamagedImage("NOIRLab returned an incomplete image. Retry the import.")
                     verify_checksums(data)
                     return data
                 except (requests.RequestException, ArchiveUnavailable, DamagedImage) as error:

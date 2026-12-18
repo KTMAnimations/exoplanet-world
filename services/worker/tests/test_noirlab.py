@@ -609,11 +609,11 @@ class ImportTests(unittest.TestCase):
         for index in range(12):
             moment = noirlab.iso(base + 20 * index)[:-1]
             data, _, merged = synthetic("ct09m-roi1024", seed=index, changes={"DATE-OBS": moment})
-            frames.append(file_entry(merged, "science", md5=hashlib.md5(b"s%d" % index).hexdigest()))
+            frames.append({**file_entry(merged, "science", md5=hashlib.md5(b"s%d" % index).hexdigest()), "bytes_expected": len(data)})
             bodies[frames[-1]["url"]] = data
         for role, md5 in (("bias", "b" * 32), ("flat", "f" * 32)):
             data, _, merged = synthetic("ct09m-roi1024", role, seed=50)
-            frames.append(file_entry(merged, role, md5=md5))
+            frames.append({**file_entry(merged, role, md5=md5), "bytes_expected": len(data)})
             bodies[frames[-1]["url"]] = data
         science = [item["id"] for item in frames if item["role"] == "science"]
         cls.manifest = {"id": noirlab.run_id(science), "provider": "noirlab", "target": "wasp19b", "layout": "ct09m-roi1024",
@@ -685,6 +685,15 @@ class ImportTests(unittest.TestCase):
         with self.assertRaises(noirlab.DamagedImage):
             self.run_import()
 
+    def test_files_of_another_size_are_retried_then_refused(self):
+        item = self.manifest["files"][4]
+        manifest = copy.deepcopy(self.manifest)
+        manifest["files"][4]["bytes_expected"] = item["bytes_expected"] + 2880
+        (self.root / noirlab.MANIFEST).write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(noirlab.DamagedImage, "incomplete"):
+            self.run_import()
+        self.assertEqual(FakeSession.requested.count(item["url"]), noirlab.DOWNLOAD_ATTEMPTS)
+
     def test_persistent_outage_keeps_completed_frames(self):
         url = self.manifest["files"][2]["url"]
         FakeSession.responses[url] = [(502, b"")]
@@ -751,6 +760,9 @@ class ImportTests(unittest.TestCase):
         data, _, merged = synthetic("y4kcam-2x2", changes={"DATE-OBS": item["observed_at"][:-1], "EXPTIME": item["exposure"],
                                                            "OBJECT": "wasp19b", "FILTERID": "R"})
         FakeSession.responses[url] = [(200, data)]
+        manifest = copy.deepcopy(self.manifest)
+        manifest["files"][5]["bytes_expected"] = len(data)
+        (self.root / noirlab.MANIFEST).write_text(json.dumps(manifest))
         with self.assertRaisesRegex(ValueError, "mixes detector configurations"):
             self.run_import()
 
