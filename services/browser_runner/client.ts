@@ -1782,6 +1782,20 @@ export class BrowserWorkspace {
       ...(body ? { body: JSON.stringify(body) } : {}), ...extra });
   }
 
+  /** The account can stop listing an observation as this browser's while its files are still here, when a
+   *  hand-back to the server overtakes this tab. Its requests are then refused as "Local observation not found."
+   *  The transfer receipt still binds these files to the observation, so take it back and send the request once more. */
+  private async owned(job: BrowserJob, send: () => Promise<Response>): Promise<Response> {
+    const response = await send();
+    if (response.status !== 404 || job.serverMode || job.preparedOnly || !job.adoptReceipt || this.jobs.get(job.id) !== job) return response;
+    const refusal = await response.clone().text().catch(() => "");
+    if (!refusal.includes("Local observation not found")) return response;
+    this.changed(job, { registered: false });
+    try { await this.register(job); } catch { return response; }
+    await response.body?.cancel().catch(() => {});
+    return send();
+  }
+
   private register(job: BrowserJob): Promise<void> {
     if (job.preparedOnly) return Promise.resolve();
     if (job.registered) return Promise.resolve();
@@ -1825,7 +1839,7 @@ export class BrowserWorkspace {
     this.syncing.add(job.id);
     try {
       await this.register(job);
-      const reply = await readApiResponse<{ accepted?: boolean; sequence?: number }>(await this.server(`jobs/${job.id}/status`, this.statusBody(job)), "Could not sync browser progress");
+      const reply = await readApiResponse<{ accepted?: boolean; sequence?: number }>(await this.owned(job, () => this.server(`jobs/${job.id}/status`, this.statusBody(job))), "Could not sync browser progress");
       // The account has seen later reports than this browser remembers sending. Continue from its count.
       if (reply?.accepted === false && Number.isSafeInteger(reply.sequence) && reply.sequence! >= job.sequence) job.sequence = reply.sequence!;
       if (job.attempt === attempt && this.jobs.get(job.id) === job && job.state !== "succeeded" && job.syncError) {
@@ -1865,9 +1879,9 @@ export class BrowserWorkspace {
         sourceSha256: job.checksumSha256, metadata: job.metadata });
       const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)), n => n.toString(16).padStart(2, "0")).join("");
       if (!current()) return;
-      await readApiResponse(await this.server(`jobs/${job.id}/results`, undefined, { body: new Blob([data]),
+      await readApiResponse(await this.owned(job, () => this.server(`jobs/${job.id}/results`, undefined, { body: new Blob([data]),
         headers: { "Content-Type": "application/zip", "x-browser-device": this.deviceId,
-          "x-local-attempt": attempt, "x-content-sha256": hash } }), "Could not save browser results to your account");
+          "x-local-attempt": attempt, "x-content-sha256": hash } })), "Could not save browser results to your account");
       if (!current()) return;
       this.changed(job, { synced: true, syncError: "" }); await this.save(job);
     } catch (error) {
@@ -2185,10 +2199,10 @@ export class BrowserWorkspace {
           plate!.assisted = true;
           plate!.status = { ...plate!.status, state: "uploading", message: "Sending reference frame to solver…" };
           this.onChange();
-          const result = await readApiResponse<Json>(await this.network(`/api/browser/jobs/${job.id}/solve?${search}`, {
+          const result = await readApiResponse<Json>(await this.owned(job, () => this.network(`/api/browser/jobs/${job.id}/solve?${search}`, {
             method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/fits", "x-browser-device": this.deviceId },
             body: new Blob([image], { type: "application/fits" }), signal,
-          }), "Could not start plate solving");
+          })), "Could not start plate solving");
           signal?.throwIfAborted();
           if (generation !== this.operation) throw new Error("Plate solving stopped.");
           if (result.state === "succeeded") {
@@ -2208,9 +2222,9 @@ export class BrowserWorkspace {
         try {
           await this.register(job);
           const search = new URLSearchParams({ context: JSON.stringify(context) });
-          remote = await readApiResponse<Json>(await this.network(`/api/browser/jobs/${job.id}/solve?${search}`, {
+          remote = await readApiResponse<Json>(await this.owned(job, () => this.network(`/api/browser/jobs/${job.id}/solve?${search}`, {
             method, credentials: "same-origin", headers: { "x-browser-device": this.deviceId }, signal,
-          }), "Could not check plate solving");
+          })), "Could not check plate solving");
         } catch (error) {
           if (method === "DELETE" || cached && ["queued", "uploading", "solving"].includes(String(cached.state))) throw error;
           // Header WCS and saved transforms remain usable if assistance is offline.

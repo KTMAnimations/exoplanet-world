@@ -362,3 +362,13 @@ test("add all takes only shown datasets the queue can add and the list does not 
   assert.equal(exports.AutoPickAll({ count: 0, onAdd() {} }), null);
   assert.equal(exports.AutoPickAll({ count: 2, disabled: true, onAdd() {} }).props.disabled, true);
 });
+
+test("a row stopped because the account no longer listed it as this browser's runs once more", () => {
+  const stopped = item("night", { state: "review", rechecked: true, note: "Plate solving failed. Local observation not found." });
+  const [again] = parseAutoQueue(JSON.stringify([stopped]));
+  assert.deepEqual(again, { id: "night", name: "night.zip", addedAt: 1, execution: "browser", state: "waiting", rechecked: true, resynced: true });
+  const second = { ...again, state: "review", note: "Plate solving failed. Local observation not found." };
+  assert.deepEqual(parseAutoQueue(JSON.stringify([second])), [second], "A second stop for the same reason stays for the person");
+  const other = item("other", { state: "review", note: "Plate solving failed. No stars detected." });
+  assert.deepEqual(parseAutoQueue(JSON.stringify([other])), [other]);
+});

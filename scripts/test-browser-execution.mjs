@@ -360,6 +360,42 @@ test('a slow or failed preview cannot delay uploading a completed browser result
   }
 });
 
+test('an observation the account handed back while its files are here is taken back and the refused request sent again', async () => {
+  let assigned = false; const calls = [];
+  const h = browserAdapter({ networkOverride: async (url, init) => {
+    const path = url.replace('/api/browser/', '');
+    if (path === 'jobs' && init.method === 'POST') {
+      const body = JSON.parse(init.body); calls.push(['register', body.adoptReceipt, body.attempt]);
+      if (body.adoptReceipt !== 'receipt') return Response.json({ error: 'The observation changed or its browser transfer expired. Open it again from Observations.' }, { status: 409 });
+      assigned = true; return Response.json({ job: {}, attempt: body.attempt }, { status: 202 });
+    }
+    if (path.endsWith('/status')) { calls.push(['status', assigned]); return assigned ? Response.json({ accepted: true }) : Response.json({ error: 'Local observation not found.' }, { status: 404 }); }
+    return undefined;
+  } });
+  h.job.adoptReceipt = 'receipt';
+  await h.workspace.syncStatus(h.job);
+  assert.deepEqual(calls, [['status', false], ['register', 'receipt', 'attempt'], ['status', true]]);
+  assert.deepEqual([h.job.registered, h.job.syncError], [true, '']);
+  // Still this browser's: nothing is taken back and the request is sent once.
+  calls.length = 0;
+  await h.workspace.syncStatus(h.job);
+  assert.deepEqual(calls, [['status', true]]);
+  // The receipt no longer holds, another refusal, or a copy moved to the server: the refusal stands.
+  assigned = false; calls.length = 0; h.job.adoptReceipt = 'expired';
+  await h.workspace.syncStatus(h.job);
+  assert.deepEqual(calls.map(call => call[0]), ['status', 'register']);
+  assert.equal(h.job.syncError, 'Local observation not found.');
+  for (const change of [{ adoptReceipt: undefined }, { adoptReceipt: 'receipt', serverMode: true }]) {
+    Object.assign(h.job, { registered: true, serverMode: false }, change); calls.length = 0;
+    const response = await h.workspace.owned(h.job, async () => Response.json({ error: 'Local observation not found.' }, { status: 404 }));
+    assert.deepEqual([response.status, calls.length], [404, 0]);
+  }
+  Object.assign(h.job, { adoptReceipt: 'receipt', serverMode: false, registered: true });
+  const other = await h.workspace.owned(h.job, async () => Response.json({ error: 'Browser observation not found.' }, { status: 404 }));
+  assert.deepEqual([other.status, calls.length, h.job.registered], [404, 0, true]);
+  h.workspace.dispose();
+});
+
 test('browser status recovery clears stale outage messages without hiding unsaved results', async () => {
   let offline = true;
   const h = browserAdapter({ networkOverride: async url => url.endsWith('/status') && offline

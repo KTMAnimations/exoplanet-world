@@ -23,6 +23,8 @@ export type AutoQueueItem = {
   reclaimed?: boolean;
   /** Stopped under the current rules. A stop saved without this came from older rules and is run once more. */
   rechecked?: boolean;
+  /** Set once an entry stopped because the account no longer listed it as this browser's has been sent round again. */
+  resynced?: boolean;
 };
 
 export const AUTO_QUEUE_LIMIT = 200;
@@ -114,6 +116,7 @@ export function badDataReason(job: { state: string; error?: string | null; messa
 }
 
 const OLDER_STOP = /^(Planet not identified\. Enter the full planet designation\.$|No predicted mid-transit of |These frames end about |NASA’s entry pairs .* use an observation that includes it\.$)/;
+const UNASSIGNED_STOP = /Local observation not found\./;
 /** Reads a saved queue, dropping anything that is not a queue entry. */
 export function parseAutoQueue(text: string | null): AutoQueueItem[] {
   if (!text) return [];
@@ -125,7 +128,10 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
       && (item.execution === "browser" || item.execution === "server")).slice(0, 600)
       // These stops were for a person under older rules. The current ones settle most of them, so each runs once more.
       .map(item => item.state === "review" && !item.rechecked && OLDER_STOP.test(item.note ?? "")
-        ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: true } : item);
+        ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: true }
+        // The account had stopped listing this as the browser's. The browser now takes it back, so it runs once more.
+        : item.state === "review" && !item.resynced && UNASSIGNED_STOP.test(item.note ?? "")
+          ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: item.rechecked, resynced: true } : item);
   } catch { return []; }
 }
 
