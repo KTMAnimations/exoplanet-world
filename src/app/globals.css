@@ -373,9 +373,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .submit-all-state { display: inline-flex; align-items: center; gap: 5px; max-width: 220px; color: #59636f; font-size: 11px; text-align: right; }
 .submit-all-state svg { flex: none; }
 .submit-all-list .observation-row__remove--delete { margin: 0; }
-.submit-all-delete { display: inline-flex; align-items: center; gap: 12px; white-space: nowrap; }
-.submit-all-delete .text-button { padding: 4px 0; }
-.submit-all-delete__confirm { color: var(--red); }
+/* Red only once pressed, so the second press is a visible confirmation. */
+.submit-all-list .observation-row__remove:hover { color: var(--ink); }
+.submit-all-list .observation-row__remove--armed, .submit-all-list .observation-row__remove--armed:hover { color: var(--red); }
 .submit-all-links { display: flex !important; flex-wrap: wrap; gap: 2px 12px; }
 .submit-all-links a { color: var(--ink); text-decoration: underline; }
 .submit-all-list small svg { width: 11px; height: 11px; vertical-align: -1px; }

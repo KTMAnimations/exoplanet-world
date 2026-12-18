@@ -25,6 +25,8 @@ function detail(job: JobRecord) {
 }
 
 const pause = (milliseconds: number) => new Promise(resolve => setTimeout(resolve, milliseconds));
+/** How long a pressed trash stays red waiting for the second press that deletes. */
+export const DELETE_ARMED_MS = 3000;
 
 /** The page's single-submission pipeline: the same connection check, upload, progress and outcome handling
  * as pressing Submit on one observation. Submit all only chains it, and only for the runs ticked in its review list:
@@ -66,6 +68,12 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete }:
     receiptChanged.current?.();
   }, [jobs, pipeline]);
   useEffect(() => () => { stopping.current = true; receiptChanged.current = null; }, []);
+  // A trash pressed once goes back to grey if the second press does not follow.
+  useEffect(() => {
+    if (!deleting) return;
+    const timer = setTimeout(() => setDeleting(null), DELETE_ARMED_MS);
+    return () => clearTimeout(timer);
+  }, [deleting]);
   // Runs still saving to the account when the list opened. This browser saves them by itself; each is ticked once it lands.
   const saving = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -256,12 +264,9 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete }:
                   <a href={supportUrl(job.id, "submission")}>Contact support</a></small>}</span></label>
             {outcome && <span className="submit-all-state" role="status">{outcome.state === "submitting" ? <><LoaderCircle className="spin" aria-hidden="true" />{step?.message ?? "Submitting"}</>
               : outcome.state === "submitted" ? <><Check aria-hidden="true" />Submitted</> : outcome.state === "waiting" ? (running ? "Waiting" : "Not sent") : outcome.state === "uncertain" ? "Unconfirmed" : "Not submitted"}</span>}
-            {removable && (deleting === job.id
-              ? <span className="submit-all-delete" role="group" aria-label={`Delete ${name}?`}>
-                  <button type="button" className="text-button submit-all-delete__confirm" onClick={() => remove(job)}>{archive ? "Delete and mark as bad data" : "Delete run"}</button>
-                  <button type="button" className="text-button" onClick={() => setDeleting(null)}>Keep</button></span>
-              : <button type="button" className="observation-row__remove observation-row__remove--delete" aria-label={`Delete ${name}`} title={archive ? "Delete and mark as bad data" : "Delete"}
-                  onClick={() => setDeleting(job.id)}><Trash2 aria-hidden="true" /></button>)}
+            {removable && <button type="button" className={`observation-row__remove observation-row__remove--delete${deleting === job.id ? " observation-row__remove--armed" : ""}`}
+                aria-label={`Delete ${name}`} title={`${deleting === job.id ? "Press again to delete" : "Delete"}${archive ? " and mark as bad data" : ""}`}
+                onClick={() => deleting === job.id ? remove(job) : setDeleting(job.id)}><Trash2 aria-hidden="true" /></button>}
             {review && <div className="submit-all-plots">
               {reviewPlots(job).map(plot => <div key={plot.key}>{plot.url
                 ? <ResultPlot key={plot.url} url={plot.url} label={plot.label} target={name} thumbnail onStatus={status => plotStatus(plotKey(job, plot), status)} />

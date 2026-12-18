@@ -74,7 +74,7 @@ const run = (id, changes = {}) => ({ id, state: "succeeded", target: `WASP-${id}
     { kind: "other", path: `output/Triangle_${id}.png`, name: `Triangle_${id}.png` }], ...changes });
 
 /** The Observations page's Submit all control, with the single-submission pipeline replaced by a recorder. */
-function page(initial) {
+function page(initial, globals = {}) {
   let jobs = initial;
   const sent = [], requests = [], deleted = [];
   const pipeline = { busy: false, progress: null, error: "", connectOpen: false,
@@ -88,7 +88,7 @@ function page(initial) {
     // The page removes a deleted run from its list at once.
     onDelete: job => { deleted.push(job.id); jobs = jobs.filter(item => item.id !== job.id); h.view({ jobs }); } }, {
     "@/lib/submit-all": submitAll, "@/lib/fit-snr": fitSnr, "@/lib/support": support, "@/components/result-plot": { ResultPlot: "ResultPlot" },
-  }, { fetch: async (...request) => { requests.push(request); return Response.json({}); } });
+  }, { fetch: async (...request) => { requests.push(request); return Response.json({}); }, ...globals });
   const view = () => h.view();
   const button = label => view().find(node => node.type === "button" && text(node).startsWith(label));
   const rows = () => Object.fromEntries(view().filter(node => node.type === "li").map(row => {
@@ -156,8 +156,14 @@ test("Submit all opens the review list every time and sends nothing by itself", 
   assert.equal(text(p.button("Submit all")), "Submit all (2)");
 });
 
-test("a run left unticked can be deleted from the review list with a second press; a ticked one cannot", async () => {
-  const p = page([run("a"), run("b", { sourceName: "Liverpool-WASP-b-2026-11-04.zip" }), run("c")]);
+test("a run left unticked can be deleted from the review list with a second press on its trash; a ticked one cannot", async () => {
+  // The 3-second timer that turns a pressed trash grey again runs when the test says so. Other timers run as usual.
+  const armed = [];
+  const timers = { setTimeout: (callback, ms) => ms === 3000 ? armed.push(callback) : setTimeout(callback, ms),
+    clearTimeout: id => typeof id === "number" ? void (armed[id - 1] = null) : clearTimeout(id) };
+  const expire = () => { const index = armed.findLastIndex(Boolean); assert.ok(index >= 0, "a pressed trash waits to reset"); armed[index](); armed[index] = null; };
+  const p = page([run("a"), run("b", { sourceName: "Liverpool-WASP-b-2026-11-04.zip" }), run("c")], timers);
+  const red = button => button.props.className.includes("observation-row__remove--armed");
   p.open(); await settle(); p.plots({});
   const trash = () => Object.fromEntries(p.view().filter(node => node.type === "li").map(row => [row.key,
     p.view().filter(node => node.type === "button" && /^Delete /.test(node.props["aria-label"] ?? "")).find(button => button.props["aria-label"] === `Delete ${text({ props: { children: `WASP-${row.key} b` } })}`)]));
@@ -168,15 +174,24 @@ test("a run left unticked can be deleted from the review list with a second pres
   // An archive import's dataset is marked as bad as well, and the button says so.
   assert.equal(trash().b.props.title, "Delete and mark as bad data");
   assert.equal(trash().c.props.title, "Delete");
-  // The first press deletes nothing.
+  assert.equal(red(trash().b), false);
+  // The first press deletes nothing: it turns the trash red, with no extra text in the row.
   trash().b.props.onClick();
   assert.deepEqual(p.deleted, []);
-  assert.equal(trash().b, undefined);
-  p.button("Keep").props.onClick();
-  assert.ok(trash().b);
-  assert.deepEqual(p.deleted, []);
+  assert.equal(red(trash().b), true);
+  assert.equal(trash().b.props.title, "Press again to delete and mark as bad data");
+  assert.equal(p.button("Keep"), undefined);
+  // Left alone, it goes back to grey and the next press starts over.
+  expire();
+  assert.equal(red(trash().b), false);
   trash().b.props.onClick();
-  p.button("Delete and mark as bad data").props.onClick();
+  assert.deepEqual(p.deleted, []);
+  // Pressing another run's trash moves the red to that one.
+  trash().c.props.onClick();
+  assert.deepEqual([red(trash().b), red(trash().c)], [false, true]);
+  assert.equal(trash().c.props.title, "Press again to delete");
+  trash().b.props.onClick();
+  trash().b.props.onClick();
   assert.deepEqual(p.deleted, ["b"]);
   assert.deepEqual(Object.keys(p.rows()), ["a", "c"]);
   // Ticking a run again takes its delete control away.
@@ -185,7 +200,7 @@ test("a run left unticked can be deleted from the review list with a second pres
   assert.equal(p.button("Submit 2 to AAVSO").props.disabled, false);
   // Deleting the last run in the list closes it.
   p.rows().a.box.onChange(); p.rows().c.box.onChange();
-  for (const id of ["a", "c"]) { trash()[id].props.onClick(); p.button("Delete run").props.onClick(); }
+  for (const id of ["a", "c"]) { trash()[id].props.onClick(); trash()[id].props.onClick(); }
   await settle();
   assert.deepEqual(p.deleted, ["b", "a", "c"]);
   assert.equal(p.dialog(), undefined);
