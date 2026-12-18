@@ -1390,10 +1390,20 @@ def stop_and_edit_job(job_id: UUID, _: Auth) -> ReductionStatus:
         return store.return_to_review(job)
 
 
+# The site stops waiting for a deletion after 15 seconds and keeps the observation. The two waits below add up to less,
+# so a deletion the site has given up on is refused here and never carried out later behind its back.
+DELETE_WAITS = (8, 3)
+DELETE_BUSY = "The server is busy. Try deleting it again in a moment."
+
+
 @app.delete("/jobs/{job_id}", status_code=204, response_model=None)
 def delete_upload(job_id: UUID, _: Auth) -> None:
     job = str(job_id)
-    with job_lock:
+    with ExitStack() as held:
+        for lock, wait in zip((job_lock, preview_lock), DELETE_WAITS):
+            if not lock.acquire(timeout=wait):
+                raise HTTPException(status_code=503, detail=DELETE_BUSY)
+            held.callback(lock.release)
         status = store.get(job)
         if executions.active(job):
             raise HTTPException(status_code=409, detail="The reduction is still stopping. Try deleting it again shortly.")
@@ -1402,12 +1412,11 @@ def delete_upload(job_id: UUID, _: Auth) -> None:
             raise HTTPException(status_code=409, detail="Cancel the active reduction before deleting it.")
         frame_preparation.cancel(job_path / "dataset")
         if job_path.exists():
-            with preview_lock:
-                plate_solver.cancel_all(job_path / "dataset")
-                comparison_suggester.cancel_all(job_path / "dataset")
-                diagnostics.cancel_all(job_path / "dataset")
-                # Out of its place at once; its files are removed after the locks are released.
-                removal.remove(job_path)
+            plate_solver.cancel_all(job_path / "dataset")
+            comparison_suggester.cancel_all(job_path / "dataset")
+            diagnostics.cancel_all(job_path / "dataset")
+            # Out of its place at once; its files are removed after the locks are released.
+            removal.remove(job_path)
         store.delete_upload(job)
 
 

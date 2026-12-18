@@ -336,12 +336,13 @@ export async function cancelWorkerJob(jobId: string, edit = false) {
 }
 
 export async function removeWorkerUpload(jobId: string) {
+  // Deleting twice is harmless, and a busy worker refuses within the timeout without deleting, so a refusal is tried again.
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}`, {
     method: "DELETE", headers: headers(), cache: "no-store",
-  });
+  }, 3);
   if (!response.ok) {
     const payload = await workerPayload(response, "Could not read the worker response") as { detail?: string } | null;
-    throw new Response(payload?.detail ?? "Could not remove this upload.", { status: response.status === 409 ? 409 : 502 });
+    throw new Response(payload?.detail ?? "Could not remove this upload.", { status: response.status === 409 ? 409 : response.status === 503 ? 503 : 502 });
   }
 }
 

@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 const id = "3ac16b2d-5d61-4475-a507-bb07f62a1663";
-function route({ job = { id, state: "succeeded", progress: 100 }, claim = true, workerError = false, dataset = { target: "WASP-52" }, flagError = false } = {}) {
+function route({ job = { id, state: "succeeded", progress: 100 }, claim = true, workerError = false, workerSilent = false, workerHolds = true, dataset = { target: "WASP-52" }, flagError = false } = {}) {
   const calls = [];
   const exports = {};
   const mocks = {
@@ -22,7 +22,7 @@ function route({ job = { id, state: "succeeded", progress: 100 }, claim = true, 
       forgetArchiveImport: async (userId, jobId) => calls.push({ forgetOwner: userId, jobId }),
     },
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT") ? (job ? [job] : []) : sql.includes("RETURNING") ? (claim ? [job] : []) : [] }; } },
-    "@/lib/worker": { getWorkerJob: async () => ({ state: job?.state ?? "succeeded", progress: job?.progress ?? 100 }), cancelWorkerJob: async () => calls.push({ workerCancel: true }), removeWorkerUpload: async jobId => { calls.push({ workerDelete: jobId }); if (workerError) throw new Response("Still running", { status: 409 }); } },
+    "@/lib/worker": { getWorkerJob: async () => { calls.push({ workerGet: true }); return workerHolds ? { state: job?.state ?? "succeeded", progress: job?.progress ?? 100 } : null; }, cancelWorkerJob: async () => calls.push({ workerCancel: true }), removeWorkerUpload: async jobId => { calls.push({ workerDelete: jobId }); if (workerError) throw new Response("Still running", { status: 409 }); if (workerSilent) throw new Error("The operation timed out."); } },
   };
   const source = ts.transpileModule(readFileSync(new URL("../src/app/api/jobs/[id]/route.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL, process: { env: { EXORELAY_DATA_ROOT: "/test/data" } } });
@@ -53,6 +53,23 @@ test("a confirmed AAVSO removal is locally removable only after an explicit dele
 test("worker rejection preserves files and restores the original job state", async () => {
   const r=route({workerError:true}); assert.equal((await r.remove()).status,409); assert.equal(r.calls.some(c=>c.rm || c.sql?.startsWith("DELETE")),false);
   assert.ok(r.calls.some(c=>c.sql?.includes("SET state = $3") && c.values[2]==="succeeded"));
+});
+
+test("a deletion the worker never answered is finished when the worker no longer holds the observation, and kept when it does", async () => {
+  // The worker deleted the files but its answer was lost: the record must go too, or its results can never open.
+  const gone = route({ workerSilent: true, workerHolds: false });
+  assert.equal((await gone.remove()).body.removed, true);
+  assert.ok(gone.calls.some(c => c.rm) && gone.calls.some(c => c.sql?.startsWith("DELETE FROM jobs")));
+  assert.equal(gone.calls.some(c => c.sql?.includes("SET state = $3")), false);
+  // The worker still holds it: nothing was deleted, so the observation is kept for another try.
+  const kept = route({ workerSilent: true });
+  assert.equal((await kept.remove()).status, 502);
+  assert.equal(kept.calls.some(c => c.rm || c.sql?.startsWith("DELETE")), false);
+  assert.ok(kept.calls.some(c => c.sql?.includes("SET state = $3") && c.values[2] === "succeeded"));
+  // A refusal is an answer: the worker is not asked again whether it still has the observation.
+  const refused = route({ workerError: true, workerHolds: false, job: { id, state: "succeeded", progress: 100, execution: { kind: "local" } } });
+  assert.equal((await refused.remove()).status, 409);
+  assert.equal(refused.calls.some(c => c.workerGet || c.rm), false);
 });
 
 test("deleting an imported run can keep a personal bad-data flag before removing its source", async () => {

@@ -44,6 +44,19 @@ export async function GET(_request: Request, context: Context) {
   }
 }
 
+/** Remove the account's side of a claimed observation once the worker holds nothing of it. */
+async function finishDeletion(job: JobRow, owner: string) {
+  const directory = join(/* turbopackIgnore: true */ (process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data"), job.id);
+  await rm(directory, { recursive: true, force: true });
+  if (job.execution?.kind === "local") {
+    await query(`WITH tombstone AS (INSERT INTO local_job_tombstones (job_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING)
+      DELETE FROM jobs WHERE id = $1 AND user_id = $2 AND state = 'deleting'`, [job.id, owner]);
+  } else {
+    await query("DELETE FROM jobs WHERE id = $1 AND user_id = $2 AND state = 'deleting'", [job.id, owner]);
+  }
+  await forgetArchiveImport(owner, job.id).catch(() => { /* Deletion is complete; a stale import receipt is harmless. */ });
+}
+
 export async function DELETE(request: Request, context: Context) {
   let claimed: JobRow | undefined;
   let ownerId = "";
@@ -90,18 +103,15 @@ export async function DELETE(request: Request, context: Context) {
       await flagArchiveDataset(user.id, dataset, true);
     }
     await removeWorkerUpload(id);
-    const directory = join(/* turbopackIgnore: true */ (process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data"), id);
-    await rm(directory, { recursive: true, force: true });
-    if (job.execution?.kind === "local") {
-      await query(`WITH tombstone AS (INSERT INTO local_job_tombstones (job_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING)
-        DELETE FROM jobs WHERE id = $1 AND user_id = $2 AND state = 'deleting'`, [id, user.id]);
-    } else {
-      await query("DELETE FROM jobs WHERE id = $1 AND user_id = $2 AND state = 'deleting'", [id, user.id]);
-    }
+    await finishDeletion(job, user.id);
     claimed = undefined;
-    await forgetArchiveImport(user.id, id).catch(() => { /* Deletion is complete; a stale import receipt is harmless. */ });
     return NextResponse.json({ removed: true });
   } catch (error) {
+    // No answer from the worker says nothing about whether it deleted the files. If it holds no record of the
+    // observation any more, they are gone: finish the deletion instead of keeping a record whose results cannot open.
+    if (claimed && !(error instanceof Response) && await getWorkerJob(claimed.id).then(status => status === null, () => false)) {
+      try { await finishDeletion(claimed, ownerId); return NextResponse.json({ removed: true }); } catch { /* Restored below. */ }
+    }
     if (claimed) await query("UPDATE jobs SET state = $3 WHERE id = $1 AND user_id = $2 AND state = 'deleting'", [claimed.id, ownerId, claimed.state]);
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
     return NextResponse.json({ error: "Could not delete this run. Try again." }, { status: 502 });
