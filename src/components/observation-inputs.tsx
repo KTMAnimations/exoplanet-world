@@ -95,7 +95,7 @@ export function ObservationInputRecovery({ job, inputs, checking, error, onRetry
     <h2>{checking ? "Checking observation data…" : error ? "Could not check observation data" : "Get your observation data again"}</h2>
     <p>{job.target ?? job.sourceName}</p>
     {!checking && !error && <>
-      <p>Source files expire after a day without use. Your observation and saved selections are still here.</p>
+      <p>Source files are removed when they go unused. Your observation and saved selections are still here.</p>
       {archive
         ? <button className="primary-button single-task__action" disabled={busy} onClick={() => void restore()}>{busy ? "Getting data…" : "Get data again"}</button>
         : <label className="task-drop" onDragOver={event => event.preventDefault()} onDrop={event => {

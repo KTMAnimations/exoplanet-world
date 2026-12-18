@@ -25,14 +25,14 @@ class InputRetentionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root, _ = self.observation(folder)
             before = (root / retention.MARKER).read_bytes()
-            with patch.object(main, 'store', SimpleNamespace(path=Path(folder) / 'jobs.sqlite3')), \
-                 patch.dict(os.environ, {'EXOPLANET_WORLD_WORKER_TOKEN': 'expiry-status-test'}):
+            with patch.dict(os.environ, {'EXOPLANET_WORLD_WORKER_TOKEN': 'expiry-status-test', 'EXORELAY_WORK_ROOT': folder}), \
+                 patch.object(main, 'store', JobStore()):
                 client = TestClient(main.app, base_url='http://localhost')
                 self.assertEqual(client.post('/storage/input-status', json=[root.name]).status_code, 401)
                 headers = {'Authorization': 'Bearer expiry-status-test'}
                 response = client.post('/storage/input-status', json=[root.name], headers=headers)
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json()['items'][root.name]['expires_at'], 86500)
+                self.assertEqual(response.json()['items'][root.name]['expires_at'], 21700)
                 self.assertEqual((root / retention.MARKER).read_bytes(), before)
                 self.assertTrue((root / 'dataset').exists())
                 self.assertEqual(client.post('/storage/input-status', json=[root.name] * 101, headers=headers).status_code, 422)
@@ -48,7 +48,7 @@ class InputRetentionTests(unittest.TestCase):
         retention.write(root / retention.MARKER, {'last_used_at': 100})
         return root, review
 
-    def test_one_day_without_use_expires_only_sources_and_keeps_the_observation(self):
+    def test_six_hours_without_use_expires_only_sources_and_keeps_the_observation(self):
         with tempfile.TemporaryDirectory() as folder:
             root, review = self.observation(folder)
             keep = ['output/report.txt', 'output/plot.png', 'previous-attempts/result.txt',
@@ -59,9 +59,10 @@ class InputRetentionTests(unittest.TestCase):
             partial = root / ('.lco-downloading-' + 'a' * 64)
             partial.mkdir(); (partial / 'partial.fits').write_bytes(b'partial')
             (root / 'lco.zip').write_bytes(b'archive')
-            self.assertEqual(retention.expire(root, now=100 + 86400 - 1), 0)
+            self.assertEqual(retention.IDLE_SECONDS, 6 * 3600)
+            self.assertEqual(retention.expire(root, now=100 + 21600 - 1), 0)
             self.assertTrue((root / 'dataset').exists())
-            removed = retention.expire(root, now=100 + 86400)
+            removed = retention.expire(root, now=100 + 21600)
             self.assertGreater(removed, 0)
             self.assertFalse((root / 'dataset').exists())
             self.assertFalse(partial.exists())
@@ -71,6 +72,87 @@ class InputRetentionTests(unittest.TestCase):
             self.assertEqual(json.loads((root / 'observation-review.json').read_text()), review)
             self.assertEqual(retention.status(root)['restore'], 'archive')
             self.assertEqual(retention.expire(root, now=200000), 0)
+
+    def test_a_finished_reduction_releases_its_frames_after_an_hour_and_unreduced_data_after_six(self):
+        from fastapi.testclient import TestClient
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXORELAY_WORK_ROOT': folder, 'EXOPLANET_WORLD_WORKER_TOKEN': 'finished-test'}):
+            from app import main
+            store = JobStore()
+            roots = {}
+            for state in [JobState.SUCCEEDED, JobState.READY, JobState.FAILED]:
+                roots[state], _ = self.observation(folder)
+                (roots[state] / 'output').mkdir(); (roots[state] / 'output' / 'report.txt').write_text('result')
+                store.create(ReductionStatus(job_id=roots[state].name, state=state, progress=100, message='Saved'))
+            self.assertEqual(retention.idle_seconds(JobState.SUCCEEDED), 3600)
+            self.assertEqual({retention.idle_seconds(state) for state in [JobState.READY, JobState.FAILED, JobState.CANCELLED, 'ready', None]}, {21600})
+            headers = {'Authorization': 'Bearer finished-test'}
+            with patch.object(main, 'store', store):
+                items = TestClient(main.app, base_url='http://localhost').post('/storage/input-status', json=[root.name for root in roots.values()], headers=headers).json()['items']
+                self.assertEqual(items[roots[JobState.SUCCEEDED].name]['expires_at'], 3700)
+                self.assertEqual(items[roots[JobState.READY].name]['expires_at'], 21700)
+                with patch.object(retention.time, 'time', return_value=100 + 3599):
+                    self.assertEqual(main.cleanup_inactive_inputs().get('expired_jobs'), 0)
+                with patch.object(retention.time, 'time', return_value=100 + 3600):
+                    self.assertEqual(main.cleanup_inactive_inputs()['expired_jobs'], 1)
+                finished = roots[JobState.SUCCEEDED]
+                self.assertFalse((finished / 'dataset').exists())
+                self.assertEqual((finished / 'output' / 'report.txt').read_text(), 'result')
+                self.assertTrue(retention.status(finished)['expired'])
+                self.assertTrue((roots[JobState.READY] / 'dataset').exists() and (roots[JobState.FAILED] / 'dataset').exists())
+                with patch.object(retention.time, 'time', return_value=100 + 21599):
+                    self.assertEqual(main.cleanup_inactive_inputs().get('expired_jobs'), 0)
+                with patch.object(retention.time, 'time', return_value=100 + 21600):
+                    self.assertEqual(main.cleanup_inactive_inputs()['expired_jobs'], 2)
+
+    def test_a_finished_refit_keeps_its_report_for_the_full_day(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXORELAY_WORK_ROOT': folder}):
+            from app import main
+            store = JobStore()
+            root = Path(folder) / str(uuid4())
+            root.mkdir(); (root / 'refit-input.txt').write_text('#TYPE=EXOPLANET')
+            retention.write(root / retention.MARKER, {'last_used_at': 100})
+            store.create(ReductionStatus(job_id=root.name, state=JobState.SUCCEEDED, progress=100, message='Saved'))
+            self.assertEqual(retention.idle_seconds(JobState.SUCCEEDED, root), 86400)
+            with patch.object(main, 'store', store):
+                with patch.object(retention.time, 'time', return_value=100 + 86399):
+                    self.assertEqual(main.cleanup_inactive_inputs()['expired_jobs'], 0)
+                self.assertTrue((root / 'refit-input.txt').exists())
+                with patch.object(retention.time, 'time', return_value=100 + 86400):
+                    self.assertEqual(main.cleanup_inactive_inputs()['expired_jobs'], 1)
+
+    def test_held_source_bytes_count_only_what_expiry_removes_and_reading_them_changes_nothing(self):
+        from fastapi.testclient import TestClient
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXORELAY_WORK_ROOT': folder, 'EXOPLANET_WORLD_WORKER_TOKEN': 'usage-test'}):
+            from app import main
+            root, review = self.observation(folder)
+            other, _ = self.observation(folder)
+            frames = len(review['frames']) * len(b'original FITS pixels')
+            self.assertEqual(retention.held_bytes(root), frames)
+            (root / 'output').mkdir(); (root / 'output' / 'report.txt').write_bytes(b'x' * 1000)
+            partial = root / ('.lco-downloading-' + 'a' * 64)
+            partial.mkdir(); (partial / 'partial.fits').write_bytes(b'partial')
+            (root / 'lco.zip').write_bytes(b'archive')
+            unknown = root / '.lco-downloading-notes'
+            unknown.mkdir(); (unknown / 'kept.txt').write_bytes(b'y' * 500)
+            held = frames + len(b'partial') + len(b'archive')
+            self.assertEqual(retention.held_bytes(root), held)
+            before = (root / retention.MARKER).read_bytes()
+            headers = {'Authorization': 'Bearer usage-test'}
+            with patch.object(main, 'store', JobStore()):
+                client = TestClient(main.app, base_url='http://localhost')
+                self.assertEqual(client.post('/storage/input-usage', json=[root.name]).status_code, 401)
+                usage = lambda ids: client.post('/storage/input-usage', json=ids, headers=headers)
+                self.assertEqual(usage([root.name]).json(), {'bytes': held})
+                self.assertEqual(usage([root.name, other.name, root.name, str(uuid4())]).json(), {'bytes': held + frames})
+                self.assertEqual(usage([]).json(), {'bytes': 0})
+                self.assertEqual(usage(['../private']).status_code, 422)
+                self.assertEqual(usage([root.name] * 501).status_code, 422)
+            self.assertEqual((root / retention.MARKER).read_bytes(), before)
+            # The same bytes are what expiry removes.
+            self.assertEqual(retention.expire(root, now=100 + 86400), held)
+            self.assertEqual(retention.held_bytes(root), 0)
+            self.assertTrue((unknown / 'kept.txt').exists())
+            self.assertEqual(retention.held_bytes(Path(folder) / 'missing'), 0)
 
     def test_activity_extends_expiry_but_status_polling_and_expired_touches_do_not(self):
         with tempfile.TemporaryDirectory() as folder:

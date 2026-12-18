@@ -1,3 +1,4 @@
+import { sourceAllowanceRefusal } from "@/lib/source-allowance";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import { mkdir, open, rename, rm } from "node:fs/promises";
@@ -85,6 +86,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: `Upload exceeds the ${limit} limit.` }, { status: 413 });
     }
 
+    // A report is a few kilobytes; only frames count against the account's allowance.
+    const over = isReport ? null : await sourceAllowanceRefusal(user.id);
+    if (over) return NextResponse.json({ error: over, storageLimit: true }, { status: 409 });
     await requireStorageSpace(dataRoot(), declaredSize);
     const jobId = randomUUID();
     directory = join(/* turbopackIgnore: true */ dataRoot(), jobId);

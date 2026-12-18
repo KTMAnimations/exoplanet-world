@@ -168,12 +168,20 @@ def cleanup_inactive_inputs(job_id: str | None = None) -> dict:
                 continue
             if root.is_dir() and not root.is_symlink():
                 try:
-                    size = input_retention.expire(root)
+                    size = input_retention.expire(root, idle=input_retention.idle_seconds(state, root))
                     removed += size
                     count += bool(size)
                 except (OSError, ValueError, KeyError, TypeError):
                     logging.getLogger(__name__).exception("Could not expire inputs for %s", job)
         return {"expired_bytes": removed, "expired_jobs": count}
+
+
+def job_states(job_ids: list[str] | None = None) -> dict[str, str]:
+    with store._connect() as connection:
+        if job_ids is None:
+            return {row["job_id"]: row["state"] for row in connection.execute("SELECT job_id, state FROM jobs")}
+        marks = ",".join("?" * len(job_ids))
+        return {row["job_id"]: row["state"] for row in connection.execute(f"SELECT job_id, state FROM jobs WHERE job_id IN ({marks})", job_ids)} if job_ids else {}
 
 
 def require_capacity(additional: int = 0) -> None:
@@ -204,10 +212,11 @@ Auth = Annotated[None, Depends(authorize)]
 def expired_input_uploads(_: Auth):
     result = []
     data = Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data")))
+    states = job_states()
     for root in store.path.parent.iterdir():
         if input_retention.JOB_ID.fullmatch(root.name) and root.is_dir() and not root.is_symlink():
             saved = input_retention.record(root)
-            if (saved.get("expired_at") and time.time() - input_retention.last_used(root, saved) >= input_retention.IDLE_SECONDS
+            if (saved.get("expired_at") and time.time() - input_retention.last_used(root, saved) >= input_retention.idle_seconds(states.get(root.name), root)
                     and any((data / root.name / name).is_file() for name in ("input.zip", "input.txt"))):
                 result.append({"job_id": root.name, "expired_at": saved["expired_at"]})
     return {"items": result}
@@ -216,20 +225,35 @@ def expired_input_uploads(_: Auth):
 @app.get("/jobs/{job_id}/inputs")
 def observation_input_status(job_id: UUID, _: Auth):
     cleanup_inactive_inputs(str(job_id))
-    return input_retention.status(store.path.parent / str(job_id))
+    root = store.path.parent / str(job_id)
+    return input_retention.status(root, input_retention.idle_seconds(job_states([str(job_id)]).get(str(job_id)), root))
 
 
 @app.post("/storage/input-status")
 def observation_input_statuses(job_ids: Annotated[list[UUID], Body(max_length=100)], _: Auth):
     # Read only: an observation list must never extend source retention.
-    return {"items": {str(job): input_retention.status(store.path.parent / str(job)) for job in job_ids}}
+    states = job_states([str(job) for job in job_ids])
+    return {"items": {str(job): input_retention.status(store.path.parent / str(job), input_retention.idle_seconds(states.get(str(job)), store.path.parent / str(job))) for job in job_ids}}
+
+
+@app.post("/storage/input-usage")
+def observation_input_usage(job_ids: Annotated[list[UUID], Body(max_length=500)], _: Auth):
+    """Source bytes these observations hold now. Read only: it never extends retention."""
+    total = 0
+    for job in {str(job) for job in job_ids}:
+        try:
+            total += input_retention.held_bytes(store.path.parent / job)
+        except OSError:
+            pass  # Files being removed or written as they are counted.
+    return {"bytes": total}
 
 
 @app.post("/jobs/{job_id}/inputs/touch")
 def observation_input_touch(job_id: UUID, _: Auth):
     cleanup_inactive_inputs(str(job_id))
     with job_lock:
-        return input_retention.touch(store.path.parent / str(job_id))
+        root = store.path.parent / str(job_id)
+        return input_retention.touch(root, idle=input_retention.idle_seconds(job_states([str(job_id)]).get(str(job_id)), root))
 
 
 def queue_input_restore(job: str, observer_code: str | None, workspace=None):
@@ -406,7 +430,7 @@ def observation_review(job_id: str) -> dict:
         raise HTTPException(status_code=404, detail="Job not found")
     root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job_id)
     if input_retention.status(root)["expired"]:
-        raise HTTPException(status_code=410, detail="These inputs expired after a day without use. Restore the data to continue.")
+        raise HTTPException(status_code=410, detail="These inputs are no longer stored. Restore the data to continue.")
     touch_cache(root)
     path = root / "observation-review.json"
     if not path.exists() and status.state == JobState.READY:

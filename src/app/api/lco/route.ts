@@ -1,3 +1,4 @@
+import { sourceAllowanceRefusal } from "@/lib/source-allowance";
 import { ArchiveTiming } from "@/lib/archive-timing";
 import { archivePriority } from "@/lib/microobservatory";
 import { archiveTiming } from "@/lib/archive-candidates";
@@ -62,6 +63,8 @@ export async function POST(request: Request) {
     // Imports wait their turn on the worker. Ten unopened ones per account keeps one person from filling the queue.
     const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 10", [user.id]);
     if (active.rows.length >= 10) throw new Response("Ten of your observations are still opening. Wait for one to finish, or remove one from Observations.", { status: 409 });
+    const over = await sourceAllowanceRefusal(user.id);
+    if (over) return NextResponse.json({ error: over, storageLimit: true }, { status: 409, headers });
     const [listing, bad] = await Promise.all([timing.measure("listing", browseLco(search)), timing.measure("flags", badArchiveDatasets(user.id))]);
     const run = listing.runs.find(run => run.id === body.runId);
     if (!run && listing.truncated) throw new Response("LCO could not load the complete sequence. Retry the import.", { status: 503 });

@@ -51,6 +51,7 @@ test("archive retry authorizes the owner and resumes inspection under the existi
       state:options.state??'failed',progress:9,...(options.local?{execution:{kind:'local'}}:{})};
     const mocks={
       'next/server':{NextResponse:{json:(body,init)=>Response.json(body,init)}},
+      "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null },
       '@/lib/session':{assertSameOrigin(){if(options.sameOrigin===false)throw new Response('Wrong origin',{status:403});},
         async requireUser(){if(options.signedIn===false)throw new Response('Sign in',{status:401});return {id:'owner',observerCode:'TEST'};}},
       '@/lib/jobs':{serializeJob:row=>row},
@@ -91,6 +92,7 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
     "node:crypto": { randomUUID: () => "new-job-id" },
     "@/lib/archive-candidates": { archiveTiming },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
+    "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null },
     "@/lib/session": {
       requireUser: async () => { if (!signedIn) throw new Response("Sign in", { status: 401 }); return { id: "owner", observerCode: "REAL" }; },
       assertSameOrigin: () => { if (!origin) throw new Response("Wrong origin", { status: 403 }); },

@@ -49,6 +49,7 @@ function fixture({ unavailable = false, missing = false, concurrent = false } = 
   const route = load("../src/app/api/jobs/route.ts", {
     "@/lib/import-queue": { withImportQueuePosition: async row => row },
     "next/server": { NextResponse: { json: body => body } },
+    "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null },
     "@/lib/session": { requireUser: async () => ({ id: "owner" }) },
     "@/lib/db": db, "@/lib/job-status": status,
     "@/lib/jobs": { serializeJob: row => row },
@@ -291,6 +292,7 @@ test("a low-space upload returns 507 before creating a directory, job or worker 
     "node:crypto":{randomUUID:unexpected,createHash:unexpected},"node:path":path,
     "node:fs/promises":{mkdir:unexpected,open:unexpected,rename:unexpected,rm:unexpected},
     "next/server":{NextResponse:{json:(body,options={})=>({body,status:options.status??200})}},
+    "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null },
     "@/lib/session":{assertSameOrigin(){},requireUser:async()=>({id:"owner"})},
     "@/lib/db":{query:unexpected},"@/lib/worker":{createWorkerJob:unexpected},
     "@/lib/job-status":{},"@/lib/aavso-submission-state":{},
@@ -299,6 +301,31 @@ test("a low-space upload returns 507 before creating a directory, job or worker 
   const response=await route.POST(new Request("https://example.test/api/jobs",{method:"POST",headers:{"x-file-name":"frames.zip","content-length":"5"},body:"bytes"}));
   assert.equal(response.status,507);
   assert.equal(writes,0);
+});
+
+test("a ZIP upload is refused while the account holds more unreduced data than its allowance, and a report is not", async () => {
+  const path = await import("node:path");
+  const asked = [];
+  let writes = 0;
+  const unexpected = () => { writes++; throw new Error("No write is allowed"); };
+  const route = load("../src/app/api/jobs/route.ts", {
+    "node:crypto": { randomUUID: unexpected, createHash: unexpected }, "node:path": path,
+    "node:fs/promises": { mkdir: unexpected, open: unexpected, rename: unexpected, rm: unexpected },
+    "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: options.status ?? 200 }) } },
+    "@/lib/source-allowance": { sourceAllowanceRefusal: async owner => { asked.push(owner); return "Your unreduced observations hold 4.2 GB of source data. Reduce or delete one to get more."; } },
+    "@/lib/session": { assertSameOrigin() {}, requireUser: async () => ({ id: "owner" }) },
+    "@/lib/db": { query: unexpected }, "@/lib/worker": { createWorkerJob: unexpected },
+    "@/lib/job-status": {}, "@/lib/aavso-submission-state": {},
+    "@/lib/storage": { requireStorageSpace: async () => { throw new Response("Storage is low", { status: 507 }); } },
+  }, { Response, process: { env: { EXORELAY_DATA_ROOT: "/data" } }, console });
+  const upload = name => route.POST(new Request("https://example.test/api/jobs", { method: "POST", headers: { "x-file-name": name, "content-length": "5" }, body: "bytes" }));
+  const refused = await upload("frames.zip");
+  assert.equal(refused.status, 409);
+  assert.deepEqual({ ...refused.body }, { error: "Your unreduced observations hold 4.2 GB of source data. Reduce or delete one to get more.", storageLimit: true });
+  assert.deepEqual(asked, ["owner"]);
+  assert.equal((await upload("report.txt")).status, 507, "A report reaches the next check");
+  assert.deepEqual(asked, ["owner"]);
+  assert.equal(writes, 0);
 });
 
 test("initial snapshot returns owned saved jobs without waiting for the worker", async () => {

@@ -234,6 +234,13 @@ test("a refused import keeps its place, and only a real refusal fails it", () =>
   assert.deepEqual(autoImportOutcome(409, "The worker queue is full. Try importing in a moment."), { kind: "later", message: "The worker queue is full. Try importing in a moment." });
   assert.equal(autoImportOutcome(409, { error: "Ten of your observations are still opening. Wait for one to finish, or remove one from Observations." }).kind, "later");
   for (const status of [429, 500, 502, 503, 504]) assert.equal(autoImportOutcome(status, "").kind, "later");
+  // An account at its allowance of unreduced data: the pick waits for the queue to reduce what it holds, however long.
+  const full = autoImportOutcome(409, { storageLimit: true, error: "Your unreduced observations hold 4.2 GB of source data. Reduce or delete one to get more." });
+  assert.deepEqual(full, { kind: "later", hold: true, message: "Your unreduced observations hold 4.2 GB of source data. Reduce or delete one to get more." });
+  let held = addAutoImport([], { provider: "liverpool", runId: "a".repeat(64), name: "Night" });
+  for (let attempt = 0; attempt < 500; attempt += 1) held = settleAutoImport(held, held[0].key, full);
+  assert.equal(held[0].state, "waiting");
+  assert.equal(held[0].refusals, undefined);
   // A dataset already imported is not imported again without a person saying so.
   assert.deepEqual(autoImportOutcome(409, { confirmationRequired: true, history: [] }), { kind: "failed", message: "Already in your workspace." });
   assert.deepEqual(autoImportOutcome(422, { error: "At least five frames are needed for a reduction." }), { kind: "failed", message: "At least five frames are needed for a reduction." });

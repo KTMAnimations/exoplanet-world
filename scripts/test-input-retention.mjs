@@ -70,6 +70,7 @@ test('observation lists batch expiry checks for this owner without changing sour
   const route=compile('../src/app/api/jobs/route.ts',{
     '@/lib/import-queue': { withImportQueuePosition: async row => row },
     'next/server':{NextResponse:{json:(value,options)=>Response.json(value,options)}},
+    "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null },
     '@/lib/session':{requireUser:async()=>({id:'owner'})},
     '@/lib/db':{query:async(sql,values)=>{assert.deepEqual(Array.from(values),['owner']);assert.match(sql,/WHERE user_id = \$1/);return{rows:owner?jobs:[]};}},
     '@/lib/jobs':{serializeJob:job=>job},'@/lib/job-status':{},
@@ -170,7 +171,7 @@ function compile(path, mocks, globals = {}) {
   return exports;
 }
 
-async function inputsRoute({ owned = true, signedIn = true, state = 'ready', kind = 'upload', expired = true, input = 'original ZIP', restoreFails = false } = {}) {
+async function inputsRoute({ owned = true, signedIn = true, state = 'ready', kind = 'upload', expired = true, input = 'original ZIP', restoreFails = false, over = null } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'input-restore-')), calls = [];
   const job = { id, user_id: 'owner', state, progress: 18, message: 'Data identified', source_name: 'original.zip',
     source_size: 12, checksum_sha256: createHash('sha256').update('original ZIP').digest('hex'), artifacts: [{ path: 'output/report.txt' }] };
@@ -184,6 +185,7 @@ async function inputsRoute({ owned = true, signedIn = true, state = 'ready', kin
   };
   const mocks = {
     '@/lib/db': { query, transaction: async operation => { calls.push({ transaction: true }); return operation({ query }); } },
+    "@/lib/source-allowance": { sourceAllowanceRefusal: async owner => { calls.push({ allowance: owner }); return over; } },
     '@/lib/session': { assertSameOrigin() {}, requireUser: async () => { if (!signedIn) throw new Response('Sign in', { status: 401 }); return { id: 'owner', observerCode: 'TEST' }; } },
     '@/lib/jobs': { serializeJob: job => job },
     '@/lib/storage': { requireStorageSpace: async () => {} },
@@ -205,6 +207,48 @@ async function inputsRoute({ owned = true, signedIn = true, state = 'ready', kin
     close: () => rm(root, { recursive: true, force: true }),
   };
 }
+
+test('an account over its allowance of unreduced data cannot get an expired observation\'s data again', async () => {
+  const over = 'Your unreduced observations hold 4.2 GB of source data. Reduce or delete one to get more.';
+  for (const kind of ['archive', 'upload']) {
+    const h = await inputsRoute({ kind, over });
+    try {
+      const response = await (kind === 'archive' ? h.post() : h.put());
+      assert.equal(response.status, 409);
+      assert.deepEqual(await response.json(), { error: over, storageLimit: true });
+      assert.ok(!h.calls.some(call => call.restore || call.transaction), 'Nothing is claimed or queued');
+      assert.equal((await h.get()).status, 200, 'Its status can still be read');
+      assert.equal((await h.post('touch')).status, 200);
+    } finally { await h.close(); }
+  }
+});
+
+test('the allowance counts only unreduced server observations and never blocks on an unreachable worker', async () => {
+  const calls = [];
+  let rows = [{ id: 'a' }, { id: 'b' }], held = 0, offline = false;
+  const env = {};
+  const { sourceAllowanceRefusal, sourceLimitBytes } = compile('../src/lib/source-allowance.ts', {
+    '@/lib/db': { query: async (sql, values) => { calls.push({ sql, values: [...values] }); return { rows }; } },
+    '@/lib/worker': { sourceUsage: async ids => { calls.push({ usage: [...ids] }); if (offline) throw Error('offline'); return held; } },
+  }, { process: { env }, Number });
+  assert.equal(sourceLimitBytes(), 3 * 1024 ** 3);
+  held = 3 * 1024 ** 3;
+  assert.equal(await sourceAllowanceRefusal('owner'), null, 'Exactly the allowance is not over it');
+  assert.deepEqual(calls[0].values, ['owner']);
+  assert.match(calls[0].sql, /state NOT IN \('succeeded', 'deleting'\)/);
+  assert.match(calls[0].sql, /execution->>'kind', ''\) <> 'local'/);
+  assert.deepEqual(calls[1], { usage: ['a', 'b'] });
+  held = 4.24 * 1024 ** 3;
+  assert.equal(await sourceAllowanceRefusal('owner'), 'Your unreduced observations hold 4.2 GB of source data. Reduce or delete one to get more.');
+  offline = true;
+  assert.equal(await sourceAllowanceRefusal('owner'), null);
+  offline = false; rows = []; calls.length = 0;
+  assert.equal(await sourceAllowanceRefusal('owner'), null);
+  assert.equal(calls.length, 1, 'No observations means no worker request');
+  env.EXOPLANET_WORLD_SOURCE_LIMIT_BYTES = String(5 * 1024 ** 3);
+  rows = [{ id: 'a' }];
+  assert.equal(await sourceAllowanceRefusal('owner'), null);
+});
 
 test('expired inputs are private, ownership checked, and status reads never renew their lifetime', async () => {
   for (const options of [{}, { owned: false }, { signedIn: false }]) {

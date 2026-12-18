@@ -15,7 +15,7 @@ const run = { id: "a".repeat(64), provider: "liverpool", target: "WASP-12", nigh
   dataset_scope: "PL19A22:44", frames: 286, query: search, files: [{ url: "private transport" }], science_files: ["original.fits.gz"] };
 
 function routes({ signedIn = true, sameOrigin = true, active = false, truncated = false, importError = null,
-  history = [], submissions = [], workerFailure = false, recentRead, clock = Date, known = new Map(), remembered = [] } = {}) {
+  history = [], submissions = [], workerFailure = false, recentRead, clock = Date, known = new Map(), remembered = [], over = null } = {}) {
   const calls = [];
   const bad = new Set();
   const mocks = {
@@ -25,6 +25,7 @@ function routes({ signedIn = true, sameOrigin = true, active = false, truncated 
     "@/lib/microobservatory": { archivePriority },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
     "@/lib/request-body": { jsonBody: async request => request.json() },
+    "@/lib/source-allowance": { sourceAllowanceRefusal: async owner => { calls.push({ allowance: owner }); return over; } },
     "@/lib/session": { requireUser: async () => { calls.push({ signIn: true }); if (!signedIn) throw new Response("Authentication required.", { status: 401 }); return { id: "owner", observerCode: "TEST" }; },
       assertSameOrigin: () => { if (!sameOrigin) throw new Response("Wrong origin", { status: 403 }); } },
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? Array.from({ length: 10 }, (_, i) => ({ id: String(i) })) : [] : [{ id: "new-job" }] }; } },
@@ -96,6 +97,18 @@ test("Incomplete, unverified, active and duplicate imports do not queue work", a
     assert.ok([409, 422].includes(response.status));
     assert.equal(r.calls.some(c => c.worker || c.receipt), false);
   }
+});
+
+test("an account holding more unreduced data than its allowance cannot import until it reduces or deletes some", async () => {
+  const message = "Your unreduced observations hold 4.2 GB of source data. Reduce or delete one to get more.";
+  const api = routes({ over: message });
+  const refused = await api.post({ runId: run.id, query: search, confirmImport: true });
+  assert.equal(refused.status, 409);
+  assert.deepEqual({ ...refused.body }, { error: message, storageLimit: true });
+  assert.deepEqual(api.calls.find(call => call.allowance), { allowance: "owner" });
+  assert.ok(!api.calls.some(call => call.browse || call.worker || call.receipt || /INSERT/.test(call.sql ?? "")), "Nothing is searched, saved or queued");
+  // Browsing is not getting data.
+  assert.equal((await api.get()).status, 200);
 });
 
 test("Confirmed import saves exact dataset provenance and uses inspection only", async () => {

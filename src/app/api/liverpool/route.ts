@@ -1,3 +1,4 @@
+import { sourceAllowanceRefusal } from "@/lib/source-allowance";
 import { ArchiveTiming } from "@/lib/archive-timing";
 import { liverpoolTiming } from "@/lib/archive-candidates";
 import { randomUUID } from "node:crypto";
@@ -93,6 +94,8 @@ export async function POST(request: Request) {
     // Imports wait their turn on the worker. Ten unopened ones per account keeps one person from filling the queue.
     const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 10", [user.id]);
     if (active.rows.length >= 10) throw new Response("Ten of your observations are still opening. Wait for one to finish, or remove one from Observations.", { status: 409 });
+    const over = await sourceAllowanceRefusal(user.id);
+    if (over) return NextResponse.json({ error: over, storageLimit: true }, { status: 409, headers });
     const [listing, bad, imports] = await Promise.all([
       timing.measure("listing", browseLiverpool(search, body.runId)), timing.measure("flags", badArchiveDatasets(user.id)),
       body.confirmImport === true ? null : timing.measure("receipts", archiveImportHistory(user.id)),

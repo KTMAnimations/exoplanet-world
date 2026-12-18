@@ -11,7 +11,12 @@ from uuid import uuid4
 
 from .storage import JOB_ID, tree_size
 
-IDLE_SECONDS = 86400
+# Frames wait six hours without use to be reduced.
+IDLE_SECONDS = 6 * 3600
+# A finished reduction needs its frames only to be reduced again, so they go after an hour without use.
+FINISHED_IDLE_SECONDS = 3600
+# A refit's source is its few-kilobyte report, which another refit needs.
+REPORT_IDLE_SECONDS = 86400
 MARKER = "input-retention.json"
 MANIFESTS = ("lco-source.json", "microobservatory-source.json", "liverpool-source.json")
 DIRECTORIES = ("dataset", "science-input", "calibration-input", "preview-calibration")
@@ -43,37 +48,65 @@ def last_used(root, saved=None):
     return max(stamps, default=root.stat().st_mtime)
 
 
-def status(root):
+def idle_seconds(state, root=None):
+    """How long an observation in this worker state keeps its source bytes without use."""
+    if root is not None and (root / "refit-input.txt").is_file():
+        return REPORT_IDLE_SECONDS
+    return FINISHED_IDLE_SECONDS if getattr(state, "value", state) == "succeeded" else IDLE_SECONDS
+
+
+def sources(root):
+    """The source bytes expiry removes: extracted and staged pixels, unfinished downloads and archive copies."""
+    for directory in [*(root / name for name in DIRECTORIES), *root.glob(".lco-downloading-*"), *root.glob(".lco-checksums-*"), *root.glob(".liverpool-downloading-*"), *root.glob(".liverpool-checksums-*")]:
+        if directory.is_symlink() or not directory.is_dir():
+            continue
+        if directory.name.startswith((".lco-", ".liverpool-")) and not re.fullmatch(r"\.(?:lco|liverpool)-(?:downloading|checksums)-(?:[a-f0-9]{64}|[a-z0-9_]{8})", directory.name):
+            continue
+        yield directory
+    for name in ("lco.zip", "microobservatory.zip", ".microobservatory-downloading", "refit-input.txt"):
+        path = root / name
+        if path.is_file() and not path.is_symlink():
+            yield path
+
+
+def held_bytes(root):
+    """Source bytes this observation holds on the server now."""
+    if root.is_symlink() or not root.is_dir() or not JOB_ID.fullmatch(root.name):
+        return 0
+    return sum(tree_size(path) if path.is_dir() else path.stat().st_size for path in sources(root))
+
+
+def status(root, idle=IDLE_SECONDS):
     if not root.is_dir() or root.is_symlink():
         return {"expired": False, "restore": "upload", "expires_at": None}
     saved = record(root)
     used = last_used(root, saved)
     return {"expired": bool(saved.get("expired_at")), "expired_at": saved.get("expired_at"),
-            "last_used_at": used, "expires_at": used + IDLE_SECONDS,
+            "last_used_at": used, "expires_at": used + idle,
             "restore": "archive" if any((root / name).is_file() for name in MANIFESTS) else "upload"}
 
 
-def touch(root, *, now=None):
+def touch(root, *, now=None, idle=IDLE_SECONDS):
     if root.is_symlink():
         raise ValueError("Invalid observation directory.")
     root.mkdir(parents=True, exist_ok=True)
     saved = record(root)
     if saved.get("expired_at"):
-        return status(root)
+        return status(root, idle)
     now = time.time() if now is None else now
     if now - float(saved.get("last_used_at", 0)) >= 60:
         write(root / MARKER, {"version": 1, "last_used_at": now})
-    return status(root)
+    return status(root, idle)
 
 
-def expire(root, *, now=None):
+def expire(root, *, now=None, idle=IDLE_SECONDS):
     """Caller holds the observation's worker locks and excludes active work."""
     if root.is_symlink() or not root.is_dir() or not JOB_ID.fullmatch(root.name):
         return 0
     now = time.time() if now is None else now
     saved = record(root)
     used = last_used(root, saved)
-    if now - used < IDLE_SECONDS:
+    if now - used < idle:
         return 0
     # Save portable WCS/exclusions before deleting pixels. All ordinary review
     # files, selections, outputs and the public archive manifests stay in place.
@@ -101,16 +134,11 @@ def expire(root, *, now=None):
     saved.update(version=1, last_used_at=used, expired_at=saved.get("expired_at", now))
     write(root / MARKER, saved)  # Recovery is visible even after interrupted deletion.
     removed = 0
-    for directory in [*(root / name for name in DIRECTORIES), *root.glob(".lco-downloading-*"), *root.glob(".lco-checksums-*"), *root.glob(".liverpool-downloading-*"), *root.glob(".liverpool-checksums-*")]:
-        if directory.is_symlink() or not directory.is_dir():
-            continue
-        if directory.name.startswith((".lco-", ".liverpool-")) and not re.fullmatch(r"\.(?:lco|liverpool)-(?:downloading|checksums)-(?:[a-f0-9]{64}|[a-z0-9_]{8})", directory.name):
-            continue
-        removed += tree_size(directory)
-        shutil.rmtree(directory)
-    for name in ("lco.zip", "microobservatory.zip", ".microobservatory-downloading", "refit-input.txt"):
-        path = root / name
-        if path.is_file() and not path.is_symlink():
+    for path in list(sources(root)):
+        if path.is_dir():
+            removed += tree_size(path)
+            shutil.rmtree(path)
+        else:
             removed += path.stat().st_size
             path.unlink()
     saved["removed_bytes"] = saved.get("removed_bytes", 0) + removed

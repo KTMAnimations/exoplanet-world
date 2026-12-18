@@ -114,6 +114,18 @@ export async function observationInputStatuses(jobIds: string[]): Promise<Record
   return (await workerPayload<{ items: Record<string, ObservationInputs> }>(response, "Could not check observation expiry")).items;
 }
 
+/** Source bytes these observations hold on the server now. */
+export async function sourceUsage(jobIds: string[]): Promise<number> {
+  if (!jobIds.length) return 0;
+  const response = await workerFetch("/storage/input-usage", {
+    method: "POST", headers: headers(), cache: "no-store", body: JSON.stringify(jobIds),
+  }, 2); // Read-only despite POST.
+  if (!response.ok) throw new Error("Could not check source storage.");
+  const { bytes } = await workerPayload<{ bytes: number }>(response, "Could not check source storage");
+  if (typeof bytes !== "number" || !Number.isFinite(bytes)) throw new Error("Could not check source storage.");
+  return bytes;
+}
+
 export async function getWorkerBrowserSource(jobId: string, options?: { disk?: boolean; frame?: number; source?: string; metadata?: boolean; prepare?: boolean; signal?: AbortSignal }) {
   const params = new URLSearchParams();
   if (options?.disk) params.set("disk", "true");

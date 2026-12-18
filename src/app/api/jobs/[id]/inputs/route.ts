@@ -1,3 +1,4 @@
+import { sourceAllowanceRefusal } from "@/lib/source-allowance";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { lstat, mkdir, open, rename, rm } from "node:fs/promises";
@@ -56,6 +57,8 @@ export async function POST(request: Request, context: Context) {
     if (body?.action === "touch") return Response.json(await observationInputs(id, "touch"), { headers });
     if (body?.action !== "restore") throw new Response("Choose a valid input action.", { status: 400 });
     if (busy(job)) throw new Response("Wait for the active operation to finish.", { status: 409 });
+    const over = await sourceAllowanceRefusal(user.id);
+    if (over) return Response.json({ error: over, storageLimit: true }, { status: 409, headers });
     previous = await transaction(async client => {
       const current = (await client.query<JobRow>("SELECT * FROM jobs WHERE id=$1 AND user_id=$2 FOR UPDATE", [id, user.id])).rows[0];
       if (!current || busy(current)) throw new Response("The observation changed. Reload it before restoring inputs.", { status: 409 });
@@ -81,6 +84,8 @@ export async function PUT(request: Request, context: Context) {
     if (busy(job) || !request.body) throw new Response("Wait for the active operation to finish.", { status: 409 });
     const inputs = await observationInputs(id);
     if (!inputs.expired || inputs.restore !== "upload") throw new Response("This observation does not need an uploaded input.", { status: 409 });
+    const over = job.source_name.toLowerCase().endsWith(".txt") ? null : await sourceAllowanceRefusal(user.id);
+    if (over) return Response.json({ error: over, storageLimit: true }, { status: 409, headers });
     const size = Number(job.source_size), report = job.source_name.toLowerCase().endsWith(".txt");
     const maximum = report ? 5_000_000 : Number((process.env.EXOPLANET_WORLD_MAX_UPLOAD_BYTES ?? process.env.EXORELAY_MAX_UPLOAD_BYTES) ?? 1024 ** 3);
     if (!Number.isSafeInteger(size) || size < 1 || size > maximum || !/^[a-f0-9]{64}$/.test(job.checksum_sha256 ?? "")) {
