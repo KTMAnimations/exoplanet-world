@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { retryFailedAuto, retryFailedImports, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
+import { autoReviewStop, retryFailedAuto, retryFailedImports, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
@@ -175,6 +175,16 @@ test("a run cut off by a reload is restored each time, and a failed run is run a
   // The page holds program files a release replaced: the queue holds until it is reloaded, then restores the run.
   assert.deepEqual(autoStep(working, { state: "failed", error: "Scientific files unavailable. Reload this page." }, undefined), { kind: "wait", message: "Reload this page to continue" });
   assert.deepEqual(autoFailure({ error: "The site was updated while this observation was open. Try again to restore it.", message: "Browser science stopped" }), { kind: "retry" });
+});
+
+test("a review that finds no transit ends the queue entry as bad data, and any other stop waits for a person", () => {
+  const none = autoReviewStop({ message: "The nearest is TRAPPIST-1 e, about 3.4 h outside them.", bad: "No transit in these frames" });
+  assert.deepEqual(none, { state: "failed", bad: "No transit in these frames", note: "The nearest is TRAPPIST-1 e, about 3.4 h outside them." });
+  assert.deepEqual(autoReviewStop({ message: "", bad: "No transit in these frames" }), { state: "failed", bad: "No transit in these frames" });
+  assert.deepEqual(autoReviewStop({ message: "Choose the observation filter." }), { state: "review", note: "Choose the observation filter." });
+  const items = [{ id: "a", name: "TRAPPIST-1", addedAt: 1, execution: "browser", ...none }, { id: "b", name: "B", addedAt: 2, state: "review", execution: "browser", note: "Choose the observation filter." }];
+  assert.deepEqual(autoQueueCounts(items), { waiting: 0, working: 0, done: 0, review: 1, failed: 0, bad: 1 });
+  assert.equal(retryFailedAuto(items), items, "Try failed again does not run a night with no transit a second time");
 });
 
 test("Try again puts failed observations and refused imports back in the queue, and leaves bad data and reviews alone", () => {

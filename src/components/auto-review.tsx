@@ -4,14 +4,14 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { backgroundTimeout } from "@/lib/background-timer";
 
 /** `note` records a choice auto mode made for the observation, kept on its queue row. */
-export type AutoReviewStatus = { state: "working" | "blocked"; message: string; note?: string };
+export type AutoReviewStatus = { state: "working" | "blocked"; message: string; note?: string; bad?: string };
 
 /** What auto mode does with the review as it stands. The review decides; this component only carries it out. */
 export type AutoDecision<Step extends string = string> =
   /** Something is still running. After `patience` with no change, auto mode stops with `giveUp`. */
   | { kind: "wait"; message: string; patience?: number; giveUp?: string }
-  /** A person has to decide. */
-  | { kind: "blocked"; message: string }
+  /** A person has to decide. With `bad`, the data itself is unusable for that reason and nobody is asked to review it. */
+  | { kind: "blocked"; message: string; bad?: string }
   /** The step a person would take next. `key` identifies it so it is taken once for each state of the review. */
   | { kind: "act"; step: Step; key: string; message: string; note?: string };
 
@@ -30,10 +30,10 @@ export function AutoReview<Step extends string>({ decision, onStep, onStatus }: 
   const report = useRef(onStatus);
   useLayoutEffect(() => { latest.current = decision; report.current = onStatus; take.current = onStep; });
   const runs = useRef(new Map<string, number>());
-  const identity = decision.kind === "act" ? `act:${decision.key}` : `${decision.kind}:${decision.message}`;
+  const identity = decision.kind === "act" ? `act:${decision.key}` : `${decision.kind}:${decision.kind === "blocked" && decision.bad || ""}:${decision.message}`;
   useEffect(() => {
     const current = latest.current;
-    if (current.kind === "blocked") { report.current?.({ state: "blocked", message: current.message }); return; }
+    if (current.kind === "blocked") { report.current?.({ state: "blocked", message: current.message, ...(current.bad ? { bad: current.bad } : {}) }); return; }
     report.current?.({ state: "working", message: current.message });
     if (current.kind === "wait") {
       const timer = setTimeout(() => report.current?.({ state: "blocked", message: current.giveUp ?? `No progress: ${current.message}` }), current.patience ?? DEFAULT_PATIENCE);

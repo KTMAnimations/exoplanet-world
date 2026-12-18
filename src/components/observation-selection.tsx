@@ -1025,6 +1025,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (!auto) return null;
     const wait = (message: string, patience?: number, giveUp?: string): AutoDecision<AutoStepName> => ({ kind: "wait", message, patience, giveUp });
     const stop = (message: string): AutoDecision<AutoStepName> => ({ kind: "blocked", message });
+    // Frames with no transit cannot give a light curve. Auto mode records that and moves on; nobody is asked to review them.
+    const noTransit = (message: string): AutoDecision<AutoStepName> => ({ kind: "blocked", message, bad: "No transit in these frames" });
     if (!connected) return stop("Connect your AAVSO observer code.");
     if (disabled) return wait("Starting EXOTIC", 10 * 60_000, "EXOTIC did not start.");
     if (autoStarts && error) return stop(error);
@@ -1035,7 +1037,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       || Boolean(currentPlanetLookup && (["resolved", "saved", "ambiguous"].includes(currentPlanetLookup.state)
         || currentPlanetLookup.state === "unavailable" && catalogHost(planetName)));
     if (!lookupSettled) return wait("Checking the observed planet", 5 * 60_000, "Could not verify the planet in NASA’s catalog. Enter the full planet designation.");
-    if (!catalogHost(planetName)) return stop(currentPlanetLookup?.recommendation?.noTransit ? currentPlanetLookup.recommendation.reason : "Planet not identified. Enter the full planet designation.");
+    if (!catalogHost(planetName)) {
+      const none = currentPlanetLookup?.recommendation;
+      return none?.noTransit ? noTransit(none.reason.split(" falls in these frames. ")[1] ?? "") : stop("Planet not identified. Enter the full planet designation.");
+    }
     if (isCandidate(planetName) && !settings.planetary_parameters) return stop(candidateParametersRequired);
     if (step === "frames") {
       if (review.frame_preparation && framePreparation?.state !== "succeeded") {
@@ -1084,7 +1089,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (autoPublished && settings.mid_transit !== autoPublished.midpoint) {
       return { kind: "act", step: "published", key: `published:${autoPublished.midpoint}`, message: "Using the published transit time", note: "Search started at the published transit time" };
     }
-    if (transitWarning) return stop(transitWarning);
+    if (transitWarning) return transitTiming && transitWarning.startsWith("No predicted mid-transit of ")
+      ? noTransit(`The nearest predicted mid-transit of ${planetName} is about ${gap(transitTiming.distance)} ${transitTiming.after ? "after" : "before"} them.`)
+      : stop(transitWarning);
     if (targetWarningUnaccepted) {
       return { kind: "act", step: "warning", key: `warning:${targetWarningKey}`, message: "Accepting the target warning", note: `Target warning accepted: ${targetWarning?.message ?? ""}`.trim() };
     }

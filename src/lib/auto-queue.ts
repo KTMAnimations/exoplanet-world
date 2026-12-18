@@ -62,6 +62,10 @@ export const retryFailedAuto = (items: AutoQueueItem[]): AutoQueueItem[] => item
 export const retryFailedImports = (items: AutoImport[]): AutoImport[] => items.some(item => item.state === "failed")
   ? items.map(({ note, refusals, ...item }) => item.state === "failed" ? { ...item, state: "waiting" } : { ...item, ...(note === undefined ? {} : { note }), ...(refusals === undefined ? {} : { refusals }) }) : items;
 
+/** Where a review that stopped leaves its queue entry. Unusable data ends it there; anything else waits for a person. */
+export const autoReviewStop = (status: { message: string; bad?: string }): Pick<AutoQueueItem, "state" | "note" | "bad"> =>
+  status.bad ? { state: "failed", bad: status.bad, ...(status.message ? { note: status.message } : {}) } : { state: "review", note: status.message };
+
 export function autoQueueCounts(items: AutoQueueItem[]) {
   const count = (state: AutoQueueState) => items.filter(item => item.state === state).length;
   const bad = items.filter(item => item.state === "failed" && item.bad).length;

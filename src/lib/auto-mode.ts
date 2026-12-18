@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { addAutoImport, appendAutoNote, autoImportKey, parseAutoImports, parseAutoQueue, removeAutoImport, updateAutoItem, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "./auto-queue";
+import { addAutoImport, appendAutoNote, autoImportKey, autoReviewStop, parseAutoImports, parseAutoQueue, removeAutoImport, updateAutoItem, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "./auto-queue";
 
 // Kept in this browser: whether the admin token was entered here, whether auto mode is on, and each account's queue.
 // The token gates features still being tried out. It is not a security boundary: auto mode does nothing an
@@ -145,13 +145,13 @@ export function useAutoReviewMessage(id: string | undefined) {
   return current && current.id === id ? current.message : null;
 }
 /** Records what a driven review reports: its current step, a choice it made, or that it needs a person. */
-export function reportAutoReview(userId: string, id: string, status: { state: "working" | "blocked"; message: string; note?: string }) {
+export function reportAutoReview(userId: string, id: string, status: { state: "working" | "blocked"; message: string; note?: string; bad?: string }) {
   const current = parseAutoQueue(read(queueKey(userId)));
   const item = current.find(entry => entry.id === id);
   // A report may arrive in the render before the queue marks the observation as the one it is working on.
   if (!item || item.state !== "working" && item.state !== "waiting") return;
   let next = current;
-  if (status.state === "blocked") next = updateAutoItem(current, id, { state: "review", note: status.message });
+  if (status.state === "blocked") next = updateAutoItem(current, id, autoReviewStop(status));
   else {
     if (reviewMessage?.id !== id || reviewMessage.message !== status.message) {
       reviewMessage = { id, message: status.message };
