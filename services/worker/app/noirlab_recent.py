@@ -227,3 +227,6 @@ class RecentTargets:
 
 
 recent_targets = RecentTargets()
+# Module-level entry points for the worker: noirlab_recent.listing() and noirlab_recent.close().
+listing = recent_targets.listing
+close = recent_targets.close

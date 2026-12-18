@@ -222,6 +222,8 @@ class RecentTests(unittest.TestCase):
             refresh.assert_called_once_with()
         self.assertEqual(set(listing), {"runs", "truncated", "updating", "catalogue_hosts", "searched_hosts", "next_search_at",
                                         "unavailable_reason"})
+        self.assertEqual((noirlab_recent.listing, noirlab_recent.close),
+                         (noirlab_recent.recent_targets.listing, noirlab_recent.recent_targets.close))
 
 
 if __name__ == "__main__":
