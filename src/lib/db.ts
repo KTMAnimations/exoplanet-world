@@ -70,6 +70,7 @@ export function ensureSchema() {
           ON jobs (user_id, created_at DESC);
         ALTER TABLE jobs ADD COLUMN IF NOT EXISTS quality jsonb;
         ALTER TABLE jobs ADD COLUMN IF NOT EXISTS submission jsonb;
+        ALTER TABLE jobs ADD COLUMN IF NOT EXISTS reviewed_by text;
 
         CREATE TABLE IF NOT EXISTS submission_attempts (
           id uuid PRIMARY KEY,

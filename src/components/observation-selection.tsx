@@ -40,6 +40,7 @@ import { FrameReviewConfirmation } from "@/components/frame-review-confirmation"
 import { FinderChart } from "@/components/finder-chart";
 import finderStyles from "@/components/finder-chart.module.css";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
+import { reviewerOf } from "@/lib/reviewed-by";
 import settingStyles from "./observation-settings.module.css";
 import { ExclusionSaver, readExclusionDraft, writeExclusionDraft } from "@/lib/frame-exclusion-draft";
 import { assignComparisonLabels, comparisonKey, loadReviewDraft, draftFromSelection, restoreReviewSession, saveReviewSession, reviewDraftKey } from "@/lib/observation-review-draft";
@@ -956,6 +957,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     try {
       const runSettings = { ...settings }; delete runSettings.candidate_parameter_draft;
       await onStart({ ...runSettings, reference_frame: reference.path, target, comparisons, excluded_frames: excluded, green_channel_confirmed: confirmed && retained.some((frame) => !!frame.bayer_pattern) });
+      // For statistics: whether auto mode or the person made these choices. Sent to the account even when the run is in this browser.
+      void globalThis.fetch(`/api/jobs/${job.id}/reviewed-by`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: reviewerOf(auto) }) }).catch(() => {});
     } catch (reason) { setError(apiErrorMessage(reason, "Could not start EXOTIC")); }
   };
 

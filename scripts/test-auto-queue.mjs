@@ -436,3 +436,12 @@ test("a review that stops ends as bad data or as a failure, and waits for a pers
     item("b", { state: "review", rechecked: true, note: "The catalog lookup did not finish." }), item("c", { state: "review", rechecked: true, note: "Choose the observation filter." })];
   assert.deepEqual(parseAutoQueue(JSON.stringify(saved)).map(entry => [entry.id, entry.state, entry.bad]), [["a", "failed", "No comparison stars"], ["b", "failed", undefined], ["c", "review", undefined]]);
 });
+
+test("a run is labelled by who made its review choices, and nothing else is accepted as a label", async () => {
+  const { reviewedBy, reviewerOf } = await import("../src/lib/reviewed-by.ts");
+  assert.equal(reviewerOf(true), "auto");
+  assert.equal(reviewerOf(false), "person");
+  assert.equal(reviewedBy("auto"), "auto");
+  assert.equal(reviewedBy("person"), "person");
+  for (const value of ["", "AUTO", "server", null, undefined, 1, {}]) assert.equal(reviewedBy(value), null);
+});
