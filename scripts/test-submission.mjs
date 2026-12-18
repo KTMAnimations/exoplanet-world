@@ -1893,6 +1893,21 @@ test('auto mode drives the normal review page while it is open, and hands it bac
   assert.ok(handing.some(node => node.type === 'AutoHost' && node.props.id === 'night'), 'The page still announces itself so the hidden copy lets go');
 });
 
+test('a failed observation back in the auto queue is opened as waiting to run again, and its row says so', () => {
+  const queue = {};
+  const d = dashboard({}, async () => Response.json({}), queue);
+  const job = { id: 'night', state: 'failed', progress: 3, sourceName: 'MicroObservatory-WASP-50-2026-12-10.zip', createdAt: '2026-12-17T00:00:00Z', updatedAt: '2026-12-17T00:00:00Z', artifacts: [], message: 'Import failed', error: 'The observation archive does not exist.' };
+  const step = () => d.nodes(d.exports.stage({ job, userId: 'user', observerCode: 'DOEJ', disabled: false, onConnect() {}, onStart: async () => {}, onRetry() {}, onReset() {} })).find(node => node.type?.name === 'FailureStep');
+  const row = () => d.nodes(d.exports.index({ jobs: [job], browserJobIds: [], loading: false, user: { id: 'user' }, section: 'activity', onSection() {}, onNew() {}, onSignIn() {} }))
+    .filter(node => node.type === 'small').map(node => node.props.children);
+  assert.equal(step().props.queued, false);
+  assert.ok(row().includes('Open for details'));
+  queue.autoRetrying = new Set(['night']);
+  assert.equal(step().props.queued, true);
+  assert.ok(row().includes('Waiting to run again'));
+  assert.equal(row().includes('Open for details'), false);
+});
+
 test('a run that failed because of its data is labelled bad data with the reason; other failures keep the failed label', () => {
   const queue = {};
   const d = dashboard({}, async () => Response.json({}), queue);

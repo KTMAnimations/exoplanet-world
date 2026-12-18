@@ -76,6 +76,23 @@ test('failed archive imports retry the same observation and keep the archive as 
   }
 });
 
+test('a failed observation waiting in the auto queue opens to a waiting page with its last error, not to the failure', () => {
+  let retries = 0;
+  const job = { id: 'archive', sourceName: 'MicroObservatory-WASP-50-2026-12-10.zip', sourceSize: 0, state: 'failed', progress: 3, message: 'Import failed', error: 'The observation archive does not exist.' };
+  const props = { job, queued: true, onRetry() { retries++; }, onReset() { assert.fail('The queued observation is kept'); } };
+  const stopped = renderToStaticMarkup(React.createElement(views.failure, { ...props, queued: false }));
+  assert.match(stopped, /IMPORT STOPPED/); assert.match(stopped, /Archive import stopped/);
+  const html = renderToStaticMarkup(React.createElement(views.failure, props));
+  assert.match(html, /AUTO QUEUE/); assert.match(html, /<h2>Waiting to run again<\/h2>/);
+  assert.match(html, /Last attempt: The observation archive does not exist\./);
+  assert.doesNotMatch(html, /IMPORT STOPPED|Archive import stopped|single-task--failure|Use another upload/);
+  views.failure(props).props.children.find(child => child?.type === 'button').props.onClick();
+  assert.equal(retries, 1);
+  // What only a person can do is still asked for: a report that cannot be refitted needs another upload.
+  const upload = renderToStaticMarkup(React.createElement(views.failure, { ...props, job: { ...job, sourceName: 'report.txt', progress: 9, error: 'Report lacks refit metadata.' } }));
+  assert.doesNotMatch(upload, /Waiting to run again/);
+});
+
 test('an import or inspection failure stays at the input step rather than claiming step four', () => {
   for (const sourceName of ['LCO-night.zip', 'original-report.txt']) {
     const job = { id: 'failed-input', sourceName, sourceSize: 0, state: 'failed', progress: 1, message: 'Inspection failed' };

@@ -139,7 +139,7 @@ async def main():
                 if rest == '/inputs': return await reply({'expired': False, 'restore': 'upload', 'expires_at': None})
                 if rest == '/retry' and request.method == 'POST' and jobs.get(jobid, {}).get('state') == 'failed':
                     retried.append(jobid)
-                    await asyncio.sleep(4)
+                    await asyncio.sleep(10)
                     jobs[jobid].update(state='queued', progress=3, message='Queued for inspection', error=None)
                     return await reply({'job': jobs[jobid]})
                 if rest.startswith('/artifacts/'): return await reply({'error': 'Not saved to the account in this test'}, 404)
@@ -226,12 +226,23 @@ async def main():
                 print('Pressed:', await line.inner_text(), '| pills:', after, flush=True)
                 assert (after.split(',').count('failed'), after.split(',').count('ready'), after.split(',').count('bad data')) == (0, 2, 2), after
                 await page.screenshot(path=str(args.output / 'picks-retried.png'), full_page=True)
+                # Opened while it waits, it says the same as its row: waiting to run again, with the last error.
+                name = jobs[stuck[1]]['target']
+                await page.locator('a.observation-row').filter(has_text=re.compile(re.escape(name) + r'(?!\d)')).click()
+                await page.get_by_role('heading', name='Waiting to run again').wait_for(timeout=60000)
+                opened = await page.locator('.single-task').inner_text()
+                print('Opened:', ' | '.join(opened.split('\n')), flush=True)
+                assert 'Last attempt:' in opened and 'stopped' not in opened.lower(), opened
+                await page.screenshot(path=str(args.output / 'retry-waiting.png'))
+                await page.goto(f'{origin}/observations')
+                line = page.locator('.auto-queue-note').filter(has_text='Auto queue:')
+                await line.wait_for(timeout=120000)
                 for _ in range(90):
-                    if len(retried) == 2: break
+                    if set(retried) == set(stuck) and all(jobs[jobid]['state'] == 'queued' for jobid in stuck): break
                     await asyncio.sleep(1)
                 text = await line.inner_text()
                 print('After Try failed again:', text, 'retried:', len(retried), flush=True)
-                assert sorted(retried) == sorted(stuck) and '2 bad data' in text and 'Try failed again' not in text, (retried, text)
+                assert set(retried) == set(stuck) and '2 bad data' in text and 'Try failed again' not in text, (retried, text)
                 assert not unexpected, unexpected
                 print('PASS', flush=True)
                 return

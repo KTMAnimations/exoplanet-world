@@ -1385,7 +1385,7 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
         const expiry = inputExpiryLabel(job, expiryNow, browserJobIds.includes(job.id));
         const warmReview = () => { if (job.state === "ready" && allowListingPreload()) void import("./observation-selection").catch(() => {}); };
         return <Link key={job.id} onFocus={warmReview} onPointerEnter={warmReview} className="observation-row" href={observationPath(job.id)}>{job.state === "failed" && retrying.has(job.id) ? <span className="job-state job-state--ready">ready</span>
-          : <span className={`job-state job-state--${job.state}`} title={badDataReason(job) ?? undefined}>{badDataReason(job) ? "bad data" : jobStatusLabel(job)}</span>}<div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{user && <AutoQueueRow userId={user.id} id={job.id} bad={badDataReason(job)} />}{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : ""}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /><NavigationProgress /></Link>; })}</section>}
+          : <span className={`job-state job-state--${job.state}`} title={badDataReason(job) ?? undefined}>{badDataReason(job) ? "bad data" : jobStatusLabel(job)}</span>}<div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (job.state === "failed" && retrying.has(job.id) ? "Waiting to run again" : ["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{user && <AutoQueueRow userId={user.id} id={job.id} bad={badDataReason(job)} />}{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : ""}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /><NavigationProgress /></Link>; })}</section>}
   </div>;
 }
 
@@ -1421,7 +1421,7 @@ function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedEx
       {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data<NavigationProgress /></Link><PublicArchiveBrowser key={user?.id} onImported={onImported} queueing={queueing} picks={picks} /></> : <RequestStep key={user?.id} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
       {!browserView && step === 3 && !job && <UploadStep execution={execution} progress={uploadProgress} queueing={queueing} onUpload={onUpload} onCheckout={onCheckout} onBrowse={onBrowse} />}
       <ObservationActivityContext value={onActivity}>{browserView && browserContent}</ObservationActivityContext>
-      <ObservationActivityContext value={onActivity}>{!browserView && job && <ObservationStage job={job} observerCode={user?.observerCode ?? null} disabled={jobActionBusy} onConnect={onConnect} onStart={selection => onStart(job, selection)} onRetry={() => onRetry(job)} onEdit={() => onStop(job, false)} onReset={onReset} onSubmit={() => void onSubmit(job)} onRetrySubmission={() => void onRetrySubmission(job)} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} submissionJobId={submissionJobId} />}</ObservationActivityContext>
+      <ObservationActivityContext value={onActivity}>{!browserView && job && <ObservationStage job={job} userId={user?.id} observerCode={user?.observerCode ?? null} disabled={jobActionBusy} onConnect={onConnect} onStart={selection => onStart(job, selection)} onRetry={() => onRetry(job)} onEdit={() => onStop(job, false)} onReset={onReset} onSubmit={() => void onSubmit(job)} onRetrySubmission={() => void onRetrySubmission(job)} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} submissionJobId={submissionJobId} />}</ObservationActivityContext>
       {user && job && ["ready", "succeeded", "failed", "cancelled"].includes(job.state) && (!job.submission || ["failed", "removed"].includes(job.submission.state)) && <div className="task-controls">{job.state === "succeeded" && !/\.txt$/i.test(job.sourceName) && onReopen && canReopen?.(job) && <button className="text-button" disabled={jobActionBusy} title="Opens the review with this run's frames, settings and stars. The new result replaces this one." onClick={() => onReopen(job)}><RefreshCw />Edit and run again</button>}<button className="text-button run-delete" disabled={jobActionBusy} onClick={() => onDelete(job)}><Trash2 />{job.progress < 19 ? "Remove upload" : "Delete run"}</button></div>}
       {user && job && ["queued", "running", "uploading"].includes(job.state) && <div className="task-controls"><button className="text-button" disabled={jobActionBusy} onClick={() => onStop(job, job.progress < 19)}>{jobAction === "removing" || jobAction === "cancelling" ? <LoaderCircle className="spin" /> : job.progress < 19 ? <Trash2 /> : <Square />}{jobAction === "removing" ? "Removing upload…" : jobAction === "cancelling" ? "Stopping…" : job.progress < 19 ? "Remove upload" : "Stop and edit"}</button></div>}
     </div>
@@ -1473,8 +1473,8 @@ function UploadStep({ execution, progress, queueing = false, onUpload, onCheckou
   return <section className="single-task single-task--upload"><h2>{progress === null ? "Open a ZIP or refit a report" : execution === "browser" ? "Saving observation" : "Uploading observation"}</h2>{progress === null ? <>{execution === "server" && <p>Server files expire after 24 hours of inactivity. Keep your original.</p>}<label className={dragging ? "task-drop task-drop--active" : "task-drop"} onDragEnter={holdDrop} onDragOver={holdDrop} onDragLeave={leaveDrop} onDrop={drop}><input type="file" accept=".zip,.txt,application/zip,text/plain" multiple={queueing} onChange={handle} /><span><CloudUpload /></span><strong>{dragging ? "Release to upload" : queueing ? "Drop ZIPs here to queue them" : "Drop ZIP or report here"}</strong><small>{queueing ? "or click to choose them" : "or click to choose it"}</small></label><button className="text-button task-skip" onClick={onBrowse}>Back to request data</button><a className="text-button" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={event => { openNasaCheckout(event); onCheckout(); }}>Reopen NASA checkout <ArrowUpRight /></a></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open.</small>{execution === "browser" && <KeepRunningNote activity={{ title: "Saving observation", message: "Reading file", percent: progress }} />}</div>}</section>;
 }
 
-function ObservationStage({ local, job, observerCode, disabled, onConnect, onStart, onRetry, onEdit, onReset, onSubmit, onRetrySubmission, onCheckSubmission, checkingSubmission, submissionJobId }: {
-  local?: boolean; job: JobRecord; observerCode: string | null; disabled: boolean; onConnect: () => void;
+function ObservationStage({ local, job, userId, observerCode, disabled, onConnect, onStart, onRetry, onEdit, onReset, onSubmit, onRetrySubmission, onCheckSubmission, checkingSubmission, submissionJobId }: {
+  local?: boolean; job: JobRecord; userId?: string; observerCode: string | null; disabled: boolean; onConnect: () => void;
   onStart: (selection: ReductionSelection | RefitSelection) => Promise<void>; onRetry: () => void; onEdit: () => void; onReset: () => void;
   onSubmit: () => void; onRetrySubmission: () => void; onCheckSubmission: () => void; checkingSubmission: boolean; submissionJobId?: string | null;
 }) {
@@ -1482,6 +1482,8 @@ function ObservationStage({ local, job, observerCode, disabled, onConnect, onSta
   const reviewable = job.state === "ready" && !job.sourceName.toLowerCase().endsWith(".txt");
   // Auto mode takes this review's steps on the page itself while it is open, so they can be watched.
   const driving = useAutoDriving(job.id);
+  // A failed observation back in the auto queue is waiting to run again; its page says so, like its row.
+  const queued = useAutoRetrying(userId).has(job.id);
   const start = async (selection: ReductionSelection | RefitSelection) => {
     track(local ? "run_local" : "run_server");
     followJob(job.id, "run");
@@ -1498,7 +1500,7 @@ function ObservationStage({ local, job, observerCode, disabled, onConnect, onSta
         <ObservationSelection key={job.id} job={job} connected={Boolean(observerCode)} disabled={disabled} onConnect={onConnect} onStart={start}
           auto={Boolean(driving)} onAuto={status => { if (driving) reportAutoReview(driving, job.id, status); }} /></>}</>;
   if (job.state === "ready") return <ReportRefit key={job.id} job={job} observerCode={observerCode} disabled={disabled} onStart={start} />;
-  if (job.state === "failed") return <FailureStep job={job} disabled={disabled} onRetry={onRetry} onReset={onReset} />;
+  if (job.state === "failed") return <FailureStep job={job} disabled={disabled} queued={queued} onRetry={onRetry} onReset={onReset} />;
   if (job.state === "cancelled") return <section className="single-task"><span className="single-task__icon"><Square /></span><h2>Reduction stopped</h2><p>{job.sourceName}</p><button className="primary-button single-task__action" disabled={disabled} onClick={onEdit}>Edit observation</button></section>;
   if (job.state === "succeeded") return <ResultStep job={job} connected={Boolean(observerCode)} onConnect={onConnect} onSubmit={onSubmit} onRetrySubmission={onRetrySubmission} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} submissionJobId={submissionJobId} onReset={onReset} />;
   return job.progress >= 19 ? <RunStep job={job} /> : <InspectStep job={job} />;
@@ -1524,7 +1526,7 @@ function RunStep({ job }: { job: JobRecord }) {
 }
 
 
-function FailureStep({ job, disabled = false, onRetry, onReset }: { job: JobRecord; disabled?: boolean; onRetry: () => void; onReset: () => void }) {
+function FailureStep({ job, disabled = false, queued = false, onRetry, onReset }: { job: JobRecord; disabled?: boolean; /** Auto mode holds it in its queue to run again. */ queued?: boolean; onRetry: () => void; onReset: () => void }) {
   if (job.execution?.kind === "local" && job.execution.phase === "syncing" && job.execution.syncError) {
     return <section className="single-task single-task--failure"><span className="micro-label">ACCOUNT SAVE FAILED</span>
       <h2>Results need saving</h2><p>{job.execution.syncError}</p>
@@ -1534,6 +1536,11 @@ function FailureStep({ job, disabled = false, onRetry, onReset }: { job: JobReco
   const failure = reductionFailure(job);
   // EXOTIC's preliminary fit finished before its final fit stopped: show it.
   const preliminary = Boolean(job.error?.includes("predicted mid-transit is outside these frames"));
+  // Nothing has stopped for good: the queue runs it again in turn. What only a person can do (another upload, a reload) is still asked for below.
+  if (queued && !failure.needsUpload && !failure.needsReload) return <section className="single-task"><span className="single-task__icon"><RefreshCw /></span><span className="micro-label">AUTO QUEUE</span>
+    <h2>Waiting to run again</h2><p>Auto mode runs this observation again when its turn comes.</p><p>Last attempt: {failure.message}</p>
+    <button className="secondary-button single-task__action" disabled={disabled} onClick={onRetry}><RefreshCw /> Run it now</button>
+    <Link className="text-button" href="/observations">Observations<NavigationProgress /></Link></section>;
   const details = <section className="single-task single-task--failure"><span className="single-task__icon"><X /></span><span className="micro-label">{failure.needsArchive ? "IMPORT STOPPED" : failure.needsParameters ? "FIT PARAMETERS NEEDED" : job.progress < 19 ? "INSPECTION STOPPED" : "REDUCTION STOPPED"}</span><h2>{failure.title}</h2><p>{failure.message}</p>
     <button className="primary-button single-task__action" disabled={disabled} onClick={failure.needsUpload ? onReset : failure.needsReload ? () => window.location.reload() : onRetry}>{failure.needsUpload ? <CloudUpload /> : <RefreshCw />} {failure.action}</button>
     {failure.needsArchive && <Link className="text-button" href={PUBLIC_ARCHIVE_PATH}>Open archive<NavigationProgress /></Link>}

@@ -170,7 +170,9 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
           if (job) onChanged(job);
           change(list => updateAutoItem(list, id, { state: "waiting", attempts: (list.find(item => item.id === id)?.attempts ?? 0) + 1, retriedAt: Date.now() }));
         } catch (reason) {
-          change(list => updateAutoItem(list, id, { state: "failed", note: apiErrorMessage(reason, "Could not retry this observation") }));
+          // No answer at all (the connection dropped, or the page is being reloaded mid-request) says nothing about
+          // the observation: it keeps its place and is asked for again after the pause. Only a refusal stops it.
+          change(list => updateAutoItem(list, id, reason instanceof ApiResponseError ? { state: "failed", note: apiErrorMessage(reason, "Could not retry this observation") } : { state: "waiting", retriedAt: Date.now() }));
         } finally { if (retrying.current === id) retrying.current = null; }
       })();
       return;
