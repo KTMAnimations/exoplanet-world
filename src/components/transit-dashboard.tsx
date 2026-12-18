@@ -78,6 +78,7 @@ import { TransitVisualizer } from "@/components/transit-visualizer";
 import { ResultCaution } from "@/components/result-caution";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 import { AutoHost, AutoModeSettings, AutoPickRows, AutoQueueRow, AutoQueueRunner, AutoQueueStatus, useAutoBad, useAutoDriving, useAutoPickCount, useAutoRetrying } from "@/components/auto-queue";
+import { AutoWatchdog } from "@/components/auto-watchdog";
 import { badDataReason, enqueueAuto } from "@/lib/auto-queue";
 import { releaseAutoItem, reportAutoReview, setSiteUpdating, useAutoMode, useAutoPicks, useAutoQueue, useAutoStage } from "@/lib/auto-mode";
 
@@ -1303,6 +1304,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   return (
     <div className="app-shell">
       <JobActivity jobs={visibleJobs} signedIn={Boolean(user)} choosing={Boolean(user && isNewObservationPath(pathname))} />
+      <AutoWatchdog user={user} jobs={listedJobs} browserJobs={listedBrowserJobs} />
       <AutoQueueRunner user={user} jobs={listedJobs} browserJobs={listedBrowserJobs} visible={visibleJobs} loaded={!loading && browser.savedLoaded} executionFor={queueExecution} onImported={adoptQueuedImport} onChanged={job => setJobs(current => current.map(item => item.id === job.id ? job : item))}
         acquire={browser.acquire} release={browser.release} startServer={startReadyJob} />
       <header className="site-header">
